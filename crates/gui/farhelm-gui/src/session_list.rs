@@ -1087,7 +1087,6 @@ impl Render for SessionList {
                             .marks
                             .mark(&displayed, Some(start), end, marking::Gesture::Range);
                     }
-                    drag_state.sweep_may_go_back();
                 }
             }
             let projection = exposed
@@ -1153,8 +1152,7 @@ impl Render for SessionList {
             zone: local_time::zone(cx),
             compact: self.order_state(cx).read(cx).compact_shown(stored_compact),
         };
-        // Anything drawn above the rows can grow or shrink and move them under a still pointer: the marked bar wraps in a
-        // narrow sidebar once its count gets longer, for one. So the range is checked after every frame of a sweep.
+        // Only the heading holds its height. A notice or host alert can still move the rows under a still pointer.
         if pin_drag.borrow().sweeping() {
             let list = cx.weak_entity();
             window.defer(cx, move |_, cx| {
@@ -1177,7 +1175,7 @@ impl Render for SessionList {
         let bar = if hosts_shown {
             None
         } else {
-            self.marked_bar(window, cx)
+            self.marked_bar(pin_drag.borrow().held_header(), window, cx)
         };
         let title = (!hosts_shown && bar.is_none()).then(|| self.order_title(stored, window, cx));
         // The Hosts attention list above the heading ([`attention`]), absent while the panel shows. Read on every frame
@@ -1460,7 +1458,8 @@ fn draw_row(
 /// read by the caller). The band wraps, so in a narrow column the actions take a line of their own under the title.
 /// Templates and New track the focus handles `owner` keeps for them. While marks are shown,
 /// `bar`, the marked bar the caller drew ([`marking`]), is the band instead, and the caller draws no `title`: the bar
-/// replaces the title, the count and the actions, and Trash's view stays alive undrawn.
+/// replaces the title, the count and the actions, and Trash's view stays alive undrawn. Either form supplies the
+/// pre-drag height. While sweeping the bar itself holds that height, even when showing just the marked count.
 fn heading(
     bar: Option<AnyElement>,
     title: Option<AnyElement>,
@@ -1470,8 +1469,22 @@ fn heading(
     list: &WeakEntity<SessionList>,
     cx: &App,
 ) -> AnyElement {
+    // Measure the whole heading in either form. The next sweep needs the height that was actually laid out,
+    // including any wrapped lines. Prepaint only records the measurement (R-6A4K7).
+    let measured = div().flex().flex_col().flex_none().on_children_prepainted({
+        let list = list.clone();
+        move |bounds, _, cx| {
+            if let Some(heading) = bounds.first() {
+                let _ = list.update(cx, |list, cx| {
+                    if !list.pin_drag(cx).borrow().sweeping() {
+                        list.marking.heading_height = heading.size.height;
+                    }
+                });
+            }
+        }
+    });
     if let Some(bar) = bar {
-        return bar;
+        return measured.child(bar).into_any_element();
     }
     let palette = theme::palette(cx);
     let trash = &owner.trash;
@@ -1510,7 +1523,7 @@ fn heading(
     .disabled(!new_available)
     .focus(&owner.new_focus)
     .on_click(move |_, window, cx| open_new(&list, None, window, cx));
-    div()
+    let title_row = div()
         .flex()
         .flex_row()
         // The old `.session-heading { flex-wrap: wrap }`: in a column too narrow for the title, the count and the
@@ -1549,8 +1562,8 @@ fn heading(
                 .child(trash.clone())
                 .child(templates)
                 .child(new),
-        )
-        .into_any_element()
+        );
+    measured.child(title_row).into_any_element()
 }
 
 /// The heading's New button's element id: tests and the end-to-end smoke test find it by this.

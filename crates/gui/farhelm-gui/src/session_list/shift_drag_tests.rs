@@ -11,15 +11,16 @@ use gpui::{
 
 use super::environment_tests::{Provider, connected, environment_host};
 use super::groups_tests::{group, grouped_snapshot};
-use super::marking_tests::{click_with, ctrl, fleet, markers, open_list, stored};
+use super::marking::{CLEAR_ID, COUNT_ID, MENU_ID, MENU_TOGGLE_ID};
+use super::marking_tests::{click_with, count, ctrl, fleet, markers, open_list, stored};
 use super::tests::{
     acknowledge_commands, change, listing, listing_meta, preferences_state, row_order, selected,
     session,
 };
+use super::{bulk, delete_notice};
 use crate::hosts::tests::{host, hosts};
 use crate::launcher::view_tests::with_real_text_system;
-use crate::render_count;
-use crate::test_support::{self, frame};
+use crate::test_support::{self, drawn, frame};
 
 fn shift() -> Modifiers {
     Modifiers {
@@ -37,7 +38,7 @@ fn press(cx: &mut VisualTestContext, selector: &'static str, mods: Modifiers) ->
     at
 }
 
-/// Read the current element position on each move, since the first mark replaces the list heading.
+/// Read the current element position on each move, including after a push or a scroll.
 fn drag_to(cx: &mut VisualTestContext, selector: &'static str, mods: Modifiers) -> Point<Pixels> {
     let at = test_support::center(cx, selector);
     cx.simulate_mouse_move(at, Some(MouseButton::Left), mods);
@@ -80,126 +81,322 @@ fn a_sweep_shrinks_back_to_its_start_without_leaving_a_click(cx: &mut TestAppCon
     assert_eq!(selected(cx).as_deref(), Some("a"));
 }
 
-/// Why this matters: the first mark replaces the list's heading with the marked bar, and the bar wraps in a narrow
-/// sidebar, so marking itself moves the rows under a still pointer. The range went by where the rows had been, and
-/// changed at the release, when nobody was looking (R-1NXGE).
-///
-/// Specified, in the narrowest sidebar and with real glyph widths, since the bar's height depends on wrapping
-/// (R-VE9DD): one move of a sweep ends just inside the edge of a row that the bar's arrival then moves off the pointer.
-/// Once drawn, the marks go up to the row now under the pointer, and the release there changes nothing.
+/// A sandbox adds a line to the marked bar at minimum width. Starting at each of the three heights in this fixture
+/// (title, ordinary bar, wrapped bar), the sweep keeps that height until release, even as the sandbox enters and
+/// leaves the range. Otherwise the bar itself can change which row the user ends up marking.
 #[test]
-fn a_sweeps_range_follows_the_rows_its_own_marks_move() {
-    with_real_text_system(sweep_while_the_bar_arrives);
-}
+fn a_sweep_keeps_the_heading_height_until_release() {
+    with_real_text_system(|cx| {
+        let preferences = preferences_state(Preferences {
+            sidebar_width: Some(*SIDEBAR_WIDTH_RANGE.start()),
+            ..Preferences::default()
+        });
+        let registry = hosts(&[
+            host(1, "local", connected()),
+            environment_host(Provider::Sandbox, connected()),
+        ]);
+        let rows = [
+            session("a").host(1),
+            session("b").host(1),
+            session("c").host(2),
+        ];
+        let (_fake, _list, cx) = open_list(
+            cx,
+            vec![listing(&["a", "b", "c"], &rows), preferences, registry],
+        );
+        let rows = |cx: &mut VisualTestContext| {
+            ["session-row-a", "session-row-b", "session-row-c"]
+                .map(|id| test_support::bounds(cx, id))
+        };
+        let title = rows(cx);
+        click_with(cx, "session-row-b", ctrl());
+        let ordinary = rows(cx);
+        click_with(cx, "session-row-c", ctrl());
+        let wrapped = rows(cx);
+        let suspend = "session-marked-suspend";
+        assert!(drawn(cx, suspend));
+        assert!(
+            wrapped[0].top() > ordinary[0].top(),
+            "the sandbox buttons wrap"
+        );
+        assert_ne!(title, wrapped);
+        // Clear only accepts a press once the marked bar has been shown.
+        test_support::show_next_frame(cx);
+        click_with(cx, CLEAR_ID, Modifiers::none());
+        assert_eq!(rows(cx), title);
 
-fn sweep_while_the_bar_arrives(cx: &mut TestAppContext) {
-    let keys = ["a", "b", "c", "d", "e"];
-    let preferences = preferences_state(Preferences {
-        sidebar_width: Some(*SIDEBAR_WIDTH_RANGE.start()),
-        ..Preferences::default()
-    });
-    let (_fake, _list, cx) = open_list(cx, vec![listing(&keys, &keys.map(session)), preferences]);
-    let unmarked = test_support::bounds(cx, "session-row-d");
-    click_with(cx, "session-row-a", ctrl());
-    let marked = test_support::bounds(cx, "session-row-d");
-    let moved = marked.top() - unmarked.top();
-    assert!(
-        moved.abs() > px(1.) && moved.abs() < unmarked.size.height,
-        "the premise: the bar moves the rows, by less than one: {moved:?}"
-    );
-    click_with(cx, "session-row-a", ctrl());
-    assert_eq!(markers(cx), [] as [&str; 0]);
-    assert_eq!(
-        test_support::bounds(cx, "session-row-d"),
-        unmarked,
-        "the premise"
-    );
-
-    // Rows that move down leave the pointer over the row above, and rows that move up over the one below.
-    let (edge, expected): (_, &[_]) = if moved > px(0.) {
-        (unmarked.top() + px(1.), &["b", "c"])
-    } else {
-        (unmarked.bottom() - px(1.), &["b", "c", "d", "e"])
-    };
-    press(cx, "session-row-b", shift());
-    let at = point(unmarked.center().x, edge);
-    cx.simulate_mouse_move(at, Some(MouseButton::Left), shift());
-    test_support::settle(cx);
-    assert_eq!(markers(cx), expected, "the marks follow the pointer's row");
-    release(cx, at, shift());
-    assert_eq!(markers(cx), expected, "the release changes nothing");
-}
-
-/// Why this matters: marking a sandbox session adds its buttons to the marked bar, which can put the bar on one more
-/// line. With the pointer on the edge between that session and the one above, the two ranges then undo each other: each
-/// moves the rows so that the other fits. The list redraws by itself while a session is running, and following the
-/// pointer at every redraw made the marks and the bar flicker under a still hand. On macOS the same move is also
-/// delivered again and again while the button is down.
-///
-/// Specified, with real glyph widths (R-VE9DD) and running sessions: the pointer rests on such an edge for a few
-/// seconds while the list redraws itself, with and without repeats of its last move. The range settles once and stays,
-/// also through the release, although the other row is under the pointer by then.
-#[test]
-fn a_still_pointer_never_makes_two_ranges_take_turns() {
-    with_real_text_system(rest_where_two_ranges_undo_each_other);
-}
-
-fn rest_where_two_ranges_undo_each_other(cx: &mut TestAppContext) {
-    let preferences = preferences_state(Preferences {
-        sidebar_width: Some(*SIDEBAR_WIDTH_RANGE.start()),
-        ..Preferences::default()
-    });
-    let registry = hosts(&[
-        host(1, "local", connected()),
-        environment_host(Provider::Sandbox, connected()),
-    ]);
-    let rows = [session("a").host(1), session("b").host(1), session("c")];
-    let state = vec![listing(&["a", "b", "c"], &rows), preferences, registry];
-    for repeats in [false, true] {
-        let (_fake, _list, cx) = open_list(cx, state.clone());
-        rest_on_the_edge(repeats, cx);
-    }
-}
-
-fn rest_on_the_edge(repeats: bool, cx: &mut VisualTestContext) {
-    click_with(cx, "session-row-b", ctrl());
-    let short = test_support::bounds(cx, "session-row-c");
-    click_with(cx, "session-row-c", ctrl());
-    assert_eq!(markers(cx), ["b", "c"]);
-    let grown = test_support::bounds(cx, "session-row-c").top() - short.top();
-    assert!(
-        grown > px(2.) && grown < short.size.height,
-        "the premise: c's buttons move the rows down, by less than one: {grown:?}"
-    );
-    click_with(cx, "session-row-b", ctrl());
-    click_with(cx, "session-row-c", ctrl());
-    assert_eq!(markers(cx), [] as [&str; 0]);
-
-    // Under the bar that b alone gives, this is c. Under the taller one that b and c give, it is b.
-    let at = point(short.center().x, short.top() + px(1.));
-    press(cx, "session-row-b", shift());
-    cx.simulate_mouse_move(at, Some(MouseButton::Left), shift());
-    test_support::settle(cx);
-    assert_eq!(markers(cx), ["b"], "the range settled");
-    assert!(
-        test_support::bounds(cx, "session-row-c").contains(&at),
-        "the premise: the pointer is over c again, so the longer range would fit"
-    );
-    cx.update(|_, cx| render_count::reset(cx));
-    for _ in 0..30 {
-        test_support::advance(cx, Duration::from_millis(100));
-        if repeats {
-            cx.simulate_mouse_move(at, Some(MouseButton::Left), shift());
-            test_support::settle(cx);
+        // One pixel into c, where even a small change of height can turn c into b.
+        let at = point(title[2].center().x, title[2].top() + px(1.));
+        press(cx, "session-row-b", shift());
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), shift());
+        test_support::settle(cx);
+        assert_eq!(rows(cx), title);
+        assert_eq!(markers(cx), ["b", "c"]);
+        assert_eq!(count(cx).as_deref(), Some("2 marked"));
+        for id in [
+            super::NEW_ID,
+            suspend,
+            bulk::STOP_ID,
+            bulk::DELETE_ID,
+            MENU_TOGGLE_ID,
+            CLEAR_ID,
+        ] {
+            assert!(!drawn(cx, id), "only the count should show, found {id}");
         }
-        assert_eq!(markers(cx), ["b"], "the marks take turns");
-    }
-    assert!(
-        cx.update(|_, cx| render_count::count("session-list", cx)) > 0,
-        "the premise: the list redrew by itself"
-    );
+        release(cx, at, shift());
+        assert_eq!(markers(cx), ["b", "c"]);
+        assert_eq!(rows(cx), wrapped);
+        assert!(drawn(cx, suspend));
+
+        press(cx, "session-row-b", shift());
+        drag_to(cx, "session-row-a", shift());
+        assert_eq!(rows(cx), wrapped);
+        assert!(drawn(cx, suspend));
+        assert_eq!(markers(cx), ["a", "b"]);
+        test_support::keys(cx, "escape");
+        assert_eq!(markers(cx), ["b", "c"]);
+        assert_eq!(rows(cx), wrapped);
+        release(cx, wrapped[0].center(), shift());
+
+        click_with(cx, "session-row-c", ctrl());
+        assert_eq!(markers(cx), ["b"]);
+        assert_eq!(rows(cx), ordinary);
+        assert!(!drawn(cx, suspend));
+        press(cx, "session-row-b", shift());
+        let at = drag_to(cx, "session-row-c", shift());
+        assert_eq!(markers(cx), ["b", "c"]);
+        assert_eq!(rows(cx), ordinary);
+        assert!(!drawn(cx, suspend));
+        release(cx, at, shift());
+        assert_eq!(markers(cx), ["b", "c"]);
+        assert_eq!(rows(cx), wrapped);
+        assert!(drawn(cx, suspend));
+    });
+}
+
+/// Even with the bar's height fixed, a wider count could move controls onto a clipped line. Every button keeps
+/// its original bounds through the extra digit. The ordinary bar uses the new text width again on release.
+#[test]
+fn a_longer_count_moves_no_marked_bar_control() {
+    with_real_text_system(|cx| {
+        let keys = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+        let (_fake, _list, cx) = super::bulk_tests::open_list(cx, fleet(&keys));
+        cx.simulate_resize(gpui::size(px(1200.), px(1400.)));
+        test_support::settle(cx);
+        assert_eq!(selected(cx).as_deref(), Some("a"));
+        click_with(cx, "session-row-i", shift());
+        assert_eq!(count(cx).as_deref(), Some("9 marked"));
+        let layout = |cx: &mut VisualTestContext| {
+            [
+                COUNT_ID,
+                bulk::STOP_ID,
+                bulk::DELETE_ID,
+                MENU_TOGGLE_ID,
+                CLEAR_ID,
+                "session-row-a",
+                "session-row-j",
+            ]
+            .map(|id| test_support::bounds(cx, id))
+        };
+        let before = layout(cx);
+        press(cx, "session-row-a", shift());
+        let at = drag_to(cx, "session-row-j", shift());
+        assert_eq!(count(cx).as_deref(), Some("10 marked"));
+        assert_eq!(layout(cx), before);
+        release(cx, at, shift());
+        assert_eq!(count(cx).as_deref(), Some("10 marked"));
+        assert!(test_support::bounds(cx, COUNT_ID).size.width > before[0].size.width);
+    });
+}
+
+/// A press alone is still a possible Shift-click. If the only marked row goes away before movement, the
+/// sweep must hold the restored title's height and show only the count, even though the press saw a bar.
+#[gpui::test]
+fn a_sweep_uses_the_heading_at_first_movement(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, fleet(&["a", "b", "c", "d"]));
+    click_with(cx, "session-row-d", ctrl());
+    press(cx, "session-row-b", shift());
+    assert!(drawn(cx, CLEAR_ID));
+    fake.push(change(
+        listing_meta(&["a", "b", "c"], 3, false),
+        &[],
+        &["d"],
+    ));
+    test_support::settle(cx);
+    assert!(drawn(cx, super::NEW_ID));
+    let row = test_support::bounds(cx, "session-row-c");
+    let at = drag_to(cx, "session-row-c", shift());
+    assert_eq!(test_support::bounds(cx, "session-row-c"), row);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    assert!(!drawn(cx, CLEAR_ID));
     release(cx, at, shift());
-    assert_eq!(markers(cx), ["b"], "the release changes nothing");
+    assert!(drawn(cx, CLEAR_ID));
+    assert_eq!(markers(cx), ["b", "c"]);
+}
+
+/// A Delete notice can arrive without any change to the listing. The range must still track the row the notice
+/// pushes under the pointer, including a row already visited on the way down.
+#[gpui::test]
+fn a_notice_moves_the_rows_under_a_still_sweep(cx: &mut TestAppContext) {
+    let (_fake, _list, cx) = open_list(cx, fleet(&["a", "b", "c", "d", "e"]));
+    assert!(!drawn(cx, delete_notice::BAND_ID));
+    press(cx, "session-row-a", shift());
+    drag_to(cx, "session-row-c", shift());
+    drag_to(cx, "session-row-d", shift());
+    let at = drag_to(cx, "session-row-e", shift());
+    assert_eq!(markers(cx), ["a", "b", "c", "d", "e"]);
+    cx.update(|_, cx| delete_notice::publish(Some("Checkout kept".into()), cx));
+    test_support::settle(cx);
+    assert!(drawn(cx, delete_notice::BAND_ID));
+    let ids = [
+        "session-row-a",
+        "session-row-b",
+        "session-row-c",
+        "session-row-d",
+    ];
+    let end = ids
+        .into_iter()
+        .position(|id| test_support::bounds(cx, id).contains(&at))
+        .expect("an earlier row moved under the pointer");
+    let expected = &["a", "b", "c", "d"][..=end];
+    assert_eq!(markers(cx), expected);
+    release(cx, at, shift());
+    assert_eq!(markers(cx), expected);
+}
+
+/// Keeping a button mounted must neither lose focus nor run its old action on the changing selection. Start
+/// with focus on each control before the first movement, and check both the local actions and the helm traffic.
+#[gpui::test]
+fn a_sweep_keeps_the_focused_bar_control_inert(cx: &mut TestAppContext) {
+    const SUSPEND_ID: &str = "session-marked-suspend";
+    for (id, tab) in [
+        (MENU_TOGGLE_ID, None),
+        (CLEAR_ID, Some("tab")),
+        (bulk::DELETE_ID, Some("shift-tab")),
+        (SUSPEND_ID, Some("shift-tab shift-tab")),
+    ] {
+        let mut state = fleet(&["a", "b", "c"]);
+        if id == SUSPEND_ID {
+            // All three sessions share the sandbox. Suspend applies to either selection, so a missing
+            // activity check during the sweep cannot be explained by the host no longer being marked.
+            state.push(super::environment_tests::registry(&environment_host(
+                Provider::Sandbox,
+                connected(),
+            )));
+        }
+        let (mut fake, list, cx) = super::bulk_tests::open_list(cx, state);
+        click_with(cx, "session-row-a", ctrl());
+        assert_eq!(markers(cx), ["a"]);
+        press(cx, "session-row-b", shift());
+        let menu = cx.update(|_, cx| list.read(cx).marking.menu_focus().clone());
+        test_support::request_focus(cx, &menu);
+        if let Some(tab) = tab {
+            test_support::keys(cx, tab);
+        }
+        assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+        acknowledge_commands(&mut fake);
+        let at = drag_to(cx, "session-row-c", shift());
+        assert_eq!(markers(cx), ["b", "c"]);
+        for key in ["enter", "space", "down"] {
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+            test_support::keys(cx, key);
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+            assert_eq!(markers(cx), ["b", "c"]);
+            assert!(!drawn(cx, MENU_ID) && !drawn(cx, "prompt"));
+            assert!(fake.commands().is_empty(), "{key} on {id}");
+        }
+        release(cx, at, shift());
+        assert_eq!(markers(cx), ["b", "c"]);
+        test_support::keys(cx, "enter");
+        match id {
+            MENU_TOGGLE_ID => assert!(drawn(cx, MENU_ID)),
+            CLEAR_ID => assert!(markers(cx).is_empty()),
+            bulk::DELETE_ID => assert!(drawn(cx, "prompt")),
+            SUSPEND_ID => {
+                super::environment_tests::one(
+                    &mut fake,
+                    farhelm_helm_client::Method::Get,
+                    "/api/sessions?host=2",
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// A key can reach the released bar before the user sees it. Even when the final selection matches the one
+/// shown before the sweep, Clear and both ways of opening ⋯ must wait for a new presentation (R-AE8SZ).
+#[gpui::test]
+fn a_sweeps_clear_and_menu_wait_for_the_released_bar_to_be_shown(cx: &mut TestAppContext) {
+    for (id, key) in [
+        (CLEAR_ID, "enter"),
+        (MENU_TOGGLE_ID, "enter"),
+        (MENU_TOGGLE_ID, "down"),
+    ] {
+        let (_fake, list, cx) = open_list(cx, fleet(&["a", "b", "c"]));
+        click_with(cx, "session-row-b", ctrl());
+        click_with(cx, "session-row-c", ctrl());
+        test_support::show_next_frame(cx);
+        assert_eq!(markers(cx), ["b", "c"]);
+        press(cx, "session-row-b", shift());
+        let menu = cx.update(|_, cx| list.read(cx).marking.menu_focus().clone());
+        test_support::request_focus(cx, &menu);
+        if id == CLEAR_ID {
+            test_support::keys(cx, "tab");
+        }
+        drag_to(cx, "session-row-a", shift());
+        assert_eq!(markers(cx), ["a", "b"]);
+        let at = drag_to(cx, "session-row-c", shift());
+        test_support::show_next_frame(cx);
+        assert_eq!(markers(cx), ["b", "c"]);
+        assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+
+        // MouseUp redraws the ordinary bar. Raw keys leave its presentation callbacks pending.
+        release(cx, at, shift());
+        test_support::press(cx, key, false);
+        test_support::release(cx, key);
+        assert_eq!(markers(cx), ["b", "c"], "early {key} on {id}");
+        assert!(!drawn(cx, MENU_ID), "early {key} on {id}");
+        assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+
+        test_support::keys(cx, key);
+        if id == CLEAR_ID {
+            assert!(markers(cx).is_empty());
+        } else {
+            assert!(drawn(cx, MENU_ID), "presented {key} on {id}");
+        }
+    }
+}
+
+/// A failed host lookup normally disables Stop, dropping its focus. During a sweep the last bar stays in
+/// place, including its focus and appearance. Only the bar drawn for the released selection shows the failure.
+#[gpui::test]
+fn a_sweep_defers_disabling_the_focused_stop_button(cx: &mut TestAppContext) {
+    let stop_disabled = |cx: &mut VisualTestContext| {
+        frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(bulk::STOP_ID))
+            .expect("the bar still offers Stop")
+            .disabled
+    };
+    let mut state = fleet(&["a", "b", "c"]);
+    state.push(super::menu_tests::plain_hosts());
+    let (mut fake, list, cx) = open_list(cx, state);
+    click_with(cx, "session-row-a", ctrl());
+    assert_eq!(markers(cx), ["a"]);
+    press(cx, "session-row-b", shift());
+    let menu = cx.update(|_, cx| list.read(cx).marking.menu_focus().clone());
+    test_support::request_focus(cx, &menu);
+    test_support::keys(cx, "shift-tab shift-tab");
+    assert_eq!(test_support::focused_id(cx).as_deref(), Some(bulk::STOP_ID));
+    assert!(!stop_disabled(cx));
+    let at = drag_to(cx, "session-row-c", shift());
+    assert_eq!(markers(cx), ["b", "c"]);
+    super::environment_delete_tests::push_failed_hosts_read(&mut fake, cx);
+    assert!(!stop_disabled(cx));
+    assert_eq!(test_support::focused_id(cx).as_deref(), Some(bulk::STOP_ID));
+    release(cx, at, shift());
+    assert!(stop_disabled(cx), "the failed registry now withholds Stop");
 }
 
 /// Why this matters: the wheel moves the rows under a held, still pointer too. A range that did not follow it covered
@@ -255,15 +452,14 @@ fn a_sweep_release_cannot_finish_an_older_plain_press(cx: &mut TestAppContext) {
     assert_eq!(selected(cx).as_deref(), Some("a"));
 }
 
-/// A lost press on the marked bar's Clear button can survive the bar's redraws. Ending a sweep above the list
-/// should clamp the range to the first row without delivering that earlier Clear click.
+/// A lost press on Clear or ⋯ can survive redraws. The sweep's release must both leave the bar alone and
+/// retire the old press. Otherwise the next unrelated release over the button can still finish the click.
 #[gpui::test]
 fn a_sweep_release_on_the_bar_cannot_finish_an_older_clear_press(cx: &mut TestAppContext) {
-    for cancelled in [false, true] {
+    for (selector, cancelled) in [(CLEAR_ID, false), (MENU_TOGGLE_ID, false), (CLEAR_ID, true)] {
         let (_fake, _list, cx) = open_list(cx, fleet(&["a", "b", "c"]));
         click_with(cx, "session-row-a", ctrl());
         assert_eq!(markers(cx), ["a"]);
-        let selector = super::marking::CLEAR_ID;
         press(cx, selector, Modifiers::none());
         press(cx, "session-row-b", shift());
         drag_to(cx, "session-row-c", shift());
@@ -283,7 +479,24 @@ fn a_sweep_release_on_the_bar_cannot_finish_an_older_clear_press(cx: &mut TestAp
         };
         let at = test_support::center(cx, selector);
         release(cx, at, Modifiers::none());
-        assert_eq!(markers(cx), expected, "the release did not activate Clear");
+        assert_eq!(
+            markers(cx),
+            expected,
+            "the release did not activate {selector}"
+        );
+        assert!(!drawn(cx, MENU_ID));
+        assert_eq!(selected(cx).as_deref(), Some("a"));
+
+        // No intervening MouseUp. Even one elsewhere would clear the pending press and hide the bug.
+        press(cx, "session-row-c", Modifiers::none());
+        let at = test_support::center(cx, selector);
+        release(cx, at, Modifiers::none());
+        assert_eq!(
+            markers(cx),
+            expected,
+            "the next release did not activate {selector}"
+        );
+        assert!(!drawn(cx, MENU_ID));
         assert_eq!(selected(cx).as_deref(), Some("a"));
     }
 }

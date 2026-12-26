@@ -65,16 +65,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Never retry automatically and never turn an interrupted take-back into a stop for another turn. From plan
   `chat-answers-match-the-screen`. Plan: `plans/queue/chat-reconnect-and-reload-warnings.md`.
 
-- **Temporarily narrow the displayed sidebar in narrow windows so the whole session pane fits.** When the window is too
-  narrow for the saved sidebar width plus the 320 px session pane, clamp the displayed sidebar width down to its 296 px
-  minimum so terminals, chat views, question forms, and permission requests fit inside the window without silent
-  horizontal clipping; restore the saved sidebar width automatically when room returns, and start divider dragging and
-  keyboard resizing from the displayed width. Keep the existing permission-button visibility check as a backstop, and
-  leave the planned Immediate work sharing the 0.4-second lockout pause and redraw guard between permission buttons and
-  question forms unchanged. Updates the horizontal-scrolling rule in `CONTRACT/desktop-chrome-and-ui.md` and addresses
-  `review_feedback_queue/wide-sidebar-hides-terminal.md`. From plan `chat-answers-match-the-screen`. Plan:
-  `plans/queue/sidebar-width-drag-and-read-state.md`.
-
 - **Refuse plain chat Restart and ended-launch mismatches with both conversation IDs for "Restart with…".** Whenever
   Farhelm saw an unsaved conversation ID on an ended chat agent during catch-up (such as after a failed Delete or a
   disconnect), make plain Restart refuse instead of silently resuming an older saved conversation, naming both the
@@ -104,13 +94,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   unmentioned in a refusal after consecutive failed restarts with an unreachable process. After `keep-typed-messages`
   lands (or fold into it if revised before execution). From plans `direct-history-survives-restart` and
   `failed-restart-keeps-conversation`. Plan: `plans/queue/chat-reconnect-and-reload-warnings.md`.
-
-- **Keep the currently open session read on screen while Farhelm records its new output.** Treat new output on the
-  currently open session as read locally as soon as the automatic read mark is dispatched (synchronously on the store
-  push before redraw) until the helm confirms or refuses it, so the open session never briefly flips to unread and its
-  sidebar menu stays open alongside a steady unread dot and header status line. Keep the helm authoritative if recording
-  fails, and keep an explicit **Mark unread** sticking until the user leaves and returns or new output arrives. From
-  plan `menus-act-on-what-you-chose`. Plan: `plans/queue/sidebar-width-drag-and-read-state.md`.
 
 - **Ignore unmodified Escape and Enter briefly after any menu closes by itself.** Whenever an auto-closing menu
   (session, group, marked-session, right-click context, or host menu, on both Mac and Linux) closes on its own and
@@ -328,13 +311,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   refuse the start when the agent returns an explicit non-text value instead of quietly treating it as omitted. From
   plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
 
-- **Narrow menu and header safety checks so unrelated background updates do not silently drop clicks.** Across host
-  menus, host action prompts, session menus, and the buttons at the top of an open session, narrow the press-safety
-  comparison from the entire host or session state to the fields that affect the control's target, wording,
-  availability, confirmation, or consequences so background updates (such as connection-attempt counts or session
-  activity updates) stop silently dropping clicks. From plan `containers-leave-nothing-behind`. Plan:
-  `plans/queue/sidebar-width-drag-and-read-state.md`.
-
 - **Show a compact active-downloads list with progress, Cancel, and unseen finished results.** Downloads now continue
   after switching sessions or closing a tab, leaving no way to see whether a transfer is progressing or hung, or to
   cancel it from another session. Add one compact, keyboard-accessible list of active downloads reachable from any
@@ -396,15 +372,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   the action will destroy outright (using singular or plural as appropriate, wrapping cleanly in small windows, and
   updating if a session drops out while the dialog is open). From plan `bulk-actions-cover-what-you-see`. Plan:
   `plans/queue/bulk-action-prompts-and-marks.md`.
-
-- **Hold the sidebar header height steady during a Shift-drag.** Keep the header area above the session list at its
-  pre-drag height throughout a Shift-drag so adding sandbox or container buttons does not wrap the bar and push rows
-  downward under the pointer: if no sessions were marked beforehand, show only the live marked count in the sidebar
-  heading's existing height; if sessions were already marked, keep the visible bar as drawn and update only its count so
-  it neither grows nor shrinks mid-drag. Show the full wrapping marked-sessions action bar only after releasing the
-  mouse button, keep the exact selection last highlighted on screen, keep updating the highlighted range on scroll or
-  list changes, and retire the anti-flicker freeze workaround and its accepted gap. From plan
-  `bulk-actions-cover-what-you-see`. Plan: `plans/queue/sidebar-width-drag-and-read-state.md`.
 
 - **Fix unreachable-tab, recovery-card, and failed-close wording across Close, Stop, and tab tooltips.** Combine the
   tab-close wording cleanups into one pass (which can land without waiting for Close's behavioral change):

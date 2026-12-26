@@ -25,7 +25,8 @@
 //!   actions ([`Projection`]), the marked menu's ⋯ (only while a metadata action applies to a marked row) and Clear,
 //!   in place of the order's title, the count, Trash, Templates and New. The cut listing's warning and the failure line
 //!   stay under it. Trash's view and any dialog it opened stay alive; only its button is not drawn. New's shortcut
-//!   still opens the launcher.
+//!   still opens the launcher. During a Shift sweep the heading keeps its height and only the count changes
+//!   ([`PreDragHeader`]).
 //! - **The metadata actions** ([`MetadataAction`]) follow the row menus. Pin and Unpin split marked rows by pin state,
 //!   Mute and Unmute by mute state, and Mark read and Mark unread by the row's seen toggle. The Mute child menu
 //!   supplies one deadline for the eligible rows it opened with. Retired containerized sessions support Delete only
@@ -60,8 +61,9 @@ use farhelm_proto::SessionMuteRequest;
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, Modifiers, ParentElement, Render, Role, ScrollHandle,
-    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
+    IntoElement, Modifiers, ParentElement, Pixels, Render, Role, ScrollHandle,
+    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 
 use super::bulk_environment::DrawnEnvAction;
@@ -396,7 +398,7 @@ impl MetadataAction {
 // ---- What a frame shows ----------------------------------------------------------------------------------------------
 
 /// What one frame shows of the marks while they count ([`project`]).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Projection {
     /// The marked keys among the rows the list shows, in their order: what the frame counts and draws marked.
     pub(super) shown: Rc<[String]>,
@@ -526,6 +528,7 @@ const ENV_VERBS: [Verb; 3] = [Verb::StopAndSuspend, Verb::Suspend, Verb::Resume]
 /// Menu descriptions and bar tooltips disclose the same consequences.
 enum Surface {
     Bar,
+    HeldBar,
     Menu,
 }
 
@@ -590,9 +593,10 @@ impl EnvControl {
         // while the user waits, and what they typed next could reach the open session's terminal. Every other reason
         // disables it, and the menu's item closes with its menu, so it has no focus to keep.
         let checking = unavailable == Some(CHECKING);
-        let drawn = self.frame.capture(action.clone(), disabled, window);
+        let drawn = (!matches!(surface, Surface::HeldBar))
+            .then(|| self.frame.capture(action.clone(), disabled, window));
         let click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            if let Some(action) = drawn.shown() {
+            if let Some(action) = drawn.as_ref().and_then(|drawn| drawn.shown()) {
                 let _ = list.update(cx, |list, cx| {
                     list.close_marked_menu(window, cx);
                     list.bulk_environment(action, window, cx);
@@ -600,14 +604,16 @@ impl EnvControl {
             }
         };
         Some(match surface {
-            Surface::Bar => Button::new(bar_id, label, HoverHelp::tooltip(words), Role::Button)
-                .tier(Tier::Neutral)
-                .toolbar()
-                .busy(checking)
-                .disabled(disabled && !checking)
-                .focus(&self.focus)
-                .on_click(click)
-                .into_any_element(),
+            Surface::Bar | Surface::HeldBar => {
+                Button::new(bar_id, label, HoverHelp::tooltip(words), Role::Button)
+                    .tier(Tier::Neutral)
+                    .toolbar()
+                    .busy(checking)
+                    .disabled(disabled && !checking)
+                    .focus(&self.focus)
+                    .on_click(click)
+                    .into_any_element()
+            }
             Surface::Menu => {
                 let item = MenuItem::new(
                     menu_id,
@@ -631,11 +637,35 @@ impl EnvControl {
     }
 }
 
+/// Wrapping in response to marking would move the rows and could undo the very selection that made the bar wrap.
+/// Keep the last ordinary layout until release. The projection here only decides what to draw, never what to run.
+pub(super) enum PreDragHeader {
+    CountOnly {
+        height: Pixels,
+    },
+    KeepBar {
+        height: Pixels,
+        count_width: Pixels,
+        projection: Box<Projection>,
+    },
+}
+
 /// What the list keeps for the marked bar across frames, for the window's life: the bar's focus handles, owned here so
 /// the marked menu can name its toggle as where closing returns focus whichever frame drew it, the anchor the menu
 /// opens beside, and what the last frame projected ([`project`]), which the row callback, the bar, the menu and a
 /// chosen action read.
 pub(super) struct Kept {
+    /// Height of the title row or marked bar at its last prepaint outside a sweep.
+    pub(super) heading_height: Pixels,
+    /// Reserve this much space while sweeping so a longer count can paint past its box
+    /// without wrapping the buttons onto another line.
+    count_width: Pixels,
+    /// Unlike the environment actions, Stop, Delete and Restart/Replace get their availability at draw time.
+    /// Keep just their appearance while sweeping so a push can't disable a focused button and drop focus.
+    stop_unavailable: Option<&'static str>,
+    delete_unavailable: Option<&'static str>,
+    start_unavailable: Option<&'static str>,
+    start_busy: bool,
     /// "N marked"'s handle. Not a tab stop: Tab skips the count, as the old `tabindex="-1"` did, but the app moves
     /// focus there when the bulk question is confirmed.
     count_focus: FocusHandle,
@@ -652,6 +682,9 @@ pub(super) struct Kept {
     /// Restart/Replace's offer records whether a host change or the absence of eligible rows held it back.
     start_frame: ActionFrame<bulk::DrawnStart, bool>,
     environment: [EnvControl; 3],
+    /// Clear and ⋯ act on the live marks. They share only the wait for the ordinary bar
+    /// to appear again after a sweep, independent of any lifecycle action's availability.
+    local_frame: ActionFrame<()>,
     /// The ⋯ toggle's handle, a tab stop.
     menu_focus: FocusHandle,
     /// Clear's handle, a tab stop.
@@ -670,6 +703,35 @@ pub(super) struct Kept {
 }
 
 impl Kept {
+    /// Invalidate the buttons here, even if the release comes before another draw. A later press needs a frame
+    /// showing the final selection, including when that selection happens to match the old one.
+    pub(super) fn begin_sweep(&mut self) -> PreDragHeader {
+        self.local_frame.clear();
+        self.stop_frame.clear();
+        self.delete_frame.clear();
+        self.start_frame.clear();
+        for control in &mut self.environment {
+            control.frame.clear();
+        }
+        let height = self.heading_height;
+        match &self.projection {
+            Some(projection) if !projection.shown.is_empty() => PreDragHeader::KeepBar {
+                height,
+                count_width: self.count_width,
+                projection: Box::new(projection.clone()),
+            },
+            _ => PreDragHeader::CountOnly { height },
+        }
+    }
+
+    /// Read the current frame at the press. A handler drawn before a sweep can still hold
+    /// an old, already presented snapshot when the sweep invalidates it.
+    fn local_controls_shown(&self) -> bool {
+        self.local_frame
+            .current()
+            .is_some_and(|frame| frame.shown().is_some())
+    }
+
     /// The sidebar is showing an available listing, even if it has no marks right now.
     pub(super) fn can_mark(&self) -> bool {
         self.projection.is_some()
@@ -678,6 +740,13 @@ impl Kept {
     /// The bar's state before anything is marked.
     pub(super) fn new(cx: &mut App) -> Kept {
         Kept {
+            heading_height: px(0.),
+            count_width: px(0.),
+            local_frame: ActionFrame::default(),
+            stop_unavailable: None,
+            delete_unavailable: None,
+            start_unavailable: None,
+            start_busy: false,
             count_focus: cx.focus_handle(),
             stop_focus: cx.focus_handle().tab_stop(true),
             delete_focus: cx.focus_handle().tab_stop(true),
@@ -823,6 +892,7 @@ impl SessionList {
             .is_none_or(|frame| frame.shown.is_empty())
         {
             self.marking.delete_frame.clear();
+            self.marking.local_frame.clear();
         }
         self.marking.projection = projection;
     }
@@ -917,25 +987,39 @@ const MENU_NAME: &str = "Marked session actions";
 const PANEL_WIDTH: f32 = 246.;
 
 impl SessionList {
-    /// The heading's band while marks are effective (`.marked-bar`). The lifecycle actions wrap with the count,
-    /// metadata and Clear so even a mixed selection fits the narrow sidebar. `None`
-    /// while no mark is effective, when the heading is drawn instead. Each lifecycle button captures the targets and
-    /// consent supplied by this store at draw time, so a press delivered before the next redraw uses the same guards
-    /// as the presented bar.
+    /// The marked bar replaces the title while marks are effective. Normally each lifecycle button captures its
+    /// targets and consent at draw time, so even a press before the next redraw uses the guards the user saw.
+    /// During a sweep only the count follows the new projection. Buttons still drawn keep their focus handles,
+    /// with no action to run until the user sees the bar for the final selection.
     pub(super) fn marked_bar(
         &mut self,
+        held: Option<&PreDragHeader>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let count = self.marking.shown().len();
-        if count == 0 {
+        let Some(live) = self.marking.projection.as_ref() else {
+            self.marking.anchor = None;
+            return None;
+        };
+        let count = live.shown.len();
+        if count == 0 && held.is_none() {
             self.marking.anchor = None;
             return None;
         }
         let palette = theme::palette(cx);
         let words = format!("{count} marked");
+        let mut bar = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(TOOLBAR_ACTION_GAP)
+            .min_w_0()
+            .py(metrics::LIST_HEADING_PAD.0)
+            .px(metrics::LIST_HEADING_PAD.1)
+            .bg(theme::color(palette.bg_2));
         // `.marked-count`: 13 pixels, semibold, on one line, pushing the controls after it to the band's end.
-        let count = focus::track(
+        let mut count = focus::track(
             div().id(COUNT_ID).debug_selector(|| COUNT_ID.into()),
             &self.marking.count_focus,
             focus::OnPress::Keep,
@@ -948,9 +1032,43 @@ impl SessionList {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::color(palette.fg_0))
         .child(words);
+        let projection = match held {
+            Some(PreDragHeader::CountOnly { height }) => {
+                self.marking.anchor = None;
+                return Some(
+                    bar.h(*height)
+                        .overflow_hidden()
+                        .child(count)
+                        .into_any_element(),
+                );
+            }
+            Some(PreDragHeader::KeepBar {
+                height,
+                count_width,
+                projection,
+            }) => {
+                // Reserve the original count's place in the flex line, leaving the text free to paint a wider number.
+                count = count.w(*count_width).min_w_0().flex_none();
+                bar = bar.h(*height).overflow_hidden();
+                projection.as_ref()
+            }
+            None => {
+                // The count is always the first child. Its auto margin belongs to the space before the buttons.
+                let list = cx.weak_entity();
+                bar = bar.on_children_prepainted(move |bounds, _, cx| {
+                    if let Some(count) = bounds.first() {
+                        let _ =
+                            list.update(cx, |list, _| list.marking.count_width = count.size.width);
+                    }
+                });
+                live
+            }
+        };
+        let active = held.is_none();
+        let offers_menu = !projection.offers.is_empty();
         // Stop and Delete can be unavailable even when offered. Keep the reason on the control.
-        let offers_stop = self.marking.offers_stop();
-        let shown = self.marking.shown();
+        let offers_stop = projection.stop;
+        let shown = &projection.shown;
         let store = session::current_store(cx)?;
         let collections = store.read(cx).collections();
         let lifecycle = [
@@ -961,6 +1079,7 @@ impl SessionList {
                 Tier::Neutral,
                 &self.marking.stop_focus,
                 &mut self.marking.stop_frame,
+                &mut self.marking.stop_unavailable,
             ),
             (
                 bulk::Lifecycle::Delete,
@@ -969,15 +1088,18 @@ impl SessionList {
                 Tier::Danger,
                 &self.marking.delete_focus,
                 &mut self.marking.delete_frame,
+                &mut self.marking.delete_unavailable,
             ),
         ]
         .into_iter()
         .filter(|(action, ..)| offers_stop || *action != bulk::Lifecycle::Stop)
-        .map(|(action, id, help, tier, focus, frame)| {
-            let drawn =
-                bulk::DrawnAction::capture(action, &shown, store.entity_id(), collections, cx);
-            let unavailable = drawn.unavailable();
-            let drawn = frame.capture(drawn, unavailable.is_some(), window);
+        .map(|(action, id, help, tier, focus, frame, unavailable)| {
+            let drawn = active.then(|| {
+                let drawn =
+                    bulk::DrawnAction::capture(action, shown, store.entity_id(), collections, cx);
+                *unavailable = drawn.unavailable();
+                frame.capture(drawn, unavailable.is_some(), window)
+            });
             let list = cx.weak_entity();
             let help = unavailable.unwrap_or(help);
             Button::new(id, action.label(), HoverHelp::tooltip(help), Role::Button)
@@ -986,7 +1108,7 @@ impl SessionList {
                 .disabled(unavailable.is_some())
                 .focus(focus)
                 .on_click(move |_, window, cx| {
-                    if let Some(drawn) = drawn.shown() {
+                    if let Some(drawn) = drawn.as_ref().and_then(|drawn| drawn.shown()) {
                         let _ = list.update(cx, |list, cx| {
                             list.bulk_lifecycle(action, drawn, window, cx)
                         });
@@ -1000,14 +1122,19 @@ impl SessionList {
         // header's Restart and Replace wait for one; a press that beats that frame leaves each row the same reason.
         // While no marked session could start from here, it is drawn unavailable and says why, as Stop and Delete do
         // while every environment they would act on is being deleted.
-        let start = self.marking.offers_start().then(|| {
-            let drawn = bulk::DrawnStart::capture(&shown, store.entity_id(), collections, cx);
-            let wait = menu::launch_wait(cx);
-            let unavailable = wait.or_else(|| drawn.unavailable());
-            let drawn = self
-                .marking
-                .start_frame
-                .capture(drawn, unavailable.is_some(), window);
+        let start = projection.start.then(|| {
+            let drawn = active.then(|| {
+                let drawn = bulk::DrawnStart::capture(shown, store.entity_id(), collections, cx);
+                let wait = menu::launch_wait(cx);
+                self.marking.start_busy = wait.is_some();
+                self.marking.start_unavailable = wait.or_else(|| drawn.unavailable());
+                self.marking.start_frame.capture(
+                    drawn,
+                    self.marking.start_unavailable.is_some(),
+                    window,
+                )
+            });
+            let unavailable = self.marking.start_unavailable;
             let list = cx.weak_entity();
             let help = unavailable.unwrap_or(bulk::START_HELP);
             Button::new(
@@ -1018,24 +1145,25 @@ impl SessionList {
             )
             .tier(Tier::Neutral)
             .toolbar()
-            .busy(wait.is_some())
-            .disabled(wait.is_none() && unavailable.is_some())
+            .busy(self.marking.start_busy)
+            .disabled(!self.marking.start_busy && unavailable.is_some())
             .focus(&self.marking.start_focus)
             .on_click(move |_, window, cx| {
-                if let Some(drawn) = drawn.shown() {
+                if let Some(drawn) = drawn.as_ref().and_then(|drawn| drawn.shown()) {
                     let _ = list.update(cx, |list, cx| list.bulk_start(drawn, window, cx));
                 }
             })
             .into_any_element()
         });
         let mut environment = Vec::new();
-        if let Some(projection) = &self.marking.projection {
-            for control in &mut self.marking.environment {
-                if let Some(button) =
-                    control.draw(projection, Surface::Bar, cx.weak_entity(), window)
-                {
-                    environment.push(button);
-                }
+        for control in &mut self.marking.environment {
+            let surface = if active {
+                Surface::Bar
+            } else {
+                Surface::HeldBar
+            };
+            if let Some(button) = control.draw(projection, surface, cx.weak_entity(), window) {
+                environment.push(button);
             }
         }
         // Restart/Replace stays beside Stop. Delete always comes last.
@@ -1046,7 +1174,10 @@ impl SessionList {
             .chain(environment)
             .chain(delete)
             .collect();
-        let toggle = (!self.marking.offers().is_empty()).then(|| {
+        if active {
+            self.marking.local_frame.capture((), (), window);
+        }
+        let toggle = offers_menu.then(|| {
             // Beside the toggle, as the row menu opens and as the old flyout stood out past the sidebar's edge, so the
             // menu covers the session pane rather than the rows it acts on.
             let anchor = Anchor::for_element("session-marked-menu-anchor", window, cx).beside();
@@ -1065,12 +1196,25 @@ impl SessionList {
             .square(px(HEADING_ICON_SIDE))
             .expanded(open)
             .focus(&self.marking.menu_focus)
-            // Down and Up open the closed menu on its first or last item, as the old toggle did.
-            .on_key_down(toggle_arrow_keys(move |start, window, cx| {
-                let _ = keyed.update(cx, |list, cx| list.open_marked_menu(start, window, cx));
-            }))
+            .when(active, |toggle| {
+                toggle
+                    // Down and Up open the closed menu on its first or last item, as the old toggle did.
+                    .on_key_down(toggle_arrow_keys(move |start, window, cx| {
+                        let _ = keyed.update(cx, |list, cx| {
+                            if list.marking.local_controls_shown() {
+                                list.open_marked_menu(start, window, cx);
+                            }
+                        });
+                    }))
+            })
+            // Both this toggle and Clear need a click listener even while inert. Otherwise
+            // GPUI skips mouse-up cleanup and a lost press can fire after the sweep.
             .on_click(move |_, window, cx| {
-                let _ = clicked.update(cx, |list, cx| list.toggle_marked_menu(window, cx));
+                let _ = clicked.update(cx, |list, cx| {
+                    if list.marking.local_controls_shown() {
+                        list.toggle_marked_menu(window, cx);
+                    }
+                });
             });
             div().relative().child(toggle).child(anchor.track())
         });
@@ -1089,21 +1233,15 @@ impl SessionList {
         .square(px(HEADING_ICON_SIDE))
         .focus(&self.marking.clear_focus)
         .on_click(move |_, _, cx| {
-            let _ = cleared.update(cx, |list, cx| list.clear_marks(cx));
+            let _ = cleared.update(cx, |list, cx| {
+                if list.marking.local_controls_shown() {
+                    list.clear_marks(cx);
+                }
+            });
         });
         Some(
-            div()
-                .id("session-marked-bar")
+            bar.id("session-marked-bar")
                 .debug_selector(|| "session-marked-bar".into())
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(TOOLBAR_ACTION_GAP)
-                .min_w_0()
-                .py(metrics::LIST_HEADING_PAD.0)
-                .px(metrics::LIST_HEADING_PAD.1)
-                .bg(theme::color(palette.bg_2))
                 .child(count)
                 .children(lifecycle)
                 .children(toggle)

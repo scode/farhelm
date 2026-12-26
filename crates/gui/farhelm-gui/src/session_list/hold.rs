@@ -302,11 +302,7 @@ pub(super) fn area(rows: Stateful<Div>, list: &WeakEntity<SessionList>) -> State
             let _ = pressed.update(cx, |list, cx| list.pointer_activity(cx));
         })
         .on_scroll(move |_, _, cx| {
-            let _ = scrolled.update(cx, |list, cx| {
-                list.pointer_activity(cx);
-                // Not part of the activity itself: a still pointer counts as active too, and only a scroll moves rows.
-                list.pin_drag(cx).borrow_mut().sweep_may_go_back();
-            });
+            let _ = scrolled.update(cx, |list, cx| list.pointer_activity(cx));
         })
 }
 
