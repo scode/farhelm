@@ -286,8 +286,8 @@ linux/host-filter-empty--dark.png 8e10ac4c78c1be230f29f076ef516ad8044dc586
 linux/host-filter-empty--light.png d922587bdcfd480f0c26736e73533f8c830670f1
 linux/host-mac-update-app-refusal--dark.png 71fc4df39f1e162d4b66b8b591995e4370f84e43
 linux/host-mac-update-app-refusal--light.png b7f4768c0814e3a50a64ece990dee830bc3c1589
-linux/host-menu--dark.png 818492b347d0e1972466a834508e1e17c6e8d8ce
-linux/host-menu--light.png b5668c7e289373f81e49e6e805fea6660144bd6b
+linux/host-menu--dark.png c0580a63321857521670b299a114e7dbf40b5f6b
+linux/host-menu--light.png f92f1918684a78c8f94e442055dfece7bf3e0cca
 linux/host-progress-card--dark.png 9263ed4b44e1fcacf8a0c0365ac523519a3ac3fb
 linux/host-progress-card--light.png 391671d3618fc6832fe64319e6df54a51f9a4870
 linux/host-progress-card-preview--dark.png 136d89d2fc88a62f5dfdeea1a91f19f50893ca56
@@ -316,8 +316,8 @@ linux/host-suspend-confirmation--dark.png 975cb8a0477dad44b5bc95c771cfb7f7b7db1e
 linux/host-suspend-confirmation--light.png 5a65c7e3c06fe2779654dc4dcb3737b6530cad9e
 linux/host-text--dark.png af7fa4209ae4458e9d684517bad101ffe36ad55b
 linux/host-text--light.png ba38a91aa30802f8c2c56fc93ebb53d8c2b744b6
-linux/host-uninstall-confirmation--dark.png 892bb44c0e17908271632e357538dac7ffc787ce
-linux/host-uninstall-confirmation--light.png 814edd54154b0992d33336e87a8f116ae2f27e28
+linux/host-uninstall-confirmation--dark.png e7cf365d4dd3b6e5e5f4bb020308c48dce9a8601
+linux/host-uninstall-confirmation--light.png ab9bff345491cecf725e9cb0feda7d41d2f0fd72
 linux/host-uninstall-mac-missing-date--dark.png 48fd0e279bea9cb0072ab1a67a74f10da9b9a51a
 linux/host-uninstall-mac-missing-date--light.png 3dc97c305f2b0511a06f392df8afc74d13774a22
 linux/host-uninstall-refusal--dark.png dae05899eb0e5ce1e5bc92b2700f62c1711591d3

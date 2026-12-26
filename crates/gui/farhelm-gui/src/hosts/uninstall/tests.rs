@@ -83,10 +83,19 @@ pub(crate) fn reference_steps() -> PlanSteps {
                 "Remove the install directory",
                 &["~/.local/lib/farhelm"],
             ),
-            step("forget-host", "Remove the host from the list", &[]),
+            PlanStep {
+                explanation: Some(
+                    "Farhelm forgets the host's name, icon, color, permissions, checkout settings, \
+                     credential choices, tunnels, recent folders and recent setups. Its sessions (including \
+                     ended ones) leave the session list and lose their groups, pins, mutes and read marks. \
+                     For container templates that use this host, pick a host again."
+                        .into(),
+                ),
+                ..step("forget-host", "Remove the host from the list", &[])
+            },
         ],
         kept: Some(format!(
-            "Kept: the host's Farhelm data in {KEPT}. Deleting that folder by hand removes the data too."
+            "Farhelm data, including session data, stays on the host in {KEPT}. Deleting that folder by hand removes the data too."
         )),
     }
 }
@@ -208,9 +217,13 @@ fn work(cx: &mut VisualTestContext) -> Option<Work> {
     })
 }
 
-/// The full sentence the removal notice names `build-box`'s removal with: its accessible name and hover.
-const NOTICE: &str = "Farhelm was removed from build-box. Its data is still in /home/dev/.local/state/farhelm on \
-                      that host.";
+/// The full notice must name both the surviving folder and the local losses.
+const NOTICE: &str = "Farhelm was removed from build-box. Its data is still in \
+                      /home/dev/.local/state/farhelm on that host. This includes session data.\n\n\
+                      Farhelm forgot the host's name, icon, color, permissions, checkout settings, \
+                      credential choices, tunnels, recent folders and recent setups. Its sessions (including \
+                      ended ones) left the session list and lost their groups, pins, mutes and read marks. \
+                      For container templates that used this host, pick a host again.";
 
 // ---- The whole path --------------------------------------------------------------------------------------------------
 
@@ -240,13 +253,14 @@ fn enter_on_a_late_host_question_changes_nothing(cx: &mut TestAppContext) {
 /// expands once to show the helm's steps"; success removes the host from the list, and "The window that confirmed shows
 /// the notice; its hover text names the kept data directory, a copy control copies that path, and × dismisses it." This
 /// is the whole path, the old "uninstall-remote-host" and "uninstall-progress-inline" cases. Specified: `build-box`'s
-/// menu offers Uninstall ("Remove Farhelm from this host, keeping its data"); choosing it sends the plan request
+/// menu offers Uninstall ("Remove Farhelm but keep its data on the host"); choosing it sends the plan request
 /// without a body under the host's key, the row reading "Uninstalling…" with no step list; the plan opens "Uninstall
-/// Farhelm · build-box" with its kept note and focus on Cancel; Uninstall closes it and sends the plan's id; with
+/// Farhelm · build-box" with focus on Cancel. It must show the local losses alongside the folder that stays,
+/// so users can decide before they lose their settings. Uninstall closes it and sends the plan's id. With
 /// the run pushed the row reads "Uninstalling: 1 of 6 steps done, now Remove the systemd user unit" and opens on
 /// "Uninstall provisioning Running"; once the registry drops the host the panel shows the notice, "Removed from
-/// build-box · data kept" on screen and the full sentence as its name, Copy puts the kept path on the clipboard, and ×
-/// hides it.
+/// build-box · data kept" on screen. Its accessible name includes both parts of the result.
+/// Copy puts the kept path on the clipboard and × hides the notice.
 #[gpui::test]
 fn the_menus_uninstall_plans_asks_runs_and_leaves_a_notice(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx);
@@ -277,6 +291,16 @@ fn the_menus_uninstall_plans_asks_runs_and_leaves_a_notice(cx: &mut TestAppConte
     assert_eq!(
         label(cx, "plan-kept").as_deref(),
         reference_steps().kept.as_deref()
+    );
+    assert_eq!(
+        label(cx, "setup-plan-explanation-forget-host").as_deref(),
+        reference_steps()
+            .steps
+            .last()
+            .unwrap()
+            .explanation
+            .as_deref(),
+        "the local losses must be visible before confirmation"
     );
     assert_eq!(
         label(cx, "plan-warning"),

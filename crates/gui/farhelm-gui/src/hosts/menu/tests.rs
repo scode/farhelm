@@ -120,7 +120,7 @@ fn painted(nodes: &[DriverNode]) -> String {
 /// Its header names the host and where it is, and focus starts on its first command, Retry, as the old menu's did.
 /// Specified: a click on `build-box`'s toggle opens the menu beside it, named "Host actions for build-box", its header
 /// reading "dev@build-box · Farhelm 0.0.0-unreleased", offering Retry, which holds focus, Update, then Settings, then
-/// Uninstall ("Remove Farhelm from this host, keeping its data") and Remove ("Forget this host"); Escape closes it with
+/// Uninstall ("Remove Farhelm but keep its data on the host") and Remove ("Forget this host"); Escape closes it with
 /// focus on the toggle. (That Update and Remove act is `hosts::update`'s and
 /// `hosts::remove`'s tests'.)
 #[gpui::test]
@@ -160,7 +160,7 @@ fn a_remote_hosts_toggle_opens_a_menu_starting_on_retry(cx: &mut TestAppContext)
         ),
         (Some(Role::MenuItem), Some("Uninstall".to_owned()))
     );
-    assert!(painted(&nodes).contains("Remove Farhelm from this host, keeping its data"));
+    assert!(painted(&nodes).contains("Remove Farhelm but keep its data on the host"));
     assert!(
         bounds(cx, "host-menu-uninstall").origin.y > bounds(cx, "host-menu-settings").origin.y
             && bounds(cx, "host-menu-remove").origin.y > bounds(cx, "host-menu-uninstall").origin.y,

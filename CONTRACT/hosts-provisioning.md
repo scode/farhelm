@@ -112,7 +112,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 - R-GW9SV: Removing Farhelm from a remote host is the uninstall item in that host's menu, with no command-line
   counterpart.
 - R-D9RM5: Uninstall shows its plan, naming each path, before touching the host, and changes nothing until confirmed;
-  the data directory and the hook files Farhelm set up for agents stay (plan contents in detail).
+  the data directory and the hook files Farhelm set up for agents stay, and the plan says what this Farhelm forgets
+  (plan contents in detail).
 - R-8TA7N: When terminal hosts or agent hosts cannot be confirmed ended, uninstall keeps the lib directory and leaves
   the host listed for a retry.
 - R-YWC78: Uninstall has no tmux step: an earlier release's private tmux server that outlived a supervisor stopped
@@ -134,7 +135,7 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   or images on a connected host, and offer Remove for host states the list already shows as broken and when that refusal
   is for a host that is not connected.
 - R-8E8F5: A successful uninstall removes the host and its cached sessions from the list and shows a dismissible
-  one-line notice naming the kept data directory.
+  one-line notice whose help names the kept data directory and what this Farhelm forgot.
 - R-C8FF5: A partly failed uninstall keeps the host listed and continues on retry; an offline retry needs the unit file
   or plist gone and the unit not running or the job not loaded. The offline retry's confirmation says that sessions
   couldn't be checked and any still running will end.
@@ -502,7 +503,10 @@ terminal hosts and agent hosts are ended; Farhelm's private lib directory with t
 tmux binary an earlier release left there. Each file or directory is named by its path on the host, hosts without their
 socket paths. The host's Farhelm data directory stays, named by its path, with a note that deleting it by hand removes
 the data too. The hook files Farhelm set up for Grok and Antigravity (R-HR0F4) stay too; when they exist in their
-standard places, the plan names them and says how to delete them.
+standard places, the plan names them and says how to delete them. The last step explains that this Farhelm forgets the
+host's settings, recent folders and recent setups, that its sessions, ended ones included, leave the list and lose their
+groups, pins, mutes and read marks, and that container templates using the host need another one. The note about the
+data directory says that session data stays there. Neither promises that setting the host up again brings anything back.
 
 Accepted gap: a Grok hook file under a custom `GROK_HOME` is not found or named.
 
@@ -593,8 +597,9 @@ test:crates/farhelm-helm/src/provisioning/http.rs::only_typed_uninstall_remedy_s
 
 ### R-8E8F5: A successful uninstall
 
-The host goes as removing it does. The window that confirmed shows the notice; its hover text names the kept data
-directory, a copy control copies that path, and × dismisses it.
+The host goes as removing it does. The window that confirmed shows the notice; its hover text and accessible name give
+the kept data directory and the same local losses as the plan (R-D9RM5), a copy control copies that path, and ×
+dismisses it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::the_menus_uninstall_plans_asks_runs_and_leaves_a_notice,

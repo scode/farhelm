@@ -168,19 +168,6 @@
   throughout.
 - Execution: planned in `plans/queue/preserve-answer.md`
 
-## uninstall-hides-lost-settings-and-sessions.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by code inspection. Uninstall uses the same local removal and says host data stays. Ended
-  sessions vanish locally. What a reinstall lists was not tested. No live reproduction.
-- Decision: On 2026-12-26, “When you import settings or change hosts, what should Farhelm keep?” settled six items. The
-  maintainer chose “Explain what changes — Say what disappears here and what stays on the host, including how to clear
-  keys. Ask before Adopt or Take over, whichever way you start. Warn about import losses. Medium change.” Disclose the
-  local losses when uninstalling a remote host. Keep R-8E8F5, R-D9RM5, R-790N1.
-- Completion criteria: Explain which host settings, session organization and ended session listings disappear locally,
-  and distinguish these from the retained data folder on the host. Make no promise of restoration.
-- Execution: planned in `plans/queue/uninstall-local-loss.md`
-
 ## uninstall-leaves-tokens-unmentioned.md
 
 - Outcome: `fix code`

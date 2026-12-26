@@ -10083,7 +10083,9 @@ master.touch()
     /// state directory for the hosts. The confirmation names the unit, the
     /// unit file and the lib directory by their concrete paths, says it is an
     /// uninstall from that destination, says the lib directory goes with
-    /// everything in it, and ends by naming the kept state directory, then
+    /// everything in it, and distinguishes the local settings and listings
+    /// that disappear from the session data left on the host. It names
+    /// the kept state directory, then
     /// the hooks Farhelm set up for Grok and Antigravity when the host has
     /// them in their standard places, with how to delete them. It
     /// has no warning about unchecked sessions, since they were checked. The
@@ -10140,7 +10142,11 @@ master.touch()
                     "  {}\n",
                     "  The Farhelm binary, and anything else in that directory, is removed.\n",
                     "- Remove the host from the list\n",
-                    "Kept: the host's Farhelm data in {}. Deleting that folder by hand removes the data too.\n",
+                    "  Farhelm forgets the host's name, icon, color, permissions, checkout settings, ",
+                    "credential choices, tunnels, recent folders and recent setups. Its sessions (including ",
+                    "ended ones) leave the session list and lose their groups, pins, mutes and read marks. ",
+                    "For container templates that use this host, pick a host again.\n",
+                    "Farhelm data, including session data, stays on the host in {}. Deleting that folder by hand removes the data too.\n",
                 ),
                 unit.display(),
                 lib.display(),

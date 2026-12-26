@@ -453,7 +453,17 @@ impl ProvisioningAction {
                         .to_string(),
                 ),
             ),
-            Self::ForgetHost => ("Remove the host from the list", vec![], None),
+            Self::ForgetHost => (
+                "Remove the host from the list",
+                vec![],
+                Some(
+                    "Farhelm forgets the host's name, icon, color, permissions, checkout settings, \
+                     credential choices, tunnels, recent folders and recent setups. Its sessions (including \
+                     ended ones) leave the session list and lose their groups, pins, mutes and read marks. \
+                     For container templates that use this host, pick a host again."
+                        .to_string(),
+                ),
+            ),
         };
         PlanStep {
             id: self.label().to_string(),
@@ -608,8 +618,8 @@ impl ProvisioningPlan {
         );
         let kept = (self.operation == ProvisioningOperation::Uninstall).then(|| {
             let mut kept = format!(
-                "Kept: the host's Farhelm data in {}. Deleting that folder by hand removes the \
-                 data too.",
+                "Farhelm data, including session data, stays on the host in {}. Deleting that folder by hand \
+                 removes the data too.",
                 self.state_dir.display()
             );
             for (kind, path) in &self.kept_hooks {
@@ -1367,7 +1377,7 @@ mod macos_plan_tests {
             ]
         );
         let text = plan.confirmation();
-        assert!(text.contains("Kept: the host's Farhelm data"));
+        assert!(text.contains("Farhelm data, including session data, stays on the host in"));
         assert!(!text.contains("tmux") && !text.contains("systemd"));
         assert_eq!(plan.steps().warning, None, "sessions were checked");
         assert!(!text.contains(SESSIONS_UNCHECKED), "{text}");
