@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`sandbox-template-places`](reports/sandbox-template-places.report.md) landed 2026-12-24 in #6091, #6092: Treat the Tensorlake account and container hosts alike as places in templates, remembered defaults and launch checks, and tell agents which flag a container-only recipe needs.
 - [`require-systemd-linux`](reports/require-systemd-linux.report.md) landed 2026-12-24 in #6096, #6097, #6098, #6104: Refuse to start or restart a session or open a terminal tab on Linux without a working systemd user manager.
 - [`direct-agent-compact-prompt`](reports/direct-agent-compact-prompt.report.md) landed 2026-12-24 in #6106, #6107: Bottom-align short Farhelm-interface conversations and join Model, Effort, and Permissions into a compact prompt top rule with a green elbow and block caret.
 - [`direct-agent-adaptive-table-widths`](reports/direct-agent-adaptive-table-widths.report.md) landed 2026-12-24 in #6110, #6111: Adapt Farhelm-interface reply table column widths as complete rows arrive, using spare space first and settling identically on closure and replay.
