@@ -12129,6 +12129,9 @@ pub(crate) struct StandInAgentHost {
 enum OnRead {
     /// End the connection and go on serving new ones.
     HangUp,
+    /// Report one byte still to read, but send these out-of-order records
+    /// instead. Each record is a valid frame on its own.
+    BrokenReplay(Vec<u8>),
     /// Go for good, having sent this checkpoint and none of the output its
     /// `Info` says follows: a host that dies while a client catches up.
     SendCheckpointAndDie(Vec<u8>),
@@ -12198,7 +12201,7 @@ impl StandInAgentHost {
         let path = socket.to_path_buf();
         let end = match on_read {
             OnRead::HangUp | OnRead::Follow(..) | OnRead::DieAtSecondInfo => 0,
-            OnRead::SendCheckpointAndDie(_) => 1,
+            OnRead::SendCheckpointAndDie(_) | OnRead::BrokenReplay(_) => 1,
         };
         let task = tokio::spawn(async move {
             loop {
@@ -12220,6 +12223,10 @@ impl StandInAgentHost {
                             asked += 1;
                         }
                         let reply = match (message, &on_read) {
+                            (Some(ClientMessage::Read(_)), OnRead::BrokenReplay(records)) => {
+                                stream.write_all(records).await.unwrap();
+                                return;
+                            }
                             (Some(ClientMessage::Info), OnRead::Follow(_, infos)) => {
                                 HostMessage::InfoReply(infos[usize::from(asked > 1)].clone())
                             }
@@ -12795,13 +12802,12 @@ async fn a_host_read_during_a_load_gives_the_history_set_aside() {
 }
 
 /// Why: a Restart waits on this read with nothing stopped yet, so a host
-/// that hangs must end it, and as something another try may cure: calling it
-/// unreadable would send the user to Delete, which loses the conversation
-/// (R-BQ832, R-0GZCQ).
+/// that hangs must end it as something another try may cure. A lost
+/// connection doesn't establish that the process exited (R-BQ832).
 ///
 /// Specified: a host that stops answering once it is asked for its output
-/// gives "not now" naming the time limit; one that closes the connection
-/// instead gives "not now" too; and one without any checkpoint is unusable.
+/// gives "not now" naming the timeout. Closing the connection gives
+/// "not now" naming the loss. A missing checkpoint is permanent.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
     let dir = farhelm_teststate::tempdir().expect("state directory");
@@ -12812,9 +12818,11 @@ async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
 
     let (connection, info) = connect().await.expect("the stand-in answers");
     let hung_up = read_host_run(connection, &info, kind, WAIT).await;
-    assert!(
-        matches!(hung_up, Err(HostRunUnread::NotNow(_))),
-        "{hung_up:?}"
+    assert_eq!(
+        hung_up,
+        Err(HostRunUnread::NotNow(
+            "Farhelm lost its connection to the process holding the conversation history".into()
+        ))
     );
 
     let (connection, info) = connect().await.expect("the stand-in answers");
@@ -12822,9 +12830,11 @@ async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
         .mute
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let hung = read_host_run(connection, &info, kind, Duration::from_millis(200)).await;
-    assert!(
-        matches!(&hung, Err(HostRunUnread::NotNow(why)) if why.contains("timed out")),
-        "{hung:?}"
+    assert_eq!(
+        hung,
+        Err(HostRunUnread::NotNow(
+            "The process holding the conversation history didn't answer in time".into()
+        ))
     );
 
     stand_in
@@ -12840,6 +12850,49 @@ async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
         })
     );
     stand_in.task.abort();
+}
+
+/// Restart must refuse an inconsistent replay without quoting its contents.
+/// Output where the initial checkpoint belongs could include a private
+/// message. A second, different checkpoint means the history changed
+/// underneath the reader. Neither failure proves the process exited.
+#[tokio::test]
+async fn a_broken_replay_does_not_quote_the_conversation_in_the_refusal() {
+    use agent_host::protocol::{HostMessage, encode_host};
+
+    let output = encode_host(&HostMessage::Output {
+        offset: 0,
+        stream: Stream::Stdout,
+        data: b"x".to_vec(),
+    });
+    let checkpoint = |seq| {
+        encode_host(&HostMessage::CheckpointRecord {
+            seq,
+            offset: 0,
+            blob: launch(None),
+        })
+    };
+    for records in [output, [checkpoint(1), checkpoint(2)].concat()] {
+        let dir = farhelm_teststate::tempdir().unwrap();
+        let socket = dir.path().join("host");
+        let host =
+            StandInAgentHost::answering(&socket, b"tag".to_vec(), 1, OnRead::BrokenReplay(records));
+        let (connection, info) = AgentConnection::connect_with(&socket, ClientDeadlines::default())
+            .await
+            .unwrap();
+        assert_eq!(info.checkpoint_seq, 1);
+        assert!(
+            info.end > info.checkpoint_offset,
+            "the reader must ask for the tail"
+        );
+        assert_eq!(
+            read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT).await,
+            Err(HostRunUnread::NotNow(
+                "Farhelm couldn't read the conversation history from the process holding it".into()
+            ))
+        );
+        host.task.abort();
+    }
 }
 
 /// A runtime whose host answered, gave it `core`'s state as its checkpoint,
