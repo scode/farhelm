@@ -62,26 +62,26 @@ links are found and followed.
 - R-40VYY: Focus on the surface's handle forwards to the prompt editor (or the transcript scroll stop once closed); an
   inert surface keeps none. With a form in the editor's place (R-YC4WY), it goes to the editor until the user takes the
   form up, then to the form.
-- R-7Q1B1: Transcript, permission details and the upload strip each have a named scroll stop; Shift+Tab from the editor
-  reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group
-  headers, body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing answers
-  scroll from their buttons even while busy. Only fully visible, presented options can answer. A reply table's controls
-  come before the transcript in forward Tab order and hand focus back to it when they disappear, and a table's stop
-  splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and
-  buttons as ordinary stops. Page Up, Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF).
+- R-7Q1B1: Transcript, permission details, the upload strip and the escaped copy of a draft (R-67S0N) each have a named
+  scroll stop; Shift+Tab from the editor reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown
+  scroll from the editor. Fold rows, group headers, body toggles, link labels, shortened paths and the surface handle
+  are not tab stops. Overflowing answers scroll from their buttons even while busy. Only fully visible, presented
+  options can answer. A reply table's controls come before the transcript in forward Tab order and hand focus back to it
+  when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more named stop that
+  scrolls, with its steps, text field and buttons as ordinary stops. Page Up, Page Down, Home and End scroll the upload
+  strip from Copy and Dismiss (R-4QMTF).
 
 **The slash-command menu**
 
-- R-51AQN: Beyond R-QHC43, the never-focus slash popover opens only on user edits of a one-line `/` draft, separates
-  Farhelm's built-ins from agent-advertised commands by origin (mark, section header, pill and accessible prefix) with
-  Farhelm-first precedence on duplicate names, holds highlight by row identity, which the arrows move over the rows last
-  shown for the draft (else those drawn now) and pointer hover never moves, only shading a row for clicking (R-9GM3R).
-  Escape closes the menu until the next edit. During dictation it cancels dictation and leaves the menu open. Built-ins
-  never queue and `/clear` keeps chips (withdrawn, hidden, lost or unseen default pick refusals, an agent command whose
-  completion reads as a choice query, and click presentation, cancellation and reconnect guards, in detail). A recalled,
-  put-back or retracted submitted prompt stays a prompt until its leading name is edited or what is typed after it
-  brings up Farhelm's `model` or `effort` choices. The same holds for a voice preamble inserted into an empty draft
-  (R-27FD6). An open menu keeps a form from opening in the editor's place (R-YC4WY).
+- R-51AQN: Beyond R-QHC43, a draft remembers whether it is typed text, a picked row or a message (sent before or
+  dictated, R-27FD6). Escape on the menu gives up only a pick Tab didn't write. The never-focus popover opens on edits
+  of a one-line `/` draft (message and pick limits in detail), on running a picked setting command or on Enter over a
+  still-matching typed fragment after a close without Escape, subject to room, form and history limits. Enter goes by
+  the draft with the menu out of sight. Enter and Tab on a default require the visibility, presentation and post-refusal
+  checks in detail. Clicks require the same row and placement since presentation through release and the 400 ms guard.
+  Clicks and `/clear` require the conversation shown uncovered. A withdrawn pick is refused, never replaced. The menu
+  distinguishes origins by mark, header, pill and accessible prefix. It keeps a form from opening (R-YC4WY). Escape
+  during dictation leaves the menu open. Built-ins never queue and `/clear` keeps chips.
 
 **Keys, attachments, drafts and copy**
 
@@ -99,18 +99,18 @@ links are found and followed.
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
   while their draft's chips (file uploads admitted before closure that finish after it included; a dictated recording
   waits instead, R-27FD6) stay visible and removable beside the closed line unless inert (detail).
-- R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with the command name
-  Farhelm wrote into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history
-  walk leaves out entries without text (blank text counts as none) and keeps the draft it set aside, never the entry it
-  shows, and leaving a walk without restoring it saves a non-empty set-aside draft to the session's prompt history, kept
-  alongside the outbox (R-A70GF) for the UI session. What the user filled into a waiting form (R-YC4WY) is kept beside
-  it, for that form only. Merge undelivered prompts into history by ID after the prompt last seen when settled. Up
-  collapses adjacent identical recall choices (missing rows, replay and list limits in detail).
+- R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with what the draft is
+  (R-51AQN), and a view made again opens on them; a history walk leaves out entries without text (blank text counts as
+  none) and keeps the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a
+  non-empty set-aside draft to the session's prompt history, kept alongside the outbox (R-A70GF) for the UI session.
+  What the user filled into a waiting form (R-YC4WY) is kept beside it, for that form only. Merge undelivered prompts
+  into history by ID after the prompt last seen when settled. Up collapses adjacent identical recall choices (missing
+  rows, replay and list limits in detail).
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. The view alone decides when a key or click may send.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
-  history walk shows. An edit that touches it drops the range for good, and other edits, including escaping a command
-  name ahead of it, move it (detail).
+  history walk shows. An edit that touches it drops the range for good, and other edits, including escaping a first word
+  ahead of it (R-3K9DF), move it (detail).
 - R-NZ6AQ: Select whole rows and copy displayed sentences (including the whole line of a cut folded row and a work-group
   header's whole summary), stats and visible times via tracked clipboard write (on a Mac from anywhere in the surface,
   unless a drawn, focused editor has its own selection). Drop selection on rebuild, fold, going inert, or edits up to
@@ -661,7 +661,8 @@ GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repe
 and permission buttons in the tab order, then the "Permission details" stop when a request is pending, the voice
 indicator's controls while it shows, and the upload strip's buttons and stop while they show, before reaching
 "Transcript". This works even with the slash-command menu open. Plain Tab from the editor then completes the highlighted
-row (R-Y35VV, R-51AQN). With the menu closed it goes on to whatever the window draws next.
+row (R-Y35VV, R-51AQN). With the menu closed it goes to the named scroll stop for the escaped copy of the draft
+(R-67S0N) when shown, otherwise to whatever the window draws next.
 
 The surface's own focus handle is the programmatic home that R-40VYY hands on to the editor. Making it a tab stop would
 hand Shift+Tab straight back to the editor and trap it there.
@@ -698,197 +699,84 @@ test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_
 test:tests/tables.rs::the_keyboard_reaches_and_pans_a_wide_table,
 test:tests/tables.rs::reaching_a_table_from_the_editor_keeps_the_readers_place,
 test:tests/tables.rs::focus_returns_to_the_transcript_when_a_table_fits,
+test:tests/draft_kind.rs::the_whole_draft_is_readable_beside_a_request,
 test:tests/tables.rs::an_inert_table_has_no_controls, test:tests/reach.rs::leaving_out_rows_shows_in_nothing
 
 ### R-51AQN: The slash-command menu's lifecycle
 
-A voice preamble placed in an empty editor has the same protection as a restored prompt, including before its first
-submission (R-27FD6).
+Keep the draft's meaning beside its text (R-F8PMQ). Identical `/clear` drafts can do different things.
 
-The menu is a never-focus popover (R-RWZ0K) of option rows, so the editor keeps focus. Unlike a focus-taking menu, it
-stays open when Escape cancels voice dictation (R-Y35VV). The half-second guard then applies (R-REG31). A pointer over a
-row only shades it for clicking: hover never moves the highlight that Enter and Tab act on, so a pointer resting over
-the menu cannot redirect Enter (R-9GM3R). A click on a row keeps focus in the editor (R-1A6DV), or brings it back
-through `focus::focus_control` when it is elsewhere, as after Shift+Tab, which moves it to the transcript and leaves the
-menu open (R-7Q1B1, R-J71VR), and runs that row only if the same menu stays open, with the same row under the pointer
-and the draft unchanged, over the transcript of the same attachment (R-G9KB0), from press through release: closing the
-menu or editing the draft in between, Undo included, the surface going inert or out of view (behind a shell tab, or with
-another session shown) even if it is back before the menu closes, or another attachment's snapshot replacing the
-transcript the row was drawn over, cancels the press. The frame pressed must also be on screen (R-TS3VJ, as far as that
-signal tells): the frame last shown and every one drawn since must have had the same rows in the same places for the
-same draft, scroll and the menu's own position included, none may have hidden the menu for want of room, and the
-conversation of the attachment the click would act on must have been on screen uncovered, by the same check as
-`/clear`'s below; a frame drawn under the reconnect card does not count. Otherwise the press cancels the click, so a row
-that moved, a menu that was hidden, or one over a reconnect's transcript never runs before the screen shows it there,
-such as Farhelm's `/clear` moved under the pointer by a withdrawal, or drawn for a key over a conversation the user has
-not seen yet. A press also runs nothing until the menu has been shown in its place for the 400 ms of R-N40W8's guard
-after its lower edge has moved. What stands above the editor can move it, such as the activity line that comes and goes
-with a turn or a reconnect (R-F20D9), a request, a warning or the draft's chips. So can a new pane or text size, a
-prompt strip that changes its shape, and typing that wraps the draft onto another row. The user may have been aiming at
-the row that stood there. The wheel, the agent's own changes to its rows and typing that leaves the draft's height alone
-start no such wait. It opens above one element holding the activity line, the ask bar and the editor, capped to the room
-above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not even in the frame where a
-request's arrival raises the ask bar. Where not one row fits it is not drawn. Enter, Tab and the arrows then treat it as
-closed, except that Enter refuses a hidden agent `/clear` pick and never runs Farhelm's `/clear` in place of another
-hidden pick (a recalled or put-back prompt's own name aside, which Enter sends as that prompt). Escape that reaches the
-editor closes it as it would a drawn menu. It closes when the editor goes (an inert, failed, lost or ended surface, or
-one kept attached out of view while another session is shown, R-CZFGC) or on an outside press (R-RWZ0K, such as clicking
-another session or shell tab). Neither automatic closure nor an outside press is a dismissal by the user; only explicit
-Escape dismisses the pick. If a pick was lost (the row the menu showed highlighted, the user's arrow pick or the
-default), require a fresh choice before acting on a conflicting command, the cases the refusal below covers for a hidden
-pick, and leave the draft and chips alone; a lost pick that is the command an intact completed agent command or recalled
-prompt sends is no conflict, and Enter sends it. An edit is that fresh choice. The lost pick is kept with the draft when
-the view is made again (R-F8PMQ), as a completed agent command is.
+- **Typed.** Enter with no menu drawn reads the text (R-P8XKC). Farhelm wins ties.
+- **Picked.** An arrow or click picks a row. Plain Tab picks and writes it, caret after it (R-3K9DF). Remember whose
+  command, which one (built-in, raw agent name or setting and choice IDs) and whether Tab wrote it. Enter runs it even
+  with the menu gone. If the agent no longer offers it, say so and keep the pick, draft and chips. Never substitute or
+  send the fragment.
+- **Message.** Send a submitted prompt recalled, returned or taken back, or a voice preamble supplying the first word
+  even beside spaces (R-27FD6), as shown. No menu opens.
 
-It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
-restored draft (R-F8PMQ), a prompt put back after a reattach or a retraction and a history walk are not edits and never
-open it; the view's own changes (a completion, a command run) may close it, never open it; Ctrl+C's clear and a history
-walk close it. The walk closes even a menu hidden for lack of room, keeping its pick with the set-aside draft (R-F8PMQ).
-Its rows are read from the draft at every draw, so the command list and a value command's choices are one menu that
-changes in place, never a popover opened from another (R-9B0KF). Up to 512 advertised entries draw at a computed width
-(R-44AXK). An advertised command named as a built-in is listed as the agent's own row after the built-ins, so the
-built-in is the default highlight on the typed name and Enter on it runs the built-in, menu open or closed, whatever the
-agent's row says or where the agent lists it; the agent's row runs only when picked explicitly (an arrow, a click, Tab,
-or a recalled prompt, below). Each command row shows whose it is: Farhelm's mark or the session's harness mark before
-its words, both from the harness map (`crate::harness`, R-48XTJ), a pill naming Farhelm or the harness (while the
-session's row is not listed yet, a plain "Agent" with the Terminal mark, which claims no harness) in a slot of its own
-after the words, which the cut of a long description never reaches, and an accessible name opening with the same name
-("Farhelm command: …"), app words put before the row's host sentence, never into it (R-N9C6S). A quiet section header,
-which is no row and takes no highlight, heads each origin's run. Both marks turn to the fill's ink on the highlighted
-row (R-AVK7G), the harness mark keeping its identity color elsewhere (R-KZ1EX), and the pill is one neutral treatment
-for both origins, never a warning's. A value command's choices have no origin and draw neither. The headers are children
-of the list, so scrolling to a row and the rows a frame counts in view go by the row's place among the list's children,
-never its index among the rows.
+An edit resets the highlight and makes the draft typed, with three exceptions. A message stays one until an edit touches
+its first word, leading whitespace included. An agent command Tab wrote allows argument edits. A built-in Tab wrote
+allows only spaces after it. Both lose the pick on edits of the name. Extending a word without separating whitespace
+counts, as does pasting over it even with identical text.
 
-While it is open, Up and Down move its highlight over the rows last shown for the draft (on screen, not merely drawn,
-R-TS3VJ, as far as that signal tells: a frame whose rows the agent changed, or whose transcript a reconnect replaced,
-before its callback is not counted, so an older shown frame's rows stand and a pick withdrawn in that frame stays
-unseen; with none shown yet for it, the rows drawn now), by their identity and from the highlight shown there, before
-the prompt history sees them. A row the agent added since is skipped until a frame shows it; a row it withdrew since is
-still stepped onto, so an arrow never wraps or slides onto a command the user was not shown there, such as Farhelm's
-`/clear`. An arrow's pick the agent withdraws before a shown frame has drawn it highlighted, whether it was gone when
-the arrow reached it or went just after, is one Enter refuses whatever the draft reads as (a recalled or put-back
-prompt's own row aside, below), keeping the draft and chips and asking the user to choose again, until a frame drawn
-after the refusal and shown draws the row highlighted (the agent listing it is not enough, R-TS3VJ, and Tab meanwhile
-completes nothing; a later withdrawal is then an ordinary one), another row is chosen, the draft is edited or the menu
-closes; a close that loses it leaves a lost pick like any other. Plain Tab completes the highlighted row with the caret
-after it, in the agent's parts' escaped spelling, and Enter or a click runs it. Enter or Tab on an automatic highlight
-(the default, which no arrow, Tab onto an agent command or a choice, or comeback of a submitted prompt chose; Tab onto a
-built-in keeps no pick) requires that row to be wholly visible in the list's viewport, both in the frame last shown for
-the draft, which must also have drawn it highlighted, so a default that moved since is refused rather than run or
-completed in place of the one seen (R-2TZ5M; R-TS3VJ, as far as that signal tells: a frame whose list the wheel moved
-before its callback only narrows the rows counted in view; with none shown yet for it, the one drawn for the key alone
-decides, R-5NHH8) and in the one drawn for the key, since the wheel scrolls the list without moving the highlight;
-otherwise the key scrolls the row into view and leaves the draft and chips alone (R-G9KB0), Tab keeping focus in the
-editor. Tab is held to this because an Enter in the same frame acts on what it completed, which the screen never showed.
-A default that moved since that shown frame (the frame drew another row highlighted, as when the agent replaces or
-reorders its commands or moves a value command's current choice before the next frame is presented) is refused, keeping
-the draft and chips, with the note asking the user to choose again, until they edit the draft, choose another row or
-dismiss the menu, the menu closes or is hidden for want of room, or the default is again the row they saw (or again no
-row, if they saw none) and a frame drawn after the refusal and shown draws it so (R-TS3VJ); Enter or Tab once such a
-frame draws the default, new or restored, highlighted in view acts on it, ending the note whether that runs or completes
-it or is refused for another reason. If no row is left to highlight, Enter reads the typed text only once such a frame
-shows the menu empty. A frame drawn before the refusal neither ends it nor lets Enter or Tab act, even if it drew the
-restored default highlighted. A default merely out of view is scrolled into view without a note. The menu keeps its
-highlight scrolled into view as it moves or the draft changes, a menu just opened included. An explicit choice runs, and
-Tab completes it, out of view (for Enter on an arrow's pick, R-P2EH0; Tab's pick and a recalled prompt's own row have
-their name in the editor, so the target is shown, R-G9KB0), subject only to the hidden-menu and withdrawal checks.
-Sending reads a command's name back to the raw value only while the name Farhelm inserted for the chosen command is
-intact and the agent still advertises it; typed or pasted lookalikes stay literal (R-TVR0D, R-P8XKC). A choice is
-matched by its escaped ID as well as its raw one. A choice the typed filter names exactly is highlighted ahead of the
-active one, by the precedence Enter with the menu closed also uses, so the choice Tab completed is the one sent. The
-highlight is held by the row's identity, never its index: the agent changing its rows never moves it to another; a
-completed choice stays the pick until the next edit, arrow or click on another row. A completed agent command keeps its
-identity across Tab and Enter until its name is edited or another row is completed, chosen with the arrows or clicked,
-also after the menu closes (Tab closes it over every agent command not named as a built-in, and Escape closes the rest;
-a name that reads as one of Farhelm's choice queries, such as `model pro` beside a `pro` model, keeps it closed while
-the name is intact and Enter sends the command by it, even after an edit, since it would list Farhelm's choices and
-never the command's row, and Enter sends what a click on it sends; once the agent withdraws a command Tab completed,
-Enter reads the draft as typed, and the menu lists those choices again): arguments typed after the name keep it, and
-with only whitespace after the name Enter sends what a click on that command sends (save for the `model` and `effort`
-case below). For a name the escaping changed, a paste that lands in the name, or whose text repeats the name's escaped
-spelling anywhere in the draft, also ends the identity, even one that leaves the text as it was, since the editor
-reports only its active selection and pasted text must go out as written (R-3K9DF); on Wayland, where the editor's own
-paste waits for another program's clipboard, it ends once the paste is handed to the editor, even if the editor then
-drops the text because the user moved on (R-5W6NH); a paste after the name that does not repeat it keeps it, as typing
-does. A name the escaping leaves as it is reads back to itself, so a paste never ends its identity unless it edits the
-name. It is kept with the draft when the view is made again (R-F8PMQ), and a menu that a later edit opens again over the
-intact name (Backspace over the space Tab added) has that command's row picked, save for a name that reads as a choice
-query, over which it stays closed as above. A space or value typed after an agent command named `model` or `effort` ends
-the identity, since the draft is then one of Farhelm's own choice queries, whose menu owns it whether or not it is
-drawn; a command whose own name is already such a query (`model x`) keeps it. Once the picked row is withdrawn nothing
-is highlighted, and Enter reads the typed text as with the menu closed (an arrow's pick withdrawn before a shown frame
-drew it highlighted aside, above). Two exceptions apply to both withdrawn and hidden picks. Enter refuses the agent's
-`/clear` even if the draft is still a partial filter like `/cl`. It also refuses to run Farhelm's `/clear` in place of
-any other pick (for example, `/clear` typed and the agent's `/clearer` picked, or the agent's `clear ` completed as
-`/clear  ` and then withdrawn). Keep the draft and chips intact and ask the user to choose again. The refusal ends when
-the pick is shown again (listed and drawn highlighted in a frame drawn after the refusal and presented on screen,
-R-TS3VJ, not merely listed or drawn; Tab meanwhile completes nothing) or the user edits, chooses another row or
-dismisses the menu, except that for a completed agent command it lasts until the agent advertises it again (and, while a
-menu is drawn over it, until it is shown again as above), its name is edited or another row is chosen, and for a pick
-automatic or outside-press closure lost it lasts until the user edits the draft.
+Escape dismisses the menu and gives up only a pick Tab didn't write. During dictation it cancels that instead (R-Y35VV).
+Respect the half-second guard (R-REG31). An outside press, Ctrl+C, a history walk or hiding, closing or disabling the
+editor closes the menu without losing the pick (R-F20D9).
 
-A submitted prompt (sent, on its way or queued) that comes back, through a history walk, put back after a reattach or
-retracted, keeps its intent as a prompt until its leading name is edited or, as after Tab, what is typed after it brings
-up Farhelm's own choices, even when its text names a built-in. The arrows do not end it: they move the menu's highlight,
-Enter on a drawn row runs that row, and once the menu is dismissed Enter sends the prompt, as it does once the menu is
-hidden unless the arrows left the highlight on a pick the hidden-menu refusal above covers (the agent's `/clear`, or any
-row but Farhelm's own while the draft reads as Farhelm's `/clear`). A menu an edit opens over its intact name, drawn or
-not, highlights that name's row (none opens over a name that reads as a choice query, as after Tab), and Enter never
-refuses it as a missing pick: Enter sends it to the agent again, with the raw name while the agent advertises that
-command and as shown once it does not, never as Farhelm's `/clear` or another built-in. A draft kept in the prompt
-history (cleared with Ctrl+C or saved on leaving a history walk, R-F8PMQ) was never submitted and comes back as the text
-it was, so a `/clear` the user typed still runs Farhelm's `/clear`, unless Farhelm wrote its name (Tab, a history walk
-or a put-back). A history walk and a prompt put back after a reattach or a retraction show the whole leading command
-name, words after a space included, escaped once as Tab writes it, a literal `<U+` included, whether or not the agent
-still advertises the command, so a name read from the editor's record of the send or from an advertised command (below),
-if spelled in literal escape notation, never reads as the escaped name of one holding that character (the first-word
-readings escape nothing); that name, kept intact, is read back to the raw value when sent while the agent advertises it,
-as a name Tab inserted is, and what the user wrote after the name comes back as it was. The history keeps prompts that
-went out, which are raw, apart from drafts cleared with Ctrl+C or saved on leaving a history walk, which hold the
-editor's own text and are never escaped again where they are already in its spelling, since escaping is not idempotent;
-such a draft is read back to the raw value when sent only when Farhelm wrote its name (Tab, a history walk or a
-put-back). Two entries that look the same but differ in that (a prompt sent with the raw name and one typed as its
-literal notation) are kept apart, each sent as it was. Where the name ends comes from the editor's record, kept with the
-drafts for the UI session (R-F8PMQ), of the agent command name each of a session's 64 most recently sent prompt texts
-last went out under, or that it last went out as typed, in which case it comes back exactly as it went; two sends of the
-same text share one record, the newer deciding. Older history without that record falls back to the commands advertised
-when it comes back: the longest one the prompt starts with is its name, so long as nothing hidden follows it in what a
-name could fill (to the first tab or control line break, at most 256 bytes, through U+2028 and U+2029, which a name may
-hold). Otherwise, with nothing hidden there, the prompt is read by its first word, as it was, and a record of that word
-keeps it a prompt when its arguments are edited away. With something hidden there, no command is assumed: that whole
-stretch goes in escaped, the user's own characters there included, and is sent as shown unless the agent advertises a
-command spelled exactly so; once an edit or a paste inside the stretch ends that, the first-word reading of the text as
-shown takes over, so it stays a prompt while its first word is intact, and that word is sent as shown, never read back
-raw. Such a kept draft without a record of its own is the user's text: its first word is shown escaped only when it
-holds an invisible or direction-changing character, its arguments left as they were. Closing the menu with Escape
-records a dismissal that holds until the next edit; that press only closes the menu, and a further one is the editor's
-(R-DBDAA) once the half second of R-REG31 is over.
+Open on the user's edit of a one-line draft starting with `/`, never on restoration. Enter alone reopens without sending
+if a typed fragment still matches rows of a menu lost without Escape, there's room and no form waits. Include unfinished
+choices (`/model ` or `/model p`). A whole offered command or resolved choice takes one Enter. Running a picked `/model`
+or `/effort` fills in the command and opens its choices even after dismissal. With no room, a waiting form or a history
+walk, fill it in without opening a new menu. Carry the gesture's mark (R-35JH4).
 
-A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
-ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
-stays and a note says why. Farhelm's `/clear` also runs, by key or click, only once a frame showing the current
-connection's conversation has been on screen (R-G9KB0, R-TS3VJ), uncovered by the reconnect card or the inert veil.
-Until then the draft and chips stay, and a key press gets a note saying why. R-5NHH8's allowance for early input doesn't
-apply, because `/clear` ends the conversation on screen (R-YT23K). Each built-in acts on the agent's protocol session,
-which a starting agent does not have yet, so while it starts the note asks the user to try again once it is ready.
-`/clear` is refused with the draft kept while the app sees a turn, a message on its way, waiting prompts, a permission
-request, a form or a pending change (R-QHC43), and the supervisor refuses what the app cannot see. A message on its way
-that Escape already asked to stop doesn't count, but one shown queued still does. The note goes with the agent or the
-run it was about. If the host refuses a `/clear`, give back any prompts held for it first (R-A70GF). The command goes
-back into the editor as the command it was, also beside attachments, which `/clear` never takes. With text in the editor
-or a history walk under way it goes under Up instead. `/model` and `/effort` are not held back by a running turn. The
-uncertain-send note stays visible across stream refreshes separately from upload notices. An agent's own command and any
-other `/` text are prompts, sent as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows
-the newest rows, so the cleared conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
+Commands and choices share a never-focus popover (R-RWZ0K, R-9B0KF) capped above the activity line, ask bar and editor
+together, clear of waiting requests (R-JARBF, R-N40W8). Where no row fits, draw nothing and treat it as closed except
+for Escape. Shift+Tab reaches the transcript without closing. A click refocuses the editor (R-7Q1B1, R-J71VR). Hover
+only shades (R-9GM3R).
 
-The menu and an open form (R-YC4WY) are never up together: an open menu counts as the user being busy, so a form
-arriving then waits on the activity line, and a `/` typed under a form that opened by itself puts the form away and
-opens the menu as usual. With a form waiting, `/clear` is refused, and `/model` and `/effort` list their choices, whose
-pick the host refuses.
+Filter the live rows by the draft. Give up to 512 advertised entries a computed width (R-44AXK). Use the harness map for
+R-QHC43's marks (R-48XTJ), falling back to Terminal and “Agent” until the session is listed. Both marks take the
+highlighted row's ink (R-AVK7G). Elsewhere the harness mark keeps its own color (R-KZ1EX). Headers take no highlight.
+Choices have no origin label. Match escaped IDs too. An exact match outranks the current choice. Send a Tab-completed
+agent command by raw name with its arguments. Keep Farhelm's choices closed over it.
+
+Up and Down move by identity over rows last shown for this draft, else those drawn now, before history. Scroll to the
+highlight on opening, movement and edits. Enter and Tab can act on a pick scrolled away (R-P2EH0). An automatic
+highlight is no pick. Require it wholly visible and highlighted on screen and in the key's draw (before any frame shown
+for this draft, that draw alone, R-5NHH8). Otherwise only scroll to it. On a changed default ask to choose again. Wait
+for a frame drawn after refusal and shown before accepting even a restored default or reading the draft over an empty
+list (R-TS3VJ). Editing, picking or dismissing ends the wait.
+
+A click requires the same row under the pointer through release over the same attachment, opening and unchanged draft
+(Undo cancels). Require identical rows and placement since presentation, scroll included, and 400 ms since the lower
+edge moved. Require the conversation shown uncovered as for `/clear`.
+
+Farhelm's commands never queue. Unless the surface is live and connected and the agent ready, keep the draft and say
+why. A turn allows setting changes. For `/clear` by key or click require the conversation shown on this connection
+without reconnect card or inert veil (R-G9KB0, R-TS3VJ, R-YT23K), and all R-QHC43 checks. A message Escape already asked
+to stop doesn't count unless shown queued. On host refusal return held messages first (R-A70GF), then restore the
+command as typed or picked, beside any chips. With text in the editor or a history walk under way put it under Up
+instead. A dispatched `/clear` keeps chips and follows the newest rows. A snapshot alone never sets following (R-Q76YA).
+Keep uncertain-send notes separate from upload notices across refreshes.
+
+A form arriving over the menu waits on the activity line (R-YC4WY). Typing `/` puts away a form that opened itself.
+While one waits refuse `/clear` and still list choices, which the host refuses.
 
 enforced_by: test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
-test:tests.rs::a_clear_steps_over_a_prompt_already_asked_to_stop, test:tests.rs::a_clear_the_host_refuses_comes_back,
+test:tests/draft_kind.rs::enter_follows_the_draft_across_edits_and_returns,
+test:tests/draft_kind.rs::editing_a_fragment_ends_the_arrow_pick,
+test:tests/draft_kind.rs::extending_a_completed_name_sends_the_new_word,
+test:tests/draft_kind.rs::extending_a_completed_choice_sets_the_new_model,
+test:tests/draft_kind.rs::enter_reopens_a_partial_command_after_an_outside_press,
+test:tests/draft_kind.rs::enter_on_a_picked_setting_opens_its_choices,
+test:tests/draft_kind.rs::enter_reopens_the_menu_over_a_restored_fragment,
+test:tests/draft_kind.rs::a_late_list_keeps_the_existing_pick,
+test:tests/draft_kind.rs::a_pick_waits_for_the_agent_to_list_it_again,
+test:tests/draft_kind.rs::a_voice_preamble_after_spaces_is_a_message,
+test:tests/draft_kind.rs::replay_escapes_only_the_slash_word,
+test:tests/draft_kind.rs::editing_the_argument_of_a_recalled_model_sends_a_message,
+test:tests/draft_kind.rs::a_refused_clear_returns_with_its_kind,
+test:tests.rs::a_clear_steps_over_a_prompt_already_asked_to_stop,
 test:tests/questions.rs::whatever_fills_the_editor_puts_the_form_away,
 test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:tests.rs::a_press_that_switches_away_keeps_the_menus_pick,
@@ -910,21 +798,18 @@ test:tests.rs::a_long_description_never_cuts_the_origin_pill, test:tests.rs::eve
 test:tests.rs::the_origin_marks_keep_their_inks_and_turn_inverse_when_highlighted,
 test:tests.rs::the_highlight_scrolled_to_under_the_headers_is_the_row_in_view,
 test:tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
-test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
 test:tests.rs::a_refused_clear_keeps_the_draft_and_the_upload_warning,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin, test:tests.rs::hidden_clear_history_returns_to_the_draft,
 test:tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
 test:tests.rs::a_missing_agent_clear_never_submits_the_partial_draft,
-test:tests.rs::a_withdrawn_agent_command_never_falls_back_to_clear,
-test:tests.rs::a_pick_lost_with_the_link_never_falls_back_to_clear,
-test:tests.rs::a_fragment_over_a_pick_lost_with_the_link_is_never_sent,
-test:tests.rs::escape_over_a_pick_is_still_a_dismissal,
-test:tests.rs::a_completed_agent_clear_lost_with_the_link_still_goes_to_the_agent,
+test:tests.rs::a_withdrawn_agent_command_never_falls_back_to_clear, test:tests.rs::a_pick_survives_losing_the_link,
+test:tests.rs::a_pick_over_a_fragment_survives_losing_the_link, test:tests.rs::escape_over_a_pick_is_still_a_dismissal,
+test:tests.rs::a_completed_agent_clear_still_goes_to_the_agent_after_reconnect,
 test:tests.rs::a_view_made_again_keeps_the_menus_pick,
 test:tests.rs::escape_then_a_view_made_again_is_still_a_dismissal,
 test:tests.rs::ctrl_c_leaves_no_pick_over_the_draft_it_empties,
-test:tests.rs::a_history_walk_brings_a_lost_pick_back_with_the_draft,
-test:tests.rs::a_recalled_prompt_reading_like_the_draft_never_meets_its_lost_pick,
+test:tests.rs::a_history_walk_brings_the_pick_back_with_the_draft,
+test:tests.rs::a_recalled_prompt_reading_like_the_draft_never_borrows_its_pick,
 test:tests.rs::down_moves_over_the_rows_shown_not_a_list_shortened_since,
 test:tests.rs::down_moves_over_the_shorter_list_once_it_is_shown,
 test:tests.rs::after_refusing_an_arrow_onto_a_withdrawn_row_another_arrow_chooses_again,
@@ -933,18 +818,11 @@ test:tests.rs::a_stepped_onto_row_shown_again_is_an_ordinary_pick,
 test:tests.rs::down_with_no_pick_starts_from_the_highlight_shown,
 test:tests.rs::down_ignores_a_frame_replaced_before_it_went_up,
 test:tests.rs::a_pick_withdrawn_before_it_was_shown_is_refused,
-test:tests.rs::a_pick_seen_then_withdrawn_reads_the_draft_after_the_shorter_list_shows,
+test:tests.rs::a_pick_seen_then_withdrawn_is_still_refused,
 test:tests.rs::up_wraps_over_the_rows_shown_not_a_list_shortened_since,
 test:tests.rs::an_unseen_live_pick_in_a_hidden_menu_is_no_withdrawn_pick,
-test:tests.rs::a_recalled_prompts_own_row_withdrawn_unseen_still_sends_the_prompt,
-test:tests.rs::an_unseen_pick_lost_with_the_view_is_an_ordinary_lost_pick,
-test:tests.rs::a_refused_pick_the_agent_lists_again_waits_until_it_is_shown,
-test:tests.rs::a_frame_drawn_before_a_hidden_refusal_never_shows_the_pick_back,
-test:tests.rs::a_menu_over_a_refused_completed_command_waits_for_a_frame_showing_it,
-test:tests.rs::a_refused_agent_clear_listed_again_waits_for_a_frame_showing_it,
+test:tests.rs::a_new_view_keeps_a_pick_withdrawn_before_it_was_shown,
 test:tests.rs::a_relisted_picks_note_ends_once_a_frame_shows_it_with_no_key,
-test:tests.rs::tab_then_enter_on_a_relisted_pick_waits_for_a_frame_showing_it,
-test:tests.rs::a_relisted_pick_shown_only_before_its_refusal_waits_for_a_frame_after_it,
 test:tests.rs::escape_ends_the_refusal_of_an_unseen_withdrawn_pick,
 test:tests.rs::a_default_the_wheel_scrolled_out_of_view_is_not_run,
 test:tests.rs::tab_then_enter_on_a_default_scrolled_out_of_view_waits_until_it_is_shown,
@@ -987,7 +865,7 @@ test:tests.rs::a_press_held_as_the_surface_goes_away_runs_nothing,
 test:tests.rs::a_click_on_a_row_drawn_before_a_fault_restart_runs_nothing,
 test:tests.rs::an_edit_and_a_redraw_between_press_and_release_cancel_the_click,
 test:tests.rs::an_edit_undone_before_the_release_still_cancels_the_click,
-test:tests.rs::a_lost_completed_command_advertised_again_retires_the_refusal,
+test:tests.rs::a_completed_command_advertised_again_retires_the_refusal,
 test:tests.rs::a_built_in_command_waits_for_a_ready_agent_with_a_note,
 test:tests.rs::a_value_command_waits_for_a_ready_agent_rather_than_being_refused,
 test:tests.rs::an_ordinary_reattach_keeps_a_scrolled_up_reader_where_they_were,
@@ -995,57 +873,40 @@ test:tests.rs::typing_after_a_completion_goes_on_after_it,
 test:tests.rs::a_choice_typed_exactly_is_highlighted_over_a_longer_active_one,
 test:tests.rs::ctrl_c_closes_the_menu_with_the_draft_it_clears,
 test:tests.rs::a_short_window_shrinks_the_menu_rather_than_covering_the_request,
-test:tests.rs::tab_completes_the_agents_names_escaped_and_sending_reads_them_back,
+test:tests.rs::tab_writes_literal_command_names_and_escapes_choice_ids,
+test:tests.rs::reused_choice_id_under_another_setting_requires_presentation,
 test:tests.rs::a_withdrawn_row_never_moves_the_users_pick_onto_another,
 test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed,
 test:tests.rs::the_choice_tab_completes_is_the_one_enter_sends,
 test:tests.rs::a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped,
-test:tests.rs::a_recalled_multiword_command_shows_its_whole_name_escaped,
-test:tests.rs::a_put_back_multiword_command_shows_its_whole_name_escaped,
-test:tests.rs::a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character,
-test:tests.rs::put_back_escapes_the_whole_command_name_and_leaves_what_follows,
 test:tests.rs::a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command,
 test:tests.rs::a_put_back_prompt_keeps_the_users_joined_emoji_after_the_command,
 test:tests.rs::a_cleared_draft_keeps_the_users_joined_emoji,
-test:tests.rs::old_history_without_a_record_shows_a_joined_emoji_escaped,
+test:tests.rs::a_joined_emoji_in_replayed_history_survives_recall,
 test:tests.rs::a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_prompt,
 test:tests.rs::a_paste_into_an_old_recalled_prompts_hidden_argument_keeps_it_a_prompt,
-test:tests.rs::an_unplaced_stretch_falls_back_to_its_first_word_as_shown,
-test:crates/gui/farhelm-gui/src/drafts.rs::sent_prompt_records_are_bounded_and_the_newest_send_decides,
-test:tests.rs::look_alike_command_names_recall_and_clear_as_themselves,
-test:tests.rs::look_alike_command_names_come_back_after_a_reattach_as_themselves,
-test:tests.rs::put_back_escapes_a_literal_look_alike_name_once,
-test:tests.rs::put_back_escapes_a_look_alike_name_that_starts_with_a_space,
 test:tests.rs::a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it,
 test:tests.rs::an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent,
 test:tests.rs::tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does,
 test:tests.rs::a_withdrawn_completed_agent_command_never_falls_back_to_clear,
 test:tests.rs::a_view_made_again_keeps_what_tab_completed,
-test:tests.rs::a_value_typed_after_an_agent_model_command_belongs_to_farhelms_choices,
+test:tests.rs::a_value_typed_after_the_agents_model_command_is_its_argument,
 test:tests.rs::a_menu_reopened_over_a_completed_agent_command_keeps_it_picked,
-test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed,
+test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_sends_it,
 test:tests.rs::a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command,
 test:tests.rs::an_empty_paste_over_a_plain_agent_command_keeps_the_pick,
-test:tests.rs::an_agent_command_named_like_a_choice_keeps_what_tab_completed,
-test:tests.rs::tab_then_enter_on_an_agent_command_named_like_a_choice_sends_what_a_click_sends,
-test:tests.rs::a_withdrawn_agent_command_named_like_a_choice_lets_the_menu_show_the_choice,
+test:tests.rs::a_withdrawn_agent_command_named_like_a_choice_never_sets_the_model,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
 test:tests.rs::typed_or_pasted_text_naming_an_agent_command_goes_out_as_written,
 test:tests.rs::a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name,
 test:tests.rs::a_paste_over_a_completed_agent_command_goes_out_as_written,
-test:tests.rs::a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it,
 test:tests.rs::a_paste_from_another_program_over_a_written_name_ends_its_record,
 test:tests.rs::a_recalled_agent_clear_stays_a_prompt,
 test:tests.rs::a_recalled_agent_clear_the_agent_withdrew_still_goes_as_a_prompt,
 test:tests.rs::a_typed_clear_cleared_and_recalled_still_runs_farhelms_clear,
 test:tests.rs::an_agent_clear_put_back_after_a_reattach_stays_a_prompt,
-test:tests.rs::a_prompt_that_went_out_comes_back_with_a_record_a_cleared_draft_without,
 test:tests.rs::typing_over_a_recalled_agent_clear_hands_it_to_farhelms_clear,
-test:tests.rs::a_menu_reopened_over_a_recalled_withdrawn_command_still_sends_the_prompt,
-test:tests.rs::a_hidden_menu_reopened_over_a_recalled_agent_clear_still_sends_the_prompt,
-test:tests.rs::a_hidden_menu_refuses_an_arrow_pick_of_another_row_over_a_recalled_prompt,
-test:tests.rs::the_arrows_never_end_a_recalled_prompt,
-test:tests.rs::enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row,
+test:tests.rs::editing_after_a_recalled_withdrawn_command_keeps_the_menu_closed,
 test:tests.rs::a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again,
 test:tests.rs::the_not_ready_note_shows_beside_a_recovered_prompt_after_a_restart,
 test:tests.rs::a_set_aside_completed_agent_command_keeps_its_record_in_the_history,
@@ -1266,21 +1127,16 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_r
 
 ### R-F8PMQ: The draft outlives the view, not the UI session
 
-Every edit, every change the surface makes itself (`set_text` reports none) and every change to the slash-command menu's
-pick (an arrow, a close that lost it) writes the draft, chips and recordings (R-04EA0) to `drafts::PromptDrafts` under
-the current UI session, with the agent command name Farhelm wrote into it (Tab's completion, or a prompt put back or
-retracted) while that name is intact (R-51AQN), and the slash-command menu's pick (the open menu's highlighted row, or a
-pick it lost when the editor went, an outside press closed it, or a history walk closed the hidden menu) while the draft
-is still the text it was picked over (R-51AQN); the editor is seeded from it when made. A reset makes a new UI session,
-which finds nothing (R-PFA82). A history walk shows entries without touching the kept draft, and leaves out an entry
-with no text or only blank text, such as a prompt that had only files, since it would look like an empty editor;
-stepping back out of the walk (Down past the newest entry, or either arrow when the history emptied under the walk)
-restores the set-aside draft, its recordings, its intact command record and its lost pick into the editor without adding
-it to the prompt history. Leaving a walk any other way — sending a prompt, running a built-in, clearing a non-empty
-shown entry with Ctrl+C, editing a shown entry, or pasting over a shown entry's escaped command name — appends a
-non-empty set-aside draft to the session's prompt history. `drafts::PromptDrafts` keeps that history, including drafts
-cleared with Ctrl+C and prompts handed back, alongside the outbox (R-A70GF) for the UI session. The draft keeps its
-intact completed command record and leaves out attachment chips, recordings and a lost slash-menu pick. On Ctrl+C over a
+Keep the draft, its meaning (R-51AQN), chips and recordings (R-04EA0) in `drafts::PromptDrafts` for this session in the
+current UI session. Write every edit, every pick or dismissal and every change the surface makes itself (`set_text`
+reports none). Seed a new editor from that copy. A reset makes a new UI session, which finds nothing (R-PFA82). A
+history walk shows entries without touching the kept draft, and leaves out an entry with no text or only blank text,
+such as a prompt that had only files, since it would look like an empty editor; stepping back out of the walk (Down past
+the newest entry, or either arrow when the history emptied under the walk) restores the set-aside draft with its meaning
+and recordings without adding it to history. Leaving a walk any other way (sending, running a built-in, clearing a
+non-empty entry with Ctrl+C or editing the entry, even pasting the same text) appends a non-empty set-aside draft to
+history. Keep its meaning, leaving chips and recordings out. `drafts::PromptDrafts` keeps that history, including drafts
+cleared with Ctrl+C and prompts handed back, alongside the outbox (R-A70GF) for the UI session. On Ctrl+C over a
 non-empty shown entry, the shown entry is appended first and the set-aside draft after it, so Up recalls the set-aside
 draft before that entry. Prompts the host holds or that are still on their way come first under Up because the history
 lists them after kept drafts.
@@ -1288,10 +1144,12 @@ lists them after kept drafts.
 In the conversation's part of the history, put each undelivered prompt after the prompt that was last when it was
 settled, keeping list order for ties. If there was none, or its row is gone, put it first. When the last prompt had no
 ID, use the last row of that kind still present. Use a surviving row with the undelivered prompt's own ID in place of
-the list entry so Up reaches the text once. After merging, Up shows adjacent entries with the same text and command
-record once. A replay without IDs can show the same prompt twice (R-A70GF). Where only the list has the ID, use its text
-or the outbox's if the host left it out. The host's list survives trimming the transcript. Add live entries in order and
-drop the oldest to the host's limits of 128 entries and 1 MiB encoded (R-ACCKR).
+the list entry so Up reaches the text once. After merging, Up shows adjacent entries with the same text and meaning
+once. For picks, compare the command or choice by identity and whether Tab wrote it (R-51AQN). Keep the newest entry,
+including its label and whether Enter should reopen the menu. A replay without IDs can show the same prompt twice
+(R-A70GF). Where only the list has the ID, use its text or the outbox's if the host left it out. The host's list
+survives trimming the transcript. Add live entries in order and drop the oldest to the host's limits of 128 entries and
+1 MiB encoded (R-ACCKR).
 
 What the user entered in a waiting form (R-YC4WY) is kept in the same place and for as long, with whether the form was
 open and what became of the last answer to it. It holds the whole form it belongs to and comes back only for a form that
@@ -1307,6 +1165,8 @@ test:tests/undelivered.rs::a_live_list_uses_local_text_only_while_its_id_survive
 test:transcript.rs::the_129th_undelivered_prompt_evicts_only_the_oldest,
 test:transcript.rs::recall_eviction_counts_encoded_bytes,
 test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
+test:tests/draft_kind.rs::adjacent_fragments_keep_the_latest_dismissal,
+test:tests/draft_kind.rs::up_collapses_reworded_picks_but_distinguishes_completions,
 test:tests.rs::a_cut_off_recording_survives_handback_and_remount,
 test:tests.rs::voice_preserves_the_draft_set_aside_during_a_walk,
 test:tests.rs::hidden_clear_history_saves_the_pick_across_a_remount,
@@ -1333,7 +1193,7 @@ test:tests.rs::ctrl_c_over_a_recalled_entry_keeps_it_and_then_the_set_aside_draf
 test:tests.rs::ctrl_c_over_a_held_prompt_keeps_the_draft_behind_the_prompts_still_held,
 test:tests.rs::an_edit_during_a_walk_keeps_the_set_aside_draft_in_the_history,
 test:tests.rs::a_walk_from_an_empty_editor_adds_no_blank_entry,
-test:tests.rs::a_set_aside_draft_keeps_no_lost_pick_in_the_history,
+test:tests.rs::a_set_aside_draft_keeps_its_arrow_pick_in_the_history,
 test:tests.rs::stepping_back_out_of_a_walk_adds_nothing_to_the_history,
 test:tests.rs::a_refused_send_keeps_the_walk_and_its_draft,
 test:tests.rs::a_refused_built_in_keeps_the_walk_and_its_draft,
@@ -1376,11 +1236,10 @@ review
 
 ### R-04EA0: Tracking an inserted instruction
 
-The editor reports only that its text changed, and nothing for a change the surface makes itself (R-F8PMQ). Find every
-change by comparing the text before and after (common start and end). Where that is ambiguous at the instruction's edge,
-drop the range so the text shows in full. An edit that leaves the instruction's bytes in place counts as outside it.
-Putting a prompt back can escape its command name, and sending can turn the name back to its raw form (R-51AQN). Move
-the range by the same amount each time.
+Track the instruction by comparing the text before and after each change (common start and end), including changes the
+surface makes itself (R-F8PMQ). Where that is ambiguous at the instruction's edge, drop the range so the text shows in
+full. An edit that leaves the instruction's bytes in place counts as outside it. Putting a prompt back can escape its
+first word (R-3K9DF). Move the range by the same amount.
 
 A recording belongs to its chip. Removing the chip drops the recording and leaves the text. A dropped range leaves the
 recording with its length and path.

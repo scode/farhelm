@@ -1,10 +1,10 @@
 //! The prompt strip: the agent's settings on the prompt editor's top edge, and the elbow that ties them to the draft.
 //!
 //! The strip takes the place of both the editor's own rule and the line of settings that used to be under it
-//! (R-QHC43). It shows, in this order, the model, the effort and the permission mode as the agent reports them, and at
-//! its far end how many prompts are queued and whether the integration is experimental. A thin rule runs through what
-//! is left between the two, so the strip is the editor's edge at any width. The agent's context reading takes only
-//! space the rule can spare once the rest of the strip fits.
+//! (R-QHC43). A picked command comes first while the menu is out of sight. Next come the model, the effort and the
+//! permission mode as the agent reports them. The far end shows how many prompts are queued and whether the
+//! integration is experimental. A thin rule fills the gap, so the strip is the editor's edge at any width. The agent's
+//! context reading takes only space the rule can spare once the rest of the strip fits.
 //!
 //! There is one strip. It is attached to the editor while the editor is in view. Where there is none to attach it to,
 //! under an open form or once the agent takes no more prompts, the same strip stands alone at the bottom of the pane.
@@ -13,8 +13,8 @@
 //!
 //! With room, each label stands before its value on one row. In a pane of [`STACK_AT`] or less, or where the row
 //! doesn't fit, each label goes above its value. The labels are never cut: "Default" alone doesn't say which setting
-//! is at its default. What gives way instead is, in order, the spacing, the line the far end takes, and then the
-//! values, the longest first ([`Strip::fit`]).
+//! is at its default. First take back the spacing and stack the far end. Then cut the picked command's name, and
+//! finally the values, longest first ([`Strip::fit`]).
 //!
 //! The choice is made from the pane's width, never from the transcript's, which narrows when its scrollbar comes and
 //! would make the strip's height and the scrollbar chase each other. Rows are made before the pane is laid out, so the
@@ -75,6 +75,14 @@ const LABEL_GAP: f32 = 6.;
 const RULE_LEAST: f32 = 6.;
 const END_GAP: f32 = 6.;
 const HINT_PADDING: f32 = 4.;
+
+/// The pill for a picked command, named by the strip.
+pub(crate) const PICK_ID: &str = "direct-agent-picked-command";
+const PICK_GAP: f32 = 3.;
+const PICK_PAD: f32 = 4.;
+/// The pill keeps the menu's 13 px mark and room for `/…` when cut. Include the gap to the ribbon.
+const PICK_SPACE: f32 = 13. + 2. * PICK_PAD + 2. * PICK_GAP;
+const PICK_MIN: Pixels = px(PICK_SPACE + 18.);
 
 const CONTEXT_ID: &str = "direct-agent-context";
 const GAUGE_ID: &str = "direct-agent-context-gauge";
@@ -200,22 +208,131 @@ pub(crate) fn setting_id(label: &str) -> SharedString {
     format!("direct-agent-setting-{label}").into()
 }
 
+/// The mark and words of the row the user chose. Read them from the draft even if the agent no longer lists the row.
+struct Pick {
+    agent: slash::AgentOrigin,
+    origin: slash::Origin,
+    command: HostSentence,
+    /// Include the origin in the accessible name and hover help even if the visible line only fits the command.
+    words: HostSentence,
+    /// Room for the whole pill in the strip's small label face, independent of the terminal text size.
+    width: Pixels,
+}
+
+impl Pick {
+    /// A choice has no mark of its own in the menu. Here the menu's gone, so name the command it belongs to as well.
+    fn new(agent: slash::AgentOrigin, row: &slash::Entry, window: &Window) -> Self {
+        let words = HostSentence::new("direct-agent-pick-words").text("/");
+        let command = match row {
+            slash::Entry::Builtin(command) => words.text(command.name()),
+            slash::Entry::Agent { name, .. } => words.host(name),
+            slash::Entry::Choice {
+                command, id, name, ..
+            } => slash::choice_words(words.text(command.name()).text(" "), id, name),
+        };
+        let origin = row.origin().unwrap_or(slash::Origin::Farhelm);
+        let words = command
+            .clone()
+            .prepend_text(format!("{} ", agent.name(origin)));
+        let face = gpui::TextStyle {
+            font_family: UI_FONT.into(),
+            ..Default::default()
+        };
+        let width = px(PICK_SPACE)
+            + words
+                .shaped(&face, SMALL_SIZE, VALUE_MEASURED, window)
+                .width
+                .ceil();
+        Self {
+            agent,
+            origin,
+            command,
+            words,
+            width,
+        }
+    }
+
+    /// If even the owner's name would be cut, let the mark say whose it is and give the command the remaining room.
+    fn draw(
+        self,
+        width: Pixels,
+        help: bool,
+        clearance: Option<Rc<crate::components::HelpClearance>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let (icon, ink) = self.agent.mark(self.origin, false, &theme::DARK);
+        let words = self.words;
+        let help = help.then(|| {
+            HoverHelp::sentence(words.clone().with_id("direct-agent-pick-help")).avoiding(clearance)
+        });
+        let prefix = text_width(
+            window,
+            UI_FONT,
+            format!("{} /…", self.agent.name(self.origin)).into(),
+            SMALL_SIZE,
+            gpui::FontWeight::NORMAL,
+        );
+        let room = width - px(PICK_SPACE);
+        let visible = if width < self.width && room < prefix {
+            self.command
+        } else {
+            words
+        };
+        let pill = div()
+            .id(PICK_ID)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(PICK_GAP))
+            .mr(px(PICK_GAP))
+            .px(px(PICK_PAD))
+            .rounded_full()
+            .bg(theme::color(theme::DARK.bg_0))
+            .font_family(UI_FONT)
+            .text_size(SMALL_SIZE)
+            .line_height(px(SMALL_LINE))
+            .text_color(theme::color(theme::DARK.fg_1))
+            .child(crate::components::command_glyph(icon, ink))
+            .child(
+                div()
+                    .flex_none()
+                    .w(room)
+                    .truncate()
+                    .child(visible.named_by_parent()),
+            );
+        with_hover_help(
+            pill,
+            &PICK_ID.into(),
+            help.as_ref(),
+            false,
+            None,
+            window,
+            cx,
+        )
+        .into_any_element()
+    }
+}
+
 /// What the strip says in this frame.
 pub(super) struct Strip {
+    pick: Option<Pick>,
     settings: Vec<Setting>,
     /// `2 queued`, or nothing.
     queued: Option<String>,
     experimental: bool,
-    /// The editor's keys, only where there is neither a setting nor a queue to show.
+    /// The editor's keys, only where there is no pick, setting or queue to show.
     hint: Option<&'static str>,
     context: Option<ContextUsage>,
-    context_help: bool,
+    help: bool,
     clearance: Option<Rc<crate::components::HelpClearance>>,
 }
 
 /// How a [`Strip`] is laid out at one width and text size.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct StripFit {
+    /// The pill including its gap to the settings. Zero when the menu speaks for the pick or there is no pick.
+    pick: Pixels,
     /// Each label is above its value.
     stacked: bool,
     /// The queue's count and the experimental mark are in small text, one above the other if both show.
@@ -366,11 +483,13 @@ fn context_reading(
 }
 
 impl StripFit {
-    /// Withdraw the old card in the very frame the context group goes away. A request may arrive
-    /// in the same batch that clears the reading or leaves too little room to draw it.
+    /// Withdraw help in the frame the pill or context group goes away. A request may arrive in that same batch.
     pub(super) fn replace(&mut self, next: Self, window: &mut Window, cx: &mut App) {
         if self.context.is_some() && next.context.is_none() {
             crate::components::withdraw_hover_help(CONTEXT_ID, window, cx);
+        }
+        if self.pick > px(0.) && next.pick == px(0.) {
+            crate::components::withdraw_hover_help(PICK_ID, window, cx);
         }
         *self = next;
     }
@@ -428,9 +547,9 @@ fn share(room: Pixels, wanted: &[(Pixels, Pixels)]) -> Vec<Pixels> {
 }
 
 impl Strip {
-    /// Whether anything stands in the ribbon. Without it the elbow comes from the rule.
-    pub(super) fn has_settings(&self) -> bool {
-        !self.settings.is_empty()
+    /// The elbow starts below the pill or settings. Without either it comes from the middle of the rule.
+    pub(super) fn has_leading_item(&self) -> bool {
+        self.pick.is_some() || !self.settings.is_empty()
     }
 
     fn measure(&self, secondary: Pixels, window: &Window) -> Measured {
@@ -521,7 +640,10 @@ impl Strip {
             let has_end = self.queued.is_some() || self.experimental;
             ContextFit::fit(spare, text, has_end, window)
         };
+        let pick = self.pick.as_ref().map_or(px(0.), |pick| pick.width);
         if self.settings.is_empty() {
+            let spare = room - end(self.measure(secondary, window).ends.0);
+            let pick = pick.min(spare.max(PICK_MIN));
             // Even an empty ribbon can have the editor's key hint, including the two-cell gutter before it.
             let reading = self.context.and_then(|_| {
                 let hint = self.hint.map_or(px(0.), |words| {
@@ -529,12 +651,10 @@ impl Strip {
                         + px(2. * HINT_PADDING)
                         + terminal_width(window, words.into(), secondary, gpui::FontWeight::NORMAL)
                 });
-                context(
-                    room - hint - end(self.measure(secondary, window).ends.0),
-                    secondary,
-                )
+                context(spare - hint - pick, secondary)
             });
             return StripFit {
+                pick,
                 height: row,
                 text: secondary,
                 context: reading,
@@ -562,10 +682,11 @@ impl Strip {
                 .settings
                 .iter()
                 .fold(px(0.), |sum, (label, _, _)| sum + *label + px(LABEL_GAP));
-            let words = labels + sum(&cells) + end(measured.ends.0);
+            let words = pick + labels + sum(&cells) + end(measured.ends.0);
             for spacing in [FULL, SNUG] {
                 if words + around(spacing) <= room {
                     return StripFit {
+                        pick,
                         stacked: false,
                         ends_stacked: false,
                         spacing: Some(spacing),
@@ -598,9 +719,10 @@ impl Strip {
             (TIGHT, false, measured.ends.0),
             (TIGHT, true, measured.ends.1),
         ] {
-            let occupied = sum(&whole) + around(spacing) + end(ends);
+            let occupied = pick + sum(&whole) + around(spacing) + end(ends);
             if occupied <= room {
                 return StripFit {
+                    pick,
                     stacked: true,
                     ends_stacked,
                     spacing: Some(spacing),
@@ -611,11 +733,15 @@ impl Strip {
                 };
             }
         }
+        // The settings get their full widths before the command gets more than its mark and an ellipsis.
+        let available = room - around(TIGHT) - end(measured.ends.1);
+        let pick = pick.min((available - sum(&whole)).max(PICK_MIN));
         StripFit {
+            pick,
             stacked: true,
             ends_stacked: true,
             spacing: Some(TIGHT),
-            cells: share(room - around(TIGHT) - end(measured.ends.1), &wanted),
+            cells: share(available - pick, &wanted),
             text,
             height: stack,
             context: None,
@@ -635,7 +761,7 @@ impl Strip {
         let rule = || div().h(px(1.)).bg(theme::color(theme::DARK.border));
         let ribbon = fit
             .spacing
-            .filter(|_| self.has_settings())
+            .filter(|_| !self.settings.is_empty())
             .map(|spacing| ribbon(&self.settings, fit, spacing, height));
         let small = fit.ends_stacked;
         let quiet = move |end: gpui::Stateful<gpui::Div>| {
@@ -682,12 +808,16 @@ impl Strip {
                 self.context.filter(|_| fit.context.is_none()),
                 |line, usage| line.role(Role::Label).aria_label(context_label(usage)),
             );
+        let name = self.pick.as_ref().map(|pick| pick.words.accessible_name());
+        let pill = self
+            .pick
+            .map(|pick| pick.draw(fit.pick, self.help, self.clearance.clone(), window, cx));
         let reading = self.context.zip(fit.context).map(|(usage, context)| {
             context_reading(
                 usage,
                 context,
                 fit.text,
-                self.context_help,
+                self.help,
                 self.clearance,
                 window,
                 cx,
@@ -696,6 +826,7 @@ impl Strip {
         div()
             .id(STATUS_ID)
             .debug_selector(|| STATUS_ID.into())
+            .when_some(name, |strip, name| strip.role(Role::Group).aria_label(name))
             .flex_none()
             .w_full()
             .h(height)
@@ -706,6 +837,7 @@ impl Strip {
             .overflow_hidden()
             .text_size(fit.text)
             .text_color(tone_color(Tone::Dim))
+            .children(pill)
             .children(ribbon)
             .when_some(self.hint, |strip, hint| {
                 strip.child(rule().flex_none().w(gutter)).child(
@@ -864,13 +996,19 @@ impl DirectAgentView {
         let held = self.transcript.held().len();
         let queued = (held > 0).then(|| format!("{held} queued"));
         let editable = !self.inert && self.closed().is_none();
-        let hint = (settings.is_empty() && queued.is_none() && editable)
+        // Use the same test as Enter. A popover can still be open when it has no room to draw a row. Its room
+        // comes from the last prepaint, so the pill and hint follow a change of room on the next frame drawn.
+        let hint_fits = settings.is_empty() && queued.is_none() && editable;
+        let pick = self.slash.draft.kind.pick();
+        let menu = (pick.is_some() || hint_fits)
+            .then(|| self.slash_shown_open(window, cx))
+            .flatten();
+        let pick = pick
+            .filter(|_| menu.is_none())
+            .map(|row| Pick::new(self.agent, row, window));
+        let hint = (pick.is_none() && hint_fits)
             .then(|| {
-                // The menu's own test of "open": a menu with no room to draw a row leaves Enter and Tab to the editor,
-                // so the editor's hint stands then (`slash_shown_open`). The room is the one the last frame measured,
-                // so when it crosses the menu's least height with nothing else changing, the hint follows on the next
-                // frame drawn, as the "Choose again" note does.
-                if self.slash_shown_open(window, cx).is_some() {
+                if menu.is_some() {
                     Some(SLASH_KEYS_TEXT)
                 } else if self.question_waits() {
                     None
@@ -883,6 +1021,7 @@ impl DirectAgentView {
             })
             .flatten();
         Strip {
+            pick,
             settings,
             queued,
             experimental: self.experimental,
@@ -893,7 +1032,7 @@ impl DirectAgentView {
                 .meta()
                 .context
                 .filter(|_| self.is_live() && self.ready() && self.closed().is_none()),
-            context_help: !self.inert,
+            help: !self.inert,
             clearance: self.context_clearance.clone(),
         }
     }

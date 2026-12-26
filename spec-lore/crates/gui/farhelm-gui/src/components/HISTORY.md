@@ -4,6 +4,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-3K9DF) On 2026-12-24 the maintainer chose the rebuild in `slash-menu-keeps-the-pick`. A returned message
+  can come from an agent's replay, so spell out hidden characters in its first slash word. Send that spelling as shown.
+  Excluding names that need spelling out lets Tab write command names literally. A separate escaped copy shows even a
+  direction override after a space in an old command name. This replaces the guesses about where the name ended
+  (2026-12-14) and keeps the user's joined emoji intact.
+
 - 2026-11-15 (R-SAQ39): the maintainer decided that every clock time the app shows is the viewer's local time; before
   that, the old app wrote all of these times except "None found · checked HH:MM" in UTC and said so; source: I0176.1,
   I0176.2.

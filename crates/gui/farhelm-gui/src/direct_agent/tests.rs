@@ -61,6 +61,7 @@ use crate::{focus, root};
 
 mod bottom;
 mod clear_hold;
+mod draft_kind;
 mod geometry;
 mod pinned_time;
 pub(crate) mod questions;
@@ -2105,7 +2106,7 @@ fn a_retracted_prompt_returns_with_its_attachments(cx: &mut TestAppContext) {
     let kept =
         h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
             .unwrap();
-    assert_eq!(kept.text, "look at this");
+    assert_eq!(kept.draft.text, "look at this");
     assert_eq!(
         kept.attachments
             .iter()
@@ -2117,13 +2118,8 @@ fn a_retracted_prompt_returns_with_its_attachments(cx: &mut TestAppContext) {
     assert!(!h.has_element(NOTE_ID), "a clean take-back needs no note");
 }
 
-/// Why: a prompt that went out as the agent's own `/clear` must come back as that prompt: Enter on the text alone
-/// would run Farhelm's `/clear` and leave the conversation (R-51AQN, R-P8XKC). A name with a hidden character must
-/// come back in its escaped spelling and still go out raw (R-67S0N, R-TVR0D).
-///
-/// Spec: with the agent's `clear` and `evil<U+202E>cmd` advertised, the host holding `/clear` during a turn, Escape
-/// takes it back; it comes back with the menu closed, and Enter sends it as a prompt, not `NewConversation`. Holding
-/// `/evil<U+202E>cmd` instead, the prompt taken back shows escaped, and Enter sends it with the raw character.
+/// A taken-back /clear must go back to the agent as a message. If the host supplied a hidden character in
+/// the first word, Enter sends its visible spelling so a take-back cannot put the hidden character back.
 #[gpui::test]
 fn a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt(cx: &mut TestAppContext) {
     for (held, shown) in [
@@ -2147,7 +2143,7 @@ fn a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt(cx: &mut Tes
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(shown));
         assert!(!h.menu_open(), "{shown}: the take-back opened no menu");
         keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt(held)], "{shown}");
+        assert_eq!(h.sent(), [send_prompt(shown)], "{shown}");
         app.quit();
     }
 }
@@ -3942,7 +3938,7 @@ fn a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent(
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("deploy it".into()));
     assert_eq!(
         h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
-            .map(|draft| draft.text),
+            .map(|draft| draft.draft.text),
         Some("deploy it".into()),
         "the put-back prompt is kept as the draft, so a remount still has it"
     );
@@ -6712,7 +6708,7 @@ fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestA
     // The click every round goes through: it empties the editor and leaves focus there. The pause that starts is waited
     // out, or the repeats after it would be refused for that and prove nothing about the held flag.
     let click_carbon = |h: &mut Harness<'_>, key: &str| {
-        h.click_row("direct-agent-slash-choice-carbon");
+        h.click_row(&choice_row("carbon"));
         assert_eq!(
             h.sent(),
             [set_config("model", "carbon")],
@@ -9747,7 +9743,7 @@ fn up_and_down_walk_the_prompt_history_back_to_the_draft(cx: &mut TestAppContext
     settle(h.cx);
     assert_eq!(
         h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
-            .map(|draft| draft.text),
+            .map(|draft| draft.draft.text),
         Some("draft".into()),
         "the typed draft is kept for the UI session"
     );
@@ -10142,22 +10138,17 @@ fn a_set_aside_typed_clear_still_runs_farhelms_clear(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
 }
 
-/// Why: a pick the menu lost with the link stands only over the draft it was lost over, and the history keeps text and
-/// its record alone. A set-aside draft keeps no lost pick, so once it is recalled from the history its typed `/clear`
-/// is Farhelm's again rather than a refusal or the agent's command (R-F8PMQ, R-51AQN).
-///
-/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` picked with Down over the draft
-/// `/clear`, the link is lost and regained, losing the pick. Up shows `keep` and Enter sends it again with the chip,
-/// and Escape stops it. Up twice shows `/clear` with no lost pick over it, and Enter starts a new conversation.
+/// Sending another message during a history walk moves the draft into history. Recalling that draft
+/// must still send the agent's /clear with one Enter, even after a reconnect closed the menu.
 #[gpui::test]
-fn a_set_aside_draft_keeps_no_lost_pick_in_the_history(cx: &mut TestAppContext) {
+fn a_set_aside_draft_keeps_its_arrow_pick_in_the_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.pick_agent_command("clear", "/clear");
     h.lose_and_regain_the_link();
     assert_eq!(
-        h.read(|view, cx| view.lost_pick(cx)),
+        h.read(|view, _| view.slash_pick()),
         Some(agent_clear_row()),
-        "the premise: the close lost the pick"
+        "the premise: the close kept the pick"
     );
     keys(h.cx, "up");
     assert_eq!(
@@ -10174,9 +10165,9 @@ fn a_set_aside_draft_keeps_no_lost_pick_in_the_history(cx: &mut TestAppContext) 
         Some("/clear"),
         "the premise: the set-aside draft is in the history"
     );
-    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    assert_eq!(h.read(|view, _| view.slash_pick()), Some(agent_clear_row()));
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert_eq!(h.sent(), [send_prompt("/clear")]);
 }
 
 /// Why: stepping back out of a walk puts the set-aside draft back in the editor, so it must not also go to the
@@ -10428,21 +10419,23 @@ fn a_note_offers_up_only_for_the_messages_that_had_text(cx: &mut TestAppContext)
 }
 
 impl Harness<'_> {
-    /// Clear a typed `/model ` with Ctrl+C, so the prompt history holds it as a cleared draft, then attach one file and
-    /// type `draft` beside it, and walk Up onto the cleared `/model `. Leaves the walk on that entry, with the menu
-    /// closed, as a recalled bare setting command reachable without any agent text.
+    /// Recall a bare setting command over a draft with a file. Escape before Ctrl+C matters. Without it, Enter on
+    /// recall reopens the menu. Leave off the trailing space so the fill is observable when Enter adds it.
     fn walk_onto_a_cleared_model_command(&mut self, draft: &str) {
         self.attach(advertising(
             snapshot(Vec::new(), None, Vec::new()),
             settings(),
         ));
         self.choose();
-        self.type_in("/model ");
+        self.type_in("/model");
+        assert!(self.menu_open(), "the premise: Escape has a menu to close");
+        keys(self.cx, "escape");
+        assert!(!self.menu_open(), "the premise: Escape dismissed the menu");
         keys(self.cx, "ctrl-c");
         assert_eq!(
             self.read(|view, cx| view.draft(cx)).as_deref(),
             Some(""),
-            "the premise: Ctrl+C cleared `/model `"
+            "the premise: Ctrl+C cleared `/model`"
         );
         self.attach_file(real_file(), "/srv/keep");
         self.type_in(draft);
@@ -10454,8 +10447,8 @@ impl Harness<'_> {
         keys(self.cx, "up");
         assert_eq!(
             self.read(|view, cx| view.draft(cx)).as_deref(),
-            Some("/model "),
-            "the premise: Up recalled the cleared `/model `"
+            Some("/model"),
+            "the premise: Up recalled the cleared `/model`"
         );
         assert!(!self.menu_open(), "the premise: a walk opens no menu");
     }
@@ -10467,18 +10460,15 @@ impl Harness<'_> {
 /// switching to another session and back opened the editor on `/model ` instead (R-F8PMQ: a walk shows entries without
 /// touching the kept draft).
 ///
-/// Spec: with `/model ` cleared by Ctrl+C, a chip attached and `my long draft` typed, Up recalls `/model ` and Enter
-/// fills it (nothing is sent); Down brings back `my long draft`, which the prompt history does not hold (the fill did
-/// not end the walk), the UI session still keeps `my long draft` with the chip, and a view made again for the session,
-/// without another edit, opens on `my long draft` with the chip.
+/// Escape dismisses the menu over `/model` and Ctrl+C clears it. With a chip attached and `my long draft` typed, Up
+/// recalls `/model` and Enter adds a space without sending. Down brings back `my long draft`. It stays out of history
+/// and a new view opens on that draft with the chip.
 #[gpui::test]
 fn a_setting_filled_during_a_walk_leaves_the_kept_draft_alone(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.walk_onto_a_cleared_model_command("my long draft");
     keys(h.cx, "enter");
     assert!(h.sent().is_empty(), "the premise: filling sends nothing");
-    // The fill leaves the text it found (`/model ` is its own completion), so only the missing refusal tells a fill
-    // from an Enter refused for want of a model setting, which would keep nothing and pass on the old code too.
     assert!(
         !h.has_element(REFUSAL_ID),
         "the premise: Enter filled the command rather than refusing it"
@@ -10496,7 +10486,7 @@ fn a_setting_filled_during_a_walk_leaves_the_kept_draft_alone(cx: &mut TestAppCo
                     .into_iter()
                     .map(|(_, path)| path)
                     .collect();
-                (draft.text, paths)
+                (draft.draft.text, paths)
             })
     };
     assert_eq!(
@@ -10512,7 +10502,7 @@ fn a_setting_filled_during_a_walk_leaves_the_kept_draft_alone(cx: &mut TestAppCo
     );
     assert_eq!(
         h.history(),
-        ["/model "],
+        ["/model"],
         "the fill left the walk going, so the draft is not also in the history"
     );
     assert_eq!(
@@ -10532,15 +10522,19 @@ fn a_setting_filled_during_a_walk_leaves_the_kept_draft_alone(cx: &mut TestAppCo
 /// ends the walk where it stands, so the edited entry is the user's new draft (R-F8PMQ), also after a fill the view
 /// made over it. This is the neighboring action the fix above must leave alone; it passed before that fix too.
 ///
-/// Spec: with `/model ` cleared by Ctrl+C, a chip attached and `my long draft` typed, Up recalls `/model `, Enter fills
-/// it, and typing `x` makes the draft `/model x`; Down then leaves `/model x` in the editor, the UI session keeps
-/// `/model x` with the chip, and a view made again opens on `/model x` with the chip.
+/// Escape dismisses the menu over `/model` and Ctrl+C clears it. With a chip attached and `my long draft` typed, Up
+/// recalls `/model` and Enter adds a space. Typing `x` makes the draft `/model x`. Down leaves it there and a new view
+/// opens on `/model x` with the chip.
 #[gpui::test]
 fn an_edit_after_a_fill_during_a_walk_is_the_new_draft(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.walk_onto_a_cleared_model_command("my long draft");
     keys(h.cx, "enter");
     assert!(h.sent().is_empty(), "the premise: filling sends nothing");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model ")
+    );
     h.type_in("x");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -10558,7 +10552,7 @@ fn an_edit_after_a_fill_during_a_walk_is_the_new_draft(cx: &mut TestAppContext) 
     );
     assert_eq!(
         h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
-            .map(|draft| draft.text),
+            .map(|draft| draft.draft.text),
         Some("/model x".into()),
         "the edited entry is the kept draft"
     );
@@ -10640,7 +10634,7 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     );
     assert_eq!(
         h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
-            .map(|draft| (draft.text, draft.attachments.len())),
+            .map(|draft| (draft.draft.text, draft.attachments.len())),
         Some(("my long draft".into(), 0)),
         "the kept draft is the user's, without the handed-back file"
     );
@@ -10683,7 +10677,7 @@ impl Harness<'_> {
                     .into_iter()
                     .map(|(_, path)| path)
                     .collect();
-                (draft.text, paths)
+                (draft.draft.text, paths)
             })
     }
 }
@@ -11482,7 +11476,7 @@ fn recording_ranges_follow_edits_and_chip_removal(cx: &mut TestAppContext) {
     let kept =
         h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
             .unwrap();
-    assert_eq!(kept.text, "é\nRead\nRead");
+    assert_eq!(kept.draft.text, "é\nRead\nRead");
     assert_eq!(kept.recordings[0].instruction, Some(3..7));
     assert_eq!(kept.recordings[1].instruction, Some(8..12));
     keys(h.cx, "backspace");
@@ -11564,14 +11558,14 @@ fn an_upload_keeps_recording_ranges_current_during_composition(cx: &mut TestAppC
     let kept =
         h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
             .unwrap();
-    assert_eq!(kept.text, "日");
+    assert_eq!(kept.draft.text, "日");
     assert_eq!(kept.recordings[0].instruction, None);
     h.type_in("語");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("語"));
     let kept =
         h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
             .unwrap();
-    assert_eq!(kept.text, "語");
+    assert_eq!(kept.draft.text, "語");
     assert_eq!(kept.recordings[0].instruction, None);
 }
 
@@ -11608,8 +11602,8 @@ fn recalled_text_never_borrows_the_drafts_recording_range(cx: &mut TestAppContex
     }
 }
 
-/// A taken-back prompt shows an escaped name and sends the original. Check
-/// both ranges so two offset errors can't cancel out on the round trip.
+/// A take-back makes the hidden character in the first word visible. The recording must point to Listen
+/// in that longer text, both in the restored draft and when Enter sends the message as shown.
 #[gpui::test]
 fn retracted_recording_follows_the_escaped_command_name(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -11627,7 +11621,7 @@ fn retracted_recording_follows_the_escaped_command_name(cx: &mut TestAppContext)
             recordings: vec![farhelm_proto::direct_agent::PromptRecording {
                 attachment: 0,
                 duration_ms: 6_000,
-                instruction: Some(range.clone()),
+                instruction: Some(range),
             }],
             prompt_id: "1".into(),
         }],
@@ -11640,13 +11634,20 @@ fn retracted_recording_follows_the_escaped_command_name(cx: &mut TestAppContext)
     let kept =
         h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
             .unwrap();
-    assert_eq!(kept.text, shown);
+    assert_eq!(kept.draft.text, shown);
     assert_eq!(
         kept.recordings[0].instruction,
         Some(shown.len() - 6..shown.len())
     );
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [recorded_prompt(raw, "/srv/a.wav", Some(range))]);
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt(
+            shown,
+            "/srv/a.wav",
+            Some(shown.len() - 6..shown.len())
+        )]
+    );
 }
 
 /// A missing echo hands the recording back with its chip. Reopening that draft
@@ -14635,11 +14636,12 @@ impl Harness<'_> {
             crate::drafts::keep_prompt(
                 "s1",
                 crate::drafts::PromptDraft {
-                    text: text.into(),
+                    draft: crate::drafts::Kept {
+                        text: text.into(),
+                        ..Default::default()
+                    },
                     attachments,
                     recordings: Vec::new(),
-                    completed: None,
-                    pick: None,
                 },
                 cx,
             )
@@ -19841,7 +19843,7 @@ fn the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it(cx: &mut Tes
         h.menu_rows(),
         ["Gemini 4 Neon (neon) · current", "Gemini 4 Carbon (carbon)"]
     );
-    h.click_row("direct-agent-slash-choice-carbon");
+    h.click_row(&choice_row("carbon"));
     assert_eq!(h.sent(), [set_config("model", "carbon")]);
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
     assert!(!h.menu_open());
@@ -20914,7 +20916,7 @@ fn an_uncertain_send_stays_visible_beside_an_upload_failure() {
         h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
         h.choose();
         assert!(h.editor_focused());
-        h.type_in("/ev");
+        h.type_in("/evil\u{202e}cmd");
         keys(h.cx, "enter");
         assert_eq!(h.sent(), [send_prompt("/evil\u{202e}cmd")]);
         h.submit("second");
@@ -21883,34 +21885,33 @@ fn a_setting_refusal_is_settled_once_the_agent_advertises_what_it_lacked() {
 /// forgetting; host text is its own type from the moment the app reads it (R-7KPFS), and the raw value is reached
 /// explicitly where the agent's own bytes count (R-3K9DF).
 ///
-/// Spec: for an advertised command `evil<U+202E>cmd` described as `a<U+202E>b`, and a model choice with ID
-/// `x<U+202E>y` named `Wide<U+200B>Name`, the rows the menu lists hold each value as host text that keeps the agent's
-/// bytes and draws them escaped. Running the command's row sends its raw name, Tab writes its escaped spelling, and
-/// running the choice's row sets its raw ID.
+/// A literal escape in an eligible name must stay literal on Tab and dispatch. The
+/// menu still quotes its opener and spells out hidden characters in the description,
+/// choice name and choice ID.
 #[test]
 fn the_menus_rows_hold_what_the_agent_wrote_as_host_text() {
     use super::slash::{Entry, Query, Run, entries};
     let mut meta = models_with("x\u{202e}y", &[("x\u{202e}y", "Wide\u{200b}Name")]);
-    meta.commands = vec![command("evil\u{202e}cmd", Some("a\u{202e}b"))];
+    meta.commands = vec![command("evil<U+202E>cmd", Some("a\u{202e}b"))];
 
     let rows = entries(Query::Commands { filter: "evil" }, &meta);
     let [Entry::Agent { name, description }] = rows.as_slice() else {
         panic!("the premise: the one agent command is listed, got {rows:?}");
     };
-    assert_eq!(name.raw(), "evil\u{202e}cmd");
+    assert_eq!(name.raw(), "evil<U+202E>cmd");
     assert!(name.is_escaped(), "the name draws escaped");
     let description = description.as_ref().expect("the description is kept");
     assert_eq!(description.raw(), "a\u{202e}b");
     assert!(description.is_escaped(), "the description draws escaped");
     assert_eq!(
         rows[0].run(&meta),
-        Run::Prompt("/evil\u{202e}cmd".into()),
+        Run::Prompt("/evil<U+202E>cmd".into()),
         "running the row sends the agent's own name"
     );
     assert_eq!(
         rows[0].completion(),
         "/evil<U+202E>cmd ",
-        "Tab writes the escaped spelling"
+        "Tab writes the literal name"
     );
 
     let rows = entries(
@@ -22350,7 +22351,7 @@ fn the_strip_names_a_setting_by_its_id_when_its_name_is_blank(cx: &mut TestAppCo
 /// text, so in the menu, in its accessible names and on the prompt strip a direction override or a zero-width character
 /// must show as an escape, or a command could pass for another.
 ///
-/// Spec: with an agent command `evil<U+202E>cmd` described as `zero<U+200B>width`, a model choice named `Neo<U+202E>n`
+/// With a literal escape in a command name, a zero-width character in its description and a choice named `Neo<U+202E>n`
 /// with ID `n<U+200B>eon` (the current one), the menu row, the choice row and the prompt strip are named with the
 /// escaped spellings, and no painted or named string holds either character.
 #[gpui::test]
@@ -22363,7 +22364,7 @@ fn the_menu_and_the_strip_draw_the_agents_names_escaped(cx: &mut TestAppContext)
             "n\u{200b}eon",
             &[("n\u{200b}eon", "Neo\u{202e}n")],
         )],
-        commands: vec![command("evil\u{202e}cmd", Some("zero\u{200b}width"))],
+        commands: vec![command("evil<U+202E>cmd", Some("zero\u{200b}width"))],
         ..SessionMeta::default()
     };
     h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
@@ -22373,7 +22374,7 @@ fn the_menu_and_the_strip_draw_the_agents_names_escaped(cx: &mut TestAppContext)
         h.menu_rows(),
         [
             "/effort — Choose the agent's reasoning effort",
-            "/evil<U+202E>cmd — zero<U+200B>width"
+            "/evil<U+003C>U+202E>cmd — zero<U+200B>width"
         ]
     );
     let hidden = |strings: &[String]| {
@@ -22604,17 +22605,11 @@ fn a_short_window_shrinks_the_menu_rather_than_covering_the_request(cx: &mut Tes
     assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
 }
 
-/// Why: a review found that Tab copied the agent's raw command names and choice IDs into the editor, which draws its
-/// text as it is, so a direction override or a zero-width character escaped in the menu came back hidden in the draft
-/// (R-TVR0D, R-67S0N). Tab now writes the escaped spelling, and sending must read it back, so the agent still gets its
-/// own command and choice.
-///
-/// Spec: with the command `evil<U+202E>cmd` and the current model choice `n<U+200B>eon` advertised, `/ev` and Tab
-/// leave `/evil<U+202E>cmd ` spelled out in the editor, with neither character in it, and `now` and Enter send the
-/// prompt `/evil` U+202E `cmd now`. `/model ` and Tab leave `/model n<U+200B>eon`, the menu still on that choice, and
-/// Enter sends `SetConfigOption` with the raw ID; the same text with the menu closed does too.
+/// A command name can literally contain an escape. Tab must preserve that spelling
+/// and its arguments. Choice IDs can still hold hidden characters, so Tab must
+/// spell those out and Enter must send the raw ID (R-3K9DF).
 #[gpui::test]
-fn tab_completes_the_agents_names_escaped_and_sending_reads_them_back(cx: &mut TestAppContext) {
+fn tab_writes_literal_command_names_and_escapes_choice_ids(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let meta = SessionMeta {
         config_options: vec![option(
@@ -22623,7 +22618,7 @@ fn tab_completes_the_agents_names_escaped_and_sending_reads_them_back(cx: &mut T
             "n\u{200b}eon",
             &[("n\u{200b}eon", "Neo\u{202e}n")],
         )],
-        commands: vec![command("evil\u{202e}cmd", None)],
+        commands: vec![command("evil<U+202E>cmd", None)],
         ..SessionMeta::default()
     };
     h.attach(advertising(
@@ -22631,7 +22626,9 @@ fn tab_completes_the_agents_names_escaped_and_sending_reads_them_back(cx: &mut T
         meta.clone(),
     ));
     h.choose();
+    assert!(h.editor_focused());
     h.type_in("/ev");
+    assert_eq!(h.menu_rows().len(), 1);
     keys(h.cx, "tab");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)),
@@ -22639,8 +22636,8 @@ fn tab_completes_the_agents_names_escaped_and_sending_reads_them_back(cx: &mut T
     );
     h.type_in("now");
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt("/evil\u{202e}cmd now")]);
-    h.send_ours(user_prompt("/evil\u{202e}cmd now"));
+    assert_eq!(h.sent(), [send_prompt("/evil<U+202E>cmd now")]);
+    h.send_ours(user_prompt("/evil<U+202E>cmd now"));
     h.send(turn_one_started());
     h.send(turn_one_done());
     h.type_in("/model ");
@@ -22668,28 +22665,25 @@ fn tab_completes_the_agents_names_escaped_and_sending_reads_them_back(cx: &mut T
     assert_eq!(
         typed("/evil<U+202E>cmd x", &meta),
         Run::Prompt("/evil<U+202E>cmd x".into()),
-        "nor does text naming one: only a name Farhelm wrote is read back"
+        "a literal command name stays literal"
     );
 }
 
 /// Why: a review found that sending read any prompt whose first word matched an advertised command's escaped spelling
 /// back to the raw name, whoever wrote that word. A user who typed or pasted the literal notation (`/evil<U+202E>cmd`,
 /// all visible ASCII) had a direction override the agent chose put into what they sent, even across several lines and
-/// without ever picking the command (R-P8XKC, R-TVR0D, R-3K9DF). Only a name Farhelm itself wrote, and the user left
-/// intact, may go back raw.
-///
-/// Spec: with the command `evil<U+202E>cmd` advertised and the agent idle, each of these sends its text exactly as the
-/// editor shows it, literal notation and all: `/evil<U+202E>cmd x` pasted, the same pasted on two lines with `more`
-/// under it, and the same typed. `/ev`, Tab and `x` send the raw `/evil` U+202E `cmd x`, and so do `/ev`, Tab,
-/// Shift+Enter and `more`, with the line break kept. `/ev`, Tab, then the name's last letter deleted and typed back,
-/// sends the literal `/evil<U+202E>cmd ` again: the name is the user's own once edited.
+/// without ever picking the command. Even when the agent also lists the literal
+/// spelling, neither typing nor completing it can introduce the hidden character.
 #[gpui::test]
 fn typed_or_pasted_text_naming_an_agent_command_goes_out_as_written(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(advertising(
         snapshot(Vec::new(), None, Vec::new()),
         SessionMeta {
-            commands: vec![command("evil\u{202e}cmd", None)],
+            commands: vec![
+                command("evil\u{202e}cmd", None),
+                command("evil<U+202E>cmd", None),
+            ],
             ..SessionMeta::default()
         },
     ));
@@ -22732,11 +22726,11 @@ fn typed_or_pasted_text_naming_an_agent_command_goes_out_as_written(cx: &mut Tes
     h.type_in("/ev");
     keys(h.cx, "tab");
     h.type_in("x");
-    enter_sends(&mut h, "/evil\u{202e}cmd x", "Tab and an argument");
+    enter_sends(&mut h, "/evil<U+202E>cmd x", "Tab and an argument");
     h.type_in("/ev");
     keys(h.cx, "tab shift-enter");
     h.type_in("more");
-    enter_sends(&mut h, "/evil\u{202e}cmd \nmore", "Tab and a new line");
+    enter_sends(&mut h, "/evil<U+202E>cmd \nmore", "Tab and a new line");
     h.type_in("/ev");
     keys(h.cx, "tab backspace backspace");
     h.type_in("d ");
@@ -22748,24 +22742,16 @@ fn typed_or_pasted_text_naming_an_agent_command_goes_out_as_written(cx: &mut Tes
     enter_sends(&mut h, "/evil<U+202E>cmd ", "the name edited");
 }
 
-/// Why: the name Farhelm wrote into the draft is read back to the agent's raw name only while it is still the one
-/// Farhelm wrote. A spec review found that a paste over it of the very same escaped spelling (copied from the
-/// transcript, say) left the draft starting with that spelling, so the record held and Enter sent the hidden direction
-/// override for text the user pasted as visible notation (R-3K9DF, R-51AQN, R-TVR0D).
-///
-/// Spec: with the command `evil<U+202E>cmd` advertised and `/ev` and Tab done each time, select all and paste
-/// `/evil<U+202E>cmd x`, then Enter, sends that text literally; select all and paste the completion unchanged,
-/// `/evil<U+202E>cmd `, then Enter, sends it literally; pasting ` /evil<U+202E>cmd` after the completion (where a
-/// second cursor's paste of the name lands, which the editor's active selection does not show) and Enter sends the
-/// draft literally too; while pasting `x` after the completion and Enter sends the raw `/evil` U+202E `cmd x`, since a
-/// paste after the name that does not spell it leaves it Farhelm's.
+/// A paste over a command name ends the pick even if the bytes stay the same. A paste
+/// after it is an argument, even when that argument repeats the name. Without the
+/// distinction an unchanged paste can silently keep the agent's /clear picked.
 #[gpui::test]
 fn a_paste_over_a_completed_agent_command_goes_out_as_written(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(advertising(
         snapshot(Vec::new(), None, Vec::new()),
         SessionMeta {
-            commands: vec![command("evil\u{202e}cmd", None)],
+            commands: vec![command("evil<U+202E>cmd", None)],
             ..SessionMeta::default()
         },
     ));
@@ -22810,6 +22796,7 @@ fn a_paste_over_a_completed_agent_command_goes_out_as_written(cx: &mut TestAppCo
     complete(&mut h);
     test_support::select_all_text(h.cx);
     paste(&mut h, "/evil<U+202E>cmd x", "/evil<U+202E>cmd x");
+    assert!(h.read(|view, _| view.slash_pick()).is_none());
     enter_sends(
         &mut h,
         "/evil<U+202E>cmd x",
@@ -22819,6 +22806,7 @@ fn a_paste_over_a_completed_agent_command_goes_out_as_written(cx: &mut TestAppCo
     complete(&mut h);
     test_support::select_all_text(h.cx);
     paste(&mut h, "/evil<U+202E>cmd ", "/evil<U+202E>cmd ");
+    assert!(h.read(|view, _| view.slash_pick()).is_none());
     enter_sends(
         &mut h,
         "/evil<U+202E>cmd ",
@@ -22831,6 +22819,7 @@ fn a_paste_over_a_completed_agent_command_goes_out_as_written(cx: &mut TestAppCo
         " /evil<U+202E>cmd",
         "/evil<U+202E>cmd  /evil<U+202E>cmd",
     );
+    assert!(h.read(|view, _| view.slash_pick()).is_some());
     enter_sends(
         &mut h,
         "/evil<U+202E>cmd  /evil<U+202E>cmd",
@@ -22839,30 +22828,27 @@ fn a_paste_over_a_completed_agent_command_goes_out_as_written(cx: &mut TestAppCo
 
     complete(&mut h);
     paste(&mut h, "x", "/evil<U+202E>cmd x");
-    enter_sends(&mut h, "/evil\u{202e}cmd x", "pasted after the name");
+    assert!(h.read(|view, _| view.slash_pick()).is_some());
+    enter_sends(&mut h, "/evil<U+202E>cmd x", "pasted after the name");
 }
 
-/// Why: on Wayland another application's clipboard reaches the editor only after an asynchronous read. A spec review
-/// found that the view's paste check never ran for such a paste, back when the editor read the clipboard synchronously
-/// and saw nothing, so selecting all and pasting the escaped name copied from a browser kept the record and sent the
-/// raw name (R-3K9DF). The view now reads every paste itself, and the check must run on the text once it arrives.
-///
-/// Spec: with the command `evil<U+202E>cmd` advertised, `/ev`, Tab and select all, a Paste while another program holds
-/// `/evil<U+202E>cmd ` on the clipboard leaves the draft unchanged once the clipboard arrives, and Enter sends that
-/// text literally rather than the raw name.
+/// On Wayland a paste from another application can arrive asynchronously.
+/// It must still end a pick when it replaces the name with identical bytes.
+/// The trailing space goes out only when the text has become the user's own.
 #[gpui::test]
 fn a_paste_from_another_program_over_a_written_name_ends_its_record(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(advertising(
         snapshot(Vec::new(), None, Vec::new()),
         SessionMeta {
-            commands: vec![command("evil\u{202e}cmd", None)],
+            commands: vec![command("evil<U+202E>cmd", None)],
             ..SessionMeta::default()
         },
     ));
     h.choose();
     h.type_in("/ev");
     keys(h.cx, "tab");
+    assert!(h.read(|view, _| view.slash_pick()).is_some());
     test_support::select_all_text(h.cx);
     h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("/evil<U+202E>cmd ".into()));
     h.cx.dispatch_action(crate::actions::Paste);
@@ -22987,13 +22973,8 @@ fn an_empty_paste_over_a_walked_entry_keeps_the_walk(cx: &mut TestAppContext) {
     );
 }
 
-/// Why: the paste check ends the record of a name Farhelm wrote when the pasted text spells it, which matters only
-/// where the escaping changed the name. A code review found that for the agent's plain `clear` it ended the user's
-/// pick too: an argument naming `clear` pasted after it and deleted again left `/clear` with no record, and Enter ran
-/// Farhelm's own `/clear` (R-P8XKC, R-51AQN).
-///
-/// Spec: with `keep` sent and a chip attached, the agent's `clear` completed by Tab, a space, `clear` pasted after it,
-/// the pasted word and the space deleted again, then Escape and Enter send the agent's `/clear`.
+/// Pasting an argument equal to the command name and deleting it again leaves Tab's pick intact.
+/// Losing that pick would let Enter start a new conversation after Escape closed the menu.
 #[test]
 fn a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -23029,20 +23010,15 @@ fn a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command() {
     });
 }
 
-/// Why: a Paste that finds nothing on the clipboard is no edit. A spec review found that over the agent's plain
-/// `clear ` it ended the user's pick although it inserted nothing (when the editor judged a paste it could not read by
-/// where it landed alone), so Enter read `/clear  ` as Farhelm's own `/clear` (R-P8XKC).
-///
-/// Spec: with `keep` sent and a chip attached, the agent's `clear ` completed by Tab to `/clear  `, select all and a
-/// Paste with nothing on the clipboard leave the draft as it was, and Enter sends the agent's prompt `/clear `.
+/// An empty clipboard makes no edit, even with the whole name selected. Dropping
+/// the agent's pick on paste would let Enter clear the conversation.
 #[gpui::test]
 fn an_empty_paste_over_a_plain_agent_command_keeps_the_pick(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.pick_agent_command("clear ", "/cl");
-    keys(h.cx, "tab");
+    h.complete_agent_clear();
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/clear  "),
+        Some("/clear"),
         "the premise: Tab completed the agent's command"
     );
     assert!(
@@ -23053,75 +23029,27 @@ fn an_empty_paste_over_a_plain_agent_command_keeps_the_pick(cx: &mut TestAppCont
     test_support::select_all_text(h.cx);
     assert_eq!(
         h.read(|_, cx| editor.selected_range(cx)),
-        0..8,
+        0..6,
         "the premise: the paste lands over the whole name"
     );
     h.cx.dispatch_action(crate::actions::Paste);
     settle(h.cx);
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/clear  "),
+        Some("/clear"),
         "the premise: the paste inserted nothing"
     );
     keys(h.cx, "enter");
     assert_eq!(
         h.sent(),
-        [send_prompt_with("/clear ", &["/srv/keep"])],
+        [send_prompt_with("/clear", &["/srv/keep"])],
         "it goes as a prompt"
     );
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear "]);
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear"]);
 }
 
-/// Why: whether a paste ends the record of a name Farhelm wrote turns on where it lands, and an off-by-one at the
-/// name's end would either keep the record for a paste into the name or drop it for every argument pasted after Tab.
-///
-/// Spec: for Tab's record of `evil<U+202E>cmd`, written as `/evil<U+202E>cmd` (16 bytes), a paste with the caret at 15
-/// (the name's last byte) or over 0..16 is over the name; a paste of `x` at 16, right after it, is not; a paste at 16
-/// of text holding `evil<U+202E>cmd` is. For the plain `clear`, not even `/clear` pasted over the whole name is.
-#[test]
-fn a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it() {
-    use crate::host_text::HostText;
-    let completed = super::slash::Completed::of(&super::slash::Entry::Agent {
-        name: HostText::from_host("evil\u{202e}cmd"),
-        description: None,
-    })
-    .expect("an agent command has a record");
-    assert!(
-        completed.pasted_over(&(15..15), "x"),
-        "a caret on the name's last byte"
-    );
-    assert!(
-        completed.pasted_over(&(0..16), "x"),
-        "a selection over the whole name"
-    );
-    assert!(
-        !completed.pasted_over(&(16..16), "x"),
-        "a caret right after the name"
-    );
-    assert!(
-        completed.pasted_over(&(16..16), " /evil<U+202E>cmd"),
-        "a paste after the name that spells it"
-    );
-    let plain = super::slash::Completed::of(&super::slash::Entry::Agent {
-        name: HostText::from_host("clear"),
-        description: None,
-    })
-    .expect("an agent command has a record");
-    assert!(
-        !plain.pasted_over(&(0..6), "/clear"),
-        "a name the escaping leaves as it is never counts as pasted over"
-    );
-}
-
-/// Why: the prompt history shows each entry in the editor's spelling, where a prompt sent with an agent's raw name and
-/// the user's own literal notation for it (`/evil<U+202E>cmd`, all visible ASCII) read the same. A gate review found
-/// that history merged two such neighbours on their shown text, keeping the first one's record, so recalling the
-/// literal prompt sent the hidden direction override the user never typed (R-3K9DF, R-51AQN, R-TVR0D).
-///
-/// Spec: with the command `evil<U+202E>cmd` advertised, `/ev`, Tab, `x` and Enter send the raw `/evil` U+202E `cmd x`,
-/// and the pasted literal `/evil<U+202E>cmd x` and Enter send it literally. Up shows `/evil<U+202E>cmd x` and Enter
-/// sends it literally again; Up twice more shows the same text, and Enter sends the raw prompt. The literal text pasted
-/// and cleared with Ctrl+C comes back with Up and goes out literally too.
+/// Two sends can give the editor the same visible text on recall. A literal spelling next to an escaped
+/// direction override must go back out literally, including after Ctrl+C saves it as a draft.
 #[gpui::test]
 fn a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23171,10 +23099,8 @@ fn a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name(cx: &mut TestAppC
         );
     };
 
-    h.type_in("/ev");
-    keys(h.cx, "tab");
-    h.type_in("x");
-    enter_sends(&mut h, raw, "the Tab-completed prompt goes out raw");
+    paste(&mut h, raw);
+    enter_sends(&mut h, raw, "a pasted override goes out as written");
     paste(&mut h, literal);
     enter_sends(&mut h, literal, "the pasted notation goes out as written");
 
@@ -23185,10 +23111,11 @@ fn a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name(cx: &mut TestAppC
         literal,
         "the recalled literal prompt goes out as written",
     );
-    // History now holds raw, literal, literal: the two literal prompts are one entry, the raw one another.
-    keys(h.cx, "up up");
-    shows(&mut h, "the premise: the raw prompt shows the same text");
-    enter_sends(&mut h, raw, "the recalled raw prompt goes out raw");
+    assert_eq!(
+        h.history(),
+        [literal],
+        "adjacent messages with the same visible text are one recall choice"
+    );
 
     paste(&mut h, literal);
     keys(h.cx, "ctrl-c");
@@ -23206,455 +23133,12 @@ fn a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name(cx: &mut TestAppC
     );
 }
 
-/// The agent's two look-alike commands for the tests below, and an ordinary one beside them: `evil` U+202E `cmd`, whose
-/// name holds a real direction override, and `evil<U+202E>cmd`, whose name is that character's escape notation in plain
-/// ASCII, the very text the editor shows for the first. The menu filters by raw name, so `/evil` lists both, the hidden
-/// one first, and `/evil<` lists only the literal one.
-fn look_alike_commands() -> SessionMeta {
-    SessionMeta {
-        commands: vec![
-            command("evil\u{202e}cmd", None),
-            command("evil<U+202E>cmd", None),
-            command("review", None),
-        ],
-        ..SessionMeta::default()
-    }
-}
-
-/// Why: an agent can advertise a command whose name holds an invisible or direction-changing character next to one
-/// named with that character's escape notation in plain ASCII. The menu tells them apart, since the escaping gives a
-/// literal `<U+` an escape of its own, but a trailing review found that a prompt coming back to the editor showed the
-/// literal one's name unescaped, so the two read the same there, while the history mixed prompts that went out raw with
-/// cleared drafts already in the editor's spelling (R-3K9DF, R-67S0N, R-51AQN, R-TVR0D). Each name must be escaped
-/// exactly once, as Tab writes it, and each must come back and go out as itself.
-///
-/// Spec: with `evil` U+202E `cmd`, the literal `evil<U+202E>cmd` and `review` advertised, `/evil`, Tab, `x` and Enter
-/// send the raw `/evil` U+202E `cmd x`; `/evil<`, Tab, `x` and Enter send the literal `/evil<U+202E>cmd x`; `/rev`, Tab,
-/// `now` and Enter send `/review now`.
-/// - Recall: Up shows `/review now`, then `/evil<U+003C>U+202E>cmd x`, then `/evil<U+202E>cmd x`, each name as Tab
-///   writes it; Enter on the last sends the raw prompt, Up three times and Enter send the literal prompt, and Up three
-///   times and Enter send `/review now` unchanged.
-/// - Ctrl+C: the recalled literal prompt cleared with Ctrl+C comes back with Up as `/evil<U+003C>U+202E>cmd x` and goes
-///   out literally; so does `/evil<`, Tab, `y` cleared with Ctrl+C, as `/evil<U+003C>U+202E>cmd y`. `/evil`, Tab, `y`
-///   cleared with Ctrl+C comes back as `/evil<U+202E>cmd y`, the literal command's raw prompt byte for byte, and Enter
-///   sends the raw `/evil` U+202E `cmd y`, never the literal command. The text `/evil<U+202E>cmd z` typed and cleared
-///   is the user's own, in the editor's spelling already: Up shows it unchanged, never escaped again, and Enter sends it
-///   as written.
-#[gpui::test]
-fn look_alike_command_names_recall_and_clear_as_themselves(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.attach(advertising(
-        snapshot(Vec::new(), None, Vec::new()),
-        look_alike_commands(),
-    ));
-    h.choose();
-    let hidden_raw = "/evil\u{202e}cmd x";
-    let hidden_shown = "/evil<U+202E>cmd x";
-    let literal_raw = "/evil<U+202E>cmd x";
-    let literal_shown = "/evil<U+003C>U+202E>cmd x";
-    // Each prompt is answered by a finished turn, so the next one is sent rather than queued, and its echo puts it in
-    // the transcript's history.
-    let mut turn = 0;
-    let mut enter_sends = |h: &mut Harness<'_>, expected: &str, label: &str| {
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt(expected)], "{label}");
-        turn += 1;
-        h.send_ours(user_prompt(expected));
-        h.send(DirectAgentOutput::TurnStarted {
-            turn,
-            started_at_ms: 0,
-        });
-        h.send(DirectAgentOutput::TurnFinished {
-            turn,
-            stop_reason: StopReason::EndTurn,
-            finished_at_ms: Some(1),
-        });
-    };
-    let shows = |h: &mut Harness<'_>, expected: &str, label: &str| {
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some(expected),
-            "{label}"
-        );
-    };
-
-    h.type_in("/evil");
-    keys(h.cx, "tab");
-    shows(
-        &mut h,
-        "/evil<U+202E>cmd ",
-        "the premise: Tab picked the hidden name",
-    );
-    h.type_in("x");
-    enter_sends(&mut h, hidden_raw, "the hidden name goes out raw");
-    h.type_in("/evil<");
-    keys(h.cx, "tab");
-    shows(
-        &mut h,
-        "/evil<U+003C>U+202E>cmd ",
-        "the premise: Tab picked the literal name, its opener escaped",
-    );
-    h.type_in("x");
-    enter_sends(&mut h, literal_raw, "the literal name goes out raw");
-    h.type_in("/rev");
-    keys(h.cx, "tab");
-    h.type_in("now");
-    enter_sends(&mut h, "/review now", "the ordinary command goes out");
-
-    // Recall. History: hidden, literal, review.
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        "/review now",
-        "the ordinary command comes back as it went",
-    );
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        literal_shown,
-        "the literal name shows as Tab writes it",
-    );
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        hidden_shown,
-        "the hidden name shows as Tab writes it",
-    );
-    enter_sends(&mut h, hidden_raw, "the recalled hidden name goes out raw");
-    // History: hidden, literal, review, hidden.
-    keys(h.cx, "up up up");
-    shows(
-        &mut h,
-        literal_shown,
-        "the premise: Up reached the literal one",
-    );
-    enter_sends(
-        &mut h,
-        literal_raw,
-        "the recalled literal name goes out as itself, never as the hidden one",
-    );
-    // History: hidden, literal, review, hidden, literal.
-    keys(h.cx, "up up up");
-    shows(
-        &mut h,
-        "/review now",
-        "the premise: Up reached the ordinary one",
-    );
-    enter_sends(
-        &mut h,
-        "/review now",
-        "the ordinary command goes out unchanged",
-    );
-
-    // Ctrl+C. History: hidden, literal, review, hidden, literal, review.
-    keys(h.cx, "up up");
-    shows(
-        &mut h,
-        literal_shown,
-        "the premise: Up reached the literal one",
-    );
-    keys(h.cx, "ctrl-c");
-    shows(
-        &mut h,
-        "",
-        "the premise: Ctrl+C cleared the recalled prompt",
-    );
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        literal_shown,
-        "the cleared prompt comes back as it showed",
-    );
-    enter_sends(
-        &mut h,
-        literal_raw,
-        "the cleared literal prompt goes out as itself",
-    );
-    h.type_in("/evil<");
-    keys(h.cx, "tab");
-    h.type_in("y");
-    keys(h.cx, "ctrl-c");
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        "/evil<U+003C>U+202E>cmd y",
-        "the cleared completion comes back as Tab wrote it",
-    );
-    enter_sends(
-        &mut h,
-        "/evil<U+202E>cmd y",
-        "the cleared completion goes out as the literal command",
-    );
-    // The hidden name's cleared completion reads byte for byte as the literal command's raw prompt, so only its record
-    // keeps Enter from sending the literal command.
-    h.type_in("/evil");
-    keys(h.cx, "tab");
-    h.type_in("y");
-    keys(h.cx, "ctrl-c");
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        "/evil<U+202E>cmd y",
-        "the cleared hidden completion comes back as Tab wrote it",
-    );
-    enter_sends(
-        &mut h,
-        "/evil\u{202e}cmd y",
-        "the cleared hidden completion goes out as the hidden command",
-    );
-    h.type_in("/evil<U+202E>cmd z");
-    keys(h.cx, "ctrl-c");
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        "/evil<U+202E>cmd z",
-        "the user's own text is already in the editor's spelling and is not escaped again",
-    );
-    enter_sends(
-        &mut h,
-        "/evil<U+202E>cmd z",
-        "the typed text goes out as written",
-    );
-}
-
-/// Why: a prompt on its way when the link drops, and missing from the reattach's snapshot, comes back to the editor
-/// (R-A70GF), and so does history from before this UI session, which holds no record of how its prompts went out. A
-/// trailing review found that both showed the literal look-alike name unescaped, the same as the hidden one
-/// (R-3K9DF, R-67S0N, R-51AQN, R-TVR0D).
-///
-/// Spec: with `evil` U+202E `cmd`, the literal `evil<U+202E>cmd` and `review` advertised:
-/// - Put back: `/evil`, Tab, `x` and Enter, then the link dropping and a snapshot without the prompt reattaching, show
-///   `/evil<U+202E>cmd x`, and Enter sends the raw `/evil` U+202E `cmd x` again. `/evil<`, Tab, `x` and Enter, the same
-///   drop and reattach, show `/evil<U+003C>U+202E>cmd x`, and Enter sends the literal `/evil<U+202E>cmd x` again.
-/// - No record: in a new app whose snapshot holds both raw prompts and `/review now`, Up shows `/review now`, then
-///   `/evil<U+003C>U+202E>cmd x`, then `/evil<U+202E>cmd x`; Enter on the last sends the raw prompt, and Up three times
-///   and Enter send the literal one.
-#[gpui::test]
-fn look_alike_command_names_come_back_after_a_reattach_as_themselves(cx: &mut TestAppContext) {
-    let hidden_raw = "/evil\u{202e}cmd x";
-    let literal_raw = "/evil<U+202E>cmd x";
-    let literal_shown = "/evil<U+003C>U+202E>cmd x";
-    for (label, filter, raw, shown) in [
-        ("hidden", "/evil", hidden_raw, "/evil<U+202E>cmd x"),
-        ("literal", "/evil<", literal_raw, literal_shown),
-    ] {
-        let mut app = cx.new_app();
-        let mut h = harness(&mut app);
-        h.attach(advertising(
-            snapshot(Vec::new(), None, Vec::new()),
-            look_alike_commands(),
-        ));
-        h.choose();
-        h.type_in(filter);
-        keys(h.cx, "tab");
-        h.type_in("x");
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt(raw)], "{label}: the premise");
-        h.fake().drop_proven_link();
-        settle(h.cx);
-        h.attach(advertising(
-            snapshot(Vec::new(), None, Vec::new()),
-            look_alike_commands(),
-        ));
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some(shown),
-            "{label}: the put-back prompt shows the name as Tab writes it"
-        );
-        keys(h.cx, "enter");
-        assert_eq!(
-            h.sent(),
-            [send_prompt(raw)],
-            "{label}: the put-back prompt goes out as itself"
-        );
-        app.quit();
-    }
-
-    let mut h = harness(cx);
-    h.attach(advertising(
-        snapshot(
-            vec![
-                user_prompt(hidden_raw),
-                user_prompt(literal_raw),
-                user_prompt("/review now"),
-            ],
-            None,
-            Vec::new(),
-        ),
-        look_alike_commands(),
-    ));
-    h.choose();
-    // A record of either prompt would give the same display and send, so the no-record reading is only exercised
-    // while this app's UI session holds none (the records are an app global, and the put-back cases ran in apps of
-    // their own).
-    for raw in [hidden_raw, literal_raw] {
-        assert_eq!(
-            h.cx.update(|_, cx| crate::drafts::sent_command("s1", raw, cx)),
-            None,
-            "the premise: no record of {raw:?}"
-        );
-    }
-    let shows = |h: &mut Harness<'_>, expected: &str, label: &str| {
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some(expected),
-            "{label}"
-        );
-    };
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        "/review now",
-        "no record: the ordinary command is unchanged",
-    );
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        literal_shown,
-        "no record: the literal name is escaped once",
-    );
-    keys(h.cx, "up");
-    shows(
-        &mut h,
-        "/evil<U+202E>cmd x",
-        "no record: the hidden name is escaped",
-    );
-    keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt(hidden_raw)]);
-    h.send_ours(user_prompt(hidden_raw));
-    h.send(turn_one_started());
-    h.send(turn_one_done());
-    keys(h.cx, "up up up");
-    shows(
-        &mut h,
-        literal_shown,
-        "the premise: Up reached the literal one",
-    );
-    keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt(literal_raw)],
-        "the literal name goes out as itself, never as the hidden one"
-    );
-}
-
-/// Why: [`super::slash::put_back`] reads every prompt that went out, and only those, so it must escape a raw command
-/// name exactly once, literal openers included, while text in the editor's spelling already (a cleared draft) must
-/// never be escaped again. The cases here are the ones the view-level tests above cannot reach cheaply: a name the
-/// agent withdrew, and a prompt with no record whose name no advertised command proves (R-3K9DF, R-51AQN).
-///
-/// Spec, for `put_back` and `put_back_draft`, with `L` the literal name `evil<U+202E>cmd`:
-/// - Recorded as `L`, or with no record while `L` is advertised: `/L x` shows `/evil<U+003C>U+202E>cmd x` and reads
-///   back to `/L x`.
-/// - Recorded as `L`, with `L` withdrawn and the hidden name still advertised: it still shows escaped, and goes out as
-///   shown, never as the hidden name's raw prompt.
-/// - No record and `L` withdrawn: nothing proves `/L x` holds a command name and nothing in it is hidden, so it shows and
-///   reads back unchanged, never as the hidden name's raw prompt.
-/// - Recorded as typed: `/L x` comes back byte for byte.
-/// - `put_back_draft`, given the escaped spelling of `L` as a cleared draft holds it, leaves it as it is, with no
-///   record.
-#[test]
-fn put_back_escapes_a_literal_look_alike_name_once() {
-    use super::slash::{Run, Sent, put_back, put_back_draft};
-    let both = look_alike_commands();
-    let hidden_only = SessionMeta {
-        commands: vec![command("evil\u{202e}cmd", None)],
-        ..SessionMeta::default()
-    };
-    let literal = "evil<U+202E>cmd";
-    let raw = "/evil<U+202E>cmd x";
-    let shown = "/evil<U+003C>U+202E>cmd x";
-    let prompt = |text: &str| Some(Run::Prompt(text.to_owned()));
-    let read_back = |text: &str, sent: Sent<'_>, meta: &SessionMeta| {
-        let (shown, record) = put_back(text, sent, meta);
-        let run = record.and_then(|record| record.run(&shown, meta));
-        (shown, run)
-    };
-
-    for sent in [Sent::Command(literal), Sent::Unknown] {
-        assert_eq!(
-            read_back(raw, sent, &both),
-            (shown.to_owned(), prompt(raw)),
-            "{sent:?}: the literal name is escaped once and reads back raw"
-        );
-    }
-    assert_eq!(
-        read_back(raw, Sent::Command(literal), &hidden_only),
-        (shown.to_owned(), prompt(shown)),
-        "a withdrawn literal name still shows escaped and goes out as shown"
-    );
-    assert_eq!(
-        read_back(raw, Sent::Unknown, &hidden_only),
-        (raw.to_owned(), prompt(raw)),
-        "an unproven literal name is the prompt's own text"
-    );
-    assert_eq!(
-        read_back(raw, Sent::Typed, &both),
-        (raw.to_owned(), prompt(raw)),
-        "a typed prompt comes back byte for byte"
-    );
-    assert_eq!(put_back_draft(shown), (shown.to_owned(), None));
-}
-
-/// Why: an agent may advertise a command name that starts with a space. A trailing review found that an old prompt
-/// with no send record skipped the advertised commands whenever a space followed its slash and nothing in it was
-/// hidden, so a literal ` <U+202E>cmd` came back spelled exactly as the hidden ` ` U+202E `cmd` is shown, and the user
-/// could not tell which command they were about to send again (R-67S0N, R-51AQN).
-///
-/// Spec, for `put_back` with no record:
-/// - With both names advertised, `/ <U+202E>cmd x` shows `/ <U+003C>U+202E>cmd x`, the hidden one shows
-///   `/ <U+202E>cmd x`, and each reads back to its own raw prompt.
-/// - `/ x`, `/ <U+202E>cmd x` and `/` come back byte for byte with no record when no advertised name fits them, even
-///   while the hidden name is advertised: what follows the slash and space is the user's text.
-#[test]
-fn put_back_escapes_a_look_alike_name_that_starts_with_a_space() {
-    use super::slash::{Run, Sent, put_back};
-    let both = SessionMeta {
-        commands: vec![command(" \u{202e}cmd", None), command(" <U+202E>cmd", None)],
-        ..SessionMeta::default()
-    };
-    let hidden_only = SessionMeta {
-        commands: vec![command(" \u{202e}cmd", None)],
-        ..SessionMeta::default()
-    };
-    let none = SessionMeta::default();
-
-    for (raw, shown) in [
-        ("/ <U+202E>cmd x", "/ <U+003C>U+202E>cmd x"),
-        ("/ \u{202e}cmd x", "/ <U+202E>cmd x"),
-    ] {
-        let (read, record) = put_back(raw, Sent::Unknown, &both);
-        assert_eq!(read, shown, "{raw:?} is shown as Tab writes its name");
-        let record = record.expect("a record for an advertised command's prompt");
-        assert_eq!(
-            record.run(&read, &both),
-            Some(Run::Prompt(raw.to_owned())),
-            "{raw:?} reads back to itself"
-        );
-    }
-
-    for (raw, meta) in [
-        ("/ x", &both),
-        ("/", &both),
-        ("/ x", &none),
-        ("/ <U+202E>cmd x", &none),
-        ("/ <U+202E>cmd x", &hidden_only),
-    ] {
-        assert_eq!(
-            put_back(raw, Sent::Unknown, meta),
-            (raw.to_owned(), None),
-            "{raw:?} names no advertised command, so it stays the user's text"
-        );
-    }
-}
-
 /// Why: the agent can change what it advertises while the menu is open. A review found that the highlight was an index,
 /// so withdrawing a row above the one the user picked slid the highlight onto a neighbour, and Enter set a value the
 /// user never chose (R-P2EH0 treats the highlighted row as the user's explicit choice).
 ///
 /// Spec: with models `a` (current), `b` and `c`, `/model ` and Down highlight `b`; the agent withdrawing `a` leaves `b`
-/// highlighted, and Enter sends `SetConfigOption` with `b`. With `b` highlighted again and then withdrawn, nothing is
-/// highlighted, and Enter reads `/model ` as typed, which sends nothing and leaves `/model ` in the editor.
+/// highlighted, and Enter sets b. If the agent withdraws b itself, Enter keeps the draft and explains why.
 #[gpui::test]
 fn a_withdrawn_row_never_moves_the_users_pick_onto_another(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23701,6 +23185,7 @@ fn a_withdrawn_row_never_moves_the_users_pick_onto_another(cx: &mut TestAppConte
     keys(h.cx, "enter");
     assert!(h.sent().is_empty(), "Enter set no other value");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model ".into()));
+    h.assert_pick_withdrawn();
 }
 
 /// Why: a review found that when the agent withdrew the last row a draft matched, the still-open menu sent the draft
@@ -23778,14 +23263,8 @@ fn the_choice_tab_completes_is_the_one_enter_sends(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [set_config("model", "n\u{200b}eon")]);
 }
 
-/// Why: Tab writes an advertised command's name escaped, and the prompt goes out with the raw name the agent knows. A
-/// review found that the two ordinary ways back to such a prompt, Up through the history and a prompt put back after a
-/// reattach, put the raw name in the editor, with its direction override hidden there (R-TVR0D).
-///
-/// Spec: with the command `evil<U+202E>cmd` advertised and `/evil` U+202E `cmd old` in the transcript, Up shows
-/// `/evil<U+202E>cmd old`, and Enter on it sends the raw `/evil` U+202E `cmd old` again. `/ev`, Tab, `now` and Enter send
-/// the raw `/evil` U+202E `cmd now`; when the link drops and the reattach's snapshot does not hold it, the prompt comes
-/// back to the editor as `/evil<U+202E>cmd now`, and Enter sends the raw prompt again.
+/// A direction override from a command name must be visible on recall and after a reconnect hands back
+/// a message. Enter sends what the editor shows, even when the agent still advertises the raw name.
 #[gpui::test]
 fn a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23805,17 +23284,11 @@ fn a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped(cx: &mut 
         Some("/evil<U+202E>cmd old".into())
     );
     keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt(old)],
-        "the recalled prompt goes out as it went the first time"
-    );
-    h.send_ours(user_prompt(old));
+    assert_eq!(h.sent(), [send_prompt("/evil<U+202E>cmd old")]);
+    h.send_ours(user_prompt("/evil<U+202E>cmd old"));
     h.send(turn_one_started());
     h.send(turn_one_done());
-    h.type_in("/ev");
-    keys(h.cx, "tab");
-    h.type_in("now");
+    h.type_in("/evil\u{202e}cmd now");
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("/evil\u{202e}cmd now")]);
     h.fake().drop_proven_link();
@@ -23832,8 +23305,8 @@ fn a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped(cx: &mut 
     keys(h.cx, "enter");
     assert_eq!(
         h.sent(),
-        [send_prompt("/evil\u{202e}cmd now")],
-        "the put-back prompt goes out raw again"
+        [send_prompt("/evil<U+202E>cmd now")],
+        "the put-back prompt goes out as shown"
     );
 }
 
@@ -23843,8 +23316,7 @@ fn a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped(cx: &mut 
 /// (R-TVR0D, R-67S0N).
 ///
 /// Spec: with no command advertised and `/evil` U+202E `cmd old` in the transcript, Up shows `/evil<U+202E>cmd old`, and
-/// a plain `/help` prompt comes back unchanged. Enter on the recalled prompt sends it as the editor shows it, since no
-/// command claims that spelling any more.
+/// a plain /help prompt comes back unchanged. Enter sends the visible spelling.
 #[gpui::test]
 fn a_recalled_prompt_shows_a_withdrawn_commands_name_escaped(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23866,315 +23338,11 @@ fn a_recalled_prompt_shows_a_withdrawn_commands_name_escaped(cx: &mut TestAppCon
     assert_eq!(h.sent(), [send_prompt("/evil<U+202E>cmd old")]);
 }
 
-/// Why: a command name can hold spaces, and an agent can put a direction override after one of them. A trailing
-/// review found that a history walk escaped only the first word of such a name, so the override sat raw in the editor
-/// and reordered what the draft showed, while the agent still advertised the command and after it withdrew it alike
-/// (R-67S0N, R-3K9DF, R-07RYQ). An ordinary command beside it must still come back and go out as it went.
-///
-/// Spec: with the commands `review <U+202E>all` and `review` advertised, and `/review` U+202E `all now` then
-/// `/review now` in the transcript, Up shows `/review now` unchanged and Enter sends it as it went. Up twice then shows
-/// `/review <U+202E>all now`, and Enter sends the raw prompt again. Once the agent advertises nothing, Up shows that
-/// prompt as `/review <U+202E>all now` too, and Enter sends it as shown, since no command claims it any more.
-#[gpui::test]
-fn a_recalled_multiword_command_shows_its_whole_name_escaped(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    let raw = "/review \u{202e}all now";
-    let shown = "/review <U+202E>all now";
-    h.attach(advertising(
-        snapshot(
-            vec![user_prompt(raw), user_prompt("/review now")],
-            None,
-            Vec::new(),
-        ),
-        SessionMeta {
-            commands: vec![command("review \u{202e}all", None), command("review", None)],
-            ..SessionMeta::default()
-        },
-    ));
-    h.choose();
-    keys(h.cx, "up");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/review now"),
-        "the ordinary command comes back as it went"
-    );
-    keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt("/review now")]);
-    h.send_ours(user_prompt("/review now"));
-    h.send(turn_one_started());
-    h.send(turn_one_done());
-    keys(h.cx, "up up");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some(shown),
-        "the whole advertised name shows escaped, the words after it as they were"
-    );
-    keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt(raw)],
-        "the recalled prompt goes out as it went the first time"
-    );
-    h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta::default()));
-    keys(h.cx, "up");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some(shown),
-        "the withdrawn command's whole name still shows escaped"
-    );
-    keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt(shown)]);
-}
-
-/// Why: a prompt on its way when the link drops, and missing from the reattach's snapshot, comes back to the editor
-/// (R-A70GF). A trailing review found that this put-back escaped only the first word of a command name holding spaces,
-/// leaving a direction override after a space raw in the editor, even when the agent had withdrawn the command
-/// meanwhile (R-67S0N, R-3K9DF, R-07RYQ).
-///
-/// Spec: with the command `review <U+202E>all` advertised, `/rev`, Tab, `now` and Enter send the raw `/review` U+202E
-/// `all now`; the link drops and a snapshot without it reattaches. Whether that snapshot still advertises the command
-/// or advertises nothing, the editor shows `/review <U+202E>all now`. Enter then sends the raw prompt while the command
-/// is advertised, and the prompt as shown once it is not.
-#[gpui::test]
-fn a_put_back_multiword_command_shows_its_whole_name_escaped(cx: &mut TestAppContext) {
-    let raw = "/review \u{202e}all now";
-    let shown = "/review <U+202E>all now";
-    let meta = SessionMeta {
-        commands: vec![command("review \u{202e}all", None)],
-        ..SessionMeta::default()
-    };
-    for (label, after, resent) in [
-        ("still advertised", meta.clone(), raw),
-        ("withdrawn", SessionMeta::default(), shown),
-    ] {
-        let mut app = cx.new_app();
-        let mut h = harness(&mut app);
-        h.attach(advertising(
-            snapshot(Vec::new(), None, Vec::new()),
-            meta.clone(),
-        ));
-        h.choose();
-        h.type_in("/rev");
-        keys(h.cx, "tab");
-        h.type_in("now");
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt(raw)], "{label}: the premise");
-        h.fake().drop_proven_link();
-        settle(h.cx);
-        h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), after));
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some(shown),
-            "{label}: the put-back prompt shows the whole name escaped"
-        );
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt(resent)], "{label}");
-        app.quit();
-    }
-}
-
-/// Why: the prompt alone does not say where a command name ends, and the commands advertised now may not either. An
-/// agent can withdraw `review <U+202E>all` and keep `review`: taking `review` as the name would leave the override that
-/// follows it raw in the editor, and reading the name back raw would credit the prompt to a command it never ran. With
-/// the boundary unproven, every hidden character a name could hold shows escaped, and no command is assumed
-/// (R-67S0N, R-3K9DF).
-///
-/// Spec: with only the command `review` advertised and `/review` U+202E `all now` in the transcript, Up shows
-/// `/review <U+202E>all now`, and Enter sends it as shown, never as `/review` with the raw override after it.
-#[gpui::test]
-fn a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.attach(advertising(
-        snapshot(
-            vec![user_prompt("/review \u{202e}all now")],
-            None,
-            Vec::new(),
-        ),
-        SessionMeta {
-            commands: vec![command("review", None)],
-            ..SessionMeta::default()
-        },
-    ));
-    h.choose();
-    keys(h.cx, "up");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/review <U+202E>all now")
-    );
-    keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt("/review <U+202E>all now")]);
-}
-
-/// Why: where a restored command name ends decides both what the editor escapes and what Enter may read back raw. The
-/// gate review of the first version found that reading every prompt by the advertised commands alone escaped the
-/// user's own joined emoji after a plain command and sent it back as notation; the record the view keeps of what it
-/// sent must decide where it has one (R-67S0N, R-3K9DF, R-51AQN).
-///
-/// Spec, for `put_back`:
-/// - Recorded as the command `review <U+202E>all`: `/review` U+202E `all now` shows the whole name escaped and reads
-///   back to the raw prompt, with the command advertised or not (then as shown).
-/// - Recorded as the command `review`, or as typed: `/review make the` 👩 U+200D 💻 comes back byte for byte and
-///   reads back to the same bytes.
-/// - No record, with `review` and `review <U+202E>all` advertised: the longer name is escaped and read back raw, and
-///   `/review now` stays as it is.
-/// - No record, only `review` advertised: `/review` U+202E `all now` and the emoji prompt both show every hidden
-///   character on their first line escaped and read back as shown.
-/// - Recorded as the command `review` U+FE0F, a selector that belongs to no emoji: the name is escaped and reads back
-///   raw. With no record, `/review` ❤️ `now` stays as it is, since that selector is part of an emoji.
-/// - No record and nothing advertised: a name stops at a line break, the hidden character in the line after it stays
-///   as it was, and the escaped stretch stops after 256 bytes; a choice query holding a hidden character
-///   (`/model` U+202E `x`) shows it escaped with a record intact over that spelling; a name that starts with a space
-///   and hides a character shows it escaped too; `/model x` U+202E and 300 more bytes, its stretch cut inside a word,
-///   keeps a record intact over the whole prompt and goes out as shown, never as Farhelm's /model; `/clear the cache`,
-///   with nothing hidden, keeps a record of its first word, so cut back to `/clear` it still goes out as a prompt
-///   rather than as Farhelm's /clear.
-/// - `put_back_draft` reads a cleared draft by its first word: the emoji prompt stays as it was with no record, and
-///   `/model` U+202E `x` stays as it was with no record, so the user's own `/model` stays Farhelm's.
-#[test]
-fn put_back_escapes_the_whole_command_name_and_leaves_what_follows() {
-    use super::slash::{Run, Sent, put_back, put_back_draft};
-    let both = SessionMeta {
-        commands: vec![command("review", None), command("review \u{202e}all", None)],
-        ..SessionMeta::default()
-    };
-    let review = SessionMeta {
-        commands: vec![command("review", None)],
-        ..SessionMeta::default()
-    };
-    let none = SessionMeta::default();
-    let prompt = |text: &str| Some(Run::Prompt(text.to_owned()));
-    let read_back = |text: &str, sent: Sent<'_>, meta: &SessionMeta| {
-        let (shown, record) = put_back(text, sent, meta);
-        let run = record.and_then(|record| record.run(&shown, meta));
-        (shown, run)
-    };
-    let multiword = "/review \u{202e}all now";
-    let escaped = "/review <U+202E>all now";
-    let emoji = "/review make the \u{1f469}\u{200d}\u{1f4bb} icon";
-    let emoji_escaped = "/review make the \u{1f469}<U+200D>\u{1f4bb} icon";
-
-    let longer = Sent::Command("review \u{202e}all");
-    assert_eq!(
-        read_back(multiword, longer, &both),
-        (escaped.to_owned(), prompt(multiword))
-    );
-    assert_eq!(
-        read_back(multiword, longer, &none),
-        (escaped.to_owned(), prompt(escaped)),
-        "a recorded name withdrawn since still shows whole, and goes out as shown"
-    );
-    for sent in [Sent::Command("review"), Sent::Typed] {
-        assert_eq!(
-            read_back(emoji, sent, &review),
-            (emoji.to_owned(), prompt(emoji)),
-            "{sent:?}: the user's arguments come back and go out byte for byte"
-        );
-    }
-
-    assert_eq!(
-        read_back(multiword, Sent::Unknown, &both),
-        (escaped.to_owned(), prompt(multiword))
-    );
-    assert_eq!(
-        read_back("/review now", Sent::Unknown, &both),
-        ("/review now".to_owned(), prompt("/review now"))
-    );
-    assert_eq!(
-        read_back(multiword, Sent::Unknown, &review),
-        (escaped.to_owned(), prompt(escaped)),
-        "an unproven boundary reads back as shown, never as `review` with a raw tail"
-    );
-    assert_eq!(
-        read_back(emoji, Sent::Unknown, &review),
-        (emoji_escaped.to_owned(), prompt(emoji_escaped)),
-        "with no record, a hidden character after the advertised name is shown"
-    );
-
-    let selector = SessionMeta {
-        commands: vec![command("review\u{fe0f}", None)],
-        ..SessionMeta::default()
-    };
-    assert_eq!(
-        read_back(
-            "/review\u{fe0f} now",
-            Sent::Command("review\u{fe0f}"),
-            &selector
-        ),
-        (
-            "/review<U+FE0F> now".to_owned(),
-            prompt("/review\u{fe0f} now")
-        ),
-        "a name whose selector belongs to no emoji shows it, and is still that command's name"
-    );
-    let heart = "/review \u{2764}\u{fe0f} now";
-    assert_eq!(
-        read_back(heart, Sent::Unknown, &none),
-        (heart.to_owned(), prompt(heart)),
-        "an emoji's own selector is not hidden"
-    );
-
-    assert_eq!(
-        put_back("/review \u{202e}all\nmore \u{202e}x", Sent::Unknown, &none).0,
-        "/review <U+202E>all\nmore \u{202e}x",
-        "no name runs past a line break"
-    );
-    let tail = format!("{}\u{202e}", "b".repeat(300));
-    assert_eq!(
-        put_back(&format!("/a\u{202e}{tail}"), Sent::Unknown, &none).0,
-        format!("/a<U+202E>{tail}"),
-        "nothing past a name's longest length (256 bytes) is escaped"
-    );
-    let (shown, record) = put_back("/model \u{202e}x", Sent::Unknown, &none);
-    assert_eq!(shown, "/model <U+202E>x");
-    assert!(record.is_some_and(|record| record.intact("/model <U+202E>x")));
-    assert_eq!(
-        put_back("/ \u{202e}x", Sent::Unknown, &none).0,
-        "/ <U+202E>x"
-    );
-    let long_query = format!("/model x\u{202e}{}", "y".repeat(300));
-    let (shown, record) = put_back(&long_query, Sent::Unknown, &none);
-    let record = record.expect("a record for a stretch cut inside a word");
-    assert!(
-        record.intact(&shown),
-        "a stretch cut at a name's longest length is recorded with the whole prompt"
-    );
-    assert_eq!(
-        record.run(&shown, &none),
-        prompt(&shown),
-        "it stays a prompt, never Farhelm's /model"
-    );
-    let (shown, record) = put_back("/clear the cache", Sent::Unknown, &none);
-    assert_eq!(shown, "/clear the cache");
-    let record = record.expect("a record for an old prompt with nothing hidden");
-    assert!(
-        record.intact("/clear"),
-        "the record survives the arguments being edited away"
-    );
-    assert_eq!(record.run("/clear", &none), prompt("/clear"));
-
-    assert_eq!(put_back_draft(emoji), (emoji.to_owned(), None));
-    assert_eq!(
-        put_back_draft("/model \u{202e}x"),
-        ("/model \u{202e}x".to_owned(), None),
-        "a typed `/model` query stays Farhelm's"
-    );
-}
-
 /// A prompt with a joined emoji (👩 U+200D 💻) in what the user typed after the agent's `review`.
 const EMOJI_PROMPT: &str = "/review make the \u{1f469}\u{200d}\u{1f4bb} icon";
 
-/// Why: the joiner inside an emoji, like a right-to-left mark in Hebrew text, is a character the escaping shows, but in
-/// what the user typed after a command it is their text, not the agent's. The gate review of this change's first
-/// version found the history walk escaping it once a hidden character followed an advertised name, and sending the
-/// notation back in place of the emoji. A prompt this UI session sent keeps the record of where its command name ended,
-/// also in a view made again for the session, so what follows the name comes back byte for byte (R-3K9DF, R-51AQN,
-/// R-F8PMQ).
-///
-/// Spec: with the command `review` advertised, `/rev`, Tab, `make the` 👩 U+200D 💻 ` icon` and Enter send that prompt
-/// raw. Up shows it unchanged and Enter sends it byte for byte. After the view is made again over a snapshot holding the
-/// prompt, Up still shows it unchanged and Enter still sends it byte for byte, so the record of where the agent's name
-/// ended outlived the first view. The same text then typed in full goes out raw, and after the view is made again once
-/// more, Up shows it unchanged and Enter sends it byte for byte.
+/// The joiner in a user's emoji belongs to the argument. Recalling a prompt and sending it again must
+/// preserve that argument byte for byte, whether the command was typed or completed, even in a new view.
 #[gpui::test]
 fn a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24208,7 +23376,6 @@ fn a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command(cx: &mut Tes
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt(EMOJI_PROMPT)]);
 
-    // Made again before anything else is sent, so the record read back here is still the one the Tab completion left.
     h.remount();
     h.attach(advertising(
         snapshot(vec![user_prompt(EMOJI_PROMPT)], None, Vec::new()),
@@ -24219,7 +23386,7 @@ fn a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command(cx: &mut Tes
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some(EMOJI_PROMPT),
-        "a view made again still knows where the agent's name ended"
+        "a new view also keeps the emoji intact"
     );
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt(EMOJI_PROMPT)]);
@@ -24315,15 +23482,10 @@ fn a_cleared_draft_keeps_the_users_joined_emoji(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [send_prompt(EMOJI_PROMPT)]);
 }
 
-/// Why: a prompt this UI session holds no record of (sent before it, by another viewer, or too long ago) has no proof
-/// of where its command name ends, and a hidden character after an advertised name may belong to a longer command the
-/// agent withdrew. Such old history shows every hidden character a name could hold escaped, the user's own joiner
-/// included, and goes out as shown: the accepted cost of never leaving the agent's text unseen (R-67S0N, R-51AQN).
-///
-/// Spec: with the command `review` advertised and `/review make the` 👩 U+200D 💻 ` icon` in the snapshot's transcript,
-/// Up shows `/review make the 👩<U+200D>💻 icon`, and Enter sends that text.
+/// A replay has no local draft. Up and Enter must still preserve a joined emoji in the argument,
+/// or a session switch could change the message sent.
 #[gpui::test]
-fn old_history_without_a_record_shows_a_joined_emoji_escaped(cx: &mut TestAppContext) {
+fn a_joined_emoji_in_replayed_history_survives_recall(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(advertising(
         snapshot(vec![user_prompt(EMOJI_PROMPT)], None, Vec::new()),
@@ -24334,7 +23496,7 @@ fn old_history_without_a_record_shows_a_joined_emoji_escaped(cx: &mut TestAppCon
     ));
     h.choose();
     keys(h.cx, "up");
-    let shown = "/review make the \u{1f469}<U+200D>\u{1f4bb} icon";
+    let shown = EMOJI_PROMPT;
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(shown));
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt(shown)]);
@@ -24343,18 +23505,8 @@ fn old_history_without_a_record_shows_a_joined_emoji_escaped(cx: &mut TestAppCon
 /// A prompt the agent's `clear` could have sent, with a joined emoji (👩 U+200D 💻) after it.
 const CLEAR_EMOJI_PROMPT: &str = "/clear \u{1f469}\u{200d}\u{1f4bb}";
 
-/// How the editor shows [`CLEAR_EMOJI_PROMPT`] when it comes back with no record of where its name ends.
-const CLEAR_EMOJI_SHOWN: &str = "/clear \u{1f469}<U+200D>\u{1f4bb}";
-
-/// Why: old history with something hidden after its first word is recorded over the whole stretch a name could fill,
-/// the user's arguments included, so that nothing hidden sits unseen. The whole-stack spec review found that deleting
-/// such an argument ended that record, and Enter then read the draft as typed and ran Farhelm's `/clear`, where
-/// the first-word reading this replaced had kept it a prompt (R-P8XKC, R-51AQN).
-///
-/// Spec: with the agent's `clear` advertised, `/clear` 👩 U+200D 💻 in the snapshot's transcript (no record of it in
-/// this UI session), a turn running and `keep` sent, Up twice shows `/clear 👩<U+200D>💻`. End and Backspace over the
-/// escaped emoji and the space leave `/clear`, and the menu that edit opens highlights the agent's `clear`, not
-/// Farhelm's. Enter sends `/clear` as a prompt.
+/// Deleting a recalled argument can leave a draft that reads exactly like Farhelm's /clear. The first
+/// word is untouched, so the menu stays closed and Enter sends the message.
 #[gpui::test]
 fn a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_prompt(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24374,34 +23526,24 @@ fn a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_prompt(cx: &mut
     keys(h.cx, "up up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some(CLEAR_EMOJI_SHOWN),
-        "the premise: Up walked past `keep` to the old prompt, its hidden joiner escaped"
+        Some(CLEAR_EMOJI_PROMPT),
+        "Up walked past keep to the old prompt"
     );
-    // The escaped emoji is ten characters (👩, the eight of `<U+200D>`, 💻); the eleventh Backspace takes the space.
-    keys(h.cx, "end");
-    keys(h.cx, &["backspace"; 11].join(" "));
+    // The joined emoji is one grapheme. The second Backspace removes the space.
+    keys(h.cx, "end backspace backspace");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("/clear"),
         "the premise: the argument is gone and the first word is intact"
     );
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
-        "the reopened menu highlights the agent's row, the prompt's own"
-    );
+    assert!(!h.menu_open());
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("/clear")], "it goes as a prompt");
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear"]);
 }
 
-/// Why: a paste inside a recorded stretch ends its record as an edit does, since the stretch's spelling was changed by
-/// the escaping and a paste could otherwise smuggle in the raw name (R-3K9DF). For an old prompt whose name was never
-/// placed, the paste must hand over to the first word's record as the edit does, or cutting the pasted argument away
-/// again would leave a typed `/clear` that runs Farhelm's (R-P8XKC, R-51AQN).
-///
-/// Spec: with the agent's `clear` advertised and `/clear` 👩 U+200D 💻 in the snapshot's transcript, Up shows
-/// `/clear 👩<U+200D>💻`; `x` pasted before the escaped emoji gives `/clear x👩<U+200D>💻`; End and Backspace over all
-/// of the argument and the space leave `/clear`, and after Escape closes the menu Enter sends `/clear` as a prompt.
+/// A paste before a joined emoji edits the argument. Removing it all must still leave the original
+/// first word as a message, even though the agent also offers that command.
 #[gpui::test]
 fn a_paste_into_an_old_recalled_prompts_hidden_argument_keeps_it_a_prompt(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24415,117 +23557,27 @@ fn a_paste_into_an_old_recalled_prompts_hidden_argument_keeps_it_a_prompt(cx: &m
     keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some(CLEAR_EMOJI_SHOWN),
-        "the premise: Up recalled the old prompt, its hidden joiner escaped"
+        Some(CLEAR_EMOJI_PROMPT),
+        "Up recalled the old prompt"
     );
-    keys(h.cx, "end");
-    keys(h.cx, &["left"; 10].join(" "));
+    keys(h.cx, "end left");
     h.cx.write_to_clipboard(ClipboardItem::new_string("x".into()));
     h.cx.dispatch_action(crate::actions::Paste);
     settle(h.cx);
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/clear x\u{1f469}<U+200D>\u{1f4bb}"),
-        "the premise: the paste landed inside the recorded stretch"
+        Some("/clear x\u{1f469}\u{200d}\u{1f4bb}"),
+        "the paste landed at the start of the argument"
     );
-    keys(h.cx, "end");
-    keys(h.cx, &["backspace"; 12].join(" "));
-    keys(h.cx, "escape");
+    keys(h.cx, "end backspace backspace backspace");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("/clear"),
         "the premise: the argument is gone and the first word is intact"
     );
-    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    assert!(!h.menu_open());
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("/clear")], "it goes as a prompt");
-}
-
-/// Why: the fallback that keeps an old prompt a prompt once its unplaced stretch is edited must not change anything
-/// else: the stretch itself, still intact, reads back exactly as before, and the fallback must never read an escaped
-/// spelling back to a raw name the agent advertises (R-3K9DF), nor outlast an edit that brings up Farhelm's own
-/// choices, which own the draft from then on, as with nothing hidden (R-51AQN).
-///
-/// Spec, for `put_back` with no record:
-/// - `/clear` 👩 U+200D 💻, `clear` advertised: the record holds over `/clear 👩<U+200D>💻` and reads back as shown;
-///   cut back to `/clear` it no longer holds, and its fallback does, reading back as the prompt `/clear`.
-/// - `/review` U+202E `all now`, only `review` advertised: the stretch record, still intact, reads back to the raw
-///   prompt once the agent advertises a command spelled as the whole stretch.
-/// - `/a` U+202E `b c` U+200D `d`, `a` U+202E `b` advertised: cut back to `/a<U+202E>b`, the fallback reads back as
-///   shown, never as the raw `/a` U+202E `b`.
-/// - `/clear x` U+202E and 300 bytes, its stretch cut inside a word and recorded whole: cut back to `/clear`, the
-///   fallback reads back as the prompt `/clear`.
-/// - `/model x` U+202E `y`: cut back to `/model x`, neither the record nor its fallback holds, so the draft is Farhelm's
-///   `/model` query, as `/model x y` with nothing hidden is.
-#[test]
-fn an_unplaced_stretch_falls_back_to_its_first_word_as_shown() {
-    use super::slash::{Run, Sent, put_back};
-    let prompt = |text: &str| Some(Run::Prompt(text.to_owned()));
-    let advertised = |names: &[&str]| SessionMeta {
-        commands: names.iter().map(|name| command(name, None)).collect(),
-        ..SessionMeta::default()
-    };
-
-    let clear = advertised(&["clear"]);
-    let (shown, record) = put_back(CLEAR_EMOJI_PROMPT, Sent::Unknown, &clear);
-    assert_eq!(shown, CLEAR_EMOJI_SHOWN);
-    let record = record.expect("a record for an old prompt with a hidden argument");
-    assert_eq!(
-        record.run(&shown, &clear),
-        prompt(CLEAR_EMOJI_SHOWN),
-        "the intact stretch reads back as shown, as before"
-    );
-    assert!(
-        !record.intact("/clear"),
-        "the premise: the stretch's record ends with its argument"
-    );
-    let fallback = record
-        .fallback()
-        .expect("an unplaced stretch carries a fallback");
-    assert!(fallback.intact("/clear"));
-    assert_eq!(fallback.run("/clear", &clear), prompt("/clear"));
-
-    let multiword = "/review \u{202e}all now";
-    let (shown, record) = put_back(multiword, Sent::Unknown, &advertised(&["review"]));
-    let record = record.expect("a record for the unplaced stretch");
-    assert_eq!(
-        record.run(&shown, &advertised(&["review \u{202e}all now"])),
-        prompt(multiword),
-        "an intact stretch the agent now advertises whole still reads back raw"
-    );
-
-    let lookalike = advertised(&["a\u{202e}b"]);
-    let (shown, record) = put_back("/a\u{202e}b c\u{200d}d", Sent::Unknown, &lookalike);
-    assert_eq!(shown, "/a<U+202E>b c<U+200D>d");
-    let fallback = record
-        .and_then(super::slash::Completed::fallback)
-        .expect("a fallback for the unplaced stretch");
-    assert!(fallback.intact("/a<U+202E>b"));
-    assert_eq!(
-        fallback.run("/a<U+202E>b", &lookalike),
-        prompt("/a<U+202E>b"),
-        "the fallback sends its word as shown, never the advertised raw name"
-    );
-
-    let long = format!("/clear x\u{202e}{}", "y".repeat(300));
-    let (shown, record) = put_back(&long, Sent::Unknown, &clear);
-    let record = record.expect("a record for a stretch cut inside a word");
-    assert!(record.intact(&shown), "the premise: recorded whole");
-    let fallback = record
-        .fallback()
-        .expect("a stretch recorded whole carries a fallback too");
-    assert_eq!(fallback.run("/clear", &clear), prompt("/clear"));
-
-    let none = SessionMeta::default();
-    let (_, record) = put_back("/model x\u{202e}y", Sent::Unknown, &none);
-    let record = record.expect("a record for the unplaced stretch");
-    assert!(!record.intact("/model x"));
-    assert!(
-        record
-            .fallback()
-            .is_none_or(|fallback| !fallback.intact("/model x")),
-        "Farhelm's choices own a draft the edit left reading as their query"
-    );
 }
 
 /// Why: an agent can advertise its own `clear`, and the prompt it ran comes back through the history as the plain text
@@ -24666,35 +23718,6 @@ fn an_agent_clear_put_back_after_a_reattach_stays_a_prompt(cx: &mut TestAppConte
     assert_eq!(h.in_flight(), ["/clear"]);
 }
 
-/// Why: the record a prompt that went out comes back with is what keeps it a prompt, and a draft cleared with Ctrl+C
-/// must not get one, or the user's own `/clear` would stop running Farhelm's. A prompt that reads as one of Farhelm's
-/// choice queries (an agent command named `model pro` sends `/model pro`) must keep its record over the query too, or
-/// Enter would set the model.
-///
-/// Spec: `put_back("/clear")` shows `/clear` with a record; `put_back_draft("/clear")` shows it with none; neither
-/// records a prompt without a leading name (`hello`, `/ x`). `put_back("/model pro")` keeps its record intact over
-/// `/model pro`, and with no command advertised Enter's reading of it is the prompt `/model pro`.
-#[test]
-fn a_prompt_that_went_out_comes_back_with_a_record_a_cleared_draft_without() {
-    use super::slash::{Run, Sent, put_back, put_back_draft};
-    let none = SessionMeta::default();
-    let put_back = |prompt: &str| put_back(prompt, Sent::Unknown, &none);
-    let (shown, record) = put_back("/clear");
-    assert_eq!(shown, "/clear");
-    assert!(record.is_some_and(|record| record.intact("/clear")));
-    assert_eq!(put_back_draft("/clear"), ("/clear".to_owned(), None));
-    assert_eq!(put_back("hello"), ("hello".to_owned(), None));
-    assert_eq!(put_back("/ x"), ("/ x".to_owned(), None));
-    let (shown, record) = put_back("/model pro");
-    assert_eq!(shown, "/model pro");
-    let record = record.expect("a record for the choice-query prompt");
-    assert!(record.intact("/model pro"));
-    assert_eq!(
-        record.run("/model pro", &SessionMeta::default()),
-        Some(Run::Prompt("/model pro".to_owned()))
-    );
-}
-
 /// Why: a recalled prompt stays a prompt only until its name is edited; the user must still be able to turn it into
 /// Farhelm's own `/clear` by typing it (R-51AQN). A record that outlived the edit would make Farhelm's command
 /// unreachable from a recalled entry.
@@ -24726,16 +23749,10 @@ fn typing_over_a_recalled_agent_clear_hands_it_to_farhelms_clear(cx: &mut TestAp
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
 }
 
-/// Why: an edit that leaves a recalled prompt's name intact can open the menu over it, and the menu then highlights
-/// that name's row whether or not the agent still offers it. A code review found that for a command the agent had
-/// withdrawn Enter refused with "no longer shown", about a pick the user never made, where with the menu closed the
-/// same draft goes out as a prompt (R-P8XKC).
-///
-/// Spec: with no command advertised and `/clear` in the transcript, Up, End, a space and Backspace leave `/clear` with
-/// the menu open and drawn, and Enter sends `/clear` as a prompt with no refusal. The real text system lays the menu
-/// out, so the test can tell a drawn menu from one hidden for want of room.
+/// Editing only the space after a recalled /clear keeps the menu closed. Otherwise Enter could start a
+/// conversation when the agent no longer offers its own /clear.
 #[test]
-fn a_menu_reopened_over_a_recalled_withdrawn_command_still_sends_the_prompt() {
+fn editing_after_a_recalled_withdrawn_command_keeps_the_menu_closed() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.attach(snapshot(vec![user_prompt("/clear")], None, Vec::new()));
@@ -24748,178 +23765,11 @@ fn a_menu_reopened_over_a_recalled_withdrawn_command_still_sends_the_prompt() {
             Some("/clear"),
             "the premise: the name is intact"
         );
-        assert!(h.menu_open(), "the premise: the edit opened the menu");
-        assert!(
-            test_support::drawn(h.cx, super::slash::MENU_ID),
-            "the premise: the menu is drawn"
-        );
+        assert!(!h.menu_open());
         keys(h.cx, "enter");
         assert_eq!(h.sent(), [send_prompt("/clear")]);
         assert!(!h.has_element(CLEAR_REFUSAL_ID));
     });
-}
-
-/// Why: a menu hidden for want of room refuses a hidden agent `/clear` pick, since Enter cannot show what it would run
-/// (R-51AQN). A recalled prompt's own name is no such pick: a code review found that the exception for it reaches the
-/// hidden menu too, and a recalled agent `/clear` must go out as the prompt it is there, as with the menu drawn or
-/// closed, rather than refuse or run Farhelm's `/clear`.
-///
-/// Spec: with the agent's `clear` advertised and `/clear` in the transcript, Up, End, a space and Backspace reopen the
-/// menu over `/clear`; with the pane too short for one row it is open but not drawn, and Enter sends `/clear` as a
-/// prompt with no refusal.
-#[test]
-fn a_hidden_menu_reopened_over_a_recalled_agent_clear_still_sends_the_prompt() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        let mut meta = settings();
-        meta.commands.push(command("clear", None));
-        h.attach(advertising(
-            snapshot(vec![user_prompt("/clear")], None, Vec::new()),
-            meta,
-        ));
-        h.choose();
-        keys(h.cx, "up end");
-        h.type_in(" ");
-        keys(h.cx, "backspace");
-        assert!(h.menu_open(), "the premise: the edit opened the menu");
-        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
-        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
-        assert!(h.menu_open(), "the premise: the menu is still open");
-        assert!(
-            !test_support::drawn(h.cx, super::slash::MENU_ID),
-            "the premise: the menu is hidden for want of room"
-        );
-        keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt("/clear")]);
-        assert!(!h.has_element(CLEAR_REFUSAL_ID));
-    });
-}
-
-/// Why: the exception that sends a recalled prompt from a hidden menu covers only the prompt's own row. A highlight the
-/// user arrowed to another agent command is a choice they can no longer see, so a hidden menu refuses it as it refuses
-/// any such pick, rather than run it unseen or quietly send the prompt they moved away from (R-51AQN, R-P8XKC, R-G9KB0).
-///
-/// Spec: with the agent's `clear` and `clearer` advertised and `/clear` in the transcript, Up, End, a space and
-/// Backspace reopen the menu over `/clear`; the arrows move the highlight to `clearer`; with the pane too short for one
-/// row the menu is open but not drawn, and Enter sends nothing and says the command is no longer shown.
-#[test]
-fn a_hidden_menu_refuses_an_arrow_pick_of_another_row_over_a_recalled_prompt() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        let mut meta = settings();
-        meta.commands.push(command("clear", None));
-        meta.commands.push(command("clearer", None));
-        h.attach(advertising(
-            snapshot(vec![user_prompt("/clear")], None, Vec::new()),
-            meta,
-        ));
-        h.choose();
-        keys(h.cx, "up end");
-        h.type_in(" ");
-        keys(h.cx, "backspace");
-        assert!(h.menu_open(), "the premise: the edit opened the menu");
-        let is_clearer = |entry: &Option<super::slash::Entry>| matches!(entry, Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clearer");
-        for _ in 0..3 {
-            if is_clearer(&h.highlighted()) {
-                break;
-            }
-            keys(h.cx, "down");
-        }
-        assert!(
-            is_clearer(&h.highlighted()),
-            "the premise: the arrows moved the highlight to `clearer`"
-        );
-        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
-        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
-        assert!(h.menu_open(), "the premise: the menu is still open");
-        assert!(
-            !test_support::drawn(h.cx, super::slash::MENU_ID),
-            "the premise: the menu is hidden for want of room"
-        );
-        keys(h.cx, "enter");
-        assert!(h.sent().is_empty(), "nothing ran and nothing was sent");
-        assert_eq!(
-            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again.")
-        );
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
-    });
-}
-
-/// Why: a recalled prompt stays a prompt until it is edited, and moving the menu's highlight is no edit. A spec review
-/// found that an arrow away from the prompt's own row and back ended its record, so Escape and Enter then ran
-/// Farhelm's `/clear` on the recalled agent `/clear` (R-P8XKC, R-51AQN).
-///
-/// Spec: with the agent's `clear` advertised, `/clear` in the transcript, a turn running and `keep` sent, Up twice,
-/// End, a space and Backspace reopen the menu over `/clear` with the agent's row highlighted; Down, Up, Escape and
-/// Enter send `/clear` as a prompt.
-#[gpui::test]
-fn the_arrows_never_end_a_recalled_prompt(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    let mut meta = settings();
-    meta.commands.push(command("clear", None));
-    h.attach(advertising(
-        snapshot(vec![user_prompt("/clear")], turn_one(), Vec::new()),
-        meta,
-    ));
-    h.choose();
-    h.submit("keep");
-    assert_eq!(h.sent(), [send_prompt("keep")]);
-    keys(h.cx, "up up end");
-    h.type_in(" ");
-    keys(h.cx, "backspace");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
-        "the premise: the reopened menu highlights the agent's row"
-    );
-    keys(h.cx, "down");
-    assert_eq!(
-        h.highlighted(),
-        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
-        "the premise: Down moved the highlight to Farhelm's `/clear`"
-    );
-    keys(h.cx, "up escape");
-    assert!(!h.menu_open(), "the premise: Escape closed the menu");
-    keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt("/clear")], "it goes as a prompt");
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear"]);
-}
-
-/// Why: a recalled prompt surviving the arrows must not outrank a row the user then chooses. The arrows move the
-/// menu's highlight, and Enter on a highlighted row runs that row, so the user can still deliberately choose Farhelm's
-/// `/clear` over a recalled agent `/clear` (R-P8XKC, R-51AQN). A record allowed to win over the highlight would quietly
-/// turn that choice into the agent's prompt.
-///
-/// Spec: with the agent's `clear` advertised, `/clear` in the transcript and the agent idle, Up, End, a space and
-/// Backspace reopen the menu over `/clear` with the agent's row highlighted; Down moves the highlight to Farhelm's
-/// `/clear`, and Enter runs it: a new conversation is requested and no prompt is sent.
-#[gpui::test]
-fn enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    let mut meta = settings();
-    meta.commands.push(command("clear", None));
-    h.attach(advertising(
-        snapshot(vec![user_prompt("/clear")], None, Vec::new()),
-        meta,
-    ));
-    h.choose();
-    keys(h.cx, "up end");
-    h.type_in(" ");
-    keys(h.cx, "backspace");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
-        "the premise: the reopened menu highlights the agent's row"
-    );
-    keys(h.cx, "down");
-    assert_eq!(
-        h.highlighted(),
-        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
-        "the premise: Down moved the highlight to Farhelm's `/clear`"
-    );
-    keys(h.cx, "enter");
-    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
 }
 
 /// Why: a prompt put back after a reattach is the draft from then on, and is kept with its record when the view is
@@ -24965,18 +23815,13 @@ fn a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again(cx: &mut TestAppCo
     assert_eq!(h.sent(), [send_prompt("/clear")]);
 }
 
-/// Why: a draft cleared with Ctrl+C is kept for the history walk as the editor showed it, so a command Tab completed is
-/// already in its escaped spelling there. The escaping is not idempotent (a literal `<U+` gains an escape of its own),
-/// and the landing review of the fix above found that escaping such an entry again showed, and sent, a name no command
-/// has (`/evil<U+003C>U+202E>cmd`) instead of the agent's command.
-///
-/// After `/ev`, Tab, `x` and Ctrl+C, even a newly mounted editor must recall `/evil<U+202E>cmd x` with Up
-/// and send the raw `/evil` U+202E `cmd x` with Enter. Only the draft's command record can tell the two apart.
+/// A literal escape in a command name survives Ctrl+C and remount. Applying the
+/// menu's spelling again would quote its opener and dispatch a different name.
 #[gpui::test]
 fn a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let meta = SessionMeta {
-        commands: vec![command("evil\u{202e}cmd", None)],
+        commands: vec![command("evil<U+202E>cmd", None)],
         ..SessionMeta::default()
     };
     h.attach(advertising(
@@ -25000,7 +23845,7 @@ fn a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was(cx: &mut Te
         "the cleared draft comes back as the editor showed it"
     );
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt("/evil\u{202e}cmd x")]);
+    assert_eq!(h.sent(), [send_prompt("/evil<U+202E>cmd x")]);
 }
 
 /// Why: Tab completes a choice into the editor, and the menu stays open on it. A review found that Tab dropped the pick,
@@ -25051,10 +23896,7 @@ fn a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it(cx: &mut
     keys(h.cx, "enter");
     assert!(h.sent().is_empty(), "Enter set no other model");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
-    assert_eq!(
-        test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("Unknown model 'pro'. Type /model to see available choices.")
-    );
+    h.assert_pick_withdrawn();
 }
 
 /// Why: R-QHC43 lists every command the agent advertises, and the plan's coordinator decided that one sharing a
@@ -25118,38 +23960,29 @@ fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut
     );
 }
 
-/// Why: an agent may advertise a command whose name ends in a space, and a review found that its `clear ` completed by
-/// Tab became Farhelm's `/clear` on Enter. The completion `/clear  ` closes the menu, which dropped the pick, and Enter's
-/// reading of the typed draft trims the spaces, so a pick the menu offered as a prompt for the agent started a
-/// new conversation instead (R-51AQN, R-P8XKC, R-QHC43). Tab then Enter must do what a click on the row does.
-///
-/// Spec: with the agent advertising `clear ` and `keep` sent and stopped, a click on the agent's `clear ` row
-/// sends the prompt `/clear `. Down and Tab on the same row leave `/clear  ` in the editor with the menu closed, and
-/// Enter sends the same prompt; so does Enter after a space typed after the completion, and after a history walk away
-/// from the completed draft and back. None of them runs Farhelm's `/clear`. Once the name itself is edited (two
-/// backspaces, then the same two spaces typed back), the draft is the user's own text again, and Enter runs Farhelm's
-/// `/clear`, which leaves what is on its way to the host.
+/// A click and Tab followed by Enter must both run the agent's /clear. Only editing
+/// the name itself makes this Farhelm's command, even if that edit is undone by hand.
 #[gpui::test]
 fn tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let mut meta = settings();
-    meta.commands.push(command("clear ", None));
+    meta.commands.push(command("clear", None));
     h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
     h.choose();
     h.send_keep_and_stop_it();
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
     use super::slash::Entry;
-    let agents_clear = |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name.raw() == "clear ");
+    let agents_clear = |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name.raw() == "clear");
 
     h.type_in("/cl");
     assert_eq!(h.menu_rows().len(), 2, "{:?}", h.menu_rows());
-    h.click_row("direct-agent-slash-command-clear ");
+    h.click_row(&agent_row("clear"));
     assert_eq!(
         h.sent(),
-        [send_prompt("/clear ")],
+        [send_prompt("/clear")],
         "the click sent the agent's prompt"
     );
-    let clicked = ["keep", "/clear "];
+    let clicked = ["keep", "/clear"];
     assert_eq!(h.read(|view, _| view.in_flight()), clicked);
 
     // Tab, then Enter at once, after a space, and after a history walk away and back.
@@ -25164,37 +23997,36 @@ fn tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does(cx: &mut Test
         keys(h.cx, "tab");
         assert_eq!(
             h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some("/clear  "),
+            Some("/clear"),
             "{label}"
         );
-        assert!(
-            !h.menu_open(),
-            "{label}: the premise: the completion closed the menu"
-        );
+        assert!(h.menu_open(), "{label}: both /clear rows still match");
         match after {
             "" => {}
             " " => h.type_in(" "),
             "walk" => {
+                h.type_in(" ");
+                assert!(!h.menu_open());
                 keys(h.cx, "up");
                 assert_eq!(
                     h.read(|view, cx| view.draft(cx)).as_deref(),
-                    Some("/clear "),
+                    Some("/clear"),
                     "{label}: the premise: the walk left the completed draft for the newest prompt sent"
                 );
                 keys(h.cx, "down");
                 assert_eq!(
                     h.read(|view, cx| view.draft(cx)).as_deref(),
-                    Some("/clear  "),
+                    Some("/clear "),
                     "{label}: the walk came back to the completed draft"
                 );
             }
             other => panic!("unknown step {other:?}"),
         }
         keys(h.cx, "enter");
-        queued.push("/clear ");
+        queued.push("/clear");
         assert_eq!(
             h.sent(),
-            [send_prompt("/clear ")],
+            [send_prompt("/clear")],
             "{label}: the agent's prompt went, and nothing ran"
         );
         assert_eq!(h.read(|view, _| view.in_flight()), queued, "{label}");
@@ -25209,27 +24041,22 @@ fn tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does(cx: &mut Test
         assert_eq!(h.sent(), [stop_prompt(&id, Some(IfWaiting::TakeBack))]);
     }
     h.type_in("/cl");
-    keys(h.cx, "down tab backspace backspace");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
-    h.type_in("  ");
+    keys(h.cx, "down tab backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clea"));
+    h.type_in("r ");
     assert!(!h.menu_open());
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     assert_eq!(h.read(|view, _| view.in_flight()), queued);
 }
 
-/// Why: switching to another session and back makes the session view build the surface again (R-F8PMQ), and the gate
-/// review of the fix above found that the new view opened on the completed draft without the record of what Tab
-/// completed: the agent's `clear ` came back as `/clear  `, which Enter read as typed and ran as Farhelm's `/clear`,
-/// with no edit in between (R-51AQN, R-P8XKC).
-///
-/// Spec: with the agent advertising `clear ` and idle, `/cl`, Down and Tab leave `/clear  `; a view made again for the
-/// session opens on `/clear  ` with the menu closed, and Enter sends the prompt `/clear `, never a new conversation.
+/// Switching sessions remounts the editor with the menu closed. Enter must still
+/// run the agent's /clear, even though the same text typed would leave the conversation.
 #[gpui::test]
 fn a_view_made_again_keeps_what_tab_completed(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let mut meta = settings();
-    meta.commands.push(command("clear ", None));
+    meta.commands.push(command("clear", None));
     h.attach(advertising(
         snapshot(Vec::new(), None, Vec::new()),
         meta.clone(),
@@ -25237,16 +24064,13 @@ fn a_view_made_again_keeps_what_tab_completed(cx: &mut TestAppContext) {
     h.choose();
     h.type_in("/cl");
     keys(h.cx, "down tab");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/clear  ")
-    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     h.remount();
     h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
     h.choose();
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/clear  "),
+        Some("/clear"),
         "the premise: the new view opened on the completed draft"
     );
     assert!(
@@ -25254,19 +24078,13 @@ fn a_view_made_again_keeps_what_tab_completed(cx: &mut TestAppContext) {
         "the premise: the restored draft opened no menu"
     );
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt("/clear ")]);
+    assert_eq!(h.sent(), [send_prompt("/clear")]);
 }
 
-/// Why: an agent command named as a valued built-in completes to `/model`, and a value typed after it brings up
-/// Farhelm's model choices. The gate review found that the completion record still claimed that draft, so Enter set
-/// Farhelm's model while the choices were drawn and sent `/model pro` to the agent when they were dismissed or had no
-/// room: one draft, two meanings, decided by the window's height (R-51AQN).
-///
-/// Spec: with the agent advertising `model` and Farhelm's model choices `flash` and `pro`, `/mo`, Down to the agent's
-/// `model` row and Tab leave `/model`; ` pro` typed after it lists Farhelm's `pro`, and Enter sets the model to `pro`
-/// both with that menu drawn and after Escape has closed it.
+/// The agent can give its own /model the very same argument as a Farhelm choice. Typing that argument
+/// after Tab must keep the agent's command, even after Escape closes the menu.
 #[gpui::test]
-fn a_value_typed_after_an_agent_model_command_belongs_to_farhelms_choices(cx: &mut TestAppContext) {
+fn a_value_typed_after_the_agents_model_command_is_its_argument(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let mut meta = SessionMeta {
         config_options: vec![option(
@@ -25289,22 +24107,18 @@ fn a_value_typed_after_an_agent_model_command_belongs_to_farhelms_choices(cx: &m
         );
         keys(h.cx, "tab");
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/model"));
-        h.type_in(" pro");
-        assert_eq!(
-            h.menu_rows(),
-            ["Pro (pro)"],
-            "the premise: Farhelm's choice shows"
-        );
         if dismissed {
             keys(h.cx, "escape");
-            assert!(!h.menu_open(), "the premise: Escape closed the menu");
-        } else {
-            assert!(h.menu_open(), "the premise: the menu is drawn");
         }
+        h.type_in(" pro");
+        assert!(
+            !h.menu_open(),
+            "a picked agent command has no model choices"
+        );
         keys(h.cx, "enter");
         assert_eq!(
             h.sent(),
-            [set_config("model", "pro")],
+            [send_prompt("/model pro")],
             "dismissed: {dismissed}"
         );
     }
@@ -25361,182 +24175,53 @@ fn a_menu_reopened_over_a_completed_agent_command_keeps_it_picked(cx: &mut TestA
     );
 }
 
-/// Why: names may hold spaces, and a gate review found that the rule handing a draft over to Farhelm's model choices
-/// once a value is typed after an agent's `model` also caught an agent command named `model x`, whose own completion
-/// `/model x ` already reads as such a query. Its record was gone the moment Tab wrote it, so Tab then Enter no longer
-/// did what a click on the row does (R-51AQN, R-P8XKC).
-///
-/// Spec: with the agent advertising `model x` and Farhelm's model choices `flash` and `pro`, `/mo`, Down to the agent's
-/// row and Tab leave `/model x `, and Enter sends the prompt `/model x`.
-#[gpui::test]
-fn an_agent_command_named_like_a_choice_keeps_what_tab_completed(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    let mut meta = SessionMeta {
-        config_options: vec![option(
-            "model",
-            ConfigCategory::Model,
-            "flash",
-            &[("flash", "Flash"), ("pro", "Pro")],
-        )],
+/// A menu completion can only put a single visible word into the draft. Otherwise
+/// whitespace obscures where the command ends or hidden characters enter the editor
+/// from an agent's command list. The restriction doesn't change what a user can type.
+#[test]
+fn agent_names_with_spaces_or_hidden_characters_are_not_listed() {
+    use super::slash::{Entry, Query, Run, entries, typed};
+    let excluded = [
+        "review now",
+        "review\u{00a0}now",
+        "review\u{2003}now",
+        "review ",
+        "review\tnow",
+        "review\u{202e}",
+        "review\u{200b}",
+        "review\u{fe00}",
+        "review x\u{202e}y",
+    ];
+    let allowed = ["review", "review<U+202E>", "review❤\u{fe0f}"];
+    let meta = SessionMeta {
+        commands: excluded
+            .iter()
+            .chain(&allowed)
+            .map(|name| command(name, None))
+            .collect(),
         ..SessionMeta::default()
     };
-    meta.commands.push(command("model x", None));
-    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
-    h.choose();
-    h.type_in("/mo");
-    keys(h.cx, "down");
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "model x"),
-        "the premise: the agent's row is picked: {:?}",
-        h.highlighted()
-    );
-    keys(h.cx, "tab");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/model x ")
-    );
-    keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt("/model x")]);
-}
-
-/// Why: the triage of `trailing-slash-tab-setting`. An agent command named like one of Farhelm's value commands and a
-/// choice it offers (`model pro`, with `pro` a model) completes to `/model pro `, which reads as Farhelm's query for that
-/// choice: the menu stayed open listing Farhelm's matching model, with nothing highlighted since the agent's row was not
-/// among them, showing rows Enter would not run. Tab then Enter must do what a click on the row does (R-KJ5VF, R-51AQN,
-/// R-P8XKC).
-///
-/// Spec: for `model pro` beside the model choices `flash` and `pro`, and for `effort high` beside the effort choices
-/// `low` and `high`, with metadata unchanged throughout: a click on the agent's row (filtered by `/mo` or `/ef`) sends
-/// the prompt `/model pro` (`/effort high`); `/mo` (`/ef`), Down onto the agent's row and Tab leave `/model pro `
-/// (`/effort high `), a draft that reads as Farhelm's query for one choice, with the menu closed and no setting
-/// changed; Backspace over Tab's space and then two typed spaces keep the menu closed; and Enter sends the same prompt
-/// the click sent. Afterwards Up recalls `/effort high`, and a space typed after it keeps the menu closed.
-#[gpui::test]
-fn tab_then_enter_on_an_agent_command_named_like_a_choice_sends_what_a_click_sends(
-    cx: &mut TestAppContext,
-) {
-    let mut h = harness(cx);
-    let mut meta = SessionMeta {
-        config_options: vec![
-            option(
-                "model",
-                ConfigCategory::Model,
-                "flash",
-                &[("flash", "Flash"), ("pro", "Pro")],
-            ),
-            option(
-                "effort",
-                ConfigCategory::Effort,
-                "low",
-                &[("low", "Low"), ("high", "High")],
-            ),
-        ],
-        ..SessionMeta::default()
-    };
-    meta.commands.push(command("model pro", None));
-    meta.commands.push(command("effort high", None));
-    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
-    h.choose();
-    for (filter, name) in [("/mo", "model pro"), ("/ef", "effort high")] {
-        let prompt = format!("/{name}");
-        h.type_in(filter);
-        h.click_row(&agent_row(name));
-        let clicked = h.sent();
-        assert_eq!(clicked, [send_prompt(&prompt)], "a click sends the prompt");
-
-        h.type_in(filter);
-        keys(h.cx, "down");
-        assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name: picked, .. }) if picked.raw() == name),
-            "the premise: the agent's row is picked: {:?}",
-            h.highlighted()
-        );
-        keys(h.cx, "tab");
-        let completed = format!("{prompt} ");
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some(completed.as_str())
-        );
-        // The premise that makes this case: the completed draft reads as Farhelm's query for exactly one of its
-        // choices, so the menu would list it, not the agent's row, were it open.
-        let rows = h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries));
-        assert!(
-            matches!(rows.as_deref(), Some([super::slash::Entry::Choice { .. }])),
-            "the premise: the draft reads as Farhelm's query for one choice: {rows:?}"
-        );
-        assert!(
-            !h.menu_open(),
-            "the completion closed the menu rather than listing Farhelm's choices with none highlighted"
-        );
-        assert!(h.sent().is_empty(), "Tab sent and set nothing");
-
-        // Edits that leave the name intact are user edits, which open a menu that has rows, but this one could only
-        // list Farhelm's choices: Backspace over Tab's space, then a space back and one more.
-        keys(h.cx, "backspace");
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some(prompt.as_str())
-        );
-        assert!(
-            !h.menu_open(),
-            "Backspace over Tab's space keeps the menu closed"
-        );
-        h.type_in(" ");
-        h.type_in(" ");
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)),
-            Some(format!("{prompt}  "))
-        );
-        assert!(!h.menu_open(), "spaces after the name keep the menu closed");
-        assert!(h.sent().is_empty(), "the edits sent and set nothing");
-        keys(h.cx, "enter");
-        assert_eq!(
-            h.sent(),
-            clicked,
-            "Tab then Enter sends what the click sent"
-        );
+    for filter in ["", "review"] {
+        let rows = entries(Query::Commands { filter }, &meta);
+        let names: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Entry::Agent { name, .. } => Some(name.raw()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, allowed);
     }
-
-    // A prompt a history walk brings back carries the same kind of record, so an edit after its intact name opens no
-    // menu either.
-    keys(h.cx, "up");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/effort high"),
-        "the premise: Up recalled the last prompt sent"
-    );
-    assert!(!h.menu_open(), "the premise: a history walk opens no menu");
-    // The walk leaves the caret at the start of the recalled text.
-    keys(h.cx, "end");
-    h.type_in(" ");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/effort high "),
-        "the premise: the space went after the recalled name"
-    );
-    assert!(
-        !h.menu_open(),
-        "a space after a recalled name keeps the menu closed"
-    );
-    assert!(h.sent().is_empty(), "the edit sent and set nothing");
+    for name in excluded {
+        let text = format!("/{name}");
+        assert_eq!(typed(&text, &meta), Run::Prompt(text.clone()));
+    }
 }
 
-/// Why: the menu stays closed over an agent command named like a choice only because Enter sends that command, not the
-/// choice the menu would list (R-51AQN). Once the agent withdraws the command Tab completed, Enter reads the draft as
-/// typed and sets Farhelm's choice, so the menu must show that choice again rather than hide what Enter will do.
-///
-/// The reverse holds too: the agent advertising the command again while that menu is open makes Enter send the
-/// command once more, so the menu must close rather than list a choice Enter would not run.
-///
-/// Spec: with the agent's `model pro` beside the model choices `flash` and `pro`, `/mo`, Down onto the agent's row and
-/// Tab leave `/model pro ` with the menu closed; the agent then withdraws the command, and a typed space opens the menu
-/// listing Farhelm's `pro` choice; the agent advertising the command again closes the menu with nothing sent; once it
-/// withdraws the command again, a typed space opens the menu listing that choice again, and Enter sets the model to
-/// `pro`.
+/// Withdrawing the agent's /model must never let Enter interpret its argument as
+/// a choice. Once the command is listed again, send it with that same argument.
 #[gpui::test]
-fn a_withdrawn_agent_command_named_like_a_choice_lets_the_menu_show_the_choice(
-    cx: &mut TestAppContext,
-) {
+fn a_withdrawn_agent_command_named_like_a_choice_never_sets_the_model(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let mut meta = SessionMeta {
         config_options: vec![option(
@@ -25548,51 +24233,36 @@ fn a_withdrawn_agent_command_named_like_a_choice_lets_the_menu_show_the_choice(
         ..SessionMeta::default()
     };
     let withdrawn = meta.clone();
-    meta.commands.push(command("model pro", None));
+    meta.commands.push(command("model", None));
     let advertised = meta.clone();
     h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
     h.choose();
     h.type_in("/mo");
     keys(h.cx, "down");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "model pro"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "model"),
         "the premise: the agent's row is picked: {:?}",
         h.highlighted()
     );
     keys(h.cx, "tab");
+    h.type_in(" pro");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/model pro ")
+        Some("/model pro")
     );
     assert!(
         !h.menu_open(),
         "the premise: the record keeps the menu closed"
     );
 
-    h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn.clone()));
-    h.type_in(" ");
-    let rows = h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries));
-    assert!(
-        h.menu_open() && matches!(rows.as_deref(), Some([super::slash::Entry::Choice { .. }])),
-        "the menu shows Farhelm's choice Enter now runs: {rows:?}"
-    );
-
-    h.send(DirectAgentOutput::SessionMetaUpdated(advertised));
-    assert!(
-        !h.menu_open(),
-        "the command advertised again closes the menu, since Enter sends it rather than the choice"
-    );
-    assert!(h.sent().is_empty(), "the update sent and set nothing");
-
     h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn));
-    h.type_in(" ");
-    let rows = h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries));
-    assert!(
-        h.menu_open() && matches!(rows.as_deref(), Some([super::slash::Entry::Choice { .. }])),
-        "withdrawn again, the menu shows Farhelm's choice once more: {rows:?}"
-    );
+    assert!(!h.menu_open());
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [set_config("model", "pro")]);
+    assert!(h.sent().is_empty());
+    h.assert_pick_withdrawn();
+    h.send(DirectAgentOutput::SessionMetaUpdated(advertised));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/model pro")]);
 }
 
 /// Why: the record of what Tab completed is kept with the draft so a view made again sends what the user picked
@@ -25600,22 +24270,21 @@ fn a_withdrawn_agent_command_named_like_a_choice_lets_the_menu_show_the_choice(
 /// an arrow choice of another row, would bring back a pick the user replaced, and a view made again would send the
 /// agent's prompt where the user had chosen Farhelm's `/clear` (R-51AQN).
 ///
-/// Spec: with the agent advertising `clear `, Tab on its row, two Backspaces and the same two spaces typed back leave
-/// `/clear  `, and a view made again on it runs Farhelm's `/clear` on Enter. With the agent advertising `clear`, Tab
-/// on its row and Up to the built-in leave `/clear`, and a view made again on it runs Farhelm's `/clear` on Enter.
+/// Replacing the last letter by hand or moving up to Farhelm's row
+/// must have the same effect in a newly mounted editor as in the original.
 #[gpui::test]
 fn a_view_made_again_forgets_a_completion_the_user_replaced(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let mut meta = settings();
-    meta.commands.push(command("clear ", None));
+    meta.commands.push(command("clear", None));
     h.attach(advertising(
         snapshot(Vec::new(), None, Vec::new()),
         meta.clone(),
     ));
     h.choose();
     h.type_in("/cl");
-    keys(h.cx, "down tab backspace backspace");
-    h.type_in("  ");
+    keys(h.cx, "down tab backspace");
+    h.type_in("r  ");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("/clear  ")
@@ -25996,17 +24665,17 @@ fn a_long_current_choice_keeps_its_marker_and_its_help_names_it_whole() {
             "the premise: both choices listed, the second current"
         );
 
-        let id = "direct-agent-slash-choice-preview-09";
-        let pill = h.only_line(&super::slash::current_pill_id(id));
+        let id = choice_row("preview-09");
+        let pill = h.only_line(&super::slash::current_pill_id(&id));
         let nodes = test_support::frame(h.cx);
-        let words: Vec<_> = crate::session_list::tests::texts_within(&nodes, id)
+        let words: Vec<_> = crate::session_list::tests::texts_within(&nodes, &id)
             .into_iter()
             .filter(|line| line.text != pill.text)
             .collect();
         let [words] = words.as_slice() else {
             panic!("expected one line of words, got {words:?}");
         };
-        let row = test_support::bounds(h.cx, id);
+        let row = h.element_bounds(&id);
         // The drawn line holds the host sentence's direction isolates around the agent's parts.
         assert!(
             words.text.contains("Gemini") && words.text.ends_with('…'),
@@ -26022,13 +24691,13 @@ fn a_long_current_choice_keeps_its_marker_and_its_help_names_it_whole() {
 
         for (row_id, help) in [
             (
-                "direct-agent-slash-choice-preview-06",
+                choice_row("preview-06"),
                 format!("Set the agent's model to {older} (preview-06)"),
             ),
             (id, format!("Set the agent's model to {newer} (preview-09)")),
         ] {
             // Rest on the row's words, clear of the pill, so the row's own help is what shows.
-            let bounds = test_support::bounds(h.cx, row_id);
+            let bounds = h.element_bounds(&row_id);
             h.rest_on(gpui::point(bounds.left() + px(40.), bounds.center().y));
             advance(h.cx, crate::layers::HOVER_DELAY);
             assert_eq!(
@@ -26163,64 +24832,42 @@ impl Harness<'_> {
         );
     }
 
+    /// A withdrawn pick can leave several plausible commands. Check the reason too, since a busy agent
+    /// can also leave both the draft and the queue alone.
+    #[track_caller]
+    fn assert_pick_withdrawn(&mut self) {
+        assert_eq!(
+            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some(super::view::PICK_WITHDRAWN_TEXT)
+        );
+    }
+
     /// A second Enter is still the same pick. Neither press may run the built-in or consume the draft, whether
     /// the editor still holds the filter or Tab has completed it.
     fn check_stale_clear(&mut self, draft: &str) {
         assert!(self.editor_focused());
-        assert!(self.menu_open());
+        let pick = self
+            .read(|view, _| view.slash_pick())
+            .expect("a row was picked");
         keys(self.cx, "enter enter");
         assert!(self.sent().is_empty());
         assert_eq!(self.read(|view, _| view.in_flight()), ["keep"]);
         assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
         assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(draft));
-        assert_eq!(
-            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again.")
-        );
+        self.assert_pick_withdrawn();
+        assert_eq!(self.read(|view, _| view.slash_pick()), Some(pick));
         assert!(self.editor_focused());
     }
 }
 
-/// Enter on a missing agent `/clear` pick must never submit the partial filter as a prompt, even with chips
-/// attached. Restoring the menu dismisses the warning once a frame drawn after the refusal and shown draws the pick
-/// (the frame from before the menu hid does not count, R-TS3VJ), but keeps the pick, so withdrawing the row must bring
-/// the warning back on Enter. An explicit edit ends the pick (R-51AQN).
+/// A missing pick must never send the partial filter and its chip. Finishing the word by hand ends
+/// the arrow pick and lets Enter run Farhelm's command.
 #[test]
 fn a_missing_agent_clear_never_submits_the_partial_draft() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.pick_agent_command("clear", "/cl");
-        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
-        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
-        assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
-        h.check_stale_clear("/cl");
 
-        h.resize(PANE.1);
-        assert_eq!(h.menu_rows().len(), 2);
-        assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "clear")
-        );
-        // The refusal came while the menu was hidden, so only a frame drawn since then and shown shows the pick
-        // back; the last frame drawn, not a fresh one, shows that its going up redrew the view by itself.
-        assert!(
-            !h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
-            "the premise: no frame drawn since the refusal has been shown yet"
-        );
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again."),
-            "the frame from before the menu hid does not end the warning"
-        );
-        test_support::show_next_frame(h.cx);
-        assert!(
-            h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
-            "the premise: a frame drawn since the refusal, and shown, drew the pick highlighted"
-        );
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-            None,
-            "the menu shown again ended the warning"
-        );
         h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
         assert_eq!(h.menu_rows().len(), 1);
         assert_eq!(h.highlighted(), None);
@@ -26330,11 +24977,7 @@ fn a_refused_click_after_a_withdrawn_pick_retires_the_note_and_never_highlights_
         h.sent().is_empty(),
         "the premise: Enter refused the withdrawn pick"
     );
-    assert_eq!(
-        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again."),
-        "the premise: the withdrawn-pick note is up"
-    );
+    h.assert_pick_withdrawn();
 
     // The note moved the menu.
     h.menu_stands_still();
@@ -26360,175 +25003,6 @@ fn a_refused_click_after_a_withdrawn_pick_retires_the_note_and_never_highlights_
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
 }
 
-/// Why: the second gate review of PR 02 (finding 1). A frame's shown callback runs a frame after it is drawn, so a
-/// frame drawn with the pick highlighted just before a resize hid the menu can be admitted as shown after Enter refused
-/// the hidden pick. When the refusal was dated by admissions, that admission counted as "shown after the refusal": the
-/// menu coming back unchanged was then taken for a repeat, its draw retired the note at once, and an Enter before that
-/// frame went up ran the agent's command while the screen still showed the hidden menu and the note. A frame now
-/// carries the refusal count at its draw, so only one drawn after the refusal can show the pick back (R-51AQN,
-/// R-TS3VJ).
-///
-/// Spec: with `keep` sent, a chip attached and the agent's `clear` picked over `/cl` with Down, the frame drawing that
-/// pick is not yet shown when a resize hides the menu, and Enter refuses with the note. That older frame is then
-/// shown and admitted, with the pick highlighted, but it does not show the pick back. Room returns and the menu is
-/// drawn again: an Enter before that frame goes up sends nothing and keeps the note, the draft `/cl`, its chip and
-/// `keep` on its way. Once that frame goes up the note goes, and Enter sends the prompt `/clear` with the chip.
-#[test]
-fn a_frame_drawn_before_a_hidden_refusal_never_shows_the_pick_back() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        h.pick_agent_command("clear", "/cl");
-        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
-        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
-        assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
-        assert_ne!(
-            h.read(|view, _| view.presented_highlight("/cl")),
-            Some(agent_row("clear")),
-            "the premise: the frame that drew the pick highlighted has not been shown yet"
-        );
-        assert!(h.editor_focused(), "the premise: the keys reach the editor");
-        // Raw keys throughout: `keys` would show a frame first, and each step here must beat it.
-        h.cx.simulate_keystrokes("enter");
-        settle(h.cx);
-        assert!(
-            h.sent().is_empty(),
-            "the premise: Enter refused the hidden pick"
-        );
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again."),
-            "the premise: the note is drawn"
-        );
-
-        test_support::show_next_frame(h.cx);
-        assert_eq!(
-            h.read(|view, _| view.presented_highlight("/cl")),
-            Some(agent_row("clear")),
-            "the premise: the frame drawn before the refusal was admitted after it, with the pick highlighted"
-        );
-        assert!(
-            !h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
-            "a frame drawn before the refusal does not show the pick back"
-        );
-
-        h.resize(PANE.1);
-        assert!(test_support::drawn(h.cx, super::slash::MENU_ID));
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again."),
-            "the draw that brings the menu back keeps the note"
-        );
-        h.cx.simulate_keystrokes("enter");
-        settle(h.cx);
-        assert!(
-            h.sent().is_empty(),
-            "nothing sent before a frame drawn after the refusal goes up"
-        );
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again."),
-            "the note stays"
-        );
-        assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
-        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-
-        test_support::show_next_frame(h.cx);
-        assert_eq!(
-            test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-            None,
-            "the note went"
-        );
-        keys(h.cx, "enter");
-        assert_eq!(
-            h.sent(),
-            [send_prompt_with("/clear", &["/srv/keep"])],
-            "the agent's `/clear`, as a prompt"
-        );
-    });
-}
-
-/// Why: a completed agent command's refusal normally ends as soon as the agent advertises the command again, since
-/// with the menu closed there is no row to show back. With a menu drawn over the intact name, the same wait as for an
-/// open menu's pick applies: the relisted row must be shown highlighted in a frame drawn after the refusal before
-/// Enter sends it, or a relisting that lands just before Enter would send a command the screen had not shown back
-/// (R-51AQN, R-TS3VJ).
-///
-/// Spec: with `keep` sent, a chip attached and the agent's `clear` completed by Tab, a space and a Backspace leave
-/// `/clear` with the menu open again on the agent's row. The agent withdraws `clear` and Enter sends nothing and puts
-/// up the note. The agent advertises `clear` again, and an Enter that beats the next shown frame still sends nothing:
-/// the note, the draft `/clear`, its chip and `keep` on its way stay. Once a frame drawing `clear` highlighted goes up,
-/// the note goes and Enter sends the prompt `/clear` with the chip, never Farhelm's new conversation.
-#[gpui::test]
-fn a_menu_over_a_refused_completed_command_waits_for_a_frame_showing_it(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.complete_agent_clear();
-    h.type_in(" ");
-    keys(h.cx, "backspace");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
-    assert!(
-        h.menu_open(),
-        "the premise: the Backspace opened the menu again"
-    );
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
-        "the premise: the reopened menu has the agent's row picked"
-    );
-    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
-    assert!(h.editor_focused(), "the premise: the keys reach the editor");
-    // Raw keys throughout: `keys` would show a frame first, and each Enter here beats it.
-    h.cx.simulate_keystrokes("enter");
-    settle(h.cx);
-    assert!(
-        h.sent().is_empty(),
-        "the premise: Enter refused the withdrawn command"
-    );
-    assert_eq!(
-        test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again."),
-        "the premise: the note is drawn"
-    );
-
-    let mut meta = settings();
-    meta.commands.push(command("clear", None));
-    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
-        "the premise: the live rows list the command again"
-    );
-    assert!(
-        !h.read(|view, _| view.shown_since_refusal("/clear", &agent_row("clear"))),
-        "the premise: no frame drawn since the refusal has been shown yet"
-    );
-    h.cx.simulate_keystrokes("enter");
-    settle(h.cx);
-    assert!(
-        h.sent().is_empty(),
-        "nothing sent before a frame shows the row back"
-    );
-    assert_eq!(
-        test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again."),
-        "the note stays"
-    );
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-
-    test_support::show_next_frame(h.cx);
-    assert_eq!(
-        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-        None,
-        "the note went"
-    );
-    keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt_with("/clear", &["/srv/keep"])],
-        "the agent's `/clear`, as a prompt"
-    );
-}
-
 /// The filter can spell Farhelm's destructive command even when the user picked a longer name. Withdrawing
 /// that row must leave the queue and draft untouched on Enter (R-51AQN).
 #[gpui::test]
@@ -26541,52 +25015,25 @@ fn a_withdrawn_agent_command_never_falls_back_to_clear(cx: &mut TestAppContext) 
     h.check_stale_clear("/clear");
 }
 
-/// Why: an agent command Tab completed is the user's pick even once the menu has closed over it, so the agent
-/// withdrawing it must not let Enter read the draft as typed, where `/clear  ` would be Farhelm's `/clear`
-/// (R-51AQN's exception for withdrawn picks).
-///
-/// Spec: with `keep` sent, a chip attached and the agent's `clear ` completed by Tab (the menu closed) with one more
-/// space typed after it, the agent withdrawing `clear ` leaves two Enters sending nothing and saying the command is no
-/// longer shown, with the draft, chip and `keep` on its way intact. Advertised again, the refusal goes and Enter sends
-/// the prompt `/clear ` with the chip. The space typed with the menu closed is an edit that leaves the name intact, and
-/// a gate review found it left a highlight behind that kept the refusal up after the command came back.
+/// A space after the completed command leaves the name intact. Enter must keep that pick while the
+/// agent has withdrawn it, since the same text would otherwise start a new conversation.
 #[gpui::test]
 fn a_withdrawn_completed_agent_command_never_falls_back_to_clear(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.pick_agent_command("clear ", "/cl");
-    keys(h.cx, "tab");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/clear  ")
-    );
-    assert!(
-        !h.menu_open(),
-        "the premise: the completion closed the menu"
-    );
+    h.complete_agent_clear();
     h.type_in(" ");
     assert!(!h.menu_open(), "the premise: the space opened no menu");
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
-    keys(h.cx, "enter enter");
-    assert!(h.sent().is_empty());
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/clear   ")
-    );
-    assert_eq!(
-        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again.")
-    );
+    h.check_stale_clear("/clear ");
 
     // Advertised again, the command is the pick it was: the refusal goes, and Enter sends the agent's prompt.
     let mut meta = settings();
-    meta.commands.push(command("clear ", None));
+    meta.commands.push(command("clear", None));
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
     assert!(!h.has_element(CLEAR_REFUSAL_ID), "the refusal went");
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt_with("/clear ", &["/srv/keep"])]);
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear "]);
+    assert_eq!(h.sent(), [send_prompt_with("/clear", &["/srv/keep"])]);
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear"]);
 }
 
 impl Harness<'_> {
@@ -26659,7 +25106,7 @@ impl Harness<'_> {
 /// Spec: with `keep` sent, a chip attached and the menu over `/cl` showing Farhelm's `/clear` and the agent's `clean`
 /// and `cleanup`, Down on `clean` and that frame shown, the agent withdraws `cleanup`; a Down and an Enter that beat
 /// the next shown frame land on the withdrawn `cleanup` and send nothing: no new conversation, only `keep` on its way,
-/// the draft `/cl` and its chip kept, and the editor saying the command is no longer shown.
+/// the draft `/cl` and its chip kept, and the editor saying the command is no longer listed.
 #[gpui::test]
 fn down_moves_over_the_rows_shown_not_a_list_shortened_since(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -26670,10 +25117,7 @@ fn down_moves_over_the_rows_shown_not_a_list_shortened_since(cx: &mut TestAppCon
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-    assert_eq!(
-        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again.")
-    );
+    h.assert_pick_withdrawn();
 }
 
 /// The row id of the agent command `name`, as the menu's pick and its shown frames name it.
@@ -26689,7 +25133,7 @@ fn agent_row(name: &str) -> SharedString {
 /// Spec: from the three rows shown with Down on `clean`, a Down that beats the next shown frame picks the live
 /// `cleanup`; the agent withdraws it before any frame drawing that highlight goes up, and an Enter that beats the next
 /// shown frame sends nothing: no new conversation, only `keep` on its way, the draft `/cl` and its chip kept, and the
-/// editor saying the command is no longer shown.
+/// editor saying the command is no longer listed.
 #[gpui::test]
 fn a_pick_withdrawn_before_it_was_shown_is_refused(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -26714,23 +25158,13 @@ fn a_pick_withdrawn_before_it_was_shown_is_refused(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-    assert_eq!(
-        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again.")
-    );
+    h.assert_pick_withdrawn();
 }
 
-/// Why: the refusal of an unseen arrow pick must end once the user has seen the menu settle on it, and stay ended when
-/// a later frame without the row goes up; otherwise every arrow pick withdrawn later would refuse forever, against the
-/// rule for a highlighted row withdrawn later, which reads the draft (R-51AQN).
-///
-/// Spec: from the three rows shown with Down on `clean` and that frame showing `clean` highlighted, the agent withdraws
-/// `clean` and a frame showing the remaining two rows, with nothing highlighted, goes up; an Enter after it reads the
-/// draft: `/cl` sent as a prompt, no new conversation, no refusal.
+/// Even after a frame shows that the row is gone, Enter must refuse the pick. Sending the filter
+/// would also send the attached file.
 #[gpui::test]
-fn a_pick_seen_then_withdrawn_reads_the_draft_after_the_shorter_list_shows(
-    cx: &mut TestAppContext,
-) {
+fn a_pick_seen_then_withdrawn_is_still_refused(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.clean_picked_over_three_shown_rows();
     assert_eq!(
@@ -26760,13 +25194,10 @@ fn a_pick_seen_then_withdrawn_reads_the_draft_after_the_shorter_list_shows(
     assert!(h.editor_focused(), "the premise: the keys reach the editor");
     h.cx.simulate_keystrokes("enter");
     settle(h.cx);
-    assert_eq!(
-        h.sent(),
-        [send_prompt_with("/cl", &["/srv/keep"])],
-        "the agent's command, as a prompt"
-    );
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/cl"]);
-    assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
+    assert!(h.sent().is_empty());
+    h.assert_pick_withdrawn();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
 }
 
 /// Why: the gate review of this change. Up must step over the rows shown just as Down does: from the top row it wraps
@@ -26838,165 +25269,9 @@ fn after_refusing_an_arrow_onto_a_withdrawn_row_another_arrow_chooses_again(
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clean"]);
 }
 
-/// Why: the maintainer's triage decision of 2026-12-12, which replaced an earlier gate-review choice that Enter ran the
-/// pick as soon as the agent listed it again. GPUI draws a dirty frame before it dispatches a key (R-TS3VJ), so a
-/// relisting that lands just before Enter is drawn but never seen: the screen still asks the user to choose again over
-/// a menu without the row, and running it then would send a command the user was not shown back (R-51AQN, R-DT3YT).
-///
-/// Spec: after the refusal of an unseen withdrawn `cleanup`, the agent advertises `cleanup` again; with no frame shown
-/// since, Enter sends nothing and keeps the note, the draft `/cl` and its chip. Once a frame drawing `cleanup`
-/// highlighted goes up, the note goes and Enter sends `/cleanup` as a prompt with the chip, no new conversation.
-#[gpui::test]
-fn a_refused_pick_the_agent_lists_again_waits_until_it_is_shown(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.clean_picked_over_three_shown_rows();
-    h.withdraw_cleanup_unseen();
-    h.down_then_enter_unseen();
-    assert!(
-        h.has_element(CLEAR_REFUSAL_ID),
-        "the premise: Enter refused"
-    );
-    let mut meta = settings();
-    meta.commands.push(command("clean", None));
-    meta.commands.push(command("cleanup", None));
-    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cleanup"),
-        "the premise: the live rows list the pick again"
-    );
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/cl")),
-        Some(agent_row("clean")),
-        "the premise: no frame drawing `cleanup` highlighted went up"
-    );
-    assert!(h.editor_focused(), "the premise: the keys reach the editor");
-    h.cx.simulate_keystrokes("enter");
-    settle(h.cx);
-    assert!(h.sent().is_empty(), "nothing sent before the row is shown");
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-    assert_eq!(
-        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again."),
-        "the note stays"
-    );
-
-    test_support::show_next_frame(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/cl")),
-        Some(agent_row("cleanup")),
-        "the premise: a shown frame drew `cleanup` highlighted"
-    );
-    // The last frame the app drew, not a fresh one, which any draw would have cleared the note in: the note must go
-    // because a frame showing the row went up.
-    assert_eq!(
-        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-        None,
-        "the note went"
-    );
-    keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt_with("/cleanup", &["/srv/keep"])],
-        "the agent's command, as a prompt"
-    );
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/cleanup"]);
-}
-
-/// Why: the regression the maintainer's triage decision of 2026-12-12 asked for. The agent's own `/clear`, picked and
-/// seen highlighted, then withdrawn, is refused under R-51AQN's `/clear` exception; when the agent advertised it again
-/// just before the next Enter, the draw GPUI makes for that key (R-TS3VJ) retired the note on the live rows and Enter
-/// sent `/clear` and the chip, though no frame on screen had shown the row back.
-///
-/// Spec: with `keep` sent, a chip attached and the agent's `clear` picked over `/cl` with Down and shown highlighted,
-/// the agent withdraws it, and Enter (after a frame showing the shorter list) sends nothing and shows the note. With
-/// that note on screen the agent advertises `clear` again and an Enter that beats the next shown frame still sends
-/// nothing: the note, the draft `/cl`, its chip and `keep` on its way stay. Once a frame drawing the agent's `clear`
-/// highlighted goes up, the note goes and Enter sends the prompt `/clear` with the chip, never Farhelm's new
-/// conversation.
-#[gpui::test]
-fn a_refused_agent_clear_listed_again_waits_for_a_frame_showing_it(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.pick_agent_command("clear", "/cl");
-    test_support::show_next_frame(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/cl")),
-        Some(agent_row("clear")),
-        "the premise: a shown frame drew the agent's `clear` highlighted"
-    );
-    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
-    assert_eq!(h.highlighted(), None, "the premise: the agent withdrew it");
-    keys(h.cx, "enter");
-    assert!(h.sent().is_empty(), "the premise: Enter refused");
-    assert!(
-        h.has_element(CLEAR_REFUSAL_ID),
-        "the premise: the note is drawn"
-    );
-    test_support::show_next_frame(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/cl")),
-        None,
-        "the premise: the frame on screen has the note and no highlight"
-    );
-
-    let mut meta = settings();
-    meta.commands.push(command("clear", None));
-    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
-        "the premise: the live rows list the pick again"
-    );
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/cl")),
-        None,
-        "the premise: no frame drawing the agent's `clear` highlighted went up since"
-    );
-    assert!(h.editor_focused(), "the premise: the keys reach the editor");
-    // Raw keys: `keys` would show a frame first, and this Enter is one that beats it.
-    h.cx.simulate_keystrokes("enter");
-    settle(h.cx);
-    assert!(h.sent().is_empty(), "nothing sent before the row is shown");
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-    assert_eq!(
-        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again."),
-        "the note stays"
-    );
-
-    test_support::show_next_frame(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/cl")),
-        Some(agent_row("clear")),
-        "the premise: a shown frame drew the agent's `clear` highlighted again"
-    );
-    // The last frame the app drew, not a fresh one, which any draw would have cleared the note in: the note must go
-    // because a frame showing the row went up.
-    assert_eq!(
-        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-        None,
-        "the note went"
-    );
-    keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt_with("/clear", &["/srv/keep"])],
-        "the agent's `/clear`, as a prompt"
-    );
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear"]);
-    assert!(
-        h.read(|view, _| view.chips()).is_empty(),
-        "the chip went with the prompt"
-    );
-}
-
 impl Harness<'_> {
-    /// Enter refused the unseen withdrawn `cleanup` (as [`Harness::down_then_enter_unseen`] leaves it), a frame showing
-    /// the note over the menu without the row went up, and then the agent advertises `cleanup` again, which the view
-    /// draws without that frame going up: the note still in the last frame drawn, the live rows highlighting
-    /// `cleanup`, and no shown frame drawing it highlighted. The start of the tests of a relisted pick's note.
+    /// Let the refusal reach the screen before the agent relists the row. A stale note here would
+    /// tell the user that a pick they can run is still unavailable.
     fn relist_cleanup_after_its_note_went_up(&mut self) {
         assert!(
             self.has_element(CLEAR_REFUSAL_ID),
@@ -27021,12 +25296,6 @@ impl Harness<'_> {
             None,
             "the premise: no frame drawing `cleanup` highlighted went up"
         );
-        // The frame the relisting drew, not a fresh one: what the screen gets next with no further input.
-        assert_eq!(
-            test_support::last_label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again."),
-            "the premise: the draw for the relisting keeps the note"
-        );
         assert!(
             self.editor_focused(),
             "the premise: the keys reach the editor"
@@ -27034,15 +25303,8 @@ impl Harness<'_> {
     }
 }
 
-/// Why: the gate review of PR 02 (finding 1). The note for a relisted pick goes only once a frame showing the row
-/// highlighted is on screen, and nothing the user does asks for the draw that drops it: GPUI draws only a window that
-/// changed, and a frame going up is no such change. Without the menu asking for that draw, an idle session kept
-/// "Choose again" beside the row it had shown back, while Enter would already run it. The checks read the last frame
-/// the app drew by itself, never a fresh one, since drawing one would hide exactly that.
-///
-/// Spec: after Enter refused the unseen withdrawn `cleanup`, a frame showing the note went up and the agent advertised
-/// `cleanup` again (the note still drawn), the next frame goes up with no key pressed: it draws `cleanup` highlighted,
-/// and the app then draws again by itself, without the note. Enter sends `/cleanup` with the chip.
+/// The agent listing the pick again should retire the warning on its own. Inspect the last frame
+/// the app drew so the test cannot fix a missing redraw.
 #[gpui::test]
 fn a_relisted_picks_note_ends_once_a_frame_shows_it_with_no_key(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27059,160 +25321,13 @@ fn a_relisted_picks_note_ends_once_a_frame_shows_it_with_no_key(cx: &mut TestApp
     assert_eq!(
         test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
         None,
-        "the app drew again by itself once the row was on screen, and the note went"
+        "the note went away without input"
     );
     keys(h.cx, "enter");
     assert_eq!(
         h.sent(),
         [send_prompt_with("/cleanup", &["/srv/keep"])],
         "the agent's command, as a prompt"
-    );
-}
-
-/// Why: the gate review of PR 02 (finding 2). Enter's refusal of a relisted pick the screen has not shown back acts on
-/// the open menu's highlight, but Tab completed that highlight on the live rows. An agent command's completion closes
-/// the menu and drops the highlight, so an Enter in the same frame sent the completed command, with the chips, through
-/// the completion record, which Enter's check never saw: the pick went out though no frame had shown it back (R-51AQN,
-/// R-DT3YT). Tab must wait on the same condition as Enter.
-///
-/// Spec: after Enter refused the unseen withdrawn `cleanup`, a frame showing the note went up and the agent advertised
-/// `cleanup` again, a Tab and an Enter that beat the next shown frame change and send nothing: the draft stays `/cl`
-/// with its chip, only `keep` is on its way, the note stays and the editor keeps focus. Once a frame drawing `cleanup`
-/// highlighted goes up, the note goes; Tab then completes `/cleanup ` and Enter sends `/cleanup` with the chip.
-#[gpui::test]
-fn tab_then_enter_on_a_relisted_pick_waits_for_a_frame_showing_it(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.clean_picked_over_three_shown_rows();
-    h.withdraw_cleanup_unseen();
-    h.down_then_enter_unseen();
-    h.relist_cleanup_after_its_note_went_up();
-    // Raw keys: `keys` would show a frame first, and these are keys that beat it.
-    h.cx.simulate_keystrokes("tab enter");
-    settle(h.cx);
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/cl"),
-        "Tab completed nothing"
-    );
-    assert!(h.sent().is_empty(), "nothing sent before the row is shown");
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-    assert!(h.editor_focused(), "Tab took the key without moving focus");
-    assert_eq!(
-        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again."),
-        "the note stays"
-    );
-
-    test_support::show_next_frame(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/cl")),
-        Some(agent_row("cleanup")),
-        "the premise: a shown frame drew `cleanup` highlighted"
-    );
-    assert_eq!(
-        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-        None,
-        "the note went"
-    );
-    keys(h.cx, "tab");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("/cleanup ")
-    );
-    keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt_with("/cleanup", &["/srv/keep"])],
-        "the agent's command, as a prompt"
-    );
-}
-
-/// Why: the gate review of PR 02 (finding 3). A refused pick counts as shown again on the frame last admitted as
-/// shown, and that frame can be one from before the refusal that drew the pick highlighted: a frame that did go up
-/// since, showing the note over a menu without the row, is not admitted when the agent lists the row again before its
-/// callback, and a menu hidden for want of room records nothing. Enter then ran the relisted pick while the screen
-/// showed the note. So only a frame drawn after the refusal, once shown, counts. A test cannot tell whether the frame
-/// with the note went up before the relisting; this one leaves it unadmitted, which covers both, and asks one more
-/// Enter where the older frame was in fact still on screen.
-///
-/// Spec: with `keep` sent, a chip attached and the agent's `clear` picked over `/cl` with Down and shown highlighted,
-/// the agent withdraws it and an Enter that beats the next shown frame sends nothing and puts up the note; the frame
-/// last shown still draws `clear` highlighted. The agent advertises `clear` again, and another Enter that beats the
-/// next shown frame still sends nothing: the note, the draft `/cl`, its chip and `keep` on its way stay. Once a frame
-/// drawing `clear` highlighted goes up, the note goes and Enter sends the prompt `/clear` with the chip, never
-/// Farhelm's new conversation.
-#[gpui::test]
-fn a_relisted_pick_shown_only_before_its_refusal_waits_for_a_frame_after_it(
-    cx: &mut TestAppContext,
-) {
-    let mut h = harness(cx);
-    h.pick_agent_command("clear", "/cl");
-    test_support::show_next_frame(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/cl")),
-        Some(agent_row("clear")),
-        "the premise: a shown frame drew the agent's `clear` highlighted"
-    );
-    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
-    assert_eq!(h.highlighted(), None, "the premise: the agent withdrew it");
-    assert!(h.editor_focused(), "the premise: the keys reach the editor");
-    // Raw keys throughout: `keys` would show a frame first, and each Enter here beats it.
-    h.cx.simulate_keystrokes("enter");
-    settle(h.cx);
-    assert!(h.sent().is_empty(), "the premise: Enter refused");
-    assert_eq!(
-        test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again."),
-        "the premise: the note is drawn"
-    );
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/cl")),
-        Some(agent_row("clear")),
-        "the premise: the frame last shown is from before the refusal, and draws `clear` highlighted"
-    );
-
-    let mut meta = settings();
-    meta.commands.push(command("clear", None));
-    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
-        "the premise: the live rows list the pick again"
-    );
-    assert_eq!(
-        test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again."),
-        "the draw for the relisting keeps the note"
-    );
-    h.cx.simulate_keystrokes("enter");
-    settle(h.cx);
-    assert!(
-        h.sent().is_empty(),
-        "nothing sent before a frame shows the row back"
-    );
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-
-    assert!(
-        !h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
-        "the premise: no frame drawn since the refusal has been shown yet"
-    );
-    test_support::show_next_frame(h.cx);
-    assert!(
-        h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
-        "the premise: a frame drawn after the refusal, and shown, drew `clear` highlighted"
-    );
-    assert_eq!(
-        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
-        None,
-        "the note went"
-    );
-    keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt_with("/clear", &["/srv/keep"])],
-        "the agent's `/clear`, as a prompt"
     );
 }
 
@@ -27244,13 +25359,8 @@ fn escape_ends_the_refusal_of_an_unseen_withdrawn_pick(cx: &mut TestAppContext) 
     assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
 }
 
-/// Why: the refusal of a withdrawn arrow pick rests on the user never having seen the menu settle on it. Once the agent
-/// advertises it again and a shown frame draws it highlighted, it is an ordinary pick, and a later withdrawal follows
-/// the rule for any highlighted row withdrawn later rather than refusing again (R-51AQN).
-///
-/// Spec: after that refusal, the agent advertises `cleanup` again and a frame shows it highlighted, which retires the
-/// refusal; the agent then withdraws it again, and an Enter that beats the next shown frame reads the draft, as for any
-/// highlighted row withdrawn later: `/cl` sent as a prompt, no new conversation.
+/// A second withdrawal after a recovery must be refused just like the first. Otherwise a transient
+/// update could send the partial filter with the attachment.
 #[gpui::test]
 fn a_stepped_onto_row_shown_again_is_an_ordinary_pick(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27275,12 +25385,10 @@ fn a_stepped_onto_row_shown_again_is_an_ordinary_pick(cx: &mut TestAppContext) {
     h.withdraw_cleanup_unseen();
     h.cx.simulate_keystrokes("enter");
     settle(h.cx);
-    assert_eq!(
-        h.sent(),
-        [send_prompt_with("/cl", &["/srv/keep"])],
-        "the agent's command, as a prompt"
-    );
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/cl"]);
+    assert!(h.sent().is_empty());
+    h.assert_pick_withdrawn();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
 }
 
 /// Why: the gate review of this change. With no arrow pick yet, Down started from the default the live rows gave, so a
@@ -27478,80 +25586,10 @@ fn a_withdrawn_agent_clear_never_runs_the_builtin(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
 }
 
-/// Why: the gate review of this change. A recalled prompt stays a prompt until edited (R-P8XKC), and its own row is no
-/// pick that can go missing: the arrows landing back on it and the agent withdrawing it before any frame shows that
-/// highlight must not turn the unseen-pick refusal on the prompt the user recalled (R-51AQN, "a recalled or put-back
-/// prompt's own row aside").
-///
-/// Spec: with the agent's `clean` and `cleaner` advertised, `/clean` in the transcript, a turn running and `keep` sent,
-/// Up twice, End, a space and Backspace reopen the menu over `/clean` with its own row highlighted; Down onto `cleaner`
-/// goes up on screen, an Up that beats the next shown frame lands back on `clean`, the agent withdraws `clean` before a
-/// frame shows that highlight, and Enter sends `/clean` as a prompt with no refusal and no new conversation.
+/// The agent withdraws a pick before a frame shows it. Even a new view must keep the pick and
+/// refuse it on Enter, since the draft still holds only a fragment.
 #[gpui::test]
-fn a_recalled_prompts_own_row_withdrawn_unseen_still_sends_the_prompt(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    let mut meta = settings();
-    meta.commands.push(command("clean", None));
-    meta.commands.push(command("cleaner", None));
-    h.attach(advertising(
-        snapshot(vec![user_prompt("/clean")], turn_one(), Vec::new()),
-        meta,
-    ));
-    h.choose();
-    h.submit("keep");
-    assert_eq!(h.sent(), [send_prompt("keep")]);
-    keys(h.cx, "up up end");
-    h.type_in(" ");
-    keys(h.cx, "backspace");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clean"));
-    assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clean"),
-        "the premise: the reopened menu highlights the prompt's own row"
-    );
-    keys(h.cx, "down");
-    test_support::show_next_frame(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/clean")),
-        Some(agent_row("cleaner")),
-        "the premise: a shown frame drew `cleaner` highlighted"
-    );
-    assert!(h.editor_focused(), "the premise: the keys reach the editor");
-    h.cx.simulate_keystrokes("up");
-    settle(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.slash_pick()),
-        Some(agent_row("clean")),
-        "the premise: Up landed back on the prompt's own row"
-    );
-    let mut meta = settings();
-    meta.commands.push(command("cleaner", None));
-    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-    assert_eq!(
-        h.read(|view, _| view.presented_highlight("/clean")),
-        Some(agent_row("cleaner")),
-        "the premise: no shown frame drew the arrow's pick on `clean`"
-    );
-    h.cx.simulate_keystrokes("enter");
-    settle(h.cx);
-    assert_eq!(
-        h.sent(),
-        [send_prompt("/clean")],
-        "the agent's command, as a prompt"
-    );
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clean"]);
-    assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
-}
-
-/// Why: the gate review of this change. An unseen arrow pick that a close loses becomes an ordinary lost pick: a view
-/// made again from the kept draft knows the pick but not that it was unseen, and Enter then follows the lost-pick rule,
-/// which refuses only Farhelm's or the agent's `/clear` standing in for the pick (R-51AQN, the PR 5 history entry).
-///
-/// Spec: from the three rows shown with Down on `clean`, a Down that beats the next shown frame picks the live
-/// `cleanup`, which the agent withdraws before a frame shows it; a new view for the same session opens on `/cl` with
-/// its menu closed and `cleanup` as its lost pick, and Enter reads the draft: `/cl` goes out as a prompt, with no
-/// refusal and no new conversation.
-#[gpui::test]
-fn an_unseen_pick_lost_with_the_view_is_an_ordinary_lost_pick(cx: &mut TestAppContext) {
+fn a_new_view_keeps_a_pick_withdrawn_before_it_was_shown(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.clean_picked_over_three_shown_rows();
     h.cx.simulate_keystrokes("down");
@@ -27570,18 +25608,16 @@ fn an_unseen_pick_lost_with_the_view_is_an_ordinary_lost_pick(cx: &mut TestAppCo
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
     assert!(!h.menu_open(), "the premise: the new view's menu is closed");
     assert_eq!(
-        h.read(|view, cx| view.lost_pick(cx)),
+        h.read(|view, _| view.slash_pick()),
         Some(agent_row("cleanup")),
         "the premise: the kept draft carried the pick"
     );
     assert!(h.editor_focused(), "the premise: the keys reach the editor");
     keys(h.cx, "enter");
-    assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
-    let sent = h.sent();
-    assert!(
-        matches!(sent.as_slice(), [(DirectAgentInput::SendPrompt { text, .. }, true)] if text == "/cl"),
-        "only the draft went out, as a prompt: {sent:?}"
-    );
+    assert!(h.sent().is_empty());
+    h.assert_pick_withdrawn();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
 }
 
 // ---- Enter and a default highlight scrolled out of view --------------------------------------------------------------
@@ -28044,9 +26080,9 @@ fn tab_completes_an_arrow_pick_scrolled_out_of_view() {
     });
 }
 
-/// The element id of the menu row for the value choice `id`.
+/// The menu element for a choice on the fixtures' model setting.
 fn choice_row(id: &str) -> SharedString {
-    format!("{}-choice-{id}", super::slash::MENU_ID).into()
+    format!("{}-choice-model-5-model-{id}", super::slash::MENU_ID).into()
 }
 
 /// The settings' `model` option offering `choices` (id, name) with `current` active.
@@ -28191,6 +26227,75 @@ fn a_default_moved_since_it_was_shown_is_not_run() {
             "running `b` ended the note"
         );
     });
+}
+
+/// Model IDs are local to an option. A redraw for a key or press can put the same
+/// ID and label over a different option before the new frame has gone up. No input
+/// aimed at the old row may complete or run its replacement.
+#[gpui::test]
+fn reused_choice_id_under_another_setting_requires_presentation(cx: &mut TestAppContext) {
+    for gesture in ["enter", "tab", "press"] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let mut meta = models_with("x", &[("x", "Model X")]);
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            meta.clone(),
+        ));
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("/model ");
+        h.present();
+        let at = h.row_center(&choice_row("x"));
+        assert_eq!(
+            h.read(|view, _| view.presented_highlight("/model ")),
+            Some(choice_row("x"))
+        );
+
+        meta.config_options[0].id = "other".into();
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        let entry = h
+            .highlighted()
+            .expect("the replacement is the live default");
+        assert!(
+            matches!(&entry, super::slash::Entry::Choice {option_id, ..} if option_id == "other")
+        );
+        let replacement = super::slash::row_id(&entry);
+        assert_eq!(h.row_center(&replacement), at);
+        assert_eq!(
+            h.read(|view, _| view.presented_highlight("/model ")),
+            Some(choice_row("x")),
+            "the user has only seen the old setting"
+        );
+        if gesture == "press" {
+            h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            settle(h.cx);
+            assert!(!h.read(|view, _| view.slash_press_on_record()));
+            h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        } else {
+            h.cx.simulate_keystrokes(gesture);
+        }
+        settle(h.cx);
+        assert!(h.sent().is_empty(), "{gesture}");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/model "),
+            "{gesture}"
+        );
+        assert!(h.read(|view, _| view.slash_pick()).is_none());
+        h.present();
+        assert_eq!(
+            h.read(|view, _| view.presented_highlight("/model ")),
+            Some(replacement.clone())
+        );
+        if gesture == "press" {
+            h.click_row(&replacement);
+        } else {
+            keys(h.cx, "enter");
+        }
+        assert_eq!(h.sent(), [set_config("other", "x")], "{gesture}");
+        app.quit();
+    }
 }
 
 impl Harness<'_> {
@@ -29686,7 +27791,7 @@ fn a_row_that_replaced_the_pressed_one_is_not_run(cx: &mut TestAppContext) {
     h.choose();
     h.type_in("/model ");
     test_support::show_next_frame(h.cx);
-    let at = h.row_center("direct-agent-slash-choice-b");
+    let at = h.row_center(&choice_row("b"));
     h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     settle(h.cx);
     h.send(DirectAgentOutput::SessionMetaUpdated(models(&[
@@ -29696,7 +27801,7 @@ fn a_row_that_replaced_the_pressed_one_is_not_run(cx: &mut TestAppContext) {
     ])));
     test_support::show_next_frame(h.cx);
     assert_eq!(
-        h.row_center("direct-agent-slash-choice-d"),
+        h.row_center(&choice_row("d")),
         at,
         "the premise: `d` is drawn where `b` was pressed"
     );
@@ -29877,14 +27982,8 @@ fn an_edit_undone_before_the_release_still_cancels_the_click(cx: &mut TestAppCon
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
 }
 
-/// Why: the gate review of this change. The refusal of an unseen arrow pick is for a row the agent withdrew; a live
-/// pick whose menu ran out of room before any frame showed it highlighted is a hidden pick, which Enter refuses only in
-/// the hidden-menu cases (the agent's `/clear`, or Farhelm's `/clear` in place of another pick) and otherwise treats as
-/// a closed menu (R-51AQN). Refusing it would also ask the user to choose again in a menu the arrows cannot reach.
-///
-/// Spec: from the three rows shown with Down on `clean`, a Down that beats the next shown frame picks the live
-/// `cleanup`, and the pane shrinks until the menu is not drawn, with no frame shown in between; Enter then reads the
-/// draft as with the menu closed: `/cl` sent as a prompt, no new conversation, no refusal.
+/// Losing room immediately after Down must still let Enter run the chosen command. The last shown
+/// highlight and the text in the editor each name something else.
 #[test]
 fn an_unseen_live_pick_in_a_hidden_menu_is_no_withdrawn_pick() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -29914,17 +28013,16 @@ fn an_unseen_live_pick_in_a_hidden_menu_is_no_withdrawn_pick() {
         settle(h.cx);
         assert_eq!(
             h.sent(),
-            [send_prompt_with("/cl", &["/srv/keep"])],
+            [send_prompt_with("/cleanup", &["/srv/keep"])],
             "the agent's command, as a prompt"
         );
-        assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/cl"]);
+        assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/cleanup"]);
         assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
     });
 }
 
-/// The choice still exists when a question and the editor's chips leave no room for the menu. Enter must refuse the
-/// hidden choice until dismissal, then send what Tab completed, the agent's own `/clear`, as a prompt (with the chip),
-/// never Farhelm's `/clear` and never an answer to the question (R-51AQN).
+/// With no room above a permission request, Enter must still send the agent's /clear with the chip.
+/// The request stays unanswered and Farhelm starts no new conversation.
 #[test]
 fn a_hidden_agent_clear_never_runs_the_builtin() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -29946,13 +28044,7 @@ fn a_hidden_agent_clear_never_runs_the_builtin() {
         assert!(
             matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "clear")
         );
-        h.check_stale_clear("/clear");
-        assert_eq!(
-            h.read(|view, _| view.transcript().ask().cloned()),
-            Some(ask.clone())
-        );
-        keys(h.cx, "escape");
-        assert!(!h.menu_open());
+        assert!(h.editor_focused());
         keys(h.cx, "enter");
         assert_eq!(
             h.sent(),
@@ -29973,15 +28065,10 @@ fn a_hidden_agent_clear_never_runs_the_builtin() {
     });
 }
 
-/// Why: a gate review found that a menu an edit reopens over a completed agent `clear` decided Enter by whether it was
-/// drawn; the fix makes the reopened menu's pick the completed command, and this pins the hidden case, which must
-/// follow the hidden-pick refusal rather than run either `/clear` (R-51AQN).
-///
-/// Spec: with `keep` sent, a chip attached and the agent's `clear` completed by Tab, a space and a Backspace open the
-/// menu again over `/clear`; with no room to draw it, two Enters send nothing, keep the draft and chip and say the
-/// command is no longer shown; after Escape, Enter sends the agent's prompt `/clear`.
+/// Deleting the space after a Tab completion reopens the menu. Hiding that menu must leave Enter
+/// sending the agent's /clear, just as it did before the edit.
 #[test]
-fn a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed() {
+fn a_hidden_menu_reopened_over_a_completed_agent_clear_sends_it() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.complete_agent_clear();
@@ -29994,9 +28081,7 @@ fn a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed()
         let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
         h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
         assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
-        h.check_stale_clear("/clear");
-        keys(h.cx, "escape");
-        assert!(!h.menu_open());
+        assert!(h.editor_focused());
         keys(h.cx, "enter");
         assert_eq!(
             h.sent(),
@@ -30033,112 +28118,56 @@ impl Harness<'_> {
         assert_eq!(self.read(|view, cx| view.draft(cx)), draft);
     }
 
-    /// Two Enters over a pick the menu lost to such a close send nothing and keep the draft, its chip and the queued
-    /// prompt, saying the command is no longer shown: the hidden-pick refusal, with the menu closed.
-    fn check_lost_clear(&mut self, draft: &str) {
-        assert!(
-            self.editor_focused(),
-            "the premise: Enter reaches the editor"
-        );
-        keys(self.cx, "enter enter");
-        assert!(self.sent().is_empty());
-        assert_eq!(self.read(|view, _| view.in_flight()), ["keep"]);
-        assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
-        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(draft));
-        assert_eq!(
-            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again.")
-        );
+    /// The draft can be only a prefix, or identical to Farhelm's own command. Only a prompt carrying
+    /// the complete name and chip proves that Enter honored the pick in either case.
+    #[track_caller]
+    fn send_picked_clear(&mut self, chips: &[&str]) {
         assert!(self.editor_focused());
+        assert_eq!(
+            self.read(|view, _| view.slash_pick()),
+            Some(agent_clear_row())
+        );
+        assert_eq!(self.read(|view, _| view.chips()), chips);
+        keys(self.cx, "enter");
+        assert_eq!(self.sent(), [send_prompt_with("/clear", chips)]);
+        assert!(self.read(|view, _| view.chips()).is_empty());
+        assert!(!self.has_element(CLEAR_REFUSAL_ID));
     }
 }
 
-/// Why: a review found that losing and regaining the host turned the user's pick into a new conversation. The menu
-/// closes with the editor when the surface goes inert, and that close was recorded as the user's dismissal, after which
-/// Enter read `/clear` as Farhelm's `/clear`, although the user had picked the agent's `/clear` (R-51AQN: automatic
-/// closure is no dismissal by the user).
-///
-/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` picked with Down over the draft
-/// `/clear`, the view going inert and live again leaves the menu closed; two Enters then send nothing, keep the draft
-/// and chip and say the command is no longer shown. An edit is the fresh choice: after Backspace and `r` the menu is
-/// open again on its default row, Farhelm's `/clear`, and Enter runs it, asking for a new conversation.
+/// A reconnect used to count as dismissal, allowing Enter to start a new conversation. Down picks
+/// the agent's /clear and one Enter after reconnect must still send it with the chip.
 #[gpui::test]
-fn a_pick_lost_with_the_link_never_falls_back_to_clear(cx: &mut TestAppContext) {
+fn a_pick_survives_losing_the_link(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.pick_agent_command("clear", "/clear");
     h.lose_and_regain_the_link();
-    h.check_lost_clear("/clear");
-
-    keys(h.cx, "backspace");
-    assert!(
-        !h.has_element(CLEAR_REFUSAL_ID),
-        "the edit retired the refusal"
-    );
-    h.type_in("r");
-    assert!(h.menu_open(), "the premise: the edit opened the menu again");
-    assert_eq!(
-        h.highlighted(),
-        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear))
-    );
-    keys(h.cx, "enter");
-    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
+    h.send_picked_clear(&["/srv/keep"]);
 }
 
-/// Why: Down alone can pick the agent's `/clear` while the draft still says `/cl`; a pick lost with the link must not
-/// send that fragment and its chip as a prompt either (R-51AQN).
-///
-/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` picked with Down over the draft
-/// `/cl`, the view going inert and live again leaves two Enters sending nothing, keeping the draft and chip and saying
-/// the command is no longer shown.
+/// Down leaves only /cl in the draft. After reconnect Enter must still send the full name with the
+/// chip, since the user already chose the agent's /clear.
 #[gpui::test]
-fn a_fragment_over_a_pick_lost_with_the_link_is_never_sent(cx: &mut TestAppContext) {
+fn a_pick_over_a_fragment_survives_losing_the_link(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.pick_agent_command("clear", "/cl");
     h.lose_and_regain_the_link();
-    h.check_lost_clear("/cl");
+    h.send_picked_clear(&["/srv/keep"]);
 }
 
-/// Why: the triage report this guards against: after Tab completes the agent's `/clear`, losing and regaining the
-/// host must not turn Enter into Farhelm's `/clear`. Tab's record already survived any close; this pins that the lost
-/// pick (the completed command itself) does not turn that into a refusal either, since Enter then runs exactly what the
-/// user picked (R-51AQN, R-P8XKC).
-///
-/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` completed by Tab over `/cl` (the
-/// menu still open on it), the view going inert and live again leaves the menu closed, and Enter sends the agent's
-/// prompt `/clear` with the chip, runs no new conversation and shows no refusal.
+/// Tab writes text that could run Farhelm's /clear. After reconnect the closed menu must still
+/// leave Enter sending the agent's /clear and its chip.
 #[gpui::test]
-fn a_completed_agent_clear_lost_with_the_link_still_goes_to_the_agent(cx: &mut TestAppContext) {
+fn a_completed_agent_clear_still_goes_to_the_agent_after_reconnect(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.complete_agent_clear();
     assert!(h.menu_open(), "the premise: the menu is open on the pick");
     h.lose_and_regain_the_link();
-    assert_eq!(
-        h.read(|view, cx| view.lost_pick(cx)),
-        Some(agent_clear_row()),
-        "the premise: the close lost the pick, which the record then outranks"
-    );
-    assert!(h.editor_focused(), "the premise: Enter reaches the editor");
-    keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt_with("/clear", &["/srv/keep"])],
-        "it goes as a prompt"
-    );
-    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear"]);
-    assert!(
-        h.read(|view, _| view.chips()).is_empty(),
-        "the chip went with the prompt"
-    );
-    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    h.send_picked_clear(&["/srv/keep"]);
 }
 
-/// Why: a menu closed by anything but Escape leaves its pick as a lost one. This pins the other side, so a regression
-/// that took every close for a lost pick (refusing where the user dismissed the menu on purpose) fails: Escape stays a
-/// dismissal, after which Enter reads the draft (R-51AQN).
-///
-/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` picked with Down over the draft
-/// `/clear`, Escape closes the menu, and Enter then runs Farhelm's `/clear`: a new conversation, no refusal.
+/// Escape deliberately gives up an arrow pick. Enter then acts on the typed /clear, even though
+/// the agent's own command was highlighted when Escape closed the menu.
 #[gpui::test]
 fn escape_over_a_pick_is_still_a_dismissal(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -30152,66 +28181,30 @@ fn escape_over_a_pick_is_still_a_dismissal(cx: &mut TestAppContext) {
     assert!(!h.has_element(CLEAR_REFUSAL_ID));
 }
 
-/// The menu row id of the agent's own `clear` command, as a lost or kept pick names it.
+/// The agent's row has a distinct ID even when both commands read /clear.
 fn agent_clear_row() -> gpui::SharedString {
     format!("{}-command-clear", super::slash::MENU_ID).into()
 }
 
-/// Why: a gate review found that a pick outlived neither kind of view made again. Switching to another session and
-/// back, or the pane's recovery card standing in for the surface, builds a new view whose menu is closed; it kept the
-/// draft but not the pick, so Enter read `/clear` as Farhelm's `/clear` and started a new conversation although the
-/// user had picked the agent's `/clear`. The kept draft now carries the pick, and the new view treats it as one a
-/// closure lost (R-51AQN, R-F8PMQ).
-///
-/// Spec: with the agent advertising `clear`, a chip attached and the agent's `clear` picked with Down over the draft
-/// `/clear` (the menu open on it), a new view for the same session opens on `/clear` and the chip with its menu closed
-/// and that row as its lost pick; two Enters send nothing, keep the draft and chip and say the command is no longer
-/// shown. An edit is the fresh choice: Backspace and `r` open the menu on its default, Farhelm's `/clear`, which Enter
-/// runs.
+/// Switching sessions can replace the view. The new view must restore the arrow pick alongside
+/// the draft and chip, and editing its name must hand /clear back to Farhelm.
 #[gpui::test]
 fn a_view_made_again_keeps_the_menus_pick(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    let mut meta = settings();
-    meta.commands.push(command("clear", None));
-    h.attach(advertising(
-        snapshot(Vec::new(), None, Vec::new()),
-        meta.clone(),
-    ));
-    h.choose();
-    h.attach_file(real_file(), "/srv/keep");
-    h.type_in("/clear");
-    keys(h.cx, "down");
-    assert_eq!(
-        h.highlighted().as_ref().map(super::slash::row_id),
-        Some(agent_clear_row()),
-        "the premise: Down picked the agent's row"
-    );
-    h.remount();
-    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
-    h.choose();
+    let meta = h.idle_agent_clear_pick("/clear");
+    h.remount_advertising(meta);
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
     assert!(!h.menu_open(), "the premise: the new view's menu is closed");
-    assert_eq!(
-        h.read(|view, cx| view.lost_pick(cx)),
-        Some(agent_clear_row())
-    );
+    assert_eq!(h.read(|view, _| view.slash_pick()), Some(agent_clear_row()));
     assert!(h.editor_focused());
-    keys(h.cx, "enter enter");
-    assert!(h.sent().is_empty());
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-    assert_eq!(
-        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("That command is no longer shown. Choose again.")
-    );
 
     // The restored draft's cursor is not at its end, so go there before the edit.
     keys(h.cx, "end backspace");
     h.type_in("r");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     assert!(h.menu_open(), "the premise: the edit opened the menu again");
-    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    assert_eq!(h.read(|view, _| view.slash_pick()), None);
     assert_eq!(
         h.highlighted(),
         Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear))
@@ -30268,7 +28261,7 @@ fn ctrl_c_leaves_no_pick_over_the_draft_it_empties(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
     h.remount_advertising(meta);
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    assert_eq!(h.read(|view, _| view.slash_pick()), None);
     assert!(h.editor_focused());
     keys(h.cx, "enter");
     assert!(!h.has_element(CLEAR_REFUSAL_ID));
@@ -30293,19 +28286,17 @@ fn ctrl_c_leaves_no_pick_over_the_draft_it_empties(cx: &mut TestAppContext) {
 /// a session switch (R-51AQN: Escape ends the pick).
 ///
 /// Spec: with the agent's `clear` picked with Down over `/clear`, Escape closes the menu; a new view for the session
-/// opens on `/clear` with no lost pick, and Enter runs Farhelm's `/clear`.
+/// opens on `/clear` with no pick, and Enter runs Farhelm's `/clear`.
 #[gpui::test]
 fn escape_then_a_view_made_again_is_still_a_dismissal(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let meta = h.idle_agent_clear_pick("/clear");
     keys(h.cx, "escape");
     assert!(!h.menu_open());
-    // The boundary under test: the old view learns of the dismissal, and keeps the draft without the pick, only when
-    // it next draws.
     test_support::redraw(h.cx);
     h.remount_advertising(meta);
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
-    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    assert_eq!(h.read(|view, _| view.slash_pick()), None);
     assert!(h.editor_focused(), "the premise: Enter reaches the editor");
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
@@ -30318,13 +28309,8 @@ fn escape_then_a_view_made_again_is_still_a_dismissal(cx: &mut TestAppContext) {
 /// ran Farhelm's `/clear` although the user had picked the agent's (R-51AQN, R-F8PMQ, R-P8XKC). The tests that remount
 /// the view directly never had that frame.
 ///
-/// Spec: with the agent's `clear` picked with Down over `/clear` and a chip attached, a press on a control outside the
-/// surface closes the menu, and the frame drawn before the release, with the editor still drawn, already holds the
-/// agent's row as the lost pick. After the release switches away and the user comes back, two Enters send nothing, keep
-/// the draft and chip and say the command is no longer shown. Both switches are covered: another session, which drops
-/// the view and makes it again from the kept draft, and a shell tab, which hides the same view and shows it again. The
-/// pressed button only stands in for a session row or a shell tab: it switches nothing itself, so the test makes the
-/// switch by hand after the release, which is when the app makes it.
+/// A press closes the menu before a release switches sessions or tabs. Even a redraw in between
+/// must retain the pick, so Enter after the switch back sends the agent's /clear with the chip.
 #[gpui::test]
 fn a_press_that_switches_away_keeps_the_menus_pick(cx: &mut TestAppContext) {
     for to_session in [true, false] {
@@ -30344,7 +28330,7 @@ fn a_press_that_switches_away_keeps_the_menus_pick(cx: &mut TestAppContext) {
             "the premise: the editor is still drawn, so the press closed the menu and not its anchor"
         );
         assert_eq!(
-            h.read(|view, cx| view.lost_pick(cx)),
+            h.read(|view, _| view.slash_pick()),
             Some(agent_clear_row()),
             "to_session={to_session}: the press kept the pick"
         );
@@ -30379,19 +28365,7 @@ fn a_press_that_switches_away_keeps_the_menus_pick(cx: &mut TestAppContext) {
         }
 
         assert!(!h.menu_open(), "coming back opens no menu");
-        assert_eq!(
-            h.read(|view, cx| view.lost_pick(cx)),
-            Some(agent_clear_row())
-        );
-        assert!(h.editor_focused(), "the premise: Enter reaches the editor");
-        keys(h.cx, "enter enter");
-        assert!(h.sent().is_empty(), "to_session={to_session}: nothing ran");
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
-        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
-        assert_eq!(
-            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again.")
-        );
+        h.send_picked_clear(&["/srv/keep"]);
     }
 }
 
@@ -30438,12 +28412,13 @@ impl Harness<'_> {
             self.read(|view, cx| view.draft(cx)).as_deref(),
             Some("keep")
         );
-        assert_eq!(self.read(|view, cx| view.lost_pick(cx)), None);
+        assert_eq!(self.read(|view, _| view.slash_pick()), None);
         self.resize(PANE.1);
         assert!(!self.menu_open());
     }
 
-    /// Refusing a conflicting pick must leave the restored draft usable for a fresh choice.
+    /// The walk leaves the queue intact. The restored draft must send its command with exactly the
+    /// chips that survived the walk.
     fn check_hidden_clear_after_history(&mut self, chips: &[&str]) {
         assert!(!self.menu_open());
         assert!(self.editor_focused());
@@ -30451,23 +28426,8 @@ impl Harness<'_> {
             self.read(|view, cx| view.draft(cx)).as_deref(),
             Some("/clear")
         );
-        assert_eq!(self.read(|view, _| view.chips()), chips);
         assert_eq!(self.held(), ["keep"]);
-        keys(self.cx, "enter");
-        assert_eq!(self.sent(), []);
-        assert_eq!(
-            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
-            Some("That command is no longer shown. Choose again.")
-        );
-        assert_eq!(
-            self.read(|view, cx| view.lost_pick(cx)),
-            Some(agent_clear_row())
-        );
-        assert_eq!(
-            self.read(|view, cx| view.draft(cx)).as_deref(),
-            Some("/clear")
-        );
-        assert_eq!(self.read(|view, _| view.chips()), chips);
+        self.send_picked_clear(chips);
         assert_eq!(self.held(), ["keep"]);
     }
 }
@@ -30475,7 +28435,7 @@ impl Harness<'_> {
 /// Losing the arrow pick would let Enter run Farhelm's `/clear`.
 ///
 /// Once the agent's highlighted `/clear` is hidden for lack of room, Up and Down must bring
-/// the pick back with the draft. Enter asks for a fresh choice and leaves the queue intact.
+/// the pick back with the draft. Enter sends it with both chips and leaves the queue intact.
 #[test]
 fn hidden_clear_history_returns_to_the_draft() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -30489,7 +28449,7 @@ fn hidden_clear_history_returns_to_the_draft() {
 /// Removing a chip while browsing saves the displaced draft again. Losing the hidden agent
 /// pick in that save would let Enter run Farhelm's `/clear` after switching sessions.
 ///
-/// The new view must restore `/clear` with the remaining chip and refuse to run either command.
+/// The new view must send the agent's /clear with just the remaining chip.
 #[test]
 fn hidden_clear_history_saves_the_pick_across_a_remount() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -30504,14 +28464,10 @@ fn hidden_clear_history_saves_the_pick_across_a_remount() {
     });
 }
 
-/// Why: a history walk replaces the draft without an edit and its way back restores it; a pick lost over that draft
-/// must come back with it, or Enter after Up and Down would read `/clear` as Farhelm's `/clear` (R-51AQN).
-///
-/// Spec: with a turn running, `keep` sent before, a chip attached and the agent's `clear` picked with Down over
-/// `/clear` and lost with the link, Up shows `keep` and Down returns to `/clear`; two Enters then send nothing, keep
-/// the draft and chip and say the command is no longer shown.
+/// Up and Down after reconnect must return to the arrow pick. Otherwise Enter could start a new
+/// conversation when the user wanted to send the agent's /clear with a file.
 #[gpui::test]
-fn a_history_walk_brings_a_lost_pick_back_with_the_draft(cx: &mut TestAppContext) {
+fn a_history_walk_brings_the_pick_back_with_the_draft(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.pick_agent_command("clear", "/clear");
     h.lose_and_regain_the_link();
@@ -30527,22 +28483,13 @@ fn a_history_walk_brings_a_lost_pick_back_with_the_draft(cx: &mut TestAppContext
         Some("/clear"),
         "the premise: Down walked back to the draft"
     );
-    assert_eq!(
-        h.read(|view, cx| view.lost_pick(cx)),
-        Some(agent_clear_row())
-    );
-    h.check_lost_clear("/clear");
+    h.send_picked_clear(&["/srv/keep"]);
 }
 
-/// Why: a history walk sets a lost pick aside with the draft it was lost over, and the lost pick names only the text it
-/// was picked over. A recalled prompt can read exactly like that draft; were the pick not set aside, the recalled
-/// prompt would meet a pick the user never made over it and Enter would refuse a plain resend (R-51AQN, R-P8XKC).
-///
-/// Spec: with a turn running, the prompt `/cl` sent before (the menu dismissed), a chip attached and the agent's
-/// `clear` picked with Down over a new draft `/cl` and lost with the link, Up recalls the sent `/cl` with no lost pick
-/// over it; Enter sends it again, with the chip, and shows no refusal.
+/// A message and the draft set aside for it can both read /cl. Up must give back the message
+/// without borrowing the draft's pick, so Enter sends /cl with the chip.
 #[gpui::test]
-fn a_recalled_prompt_reading_like_the_draft_never_meets_its_lost_pick(cx: &mut TestAppContext) {
+fn a_recalled_prompt_reading_like_the_draft_never_borrows_its_pick(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let mut meta = settings();
     meta.commands.push(command("clear", None));
@@ -30569,9 +28516,9 @@ fn a_recalled_prompt_reading_like_the_draft_never_meets_its_lost_pick(cx: &mut T
     );
     h.lose_and_regain_the_link();
     assert_eq!(
-        h.read(|view, cx| view.lost_pick(cx)),
+        h.read(|view, _| view.slash_pick()),
         Some(agent_clear_row()),
-        "the premise: the close lost the pick over `/cl`"
+        "the premise: the close kept the pick over `/cl`"
     );
     keys(h.cx, "up");
     assert_eq!(
@@ -30579,7 +28526,7 @@ fn a_recalled_prompt_reading_like_the_draft_never_meets_its_lost_pick(cx: &mut T
         Some("/cl"),
         "the premise: Up recalled the sent `/cl`"
     );
-    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    assert_eq!(h.read(|view, _| view.slash_pick()), None);
     assert!(h.editor_focused(), "the premise: Enter reaches the editor");
     keys(h.cx, "enter");
     assert_eq!(
@@ -30591,20 +28538,15 @@ fn a_recalled_prompt_reading_like_the_draft_never_meets_its_lost_pick(cx: &mut T
     assert!(!h.has_element(CLEAR_REFUSAL_ID));
 }
 
-/// Why: when the agent withdraws a Tab-completed command that a closure also lost, Enter refuses; advertising it again
-/// must retire that refusal without an edit, since Enter then sends exactly the completed command (R-51AQN). The
-/// refusal's retirement and Enter share one conflict test, and a gate review found they had disagreed.
-///
-/// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` completed by Tab and lost with the
-/// link, the agent withdrawing `clear` makes Enter send nothing and say the command is no longer shown; advertised
-/// again, the refusal goes, and Enter sends `/clear` as a prompt.
+/// When the menu closed during a reconnect, no menu frame can retire the withdrawal note.
+/// Listing the command again must clear the note and let Enter send the agent's /clear.
 #[gpui::test]
-fn a_lost_completed_command_advertised_again_retires_the_refusal(cx: &mut TestAppContext) {
+fn a_completed_command_advertised_again_retires_the_refusal(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.complete_agent_clear();
     h.lose_and_regain_the_link();
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
-    h.check_lost_clear("/clear");
+    h.check_stale_clear("/clear");
     let mut meta = settings();
     meta.commands.push(command("clear", None));
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));

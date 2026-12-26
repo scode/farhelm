@@ -3224,7 +3224,3 @@ consequences.
 - [`closed-output-crashes-listings-and-desktop-licenses.md`](closed-output-crashes-listings-and-desktop-licenses.md) — A
   long agent listing (`farhelm/src/main.rs:3007`, `:3010`) or `farhelm-desktop --licenses`
   (`farhelm-desktop/src/main.rs:19`) piped into `head` ends with a Rust crash message; nothing is lost.
-
-- [`recalled-agent-clear-runs-farhelm-clear.md`](recalled-agent-clear-runs-farhelm-clear.md) — `HistoryExit::apply`
-  (`direct_agent/view.rs:1972`) drops an arrow pick when Ctrl+C saves the draft, so the agent's `/clear` recalled with
-  Up runs Farhelm's (`R-F8PMQ` may accept it).

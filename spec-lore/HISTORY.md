@@ -58,6 +58,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   that loses the mark can expose the contents unmarked until then, and a crash or force-quit can leave them that way.
   The maintainer confirmed this in the `file-transfer-errors-and-banners` plan.
 
+- 2026-12-26 (R-QHC43, R-27FD6) On 2026-12-24 the maintainer chose the rebuild in `slash-menu-keeps-the-pick`. The same
+  `/clear` can be Farhelm's command, the agent's command or a message. The pick stays with the draft and the strip names
+  it when the menu is out of sight. Enter on a fragment such as `/cl` then reopens the menu unless Escape dismissed it.
+  Recalled and dictated messages stay messages. This replaces the same day's decision to accept
+  `recalled-agent-clear-runs-farhelm-clear.md`. For R-QHC43 the maintainer also chose to omit agent command names with
+  spaces, controls, invisible or direction-changing characters. This narrows the 2026-12-11 promise behind “rather than
+  left out” to list every advertised command. A name shared with a built-in still gets its own row.
+
 - 2026-12-26 (R-3WY57): The maintainer chose to show the latest reply's age while it can still grow. A background tool
   could otherwise leave a progress report undated for minutes. More text resets the age of that block alone.
 

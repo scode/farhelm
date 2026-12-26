@@ -396,10 +396,12 @@ new conversation leaves an open recording alone, with its ordinary Send. The ten
 handoff. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and attachment bounds. If the user
 started composing marked text during upload, leave the composition intact and explain that only the WAV was attached.
 Submit directly as a user prompt. Even a preamble of `/clear` must never dispatch a built-in command (R-QHC43, R-P8XKC).
+When the preamble supplies the first word, the draft counts as a message until the user edits that word (R-51AQN).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_dictated_prompt_stays_a_draft_while_a_form_waits,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_checks_attachment_slots_before_capture,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::a_voice_preamble_after_spaces_is_a_message,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_sends_clear_as_a_prompt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_during_an_ask_only_prepares_the_draft,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_appends_to_a_late_draft,

@@ -40,7 +40,6 @@
 //! and this view goes away as soon as nothing is on its way.
 
 use farhelm_proto::direct_agent::{QuestionAction, QuestionRequest};
-use farhelm_proto::text::needs_spelling_out;
 
 use super::*;
 use crate::direct_agent::question::{Form, Label, Problem, Said, Stage};
@@ -82,14 +81,6 @@ fn aside(id: impl Into<ElementId>, words: &'static str) -> gpui::Stateful<gpui::
         .aria_label(words)
         .text_color(tone_color(Tone::Dim))
         .child(words)
-}
-
-/// Show the escaped answer and its footer notice together. Check the same lines as the copy draws, since a line
-/// break or a tab used for layout doesn't count as a hidden character.
-fn show_escaped_answer(typed: &str) -> bool {
-    layout_lines(typed)
-        .iter()
-        .any(|line| needs_spelling_out(line))
 }
 
 /// Said when Enter tries to send a draft past a waiting form. The agent couldn't take it before the answer anyway.
@@ -675,7 +666,7 @@ impl DirectAgentView {
             // An input method can change the escaped copy without a change event, even on cancellation when
             // there's no marked text left to check for. A difference here is an edit. The dock only calls
             // set_text to seed a new field from this very answer. Ordinary edits already requested the same reveal.
-            if show_escaped_answer(before) || show_escaped_answer(&text) {
+            if needs_disclosure(before) || needs_disclosure(&text) {
                 input.state.request_edit_reveal();
             }
             dock.form.set_typed(input.field, text);
@@ -1470,7 +1461,7 @@ impl DirectAgentView {
                 // above the box, where a short one comes into view with it. The footer says that it is there, since a
                 // long one doesn't fit in view with the box.
                 let typed = dock.form.typed(field);
-                if show_escaped_answer(typed) {
+                if needs_disclosure(typed) {
                     body.extend(self.dock_prose(&format!("shown-{field}"), typed, plain));
                 }
                 body.push(
@@ -1743,7 +1734,7 @@ impl DirectAgentView {
         let hidden = dock
             .input
             .as_ref()
-            .filter(|input| show_escaped_answer(dock.form.typed(input.field)))
+            .filter(|input| needs_disclosure(dock.form.typed(input.field)))
             .map(|input| {
                 let id = ElementId::named_usize("direct-agent-question-hidden", input.field);
                 aside(id, HIDDEN_TEXT)

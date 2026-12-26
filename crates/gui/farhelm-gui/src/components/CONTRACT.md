@@ -61,9 +61,9 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-3K9DF: Host text yields only its escaped spellings, its raw value and its plain stretches to act on; an escaped
   spelling never becomes a saved value. A launcher or template editor field that R-YQCPT names shows hidden characters
   spelled out and reads each complete spelling back as its character, for as long as that rule says. A direct agent's
-  prompt editor shows completed and restored command names escaped and sends them under the exception in detail: a name
-  goes out raw only when Farhelm wrote it there (a completion, or a prompt put back), it is intact and the agent still
-  advertises it; other typed and pasted text stays literal, though a choice still matches its escaped ID.
+  prompt editor shows a completed choice ID escaped and uses the raw ID the pick records (R-51AQN). A picked agent
+  command goes out by raw name (R-QHC43). A returned message goes out as shown, with hidden characters in its first
+  slash word escaped. A draft with hidden characters has an escaped copy beside it.
 - R-9KBGZ: A compared identity shows only visible (graphic) ASCII other than `<`, `(` and `)` as itself (spaces are
   escaped); its compact form is named in full.
 - R-V21EK: A host value drawn alone is its own text element or a `HostSentence` of its own; where it wraps on an
@@ -184,15 +184,14 @@ Host text yields only its escaped spellings for display and accessibility, its r
 its plain stretches (`HostText::plain_stretches`). The two escaped spellings match except for abbreviated identities and
 shortened paths, both named in full. Raw values keep their bytes, and an escaped spelling never becomes a saved value.
 
-Two exceptions put an escaped spelling in a text field the user edits. First, a directly integrated agent's command or
-choice completed into its prompt editor, or a command name in a prompt put back there (its whole name, words after a
-space included), goes in escaped, so the agent's invisible or direction-changing characters never sit there unseen; a
-prompt that went out as the user typed it holds no name Farhelm wrote and comes back exactly as it went (R-51AQN); where
-Farhelm has no record of where an older prompt's name ends, every such character the name could hold goes in escaped,
-the user's own included (R-51AQN). A command name is sent raw only when Farhelm wrote it into the editor (a completion,
-or a prompt a history walk, a reattach, a retraction or a refusal put back), its name is still intact and the agent
-still advertises it; otherwise it is sent as shown. Typing or pasting the same spelling anew is never such a selection.
-A choice is matched by its escaped ID as well as its raw one, since setting it sends no text (R-51AQN, R-67S0N).
+Two exceptions put an escaped spelling in a text field the user edits. First, a direct agent's prompt editor shows a
+completed choice ID escaped and uses the raw ID the pick records (R-51AQN). Tab writes a picked agent command's name
+literally, even a `<U+`. It goes out by that name. R-QHC43 excludes names that need spelling out. A message that comes
+back is exactly what went out, except that a first word beginning with `/` and holding a character R-99X1Y spells out
+comes back escaped and goes out as shown, since the agent can have supplied it. Typed and pasted text stays literal.
+Show hidden characters anywhere in the draft in a separate escaped copy (R-67S0N). An agent can have supplied more than
+the first word, and escaping an argument in the editor itself could change what the user sends. A choice is matched by
+its escaped ID as well as its raw one, since setting it sends no text (R-51AQN, R-67S0N).
 
 Second, a launcher or template editor field that R-YQCPT names shows each hidden character in its value spelled out, and
 an edit reads every complete spelling in the field back as its character, one the user typed by hand, or one that stood
@@ -212,14 +211,12 @@ test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_esc
 test:crates/gui/farhelm-gui/src/host_text.rs::plain_stretches_are_unescaped_host_text_clear_of_every_escape,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typed_or_pasted_text_naming_an_agent_command_goes_out_as_written,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::look_alike_command_names_recall_and_clear_as_themselves,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::look_alike_command_names_come_back_after_a_reattach_as_themselves,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_unplaced_stretch_falls_back_to_its_first_word_as_shown,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::replay_escapes_only_the_slash_word,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::a_hidden_argument_stays_visible_through_edits,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::tab_writes_literal_command_names_and_escapes_choice_ids,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cleared_draft_keeps_the_users_joined_emoji,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_over_a_completed_agent_command_goes_out_as_written,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_from_another_program_over_a_written_name_ends_its_record,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_spells_out_the_hidden_characters_of_its_folder,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_shows_its_copied_folder_and_name_escaped_and_editable,

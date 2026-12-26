@@ -8,7 +8,9 @@
 use farhelm_proto::direct_agent::{ContextUsage, QuestionRequest};
 use gpui::{Bounds, Pixels, ScaledPixels};
 
-use super::super::view::prompt_strip::{ELBOW_ID, HINT_ID, QUEUED_ID, RIBBON_ID, setting_id};
+use super::super::view::prompt_strip::{
+    ELBOW_ID, HINT_ID, PICK_ID, QUEUED_ID, RIBBON_ID, setting_id,
+};
 use super::super::view::question_dock::{DOCK_ID, IDLE_AFTER};
 use super::*;
 use crate::launcher::view_tests::with_real_text_system;
@@ -375,6 +377,112 @@ fn the_strip_shows_only_what_the_agent_reports(cx: &mut TestAppContext) {
             assert!(h.has_element(HINT_ID), "no longer inert");
         }
     }
+}
+
+/// Two identical drafts can run different commands. Once the menu closes the strip must tell them apart, even when
+/// the agent stops listing its command. At 320 px with large text the pill stays ahead of all three settings and
+/// the queue count and experimental mark still fit. The strip always says the whole pick to a screen reader.
+#[test]
+fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let meta = SessionMeta {
+            commands: vec![command("clear", None)],
+            ..SessionMeta::default()
+        };
+        h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("/clear");
+        assert_eq!(h.menu_rows().len(), 2);
+        keys(h.cx, "down up");
+        let away = test_support::center(h.cx, AFTER_ID);
+        h.click_at(away);
+        assert!(!h.menu_open());
+        assert_eq!(plain(&h.only_line(PICK_ID).text), "Farhelm /clear");
+        assert_eq!(
+            test_support::label(h.cx, STATUS_ID).as_deref(),
+            Some("Farhelm /clear")
+        );
+        h.choose();
+        assert!(h.editor_focused());
+        keys(h.cx, "ctrl-c");
+        assert!(!h.has_element(PICK_ID));
+        assert!(h.has_element(HINT_ID));
+
+        h.type_in("/clear");
+        assert_eq!(h.menu_rows().len(), 2);
+        keys(h.cx, "down");
+        assert!(h.menu_open());
+        assert!(!h.has_element(PICK_ID));
+        keys(h.cx, "tab");
+        assert!(
+            h.menu_open(),
+            "the agent's /clear still has a competing row"
+        );
+        keys(h.cx, "escape");
+        assert!(!h.menu_open());
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+        let expected = format!("{} /clear", agent_name());
+        assert_eq!(plain(&h.only_line(PICK_ID).text), expected);
+        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(expected.clone()));
+        assert!(!h.has_element(HINT_ID));
+
+        // The settings now compete with the pick. This update also withdraws the agent's /clear.
+        h.send(DirectAgentOutput::SessionMetaUpdated(reported(
+            ["Gemini 4 Neon", "High", "Default"].map(Some),
+        )));
+        h.send(turn_one_started());
+        h.send(queue_updated(&["waiting"; 16], 1));
+        h.zoom(TextSize::MAX);
+        h.pane_width(320.);
+        let drawn = h.strip();
+        assert_eq!(drawn.pane.size.width, px(320.));
+        assert_eq!(drawn.settings.len(), 3);
+        assert_eq!(drawn.ends.len(), 2);
+        drawn.check("agent command");
+        let pill = h.element_bounds(PICK_ID);
+        assert!(pill.left() >= drawn.strip.left() && pill.right() < drawn.settings[0].pair.left());
+        let line = h.only_line(PICK_ID);
+        assert!(
+            line.visible_bounds.size.width > px(0.) && line.text.ends_with('…'),
+            "{line:?}"
+        );
+        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(expected));
+    });
+}
+
+/// A choice belongs to Farhelm even though the agent supplied its name and ID. The strip repeats both in the
+/// menu's escaped spelling, since two choices can have the same name and only their IDs tell them apart.
+#[test]
+fn a_picked_choice_names_farhelm_and_escapes_the_agents_words() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let meta = SessionMeta {
+            config_options: vec![option(
+                "model",
+                ConfigCategory::Model,
+                "one",
+                &[("one", "Small"), ("p\u{200b}", "Pro\u{202e}")],
+            )],
+            ..SessionMeta::default()
+        };
+        h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("/model ");
+        assert_eq!(h.menu_rows().len(), 2);
+        keys(h.cx, "down");
+        let away = test_support::center(h.cx, AFTER_ID);
+        h.click_at(away);
+        assert!(!h.menu_open());
+        let expected = "Farhelm /model Pro<U+202E> (p<U+200B>)";
+        assert_eq!(plain(&h.only_line(PICK_ID).text), expected);
+        assert_eq!(
+            test_support::label(h.cx, STATUS_ID).as_deref(),
+            Some(expected)
+        );
+    });
 }
 
 /// Why: the strip is one or two lines at any width, and what is on it must be readable or say that it was cut. Agents

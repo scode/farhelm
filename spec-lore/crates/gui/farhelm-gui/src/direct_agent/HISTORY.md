@@ -4,6 +4,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-51AQN, R-P8XKC, R-F8PMQ, R-A70GF, R-04EA0, R-67S0N, R-F20D9, R-7Q1B1) On 2026-12-24 the maintainer chose
+  the rebuild in `slash-menu-keeps-the-pick`, superseding the same day's acceptance of
+  `recalled-agent-clear-runs-farhelm-clear.md`. A draft carries its meaning into history. This replaces the 2026-12-22
+  choice about which closes give up a pick. Only Escape gives up a highlight, and a command Tab wrote still survives it
+  (2026-12-13). An automatic highlight never was a choice by the user. A returned `/model` offers choices again only
+  once the user edits its first word. Keep the user's own joined emoji in the arguments as decided on 2026-12-14. Only
+  the first slash word can change on return, so a recording after it moves once. An old command name can have hidden
+  characters even after a space. The escaped copy gets its own scroll stop so the whole name stays readable without
+  changing the arguments.
+
 - 2026-12-26 (R-K1HWE): the form and permission bar share a presentation guard so the time they accept an answer and the
   time they look ready can't drift apart. A cover before presentation also cancels the tab reveal.
 - 2026-12-11 (R-Q76YA): sending `/clear` sets following, as sending a prompt does, so the cleared conversation opens at

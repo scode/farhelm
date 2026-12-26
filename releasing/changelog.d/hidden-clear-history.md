@@ -2,5 +2,5 @@
 kind: fixed
 ---
 
-If you highlight an agent's `/clear` and the menu runs out of room, browsing prompt history and returning to your
-draft no longer lets Enter discard queued prompts. Farhelm asks you to choose again.
+If you pick the agent's own `/clear` and the slash menu runs out of room, you can browse earlier messages and come
+back to the draft without losing your choice. Enter still sends `/clear` to the agent.

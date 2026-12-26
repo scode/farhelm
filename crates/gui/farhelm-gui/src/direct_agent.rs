@@ -42,8 +42,8 @@ mod tally;
 mod transcript;
 pub(crate) mod view;
 
-/// The record of an agent command Tab completed, kept with a prompt draft across views (`drafts::PromptDraft`).
-pub(crate) use slash::Completed;
+/// A prompt's meaning follows it into the UI session's draft store and history.
+pub(crate) use slash::DraftKind;
 pub(crate) use view::is_experimental;
 pub use view::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 

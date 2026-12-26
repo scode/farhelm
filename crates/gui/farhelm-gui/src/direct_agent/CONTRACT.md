@@ -59,18 +59,17 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
   the attempt fails and the stream reconnects. Quiet after the snapshot is no fault, but the surface never goes live
   without the whole record and list.
-- R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element; completions and restored command names
-  enter the editor escaped. Table content escapes tabs too.
+- R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element. Tab writes a choice ID escaped.
+  Returned messages follow R-3K9DF. Show an escaped copy beside any draft with hidden characters. Table content escapes
+  tabs too.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
-- R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a closed-menu built-in (Tab-completed agent
-  commands, voice preambles and recalled or put-back prompts normally go to the agent while the name stays intact, with
-  exceptions for other picks, withdrawals and Farhelm's model or effort choices in R-51AQN), runs the open menu's pick
-  (R-51AQN exceptions in detail, such as a hidden pick or unseen default; a pick lost when the editor goes, an outside
-  press closes the menu, the view is remade or a history walk closes a hidden menu never authorizes `/clear` in its
-  place), or answers a waiting request when empty; Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The
-  key hint names the menu's keys while it is drawn. While a form waits (R-YC4WY) it sends no prompt and that hint is
-  left out, and with the form open Enter is the form's.
+- R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a picked row or a typed built-in, or answers
+  a waiting request when empty. It runs the open menu's highlight subject to R-51AQN's presentation checks. A
+  still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room and no form
+  waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The key hint names the menu's keys while it
+  is drawn. While a form waits (R-YC4WY) it sends no prompt and that hint is left out, and with the form open Enter is
+  the form's.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -93,12 +92,12 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one
   line, with the open turn's time beside its status and a selected tool call's time after five seconds (detail). For an
   idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. The prompt
-  strip fits its pane by moving labels above values, then cutting values (detail). Fit context only in spare rule space,
-  dropping its gauge first, then the whole reading (R-3VV6W). Shrink permission details before scrolling options to keep
-  the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at
-  a time and expose values on demand (detail). A waiting form (R-YC4WY) comes right after a waiting request, on the
-  activity line and above the draft. Each undelivered prompt's warning quotes its start where available, says whether it
-  might have reached the agent and counts files to add again.
+  strip fits its pane by moving labels above values, then cutting values after a picked command's name (detail). Fit
+  context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W). Shrink permission
+  details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool
+  and approval times, use one shared clock at a time and expose values on demand (detail). A waiting form (R-YC4WY)
+  comes right after a waiting request, on the activity line and above the draft. Each undelivered prompt's warning
+  quotes its start where available, says whether it might have reached the agent and counts files to add again.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -217,13 +216,12 @@ The note saying a prompt is back in the editor (cut off, refused, or retracted a
 once the editor holds neither text nor attachment chips (by editing, Ctrl+C, removing the last chip, or dispatching
 `/model` or `/effort`; during a history walk the text that counts is the draft the walk set aside, so removing the last
 chip then retires the note only when that draft is empty, R-F8PMQ), when `/clear` is dispatched (even if attachment
-chips remain, since they belong to the next prompt, R-QHC43), or when an edit—or a paste over an escaped command name,
-whether or not the text changes—ends a history walk onto a recalled entry with no attachment chips (leaving the
-set-aside draft out of the editor, R-F8PMQ; stepping back out of a walk with `Down` keeps the note). Uploads still under
-way do not hold the note. The note also retires when the closed status line replaces the editor (R-F20D9), even with a
-kept draft or visible chips. When that note also counted other prompts handed back, retiring it keeps that standalone
-count (and its lost-attachment count) rather than clearing the note. On a closed surface the standalone count omits the
-Up hint.
+chips remain, since they belong to the next prompt, R-QHC43), or when an edit of the recalled entry, whether or not it
+changes the text, ends the history walk with no attachment chips (leaving the set-aside draft out of the editor,
+R-F8PMQ; stepping back out of a walk with `Down` keeps the note). Uploads still under way do not hold the note. The note
+also retires when the closed status line replaces the editor (R-F20D9), even with a kept draft or visible chips. When
+that note also counted other prompts handed back, retiring it keeps that standalone count (and its lost-attachment
+count) rather than clearing the note. On a closed surface the standalone count omits the Up hint.
 
 A setting change sends no prompt and settles none. A refusal leaves the note alone. Dispatching the change can retire a
 put-back note only as above. A note naming a prompt beside a draft, one naming a possibly delivered prompt and a count
@@ -354,20 +352,15 @@ review
 Beyond R-TVR0D and R-07RYQ: transcript rows, the ask bar's title and option labels, a form's words, its host's refusal
 and its settled row (R-YC4WY), mode names, the queued and `sending…` rows, the unsent-prompt notes, the slash-command
 menu's rows (the agent's command names and descriptions, its configuration choices' names and IDs) and their accessible
-names, the prompt strip's values (model, effort and permission mode, each in an element of its own that also carries the
-whole value for assistive technology), and a command's refusal that quotes a typed value are drawn as host sentences,
-and Tab puts a command or choice in the editor in its escaped spelling, never raw, so the agent's text is escaped and
-direction-isolated and the app's own words around it stay plain. A prompt the editor gets back (a history walk, a
-put-back after a reattach, a retraction) shows the entire leading command name, including words after spaces, with
-invisible or direction-changing characters in that spelling too, a name's literal escape notation escaped as Tab escapes
-it, so a command name Farhelm places there by its record of the send or by an advertised command never reads as the
-escaped spelling of another command's name, whether or not the agent still advertises the command (R-3K9DF's editor
-exception), while one that went out as the user typed it holds no name Farhelm wrote and comes back exactly as it went;
-where Farhelm has no record of where an older prompt's name ends, it shows in that spelling every such character the
-name could hold, the user's own included (R-51AQN); an older prompt whose name nothing proves and in which nothing is
-hidden is read by its first word and shown as it went, literal notation included. Split agent text at layout line
-breaks. Expand layout tabs outside tables. In table content, including literal surplus lines, show tabs as visible
-escapes.
+names, the prompt strip's picked command and settings (each in an element of its own that also carries the whole value
+for assistive technology), and a command's refusal that quotes a typed value are drawn as host sentences. Split agent
+text at layout line breaks. Expand layout tabs outside tables. In table content, including literal surplus lines, show
+tabs as visible escapes.
+
+Tab puts a choice ID in the editor escaped. A prompt put back is what went out, except for a first word R-3K9DF escapes.
+If any layout line of the current draft needs spelling out, show the whole draft as escaped host sentences below the
+editor, including for assistive technology. Keep a cue in view while the copy scrolls. This applies through edits, even
+after the user removes the slash.
 
 Use a `HostSentence` for the activity line's operation too. Take only the tool title's first layout line. Use the
 sentence's `accessible_name()` for the operation and leave the ticking seconds and the state glyph out of the line's
@@ -382,16 +375,15 @@ test:tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
 test:tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
 test:tests.rs::the_menu_and_the_strip_draw_the_agents_names_escaped,
-test:tests.rs::tab_completes_the_agents_names_escaped_and_sending_reads_them_back,
+test:tests.rs::tab_writes_literal_command_names_and_escapes_choice_ids,
+test:tests/draft_kind.rs::replay_escapes_only_the_slash_word,
+test:tests/draft_kind.rs::a_hidden_argument_stays_visible_through_edits,
+test:tests/draft_kind.rs::a_returned_draft_discloses_hidden_arguments,
+test:tests/draft_kind.rs::the_whole_draft_is_readable_beside_a_request,
 test:tests.rs::a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped,
 test:tests.rs::a_recalled_prompt_shows_a_withdrawn_commands_name_escaped,
-test:tests.rs::a_recalled_multiword_command_shows_its_whole_name_escaped,
-test:tests.rs::a_put_back_multiword_command_shows_its_whole_name_escaped,
-test:tests.rs::a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character,
-test:tests.rs::old_history_without_a_record_shows_a_joined_emoji_escaped,
+test:tests.rs::a_joined_emoji_in_replayed_history_survives_recall,
 test:tests.rs::a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was,
-test:tests.rs::look_alike_command_names_recall_and_clear_as_themselves,
-test:tests.rs::look_alike_command_names_come_back_after_a_reattach_as_themselves,
 test:tests/tables.rs::copy_table_copies_what_every_cell_shows
 
 ### R-MVNCQ: Experimental marks come from the launch harness
@@ -410,37 +402,20 @@ These keys reach the editor only when dictation has not taken them (R-6VHWT).
 The prompt editor is a text field, not a terminal: R-869QJ's ESC CR applies to the session's shell tabs, and here
 Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (the host gives it to the agent at
 once or queues it, R-ATSYP; while the app is not connected Enter refuses it and keeps the draft). When no slash-command
-menu is drawn, the fallback hint on the prompt strip (there only while the strip has neither a setting nor a queued
-prompt to show, never on a closed or inert surface, and not while a form waits, minimized or open) says Enter sends,
+menu is drawn, the fallback hint on the prompt strip (there only while the strip has no setting, queued prompt or picked
+command to show, never on a closed or inert surface, and not while a form waits, minimized or open) says Enter sends,
 which holds for immediate send and queueing alike; while the slash-command menu is open and drawn, the fallback hint
-names the open menu's keys instead. Enter has three other meanings, each where the user cannot mean a prompt: while the
-slash-command menu is open it runs the highlighted command or choice (R-QHC43) or follows R-51AQN when the pick is
-hidden, the default highlight is unseen (out of view, or not the row the frame last shown highlighted, or awaiting a
-post-refusal shown frame after a moved-default refusal), a pick refused as gone has not been shown highlighted since, or
-nothing is highlighted; when the editor goes, an outside press closes the menu, the view is made again or a history walk
-closes a hidden menu and restores the draft, R-51AQN governs the pick the menu lost, whose loss never lets the draft run
-Farhelm's `/clear` in its place; otherwise, with the menu closed, a one-line draft that starts with its slash and is
-exactly `/clear`, or `/model` or `/effort` with or without a value (trailing spaces aside), runs that built-in command,
-while any other `/something`, and a built-in's name with a line break (U+2028 and U+2029 included) or with spaces before
-its slash, is sent as a prompt as typed, except that an agent's command Tab completed is not typed text: until its name
-is edited (for a name the escaping changed, a paste into it or one repeating its spelling counts, as R-51AQN says) or
-another row is picked, Enter sends it, with anything typed after it, as a click on its row would, even when the draft
-would otherwise read as a built-in (an agent's `clear ` completes to `/clear  `) or as a value command with one of its
-choices (an agent's `model pro` completes to `/model pro `, with the menu closed rather than listing Farhelm's models)
-and after the view is made again, and R-51AQN governs while a menu is open over that command, once the agent withdraws
-it, or once what is typed after it brings up Farhelm's own choices. A submitted prompt (sent, on its way or queued) that
-a history walk, a reattach or Escape's retraction put back is no typed text either: until its leading name is edited or
-what is typed after it brings up Farhelm's own choices, Enter sends it to the agent again as a prompt unless a drawn
-menu's highlighted row is run instead or Enter refuses the menu's pick as R-51AQN says (a hidden menu's arrow pick, a
-withdrawn pick Farhelm's `/clear` would stand in for, or an arrow's pick the agent withdrew before a shown frame drew it
-highlighted), even when its text is exactly `/clear` or names another built-in, with a command name it escaped read back
-as R-51AQN says; a draft cleared with Ctrl+C or saved on leaving a history walk comes back as the text it was, typed
-unless Farhelm wrote its name (R-51AQN). Only with neither draft text nor completed attachments does Enter answer a
-waiting permission request with the option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for
-Enter, sent as above.
+names the open menu's keys instead. While the slash-command menu is drawn Enter runs the highlighted row, or holds back
+as R-51AQN says. On a typed part of a command whose menu went away without Escape it opens the menu again and does
+nothing else, where there is room. While a form waits it says so instead (R-YC4WY). Otherwise Enter goes by what the
+draft is (R-51AQN). A picked row runs. A message that came back or was dictated goes to the agent. Typed text that is
+one line and exactly `/clear`, or `/model` or `/effort` with or without a value (trailing spaces aside), runs that
+command. Send any other text as typed, even a built-in's name with a line break (U+2028 and U+2029 included) or with
+spaces before its slash. Only with neither draft text nor completed attachments does Enter answer a waiting permission
+request with the option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
 
-Farhelm inserts a voice preamble as literal prompt text (R-27FD6). Its unchanged leading name has the same protection as
-a put-back prompt. Automatic submission bypasses the command menu entirely, even for `/clear`.
+Farhelm inserts a voice preamble as literal prompt text (R-27FD6). When it supplies the first word the draft is a
+message (R-51AQN). Automatic submission bypasses the command menu entirely, even for `/clear`.
 
 While a form waits (R-YC4WY), Enter with a draft, an attachment or a chosen agent command keeps everything and says to
 answer the question first. `/clear` is refused the same way (R-QHC43). `/model` and `/effort` still go to the host,
@@ -454,6 +429,8 @@ enforced_by: test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_c
 test:tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
 test:tests/questions.rs::the_key_hint_goes_while_a_form_waits,
 test:tests.rs::enter_sends_and_shift_enter_breaks_the_line, test:tests.rs::voice_sends_clear_as_a_prompt,
+test:tests/draft_kind.rs::enter_follows_the_draft_across_edits_and_returns,
+test:tests/draft_kind.rs::enter_reopens_a_partial_command_after_an_outside_press,
 test:tests.rs::a_press_that_switches_away_keeps_the_menus_pick,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin, test:tests.rs::hidden_clear_history_returns_to_the_draft,
 test:tests.rs::a_pick_withdrawn_before_it_was_shown_is_refused,
@@ -461,28 +438,21 @@ test:tests.rs::a_default_the_wheel_scrolled_out_of_view_is_not_run,
 test:tests.rs::a_default_moved_since_it_was_shown_is_not_run,
 test:tests.rs::a_default_the_agent_swapped_before_redraw_asks_to_choose_again,
 test:tests.rs::a_restored_default_shown_only_before_its_refusal_waits_for_a_frame_after_it,
-test:tests.rs::a_pick_lost_with_the_link_never_falls_back_to_clear,
-test:tests.rs::a_fragment_over_a_pick_lost_with_the_link_is_never_sent,
-test:tests.rs::a_completed_agent_clear_lost_with_the_link_still_goes_to_the_agent,
+test:tests.rs::a_pick_survives_losing_the_link, test:tests.rs::a_pick_over_a_fragment_survives_losing_the_link,
+test:tests.rs::a_completed_agent_clear_still_goes_to_the_agent_after_reconnect,
 test:tests.rs::a_view_made_again_keeps_the_menus_pick, test:tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
 test:tests.rs::a_missing_agent_clear_never_submits_the_partial_draft,
-test:tests.rs::a_refused_pick_the_agent_lists_again_waits_until_it_is_shown,
-test:tests.rs::a_frame_drawn_before_a_hidden_refusal_never_shows_the_pick_back,
 test:tests.rs::a_withdrawn_agent_command_never_falls_back_to_clear,
 test:tests.rs::a_withdrawn_completed_agent_command_never_falls_back_to_clear,
 test:tests.rs::tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does,
 test:tests.rs::a_view_made_again_keeps_what_tab_completed,
-test:tests.rs::a_value_typed_after_an_agent_model_command_belongs_to_farhelms_choices,
+test:tests.rs::a_value_typed_after_the_agents_model_command_is_its_argument,
 test:tests.rs::a_menu_reopened_over_a_completed_agent_command_keeps_it_picked,
-test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed,
+test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_sends_it,
 test:tests.rs::a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command,
 test:tests.rs::an_empty_paste_over_a_plain_agent_command_keeps_the_pick,
-test:tests.rs::an_agent_command_named_like_a_choice_keeps_what_tab_completed,
-test:tests.rs::tab_then_enter_on_an_agent_command_named_like_a_choice_sends_what_a_click_sends,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
-test:tests.rs::the_arrows_never_end_a_recalled_prompt,
-test:tests.rs::enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row,
 test:tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,
 test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
 test:tests.rs::a_clear_with_a_line_break_or_leading_spaces_is_sent_as_typed,
@@ -732,17 +702,19 @@ It also bounds the cost of redrawing a pane that draws every row, as it does whi
 
 The prompt strip (R-QHC43) is attached to the editor, below the draft's chips. Under an open form, on a closed surface
 and while the surface is inert, no editor is in view, and the strip stands once at the bottom of the pane, with no elbow
-or key hint. The settings come first and a thin rule runs from them to the far end, where `N queued` and `· exp`
-(R-MVNCQ) stand. With neither a setting nor a queued prompt, the key hint (R-P8XKC) takes the settings' place.
+or key hint. While the draft is a picked command and the menu isn't drawn, a pill comes first, with the origin mark and
+a label naming the owner, command and any choice, e.g. `Farhelm /model Pro`. The strip's accessible name keeps all of
+it. Show no key hint beside a pill. The settings follow and a thin rule runs from them to the far end, where `N queued`
+and `· exp` (R-MVNCQ) stand. With no pill, setting or queued prompt, the key hint (R-P8XKC) takes the settings' place.
 
 Choose the strip's shape by the pane's width, never by the transcript's, which changes with its scrollbar. Set the far
 end's room aside first. When something has to give way, take the spacing first, then set the far end in the app's small
-text, with `N queued` above `· exp` if both show, and only then cut the values, the longest first and none to less than
-its label's width. Everything on the strip fits a 320 px pane at the largest text size, in one row or in labels over
-values. The editor's and the form's height budgets count the strip as it is drawn. In a pane too short for all of it the
-padding goes before a line of the draft or an answer does, and values under their labels, with the far end beside them,
-take at most the size of the compact controls, like the pinned warnings (R-Q52B9). A tick never changes the strip's
-height.
+text, with `N queued` above `· exp` if both show, and cut the pill before cutting any values, the longest first and none
+to less than its label's width. Everything on the strip fits a 320 px pane at the largest text size, in one row or in
+labels over values. The editor's and the form's height budgets count the strip as it is drawn. In a pane too short for
+all of it the padding goes before a line of the draft or an answer does, and values under their labels, with the far end
+beside them, take at most the size of the compact controls, like the pinned warnings (R-Q52B9). A tick never changes the
+strip's height.
 
 Fit the strip without context first. In the rule left over, align the reading (R-3VV6W) to the right, one cell clear of
 the far end. Measure `Context 100%` at the strip's value size, including gaps and the eight segments (5 by 9 px with 2
@@ -775,6 +747,7 @@ test:tests/questions.rs::a_settled_form_leaves_one_row_that_says_what_came_of_it
 test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
 test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
 test:tests/questions.rs::only_the_empty_call_that_asked_is_left_out,
+test:tests/strip.rs::the_strip_names_the_pick_even_when_the_pill_is_cut,
 test:tests/strip.rs::everything_on_the_strip_fits_at_any_width,
 test:tests/strip.rs::the_strip_takes_less_room_than_what_it_replaced,
 test:tests/strip.rs::the_strip_stands_alone_where_there_is_no_editor,
