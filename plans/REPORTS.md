@@ -91,3 +91,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`late-action-bell-notifications`](reports/late-action-bell-notifications.report.md) landed 2026-12-26 in #6887, #6889, #6892: Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in Notifications.
 - [`ready-checkout-and-cache-follow-ups`](reports/ready-checkout-and-cache-follow-ups.report.md) landed 2026-12-26 in #6860, #6862, #6878, #6900: Background deletion of declined ready checkouts, daily cached-clone cleanup with Settings controls, and cache maintenance on failure.
 - [`delete-jobs`](reports/delete-jobs.report.md) landed 2026-12-26 in #6896: Explain what Delete can stop after an agent exits.
+- [`confirm-trash-row`](reports/confirm-trash-row.report.md) landed 2026-12-26 in #6897: Confirm permanent deletion from Trash.
