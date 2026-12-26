@@ -17,7 +17,7 @@ Priority: direct-agent-codex expedited 2594497fc7ffd397
 - [pending] `preserve-answer.md` — Keep focus on the answer being typed. (after `enter-in-chat.md`)
 - [pending] `quit-drafts.md` — Ask before quitting with unfinished messages. (after `ended-drafts.md`, `failed-first-message.md`, `preserve-answer.md`)
 - [complete] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
-- [complete] `temporary-input.md` — Specify that prompt attachments are temporary. (after `voice-send.md`)
+- [landing 2ef358] `temporary-input.md` — Specify that prompt attachments are temporary. (after `voice-send.md`)
 - [pending] `attachment-lifetime.md` — Specify when temporary attachments go away. (after `temporary-input.md`)
 - [complete] `mac-tab-away.md` — Move away from Delete with Tab on Mac. (after `confirm-trash-row.md`)
 - [pending] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
