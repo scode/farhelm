@@ -70,6 +70,18 @@ a usage error (exit 2) is a bad command line to fix and rerun, as that file says
 
 ## Executing one plan
 
+**Exception for the 59 pending outcomes recorded in #6855.** For a plan carrying the instruction
+`Defer spec review to landing (#6855)` for one of those outcomes, skip the independent spec reviews in steps 8 and 11
+while the work follows the plan. The landing monitor normally checks the same work again. With no executor review, the
+first condition for skipping that check fails, so the monitor reviews the full rebased change even in a round of one.
+Record “Spec review deferred to landing (#6855)” in the log and delivery report.
+
+Before each push and again before delivery, compare the actual change with the plan, including its approved spec edits
+and decisions. If execution diverges from the plan or you cannot tell, use the normal reviews below for the rest of the
+run, covering the whole change before delivery. A choice the plan leaves to the executor is within plan. Keep the spec
+reading, checks, approval requirements, code review, tests and user-facing text review in either case. This exception
+does not let the executor decide an unapproved change that needs the maintainer.
+
 1. Read the executor log (`log.md` in the directory `cargo xtask records path executor` prints). If it records a claim,
    `jj git fetch` and run `queue status` (and `queue history <slug>` where the line alone does not settle it), then go
    by the verb the log says you were running:
