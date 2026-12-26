@@ -18,10 +18,11 @@
 //!   helm answers at once, without waiting on the host, and its outcome is the pushed host list.
 //! - **Retry on a failed deletion.** On a host whose machine's deletion failed (a sandbox or container shown "Deleting
 //!   failed"), Retry deletes it again rather than reconnecting, as the old Retry did:
-//!   `POST /api/hosts/{id}/retry-delete`, chosen by the phase the host shows when Retry is pressed. That attempt can
-//!   wait on the provider for longer than the UI channel allows, so the helm answers at its reply bound that the
-//!   deletion carries on. That 504 ([`CARRIES_ON`]) is no refusal: it opens nothing and its record is dropped, and the
-//!   pushed hosts list shows the deletion and how it ends.
+//!   `POST /api/hosts/{id}/retry-delete`, chosen by the phase the control was drawn for. A press that finds the host
+//!   in another phase does nothing ([`retry`]): one meant as a reconnect must not destroy the machine, nor the reverse.
+//!   That attempt can wait on the provider for longer than the UI channel allows, so the helm answers at its reply
+//!   bound that the deletion carries on. That 504 ([`CARRIES_ON`]) is no refusal: it opens nothing and its record is
+//!   dropped, and the pushed hosts list shows the deletion and how it ends.
 //! - **A refusal** opens the host refusal dialog ([`super::refusal`], "Retry host" or "Adopt host") through the mark of
 //!   the press, and is then dropped from the store's record under the host's key; one that opened no dialog (the user
 //!   moved on) stays under the row, which opens for it.
@@ -176,12 +177,30 @@ impl Remedy {
 }
 
 /// The host menu's Retry for `host`, pressed with `mark` taken in its handler: a connection retry, or on a host whose
-/// machine's deletion failed, that deletion again ([`deletes_again`]). While a session launch is in flight it sends
-/// nothing and the Hosts panel's line says why.
-pub(crate) fn retry(host: i64, mark: Mark, window: &mut Window, cx: &mut App) -> bool {
-    let remedy = match listed(host, cx) {
-        Some(view) if deletes_again(&view.state) => Remedy::DeleteAgain,
-        Some(_) | None => Remedy::Retry,
+/// machine's deletion failed, that deletion again. `drawn_deleting` says which of the two the pressed control was drawn
+/// as ([`deletes_again`] of the host it showed). When that is no longer what Retry would do, because a deletion failed,
+/// started or started again meanwhile, nothing is sent and nothing is said: the user chose something this press can no
+/// longer do, and the host's row already shows its new phase (R-G9KB0). While a session launch is in flight it sends
+/// nothing either, and the Hosts panel's line says why.
+pub(crate) fn retry(
+    host: i64,
+    drawn_deleting: bool,
+    mark: Mark,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let still_offered = listed(host, cx).is_none_or(|view| match view.state {
+        // A deletion under way offers no Retry of either kind.
+        HostStateView::Deleting { failure: None } => false,
+        state => deletes_again(&state) == drawn_deleting,
+    });
+    if !still_offered {
+        return false;
+    }
+    let remedy = if drawn_deleting {
+        Remedy::DeleteAgain
+    } else {
+        Remedy::Retry
     };
     send(host, remedy, mark, window.window_handle(), cx)
 }

@@ -566,28 +566,6 @@
   first. About 35 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## host-menu-opens-on-remove.md
-
-- Outcome: `fix code`
-- Assessment: You re-run setup, update or uninstall on a host and Farhelm waits for your SSH sign-in. If you open that
-  host's menu meanwhile, the highlight starts on the red Remove item instead of Retry. Enter then asks to remove the
-  host, or removes it at once if you turned that question off, and its pins, groups and mutes go. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. hosts/offers.rs:657-678 (current_menu_offers) turns Remove
-  back on while the detached sign-in holds the host, with Retry, Settings and Uninstall still disabled (offers(), busy).
-  hosts/menu.rs:194-219 starts focus on the first item that can act, which is then Remove. The comment above it says
-  that none of the destructive commands is where the walk starts while Settings cannot act, which is false here.
-  remove.rs, start_shown, submits without a question when the preference is on. Tests: menu/tests.rs:350 expects Retry
-  for an ordinary busy host, and hosts/setup/tests.rs:758 reaches the sign-in state without checking the highlight.
-  R-RKE1Q allows Remove here and says nothing about the starting item. Not verified: Read from source, not run. Bucket:
-  `high`. `other` fits better: Remove is visibly highlighted, normally still asks, and leaves the machine and its
-  sessions alone.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Never start the menu on a destructive item: when only Remove can act, start on the first item
-  drawn, as for any other busy host. Assert the starting item in the sign-in test. About 25 lines, tests included.
-- Execution: planned in `plans/queue/host-setup-questions-hold.md`
-
 ## host-command-refusal-hidden-from-rail.md
 
 - Outcome: `fix code`
@@ -2755,27 +2733,6 @@
 - Completion criteria: Two view-level tests through a swipe helper that takes modifiers and phase: Shift with a vertical
   wheel, and a new gesture or pointer move that ends the previous claim. About 45 lines, tests included.
 - Execution: planned in `plans/queue/tests-direct-agent.md`
-
-## host-retry-can-send-deletion.md
-
-- Outcome: `fix code`
-- Assessment: You press Retry to reconnect to a sandbox. If its deletion fails at that very moment, the press repeats
-  the deletion instead. You had already confirmed that deletion, so nothing else is lost. Partly correct. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. The mechanism is confirmed:
-  crates/gui/farhelm-gui/src/hosts/remedies.rs:179-192 chooses what Retry does from the live state, while the menu drew
-  its words from the shown state. The harm is limited: the helm repeats a deletion only for a machine whose confirmed
-  deletion failed. R-DT3YT favors acting on what was drawn, and the sibling commands Re-run and Remove were changed to
-  do so. Not verified: Not run. Bucket: `other`. Mentions deletion, but not highest: no machine beyond an already
-  confirmed deletion is reached.
-- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
-  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
-  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
-  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
-  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
-  harmless twice in November. For this finding that means `fix code`.
-- Completion criteria: Let Retry carry what it meant when drawn, and do nothing if that no longer applies, as Re-run
-  does. About 45 lines, tests included.
-- Execution: planned in `plans/queue/host-setup-questions-hold.md`
 
 ## always-update-rule-describes-missing-save.md
 
