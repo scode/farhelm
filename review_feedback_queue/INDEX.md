@@ -25,10 +25,6 @@ consequences.
   Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
   `direct_agent/tests.rs:9441` enshrines that omission.
 
-- [`set-aside-draft-lost-on-session-switch.md`](set-aside-draft-lost-on-session-switch.md) — `HistoryExit::apply`
-  (`direct_agent/view.rs:1955`) keeps a set-aside draft only in the view's `cleared`, and `parks_on_switch` (`:2555`)
-  ignores that, so opening another session and coming back loses it.
-
 - [`restart-unwritten-prompt-unnamed.md`](restart-unwritten-prompt-unnamed.md) — `Core::carried_run`
   (`direct_agent/runtime.rs:2321`) reports only queued prompts, not ones released but not yet written, so Restart shows
   such a prompt as sent although the agent never got it, and gives no warning.

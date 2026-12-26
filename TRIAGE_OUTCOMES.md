@@ -15,24 +15,6 @@
   the host keeping undelivered prompts is the same work: schedule them as one plan and remove both.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## set-aside-draft-lost-on-session-switch.md
-
-- Outcome: `fix spec+code`
-- Assessment: You are writing a long message, press Up to reuse an older one and send that. Your draft is still there
-  under Up, until you open another session and come back. Confirmed. The likeliest of the eight: only ordinary keys.
-  Checked on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: Between `highest` and `high`.
-- Decision: One question settled 8 findings: "In Farhelm's chat view, should typed messages and past conversations
-  survive restarts and reconnects?" The maintainer chose "Nothing typed or shown is lost silently" on 2026-12-24: Every
-  message whose fate is unclear can be recalled with Up and is counted in the notice. Your unfinished draft survives
-  switching sessions. A failed restart keeps the old conversation. Roughly 900 lines, best planned with the work you
-  approved on 2026-12-23. On the council's opinion they wrote: "rare circumstances that are very high complexity burden
-  to actually fix and that don't matter too much would be acceptable as exceptions." Not chosen: keeping unfinished
-  drafts after the app closes, which the council also suggested. Rules to change: R-F8PMQ.
-- Completion criteria: Keep this history per session while the app runs; about 100–180 lines. Covered by a test. The
-  rule states the behavior. If this turns out to need a lot of complexity for something rare that matters little, block
-  and bring it back.
-- Execution: planned in `plans/queue/keep-typed-messages.md`
-
 ## trailing-bind-run-clears-retracting-on-replacement.md
 
 - Outcome: `fix spec+code`

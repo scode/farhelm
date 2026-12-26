@@ -102,8 +102,9 @@ links are found and followed.
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with the command name
   Farhelm wrote into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history
   walk leaves out entries without text (blank text counts as none) and keeps the draft it set aside, never the entry it
-  shows, and leaving a walk without restoring it saves a non-empty set-aside draft to the view's prompt history
-  (detail). What the user filled into a waiting form (R-YC4WY) is kept beside it, for that form only.
+  shows, and leaving a walk without restoring it saves a non-empty set-aside draft to the session's prompt history,
+  which is kept for the UI session too (detail). What the user filled into a waiting form (R-YC4WY) is kept beside it,
+  for that form only.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. The view alone decides when a key or click may send.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
@@ -1293,11 +1294,11 @@ stepping back out of the walk (Down past the newest entry, or either arrow when 
 restores the set-aside draft, its recordings, its intact command record and its lost pick into the editor without adding
 it to the prompt history. Leaving a walk any other way — sending a prompt, running a built-in, clearing a non-empty
 shown entry with Ctrl+C, editing a shown entry, or pasting over a shown entry's escaped command name — appends a
-non-empty set-aside draft to the view's in-memory prompt history (not `drafts::PromptDrafts`, matching a draft cleared
-with Ctrl+C) with its intact completed command record and without attachment chips, recordings or a lost slash-menu
-pick. On Ctrl+C over a non-empty shown entry, the shown entry is appended first and the set-aside draft after it, so Up
-recalls the set-aside draft before that entry: next, unless prompts the host holds or that are still on their way, which
-the history lists after kept drafts, come first.
+non-empty set-aside draft to the session's prompt history, which `drafts::PromptDrafts` keeps for the UI session with
+drafts cleared with Ctrl+C and prompts handed back. The draft keeps its intact completed command record and leaves out
+attachment chips, recordings and a lost slash-menu pick. On Ctrl+C over a non-empty shown entry, the shown entry is
+appended first and the set-aside draft after it, so Up recalls the set-aside draft before that entry. Prompts the host
+holds or that are still on their way come first under Up because the history lists them after kept drafts.
 
 What the user entered in a waiting form (R-YC4WY) is kept in the same place and for as long, with whether the form was
 open and what became of the last answer to it. It holds the whole form it belongs to and comes back only for a form that
@@ -1328,6 +1329,8 @@ test:tests.rs::down_brings_back_the_draft_when_the_walked_held_prompt_goes,
 test:tests.rs::up_brings_back_the_draft_when_the_walked_held_prompt_goes,
 test:tests.rs::a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept,
 test:tests.rs::sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history,
+test:tests.rs::local_prompt_history_survives_switching_sessions_until_a_reset,
+test:tests.rs::a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was,
 test:tests.rs::running_a_recalled_built_in_keeps_the_set_aside_draft_in_the_history,
 test:tests.rs::ctrl_c_over_a_recalled_entry_keeps_it_and_then_the_set_aside_draft,
 test:tests.rs::ctrl_c_over_a_held_prompt_keeps_the_draft_behind_the_prompts_still_held,

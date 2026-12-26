@@ -9614,6 +9614,61 @@ fn sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history(cx: &mut T
     );
 }
 
+/// Once the send settles, switching sessions drops the view. The draft it set aside and a refused prompt
+/// can then have no other copy. Both must still be under Up in this session alone, until a UI reset.
+/// Enter on the draft must send the agent's `/clear` as picked, even though its text also names a built-in.
+#[gpui::test]
+fn local_prompt_history_survives_switching_sessions_until_a_reset(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("first");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.type_in("/cl");
+    h.refuse("first");
+    assert_eq!(h.history(), ["first"]);
+    keys(h.cx, "down");
+    assert_eq!(
+        h.highlighted().as_ref().map(super::slash::row_id),
+        Some(agent_clear_row())
+    );
+    keys(h.cx, "tab escape");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert!(!h.menu_open());
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("first"));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.send_ours(user_prompt("first"));
+    assert!(!h.read(|view, _| view.parks_on_switch()));
+
+    h.show_other_session("s2");
+    assert!(h.history().is_empty());
+    // Nothing in the fresh snapshot can supply either entry.
+    h.remount_advertising(meta);
+    assert!(h.editor_focused());
+    assert_eq!(h.history(), ["first", "/clear"]);
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear")]);
+
+    h.helm.break_channel();
+    settle(h.cx);
+    assert!(h.cx.update(|_, cx| h.session.read(cx).is_retired()));
+    h.helm.connect(vec![direct_sessions(), empty_preferences()]);
+    settle(h.cx);
+    h.session = test_support::current(&h.connection, h.cx).unwrap();
+    h.remount_advertising(settings());
+    assert!(h.history().is_empty());
+}
+
 /// Why: a recalled built-in ends the walk just as a sent prompt does, and the TODO entry names running a recalled
 /// `/model` or `/clear` as one of the ways the draft used to go. Each of Farhelm's three built-ins that takes the
 /// editor's text runs through the same exit, so each is checked (R-F8PMQ).
@@ -24518,23 +24573,29 @@ fn a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again(cx: &mut TestAppCo
 /// and the landing review of the fix above found that escaping such an entry again showed, and sent, a name no command
 /// has (`/evil<U+003C>U+202E>cmd`) instead of the agent's command.
 ///
-/// Spec: with the command `evil<U+202E>cmd` advertised, `/ev`, Tab, `x` and Ctrl+C, then Up, show
-/// `/evil<U+202E>cmd x`; Enter sends the raw `/evil` U+202E `cmd x`.
+/// After `/ev`, Tab, `x` and Ctrl+C, even a newly mounted editor must recall `/evil<U+202E>cmd x` with Up
+/// and send the raw `/evil` U+202E `cmd x` with Enter. Only the draft's command record can tell the two apart.
 #[gpui::test]
 fn a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was(cx: &mut TestAppContext) {
     let mut h = harness(cx);
+    let meta = SessionMeta {
+        commands: vec![command("evil\u{202e}cmd", None)],
+        ..SessionMeta::default()
+    };
     h.attach(advertising(
         snapshot(Vec::new(), None, Vec::new()),
-        SessionMeta {
-            commands: vec![command("evil\u{202e}cmd", None)],
-            ..SessionMeta::default()
-        },
+        meta.clone(),
     ));
     h.choose();
+    assert!(h.editor_focused());
     h.type_in("/ev");
     keys(h.cx, "tab");
     h.type_in("x");
     keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(h.history(), ["/evil<U+202E>cmd x"]);
+    h.remount_advertising(meta);
+    assert!(h.editor_focused());
     keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)),

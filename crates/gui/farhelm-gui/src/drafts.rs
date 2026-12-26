@@ -59,7 +59,10 @@
 //! draft where the user left it. A reset drops them with the UI session (R-PFA82), because the store remembers which UI
 //! session its drafts belong to and forgets them all when another one asks.
 //!
-//! The same store keeps, per session, the agent command name each recent prompt the editor sent went out under, or that
+//! Up can also reach text that neither the draft nor the transcript holds. The same store keeps those entries
+//! ([`Kept`]) so dropping a view on a session switch never loses the only copy of the user's words.
+//!
+//! The store also keeps, per session, the agent command name each recent prompt the editor sent went out under, or that
 //! it went out as typed ([`note_sent`]). A prompt that comes back to the editor (a history walk, a put-back) is read
 //! by it, so the editor knows where the command name ends without guessing from the text, and what follows the name,
 //! the user's own text, comes back as it was (R-51AQN). Only the most recent [`SENT_KEPT`] are kept, and none longer
@@ -446,6 +449,17 @@ impl PromptDraft {
     }
 }
 
+/// The part of the prompt history only the app knows about. Up needs to tell a typed `/clear` from one meant
+/// for the agent, even after the view that kept it is gone (R-F8PMQ, R-51AQN).
+pub(crate) enum Kept {
+    /// A draft cleared with Ctrl+C or left behind by a history walk. A command name Farhelm wrote is already
+    /// escaped in this text. Keep its record so the editor can send the raw name without escaping it again.
+    Draft(String, Option<crate::direct_agent::Completed>),
+    /// A submitted prompt handed back to history. Its text is raw, like a transcript row, so the editor reads it
+    /// with the command record and advertised commands it has at recall time.
+    Prompt(String),
+}
+
 /// The prompt drafts of the current UI session, by the session key of the agent they are for (the module docs' "Prompt
 /// drafts"). `ui` is the UI session that wrote them; a read or write from any other finds nothing and, writing, starts
 /// over, so no draft crosses a reset.
@@ -453,6 +467,8 @@ impl PromptDraft {
 pub(crate) struct PromptDrafts {
     ui: Option<EntityId>,
     drafts: HashMap<String, PromptDraft>,
+    /// Oldest first. Unlike the records in `sent`, these entries can be the only copy of the text.
+    history: HashMap<String, Vec<Kept>>,
     /// Per session, the prompts the editor sent, oldest first, each with the raw agent command name it went out under
     /// (`None`: sent as typed); at most [`SENT_KEPT`] each, one entry per text.
     sent: HashMap<String, VecDeque<(String, Option<String>)>>,
@@ -475,7 +491,7 @@ impl Global for PromptDrafts {}
 pub(crate) const SENT_KEPT: usize = 64;
 
 /// The longest sent prompt that keeps a record ([`note_sent`]), in bytes. Each record holds the prompt's whole text, so
-/// with [`SENT_KEPT`] records per session this bounds what the store holds for a session to about 4 MiB however large
+/// with [`SENT_KEPT`] records per session this bounds the sent records for a session to about 4 MiB however large
 /// the prompts are. A longer prompt reads back as having no record, the same fallback as one past [`SENT_KEPT`].
 pub(crate) const SENT_MAX_BYTES: usize = 64 * 1024;
 
@@ -484,12 +500,25 @@ fn current(cx: &mut App) -> &mut PromptDrafts {
     let ui = session::current_ui_session(cx);
     let drafts = cx.default_global::<PromptDrafts>();
     if drafts.ui != ui {
-        drafts.ui = ui;
-        drafts.drafts.clear();
-        drafts.sent.clear();
-        drafts.questions.clear();
+        *drafts = PromptDrafts {
+            ui,
+            ..Default::default()
+        };
     }
     drafts
+}
+
+/// The session's local history, including drafts left behind even when the editor itself is empty.
+pub(crate) fn prompt_history<'a>(session: &str, cx: &'a App) -> &'a [Kept] {
+    cx.try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))
+        .and_then(|drafts| drafts.history.get(session))
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Append newest last. Write through immediately so the view can go away as soon as a send settles.
+pub(crate) fn prompt_history_mut<'a>(session: &str, cx: &'a mut App) -> &'a mut Vec<Kept> {
+    current(cx).history.entry(session.to_owned()).or_default()
 }
 
 /// Keep `draft` as what the user has filled into the form session `session`'s agent waits on.

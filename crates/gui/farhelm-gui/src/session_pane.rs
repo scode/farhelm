@@ -20,9 +20,8 @@
 //!   (R-ATSYP), which needs no surface, but a prompt still on its way, a retraction waiting for its answer, or a prompt
 //!   waiting to be put back in the editor lives only in the surface: dropping the set would lose that answer, and with
 //!   it a prompt the user may need to send again or just took back. So when the selection moves on while the surface
-//!   holds submitted work (`DirectAgentView::holds_submitted_work`), or a note naming a prompt whose only copy it holds
-//!   (one it dropped, could not vouch for, or handed back to its own prompt history:
-//!   `DirectAgentView::names_unsent_work`) on a run that still takes prompts, the pane parks the set instead, attached,
+//!   holds submitted work (`DirectAgentView::holds_submitted_work`), or a note about prompts the user has yet to deal
+//!   with (`DirectAgentView::names_unsent_work`) on a run that still takes prompts, the pane parks the set, attached,
 //!   under its own lease, and not inert, so that work still settles while another session shows (R-CZFGC). A note on a
 //!   run that takes none cannot be cleared by a send, so it keeps a set parked only until the user has seen it once.
 //!   Selecting the session again mounts that very set, on the same attachment, rather than a new one. A parked set is
@@ -782,8 +781,8 @@ impl SessionPane {
         self.report_unmounted_uploads(true, cx);
     }
 
-    /// Hold `previous`'s terminals out of view if its directly integrated agent holds submitted work or a note naming a
-    /// prompt only it holds (the module docs, "Except while a directly integrated agent holds submitted work"), else
+    /// Hold `previous`'s terminals out of view for submitted work or a note about prompts the user has yet to deal
+    /// with (the module docs, "Except while a directly integrated agent holds submitted work"), else
     /// let them go with it. A note on a run that takes no prompts does not park the set: no send can clear it, so it
     /// would park on every switch for as long as the session lists (`DirectAgentView::parks_on_switch`).
     ///
@@ -794,7 +793,7 @@ impl SessionPane {
     /// A parked set is made live (not inert) even if the unavailable card had it inert: nothing draws it, and an inert
     /// surface sends nothing, so it would otherwise hold its queue until the user came back. Its stream still sends
     /// only on a live attachment. The watch drops the set when its surface settles: no submitted work left and no note
-    /// naming a prompt only it holds. A note keeps the set parked until the user comes back to read it, whatever the
+    /// about prompts awaiting the user. A note keeps the set parked until the user comes back to read it, whatever the
     /// run; on a run that takes prompts, it then lasts until the user's next send.
     ///
     /// A parked set also forgets which terminal the user was last shown, so that the close shortcut waits for the
@@ -817,9 +816,8 @@ impl SessionPane {
         let Some(view) = set.read(cx).main().direct_agent().cloned() else {
             return;
         };
-        // A note naming a prompt whose only copy is the surface counts too, already when the switch comes: the prompt
-        // history the note points to is the surface's own, so dropping the set would lose the prompt. Not on a run
-        // that takes no prompts, whose note no send can clear: that one parks only until the user has seen it.
+        // The history survives a switch, but only the surface has the note explaining what became of the prompt.
+        // On a run that takes no prompts, no send can clear that note, so park only until the user has seen it.
         // A voice upload can finish while this surface is parked, or after a switch back.
         view.update(cx, |view, cx| view.tab_hidden(cx));
         // A shell tab may be what the set shows, and it can hold a press too.
