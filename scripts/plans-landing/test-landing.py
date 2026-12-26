@@ -307,6 +307,49 @@ class RoundRecord(RecordsCase):
         self.assertEqual(self.calls(), ["records path round/3"])
         self.assertEqual(self.log.read_text(encoding="utf-8"), before)
 
+    def test_reservation_survives_a_monitor_restart(self):
+        """Only a full round counts. A replacement monitor uses the saved ticket and tolerates an obsolete wait."""
+        ctx = landing.Ctx(self.checkout, "o/n", self.records)
+        waiting = {"slug": "a", "ticket": "b" * 16}
+        landing.write_round_start(ctx, 4, "a" * 40, ["c plan/c/01-x"], waiting)
+        (self.top / "queue-exit").write_text("10", encoding="utf-8")
+        landing.reserve_after_round(landing.Ctx(self.checkout, "o/n", self.records), 4)
+        self.assertTrue(self.calls()[-2].startswith("records push landing round/4"))
+        self.assertEqual(self.calls()[-1], "queue reserve a --ticket " + "b" * 16)
+        (self.top / "queue-exit").write_text("3", encoding="utf-8")
+        with self.assertRaises(landing.Refusal):
+            landing.reserve_after_round(ctx, 4)
+        (self.round_dir(5) / "expedite.txt").write_text("stale ticket\n", encoding="utf-8")
+        landing.write_round_start(ctx, 5, "a" * 40, [], waiting)
+        landing.reserve_after_round(ctx, 5)
+        self.assertEqual(sum(c.startswith("queue reserve") for c in self.calls()), 2)
+
+    def test_commands_reserve_before_logging_the_end(self):
+        """A failed reservation must leave the round resumable, including its original ticket."""
+        class RoundContext(landing.Ctx):
+            """Only the queue snapshot and available bookmarks matter to this round."""
+
+            def jj(self, *args, check=True):
+                return "plan/c/01-x" if args[:2] == ("bookmark", "list") else ""
+
+            def status(self):
+                return {"head": "a" * 40, "plans": [
+                    {"state": "complete", "slug": "c"},
+                    {"state": "pending", "slug": "b", "priority": "expedited", "ticket": "f" * 16},
+                ]}
+
+        ctx = RoundContext(self.checkout, "o/n", self.records)
+        args = argparse.Namespace(round=6)
+        landing.cmd_round_start(ctx, args)
+        (self.top / "queue-exit").write_text("3", encoding="utf-8")
+        with self.assertRaises(landing.Refusal):
+            landing.cmd_round_end(ctx, args)
+        self.assertNotIn("r6 ended", self.log.read_text(encoding="utf-8"))
+        (self.top / "queue-exit").unlink()
+        landing.cmd_round_end(ctx, args)
+        self.assertEqual(self.calls().count("queue reserve b --ticket " + "f" * 16), 2)
+        self.assertIn("r6 ended", self.log.read_text(encoding="utf-8"))
+
     def test_round_start_writes_its_entry_then_the_files(self):
         """The `r<n> started, head <short sha>` entry is the round number's source (next round = newest rN + 1), so it
         must exist whenever the round's `plans.txt` does. Specified: after `write_round_start` the log ends with that

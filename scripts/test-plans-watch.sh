@@ -418,10 +418,11 @@ expect_line "no successful poll by the deadline" "$d" 3 '^error: no successful r
 	pass "no successful poll by the deadline"
 
 # Responses that are neither a hash nor `none` are failed polls, never changes: an error body, an uppercase or short
-# hash, and an empty line.
-d=$(case_dir malformed "raw <html>" "raw $A_UPPER" "raw 1234" "raw " "tree $A")
-run_case "$d" --baseline "$A" --interval 1 --max-wait 5 --max-failures 5
-expect "malformed responses are failures" "$d" 10 "idle $A" && pass "malformed responses are failures"
+# hash, and an empty line. Finish on a real change so slow polls cannot exhaust a short idle deadline before
+# reaching the first valid response. Only the fifth response can report B.
+d=$(case_dir malformed "raw <html>" "raw $A_UPPER" "raw 1234" "raw " "tree $B")
+run_case "$d" --baseline "$A" --interval 1 --max-wait 60 --max-failures 5
+expect "malformed responses are failures" "$d" 0 "changed $A $B" && pass "malformed responses are failures"
 d=$(case_dir malformed-limit "raw <html>")
 run_case "$d" --baseline "$A" --interval 1 --max-wait 60 --max-failures 2
 expect_line "malformed responses count toward the limit" "$d" 3 'unexpected response: <html>' &&

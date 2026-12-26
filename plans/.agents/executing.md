@@ -59,6 +59,25 @@ work drains and the overdue plan starts. Between overdue plans that conflict wit
 first. A blocked overdue plan holds nothing back while it waits for its answer, but its count keeps growing, so it does
 not go back to the end of the line when answered. If every eligible plan is skipped, take nothing.
 
+Maintainer priority overrides queue order and overdue preferences. Try the eligible plan marked `expedited` or
+`reserved` in `queue status` first. Still check it against actual unlanded work. Apply these rules to every other claim,
+including a named or in-order request. For a named request, execute only the named plan or say why it waits.
+
+- `expedited`: only start another plan if you are highly confident its implementation will stay independent. Read both
+  goals and check the code paths they will likely change. Separate features can still change a shared interface. If in
+  doubt, skip it. Log why the work is independent and copy the `--independent-of` argument from the status you judged
+  into `queue claim`. If the plan changed, read it again before deciding.
+- `reserved`: take nothing else. The plan has waited a full landing round. Let existing work drain.
+
+In either mode, a conflicting open PR on another pending or held plan can prevent both from starting. If that happens
+and status does not say `stall reported`, write `flagging <priority-slug> <ticket> <conflicting-slug>` to the executor
+log, push `executor`, then run `queue flag-stall <priority-slug> --ticket <ticket>` with the ticket from status. On exit
+0 notify the maintainer, naming both plans and suggesting clearing priority. Exit 10 means another executor won or the
+wait ended. On exit 3 follow step 1. Clear the entry and push `executor` after the notification attempt or exit 10. Keep
+the usual picking rules while it is stalled.
+
+Once claimed, the plan competes as ordinary unlanded work. Suspended priority holds nothing back.
+
 To judge, read `queue status`, the candidates' plan files, and for unlanded work its plan file and the `gh pr diff` of
 its open PRs. Record the pick and its reasoning in the executor log.
 
@@ -83,9 +102,11 @@ run, covering the whole change before delivery. A choice the plan leaves to the 
 reading, checks, approval requirements, code review, tests and user-facing text review in either case. This exception
 does not let the executor decide an unapproved change that needs the maintainer.
 
-1. Read the executor log (`log.md` in the directory `cargo xtask records path executor` prints). If it records a claim,
-   `jj git fetch` and run `queue status` (and `queue history <slug>` where the line alone does not settle it), then go
-   by the verb the log says you were running:
+1. Read the executor log (`log.md` in the directory `cargo xtask records path executor` prints). For a pending
+   `flagging` entry, check `queue status`. If the ticket still matches and says `stall reported`, notify as above. A
+   duplicate after a crash is preferable to losing the alert. Otherwise pick afresh. In both cases clear the entry and
+   push `executor` before picking. If the log records a claim, `jj git fetch` and run `queue status` (and
+   `queue history <slug>` where the line alone does not settle it), then go by the verb the log says you were running:
    - Nothing pending (you were working on the plan): if the line carries your claim id, resume at step 5; otherwise the
      claim was released while you were away.
    - `claiming`: your id on the line means the claim landed; resume at step 5. Otherwise it never landed: clear the log
@@ -107,8 +128,8 @@ does not let the executor decide an unapproved change that needs the maintainer.
    "execute the next plan""). Nothing picked: the round is over.
 3. Claim. Generate a claim id (`python3 -c 'import secrets; print(secrets.token_hex(3))'`), write slug, id and
    `claiming` to the executor log, push it (`cargo xtask records push executor -m 'claim <slug>'`), then
-   `queue claim <slug> --claim <id>`. Exit 10 means someone else got there first: pick again, reusing the analysis you
-   already have for the remaining candidates. Exit 3 is ambiguous: settle it before claiming anything else, by the
+   `queue claim <slug> --claim <id>` (add the independence argument above when applicable). On exit 10 refresh status
+   and pick again, checking for changed priority. Exit 3 is ambiguous: settle it before claiming anything else, by the
    exit-3 rule under `plans/.agents/queue.md`, "States, and the script that moves them". Run `queue status`; if the line
    carries your id, the claim landed. If it still shows `pending`, run the same `claim` again with the same id and
    settle that result the same way. If it shows someone else's claim, the plan is theirs: clear the entry from the
@@ -118,10 +139,11 @@ does not let the executor decide an unapproved change that needs the maintainer.
 4. Re-check. Run `queue status` again. If a plan claimed since your pick conflicts with this one (the judgment under
    `plans/.agents/executing.md`, "Picking: "pick a plan to execute", "execute the next plan""), give the claim back
    (write `unclaiming` to the executor log, push `executor`, then `queue unclaim`) and pick again from step 2, whose
-   boundary brings the checkout up to the `main` the unclaim just moved. The exception is a plan that was overdue when
-   you picked it, racing one that was not: keep the overdue one, and the other plan's executor gives way. When neither
-   or both were overdue, only the plan listed later in `INDEX.md` gives way, so that two executors that claimed
-   conflicting plans at the same moment do not both give theirs back.
+   boundary brings the checkout up to the `main` the unclaim just moved. In a race, the plan carrying maintainer
+   priority wins, even against an overdue plan. Otherwise the exception is a plan that was overdue when you picked it,
+   racing one that was not: keep the overdue one, and the other plan's executor gives way. When neither or both were
+   overdue, only the plan listed later in `INDEX.md` gives way, so that two executors that claimed conflicting plans at
+   the same moment do not both give theirs back.
 5. Run `jj git fetch`, then read the plan file from the freshly fetched `main@origin`, including any `## Decisions`. The
    fetch in step 2 came before the pick and the claim, so the local `main@origin` can predate a revision or an answer to
    this plan that landed in between; the claim itself goes through GitHub and does not update it. Then run
@@ -246,10 +268,10 @@ pushing the consistent work failed (the expired login, say), close with the rese
 full one, so the unpushed work at least stays in this checkout for the maintainer, and say so in the working log and the
 notification. No later claimer looks for it there: the next holder starts from what GitHub and the plan's record hold.
 
-To notify, follow `plans/AGENTS.md`, "Notifications". An executor notifies only when it stops in a way the landing
-monitor will not pick up, whatever a plan's goal file says. A block and a delivery both reach the monitor through the
-queue, so neither notifies: the monitor answers a block or notifies the maintainer about it, and lands a delivery (its
-report reaches the maintainer through `REPORTS.md`). An executor that dies cannot notify at all. Nothing in the planning
-system watches for that: keeping the executors and the landing monitor running is the maintainer's job, done out of
-band, and taking a claim away from an executor (`plans/.agents/release-help.md`, "Releasing: "release plan X"") is a
-manual action the maintainer takes only once that executor is gone.
+To notify, follow `plans/AGENTS.md`, "Notifications". Apart from a priority stall, an executor notifies only when it
+stops in a way the landing monitor will not pick up, whatever a plan's goal file says. A block and a delivery both reach
+the monitor through the queue, so neither notifies: the monitor answers a block or notifies the maintainer about it, and
+lands a delivery (its report reaches the maintainer through `REPORTS.md`). An executor that dies cannot notify at all.
+Nothing in the planning system watches for that: keeping the executors and the landing monitor running is the
+maintainer's job, done out of band, and taking a claim away from an executor (`plans/.agents/release-help.md`,
+"Releasing: "release plan X"") is a manual action the maintainer takes only once that executor is gone.

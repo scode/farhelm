@@ -316,10 +316,10 @@ Each entry: trigger phrases, the file to read in full before the first action, a
 - **Planning system** ("todo planning flow [for <bucket>]", "plan to implement <TODO items>", "use the planning system
   to schedule these", "pick a plan to execute", "execute the next plan [in order]", "execute plan X", "drain the plans
   [and keep monitoring]", "monitor for complete plans", "land the complete plans", "review the plans", "show/check for
-  blocked plans", "release plan X", "(un)hold plan X", "plan help"): `plans/AGENTS.md`. Fence: every planning flow
-  starts on a clean working copy of the latest `main`, after reconciling any recorded claim of its own (a dirty working
-  copy belonging to that claim is resumed or reset, not reported); any other dirty working copy aborts the flow with a
-  report; see also "Unattended runs".
+  blocked plans", "release plan X", "(un)hold plan X", "(un)expedite plan X", "plan help"): `plans/AGENTS.md`. Fence:
+  every planning flow starts on a clean working copy of the latest `main`, after reconciling any recorded claim of its
+  own (a dirty working copy belonging to that claim is resumed or reset, not reported); any other dirty working copy
+  aborts the flow with a report; see also "Unattended runs".
 - **Review feedback** (recording it, commissioning a review that feeds the queue, "triage review feedback", "execute
   triage outcomes"): `review_feedback_queue/AGENTS.md`. Fence: triage is persistent; "fix this", "yes", "agreed" during
   it are decisions to record, not permission to edit; execution needs a separate command that names it. A fix of a

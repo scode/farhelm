@@ -1249,25 +1249,26 @@ systemd or SSH substrate ran.
 - `bash scripts/test-plans-watch.sh` — drives the plans monitor's watcher (`scripts/plans-watch.sh`) against a strict
   stub `gh` that runs the watcher's own `jq` filter over GitHub-shaped tree listings: change detection, baselines read
   from a commit, the wake check that keeps claims from waking idle executors and the role it is passed (`executor`,
-  `lander`, or the landing monitor's mid-round `lander-blocks`), the idle cap, retried and persistent failures,
-  malformed and truncated responses, hung requests, argument errors, and prompt exit on SIGTERM without leaving children
-  behind. Run it, with `shellcheck` on both scripts, when either changes; under a minute, no network, needs `jq`.
+  `lander`, or the landing monitor's mid-round `lander-blocks`), the idle cap, retried and persistent failures, recovery
+  from malformed responses, truncated responses, hung requests, argument errors, and prompt exit on SIGTERM without
+  leaving children behind. Run it, with `shellcheck` on both scripts, when either changes; under a minute, no network,
+  needs `jq`.
 - `python3 scripts/test-plans-queue.py` — the plans queue script (`scripts/plans-queue.py`), which is the lock that
   keeps concurrent plan executors off each other's plans: its line grammar, every state transition and refusal, the
   invariants between a state and its files, the rules a planning PR must keep, the wake check for each role (the landing
-  monitor's mid-round role waking for new blocks only), the pass count that bounds how long picking can skip a plan for
-  conflicts, `status`'s flags and that it reads no logs and judges no claim by its age, and the compare-and-swap loop
-  against an in-memory GitHub that injects racing writers and lost responses. One case runs the real `dprint` when it is
-  on PATH, which downloads dprint's plugins if its cache is cold. Run it when the script changes; seconds, no other
-  network. Changes to queue line or section parsing also run the TODO picker and landing Python tests below.
+  monitor's mid-round role waking for new blocks only), overdue pass counts, expedited claims and reservations,
+  `status`'s flags and that it reads no logs and judges no claim by its age, and the compare-and-swap loop against an
+  in-memory GitHub that injects racing writers and lost responses. One case runs the real `dprint` when it is on PATH,
+  which downloads dprint's plugins if its cache is cold. Run it when the script changes; seconds, no other network.
+  Changes to queue line or section parsing also run the TODO picker and landing Python tests below.
 - `python3 -B scripts/plans-landing/test-landing.py`, `deno check scripts/plans-landing/idle-watch.ts`,
   `deno test -A scripts/plans-landing/idle-watch.ts` and `shellcheck scripts/plans-landing/notify.sh` — the landing
   monitor's round tooling (`scripts/plans-landing/README.md`): importing the landing tool with postponed dataclass
   annotations (check the Python command on 3.14 when changing its loader), the log edits a resume relies on (Status and
   entry sharing one stamp, a stopped monitor's Status refused, the claim line replaced once or refused), the monitor log
-  and round files living in the agent records' `landing` and `round/<n>` records, the records pushes before each
-  GitHub-changing step and a failed push stopping the command before it (against an injected stand-in for
-  `cargo xtask records` and the queue script, never the real tool), the round files and their `r<n> started` and
+  and round files living in the agent records' `landing` and `round/<n>` records, round-end reservations, the records
+  pushes before each GitHub-changing step and a failed push stopping the command before it (against an injected stand-in
+  for `cargo xtask records` and the queue script, never the real tool), the round files and their `r<n> started` and
   `r<n> ended` log entries in the shape the plan-status skill parses, the claim check before every push and merge (exact
   slug and claim id), the landing notes' placeholder and line-length rules, the review page's escaping, overview table,
   decision callouts, effort-first grouping and single per-effort decision after TODO removal, the council's opinion

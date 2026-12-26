@@ -42,6 +42,7 @@ import json
 import pathlib
 import random
 import re
+import secrets
 import signal
 import socket
 import subprocess
@@ -167,8 +168,8 @@ class Landed:
 class LineFile:
     """A one-line-per-plan file (INDEX.md or REPORTS.md) split into its free-text header and its lines, in order.
 
-    Everything before the first `- [` line is the header and is preserved byte for byte. After that, every non-blank
-    line must be a well-formed line of the file's grammar. A line that is not is reported by its parser and kept
+    Everything before the first `- [` line is the header. Only Index's priority line is managed. After that, each
+    non-blank line must follow the file's grammar. A line that does not is reported by its parser and kept
     verbatim, in place, as a string among the parsed entries, so that moving some other plan never silently deletes or
     reorders it: the problem stays visible until a person fixes it, and the line may be a plan someone mistyped.
     """
@@ -191,11 +192,44 @@ class LineFile:
 
     def render(self) -> str:
         lines = [item if isinstance(item, str) else item.render() for item in self.items]
-        return self.header + "".join(line + "\n" for line in lines)
+        return self.header + self.metadata() + "".join(line + "\n" for line in lines)
+
+    def metadata(self) -> str:
+        """Only the queue tracks scheduling metadata. Reports keep the original summary."""
+        return ""
 
 
+@dataclasses.dataclass(frozen=True)
+class Expedite:
+    """One maintainer request. The ticket identifies one uninterrupted wait across a landing round."""
+
+    slug: str
+    mode: str = "expedited"
+    ticket: str = dataclasses.field(default_factory=lambda: secrets.token_hex(8))
+    stalled: bool = False
+
+
+@dataclasses.dataclass
 class Index(LineFile):
     """INDEX.md: every plan that has not landed (or been abandoned), with its state. `items` holds Entry lines."""
+
+    priority: Expedite | None = None
+
+    def waiting(self) -> Expedite | None:
+        """A parked plan must never prevent its prerequisites or other runnable work from starting."""
+        if self.priority:
+            entry = self.find(self.priority.slug)
+            if entry and entry.state == "pending" and not any(self.find(d) for d in entry.deps):
+                return self.priority
+        return None
+
+    def metadata(self) -> str:
+        """Older queue readers preserve the marker as free text above the first plan."""
+        if self.priority:
+            p = self.priority
+            suffix = " stalled" if p.stalled else ""
+            return f"Priority: {p.slug} {p.mode} {p.ticket}{suffix}\n"
+        return ""
 
 
 class Reports(LineFile):
@@ -297,7 +331,21 @@ def parse_index(text: str) -> tuple[Index, list[str]]:
             keep(line)
             continue
         items.append(Entry(state=state, slug=slug, summary=summary, deps=deps, claim=claim))
-    return Index(header=header, items=items), problems
+    priority = None
+    for raw in header.splitlines(keepends=True):
+        if raw.startswith("Priority:"):
+            match = re.fullmatch(
+                r"Priority: ([a-z0-9][a-z0-9-]*) (expedited|reserved) ([0-9a-f]{16})( stalled)?\n", raw
+            )
+            if not match or priority:
+                problems.append("INDEX.md: malformed or duplicate priority")
+                continue
+            priority = Expedite(match[1], match[2], match[3], bool(match[4]))
+            header = header.replace(raw, "", 1)
+    index = Index(header, items, priority)
+    if priority and not index.find(priority.slug):
+        problems.append("INDEX.md: priority names a missing plan")
+    return index, problems
 
 
 # --- Plan file sections -------------------------------------------------------------------------------------------
@@ -605,6 +653,8 @@ def base_violations(base: Snapshot, tree: Snapshot) -> list[str]:
     base_index, _ = parse_index(base.read(INDEX_PATH)) if INDEX_PATH in base.files else (Index("", []), [])
     tree_index, _ = parse_index(tree.read(INDEX_PATH)) if INDEX_PATH in tree.files else (Index("", []), [])
     found = []
+    if base_index.priority != tree_index.priority:
+        found.append("only the queue script may change priority")
     for old in base_index.entries:
         new = tree_index.find(old.slug)
         if new is None:
@@ -887,6 +937,8 @@ class Request:
     merged: list[int] = dataclasses.field(default_factory=list)
     hold: bool = False
     today: str = ""
+    ticket: str | None = None
+    independent_of: str | None = None
 
 
 def _entry(index: Index, slug: str) -> Entry:
@@ -986,8 +1038,47 @@ def plan_transition(req: Request, snap: Snapshot, gh: GitHub) -> Change:
         return Change(writes=writes, message=message, touched=touched)
 
     # --- Verbs on a plan in INDEX.md -------------------------------------------------------------------------------
+    waiting = index.waiting()
+    if req.verb == "unexpedite":
+        # An older copy of the script can remove a landed plan without clearing the header.
+        if not index.priority or index.priority.slug != req.slug:
+            raise Precondition(f"{req.slug} does not have priority")
+        index.priority = None
+        message = f"chore(plans): unexpedite {req.slug}\n"
+        return Change(writes={INDEX_PATH: index.render()}, message=message, touched=touched)
+    if req.verb in ("reserve", "flag-stall"):
+        # Both writers can race cancellation, a retry or a lost response. Neither owns the next wait.
+        if not waiting or waiting.slug != req.slug or waiting.ticket != req.ticket:
+            raise Precondition("the expedited wait is no longer current")
+        if req.verb == "reserve":
+            if waiting.mode == "reserved":
+                raise Precondition("already reserved")
+            index.priority = dataclasses.replace(waiting, mode="reserved")
+            message = f"chore(plans): reserve the next claim for {req.slug}\n"
+        else:
+            # Only the winner notifies. Keep this bit across reservation so one stall generates one alert.
+            if waiting.stalled:
+                raise Precondition("stall already reported")
+            index.priority = dataclasses.replace(waiting, stalled=True)
+            message = f"chore(plans): flag a stall for {req.slug}\n"
+        return Change(writes={INDEX_PATH: index.render()}, message=message, touched=touched)
     entry = _entry(index, req.slug)
-    if req.verb == "claim":
+    if req.verb == "expedite":
+        _require(entry, ("pending",))
+        if index.priority:
+            raise Precondition(f"{index.priority.slug} already has priority")
+        if any(index.find(d) for d in entry.deps):
+            raise Precondition(f"{req.slug} still waits on dependencies")
+        index.priority = Expedite(req.slug)
+        message = f"chore(plans): expedite {req.slug}\n"
+    elif req.verb == "claim":
+        if waiting and waiting.slug != req.slug:
+            if waiting.mode == "reserved":
+                raise Precondition(f"next claim reserved for {waiting.slug}")
+            # A planning PR can revise the expedited goal while an executor is comparing it with another plan.
+            # Bind that judgment to the goal's blob so unrelated commits do not invalidate it on every retry.
+            if req.independent_of != f"{waiting.slug}@{snap.files.get(plan_path(waiting.slug))}":
+                raise Precondition(f"recheck independence from expedited {waiting.slug} before claiming")
         _require(entry, ("pending",))
         waiting = [d for d in entry.deps if index.find(d) is not None]
         if waiting:
@@ -1087,6 +1178,12 @@ def plan_transition(req: Request, snap: Snapshot, gh: GitHub) -> Change:
     else:
         raise Usage(f"unknown verb {req.verb}")
 
+    if index.priority and index.priority.slug == req.slug:
+        if req.verb in ("landed", "abandon"):
+            index.priority = None
+        elif req.verb in ("claim", "hold"):
+            # Keep the preference on a retry, but a previous round cannot reserve a new wait.
+            index.priority = Expedite(req.slug)
     writes[INDEX_PATH] = index.render()
     return Change(writes=writes, message=message, touched=touched)
 
@@ -1260,8 +1357,8 @@ def wake_check(gh: GitHub, baseline: str, ref: str, role: str = "executor") -> b
     be picked; the filter cannot see PRs and wakes for every block, which are rare. A hold wakes for the same reason
     when it comes from a release, and also when it parks a pending plan: picking does not start work that conflicts
     with an overdue plan, so holding an overdue one can free the plans it held back. Holds are the maintainer's
-    own actions and rare, so waking for every one costs little. Plans leaving eligibility by being claimed never wake
-    it, and neither do deliveries, landing claims, or anything that only touches REPORTS.md or the reports.
+    own actions and rare, so waking for every one costs little. Changing active priority wakes executors, including
+    when claiming the preferred plan frees other work. Ordinary claims, deliveries and landing claims do not.
 
     A lander wakes when a plan is complete now with a report it was not complete with at the baseline. Comparing the
     report, not just the state, matters when the baseline is older than the last delivery: a plan that was complete at
@@ -1302,7 +1399,13 @@ def wake_check(gh: GitHub, baseline: str, ref: str, role: str = "executor") -> b
             e.state == "complete" and (e.slug, after.files.get(report_path(e.slug))) not in was_complete
             for e in new.entries
         )
-    if old_problems != new_problems:
+
+    def admission(index: Index) -> tuple[str, str, str] | None:
+        """Reporting a stall changes no pick. Waking every executor to report it again is expensive."""
+        p = index.waiting()
+        return (p.slug, p.mode, p.ticket) if p else None
+
+    if old_problems != new_problems or admission(old) != admission(new):
         return True
     if {e.slug for e in old.entries} - {e.slug for e in new.entries}:
         return True
@@ -1463,7 +1566,8 @@ def status(gh: GitHub, branch: str) -> dict:
     absent. Landed plans awaiting review are listed after the queue.
 
     Each eligible pending plan and each blocked plan also carries its pass count and whether that makes it overdue
-    (`count_passes`), which picking uses to bound how long a conflicting plan can be passed over.
+    (`count_passes`), which picking uses to discourage repeated passes. Priority stays visible through execution
+    for resolving claim races. Only a plan with a ticket currently restricts admission.
     """
     head = gh.head(branch)
     snap, _ = remote_snapshot(gh, head, {})
@@ -1485,6 +1589,13 @@ def status(gh: GitHub, branch: str) -> dict:
             "open_prs": prs,
             "flags": [],
         }
+        if index.priority and index.priority.slug == entry.slug:
+            item["priority"] = index.priority.mode
+            if index.waiting():
+                item["ticket"] = index.priority.ticket
+                item["stalled"] = index.priority.stalled
+                if index.priority.mode == "expedited":
+                    item["independent_of"] = f"{entry.slug}@{snap.files.get(plan_path(entry.slug))}"
         # Passes are reported only for plans that are waiting their turn: eligible pending ones and blocked ones.
         # Overdue is a field, not a flag: flags are for a person or the monitor to look at, and this one is for
         # executors' picking.
@@ -1535,6 +1646,12 @@ def render_status(data: dict) -> str:
     for plan in data["plans"]:
         state = plan["state"] + (f" {plan['claim']}" if plan["claim"] else "")
         parts = [f"[{state}] {plan['slug']}"]
+        if "priority" in plan:
+            parts.append(plan["priority"] if "ticket" in plan else "priority suspended")
+            if "ticket" in plan:
+                parts.append(f"ticket {plan['ticket']}" + (" (stall reported)" if plan["stalled"] else ""))
+            if "independent_of" in plan:
+                parts.append(f"--independent-of {plan['independent_of']}")
         if plan["deps_waiting"]:
             parts.append("waits on " + ", ".join(plan["deps_waiting"]))
         if "passes" in plan:
@@ -1603,6 +1720,10 @@ def build_parser() -> argparse.ArgumentParser:
     wk.add_argument("--for", dest="role", choices=WAKE_ROLES, default="executor", help="whose wake-ups to filter")
 
     for verb, needs_claim, text_flag in (
+        ("expedite", False, None),
+        ("unexpedite", False, None),
+        ("reserve", False, None),
+        ("flag-stall", False, None),
         ("claim", True, None),
         ("unclaim", True, None),
         ("block", True, "--question"),
@@ -1620,6 +1741,10 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         p = sub.add_parser(verb)
         p.add_argument("slug")
+        if verb in ("reserve", "flag-stall"):
+            p.add_argument("--ticket", required=True)
+        if verb == "claim":
+            p.add_argument("--independent-of", help="expedited plan judged independent under the picking rules")
         if needs_claim:
             p.add_argument(
                 "--claim", required=True, help="six lowercase hex characters, chosen by the executor or the monitor"
@@ -1737,6 +1862,8 @@ def main(
             merged=_parse_numbers(getattr(args, "merged", None)),
             hold=getattr(args, "hold", False),
             today=datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
+            ticket=getattr(args, "ticket", None),
+            independent_of=getattr(args, "independent_of", None),
         )
         commit = apply(gh, req, args.branch, formatter, sleep=sleep)
         print(commit)

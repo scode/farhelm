@@ -20,7 +20,8 @@ comparison, which went on naming an earlier round's. Everything that varies is a
   replacement monitor finds them there without any restore step: `plans.txt` (one line per plan: slug, then its
   bookmarks bottom to top), `base.txt` (the main commit `queue status` printed at the round's start), `prs.txt` (slug,
   then `pr:bookmark` pairs bottom to top), `tested_commits.txt` (`commit bookmark` per bookmark, as the round's checks
-  tested it) and `notes/`. `plans.txt` marks a round as started, so `round-start` refuses a number whose record
+  tested it), optional `expedite.txt` (slug and ticket at round start) and `notes/`.
+  `plans.txt` marks a round as started, so `round-start` refuses a number whose record
   already holds one.
 - `--scratch DIR` (on `diffs` only): the round's scratch directory, for the bulky outputs (`diffs/`) that never go
   into a record. It must not be inside the record's directory.
@@ -35,8 +36,8 @@ Pushes follow the records rule (`plans/.agents/landing.md`): the records are pus
 changes GitHub, so the remote copy of the monitor's reasoning never lags what GitHub shows. `claim` and `claim-land`
 push before `queue start-landing`, `land` at the start of each PR's turn (before its retarget, push, ready and merge),
 `record` before `queue landed`, `land-docs-prs` before each PR it pushes, opens and lands (the `landing` record alone,
-since no round applies), and `round-end` once at the round's end. Every other command pushes nothing. A failed push
-stops the command with exit 1 before the GitHub step it guards: Cloudflare is assumed available, so there is no
+since no round applies), and `round-end` before any reservation and at the end. Every other command pushes nothing.
+A failed push stops the command with exit 1 before the GitHub step it guards: Cloudflare is assumed available, so there is no
 fallback, and the flow stops and notifies instead. The records command is `cargo xtask records` unless a caller injects
 another (tests do; see `main`).
 
@@ -358,14 +359,15 @@ def cmd_round_start(ctx: Ctx, args) -> None:
             print(f"{slug}: complete with no plan bookmarks; act on its status flag instead", file=sys.stderr)
             continue
         lines.append(f"{slug} {' '.join(names)}")
-    write_round_start(ctx, args.round, status["head"], lines)
+    waiting = next((p for p in status["plans"] if p.get("priority") == "expedited" and "ticket" in p), None)
+    write_round_start(ctx, args.round, status["head"], lines, waiting)
     print(f"round {args.round} record {rd}")
     print(f"head {status['head']}")
     print("\n".join(lines) if lines else "no [complete] plans: the round is over")
 
 
-def write_round_start(ctx: Ctx, number: int, head: str, lines: list[str]) -> None:
-    """Record a round's start: the `r<n> started` History entry, then `notes/`, `base.txt`, and `plans.txt` last.
+def write_round_start(ctx: Ctx, number: int, head: str, lines: list[str], waiting: dict | None = None) -> None:
+    """Record the round snapshot, including any expedited wait, before publishing the start marker `plans.txt`.
 
     Called only once the fetch and status succeeded, so a failure before it leaves nothing behind. The log entry comes
     before `plans.txt` on purpose: a crash in between leaves an entry without a started round, and rerunning the same
@@ -376,6 +378,13 @@ def write_round_start(ctx: Ctx, number: int, head: str, lines: list[str]) -> Non
     append_history(ctx.log, round_entry(number, "started", head), refresh_status=False)
     (rd / "notes").mkdir(exist_ok=True)
     (rd / "base.txt").write_text(head + "\n", encoding="utf-8")
+    # A block alone can wake the monitor. An empty round gives no time for independent work.
+    # A retry after a partial start may have a different queue snapshot. Never inherit its ticket.
+    ticket = rd / "expedite.txt"
+    if waiting and lines:
+        ticket.write_text(f"{waiting['slug']} {waiting['ticket']}\n", encoding="utf-8")
+    else:
+        ticket.unlink(missing_ok=True)
     (rd / "plans.txt").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
 
 
@@ -702,6 +711,19 @@ def cmd_assemble_notes(ctx: Ctx, args) -> None:
 # --- Round end ------------------------------------------------------------------------------------------------------
 
 
+def reserve_after_round(ctx: Ctx, number: int) -> None:
+    """Reserve only a wait observed at round start. A resumed monitor can safely replay this before logging the end."""
+    path = ctx.round_dir(number) / "expedite.txt"
+    if not path.exists():
+        return
+    slug, ticket = path.read_text(encoding="utf-8").split()
+    ctx.push_records(f"round {number}: check priority for {slug}", number)
+    result = ctx.queue("reserve", slug, "--ticket", ticket)
+    # Exit 10 means the original wait ended or a previous attempt already reserved it.
+    if result.returncode not in (0, 10):
+        raise Refusal(f"queue reserve failed ({result.returncode}): {result.stderr.strip()[-400:]}")
+
+
 def cmd_round_end(ctx: Ctx, args) -> None:
     """Back to a clean main, abandon the local copies of the round's landed PR heads, append `r<n> ended` to the
     monitor log, push the records once more, and show what the next step needs: `jj status`, the checkout's size
@@ -712,7 +734,8 @@ def cmd_round_end(ctx: Ctx, args) -> None:
     are abandoned, and never an ancestor of the working copy. A round PR that is not merged refuses the whole step
     unless `--skip-unmerged` says the round left it open on purpose (a blocked plan); its head is then kept.
 
-    The push comes after the cleanup, so a refusal there leaves it for the rerun, and before the closing status, so a
+    Reserve before logging the end so a failed reservation leaves a resumable round.
+    The final push comes after the cleanup, so a refusal there leaves it for the rerun, and before the closing status, so a
     status that fails cannot skip it. It carries what the round recorded after its last GitHub change (the last
     landing's log entries, blocks left for the maintainer, notifications sent), which a replacement monitor would
     otherwise repeat.
@@ -738,6 +761,7 @@ def cmd_round_end(ctx: Ctx, args) -> None:
         if listed:
             ctx.jj("abandon", revset)
         print("abandoned", len(listed))
+    reserve_after_round(ctx, args.round)
     # The entry goes in before the push so the push carries it. A rerun after a failed push appends it again, which
     # is harmless: readers take the newest `rN` entry.
     append_history(ctx.log, round_entry(args.round, "ended"), refresh_status=False)
