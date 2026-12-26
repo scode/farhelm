@@ -71,8 +71,8 @@ verbs write, and the dormant running-agent prompt path. What callers and agents 
 
 **Host verbs**
 
-- R-GPVEN: Before any card the helm resolves the host by display name, refuses this machine and the asking session's own
-  host, and canonicalizes a new alias so the card shows what will be stored.
+- R-GPVEN: Before showing a card the helm resolves the host by display name and canonicalizes a new alias. For this
+  machine and the asking session's own host, only removal is refused without a card. Edits still need approval.
 - R-KVPYX: An edit holds the host write lock (plus the provisioning lock first for an alias change); a remove takes the
   provisioning lock without waiting, so a busy host is refused promptly.
 - R-JRAN7: The appearance write takes icon and color together, writing back the unedited one from the protected read.
