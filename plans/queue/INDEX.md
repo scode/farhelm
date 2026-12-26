@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `agent-commands-answer-cleanly.md` — Make agents' `farhelm` commands return their answer, name the real reason for a refusal and show hidden characters in JSON.
 - [complete] `direct-agent-reply-spacing.md` — Keep each reply’s bullet and age beside its first line in the Farhelm interface.
 - [in-flight d0518e] `direct-agent-usage.md` — Show reported context usage beside the prompt in Antigravity (Farhelm).
-- [pending] `form-multiline-defaults.md` — Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms while keeping unsafe characters and formatted-field line breaks rejected.
+- [in-flight ab5adc] `form-multiline-defaults.md` — Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms while keeping unsafe characters and formatted-field line breaks rejected.
 - [pending] `provisioning-tests-need-binary.md` — Move the three real host install, update and uninstall tests to the `farhelm` crate so Cargo always builds a fresh binary and they never silently skip.
 - [pending] `dim-blocked-question-actions.md` — Dim blocked Antigravity question-form action buttons, brighten them after the safety pause, explain open approval dialogs, and share the guard with permission requests.
 - [pending] `file-link-refusal-advice.md` — Give closed-preview file-link click refusals accurate hover-again advice and preserve repeat-click explanations in terminals and conversations.
