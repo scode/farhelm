@@ -254,27 +254,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   From plans `deletes-finish-or-say-why` and `tab-closes-ask-and-report`. Plan:
   `plans/queue/close-and-delete-frozen-shell-tabs.md`.
 
-- **Spell out hidden and direction-changing characters in New session's name field.** Match Clone, Replace with, New
-  session's folder field, and the template editor so invisible and direction-changing characters are spelled out while
-  editing New session's session name field while leaving an unedited name's original characters intact. Check whether
-  New session's conversation ID field should do the same unless there is a deliberate reason to keep it raw. From plan
-  `folders-stay-with-their-machine`. Plan: `plans/queue/launcher-and-template-form-polish.md`.
-
-- **Keep Approvals ticked in Save as template across a same-default agent switch.** When the user chooses a safe
-  approvals level (such as Guarded) and switches to another agent that shares that same default and keeps it selected on
-  screen, keep Approvals ticked in Save as template instead of dropping the record of that choice. Keep passive defaults
-  unticked, clear the tick when switching agents changes the displayed level, and never carry an agent's built-in YOLO
-  default across agents. Decide during planning whether levels restored from Clone or Restart with should also keep the
-  tick across a same-default switch or only hand-clicked choices should. From plan `folders-stay-with-their-machine`.
-  Plan: `plans/queue/launcher-and-template-form-polish.md`.
-
-- **Refuse saving a mismatched host and folder in Save as template after a machine change.** Apply the same
-  machine-change check as Launch when opening Save as template from a form whose folder belongs to a previous machine
-  (for example after a failed launch left the form open while the host was replaced), preventing the replacement host
-  and old folder from being saved together until the user re-chooses the host or folder or unticks one of them. Keep an
-  already-open Save as template panel anchored to the machine identity and folder it captured when it opened. From plan
-  `folders-stay-with-their-machine`. Plan: `plans/queue/launcher-and-template-form-polish.md`.
-
 - **Fix dangling colons and incomplete consequence wording in bulk confirmation rows and two titleless prompts.**
   Rewrite bulk Restart/Replace, Delete, and Stop confirmation rows together so every row is a complete sentence stating
   what happens to that session—with no dangling colons (such as "Delete anyway:" or "Restarting resumes the
@@ -520,27 +499,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   changes in the interim so confirming "Close Terminal 2?" can never end the shell now labeled Terminal 1
   (`review_feedback_queue/close-question-names-renumbered-tab.md`). From plan `tab-closes-ask-and-report`. Plan:
   `plans/queue/shell-tab-numbers-guard-and-wording.md`.
-
-- **Show the red permission-escalation banner whenever a template resets permissions to a riskier agent default.**
-  Revisit the permission-escalation rule across template application so any net move from a safer permission mode to a
-  riskier one through an agent's default — including a single reset template without an agent switch — shows the red
-  warning banner with **Undo** and a clear reason explaining that a template reset permissions to that agent's default.
-  Suppress the red banner only when a template names the final permission mode explicitly. From plan
-  `templates-apply-what-they-show`. Plan: `plans/queue/launcher-and-template-form-polish.md`.
-
-- **Compute the launcher's changed-settings notice from the net before-and-after form.** Instead of keeping leftover
-  notices from intermediate agent switches, compute the changed-settings notice from the net difference between the form
-  before templates are applied and the final form after. Explain each real net change (including cleared model or effort
-  settings lost during a round trip) accurately for the final agent, and omit the permission line when the red banner
-  already explains the permission change. From plan `templates-apply-what-they-show`. Plan:
-  `plans/queue/launcher-and-template-form-polish.md`.
-
-- **Switch to auto-numbering when a template supplies a numbered base name matching an existing exact name.** Whenever a
-  template changes a checkout name from a typed exact name or a fixed, non-numbered template name to an auto-numbered
-  base name, include the auto-numbered state in the preview check and switch into auto-numbering so an existing
-  name-taken conflict advances straight to a free numbered name (such as `docs-2`) even when the text did not change.
-  Keep the current number when reapplying the same already-numbered base. From plan `templates-apply-what-they-show`.
-  Plan: `plans/queue/launcher-and-template-form-polish.md`.
 
 - **Run existing process-tracking and cleanup unit tests in automated macOS CI checks.** Add `farhelm-supervisor`'s
   existing `procs::` and `service::sweep::` unit tests to the automated macOS checks in `.github/dist-build-setup.yml`

@@ -96,8 +96,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
   offered row asks for a harness first when none is chosen, and an effort word waits for a model list its agent still
   needs (detail).
 - R-VPVPC: Invalid `gh:` input cannot launch a hidden existing directory.
-- R-ZN25R: Host, installation, destination, title, agent or observed configuration changes invalidate an undispatched
-  checkout preview; late responses cannot restore it or steal focus.
+- R-ZN25R: Host, installation, destination, title, title auto-numbering state, agent or observed configuration changes
+  invalidate an undispatched checkout preview; late responses cannot restore it or steal focus.
 - R-WRWWN: A search result from an arriving background update may take effect before the next frame (accepted).
 
 **Enter, Escape and vanished choices**
@@ -442,6 +442,12 @@ test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_gh_query_holds_lau
 ### R-ZN25R: What invalidates a checkout preview
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_matching_template_base_rechecks_a_taken_exact_name,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_restored_before_redraw_gets_its_own_preview,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_restored_after_a_folder_detour_gets_its_own_preview,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_fixed_name_mid_batch_starts_a_fresh_preview_for_the_same_base,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_matching_an_exhausted_candidate_gets_a_new_preview,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_taken_exact_name_reply_before_redraw_cannot_advance_a_new_base,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::what_a_preview_answers_for_asks_again_and_late_answers_never_apply
 
 ### R-WRWWN: Background updates and the next frame

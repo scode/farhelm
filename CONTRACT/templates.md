@@ -48,7 +48,8 @@ template commands are in the agent CLI parts.
 - R-82KPV: An environment target in a template uses a separate immutable recipe name and place and never reinterprets a
   host identity string.
 - R-SAH4H: A launch after applying templates equals the same hand-edited launch for remembered defaults and recent
-  setups; choices count as explicit selection.
+  setups. Choices count as explicit selection. A template invalidates a pending checkout preview on the same changes as
+  a hand edit, including a change in title auto-numbering policy (R-ZN25R).
 - R-DAS1X: In a managed checkout a template-supplied base name shows resolved with a "From template · numbered if taken"
   pill; typing a name disables numbering.
 
@@ -285,9 +286,17 @@ review
 ### R-SAH4H: Templates leave the same trace as hand edits
 
 Managed-checkout previews additionally apply a template base name's numbering policy. A template that changes host,
-installation, destination, title or agent invalidates a pending checkout preview as the equivalent hand edit does.
+installation, destination, title, title auto-numbering policy or agent invalidates a pending checkout preview as the
+equivalent hand edit does (R-ZN25R).
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_matching_template_base_rechecks_a_taken_exact_name,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_restored_before_redraw_gets_its_own_preview,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_restored_after_a_folder_detour_gets_its_own_preview,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_fixed_name_mid_batch_starts_a_fresh_preview_for_the_same_base,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_matching_an_exhausted_candidate_gets_a_new_preview,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_taken_exact_name_reply_before_redraw_cannot_advance_a_new_base,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::an_exact_name_restarts_numbering_when_the_base_returns, review
 
 ### R-DAS1X: The template name pill in a managed checkout
 

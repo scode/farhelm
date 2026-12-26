@@ -10,6 +10,7 @@
 use std::time::Duration;
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
+use farhelm_proto::launcher::TemplateNameKind;
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, HostStateView, HostView, KeyedEntry,
 };
@@ -70,7 +71,7 @@ fn the_destination_switch_keeps_the_folder_and_typed_text_never_chooses() {
     draft.choose_repository(repo("acme", "bar"));
     let checkout = draft.checkout.clone().unwrap();
     assert_eq!(checkout.repo, Some(repo("acme", "bar")));
-    assert_eq!(checkout.chosen, 1);
+    assert_eq!(draft.preview_generation, 1);
     assert_eq!(checkout.field_text(), "acme/bar");
     draft.choose_destination(DestinationKind::Checkout);
     assert_eq!(
@@ -81,7 +82,7 @@ fn the_destination_switch_keeps_the_folder_and_typed_text_never_chooses() {
     draft.edit_repository_query("acme/ba".into());
     let checkout = draft.checkout.clone().unwrap();
     assert_eq!(
-        (checkout.repo, checkout.chosen),
+        (checkout.repo, draft.preview_generation),
         (None, 1),
         "typing drops the choice"
     );
@@ -104,7 +105,7 @@ fn a_picked_folder_ends_checkout_mode_and_each_choice_counts() {
     draft.choose_tab(Tab::Command);
     draft.choose_repository(repo("acme", "bar"));
     draft.choose_repository(repo("acme", "bar"));
-    assert_eq!(draft.checkout.as_ref().map(|c| c.chosen), Some(2));
+    assert_eq!(draft.preview_generation, 2);
     draft.edit_folder("/srv".into());
     assert_eq!(draft.destination_kind(), DestinationKind::Folder);
     assert_eq!(draft.folder.value(), "/srv");
@@ -1059,8 +1060,7 @@ fn a_refused_preview_says_why_and_shows_no_path(cx: &mut TestAppContext) {
     assert_eq!(to(&sent(&mut helm, cx), "/api/sessions").len(), 1);
 }
 
-/// R-ZN25R: "Host, installation, destination, title, agent or observed configuration changes invalidate an undispatched
-/// checkout preview; late responses cannot restore it or steal focus." Specified, one preview out at a time throughout:
+/// R-ZN25R requires stale previews to leave the current destination and focus alone. With one preview out at a time,
 /// a name typed while the first preview is out sends nothing until it answers; that late answer is not shown, and the
 /// preview for the new name goes out at once; an agent-choice edit after the second answers asks again; a revision
 /// observed higher than the answer's asks again, and an answer older than it is refused as stale; the host reconnecting
@@ -1654,6 +1654,164 @@ fn a_taken_clone_name_is_previewed_again_with_the_next_suffix(cx: &mut TestAppCo
         "source-clone-2"
     );
     assert_eq!(checkout_folder(cx), "/work/bar-source-clone-2");
+}
+
+/// A cached refusal for an exact name would strand the matching template base on "taken". Change only the policy
+/// and require a fresh preview of `docs` before the launcher can show `docs-2` and explain the suffix (R-M7QSN).
+#[gpui::test]
+fn a_matching_template_base_rechecks_a_taken_exact_name(cx: &mut TestAppContext) {
+    let (mut helm, cx) = checkout_open(cx);
+    edit(cx, |draft| draft.choose_repository(repo("acme", "bar")));
+    answer_preview(&mut helm, cx, 200, preview_reply("/work/bar-1", "bar-1", 3));
+
+    for exact in [None, Some(TemplateNameKind::Fixed)] {
+        edit(cx, |draft| draft.set_name("docs".into(), exact));
+        let asked = answer_preview(&mut helm, cx, 409, json!(TAKEN));
+        assert_eq!(asked["title"], "docs");
+        assert_eq!(
+            name_of(cx, "launcher-preview-error").as_deref(),
+            Some(TAKEN)
+        );
+        assert!(cx.debug_bounds("launcher-name-policy").is_none());
+        assert!(to(&sent(&mut helm, cx), PREVIEW).is_empty());
+
+        edit(cx, |draft| {
+            draft.set_name("docs".into(), Some(TemplateNameKind::Base));
+        });
+        let asked = answer_preview(&mut helm, cx, 409, json!(TAKEN));
+        assert_eq!(asked["title"], "docs");
+        let asked = answer_preview(
+            &mut helm,
+            cx,
+            200,
+            preview_reply("/work/bar-docs-2", "bar-docs-2", 3),
+        );
+        assert_eq!(asked["title"], "docs-2");
+        assert_eq!(checkout_folder(cx), "/work/bar-docs-2");
+        assert_eq!(
+            read(cx, |launcher, _, cx| launcher.name.text(cx).to_string()),
+            "docs-2"
+        );
+        assert_eq!(
+            name_of(cx, "launcher-name-policy").as_deref(),
+            Some("From template · numbered if taken")
+        );
+        assert_eq!(
+            name_of(cx, "launcher-name-taken").as_deref(),
+            Some("(docs is taken)")
+        );
+    }
+}
+
+/// Both searches number names, but the last candidate of the first is the base of the second. Reusing the
+/// exhausted search's refusal would leave `docs-50` stuck instead of trying `docs-50-2` (R-M7QSN).
+#[gpui::test]
+fn a_base_matching_an_exhausted_candidate_gets_a_new_preview(cx: &mut TestAppContext) {
+    let (mut helm, cx) = checkout_open(cx);
+    edit(cx, |draft| {
+        draft.choose_repository(repo("acme", "bar"));
+        draft.set_name("docs".into(), Some(TemplateNameKind::Base));
+        for _ in 2..=50 {
+            assert!(draft.advance_checkout_name(&draft.checkout_title()));
+        }
+    });
+    let last = answer_preview(&mut helm, cx, 409, json!(TAKEN));
+    assert_eq!(last["title"], "docs-50");
+    assert_eq!(
+        name_of(cx, "launcher-preview-error").as_deref(),
+        Some(TAKEN)
+    );
+    assert!(to(&sent(&mut helm, cx), PREVIEW).is_empty());
+
+    edit(cx, |draft| {
+        draft.set_name("docs-50".into(), Some(TemplateNameKind::Base));
+    });
+    let first = answer_preview(&mut helm, cx, 409, json!(TAKEN));
+    assert_eq!(first["title"], "docs-50");
+    let next = answer_preview(
+        &mut helm,
+        cx,
+        200,
+        preview_reply("/work/bar-docs-50-2", "bar-docs-50-2", 3),
+    );
+    assert_eq!(next["title"], "docs-50-2");
+    assert_eq!(checkout_folder(cx), "/work/bar-docs-50-2");
+}
+
+/// A reply can reach the launcher after an edit but before the next draw follows it. A refusal for exact `docs`
+/// must leave the new base at `docs` until its own preview answers, even if the folder is now free (R-ZN25R).
+#[gpui::test]
+fn a_taken_exact_name_reply_before_redraw_cannot_advance_a_new_base(cx: &mut TestAppContext) {
+    check_reply_before_name_redraw(cx, None, false);
+}
+
+/// Fixed then base before the next draw restores both the title and the base. A reply for the first search must
+/// neither advance the second nor leave it stuck on the old refusal (R-M7QSN).
+#[gpui::test]
+fn a_base_restored_before_redraw_gets_its_own_preview(cx: &mut TestAppContext) {
+    check_reply_before_name_redraw(cx, Some(TemplateNameKind::Base), false);
+}
+
+/// A folder destination drops the entire checkout. Recreating it for the same repository in the same batch
+/// must still leave the first preview unable to advance the new search.
+#[gpui::test]
+fn a_base_restored_after_a_folder_detour_gets_its_own_preview(cx: &mut TestAppContext) {
+    check_reply_before_name_redraw(cx, Some(TemplateNameKind::Base), true);
+}
+
+/// Hold an exact or numbered preview across the edit that starts a fresh search. Only the fresh reply finds
+/// the folder free, so reusing the old answer would select a different folder or leave no folder at all.
+fn check_reply_before_name_redraw(
+    cx: &mut TestAppContext,
+    initial: Option<TemplateNameKind>,
+    via_folder: bool,
+) {
+    let (mut helm, cx) = checkout_open(cx);
+    edit(cx, |draft| {
+        draft.choose_repository(repo("acme", "bar"));
+        draft.set_name("docs".into(), initial);
+    });
+    let [pending] = &to(&sent(&mut helm, cx), PREVIEW)[..] else {
+        panic!("one preview of the original title");
+    };
+    assert_eq!(pending.body.as_ref().unwrap()["title"], "docs");
+    assert_eq!(draft(cx).name_kind, initial);
+
+    // Deliberately skip edit's notify and settle. The outstanding reply gets the first chance to request a draw,
+    // so the preview tracker still holds the original key when the callback runs.
+    cx.update(|_, cx| {
+        let launcher = layers::last_opened::<super::view::Launcher>(cx).unwrap();
+        launcher.update(cx, |launcher, _| {
+            if initial.is_some() {
+                if via_folder {
+                    launcher.draft.edit_folder("/work".into());
+                    assert!(launcher.draft.checkout.is_none());
+                }
+                launcher
+                    .draft
+                    .set_name("docs".into(), Some(TemplateNameKind::Fixed));
+                assert!(launcher.draft.numbered_base().is_none());
+                if via_folder {
+                    launcher.draft.choose_repository(repo("acme", "bar"));
+                }
+            }
+            launcher
+                .draft
+                .set_name("docs".into(), Some(TemplateNameKind::Base));
+            assert_eq!(launcher.draft.numbered_base().as_deref(), Some("docs"));
+        });
+    });
+    helm.reply(pending.id, 409, Some(json!(TAKEN)));
+    settle(cx);
+    let fresh = answer_preview(
+        &mut helm,
+        cx,
+        200,
+        preview_reply("/work/bar-docs", "bar-docs", 3),
+    );
+    assert_eq!(fresh["title"], "docs");
+    assert_eq!(checkout_folder(cx), "/work/bar-docs");
+    assert_eq!(draft(cx).checkout_title(), "docs");
 }
 
 /// R-3AJV4: "If another create wins the displayed path, Launch reports the conflict and re-previews, never

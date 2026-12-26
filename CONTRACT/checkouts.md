@@ -121,8 +121,9 @@ checkouts-trash part.
 - R-GMNHA: Existing files, directories and symlinks all occupy a checkout name.
 - R-3AJV4: If another create wins the displayed path, Launch reports the conflict and re-previews, never auto-submitting
   or picking another directory; typed and fixed names get no suffix.
-- R-M7QSN: A template base name takes its first free candidate from the base through `-2` to `-50`; past the cap the
-  conflict shows, and a lost race needs another Launch click.
+- R-M7QSN: A template base name takes the first free candidate from the base through `-2` to `-50`. A new base or a
+  switch from an exact name starts a fresh preview. Reapplying the same numbered base on the same host and repository
+  keeps its number. Past the cap the conflict shows, and a lost race needs another Launch click.
 - R-YVWZJ: Clone into the source's repository defaults an untouched copied title to `<title>-clone`, then the lowest
   free `-clone-N` (N ≥ 2); editing the name disables suffixes.
 - R-42FHY: Clone into a different repository, or of a source with no repository, ignores an untouched copied title, and
@@ -644,12 +645,22 @@ test:crates/farhelm-proto/src/github_checkout.rs::explicit_occupied_name_is_refu
 ### R-M7QSN: Template base names
 
 A lost-race base-name launch obtains a new preview and may advance to a later candidate. When a template changes the
-base name's text, the search starts over from the new base.
+base name's text, or switches a typed exact name or a fixed template name to an auto-numbered base name even with
+unchanged text, the search starts over from the base and re-previews so an existing conflict advances to a free numbered
+candidate. Reapplying the same already-numbered base for the same host and repository keeps its current number.
 
 enforced_by:
 test:crates/farhelm-proto/src/github_checkout.rs::checkout_name_sequence_is_bounded_and_freezes_for_reconciliation,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_taken_default_name_moves_on_and_an_exact_one_stays,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_different_base_name_starts_its_own_numbering,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::an_exact_name_restarts_numbering_when_the_base_returns,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_matching_template_base_rechecks_a_taken_exact_name,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_restored_before_redraw_gets_its_own_preview,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_restored_after_a_folder_detour_gets_its_own_preview,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_fixed_name_mid_batch_starts_a_fresh_preview_for_the_same_base,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_matching_an_exhausted_candidate_gets_a_new_preview,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_taken_exact_name_reply_before_redraw_cannot_advance_a_new_base,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_taken_base_name_is_numbered_and_launched_out_of_sight,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_name_equal_to_a_clones_title_starts_its_own_numbering
 
 ### R-YVWZJ: Clone's default name

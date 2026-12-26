@@ -726,10 +726,7 @@ fn replay(
         }
     }
     if let Some(name) = &fields.name {
-        draft.edit_name(name.clone());
         // The fold always records a kind with a name it applied, base when the template named none.
-        if let Some(kind) = applied.name_kind {
-            draft.set_template_name_kind(kind);
-        }
+        draft.set_name(name.clone(), applied.name_kind);
     }
 }
