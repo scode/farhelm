@@ -3264,3 +3264,23 @@ to the maintainer before planning it.
   use.
 - **Decision (2026-12-23):** **Continue**, the same decision as for direct-agent-compact-work-groups above, with no new
   steps.
+
+## Review of direct-agent-antigravity-questions
+
+- **Landed PRs:** [#6059](https://github.com/scode/farhelm/pull/6059/changes),
+  [#6060](https://github.com/scode/farhelm/pull/6060/changes),
+  [#6061](https://github.com/scode/farhelm/pull/6061/changes),
+  [#6065](https://github.com/scode/farhelm/pull/6065/changes).
+- **What was learned:** Antigravity (Farhelm) sessions now show structured question forms in place of the prompt editor
+  for single-choice, multi-choice, text, number, and boolean questions, with multi-step review screens and preservation
+  across reconnects and restarts. Everything ran on Linux against a scripted stand-in; real Antigravity and Mac
+  verification was skipped per the maintainer's review instruction. Two standalone follow-ups remain from the review:
+  allowing ordinary line breaks in suggested default answers for multi-line plain-text fields, and making the three host
+  install/update/uninstall tests (`debug_farhelm()` callers) fail loudly instead of silently skipping when `farhelm` is
+  not built (commit `d827e57d0` / `#6196` already fixed the Rust 1.100 ancestor walk). Dimming blocked `Submit`,
+  `Decline`, and `Cancel question` buttons and explaining open approval dialogs is tracked under the
+  `permission-request-blocked-reason` follow-up.
+- **Decision (2026-12-26):** **Pause** with no new effort-linked TODOs. Keep `Status: open` for now because
+  `direct-agent-adaptive-table-widths`, `direct-agent-compact-prompt`, and `direct-agent-viewport-rendering` still await
+  review and `direct-agent-codex` remains held in the queue. Captured the two standalone follow-ups in `TODO.md`
+  (`## Immediate`, outside this effort).
