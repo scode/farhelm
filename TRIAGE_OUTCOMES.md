@@ -4516,21 +4516,6 @@
   two sentences. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## flicker-alert-test-uses-quiet-baseline.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm should not send a phone alert for a session that needed you only for an instant. The test would
-  pass even if it did, because the first state after turning alerts on never sends one. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/ntfy_tests.rs:1360-1430 turns alerts on and
-  at once sets the session waiting, with no refresh between, so that wait is the silent baseline. The policy test
-  settle_flicker_and_reentry covers the rule in isolation, not the sender. Bucket: `other`. Fits `other`.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Complete one refresh before the first change. About 3 lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-connections.md`
-
 ## replace-says-deleted-source-still-exists.md
 
 - Outcome: `fix spec+code`

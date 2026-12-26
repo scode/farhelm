@@ -1396,6 +1396,10 @@ async fn manager_observations_settle_without_flicker_or_unknown_alerts() {
             .await
             .ok()
             .unwrap();
+        // The first listing after alerts come on is the waiting baseline, which
+        // never alerts. Take it while the session is not waiting, so the flicker
+        // below is a spell of its own that could alert.
+        harness.refresh_to_completion(host).await;
         let change = |status: SessionStatus| {
             harness.fleet.edit(host, |script| {
                 script.sessions[0].status = status;
@@ -1409,12 +1413,16 @@ async fn manager_observations_settle_without_flicker_or_unknown_alerts() {
         tokio::time::advance(SETTLE).await;
         tokio::time::resume();
         harness.refresh_to_completion(host).await;
+        // Only a waiting look sends an alert, so a flicker kept by mistake is
+        // sent on the next one, where it has long settled. This new wait has not.
+        // The alert is posted in the background and can still be on its way at
+        // this check; the last part of the test reads the first one to arrive.
+        change(SessionStatus::Waiting);
+        harness.refresh_to_completion(host).await;
         assert!(
             server.received.lock().unwrap().is_empty(),
             "flickering spell sent an alert"
         );
-        change(SessionStatus::Waiting);
-        harness.refresh_to_completion(host).await;
         // The helper proves a prior refresh completed by starting its successor.
         // Make that successor Unknown before advancing time: an already-drained
         // Waiting reply would otherwise legitimately settle during the clock jump.
