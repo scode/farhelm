@@ -750,78 +750,286 @@ python3 -B scripts/spec-for --part keyboard-focus
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-26 (claim 296c5b).
+### 2026-12-26: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan makes Escape stop the agent in an Antigravity (Farhelm) session from every state but one, and makes `/clear`
-refuse on a busy agent. Until now `/clear` on a busy agent threw away every waiting message and still left the old
-conversation open. The one state left is the one you accepted: while a `/clear` in Guarded mode is still setting up its
-new conversation, only Restart or Stop ends it.
+> Blocked on 2026-12-26 (claim 296c5b).
+>
+> ### What is done
+>
+> This plan makes Escape stop the agent in an Antigravity (Farhelm) session from every state but one, and makes `/clear`
+> refuse on a busy agent. Until now `/clear` on a busy agent threw away every waiting message and still left the old
+> conversation open. The one state left is the one you accepted: while a `/clear` in Guarded mode is still setting up
+> its new conversation, only Restart or Stop ends it.
+>
+> All of it is built, in three draft pull requests: [#6721](https://github.com/scode/farhelm/pull/6721/changes),
+> [#6722](https://github.com/scode/farhelm/pull/6722/changes) and
+> [#6723](https://github.com/scode/farhelm/pull/6723/changes). The tests pass, and the code reviews and the
+> spec-compliance review are finished. The delivery report is drafted.
+>
+> ### What is missing
+>
+> Every plan that changes text a user meets gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these
+> texts:
+>
+> - When `/clear` is refused, it stays in the message box and a line says why. Each reason follows
+>   `The conversation was not cleared: `
+>   - `the agent is still working. Press Escape until it stops, then try again.`
+>   - `the agent is waiting for a permission answer. Answer it or press Escape, then try again.`
+>   - `the agent is waiting for an answer to its question. Answer it or press Escape, then try again.`
+>   - `the agent has not confirmed a setting yet. Try again, or press Escape to stop waiting.`
+>   - `a new conversation is already being started. Press Escape to give up on it.`
+>   - `the agent has not finished setting up the new conversation. Restart ends it.` With messages waiting it goes on:
+>     `Restart ends it, once you have taken the waiting messages back with Escape.`
+>   - Where only Stop is offered, that last one ends with `Stop ends it.` or, with messages waiting,
+>     `Stop ends it. Take the waiting messages back with Escape first to keep them.`
+> - The line above the message box can now say `Stopping`, and after ten seconds `Still running · Restart ends it`. For
+>   something the agent hasn't answered it says `Waiting for the agent to confirm a setting` or
+>   `Starting a new conversation`, the latter with ` · Restart ends it` when Escape can't give up on it. A narrow pane
+>   shows `Restart ends it`, `Setting unconfirmed` or `New conversation`. Where only Stop is offered, the line names
+>   Stop.
+> - After you give up on something with Escape, the conversation shows one of these:
+>   - `The conversation was not cleared: Farhelm stopped waiting for the agent to start a new one; it goes on as before`
+>   - `Farhelm stopped waiting for the new conversation to be set up; its model or effort may not be the ones the conversation had before`
+>   - `Farhelm stopped waiting for the agent's answer, so whether the agent made this change is unknown: setting model to pro`
+> - The command menu describes `/clear` as `Start a new conversation`.
+> - Four existing texts changed in part:
+>   - The hover text of a session's YOLO shield:
+>     `YOLO observed: the agent switched to a mode that can act without asking (or was asked to switch, and Farhelm saw no answer).`
+>     The end used to be `(or was asked to switch before some output was lost).`
+>   - After a lost connection:
+>     `The connection to the agent's host was lost. Prompts taken back from the queue may still be sent. Check the current queue.`
+>     It used to say `Prompts discarded by /clear or taken back from the queue`.
+>   - After a `/clear` was lost with the connection, the warning ends with
+>     `Check the conversation before using /clear again.` It used to say `Check the conversation and queue`.
+>   - After lost output:
+>     `some of the agent's output was lost, so whether the agent made this change is unknown: setting model to pro`. It
+>     used to say `whether it made`.
+>
+> On the planning page you saw the stopping line, the line after ten seconds and the first refusal, and said "Looks
+> right". The rest is new to you.
+>
+> ### The question
+>
+> How should the wording review be settled?
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
+>    covers all three pull requests, commits `c06780f56..94df70102`. Earlier plans that stopped for the same reason were
+>    settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
+>    findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs
+>    you one sign-in to Antigravity, on that machine or on the one this plan ran on.
+> 2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+>    without the review, and the report says so. The risk is that a sentence reads worse than it could until someone
+>    rewords it. Most of these texts only explain. Two matter more: the lines that say to take waiting messages back
+>    before Restart or Stop, since someone who misreads them can lose those messages, and the shield's hover text, which
+>    says that the agent may act without asking.
+>
+> Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable:
+> until this plan lands, `/clear` goes on throwing waiting messages away, and the plan `keep-typed-messages` waits for
+> it.
 
-All of it is built, in three draft pull requests: [#6721](https://github.com/scode/farhelm/pull/6721/changes),
-[#6722](https://github.com/scode/farhelm/pull/6722/changes) and
-[#6723](https://github.com/scode/farhelm/pull/6723/changes). The tests pass, and the code reviews and the
-spec-compliance review are finished. The delivery report is drafted.
+The maintainer's answer:
 
-### What is missing
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user meets gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these texts:
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`c06780f56..94df70102`, #6721 #6722 #6723). Its findings follow in full. The list below says which to take. Keep the
+meaning, and say in the report which ones you took and who ran the review.
 
-- When `/clear` is refused, it stays in the message box and a line says why. Each reason follows
-  `The conversation was not cleared: `
-  - `the agent is still working. Press Escape until it stops, then try again.`
-  - `the agent is waiting for a permission answer. Answer it or press Escape, then try again.`
-  - `the agent is waiting for an answer to its question. Answer it or press Escape, then try again.`
-  - `the agent has not confirmed a setting yet. Try again, or press Escape to stop waiting.`
-  - `a new conversation is already being started. Press Escape to give up on it.`
-  - `the agent has not finished setting up the new conversation. Restart ends it.` With messages waiting it goes on:
-    `Restart ends it, once you have taken the waiting messages back with Escape.`
-  - Where only Stop is offered, that last one ends with `Stop ends it.` or, with messages waiting,
-    `Stop ends it. Take the waiting messages back with Escape first to keep them.`
-- The line above the message box can now say `Stopping`, and after ten seconds `Still running · Restart ends it`. For
-  something the agent hasn't answered it says `Waiting for the agent to confirm a setting` or
-  `Starting a new conversation`, the latter with ` · Restart ends it` when Escape can't give up on it. A narrow pane
-  shows `Restart ends it`, `Setting unconfirmed` or `New conversation`. Where only Stop is offered, the line names Stop.
-- After you give up on something with Escape, the conversation shows one of these:
-  - `The conversation was not cleared: Farhelm stopped waiting for the agent to start a new one; it goes on as before`
-  - `Farhelm stopped waiting for the new conversation to be set up; its model or effort may not be the ones the conversation had before`
-  - `Farhelm stopped waiting for the agent's answer, so whether the agent made this change is unknown: setting model to pro`
-- The command menu describes `/clear` as `Start a new conversation`.
-- Four existing texts changed in part:
-  - The hover text of a session's YOLO shield:
-    `YOLO observed: the agent switched to a mode that can act without asking (or was asked to switch, and Farhelm saw no answer).`
-    The end used to be `(or was asked to switch before some output was lost).`
-  - After a lost connection:
-    `The connection to the agent's host was lost. Prompts taken back from the queue may still be sent. Check the current queue.`
-    It used to say `Prompts discarded by /clear or taken back from the queue`.
-  - After a `/clear` was lost with the connection, the warning ends with
-    `Check the conversation before using /clear again.` It used to say `Check the conversation and queue`.
-  - After lost output:
-    `some of the agent's output was lost, so whether the agent made this change is unknown: setting model to pro`. It
-    used to say `whether it made`.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Take findings 1, 2, 7, 9 and 13 as they are.
+- Findings 3 to 6: take the points (say what Restart or Stop is for, put the steps in order, say "queued prompts"), but
+  use one pattern for all four. After "the agent has not finished setting up the new conversation. ":
+  - Restart offered: "If it doesn't finish, use Restart."
+  - only Stop offered: "If it doesn't finish, use Stop."
+  - Restart offered, prompts queued: "If it doesn't finish, take the queued prompts back with Escape, then use Restart."
+  - only Stop offered, prompts queued: "If it doesn't finish, take the queued prompts back with Escape to keep them,
+    then use Stop."
+- Finding 8: take it only for the line about a new conversation. The short form of "Still running · Restart ends it" (or
+  Stop) stays "Restart ends it" (or "Stop ends it"), because the maintainer accepted those words on the planning page.
+- Findings 10 and 11: take them, and change the two matching warnings for lost output the same way, so that each pair
+  still reads alike: "Some of the agent's output was lost while the new conversation was being set up. Its model or
+  effort may not match the previous conversation." and "The conversation was not cleared: some of the agent's output was
+  lost before it answered. This conversation continues."
+- Finding 12: take it. Start the lost-output sentence with a capital, as proposed.
+- The texts quoted in this plan's design give way to these. Changelog drafts may keep "waiting messages", since the
+  release rewrites them.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-On the planning page you saw the stopping line, the line after ten seconds and the first refusal, and said "Looks
-right". The rest is new to you.
+### Findings
 
-### The question
+1. **`/clear` refusal — waiting on permission**
 
-How should the wording review be settled?
+- **Location**: `crates/farhelm-proto/src/direct_agent.rs:208` — Antigravity (Farhelm) chat view -> `/clear` refusal
+  (below editor or transcript notice)
+- **Before**: `"the agent is waiting for a permission answer. Answer it or press Escape, then try again."`
+- **After**: `"the agent is waiting for permission. Answer the request or press Escape, then try again."`
+- **Why**: `"it"` in `"Answer it"` points grammatically to `"a permission answer"` (you answer a request, not an
+  answer); naming the request removes the broken pronoun reference and reads more plainly.
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
-   covers all three pull requests, commits `c06780f56..94df70102`. Earlier plans that stopped for the same reason were
-   settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
-   findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you
-   one sign-in to Antigravity, on that machine or on the one this plan ran on.
-2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
-   without the review, and the report says so. The risk is that a sentence reads worse than it could until someone
-   rewords it. Most of these texts only explain. Two matter more: the lines that say to take waiting messages back
-   before Restart or Stop, since someone who misreads them can lose those messages, and the shield's hover text, which
-   says that the agent may act without asking.
+2. **`/clear` refusal — another `/clear` already in progress**
 
-Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable: until
-this plan lands, `/clear` goes on throwing waiting messages away, and the plan `keep-typed-messages` waits for it.
+- **Location**: `crates/farhelm-proto/src/direct_agent.rs:217` — Antigravity (Farhelm) chat view -> `/clear` refusal
+  (below editor or transcript notice)
+- **Before**: `"a new conversation is already being started. Press Escape to give up on it."`
+- **After**: `"a new conversation is already being started. Press Escape to stop waiting."`
+- **Why**: `"give up on it"` has an unclear `"it"` and is inaccurate during non-Guarded setup after the new conversation
+  has opened (Escape keeps the new conversation and only stops waiting for setup); `"stop waiting"` also matches
+  `ClearObstacle::Setting` and the resulting notices.
+
+3. **`/clear` refusal — Guarded new conversation setting up (Restart offered, no queued prompts)**
+
+- **Location**: `crates/farhelm-proto/src/direct_agent.rs:222` — Antigravity (Farhelm) chat view -> `/clear` refusal
+  (below editor or transcript notice)
+- **Before**: `"the agent has not finished setting up the new conversation. Restart ends it."`
+- **After**:
+  `"the agent has not finished setting up the new conversation. Wait for setup to finish, or Restart the agent."`
+- **Why**: `"it"` in `"Restart ends it"` points to `"the new conversation"`, which is false (Restart restarts the agent
+  and resumes that conversation), and omits that waiting for setup to finish is also an option (spec: `R-BWGME`).
+
+4. **`/clear` refusal — Guarded new conversation setting up (Stop only, no queued prompts)**
+
+- **Location**: `crates/farhelm-proto/src/direct_agent.rs:226` — Antigravity (Farhelm) chat view -> `/clear` refusal
+  (below editor or transcript notice)
+- **Before**: `"the agent has not finished setting up the new conversation. Stop ends it."`
+- **After**:
+  `"the agent has not finished setting up the new conversation. Wait for setup to finish, or Stop the agent."`
+- **Why**: `"it"` in `"Stop ends it"` points to `"the new conversation"` instead of the running agent, and omits that
+  waiting for setup to finish is also an option (spec: `R-BWGME`).
+
+5. **`/clear` refusal — Guarded new conversation setting up (Restart offered, queued prompts waiting)**
+
+- **Location**: `crates/farhelm-proto/src/direct_agent.rs:231-232` — Antigravity (Farhelm) chat view -> `/clear` refusal
+  (below editor or transcript notice)
+- **Before**:
+  `"the agent has not finished setting up the new conversation. Restart ends it, once you have taken the waiting messages back with Escape."`
+- **After**:
+  `"the agent has not finished setting up the new conversation. Press Escape to take back queued prompts first, then Restart the agent."`
+- **Why**: Puts the steps in chronological order (Escape before Restart), fixes `"Restart ends it"` pointing to
+  `"the new conversation"`, and uses `"queued prompts"` to match the `queued` row suffix, `N queued` counter, and
+  existing chat-view notices instead of `"waiting messages"` (spec: `R-BWGME`).
+
+6. **`/clear` refusal — Guarded new conversation setting up (Stop only, queued prompts waiting)**
+
+- **Location**: `crates/farhelm-proto/src/direct_agent.rs:238-239` — Antigravity (Farhelm) chat view -> `/clear` refusal
+  (below editor or transcript notice)
+- **Before**:
+  `"the agent has not finished setting up the new conversation. Stop ends it. Take the waiting messages back with Escape first to keep them."`
+- **After**:
+  `"the agent has not finished setting up the new conversation. Press Escape to take back queued prompts first so they are not lost, then Stop the agent."`
+- **Why**: Data-loss risk — Stop immediately drops queued prompts without refusing, so putting `"Stop ends it."` first
+  invites clicking Stop before reading the warning; chronological order with `"queued prompts"` also removes the `"it"`
+  ambiguity and matches existing chat-view vocabulary (spec: `R-BWGME`).
+
+7. **Activity line — Guarded new conversation setting up with exit named**
+
+- **Location**: `crates/gui/farhelm-gui/src/direct_agent/view.rs:664-665` — Antigravity (Farhelm) chat view -> activity
+  line above message box
+- **Before**: `"Starting a new conversation · Restart ends it"` and `"Starting a new conversation · Stop ends it"`
+- **After**: `"Starting a new conversation · Restart if stuck"` and `"Starting a new conversation · Stop if stuck"`
+- **Why**: `"Restart ends it"` / `"Stop ends it"` right after `"Starting a new conversation"` reads as ending the new
+  conversation rather than recovering a stuck agent, and `"if stuck"` stays accurate when Escape triggers this line
+  before setup has timed out (spec: `R-F20D9`).
+
+8. **Activity line (narrow pane) — shortened exit labels**
+
+- **Location**: `crates/gui/farhelm-gui/src/direct_agent/view.rs:676-679` — Antigravity (Farhelm) chat view ->
+  narrow-pane activity line
+- **Before**: `"Restart ends it"` and `"Stop ends it"`
+- **After**: `"Restart if stuck"` and `"Stop if stuck"`
+- **Why**: When the narrow pane strips `"Still running"` or `"Starting a new conversation"`, `"Restart ends it"` /
+  `"Stop ends it"` stands alone with no antecedent for `"it"` (spec: `R-F20D9`).
+
+9. **Activity line (narrow pane) — shortened `/clear` status**
+
+- **Location**: `crates/gui/farhelm-gui/src/direct_agent/view.rs:681` — Antigravity (Farhelm) chat view -> narrow-pane
+  activity line
+- **Before**: `"New conversation"`
+- **After**: `"New conversation…"`
+- **Why**: Without a verb or ellipsis beside the static dot, `"New conversation"` reads as a static state/heading rather
+  than an in-progress wait; `"…"` matches `"Connecting…"` and `"Starting…"` on the same surface (spec: `R-F20D9`).
+
+10. **Conversation warning — Escape stopped waiting during new-conversation setup**
+
+- **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:3336-3337` — Antigravity (Farhelm) chat view ->
+  warning notice in transcript
+- **Before**:
+  `"Farhelm stopped waiting for the new conversation to be set up; its model or effort may not be the ones the conversation had before"`
+- **After**:
+  `"Farhelm stopped waiting for the agent to finish setting up the new conversation. Its model or effort may not match the previous conversation."`
+- **Why**: Replaces stiff semicolon-chained passive phrasing
+  (`"to be set up; ... the ones the conversation had before"`) with two plain active sentences that echo
+  `"setting up the new conversation"` from the refusal.
+
+11. **Conversation warning — Escape stopped waiting before a new conversation opened**
+
+- **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:3340-3341` — Antigravity (Farhelm) chat view ->
+  warning notice in transcript
+- **Before**:
+  `"The conversation was not cleared: Farhelm stopped waiting for the agent to start a new one; it goes on as before"`
+- **After**:
+  `"The conversation was not cleared: Farhelm stopped waiting for the agent to start a new one. This conversation continues."`
+- **Why**: `"it"` in `"start a new one; it goes on as before"` follows `"a new one"` and `"the agent"` rather than
+  `"The conversation"`, and the notice chains three clauses with a colon and semicolon.
+
+12. **Conversation warning — unanswered setting or mode change retired (Escape or lost output)**
+
+- **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:3099`, `3692`, `5753` — Antigravity (Farhelm) chat
+  view -> warning notice in transcript
+- **Before**:
+  - Output lost: `"some of the agent's output was lost, so whether the agent made {which} is unknown: {retired}"`
+  - Escape gave up:
+    `"Farhelm stopped waiting for the agent's answer, so whether the agent made {which} is unknown: {retired}"`
+- **After**:
+  - Output lost:
+    `"Some of the agent's output was lost, so Farhelm cannot tell whether the agent made {which}: {retired}"`
+  - Escape gave up:
+    `"Farhelm stopped waiting for confirmation and cannot tell whether the agent made {which}: {retired}"`
+- **Why**: The output-lost notice starts lowercase (`"some..."`), both variants use stiff passive voice
+  (`"whether ... is unknown"`), and `"stopped waiting for confirmation"` aligns with `"confirm a setting"` /
+  `"Setting unconfirmed"` instead of using `"answer"` (which elsewhere in the chat view means the user's answer to a
+  permission request or question).
+
+13. **YOLO shield hover and screen-reader text — protocol-observed YOLO**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_list/row_marks.rs:192-194` — Session list -> YOLO shield hover help
+  and accessible description
+- **Before**:
+  `"YOLO observed: the agent switched to a mode that can act without asking (or was asked to switch, and Farhelm saw no answer)."`
+- **After**:
+  `"YOLO observed: the agent switched to a mode where it can act without asking (or was asked to switch, and Farhelm never received confirmation)."`
+- **Why**: Fixes `"a mode that can act without asking"` so it states plainly that the agent acts without asking, and
+  replaces protocol-level `"saw no answer"` with `"never received confirmation"` to agree with `"confirm a setting"` in
+  the chat view while still covering both lost output and Escape (spec: `R-X3YRS`, `R-XK5ZE`).
+
+### Spec rules and changelog fragments referencing these phrases
+
+If the accepted wording fixes above are applied, check these companion texts in the range for lockstep alignment:
+
+- **Spec rules quoting or mirroring changed phrases**:
+  - `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md` (`R-F20D9`, lines 664–665 and 682): quotes
+    `` `Restart ends it` ``, `` `Stop ends it` ``, `` `New conversation` ``, `` ` · Restart ends it` ``, and
+    `` ` · Stop ends it` ``.
+  - `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-BWGME`, line 1752): says
+    `"Restart ends it, or Stop where Restart isn't offered (R-3XDE5), after taking back any waiting message"`.
+  - `CONTRACT/session-status-row.md` (`R-X3YRS`, lines 373–374) and `crates/gui/farhelm-gui/src/harness/CONTRACT.md`
+    (`R-XK5ZE`, lines 65–66): say `"that Farhelm saw no answer to"`.
+  - `CONTRACT/direct-agents.md` (`R-QHC43`, lines 924–929): uses `"waiting message"` / `"holds messages"` and
+    `"gives up on an unanswered setting change or on a clear"` (prose summary, not verbatim UI quotes).
+- **Changelog fragments in the range**:
+  - `releasing/changelog.d/agent-clear-refuses.md` and `releasing/changelog.d/agent-escape-reaches-idle.md` use
+    `"waiting message(s)"` (while `releasing/changelog.d/agent-stop-names-its-turn.md` uses `"queued message"`), and
+    `agent-escape-reaches-idle.md` says `"tells you what ends it"` and `"gives up on a setting change or /clear"`.
+    Aligning them with `"queued prompt(s)"` / `"stop waiting"` is optional since release curation rewrites fragments,
+    but worth noting if you update them now.
