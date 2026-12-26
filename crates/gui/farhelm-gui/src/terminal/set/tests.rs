@@ -7910,8 +7910,8 @@ fn a_parked_surface_goes_when_its_session_does(cx: &mut TestAppContext) {
     assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
 }
 
-/// R-A70GF names the first prompt a replacement run left unconfirmed. That note, and the prompt history the prompt went
-/// to, are the surface's own: a parked surface released as soon as its work settled would take both with it. The new
+/// R-A70GF names the first prompt a replacement run left unconfirmed. Releasing the parked surface as soon as its
+/// work settled would leave the prompt in history without the note explaining what happened to it. The new
 /// run takes prompts, so the note lasts until the user's next send, and the release that follows is what keeps a parked
 /// set from outliving it.
 ///
@@ -7986,7 +7986,7 @@ fn a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send(cx: &mut
         );
     }
 
-    // Seen once is not enough on a run that takes prompts: the surface still holds the only copy of "first".
+    // On a run that takes prompts, the note stays until the next send, even after the user has seen it.
     click(window.cx, "session-row-b");
     settle(window.cx);
     assert_eq!(
@@ -8302,12 +8302,13 @@ fn a_pending_retraction_keeps_the_parked_surface_until_it_settles(cx: &mut TestA
     assert!(sent_inputs(&agents, 0).is_empty());
 }
 
-/// R-CZFGC, R-ATSYP: a prompt taken back beside a draft goes to the surface's own prompt history, not into the kept
-/// draft, and its note is the user's only pointer to it. Dropping the surface on a switch would lose the prompt from
-/// the queue, the editor and the history at once. Specified: with a's agent ready and the host holding "first", Escape
-/// in the empty editor asks to take it back, "new" is typed, and the confirmation names "first" beside the draft; a
-/// switch to b keeps a's surface and stream; switching back to a mounts the same surface, still naming it, with "new"
-/// in the editor, and Up brings "first" back. Nothing else is sent.
+/// A prompt taken back beside a draft goes to the session's prompt history. Dropping the surface on a switch would
+/// lose the user's only pointer to it (R-CZFGC, R-ATSYP).
+///
+/// With a's agent ready and the host holding "first", Escape in the empty editor asks to take it back. The user types
+/// "new", and the confirmation names "first" beside the draft. Switching to b keeps a's surface and stream. Switching
+/// back to a mounts the same surface, still naming it, with "new" in the editor, and Up brings "first" back. Nothing
+/// else is sent.
 #[gpui::test]
 fn a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface(cx: &mut TestAppContext) {
     use farhelm_proto::direct_agent::DirectAgentInput;

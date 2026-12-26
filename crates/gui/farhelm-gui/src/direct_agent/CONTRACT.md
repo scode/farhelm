@@ -40,8 +40,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 ## Summary
 
 - R-CZFGC: The surface opens one direct-agent stream through the terminal set, driven like an attached terminal, parking
-  the set while submitted work or a note naming prompts only it holds remains (a closed run's note until the user
-  returns). An answer to a form (R-YC4WY) counts as submitted work until its outcome is known.
+  the set while submitted work or a note naming or counting prompts outside the editor remains (a closed run's note
+  until the user returns). An answer to a form (R-YC4WY) counts as submitted work until its outcome is known.
 - R-A70GF: Beyond R-PXT0D, nothing is resent: each prompt carries an ID, and only an answer or row naming it shows that
   it arrived. It returns refused when the supervisor refuses it, or once it echoes or queues a later one of ours. On
   reattach the snapshot settles it: put back (a cut-off retraction only if it never went), named beside a draft, or
@@ -115,11 +115,11 @@ so hidden shell tabs fit, and shares the session's tunnels with the tabs.
 The surface uses one stream, opened at once; nothing else opens a stream for it. Changing selection keeps its owner
 available to settle submitted work for that session and run even after the pane unmounts it: the session pane parks the
 set, attached and not inert, while the surface holds a prompt on its way, a retraction not yet answered, an answer to a
-form on its way (R-YC4WY), a prompt waiting to be put back, or a note naming a prompt whose only copy it holds: one it
-dropped, could not vouch for, or handed back to its own prompt history rather than the editor (R-A70GF, R-ATSYP). It
-drops the set once they settle and no such note is left. A note on a run that can take prompts stays until the user's
-next send, and parks the set on every switch until then. One on a run that takes none (ended, failed to set up, or lost
-its protocol session) cannot be cleared, since that run refuses every send: it keeps a set already parked until the user
+form on its way (R-YC4WY), a prompt waiting to be put back, or a note naming or counting a prompt the user has yet to
+deal with (R-A70GF, R-ATSYP). The history outlives the surface (R-F8PMQ), but the note stays with it. The pane drops the
+set once they settle and no such note is left. A note on a run that can take prompts stays until the user's next send,
+and parks the set on every switch until then. One on a run that takes none (ended, failed to set up, or lost its
+protocol session) cannot be cleared, since that run refuses every send: it keeps a set already parked until the user
 comes back, and does not park it on a later switch (`session_pane.rs`, "Except while a directly integrated agent holds
 submitted work"). Reopening reuses that owner, on the same attachment. A UI-session reset or displacement still retires
 it, as does the store showing the session gone, retired or in its recovery card (the agent's surface never attaches

@@ -720,5 +720,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Escape already asked to stop doesn't count, because the refusal of a message can be lost (R-1RGP7), and only a
   reconnect would then let `/clear` through. Source: `efforts/direct-agent-slash-and-clear.md`, plan
   `stop-first-then-clear`.
+- 2026-12-24 (R-F8PMQ, R-CZFGC): The maintainer decided that a draft set aside when sending an older message should
+  still be under Up after switching sessions. This replaces the 2026-12-18 choice to keep that history in the view.
+  Drafts cleared with Ctrl+C and prompts handed back live alongside it for the UI session. That also supersedes the
+  2026-12-14 reason for parking a view that holds the only copy of a prompt. The view still parks for the note
+  explaining what happened to it. See triage outcome `set-aside-draft-lost-on-session-switch.md` and plan
+  `keep-typed-messages`.
 
 retired: R-89Q4W

@@ -170,8 +170,8 @@
 //! typing or a paste that ends it) keeps that draft in the prompt history instead, as Ctrl+C keeps a draft it clears
 //! (`DirectAgentView::end_history_walk`, R-F8PMQ).
 //! A prompt that went out comes back as a prompt, which Enter sends again until its leading name is edited, even when
-//! it reads as a built-in; a kept draft comes back as the text it was (`slash::put_back`, R-51AQN). The draft and
-//! its attachments outlive the view for the UI session's lifetime (`drafts::PromptDraft`), never across a reset.
+//! it reads as a built-in. A kept draft comes back as the text it was (`slash::put_back`, R-51AQN). The draft,
+//! its attachments and the local prompt history outlive the view until the UI session resets (`drafts::PromptDrafts`).
 //! The recordings follow the chips. Their instruction ranges follow only this draft, so sending a history
 //! entry can carry the WAV but never hides the recalled text (R-04EA0).
 //!
@@ -502,7 +502,7 @@ use crate::components::{
     scroll_stop_on, split_scroll_stop_on, with_hover_help, write_clipboard,
 };
 use crate::desktop::linux_title_bar;
-use crate::drafts::{self, PromptDraft};
+use crate::drafts::{self, Kept, PromptDraft};
 use crate::focus::{self, OnPress};
 use crate::host_text::{Emphasis, HostSentence, HostText, TextProbe};
 use crate::main_view::reveal_main_pane;
@@ -2156,20 +2156,6 @@ impl RenderedAsk {
     }
 }
 
-/// An entry the prompt history holds besides the transcript's prompts and the queues ([`DirectAgentView::cleared`]).
-enum Kept {
-    /// A draft that never went out: one the user cleared with Ctrl+C, or the draft a history walk set aside when the
-    /// walk ended any way but stepping back to it ([`DirectAgentView::end_history_walk`], R-F8PMQ). It is in the
-    /// editor's spelling, with the record of a command name Farhelm wrote into it ([`slash::Completed`]: Tab's, or a
-    /// recalled or put-back prompt's), if that name was still intact. The text is already escaped where Farhelm wrote a
-    /// name, so without the record a recalled entry could only go out as shown, never as the command or prompt it was.
-    Draft(String, Option<slash::Completed>),
-    /// A prompt that went out and was handed back while the editor held a draft, as its raw text. It is read for the
-    /// editor at each walk ([`DirectAgentView::read_back`]), like the transcript's prompts, so it meets what the view
-    /// knows then, not what it knew when the prompt came back.
-    Prompt(String),
-}
-
 /// A walk through the prompt history: the entry shown, and the draft to put back past the newest one.
 ///
 /// While a walk is under way the editor shows an entry, not the user's draft, so the draft set aside here is what the
@@ -2421,10 +2407,6 @@ pub struct DirectAgentView {
     exit: Exit,
     /// The executor's clock at this frame, for how long a stop or an unanswered change has lasted.
     drawn_instant: Option<Instant>,
-    /// Drafts the user cleared with Ctrl+C or left behind by ending a history walk, and prompts handed back that found
-    /// the editor holding a draft, oldest first, for the prompt history ([`Kept`]). It lives and dies with the view;
-    /// only the editor's own draft is kept for the UI session (`drafts::PromptDrafts`, R-F8PMQ).
-    cleared: Vec<Kept>,
     /// The prompt history walk under way, if any.
     history: Option<Browse>,
     /// The waiting request as the ask bar drew it, which the answer keys and the option buttons act on. Released as
@@ -2686,7 +2668,6 @@ impl DirectAgentView {
             unanswered: None,
             exit: Exit::Stop,
             drawn_instant: None,
-            cleared: Vec::new(),
             history: None,
             rendered_ask: None,
             approvals_open: approval_card_open(cx),
@@ -2999,16 +2980,9 @@ impl DirectAgentView {
             || self.answer_on_its_way()
     }
 
-    /// Whether a note beside the editor names a prompt whose only copy is this surface: one it dropped instead of
-    /// sending, because the agent ended, failed to set up or lost its protocol session; one a reattach cut off before a
-    /// `/clear` whose delivery it cannot vouch for (R-A70GF); or one handed back to the prompt history rather than the
-    /// editor, taken back, refused, cut off or left by a run that another replaced, with any others handed back beside
-    /// one put back (R-ATSYP). The prompt history is the surface's own, not the kept draft (R-F8PMQ).
-    ///
-    /// The session pane keeps a parked surface while this is true, so such a prompt is still named, and still in the
-    /// prompt history, when the user comes back rather than vanishing with the surface (R-CZFGC). Whether it also
-    /// parks one on a switch is [`Self::parks_on_switch`]'s call. A prompt put back in the editor alone is not
-    /// counted: the kept draft holds it.
+    /// Whether a note names or counts a prompt outside the editor, including one dropped or left uncertain.
+    /// The history survives a switch on its own (R-F8PMQ), but only the surface can tell the user what happened
+    /// and how many files to add again. A prompt put back alone is already visible in the kept draft (R-CZFGC).
     pub(crate) fn names_unsent_work(&self) -> bool {
         let named = match &self.unsent {
             Some(
@@ -3024,7 +2998,7 @@ impl DirectAgentView {
     }
 
     /// Whether the session pane parks this surface when the user selects another session (R-CZFGC): it holds
-    /// submitted work ([`Self::holds_submitted_work`]), or a note names a prompt whose only copy it holds
+    /// submitted work ([`Self::holds_submitted_work`]), or a note names or counts a prompt outside the editor
     /// ([`Self::names_unsent_work`]) and the run can still take prompts.
     ///
     /// The note's lifetime is what decides it. On a run that takes prompts the note stays until the user's next send,
@@ -3482,7 +3456,7 @@ impl DirectAgentView {
             // an interrupt even when the agent takes prompts mid-turn.
             DirectAgentOutput::UserPrompt { prompt_id, .. } => {
                 if let Some(id) = prompt_id {
-                    self.settle_in_flight(id);
+                    self.settle_in_flight(id, cx);
                 }
                 // Only a ready agent's prompt starts a turn. One that comes while the agent starts is either the
                 // history a loaded conversation replays, whose turn never comes, or a prompt sent as the agent became
@@ -3501,7 +3475,7 @@ impl DirectAgentView {
             | DirectAgentOutput::Snapshot(_) => {
                 self.turn_pending = None;
             }
-            DirectAgentOutput::PromptRefused { prompt_id, .. } => self.refused(prompt_id),
+            DirectAgentOutput::PromptRefused { prompt_id, .. } => self.refused(prompt_id, cx),
             DirectAgentOutput::QuestionResponseRefused {
                 request_id,
                 submission_id,
@@ -3555,7 +3529,7 @@ impl DirectAgentView {
         }
         self.release_rendered_ask();
         if let Some(retracted) = queue_update {
-            self.queue_updated(retracted);
+            self.queue_updated(retracted, cx);
         }
         if let Some((turn, at)) = stopped {
             self.stopping = Some((turn, at));
@@ -3668,7 +3642,7 @@ impl DirectAgentView {
     /// the same attachment causes (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW; the helm client
     /// and the helm keep send order, R-GTBE3 and R-4DZA6). A refusal keeps no such order, so it never comes here
     /// ([`Self::refused`]).
-    fn settle_in_flight(&mut self, id: &str) {
+    fn settle_in_flight(&mut self, id: &str, cx: &mut App) {
         let Some(index) = self
             .in_flight
             .iter()
@@ -3690,19 +3664,20 @@ impl DirectAgentView {
         self.hand_back_all(
             refused.into_iter().map(InFlight::handed),
             HandedBack::Refused,
+            cx,
         );
     }
 
     /// The supervisor refused our prompt `id`: hand it back, and it alone. A refusal can overtake an earlier prompt's
     /// echo (R-HCKBW), so an earlier one still unsettled may have run, and handing it back too would invite the user to
     /// run it twice. One already handed back (a later prompt settled first) needs nothing more.
-    fn refused(&mut self, id: &str) {
+    fn refused(&mut self, id: &str, cx: &mut App) {
         let index = self
             .in_flight
             .iter()
             .position(|in_flight| in_flight.id == id);
         let refused = index.and_then(|index| self.in_flight.remove(index));
-        self.hand_back_all(refused.map(InFlight::handed), HandedBack::Refused);
+        self.hand_back_all(refused.map(InFlight::handed), HandedBack::Refused, cx);
     }
 
     /// Hand `prompts` back to the user, oldest first, all for the same reason: the oldest to the editor
@@ -3712,6 +3687,7 @@ impl DirectAgentView {
         &mut self,
         prompts: impl IntoIterator<Item = (Handed, Vec<PromptRecording>)>,
         why: HandedBack,
+        cx: &mut App,
     ) {
         let mut prompts = prompts.into_iter();
         let Some(((text, attachments), recordings)) = prompts.next() else {
@@ -3720,15 +3696,18 @@ impl DirectAgentView {
         let mut more = More::default();
         for ((text, attachments), _) in prompts {
             more.add(why, &text, attachments.len());
-            self.cleared.push(Kept::Prompt(text));
+            drafts::prompt_history_mut(&self.target.session, cx).push(Kept::Prompt(text));
         }
-        self.hand_back(Restore {
-            text,
-            recordings,
-            attachments,
-            why,
-            more,
-        });
+        self.hand_back(
+            Restore {
+                text,
+                recordings,
+                attachments,
+                why,
+                more,
+            },
+            cx,
+        );
     }
 
     /// A live queue update was applied: settle what this view sent or asked to take back against the new list (R-A70GF,
@@ -3739,7 +3718,7 @@ impl DirectAgentView {
     ///   editor. Another viewer's retraction of the same prompt confirms it too, as the update cannot say who asked,
     ///   so both editors get it back. An update that drops the id without naming it (it went to the agent, the run
     ///   dropped it) ends the wait with nothing restored.
-    fn queue_updated(&mut self, retracted: Option<u64>) {
+    fn queue_updated(&mut self, retracted: Option<u64>, cx: &mut App) {
         let held = self.transcript.held();
         let listed: Vec<String> = held
             .iter()
@@ -3767,6 +3746,7 @@ impl DirectAgentView {
                     self.hand_back_all(
                         [((text, named_by_path(attachments)), recordings)],
                         HandedBack::Retracted,
+                        cx,
                     );
                 }
             }
@@ -3775,7 +3755,7 @@ impl DirectAgentView {
         }
         // Rows that settled when the list gained them are no longer in flight, so going over all of them is harmless.
         for id in listed {
-            self.settle_in_flight(&id);
+            self.settle_in_flight(&id, cx);
         }
     }
 
@@ -3784,7 +3764,7 @@ impl DirectAgentView {
     /// joins the waiting one's count, rather than taking its place: the note has room for one prompt's words, and the
     /// waiting one's still hold. The count keeps the later ones' reason ([`More`]), so the note never reads a refused
     /// prompt as one the user took back.
-    fn hand_back(&mut self, restore: Restore) {
+    fn hand_back(&mut self, restore: Restore, cx: &mut App) {
         let Some(waiting) = self.restore.as_mut() else {
             self.restore = Some(restore);
             return;
@@ -3792,7 +3772,7 @@ impl DirectAgentView {
         waiting
             .more
             .add(restore.why, &restore.text, restore.attachments.len());
-        self.cleared.push(Kept::Prompt(restore.text));
+        drafts::prompt_history_mut(&self.target.session, cx).push(Kept::Prompt(restore.text));
         waiting.more.join(restore.more);
     }
 
@@ -3811,7 +3791,7 @@ impl DirectAgentView {
     /// never sent and comes back under the unconfirmed note, an accepted gap (R-A70GF). Any other is named and goes to
     /// the prompt history: put back, Enter would run it twice. So is one with no ID, which can't be looked up, even if
     /// the queue still lists it. A closed run names it too, through `drop_unsendable` when it surely never went.
-    fn settle_stale(&mut self) {
+    fn settle_stale(&mut self, cx: &mut App) {
         // The cut-off retraction's prompt, split by whether it may have reached the agent.
         let mut never_sent = None;
         let mut maybe_sent = None;
@@ -3830,7 +3810,7 @@ impl DirectAgentView {
             // Dropped and named by `drop_unsendable`, as the closed run takes no prompt: the retraction's prompt, as
             // the oldest, ahead of those cut off.
             if let Some(prompt) = never_sent {
-                self.hand_back_all([prompt], HandedBack::CutOff);
+                self.hand_back_all([prompt], HandedBack::CutOff, cx);
             }
             self.in_flight.extend(unknown);
         } else {
@@ -3839,10 +3819,11 @@ impl DirectAgentView {
                     .into_iter()
                     .chain(unknown.into_iter().map(InFlight::handed)),
                 HandedBack::CutOff,
+                cx,
             );
         }
         if let Some((text, attachments)) = maybe_sent {
-            self.cleared.push(Kept::Prompt(text.clone()));
+            drafts::prompt_history_mut(&self.target.session, cx).push(Kept::Prompt(text.clone()));
             if let Some(waiting) = self.restore.as_mut() {
                 // The note a waiting prompt will leave counts this one too.
                 waiting
@@ -3908,7 +3889,7 @@ impl DirectAgentView {
     /// transcript. A refused `/clear` was about the old run's conversation: the new one doesn't get the command, and what
     /// the refusal said to do about it ("use Restart") is over. Runs before `settle_stale`, which then finds nothing
     /// of the old run to settle but what the snapshot accounts for.
-    fn bind_run(&mut self) {
+    fn bind_run(&mut self, cx: &mut App) {
         let Some(run) = self.attached_run.take() else {
             return;
         };
@@ -3926,7 +3907,8 @@ impl DirectAgentView {
         let mut named = None;
         let mut more = More::default();
         if let Some(restore) = self.restore.take() {
-            self.cleared.push(Kept::Prompt(restore.text.clone()));
+            drafts::prompt_history_mut(&self.target.session, cx)
+                .push(Kept::Prompt(restore.text.clone()));
             named = Some((restore.why, true, (restore.text, restore.attachments)));
             more = restore.more;
         }
@@ -3940,7 +3922,8 @@ impl DirectAgentView {
                 continue;
             }
             let (prompt, _) = in_flight.handed();
-            self.cleared.push(Kept::Prompt(prompt.0.clone()));
+            drafts::prompt_history_mut(&self.target.session, cx)
+                .push(Kept::Prompt(prompt.0.clone()));
             if named.is_none() {
                 named = Some((HandedBack::CutOff, false, prompt));
             } else {
@@ -3968,9 +3951,9 @@ impl DirectAgentView {
     /// prompt.
     ///
     /// The view keeps no copy of these prompts, not even in the prompt history, unlike the ones a Restart cuts off
-    /// ([`Self::bind_run`]). The history goes with the view, so the maintainer wants such prompts kept on the host
-    /// instead. The count is therefore of prompts whose text is gone. Prompts that came back earlier are in the prompt
-    /// history or the editor and stay out of it, those handed back with the waiting one ([`Restore::more`]) included.
+    /// ([`Self::bind_run`]). The count is therefore of prompts whose text is gone. Prompts that came back earlier
+    /// are in the prompt history or the editor and stay out of it, those handed back with the waiting one
+    /// ([`Restore::more`]) included.
     ///
     /// A closed snapshot replaces the editor immediately, even if replay ends in a later delivery. Retire the
     /// claim about the editor then, but wait for replay to settle earlier sends before naming a dropped prompt.
@@ -4025,8 +4008,8 @@ impl DirectAgentView {
         // The catch-up can draw this connection's request behind the reconnect card. Its guard starts once the card is
         // off it (R-K1HWE).
         self.disarm_guards();
-        self.bind_run();
-        self.settle_stale();
+        self.bind_run(cx);
+        self.settle_stale(cx);
         self.recovery = None;
         self.recovery_held = false;
         // The not-connected refusals asked for exactly this, so they go: the upload one, and the editor's. Left up, the
@@ -5434,11 +5417,13 @@ impl DirectAgentView {
         // A kept draft is already in the editor's spelling where Farhelm wrote a name, and escaping it again would
         // change it (the escaping is not idempotent); any other kept draft is shown as a prompt would be, so a raw
         // invisible character pasted into it still comes back escaped, but stays typed text, since it never went out.
-        entries.extend(self.cleared.iter().map(|kept| match kept {
-            Kept::Draft(text, Some(completed)) => (text.clone(), Some(completed.clone())),
-            Kept::Draft(text, None) => slash::put_back_draft(text),
-            Kept::Prompt(text) => self.read_back(text, cx),
-        }));
+        entries.extend(drafts::prompt_history(&self.target.session, cx).iter().map(
+            |kept| match kept {
+                Kept::Draft(text, Some(completed)) => (text.clone(), Some(completed.clone())),
+                Kept::Draft(text, None) => slash::put_back_draft(text),
+                Kept::Prompt(text) => self.read_back(text, cx),
+            },
+        ));
         entries.extend(
             self.transcript
                 .held()
@@ -5484,7 +5469,7 @@ impl DirectAgentView {
         }
         exit.apply(
             &mut self.history,
-            &mut self.cleared,
+            drafts::prompt_history_mut(&self.target.session, cx),
             &mut self.unsent,
             &mut self.slash,
             !self.chips.is_empty(),
@@ -6066,7 +6051,7 @@ impl DirectAgentView {
     ) {
         let command = format!("/{}", slash::Builtin::Clear.name());
         if self.history.is_some() || !state.text(cx).is_empty() {
-            self.cleared.push(Kept::Draft(command, None));
+            drafts::prompt_history_mut(&self.target.session, cx).push(Kept::Draft(command, None));
             return;
         }
         // The chips stay, and with them which of them are recordings.
@@ -6132,7 +6117,7 @@ impl DirectAgentView {
             }
             return;
         }
-        self.cleared.push(Kept::Prompt(text.clone()));
+        drafts::prompt_history_mut(&self.target.session, cx).push(Kept::Prompt(text.clone()));
         self.name_in_history(why, (text, attachments), more);
     }
 
