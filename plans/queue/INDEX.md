@@ -13,7 +13,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 457670] `delete-trash-and-bell-notices.md` — Persist Delete/Replace and sandbox notices in Notifications, Checkout Trash real errors, slow-delete notice, and bell Copy ID.
 - [pending] `late-action-bell-notifications.md` — Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in Notifications. (after `delete-trash-and-bell-notices.md`)
 - [complete] `approval-card-focus-and-shortcut.md` — Approval-card focus continuity, safe return to dialogs, global focus shortcut, and heading/refusal cleanups.
-- [in-flight cf18e0] `sidebar-width-drag-and-read-state.md` — Narrow-window sidebar clamping, steady Shift-drag header, optimistic open-session read, and narrow click guards.
+- [complete] `sidebar-width-drag-and-read-state.md` — Narrow-window sidebar clamping, steady Shift-drag header, optimistic open-session read, and narrow click guards.
 - [in-flight 7a629e] `menu-escape-focus-and-waiting-forms.md` — Safe focus when Keep sessions running hides, post-menu Escape/Enter guard, and waiting launch form clarity.
 - [in-flight 1fb26d] `bulk-action-prompts-and-marks.md` — Bulk confirmation wording, skipped-row marks, lost-status Replace prompts, and sandbox/container bulk Delete titles.
 - [pending] `chat-reconnect-and-reload-warnings.md` — Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state. (after `keep-typed-messages.md`, `returned-prompt-missing-file-row.md`)

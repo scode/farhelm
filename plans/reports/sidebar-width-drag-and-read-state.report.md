@@ -1,0 +1,82 @@
+## What this was about
+
+A wide sidebar could hide part of the terminal or a permission request when you moved the window to a smaller screen.
+With a saved width of 656 px in a 720 px window, the sidebar now takes 398 px and leaves 322 px for the session.
+Widening the window restores the saved width. Dragging and keyboard resizing start from the narrowed width. Trying to
+widen at the limit leaves the larger preference alone.
+
+New output could briefly turn the session you were reading blue and close its menu. Farhelm now shows it as read while
+the helm records the change. If the helm refuses, the unread indication comes back. Choosing Mark unread during the wait
+still works.
+
+A reconnect or a line of output could swallow a click in a host menu, a session menu or the open session's header. The
+click now goes through when the target, wording, availability and consequences still match what you saw. The Remove host
+question shows the current connection and build when it opens.
+
+Shift-dragging could add enough buttons to wrap the heading and push rows out from under the pointer. The heading now
+keeps its height. If you started without marks, you see just the changing count. Otherwise the buttons stay in place.
+They accept input once the full bar appears after release.
+
+## Things you should know
+
+- Scrolling or a new notice can still move rows during a drag. The selection follows the rows under the pointer,
+  including a row you already passed. Escape restores the old marks.
+- The quick switcher reads its own list. If it fetched a row before the helm saved the mark, that row can look unread
+  again after a successful save. The switcher needs sessions outside the sidebar's filtered list. Refreshing that
+  separate list on every successful mark was outside this display fix. The shared hover help rule keeps an open
+  tooltip's words fixed until the next hover. Changing that rule would affect controls throughout the app.
+- Sideways scrolling remains below 616 px, where even the two minimum widths no longer fit. The permission button
+  visibility check remains in place.
+
+## Open questions and possible follow-ups
+
+- With host names expanded, dragging left can still change the saved width without moving the edge. At 800 px with the
+  default width, the first 82 px of movement can disappear. The plan left that feedback open because changing how
+  expansion affects dragging is a separate decision.
+- The host menu's Delete action for a sandbox or container still asks for confirmation but lacks the initial check that
+  the target matches the displayed menu. This predates the work and the plan excluded it.
+- The session list guide needs the open-session exception to new work becoming unread and the temporary heading during
+  Shift-drag. The dedicated docs refresh owns those pages.
+
+## The PRs
+
+- [#6822](https://github.com/scode/farhelm/pull/6822/changes) Keep the session pane visible in narrow windows.
+- [#6828](https://github.com/scode/farhelm/pull/6828/changes) Keep the open session read while the write is pending.
+- [#6832](https://github.com/scode/farhelm/pull/6832/changes) Keep unrelated updates from cancelling a press.
+- [#6841](https://github.com/scode/farhelm/pull/6841/changes) Keep the heading steady while marking a range.
+
+## Checks run, reused and skipped
+
+Ran `python3 scripts/record-test-run.py … -- cargo nextest run --locked -p farhelm-gui -E …` on Linux x86-64 with four
+test slots and no retries. Each selection below passed without runtime skips.
+
+- Sidebar, host rail, narrow window and permission visibility, 62 tests on #6822
+  (`afb8874d-40c8-42a6-ace0-8f435dad4cbc`). The menu hold check also passed at its revised narrow width
+  (`b6c21a34-5ca9-4ef9-956f-67f19a225e99`).
+- Session list, pane and store, 1,277 tests on #6828 (`86ecee4e-05ff-4028-950a-fd1bab6393b1`). The first run
+  (`7e035072-2b9c-445b-8565-243084014c98`) assumed an already visible tooltip would change and a slash would prevent
+  dispatch. The rerun (`18d5e493-baa3-4654-85a1-4891972078b0`) overlooked the search field's own tooltip. The corrected
+  tests hover again and use a rejected dot segment.
+- Prompts, host menus and removal, session menus and pane, 532 tests on #6832 (`ef741a7f-9f53-4f95-b969-c20413b069cd`).
+  Rechecked changed consent after tightening the test setup (`abed5197-1ae3-4337-ad16-c64eb0622a6e`).
+- Session list and sidebar, 932 tests on #6841 (`c496a599-0782-4722-8c67-903f5d370cb3`). Early Enter cleared the marks
+  before the bar appeared (`8660dd29-c383-4d15-9846-c369e8218817`). That case passed after the guard changed
+  (`8600bd2e-2257-423b-a171-a16b191b4dd9`). A layout test also needed to show the bar before clicking Clear in setup
+  (`a87fc22f-18c2-477b-a750-78282d39e0f0`, then `848ef01e-82dd-49a4-bbdf-5ff118eaeb39` passed).
+
+Ran `cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `dprint check` on
+formatted Markdown, `git diff --check`, `scripts/spec-for check`, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python -B scripts/check-test-sleeps.py` and
+`python3 -B scripts/todo-picker.py check`. All passed. Existing manifest and reference warnings remain.
+
+Kept the per-PR results for unchanged behavior. Later changes to the same controls got the focused reruns above. No
+earlier plan's runs were reused. Skipped the full battery because the changes are confined to desktop interaction. No
+rendered golden scene exercises the changed states.
+
+## Review gate
+
+An independent Opus review at high effort covered each PR. Fixes included keeping lost mouse presses from firing later
+and adding checks for the Suspend question and marked menu. Spec review verified #6822 and #6828 by follow-up reviews
+and found #6832 clean. For #6841 it caught the early Enter case, verified the fix by follow-up review, and the layout
+fixture correction was verified locally. The full stack reviewed clean at `aa670f004`. Skipped the separate wording
+review because no in-app wording changed.
