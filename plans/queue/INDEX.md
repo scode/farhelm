@@ -25,7 +25,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `preserve-isolation.md` — Refuse conflicting host and sandbox choices.
 - [pending] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
 - [in-flight 088e63] `edit-hidden-command.md` — Keep templates with hidden commands intact.
-- [in-flight 7563f0] `mac-uninstall-list.md` — Explain which processes block uninstall.
+- [complete] `mac-uninstall-list.md` — Explain which processes block uninstall.
 - [in-flight 7aac34] `fresh-template-base.md` — Start direct template launches from built-in defaults.
 - [pending] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
 - [pending] `grant-reach.md` — Explain where Always allow applies.
