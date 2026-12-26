@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`restart-finds-the-conversation`](reports/restart-finds-the-conversation.report.md) landed 2026-12-25 in #6185, #6188, #6202, #6204, #6220, #6221, #6231: Bring back the right conversation on Restart, and say so when a new Claude conversation has to start.
 - [`keep-dictated-speech`](reports/keep-dictated-speech.report.md) landed 2026-12-25 in #6180, #6187, #6217, #6244: Keep a voice recording on the computer until it is delivered or discarded, through a lost microphone, an ended agent, a failed upload, a switch or a quit.
 - [`direct-history-survives-restart`](reports/direct-history-survives-restart.report.md) landed 2026-12-25 in #6258, #6259, #6268, #6273, #6274, #6277: Keep conversations in the Farhelm interface through a Restart, reconnects and slow links, and clean up after failed launches.
 - [`sandbox-setup-recovers`](reports/sandbox-setup-recovers.report.md) landed 2026-12-25 in #6190, #6194, #6207, #6218, #6233, #6245: Let an interrupted Tensorlake sandbox setup be run again after a restart, with messages and questions that are true.
