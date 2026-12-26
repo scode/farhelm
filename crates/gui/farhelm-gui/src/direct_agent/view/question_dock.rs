@@ -1055,7 +1055,9 @@ impl DirectAgentView {
     }
 
     /// The start of a press on an [`Act`]'s button, which counts only if the button could be used then: holding it
-    /// through the guard answers nothing.
+    /// through the guard answers nothing, and the second or later click of a double-click never answers. Checking
+    /// `click_count` here mirrors [`Button::first_click_only`], because this capture listener runs before the button's
+    /// bubble listener.
     fn act_pressed(
         &mut self,
         act: Act,
@@ -1066,7 +1068,10 @@ impl DirectAgentView {
     ) {
         let ready = self.dock_ready(window, cx);
         if let Some(dock) = &mut self.dock {
-            dock.pressed = (ready && dock.drawing == drawing && event.button == MouseButton::Left)
+            dock.pressed = (ready
+                && dock.drawing == drawing
+                && event.button == MouseButton::Left
+                && event.click_count <= 1)
                 .then_some((act, event.position));
         }
     }
@@ -1925,6 +1930,8 @@ impl DirectAgentView {
         .compact()
         .tier(tier)
         .busy(dock.sending || !self.is_live())
+        // Only Submit, Decline, and Cancel go through here; form navigation (`Go`) stays fast.
+        .first_click_only(true)
         .on_click(move |event, window, cx| {
             let _ = view.update(cx, |view, cx| {
                 view.act_clicked(act, drawing, event, window, cx)

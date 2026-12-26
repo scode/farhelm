@@ -83,10 +83,11 @@ links are found and followed.
 - R-K1HWE: Beyond R-N40W8, read answer keys in root `capture_key_down` and editor arrow/Enter hooks against the executor
   clock's 400 ms guard; ignore repeats, IME composition, and plain keys without native key identity (mapping, cover,
   inactivity and hide resets in detail). Keys and clicks require a wholly visible, presented option in an uncovered,
-  active window. A key scrolls to a hidden answer without taking it. Draw the buttons busy and hide the line of keys
-  while `ask_ready` refuses; an approval card puts its reason there (detail). What sends or refuses a form (R-YC4WY)
-  keeps the same guard, and before the user takes the form up, everything that could be typing goes to the editor
-  (detail).
+  active window, and permission options plus form Submit/Decline/Cancel buttons set `Button::first_click_only(true)`
+  (with `click_count <= 1` in their capture press checks) while form navigation stays fast. A key scrolls to a hidden
+  answer without taking it. Draw the buttons busy and hide the line of keys while `ask_ready` refuses; an approval card
+  puts its reason there (detail). What sends or refuses a form (R-YC4WY) keeps the same guard, and before the user takes
+  the form up, everything that could be typing goes to the editor (detail).
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
   while their draft's chips (file uploads admitted before closure that finish after it included; a dictated recording
@@ -1083,8 +1084,10 @@ mistaken for each other. Submit, Decline and Cancel question check the same cloc
 in an active window, and need the same connection and the very form that waits. The guard starts over after everything
 that restarts a permission's but the editor emptying, after a reconnect that shows the form again, and when the form
 changes between its steps and its review, where the button in that place means something else. A press counts only if
-the button was usable when it began. Arrows, options, steps, Minimize and Stop turn wait for nothing: none of them
-answers.
+the button was usable when it began and its `click_count` is at most 1; both permission option buttons (`ask_bar`) and
+form Submit, Decline and Cancel buttons (`act_button_with`) also set `Button::first_click_only(true)` so later clicks of
+a double-click neither answer nor move focus on Linux. Arrows, options, steps, Minimize and Stop turn wait for nothing
+and keep accepting rapid clicks: none of them answers.
 
 A form that opened by itself leaves focus in the editor, which stays laid out at no height so the platform's input
 method keeps its target. It is taken up by an arrow, Tab, a click in it, or focus arriving in it, and by Enter, Space or
@@ -1093,6 +1096,8 @@ frame that shows the first. A held key, a digit without a native key identity an
 up in the editor puts the form away at the next frame, so nothing typed is ever out of sight.
 
 enforced_by: test:tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,
+test:tests/questions.rs::a_double_click_never_submits_declines_or_cancels_a_form_but_steps_stay_fast,
+test:tests.rs::a_double_click_never_answers_a_permission_request,
 test:tests/questions.rs::a_cover_restarts_the_forms_guard,
 test:tests/questions.rs::a_new_guard_leaves_focus_on_the_button_it_was_on,
 test:tests/questions.rs::turning_one_form_down_leaves_the_next_alone,

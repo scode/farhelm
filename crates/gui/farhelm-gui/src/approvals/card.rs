@@ -1061,6 +1061,8 @@ fn answer_button(card: &Card, answer: &Answer, busy: bool, on_answer: OnAnswer) 
         })
         .busy(busy)
         .keeps_focus_on_press()
+        // Slower accessibility double-click windows can outlast the 700 ms answer pause (R-6DGH0).
+        .first_click_only(true)
         .on_click(move |_, window, cx| on_answer(chosen, window, cx));
     match sentence {
         Some(sentence) => button.content(sentence.named_by_parent()),

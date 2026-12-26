@@ -381,6 +381,35 @@ fn the_answers_pause_after_the_list_changes(cx: &mut TestAppContext) {
     assert_eq!(body, json!({ "answer": "deny" }));
 }
 
+/// Why: R-6DGH0. Slower accessibility double-click settings can outlast the 700 ms answer pause, so the second click
+/// of a double-click could still answer a card that appeared under the pointer.
+///
+/// Spec: once the 700 ms pause has elapsed and the card is armed, a press with `click_count: 2` on Allow or Deny sends
+/// nothing, leaves focus where it was (even when clicks focus controls), and keeps the card waiting; a separate fresh
+/// click on Deny then sends the answer once.
+#[gpui::test]
+fn a_double_click_never_answers_an_approval_card(cx: &mut TestAppContext) {
+    let (mut helm, cx, _terminal) = open(cx, &[stop("a", "box")]);
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    let before_focus = focused_id(cx);
+    for id in ["approval-a-answer-allow", "approval-a-answer-deny"] {
+        let at = center(cx, id);
+        test_support::click_again(cx, at);
+        assert!(
+            helm.commands().is_empty(),
+            "{id}: second click of a double-click must send nothing"
+        );
+        assert_eq!(
+            focused_id(cx),
+            before_focus,
+            "{id}: ignored double-click must leave focus alone"
+        );
+    }
+    click(cx, "approval-a-answer-deny");
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(body, json!({ "answer": "deny" }));
+}
+
 /// R-WSGMQ: cards remain answerable over open dialogs. Specified: with a dialog open, Deny on the card sends the answer
 /// and the dialog stays open.
 #[gpui::test]
