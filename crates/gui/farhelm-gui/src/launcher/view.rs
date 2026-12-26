@@ -1966,6 +1966,7 @@ impl Launcher {
             });
         self.draft.reset_choices(remembered);
         self.search_box.source = None;
+        self.search_box.refusal = None;
         self.notice = None;
         // The old Reset also emptied the search box and closed its results.
         self.search.set_text("", window, cx);

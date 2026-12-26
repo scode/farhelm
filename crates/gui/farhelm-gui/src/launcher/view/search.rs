@@ -205,9 +205,9 @@ pub(super) struct SearchBox {
     pub(super) pane_revealed: Option<usize>,
     /// The setup or last template that filled the form. Hand edits leave its provenance visible until Reset.
     pub(super) source: Option<SetupSource>,
-    /// Why the last row taken changed nothing (a field this launcher holds fixed), said below the field until the next
-    /// keystroke in it or the next row taken.
-    refusal: Option<HostSentence>,
+    /// Why the last row taken changed nothing (a field this launcher holds fixed, or a setup that can no longer be
+    /// launched), said below the field until the next keystroke in it, the next row taken or Reset.
+    pub(super) refusal: Option<HostSentence>,
     /// A deliberate arrow pick survives live updates until Enter can take it or explain its disappearance.
     typed_choice: Option<SearchChoice>,
     /// The matching viewport can be drawn in a separate popover after the command field itself. Share its scroll

@@ -752,7 +752,8 @@ fn up_from_the_first_recent_restores_the_forms_enter(cx: &mut TestAppContext) {
 /// Why: taking a setup there would either move the replacement out of the source's folder or checkout, or silently drop
 /// the setup's destination while applying the rest. Specified: in each mode the row is shown, cannot be clicked,
 /// explains that the destination stays fixed for that mode, and neither a click, a keyboard Enter nor a `recent:`
-/// result changes the draft or sends anything.
+/// result changes the draft or sends anything. Enter says that reason under the command field and leaves the row
+/// highlighted: whoever got there with the arrow keys has no hover help to read it from.
 #[gpui::test]
 fn replace_and_restart_show_recent_setups_disabled(cx: &mut TestAppContext) {
     let answer = history(vec![launched(
@@ -795,8 +796,19 @@ fn replace_and_restart_show_recent_setups_disabled(cx: &mut TestAppContext) {
         );
         test_support::click(cx, "launcher-recent-0");
         test_support::click(cx, "launcher-search-row");
-        keys(cx, "down enter");
+        // Two calls, since Enter counts only from a frame that has shown the highlight.
+        keys(cx, "down");
+        keys(cx, "enter");
         assert_eq!(draft(cx), before, "{verb}: nothing was taken");
+        assert_eq!(
+            name_of(cx, "launcher-search-refusal"),
+            Some(format!("You can't change the destination during a {verb}.")),
+            "{verb}: Enter says why"
+        );
+        assert!(
+            recent_highlighted(cx, "launcher-recent-0"),
+            "{verb}: the refused row stays highlighted"
+        );
         assert_eq!(
             name_of(cx, "launcher-recent-enter"),
             None,
@@ -849,16 +861,31 @@ fn retired_and_usable_setups() -> serde_json::Value {
 }
 
 /// A setup carrying a retired container choice supports Delete only. Refuse it with that reason and keep the draft.
+/// Both tabs list the setup, so both must say why: a reason drawn among the agent choices would leave a click on the
+/// Command tab looking as though nothing happened (R-TWC9W). Reset choices, which only the Agent tab has, takes the
+/// reason away with the rest, so that it does not seem to be about the emptied form.
 #[gpui::test]
 fn a_retired_container_setup_is_refused(cx: &mut TestAppContext) {
-    let (_helm, cx) = new_in_tmp(cx, &retired_and_usable_setups());
-    let before = draft(cx);
-    test_support::click(cx, "launcher-recent-0");
-    assert_eq!(draft(cx), before, "nothing changed");
-    assert!(
-        name_of(cx, "launcher-choice-notice").is_some_and(|notice| notice.contains("Delete only")),
-        "the shared reason is said under the agent choices"
-    );
+    for (tab, shown) in [
+        ("launcher-tabs-Agent", Tab::Agent),
+        ("launcher-tabs-Command", Tab::Command),
+    ] {
+        let (_helm, cx) = new_in_tmp(cx, &retired_and_usable_setups());
+        test_support::click(cx, tab);
+        let before = draft(cx);
+        assert_eq!(before.tab, shown, "the premise: {tab} is open");
+        test_support::click(cx, "launcher-recent-0");
+        assert_eq!(draft(cx), before, "{tab}: nothing changed");
+        assert!(
+            name_of(cx, "launcher-search-refusal")
+                .is_some_and(|reason| reason.contains("Delete only")),
+            "{tab}: the shared reason is said under the command field"
+        );
+        if shown == Tab::Agent {
+            test_support::click(cx, "launcher-reset");
+            assert_eq!(name_of(cx, "launcher-search-refusal"), None, "after Reset");
+        }
+    }
 }
 
 /// A usable choice clears the refusal from the previous row, so it never appears to describe the new draft.
@@ -867,12 +894,12 @@ fn taking_a_usable_setup_clears_the_retired_container_refusal(cx: &mut TestAppCo
     let (_helm, cx) = new_in_tmp(cx, &retired_and_usable_setups());
     test_support::click(cx, "launcher-recent-0");
     assert!(
-        name_of(cx, "launcher-choice-notice").is_some_and(|notice| notice.contains("Delete only"))
+        name_of(cx, "launcher-search-refusal").is_some_and(|reason| reason.contains("Delete only"))
     );
     assert!(name_of(cx, "launcher-recent-1").is_some_and(|label| label.contains("Claude")));
     test_support::click(cx, "launcher-recent-1");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
-    assert_eq!(name_of(cx, "launcher-choice-notice"), None);
+    assert_eq!(name_of(cx, "launcher-search-refusal"), None);
 }
 
 /// A row's cells name the agent type first and only the choices the setup set: an explicit model, effort and YOLO
