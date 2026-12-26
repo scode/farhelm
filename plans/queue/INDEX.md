@@ -16,7 +16,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight bfbebd] `template-validation-and-stacking.md` — Unified template save-time validation, resume-only YOLO answers, and stacking safety.
 - [complete] `atomic-template-rename.md` — Make template renames a single atomic operation on the helm.
 - [in-flight b60a73] `launcher-and-template-form-polish.md` — Launcher name escaping, Save as template guards, permission-reset banner, and template form notices.
-- [pending] `dictation-kept-recording-follow-ups.md` — Kept dictation recording mic-menu, double-click, missing-audio, Quit deletion, and Continue-cancel follow-ups.
+- [in-flight 882b3e] `dictation-kept-recording-follow-ups.md` — Kept dictation recording mic-menu, double-click, missing-audio, Quit deletion, and Continue-cancel follow-ups.
 - [pending] `delete-trash-and-bell-notices.md` — Persist Delete/Replace and sandbox notices in Notifications, Checkout Trash real errors, slow-delete notice, and bell Copy ID.
 - [pending] `late-action-bell-notifications.md` — Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in Notifications. (after `delete-trash-and-bell-notices.md`)
 - [pending] `approval-card-focus-and-shortcut.md` — Approval-card focus continuity, safe return to dialogs, global focus shortcut, and heading/refusal cleanups.
