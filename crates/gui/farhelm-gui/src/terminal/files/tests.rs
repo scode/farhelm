@@ -2740,6 +2740,134 @@ fn both_halves_of_a_cut_path_check_and_save_the_whole_file(cx: &mut TestAppConte
     assert_eq!(h.last_save(), ("/work/broken-file.txt".to_owned(), false));
 }
 
+/// A command that lists two long paths, one per line, prints what a path cut by a program's line break looks like, and
+/// the join hid both files (R-1TGWM). Specified, when the host answers that the joined path is missing, or that it can't
+/// be read (its answer when the upper path is a file): nothing shows until then, the path of the row under the pointer
+/// is checked next, disclosed and saved, and moving to the other row checks that row's path. After the pointer left, the
+/// joined path is asked for first again.
+#[gpui::test]
+fn two_paths_that_look_like_one_cut_path_are_each_offered(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (one, two) = (
+        "/work/reports/january/sales-by-region.csv",
+        "/work/reports/february/sales-by-region.csv",
+    );
+    let joined = format!("{one}{two}");
+    h.show(vec![row(0, one, false), row(1, two, false)], None);
+    let (upper, lower, off) = (h.at_cell(8, 0), h.at_cell(8, 1), h.at_cell(40, 5));
+    for status in [
+        DownloadFileStatus::NotFound,
+        DownloadFileStatus::NotReadable,
+    ] {
+        h.rest_on(upper);
+        let answer = h.check(&joined);
+        h.assert_silent_hover();
+        let mut stat = ready(&joined, 0);
+        stat.info.status = status;
+        h.answer(answer, stat);
+        h.assert_silent_hover();
+
+        let answer = h.check(one);
+        h.answer(answer, ready(one, 10));
+        assert!(h.shown() && h.pointer(), "the upper file is offered");
+        h.checked(lower, two, 20);
+        assert_eq!(h.line("terminal-file-status").as_deref(), Some("20 B"));
+        h.click(lower);
+        assert_eq!(h.last_save(), (two.to_owned(), false));
+        h.checked(upper, one, 10);
+        h.click(upper);
+        assert_eq!(h.last_save(), (one.to_owned(), false));
+
+        h.rest_on(off);
+    }
+}
+
+/// Only the host's word that the joined path names no readable file says that the rows may be two paths; a check that
+/// got no answer says nothing, and a folder there is something, so neither falls back (R-1TGWM). And the fallback is
+/// about the text it was given for: output that changes the lower row makes a new joined path, which is asked for
+/// first.
+#[gpui::test]
+fn only_a_missing_joined_path_gives_way_and_only_while_its_text_stays(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (one, two) = (
+        "/work/reports/january/sales-by-region.csv",
+        "/work/reports/february/sales-by-region.csv",
+    );
+    let joined = format!("{one}{two}");
+    h.show(vec![row(0, one, false), row(1, two, false)], None);
+    let (on, off) = (h.at_cell(8, 0), h.at_cell(40, 5));
+    let mut folder = ready(&joined, 0);
+    folder.info.status = DownloadFileStatus::Folder;
+    for answered in [
+        Err(TransferError::Lost("connection reset".into())),
+        Ok(folder),
+    ] {
+        h.rest_on(on);
+        h.check(&joined).answer(answered);
+        settle(h.cx);
+        redraw(h.cx);
+        assert!(h.checks().is_empty(), "nothing else is asked");
+        h.assert_silent_hover();
+        h.rest_on(off);
+    }
+
+    h.rest_on(on);
+    let answer = h.check(&joined);
+    let mut stat = ready(&joined, 0);
+    stat.info.status = DownloadFileStatus::NotFound;
+    h.answer(answer, stat);
+    let answer = h.check(one);
+    h.answer(answer, ready(one, 10));
+    assert!(h.shown(), "the premise: the row's own path is offered");
+    let other = "/work/reports/march/sales-by-country.csv";
+    h.rewrite(vec![row(1, other, false)], None, 2);
+    h.check(&format!("{one}{other}"));
+    h.assert_silent_hover();
+}
+
+/// Often neither reading of two rows names a file: a path a program really cut whose file is gone, or two listed names
+/// that no longer exist. If giving up the joined path could be undone by the answer for the row's own path, the two
+/// would take turns and a resting pointer would ask the host about them forever. Specified (R-1TGWM; R-F53V8, "stay
+/// silent"): with the joined path and then the row's own path answered as missing, further frames ask nothing and offer
+/// nothing; and where the row by itself holds no path, the joined path's answer already ends the asking.
+#[gpui::test]
+fn two_missing_readings_settle_and_ask_nothing_more(cx: &mut TestAppContext) {
+    let missing = |path: &str| {
+        let mut stat = ready(path, 0);
+        stat.info.status = DownloadFileStatus::NotFound;
+        stat
+    };
+    let (one, two) = (
+        "/work/reports/january/sales-by-region.csv",
+        "/work/reports/february/sales-by-region.csv",
+    );
+    // The head ends four columns short of the edge, as in `both_halves_of_a_cut_path_check_and_save_the_whole_file`.
+    let head = format!("{}/work/broken-", " ".repeat(usize::from(FITTED.0) - 17));
+    for (rows, joined, own) in [
+        ([one, two], format!("{one}{two}"), Some(two)),
+        ([head.as_str(), "  file"], "/work/broken-file".into(), None),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.show(vec![row(0, rows[0], false), row(1, rows[1], false)], None);
+        let on = h.at_cell(4, 1);
+        h.rest_on(on);
+        let answer = h.check(&joined);
+        h.answer(answer, missing(&joined));
+        if let Some(own) = own {
+            let answer = h.check(own);
+            h.answer(answer, missing(own));
+        }
+        for frame in 0..3 {
+            redraw(h.cx);
+            settle(h.cx);
+            assert!(h.checks().is_empty(), "{joined}: asked again, {frame}");
+            h.assert_silent_hover();
+        }
+        app.quit();
+    }
+}
+
 impl Files<'_> {
     /// As if the destination display the pointer rests on had run past the bottom edge of the window's content area
     /// when last drawn, so the next click on its link is refused. No frame may come before that click, or the display

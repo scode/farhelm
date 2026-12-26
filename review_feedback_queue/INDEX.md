@@ -1582,9 +1582,9 @@ consequences.
   (`link_claims/fold.rs:55`) knows four characters that look like a full stop but not others such as U+A4F8, so a site
   name written with one of them names no address and gets no warning (`R-S42ZX`).
 
-- [`two-long-paths-joined-as-one.md`](two-long-paths-joined-as-one.md) — `cut_path_link`
-  (`farhelm-grid-model/src/paths.rs:503`) joins two long paths on consecutive rows into one that does not exist, so
-  neither links; exactly two rows of `git diff --name-only` output can hit it (`R-1TGWM`).
+- [`two-long-paths-joined-as-one.md`](two-long-paths-joined-as-one.md) — `path_links`
+  (`farhelm-grid-model/src/paths.rs`) counts several absolute paths that each take two lines as a chain of cuts, so none
+  of them links (`R-1TGWM`).
 
 - [`suspended-card-golden-readiness-check-inert.md`](suspended-card-golden-readiness-check-inert.md) — Test harness:
   `session_pane_unready` waits for an enabled Resume by reading a `disabled` field nothing ever sets, so an early frame

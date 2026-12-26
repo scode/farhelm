@@ -475,7 +475,8 @@ mod tests {
     }
 
     /// Hover distinguishes refused filesystem objects without granting a later
-    /// read. Symlinks retain normal same-account access and show their full target.
+    /// read. Symlinks retain normal same-account access and show their full target. A path below a regular file is
+    /// `NotReadable`, which the app's fallback for two listed paths read as one relies on (R-1TGWM).
     #[farhelm_testtrace::test]
     async fn stat_checks_kind_readability_size_and_symlink_target() {
         let root = farhelm_teststate::tempdir().unwrap();
@@ -499,6 +500,10 @@ mod tests {
         assert_eq!(
             inspect(root.path().join("missing")).await.unwrap().0.status,
             DownloadFileStatus::NotFound
+        );
+        assert_eq!(
+            inspect(file.join("below.txt")).await.unwrap().0.status,
+            DownloadFileStatus::NotReadable
         );
         let large = root.path().join("large");
         let large_file = std::fs::File::create(&large).unwrap();

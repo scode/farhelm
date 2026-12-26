@@ -655,6 +655,24 @@ fn a_head_ending_in_punctuation_or_a_label_never_joins_the_path_below() {
     assert_rows(&dot_cut, [&["/tmp/demo"], &[]], "a cut right after a dot");
 }
 
+/// Two complete paths listed one per line can meet every condition of the cut-path join, and the joined path then names
+/// no file; the terminal needs each row's own path to offer instead (R-1TGWM). Specified: over such a pair the ordinary
+/// lookup gives the joined path from either row, and the row lookup gives the row's own path.
+#[test]
+fn the_row_lookup_gives_each_rows_own_path_under_a_join() {
+    let (one, two) = (
+        "crates/alpha/src/some_long_module.rs",
+        "crates/beta/src/another_module.rs",
+    );
+    let model = lines(vec![ascii(one, 50, false), ascii(two, 50, false)]);
+    for (line, own) in [(0, one), (1, two)] {
+        let at = Position { line, col: 3 };
+        assert_eq!(model.path_link_at(at).unwrap().uri, format!("{one}{two}"));
+        let row = model.row_path_link_at(at).unwrap();
+        assert_eq!((row.uri.as_str(), row.kind), (own, LinkKind::Path));
+    }
+}
+
 /// Agents list output files one per line, and on an 80-column terminal a 58-column `~/` path leaves less spare room
 /// than the next path is wide, so two such rows passed the cut's fit rule and joined into one bogus path, leaving
 /// neither file clickable. A `~/` can only open a path, never continue one. Specified (R-1TGWM: the continuation does

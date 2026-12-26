@@ -27,7 +27,8 @@ ideographic and full-width marks that end a printed path or web address.
   its cells from being read as a URL or path, so only printed paths reach the file check and transfer.
 - R-9DENH: File path detection does not support file names containing whitespace (accepted gap).
 - R-1TGWM: A path cut by a program's line break links to the joined path from either half under strict conditions, for
-  one isolated row pair only (conditions in detail).
+  one isolated row pair only (conditions in detail); if the host can't find or read such a file, each row's own path is
+  offered instead.
 
 **Hover and disclosure**
 
@@ -190,6 +191,12 @@ either half when all of these hold:
 The exception covers one isolated pair of rows, not chains of hard breaks; soft-wrapped rows never take part. Ordinary
 terminal wraps still join as before.
 
+Two complete paths printed one per line can meet all of these conditions. So when the host reports that the joined path
+doesn't exist or can't be read (which is what it reports when the first row's path is a file, not a folder), each row's
+own path is offered and checked instead, for as long as the pointer stays on the joined path's cells and its text is
+unchanged. A later hover asks for the joined path first again. A check that gets no answer from the host, or any other
+answer, changes nothing.
+
 enforced_by:
 test:crates/gui/farhelm-grid-model/tests/paths.rs::a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
@@ -198,7 +205,11 @@ test:crates/gui/farhelm-grid-model/tests/paths.rs::a_head_ending_in_punctuation_
 test:crates/gui/farhelm-grid-model/tests/paths.rs::a_tail_that_opens_a_new_home_path_is_never_a_continuation,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::a_divider_line_below_a_path_is_never_its_continuation,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::a_cut_of_the_reported_path_still_joins_wherever_it_falls,
-test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::both_halves_of_a_cut_path_check_and_save_the_whole_file
+test:crates/gui/farhelm-grid-model/tests/paths.rs::the_row_lookup_gives_each_rows_own_path_under_a_join,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::both_halves_of_a_cut_path_check_and_save_the_whole_file,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::two_paths_that_look_like_one_cut_path_are_each_offered,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::only_a_missing_joined_path_gives_way_and_only_while_its_text_stays,
+test:crates/farhelm-supervisor/src/service/downloads.rs::stat_checks_kind_readability_size_and_symlink_target
 
 ### R-F53V8: A silent check, then a disclosure
 

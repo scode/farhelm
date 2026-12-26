@@ -407,10 +407,27 @@ impl GridModel {
     /// The printed path covering `position`, unless a program hyperlink or a printed web address owns that cell:
     /// those come first, so a path never replaces a program's explicit target, even in concealed cells.
     pub fn path_link_at(&self, position: Position) -> Option<TerminalLink> {
+        self.path_at(position, Self::path_links)
+    }
+
+    /// [`GridModel::path_link_at`] without joining a path over a program's line break: the path the row at `position`
+    /// (with its soft wraps) prints on its own. For a joined path the host has no readable file at, which is then most
+    /// likely two complete paths printed one per line (R-1TGWM). The model can't know that, so the caller decides when
+    /// to ask this instead.
+    pub fn row_path_link_at(&self, position: Position) -> Option<TerminalLink> {
+        self.path_at(position, Self::soft_path_links)
+    }
+
+    /// The path covering `position` among those `links` finds on its line, for a cell no other kind of link owns.
+    fn path_at(
+        &self,
+        position: Position,
+        links: impl Fn(&Self, u64) -> Vec<TerminalLink>,
+    ) -> Option<TerminalLink> {
         if self.has_osc_link_at(position) || self.link_at(position).is_some() {
             return None;
         }
-        self.path_links(position.line)
+        links(self, position.line)
             .into_iter()
             .find(|link| link.covers(position))
     }

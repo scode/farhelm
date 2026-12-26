@@ -22,6 +22,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   counting a discard as an edit. The plan chose to skip, which needs no new meaning for the edit counter. Until then a
   discarded checkout value or Tensorlake key stopped the closing Save with no reason shown. Source: triage outcome
   `discard-not-withdrawn-from-close-save.md`, plan `settings-pages-keep-edits`.
+- 2026-12-24 (R-1TGWM): the maintainer approved the wording under which a path joined over a program's line break gives
+  way to each row's own path when the host reports it missing or unreadable. Two long paths listed one per line meet
+  every condition of the join, so until then neither could be clicked. The outcome also allowed refusing to join when
+  the lower row is a path of its own; the plan rejected that, because it breaks real cuts in the middle of a folder
+  path. The answer "can't be read" counts because the supervisor gives it for a path below a file. Source: triage
+  outcome `two-long-paths-joined-as-one.md`, plan `terminal-links-open-whole`.
 - 2026-12-24 (R-J5VZS): the maintainer decided that a remote host's old news no longer rings at startup, and allowed
   either recording each session's first live status silently or treating a last-known status as unknown. The plan chose
   the first, per host: a host's first session list belongs to the silent startup state. The other would also have
