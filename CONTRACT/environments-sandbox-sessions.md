@@ -178,8 +178,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   the notices bell the reason if it failed or could not be confirmed.
 - R-6T8VQ: A late "nothing decided" does not offer the whole-sandbox Delete at once; the next Delete offers it once the
   sandbox shows not connected.
-- R-AJ1SR: A late whole-sandbox Delete shows the sandbox as being deleted; a later failure shows Retry only if the seal
-  was known when it began (else log only; accepted gap).
+- R-AJ1SR: A late whole-sandbox Delete shows the sandbox as being deleted. If it then fails, a sandbox known to be
+  sealed when the Delete began shows the reason with Retry. Any other returns to its ordinary state, with the reason in
+  the notices bell.
 - R-7MKHY: A Retry still running past 20 s shows its outcome on the sandbox in Hosts, a new failure with its reason and
   Retry again.
 
@@ -870,8 +871,8 @@ test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::the_la
 A whole-sandbox Delete still running past the bound shows the sandbox as being deleted until it ends. If it then fails,
 a sandbox already known to be sealed when that Delete began shows as being deleted with the reason and **Retry**.
 
-Accepted gap: any other sandbox stays listed in its ordinary state, with the reason only in the helm's log, as for a
-host removal.
+Any other sandbox returns to its ordinary state, and the notices bell says that the deletion failed or could not be
+confirmed, and why.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answers_at_the_bound_and_carries_on, review

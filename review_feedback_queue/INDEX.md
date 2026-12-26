@@ -282,11 +282,6 @@ consequences.
   (`direct_agent/transcript.rs`) drops a tool call's parts past the 64th without saying so, and gives every diff the
   same share, so in a call with many files a long diff is cut although the others leave room.
 
-- [`late-whole-environment-delete-failure-only-logged.md`](late-whole-environment-delete-failure-only-logged.md) — a
-  whole sandbox or container Delete that fails after the 20-second bound, before the environment is sealed, goes only to
-  `log_late_failure` (`sessions.rs:4059`), though the reply says the hosts list will show the result (accepted today by
-  R-AJ1SR, R-3575J, R-19PR4 and R-HH78C; borderline `high`/`other`).
-
 - [`approval-hides-right-to-left-prompt.md`](approval-hides-right-to-left-prompt.md) — On a directly integrated agent's
   surface, a sentence that mixes Hebrew or Arabic with file names shows its parts in the wrong order within a row
   (`host_text.rs`, R-67S0N).
@@ -1821,9 +1816,9 @@ consequences.
   Delete takes longer than 20 seconds and then finishes, Settings, Containers keeps listing the container until the user
   presses Refresh.
 
-- [`leftover-container-delete-speaks-of-host.md`](leftover-container-delete-speaks-of-host.md) — A slow Delete of a
-  leftover container in Settings answers 'removing the host did not finish', and a second try says 'host 14 is busy with
-  another operation', though the user deleted a container.
+- [`leftover-container-delete-speaks-of-host.md`](leftover-container-delete-speaks-of-host.md) — A second Delete of a
+  leftover container in Settings while the first is running says 'host 14 is busy with another operation', using the
+  container's internal host number.
 
 - [`endpoint-example-means-remote-host.md`](endpoint-example-means-remote-host.md) — An SSH host's base URL field
   suggests http://127.0.0.1:8080 without saying it is opened from the remote host, so a proxy on the user's own computer

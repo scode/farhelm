@@ -22105,8 +22105,15 @@ mod tests {
 
         /// The 504 of a warned whole-environment Delete still running at the
         /// bound.
-        const WHOLE_DELETE_CARRIES_ON: &str = "deleting the environment did not finish within 20 \
-             seconds; the deletion carries on, and the hosts list will show the result";
+        const WHOLE_DELETE_CARRIES_ON: &str = "Deleting the sandbox or container didn't finish \
+             within 20 seconds. It's still in progress. If it fails, check Notifications or Hosts \
+             for the reason.";
+
+        /// Containers also uses the Hosts route for leftovers that have a host row.
+        /// Its timeout needs to identify the unanswered request on the container host.
+        const CONTAINER_DELETE_CARRIES_ON: &str = "No reply after 20 seconds. Farhelm is still \
+             deleting the container on its host. If it fails, check Notifications or Hosts for \
+             the reason.";
 
         /// The 504 of a Retry of a failed destruction still running at the
         /// bound.
@@ -22613,16 +22620,16 @@ mod tests {
         /// being deleted meanwhile, and still end.
         ///
         /// Spec: with the provider's destruction held (observed entered), on
-        /// a paused clock, `?delete_sandbox=true` answers
-        /// [`WHOLE_DELETE_CARRIES_ON`] at `HOST_REPLY_BOUND` while the host
-        /// shows `Deleting` with no failure, still registered and its
-        /// provisioning lock held, and its supervisor is never asked. Once
-        /// released: a destruction that succeeds forgets the host; one that
-        /// fails leaves the host registered and no longer `Deleting`. Neither
-        /// adds a notice to the bell (R-3575J).
+        /// a paused clock, both `?delete_sandbox=true` and Hosts answer
+        /// at `HOST_REPLY_BOUND`. Only Hosts identifies the unanswered request
+        /// on the container host. The host still shows `Deleting` with no failure,
+        /// its provisioning lock held. The supervisor is never asked. After
+        /// release, success forgets the host. Failure leaves it registered
+        /// and no longer `Deleting`, with a notice in the bell (R-3575J).
         #[farhelm_testtrace::test]
         async fn a_whole_environment_delete_answers_at_the_bound_and_carries_on() {
-            for fails in [false, true] {
+            use farhelm_proto::notices::NoticeContent;
+            for (from_hosts, fails) in [(false, false), (false, true), (true, true)] {
                 let (h, _, _, containers) = container_fleet().await;
                 let destruction = hold_destruction(&containers);
                 containers
@@ -22639,9 +22646,19 @@ mod tests {
                 .await;
 
                 tokio::time::pause();
-                let call = spawn_environment_delete(&h, owned, "one", "?delete_sandbox=true");
+                assert!(!h.manager.is_sealed(owned));
+                let call = if from_hosts {
+                    spawn_timed(&h, "DELETE", format!("/api/hosts/{owned}"))
+                } else {
+                    spawn_environment_delete(&h, owned, "one", "?delete_sandbox=true")
+                };
                 premise(&destruction.entered, "the destruction reached the provider").await;
-                carries_on_at_the_bound(call, WHOLE_DELETE_CARRIES_ON).await;
+                let expected = if from_hosts {
+                    CONTAINER_DELETE_CARRIES_ON
+                } else {
+                    WHOLE_DELETE_CARRIES_ON
+                };
+                carries_on_at_the_bound(call, expected).await;
                 assert!(
                     matches!(
                         h.manager.state(owned),
@@ -22655,6 +22672,7 @@ mod tests {
                     "fails {fails}: the deletion still runs after its reply"
                 );
                 assert!(registered(&h, owned).await, "fails {fails}");
+                assert!(h.store.notices().await.unwrap().notices.is_empty());
 
                 destruction.release.notify_one();
                 tokio::time::resume();
@@ -22664,13 +22682,30 @@ mod tests {
                     })
                     .await;
                     assert!(registered(&h, owned).await, "a late failure keeps the host");
+                    let notices = poll_until(
+                        || async {
+                            let notices = h.store.notices().await.unwrap().notices;
+                            (!notices.is_empty()).then_some(notices)
+                        },
+                        || format!("from Hosts {from_hosts}: no failure for host {owned}"),
+                    )
+                    .await;
+                    let [notice] = notices.as_slice() else {
+                        panic!("{notices:?}")
+                    };
+                    assert_eq!(notice.host, Some(owned));
+                    assert!(!notice.read && !notice.resolved);
+                    assert_eq!(
+                        notice.content,
+                        NoticeContent::LateEnvironmentDeleteFailed {
+                            provider: farhelm_proto::ProviderKind::Podman,
+                            detail: "the stand-in container host refused the removal".into(),
+                        }
+                    );
                 } else {
                     await_unregistered(&h, owned).await;
+                    assert!(h.store.notices().await.unwrap().notices.is_empty());
                 }
-                assert!(
-                    h.store.notices().await.unwrap().notices.is_empty(),
-                    "fails {fails}: the bell reports only the Delete of one session"
-                );
                 assert_eq!(destroys(&containers), 1, "fails {fails}");
                 assert!(
                     seen.lock().unwrap().is_empty(),
@@ -22679,9 +22714,116 @@ mod tests {
             }
         }
 
+        /// A timely refusal already tells the user why. A host known to be
+        /// sealed keeps its reason beside Retry. Neither should ring the
+        /// bell, even when the second destruction outlasts its HTTP reply.
+        #[farhelm_testtrace::test]
+        async fn timely_and_already_sealed_whole_environment_failures_skip_the_bell() {
+            for sealed in [false, true] {
+                let (h, _, _, containers) = container_fleet().await;
+                containers
+                    .fail_destroy
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                let (client_side, peer) = tokio::io::duplex(64 * 1024);
+                spawn_seal_responder(peer, Answer::Sealed);
+                let owned = owned_environment(
+                    &h,
+                    farhelm_proto::ProviderKind::Podman,
+                    client_side,
+                    vec![session("last", 50)],
+                )
+                .await;
+                assert!(!h.manager.is_sealed(owned));
+                if !sealed {
+                    let (status, _, text) = delete(&h, owned, "last", "?delete_sandbox=true").await;
+                    assert!(
+                        !status.is_success() && text.contains("refused the removal"),
+                        "{status} {text}"
+                    );
+                    assert!(h.store.notices().await.unwrap().notices.is_empty());
+                    continue;
+                }
+
+                let (status, _, text) = delete(&h, owned, "last", ENVIRONMENT_DELETE).await;
+                assert!(
+                    !status.is_success() && h.manager.is_sealed(owned),
+                    "{status} {text}"
+                );
+                let destruction = hold_destruction(&containers);
+                tokio::time::pause();
+                let call = spawn_timed(&h, "DELETE", format!("/api/hosts/{owned}"));
+                premise(
+                    &destruction.entered,
+                    "the sealed destruction reached the provider",
+                )
+                .await;
+                carries_on_at_the_bound(call, CONTAINER_DELETE_CARRIES_ON).await;
+                destruction.release.notify_one();
+                tokio::time::resume();
+                let failed = shown_state(&h, owned, |state| {
+                    matches!(state, HostState::Deleting { failure: Some(_) })
+                })
+                .await;
+                assert!(
+                    matches!(&failed, HostState::Deleting { failure: Some(reason) } if reason.contains("refused the removal")),
+                    "{failed:?}"
+                );
+                // The seal record changes before the removal returns. A
+                // mistaken bell write would still hold the lock until saved.
+                poll_until(
+                    || async { h.manager.try_host_provision_lock(owned).map(|_| ()) },
+                    || format!("still finishing the failed deletion of sealed host {owned}"),
+                )
+                .await;
+                assert!(h.store.notices().await.unwrap().notices.is_empty());
+            }
+        }
+
+        /// Force a late SSH refusal by keeping the registry write behind
+        /// another writer. A container on that host prevents removal, but
+        /// the SSH host itself owns no machine Delete to report.
+        #[farhelm_testtrace::test]
+        async fn a_late_ssh_removal_failure_skips_the_bell() {
+            let (h, _, remote, _) = container_fleet().await;
+            let child = h
+                .store
+                .register_session_container(crate::store::NewPodmanHost {
+                    name: "farhelm-sess-kept".into(),
+                    recipe: "dev".into(),
+                    place_host: remote,
+                    user: "developer".into(),
+                    home: "/home/developer".into(),
+                    uid: 1001,
+                })
+                .await
+                .unwrap();
+            assert!(registered(&h, child).await);
+            let gate = h.manager.host_write_lock(remote).await.unwrap();
+            tokio::time::pause();
+            let call = spawn_timed(&h, "DELETE", format!("/api/hosts/{remote}"));
+            carries_on_at_the_bound(
+                call,
+                "Removing this host didn't finish within 20 seconds. It's still in progress, and \
+                 Hosts will show the result.",
+            )
+            .await;
+            assert!(h.manager.try_host_provision_lock(remote).is_none());
+            drop(gate);
+            tokio::time::resume();
+            poll_until(
+                || async { h.manager.try_host_provision_lock(remote).map(|_| ()) },
+                || format!("still removing SSH host {remote}"),
+            )
+            .await;
+            let reply = crate::test_capture::late_failure_reply().await.unwrap();
+            assert!(reply.contains("forget this host"), "{reply}");
+            assert!(registered(&h, remote).await);
+            assert!(h.store.notices().await.unwrap().notices.is_empty());
+        }
+
         /// Why: Retry runs the same destruction again and can outlast the
-        /// GUI's channel watchdog the same way; unlike the whole-environment
-        /// Delete, its late outcome must stay visible through the seal record,
+        /// GUI's channel watchdog the same way. Its late outcome must stay
+        /// visible through the seal record,
         /// a new failure included, since that is what the 504 points to.
         ///
         /// Spec: with a sealed environment whose destruction failed (shown as

@@ -548,6 +548,83 @@ async fn hosts_offers_to_forget_a_sandbox_and_does_it_on_consent() {
     }
 }
 
+/// A timely refusal in Hosts supplies only the reason because the app can
+/// ask about forgetting the sandbox. The 504 should point to the bell without
+/// mentioning a container host. After a 504 the notice must also tell
+/// the user where to get that question, and the host must still be listed.
+#[farhelm_testtrace::test]
+async fn a_late_unconfirmed_sandbox_deletion_points_back_to_hosts() {
+    use farhelm_proto::notices::NoticeContent;
+
+    let api = FakeApi::default()
+        .with_sandbox("sbx-1", SANDBOX, SandboxStatus::Running)
+        .failing(
+            "terminate",
+            TensorlakeError::Auth {
+                status: 403,
+                message: String::new(),
+            },
+        );
+    let (h, host) = helm_with_sandbox_host(&api).await;
+    // Both the route and each API call have 20 seconds. Recover the ID by
+    // name first so termination still has time to answer after the 504.
+    record(&h.store, host, None, Some(now_secs()), Some(KEY)).await;
+    h.manager.sync_registry().await.unwrap();
+    let binding = row(&h.store, host).await.tensorlake.unwrap();
+    assert!(binding.sandbox_id.is_none() && binding.pending_create_at.is_some());
+    assert!(!h.manager.is_sealed(host));
+    let gate = Arc::new(Gate::default());
+    {
+        let mut state = api.0.lock().unwrap();
+        state.get_delay = Some(Duration::from_secs(5));
+        state.terminate_gate = Some(gate.clone());
+    }
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let ((status, offered, body), entered) = tokio::join!(
+        crate::rest_harness::within_reply_bound(remove(&h, host, "")),
+        tokio::time::timeout(Duration::from_secs(15), gate.entered.notified()),
+    );
+    entered.expect("the provider reached termination before the reply deadline");
+    crate::rest_harness::assert_answered_at_reply_bound(started.elapsed(), "Delete sandbox");
+    assert_eq!(
+        (status, offered),
+        (StatusCode::GATEWAY_TIMEOUT, false),
+        "{body}"
+    );
+    assert_eq!(
+        body,
+        "Deleting the sandbox didn't finish within 20 seconds. It's still in progress. \
+         If it fails, check Notifications or Hosts for the reason."
+    );
+    assert!(h.manager.try_host_provision_lock(host).is_none());
+    gate.release.notify_one();
+    tokio::time::resume();
+
+    // The removal hands its lock to the notice writer. Reacquiring it
+    // waits for both the provider's refusal and the commit to the bell.
+    let _finished =
+        tokio::time::timeout(Duration::from_secs(10), h.manager.host_provision_lock(host))
+            .await
+            .expect("the held termination did not finish after release");
+    assert!(listed(&h, host).await);
+    let notices = h.store.notices().await.unwrap().notices;
+    let [notice] = notices.as_slice() else {
+        panic!("{notices:?}")
+    };
+    assert_eq!(notice.host, Some(host));
+    let NoticeContent::LateEnvironmentDeleteFailed { provider, detail } = &notice.content else {
+        panic!("{notice:?}")
+    };
+    assert_eq!(*provider, farhelm_proto::ProviderKind::Tensorlake);
+    assert!(
+        detail.contains("Tensorlake rejected the API key (HTTP 403)"),
+        "{detail}"
+    );
+    assert!(detail.ends_with(ELSEWHERE), "{detail}");
+}
+
 /// Spec: consent to forget still tries the deletion first. If a key that works
 /// was saved in the meantime, the sandbox is deleted. If the deletion fails in
 /// an ordinary way, the host stays, without a new offer.

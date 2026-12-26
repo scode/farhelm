@@ -526,6 +526,7 @@ fn record_trash(
             | NoticeContent::DesktopLoginPathUnavailable
             | NoticeContent::NewAnnouncement
             | NoticeContent::AgentEnvironmentLaunchFailed { .. }
+            | NoticeContent::LateEnvironmentDeleteFailed { .. }
             | NoticeContent::LateDelete { .. } => None,
         });
         let content = match &entry.stuck {
@@ -708,6 +709,11 @@ impl HelmStore {
         detail: String,
         events: Arc<manager::FleetEvents>,
     ) -> anyhow::Result<i64> {
+        // The host's own failed deletion uses the empty condition key.
+        anyhow::ensure!(
+            !key.session_id.is_empty(),
+            "missing session ID for cleanup notice"
+        );
         self.conn()
             .call("cleanup notice task panicked", move |conn| {
                 let condition = session_notice_key(conn, key.host, &key.session_id, false)?;
@@ -747,32 +753,78 @@ impl HelmStore {
         problem: LateProblem,
         events: Arc<manager::FleetEvents>,
     ) -> anyhow::Result<()> {
+        let action = match problem.action {
+            LateAction::Delete => "delete",
+            LateAction::Replace => "replace",
+            LateAction::Stop => "stop",
+        };
+        // A partial Stop's text is the list of the tabs left open, and the user needs every name in it. It is
+        // saved whole, like the supervisor's cleanup text.
+        let detail = match problem.outcome {
+            LateOutcome::Partial => detail,
+            LateOutcome::Failed | LateOutcome::Unconfirmed => bounded_late_text(&detail),
+        };
+        let content = NoticeContent::LateDelete {
+            detail,
+            problem: Some(LateProblem {
+                session_title: bounded_late_text(&problem.session_title),
+                ..problem
+            }),
+        };
+        self.replace_late_problem(
+            key.host,
+            Some(format!("{action}-problem:{}", key.session_id)),
+            content,
+            events,
+        )
+        .await
+    }
+
+    /// Reserve the empty condition key for whole environments (R-3575J).
+    /// A prefix could collide with a legal session ID containing a colon.
+    /// Keep both ends of the error so a long explanation can't cut off
+    /// the pointer to Hosts at the end.
+    pub(crate) async fn record_late_environment_failure(
+        &self,
+        host: HostId,
+        provider: farhelm_proto::ProviderKind,
+        detail: String,
+        events: Arc<manager::FleetEvents>,
+    ) -> anyhow::Result<()> {
+        self.replace_late_problem(
+            host,
+            None,
+            NoticeContent::LateEnvironmentDeleteFailed {
+                provider,
+                detail: bounded_late_text(&detail),
+            },
+            events,
+        )
+        .await
+    }
+
+    /// Give each new failure its own ID even if the user hasn't read the
+    /// last one. Another window can still have a mark for the old ID in flight.
+    async fn replace_late_problem(
+        &self,
+        host: HostId,
+        legacy_session_key: Option<String>,
+        content: NoticeContent,
+        events: Arc<manager::FleetEvents>,
+    ) -> anyhow::Result<()> {
         self.conn()
             .call("late problem notice task panicked", move |conn| {
-                let action = match problem.action {
-                    LateAction::Delete => "delete",
-                    LateAction::Replace => "replace",
-                    LateAction::Stop => "stop",
+                // Only session problems can have a legacy key. Resolve it
+                // here so no cleanup write can race the lookup.
+                let condition = match legacy_session_key {
+                    Some(legacy) => session_notice_key(conn, host, &legacy, true)?,
+                    None => String::new(),
                 };
-                let legacy = format!("{action}-problem:{}", key.session_id);
-                let condition = session_notice_key(conn, key.host, &legacy, true)?;
-                // A partial Stop's text is the list of the tabs left open, and the user needs every name in it. It is
-                // saved whole, like the supervisor's cleanup text.
-                let detail = match problem.outcome {
-                    LateOutcome::Partial => detail,
-                    LateOutcome::Failed | LateOutcome::Unconfirmed => bounded_late_text(&detail),
-                };
-                let content = serde_json::to_string(&NoticeContent::LateDelete {
-                    detail,
-                    problem: Some(LateProblem {
-                        session_title: bounded_late_text(&problem.session_title),
-                        ..problem
-                    }),
-                })?;
+                let content = serde_json::to_string(&content)?;
                 conn.execute(
                     "INSERT OR REPLACE INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
                      VALUES (?1, 'late_delete', ?2, ?3, 0, 0, ?4)",
-                    rusqlite::params![key.host, condition, raised_now(), content],
+                    rusqlite::params![host, condition, raised_now(), content],
                 )?;
                 events.bump();
                 Ok(())
@@ -1397,6 +1449,62 @@ pub(crate) mod tests {
             let notices = harness.store.notices().await.unwrap().notices;
             assert!(notices[0].read && notices[0].resolved, "{notices:?}");
         }
+    }
+
+    /// An old panel's mark must not hide another failure on the same host.
+    /// Even a session whose ID resembles a host key has its own cleanup
+    /// notice. Only the empty ID is reserved, and cleanup must refuse it.
+    #[farhelm_testtrace::test]
+    async fn a_late_environment_failure_replaces_only_its_own_notice() {
+        let h = FleetBuilder::new().await.start().await;
+        let host = rest_harness::local_id(&h.store).await;
+        let events = || Arc::clone(h.manager.events());
+        let cleanup = |id: &str| {
+            h.store.record_late_delete(
+                crate::store::SessionKey::new(host, id),
+                "Left checkout".into(),
+                events(),
+            )
+        };
+        assert!(cleanup("").await.is_err());
+        let provider = farhelm_proto::ProviderKind::Tensorlake;
+        let failure = |reason: &str| {
+            h.store
+                .record_late_environment_failure(host, provider, reason.into(), events())
+        };
+        failure("first").await.unwrap();
+        let first = h.store.notices().await.unwrap().notices.remove(0);
+        assert!(!first.read && !first.resolved);
+        cleanup("host:delete").await.unwrap();
+        failure("second").await.unwrap();
+        mark(&h, "read", &[first.id]).await;
+        let notices = h.store.notices().await.unwrap().notices;
+        let [second, cleanup] = notices.as_slice() else {
+            panic!("{notices:?}")
+        };
+        assert!(matches!(
+            cleanup.content,
+            NoticeContent::LateDelete { problem: None, .. }
+        ));
+        assert_eq!(second.host, Some(host));
+        assert!(second.id > first.id && !second.read && !second.resolved);
+        assert_eq!(
+            second.content,
+            NoticeContent::LateEnvironmentDeleteFailed {
+                provider,
+                detail: "second".into()
+            }
+        );
+        mark(&h, "read", &[second.id]).await;
+        assert!(
+            h.store
+                .notices()
+                .await
+                .unwrap()
+                .notices
+                .iter()
+                .any(|n| n.id == second.id && n.read && n.resolved)
+        );
     }
 
     /// A Delete can fail, be sent again, and then succeed but leave a checkout behind. The notice that says where the

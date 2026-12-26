@@ -79,6 +79,7 @@ use tracing::warn;
 
 pub(crate) mod groups;
 mod sandbox;
+pub(crate) use sandbox::whole_environment_delete_carries_on;
 #[cfg(test)]
 pub(crate) use sandbox::{ENVIRONMENT_DELETE_REPLY_DEADLINE, ENVIRONMENT_DELETE_TURN_WAIT};
 pub(crate) use sandbox::{
@@ -3421,7 +3422,7 @@ pub(crate) async fn stop_session(
         }
     });
     let (response, expired) =
-        await_reply_or_expiry(work, still_running_text(LateAction::Stop)).await;
+        await_reply_or_expiry(work, || still_running_text(LateAction::Stop)).await;
     if expired {
         retain_late_report(state, late_report);
     }
@@ -4088,11 +4089,10 @@ pub(crate) async fn rename_session(
 /// the container hosts concurrently and drops its read at the bound, a
 /// leftover's cleanup runs on past the bound and shows in the list's next
 /// read, and removing a host whose removal deletes its machine carries on,
-/// the host leaving the hosts list once it succeeds and staying listed, with
-/// the reason only in the log, if it fails
-/// (`environment::podman::list_leftovers` and `delete_leftover`,
-/// `hosts::remove_host`). The Tensorlake settings routes that wait on
-/// Tensorlake's API use the same bound (R-E34X2).
+/// the host leaving the hosts list once it succeeds and staying listed if
+/// it fails (R-3575J). See `environment::podman::list_leftovers`,
+/// `delete_leftover` and `hosts::remove_host`. The Tensorlake settings
+/// routes that wait on Tensorlake's API use the same bound (R-E34X2).
 ///
 /// So is a recipe's Delete, whose cleanup waits on Tensorlake and on container
 /// hosts: once its cleanup has started, it replies that the deletion carries
@@ -4130,10 +4130,9 @@ pub(crate) async fn rename_session(
 /// carries on past the bound: the session list shows a late `Deleted`, and
 /// the host's state a late seal, destruction or Retry. The notices bell gives
 /// the reason when the Delete of one session fails late or cannot be
-/// confirmed. What the bound gives up is a late reply's own content, such as
-/// the count of sessions an environment keeps, a late "nothing decided"
-/// marker, and a late failure of the whole-environment Delete, which reaches
-/// only the log, as host removal's does.
+/// confirmed. See R-3575J for a whole-environment Delete. What the bound
+/// gives up is a late reply's own content, such as the count of sessions
+/// an environment keeps or a late "nothing decided" marker.
 ///
 /// Only the HTTP routes are bounded. Every other caller of the shared work
 /// (`do_delete_session`, `do_rename_session`, `do_stop_session`,
@@ -4212,7 +4211,7 @@ async fn await_host_reply(
     timed_out: String,
     timeout_marker: Option<HelmMarker>,
 ) -> axum::response::Response {
-    let (mut response, expired) = await_reply_or_expiry(task, timed_out).await;
+    let (mut response, expired) = await_reply_or_expiry(task, || timed_out).await;
     if expired && let Some(marker) = timeout_marker {
         let (name, value) = marker.header();
         response
@@ -4228,13 +4227,15 @@ async fn await_host_reply(
 ///
 /// The status alone cannot tell a caller which it got, since the work can
 /// answer in time with a 504 of its own (a supervisor's `Timeout` refusal).
-async fn await_reply_or_expiry(
+/// Choose the text only at expiry so host removal can use what it learned
+/// about the host under the provisioning lock.
+pub(crate) async fn await_reply_or_expiry(
     mut task: impl std::future::Future<
         Output = Result<axum::response::Response, tokio::task::JoinError>,
     > + Send
     + Unpin
     + 'static,
-    timed_out: String,
+    timed_out: impl FnOnce() -> String,
 ) -> (axum::response::Response, bool) {
     match tokio::time::timeout(HOST_REPLY_BOUND, &mut task).await {
         Ok(Ok(response)) => (response, false),
@@ -4247,7 +4248,7 @@ async fn await_reply_or_expiry(
             tokio::spawn(log_late_failure(task));
             let response = http_error(anyhow::Error::new(SupervisorError::helm(
                 ErrorKind::Timeout,
-                timed_out,
+                timed_out(),
             )));
             (response, true)
         }
@@ -4264,9 +4265,9 @@ fn log_excerpt(text: &str) -> String {
 
 /// Log the eventual failure of work that outlasted the helm's reply bound.
 /// The caller already has its reply, so for most work the helm's log is the
-/// only place that gets the reason. A Delete or Replace also puts it in the
-/// notices bell ([`retain_late_report`]). A plain Stop does not: only its
-/// notice about open tabs, which comes with a success, goes there.
+/// only place that gets the reason. See R-3575J for whole environments
+/// and [`retain_late_report`] for a session. Only a successful plain Stop
+/// can report open tabs to the bell.
 async fn log_late_failure(
     task: impl std::future::Future<Output = Result<axum::response::Response, tokio::task::JoinError>>,
 ) {
@@ -4454,17 +4455,16 @@ pub(crate) async fn delete_session(
         }
     }
     if query.delete_sandbox {
-        // The warned whole-environment Delete destroys the machine through
-        // host removal's path, which is as slow as host removal and bounded
-        // the same way, with the same late-failure caveat.
-        return within_host_reply_bound_saying(
-            async move {
-                match sandbox::delete_whole_environment(&state, &key, guard).await {
+        return crate::hosts::bounded_removal(
+            Arc::clone(&state),
+            key.host,
+            move |report| async move {
+                match sandbox::delete_whole_environment(&state, &key, guard, report).await {
                     Ok(outcome) => axum::Json(outcome).into_response(),
                     Err(error) => http_error(error),
                 }
             },
-            sandbox::whole_environment_delete_carries_on(),
+            None,
         )
         .await;
     }
@@ -4511,7 +4511,7 @@ pub(crate) async fn delete_session(
                 }
             }
         }),
-        timed_out,
+        || timed_out,
     )
     .await;
     if expired {
@@ -6004,7 +6004,7 @@ pub(crate) async fn replace_session(
         }
     });
     let (mut response, expired) =
-        await_reply_or_expiry(work, still_running_text(LateAction::Replace)).await;
+        await_reply_or_expiry(work, || still_running_text(LateAction::Replace)).await;
     if expired {
         // A create whose answer was lost is a 504 too, but it ended the
         // Replace, so a client can tell the two apart only by this marker.

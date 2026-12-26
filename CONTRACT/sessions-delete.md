@@ -50,7 +50,8 @@ parts, and the notices bell in the notifications-notices part.
   as in the agent's answer, even when its reply is timely.
 - R-BBMQG: A Delete or Replace notice in the bell names the host and shows the cleanup details (checkout left behind
   with path and reason, unconfirmed container stop), or, for one that ended after its reply deadline, names the session
-  and says that the Delete or Replace failed or could not be confirmed, and why.
+  and says that the Delete or Replace failed or could not be confirmed, and why. A late failure to delete a whole
+  sandbox or container names the host, says which of the two it is and why it failed, and names no session (R-3575J).
 - R-FN8KY: Reading a Delete or Replace notice in the bell, or dismissing its copy in the app's window, marks it resolved
   so it can be cleared.
 
@@ -210,10 +211,11 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preser
 
 ### R-BBMQG: What a Delete or Replace notice in the bell shows
 
-Beyond R-CP3RF (which notices are saved): such a notice names the host. If the Delete or Replace failed, it names the
-session, says so and gives the reason; if its outcome could not be confirmed, it says that instead and never calls it a
-failure. Otherwise it shows the Delete's cleanup details, including the path and reason for any checkout left behind and
-any container whose stop could not be confirmed.
+Beyond R-CP3RF (which notices are saved), such a notice names the host. A whole-environment failure names the sandbox or
+container alone (R-3575J). If a session Delete or Replace failed, it names the session, says so and gives the reason. If
+its outcome could not be confirmed, it says that instead and never calls it a failure. Otherwise it shows the Delete's
+cleanup details, including the path and reason for any checkout left behind and any container whose stop could not be
+confirmed.
 
 When a kept sandbox's or container's discarded checkout could not be moved aside, this notice says how the Delete ended,
 and a trash cleanup notice can name the same folder (`CONTRACT/checkouts-trash.md`, R-20W3N). Both stay: only the second
@@ -221,6 +223,7 @@ offers Retry now and resolves when the folder is gone.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::late_delete_and_replace_notices_say_how_they_ended_and_name_the_session,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::a_whole_environment_failure_names_the_machine_without_a_session,
 review
 
 ### R-FN8KY: Reading a Delete notice resolves it

@@ -218,11 +218,13 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   before counting sessions or sealing the environment. Whole-environment Delete refuses the check.
 - R-GMSJ7: When the request was not sent or got no timely answer, the helm returns `ENVIRONMENT_UNASKED_HEADER` and the
   client offers the warned whole-environment Delete.
-- R-MGMZY: Past the bound, late environment Delete outcomes show through the pushed session list and the seal record,
-  and a session Delete that failed or could not be confirmed also in the notices bell (list in detail).
+- R-MGMZY: Past the bound, late environment Delete outcomes show through the pushed session list and the seal record.
+  The notices bell also says why a session Delete failed or could not be confirmed, and why a whole-environment Delete
+  failed on a host not known to be sealed (list in detail).
 - R-5T0NE: A late non-final Delete reply that carries a cleanup notice still puts that notice in the bell.
-- R-3575J: A late failure of the whole-environment Delete reaches only the helm's log, except on a host whose seal the
-  helm already knew, where the seal record keeps it with Retry.
+- R-3575J: A whole-environment Delete from a session or Hosts that fails after its reply deadline replaces any previous
+  failure notice for that host's whole-environment Delete with a new unread notice giving the reason (best effort). If
+  the helm already knew the host's seal when the Delete began, the seal record keeps the reason with Retry instead.
 - R-C8CWB: The environment's supervisor is the authority on its finality through its seal; the helm remembers the seal,
   never which sessions the environment holds.
 - R-H82M3: The environment's supervisor, not the helm, decides which session, if any, remains.
@@ -297,7 +299,7 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   in-flight checks before publishing.
 - R-A7P8K: Settings → Containers' leftover listing and Delete, turning lingering on, removing a host whose removal
   deletes its machine, and forgetting a gone container host with the check that offers it, answer within the host reply
-  bound; late outcomes show in the next list read, the container check or the hosts list (in detail).
+  bound. Late outcomes show in the next list read, the container check, the hosts list or the notices bell (in detail).
 - R-9W3V3: A leftover that has a host row is removed through the ordinary confirmed whole-host Delete, with its actor
   hold and provisioning lock.
 - R-FXS85: An unanswered Podman capture keeps its ownership tag even when Podman reports it absent; a confirmed recipe
@@ -933,6 +935,7 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_delete_that_cannot_be_decided_
   (R-068V0). A destruction started later from the listing (R-R77B1) shows only on the host.
 - A late "nothing decided" or refusal leaves the session listed, with the reason in the notices bell (R-068V0); the next
   Delete takes the warned lane once the host shows as not connected.
+- A late whole-environment Delete failure shows as R-3575J says.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
@@ -948,13 +951,19 @@ enforced_by: review
 
 ### R-3575J: A late whole-environment Delete failure
 
-This matches host removal's late failures. On a host whose seal the helm already knew when that Delete began, the seal
-record keeps the latest failure, shown with Retry, since the attempt records it before releasing the host's provisioning
-lock.
+This covers every removal the user asks for of a host whose removal deletes its machine. The host goes back to its
+ordinary state and offers no Retry (R-9JJ4R), so the user deletes it again. A newer failure replaces the older notice as
+a new row, so that marking the old one read cannot hide the new one. Saving is best effort.
+
+On a host whose seal the helm already knew when that Delete began, the seal record keeps the latest failure, shown with
+Retry, since the attempt records it before releasing the host's provisioning lock.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::deleting_an_already_failed_sealed_host_shows_the_new_reason,
-review
+test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answers_at_the_bound_and_carries_on,
+test:crates/farhelm-helm/src/agent_requests.rs::timely_and_already_sealed_whole_environment_failures_skip_the_bell,
+test:crates/farhelm-helm/src/agent_requests.rs::a_late_ssh_removal_failure_skips_the_bell,
+test:crates/farhelm-helm/src/notices.rs::a_late_environment_failure_replaces_only_its_own_notice, review
 
 ### R-C8CWB: The seal is authoritative
 
@@ -1237,8 +1246,8 @@ according to whether the container was known sealed):
   read at the bound.
 - A leftover's Delete replies that its cleanup carries on, and the list's next read shows whether the container is gone.
 - Removing a host whose removal deletes its machine replies the same way: the host leaves the hosts list once its
-  removal finishes, or stays listed with the reason only in the helm's log if it fails. A container whose seal the helm
-  already knew keeps its failure in the seal record instead (R-3575J).
+  removal finishes, or stays listed if it fails. The reason is then in the notices bell, or in the seal record for a
+  container whose seal the helm already knew (R-3575J).
 - Turning lingering on for a container host replies the same way. A late success shows when the follow-up check confirms
   lingering is on and clears the warning. If that check cannot read the setting, the warning stays and is marked
   unverified (R-8A4M7). A late refusal is only in the helm's log. The warning stays unless a fresh check found a

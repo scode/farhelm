@@ -549,17 +549,13 @@ pub(super) fn environment_session_delete_carries_on() -> String {
 /// ([`delete_whole_environment`]) answers when it is still running at the
 /// host reply bound.
 ///
-/// The destruction carries on under the host's provisioning lock, with the
-/// host shown as being deleted meanwhile. A late success takes the host and its
-/// sessions out of the lists. A sealed host keeps the latest failure visible
-/// with Retry. An unsealed host returns to its ordinary state and the reason
-/// goes to the helm's log.
-pub(super) fn whole_environment_delete_carries_on() -> String {
-    format!(
-        "deleting the environment did not finish within {} seconds; the deletion carries on, and \
-         the hosts list will show the result",
-        HOST_REPLY_BOUND.as_secs()
-    )
+/// Hosts supplies the provider for its own timeout wording. The two routes
+/// point to the same places for a late failure (R-3575J).
+pub(crate) fn whole_environment_delete_carries_on(
+    provider: Option<farhelm_proto::ProviderKind>,
+) -> String {
+    let timeout = crate::environment::removal_timeout(provider, HOST_REPLY_BOUND.as_secs());
+    format!("{timeout} If it fails, check Notifications or Hosts for the reason.")
 }
 
 /// The user's warned whole-environment Delete, sent from a session of the
@@ -575,6 +571,7 @@ pub(super) async fn delete_whole_environment(
     state: &AppState,
     key: &store::SessionKey,
     guard: farhelm_proto::DeleteGuard,
+    report: crate::hosts::RemovalReport,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
     let row = crate::hosts::registry_row(state, key.host).await?;
     if !row.is_session_owned() {
@@ -589,13 +586,21 @@ pub(super) async fn delete_whole_environment(
     // Resolve the selected session's existing reference, without contacting a
     // suspended supervisor or interpreting cache absence as a membership proof.
     resolve_owner(state, key).await?;
-    crate::hosts::remove_host_checked(state, key.host, |now| {
-        if now.is_session_owned() {
-            Ok(())
-        } else {
-            Err(user_only_delete())
-        }
-    })
+    #[cfg(test)]
+    state.approvals.hold_at_host_write_gate(key.host).await;
+    crate::hosts::remove_host_for(
+        state,
+        key.host,
+        OnUnconfirmed::Keep,
+        |now| {
+            if now.is_session_owned() {
+                Ok(())
+            } else {
+                Err(user_only_delete())
+            }
+        },
+        Some(report),
+    )
     .await?;
     Ok(farhelm_proto::SessionDeleteOutcome::default())
 }

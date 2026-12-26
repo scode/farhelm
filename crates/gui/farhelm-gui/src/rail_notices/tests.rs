@@ -500,6 +500,42 @@ fn failed_agent_launch_notices_name_the_destination_and_removal(cx: &mut TestApp
     assert!(!texts.contains("Not launched."), "{texts}");
 }
 
+/// The user may have started Delete from one session, but the failure
+/// concerns the entire machine. Name its kind and host and leave out the session line.
+/// The reason can include recovery instructions. A screen reader must get the same
+/// escaped words a sighted user sees for either provider.
+#[gpui::test]
+fn a_whole_environment_failure_names_the_machine_without_a_session(cx: &mut TestAppContext) {
+    let entry = |id: i64, provider: &str| {
+        json!({
+            "id": id, "host": 2, "raised_at": id, "read": false, "resolved": false,
+            "content": { "kind": "late_environment_delete_failed", "provider": provider,
+                         "detail": format!("Reason {id}.\u{202e}") }
+        })
+    };
+    let (_fake, cx) = open(cx, &[entry(2, "podman"), entry(1, "tensorlake")]);
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    test_support::settle(cx);
+    open_panel(cx);
+    let nodes = frame(cx);
+    for (id, title) in [
+        (1, "Couldn't finish deleting the sandbox · build-box"),
+        (2, "Couldn't finish deleting the container · build-box"),
+    ] {
+        assert_eq!(
+            node(&nodes, &format!("rail-notice-{id}-title")).and_then(|n| n.label.as_deref()),
+            Some(title)
+        );
+        assert!(node(&nodes, &format!("rail-notice-{id}-session")).is_none());
+        let texts = painted(&nodes).join(" ");
+        let expected = format!("Reason {id}.<U+202E>");
+        assert!(texts.contains(&expected), "{texts}");
+        let reason = node(&nodes, &format!("rail-notice-{id}-detail")).expect("failure reason");
+        assert_eq!(reason.role, Some(crate::components::Role::Label));
+        assert_eq!(reason.label.as_deref(), Some(expected.as_str()));
+    }
+}
+
 /// The old notice recorded a fallback but no cause. Even after resolution it should
 /// explain that earlier launch without guessing at a timeout and still open feedback.
 #[gpui::test]

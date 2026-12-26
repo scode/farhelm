@@ -426,7 +426,8 @@ fn a_deletion_the_helm_answers_at_its_bound_closes_the_question(cx: &mut TestApp
     push_sandbox(&mut helm, HostStateView::Deleting { failure: None });
     settle(cx);
     assert!(any_open(cx), "the question waits for the helm's answer");
-    let words = "Removing this host didn't finish within 20 seconds. It's still in progress, and Hosts will show the result.";
+    let words = "Deleting the sandbox didn't finish within 20 seconds. It's still in progress. \
+                 If it fails, check Notifications or Hosts for the reason.";
     helm.reply(late, 504, Some(json!(words)));
     settle(cx);
     assert!(
