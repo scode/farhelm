@@ -25,6 +25,7 @@ use super::environment_tests::{account, ready_key};
 use super::folder_default_tests::edit_draft;
 use super::launch_tests::command_draft;
 use super::recents_view_tests::{answer_history, chosen, history, launched};
+use super::replace_with_tests::tab_to_chip;
 use super::view_tests::{
     click_in_body, draft, fixture_hosts, name_of, option_name, pick_host_menu_row, read,
 };
@@ -1058,39 +1059,17 @@ fn the_launcher_warns_about_a_host_that_may_end_sessions_and_still_launches(
 }
 
 /// A replacement account on the same host keeps the button focused. Enter must wait for that account to be shown.
-/// The button goes a moment after it worked, often with focus still on it. Focus must then stay in the launcher
-/// (R-KR9GC), and must not land on Launch itself, where Space would launch too. Specified: with the button focused and
-/// pressed with Enter, answered 204, and the warning pushed away, another control of the launcher has focus, it is not
-/// Launch, and nothing was launched.
-///
-/// The closest control is one of the launcher's choices, and Enter on those presses Launch, as it does all over the
-/// launcher. Unlike a finished snapshot build (R-X40DV), nothing here sends focus somewhere else to prevent that.
+/// After it works, a second Enter could launch from a nearby choice. On the Agent tab it should reach
+/// More options instead, keeping the launch draft (R-8A4M7).
 #[gpui::test]
 fn the_lingering_button_leaves_focus_in_the_launcher_when_it_goes(cx: &mut TestAppContext) {
     const ENABLE: &str = "launcher-lingering-1-enable";
-    let (mut helm, cx) = window_with(
-        cx,
-        container_draft(),
-        fixture_hosts(&[0, 1, 2]),
-        plain_preferences(),
-    );
+    let mut agent = container_draft();
+    agent.choose_harness(LaunchHarness::Codex, None, None);
+    let (mut helm, cx) = window_with(cx, agent, fixture_hosts(&[0, 1, 2]), plain_preferences());
     answer_except(&mut helm, cx, |_| false);
     push_host1_lingering(&mut helm, cx, Some("sudo loginctl enable-linger dev"));
-    let focusable = test_support::frame(cx)
-        .iter()
-        .filter(|node| node.flags.focusable)
-        .count();
-    for _ in 0..=focusable {
-        if test_support::focused_id(cx).as_deref() == Some(ENABLE) {
-            break;
-        }
-        keys(cx, "tab");
-    }
-    assert_eq!(
-        test_support::focused_id(cx).as_deref(),
-        Some(ENABLE),
-        "premise: Tab reaches the button"
-    );
+    tab_to_chip(cx, ENABLE);
     test_support::show_next_frame(cx);
     let mut hosts = fixture_hosts(&[0, 1, 2]);
     let check = &mut hosts.entries[0].value["container_check"];
@@ -1128,15 +1107,211 @@ fn the_lingering_button_leaves_focus_in_the_launcher_when_it_goes(cx: &mut TestA
 
     push_host1_lingering(&mut helm, cx, None);
     assert_eq!(takes_press(cx, ENABLE), None, "premise: the button went");
-    let focused = test_support::focused_id(cx).expect("focus stays in the launcher");
-    assert!(
-        focused.starts_with("launcher-") && focused != "launcher-launch",
-        "{focused}"
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("launcher-more-options")
     );
+    let before = draft(cx);
+    keys(cx, "enter");
+    assert_eq!(draft(cx), before);
     let launches = answer_except(&mut helm, cx, |command| {
         command.path == "/api/environment-sessions"
     });
     assert_eq!(launches, []);
+}
+
+/// Cover the launcher without moving focus to another control before Settings records the return.
+fn cover_with_containers(cx: &mut gpui::VisualTestContext) {
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        let opener = cx.focus_handle();
+        let section = crate::settings::Section::Containers;
+        assert!(crate::settings::open_at(section, &opener, &mark, window, cx).is_some());
+    });
+    settle(cx);
+    assert!(name_of(cx, "settings-heading").is_some());
+}
+
+/// Command has no More options. Enter must open the template panel and keep the command, even if
+/// Settings held focus when the warning went. Moving on before the push leaves focus alone (R-8A4M7).
+#[gpui::test]
+fn a_lingering_button_on_command_returns_to_save_as_template(cx: &mut TestAppContext) {
+    const ENABLE: &str = "launcher-lingering-1-enable";
+    for (covered, moved) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(
+            &mut app,
+            container_draft(),
+            fixture_hosts(&[0, 1, 2]),
+            plain_preferences(),
+        );
+        answer_except(&mut helm, cx, |_| false);
+        push_host1_lingering(&mut helm, cx, Some("sudo loginctl enable-linger dev"));
+        tab_to_chip(cx, ENABLE);
+        if moved {
+            tab_to_chip(cx, "launcher-cancel");
+        }
+        if covered {
+            cover_with_containers(cx);
+            answer_except(&mut helm, cx, |_| false);
+        }
+        push_host1_lingering(&mut helm, cx, None);
+        if covered {
+            assert!(name_of(cx, "settings-heading").is_some());
+            keys(cx, "escape");
+            answer_except(&mut helm, cx, |_| false);
+            assert_eq!(name_of(cx, "settings-heading"), None);
+        }
+        assert_eq!(takes_press(cx, ENABLE), None);
+        if moved {
+            assert_eq!(
+                test_support::focused_id(cx).as_deref(),
+                Some("launcher-cancel")
+            );
+            continue;
+        }
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some("launcher-save-template")
+        );
+        let before = draft(cx);
+        assert!(!read(cx, |launcher, _, _| launcher.save_panel_open()));
+        keys(cx, "enter");
+        assert!(read(cx, |launcher, _, _| launcher.save_panel_open()));
+        assert_eq!(draft(cx), before);
+        assert_eq!(helm.commands(), []);
+    }
+}
+
+/// A batch can switch tabs in the draw that retires a warning, or later while Settings is on top.
+/// Search is right when the batch removed the focused control (R-ESBSE). Enter there would
+/// launch if the host's push removed it. Once the warning has gone under Settings, a switch
+/// to Command needs Save as template even if the batch also leaves the container.
+/// The adjacent host selector survives the push, so only a template can remove it.
+#[gpui::test]
+fn a_template_keeping_the_lingering_host_keeps_enter_off_search(cx: &mut TestAppContext) {
+    use super::draft::Tab;
+    const ENABLE: &str = "launcher-lingering-1-enable";
+    const SELECT: &str = "launcher-container-host";
+    for (leave_container, push_first, covered, destination, focused) in [
+        (true, false, false, Tab::Agent, ENABLE),
+        (false, false, false, Tab::Agent, ENABLE),
+        (false, true, false, Tab::Agent, ENABLE),
+        (true, true, false, Tab::Agent, ENABLE),
+        (true, true, false, Tab::Agent, SELECT),
+        (false, true, true, Tab::Agent, SELECT),
+        (false, true, true, Tab::Agent, ENABLE),
+        (false, true, true, Tab::Command, ENABLE),
+        (true, true, true, Tab::Command, ENABLE),
+    ] {
+        let mut app = cx.new_app();
+        let mut start = container_draft();
+        if destination == Tab::Command {
+            start.choose_harness(LaunchHarness::Codex, None, None);
+        }
+        let original = start.tab;
+        assert_ne!(original, destination);
+        let (mut helm, cx) = window_with(
+            &mut app,
+            start,
+            fixture_hosts(&[0, 1, 2]),
+            plain_preferences(),
+        );
+        if !covered {
+            answer_except(&mut helm, cx, |_| false);
+        }
+        push_host1_lingering(&mut helm, cx, Some("sudo loginctl enable-linger dev"));
+        assert_eq!(takes_press(cx, ENABLE), Some(true));
+        tab_to_chip(cx, focused);
+        let apply = move |window: &mut gpui::Window, cx: &mut gpui::App| {
+            let launcher = super::entry::open_launcher(window, cx).unwrap();
+            launcher.update(cx, |launcher, cx| {
+                launcher.apply_batch(
+                    move |draft, _, _| {
+                        if leave_container {
+                            draft.choose_placement(None);
+                        }
+                        if destination == Tab::Agent {
+                            draft.choose_harness(LaunchHarness::Codex, None, None);
+                        } else {
+                            draft.choose_tab(Tab::Command);
+                        }
+                        Ok(super::view::BatchApplied {
+                            notice: None,
+                            note: None,
+                            template: Some("example".into()),
+                            switched_agent: destination == Tab::Agent,
+                            escalation: None,
+                            folder_set: false,
+                            model_set: false,
+                        })
+                    },
+                    window,
+                    cx,
+                );
+            });
+        };
+        if covered {
+            // The catalog read holds the batch while Settings takes focus. Draw a frame without
+            // the warning before replying so the old tab's preference is saved for the return.
+            cx.update(apply);
+            settle(cx);
+            assert_eq!(draft(cx).tab, original);
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(focused));
+            cover_with_containers(cx);
+            push_host1_lingering(&mut helm, cx, None);
+            assert_eq!(takes_press(cx, ENABLE), None);
+            answer_except(&mut helm, cx, |_| false);
+            assert_eq!(draft(cx).tab, destination);
+            assert!(name_of(cx, "settings-heading").is_some());
+            keys(cx, "escape");
+        } else {
+            cx.update(|window, cx| {
+                if !push_first {
+                    apply(window, cx);
+                }
+                // Apply the host check directly so no frame can separate it from the batch.
+                let hosts = fixture_hosts(&[0, 1, 2]);
+                let changes = farhelm_helm_client::collections::decode_changes(CollectionChanges {
+                    collection: hosts.collection,
+                    meta: hosts.meta,
+                    upsert: hosts.entries,
+                    remove: Vec::new(),
+                })
+                .unwrap();
+                crate::session::current_store(cx)
+                    .unwrap()
+                    .update(cx, |store, cx| store.apply(&changes, cx));
+                if push_first {
+                    // Let the observer name Save as template before the batch switches to Agent.
+                    let handle = window.window_handle();
+                    cx.defer(move |cx| {
+                        handle
+                            .update(cx, |_, window, cx| apply(window, cx))
+                            .unwrap();
+                    });
+                }
+            });
+        }
+        settle(cx);
+        assert_eq!(takes_press(cx, ENABLE), None);
+        assert_eq!(draft(cx).target.is_none(), leave_container);
+        if leave_container && (!push_first || focused == SELECT) {
+            assert!(super::view_tests::search_focused(cx));
+        } else if focused == SELECT {
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(SELECT));
+        } else {
+            let expected = match destination {
+                Tab::Agent => "launcher-more-options",
+                Tab::Command => "launcher-save-template",
+            };
+            assert_eq!(
+                test_support::focused_id(cx).as_deref(),
+                Some(expected),
+                "leave_container={leave_container}, push_first={push_first}, covered={covered}"
+            );
+        }
+    }
 }
 
 /// Press in Settings over the launcher. The check triggered by that press
@@ -1153,13 +1328,7 @@ fn lingering_mismatch<'a>(
         plain_preferences(),
     );
     answer_except(&mut helm, cx, |_| false);
-    cx.update(|window, cx| {
-        let mark = crate::focus::Mark::take(cx);
-        let opener = cx.focus_handle();
-        let section = crate::settings::Section::Containers;
-        assert!(crate::settings::open_at(section, &opener, &mark, window, cx).is_some());
-    });
-    settle(cx);
+    cover_with_containers(cx);
     answer_except(&mut helm, cx, |_| false);
     push_host1_check(
         &mut helm,
@@ -1307,13 +1476,7 @@ fn the_launcher_and_settings_share_one_lingering_button(cx: &mut TestAppContext)
         if !pressed_in_settings {
             click_in_body(cx, PLACES[0]);
         }
-        cx.update(|window, cx| {
-            let mark = crate::focus::Mark::take(cx);
-            let opener = cx.focus_handle();
-            let section = crate::settings::Section::Containers;
-            assert!(crate::settings::open_at(section, &opener, &mark, window, cx).is_some());
-        });
-        test_support::settle(cx);
+        cover_with_containers(cx);
         if pressed_in_settings {
             test_support::click(cx, PLACES[1]);
         }
