@@ -102,6 +102,13 @@ fn script() -> Vec<Step> {
         Input("before live"),
         Output,
         ReplayComplete,
+        // The end of a replay is told once: neither a repeated marker nor a late one, after live output, shows
+        // anything. The output after each one is what proves it, because an extra event would come before that output
+        // on the same socket.
+        ReplayComplete,
+        Output,
+        ReplayComplete,
+        Output,
         // Live: input reaches the helm, take-control is ignored, and a resize is kept for the next attach.
         Input("live"),
         TakeControl,
@@ -530,12 +537,12 @@ fn attach_of(uri: &str) -> FakeAttach {
 /// retried, a refused attach's reason shown until the next attempt ends, `Closed` last), which detaches stop the stream
 /// including an explicit initial tab refusal, that only a stopped or refused stream acts on take-control, the size each
 /// attach asks for (including a resize made while live), the resize that follows an attach whose query a resize
-/// overtook while it connected, input dropped while no attachment is live (with a socket open or not), input stamped for
-/// an earlier attachment dropped while a later one is live, and a live group with a part that does not encode dropped
-/// whole. Each step's observations must
-/// be equal on both sides. Three short scripts after it pin an undecodable message as a protocol fault that ends the
-/// stream (R-6TMK4), before an attachment, on a live one and in a replay: each ends its stream, so none can go on to
-/// another step.
+/// overtook while it connected, input dropped while no attachment is live (with a socket open or not), input stamped
+/// for an earlier attachment dropped while a later one is live, a live group with a part that does not encode dropped
+/// whole, and the end of a replay shown once per attachment, with a repeated or late marker dropped. Each step's
+/// observations must be equal on both sides. Three short scripts after it pin an undecodable message as a protocol
+/// fault that ends the stream (R-6TMK4), before an attachment, on a live one and in a replay: each ends its stream, so
+/// none can go on to another step.
 ///
 /// Not compared here: a close from any state but waiting for the user, the stream ending when the GUI drops every
 /// handle or its feed, and a proven link's drop (no step answers a ping). The fake's own tests and the real stream's
