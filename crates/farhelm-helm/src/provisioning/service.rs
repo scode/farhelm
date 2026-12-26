@@ -73,7 +73,8 @@ const MAX_PENDING_PLANS: usize = 64;
 /// new environment launches) share [`MAX_CONCURRENT_RUNS`], probes and
 /// planning share [`MAX_CONCURRENT_PLANS`], and automatic background updates
 /// get [`MAX_CONCURRENT_AUTOMATIC_RUNS`] of their own, so however slow a
-/// host's background update is, it never holds a slot a user is waiting on.
+/// host's background update is, its run never holds a place that one of the
+/// user's runs is waiting on. Its planning does share the probes' places.
 pub(super) const MAX_CONCURRENT_RUNS: usize = 4;
 const MAX_CONCURRENT_PLANS: usize = 4;
 /// One host at a time (R-R4XDT): automatic updates take turns with each

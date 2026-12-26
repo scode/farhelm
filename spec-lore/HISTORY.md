@@ -1866,6 +1866,11 @@ retired: R-976QA
   them". That accepts that a host which another Farhelm took over before then can still be updated once. The user's own
   Update was kept (R-QPEP8). Source: the triage outcome of `older-protocol-host-hides-other-owner.md`, plan
   `hosts-reconnect-with-reasons` and its planning questions.
+- 2026-12-24 (R-5PK8W): the summary no longer lists probes among the things automatic updates cannot starve. The
+  approval of 2026-12-13 gave automatic updates a separate place for their runs only; their planning has always shared
+  the four places for checks (R-WWEPC, whose summary was corrected the same way on 2026-12-14). The maintainer decided
+  that rules that are wrong or contradict each other are corrected; source: triage outcome
+  `trailing-r-5pk8w-still-promises-probe-isolation.md`, plan `rules-hosts-and-app`.
 
 ## Local install and uninstall
 
