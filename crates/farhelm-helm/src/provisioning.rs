@@ -4852,8 +4852,21 @@ mod tests {
             "planning must not mutate the host"
         );
 
-        // Confirmation reprobes; the host is still skewed — the expected
-        // state for an update that has not run yet.
+        // A clean Update must clear advice left by a previous installation.
+        harness
+            .store
+            .save_provisioning_warning(host, ProvisioningOperation::Add, vec!["old command".into()])
+            .await
+            .unwrap();
+        assert!(
+            harness
+                .store
+                .provisioning_warnings()
+                .await
+                .unwrap()
+                .contains_key(&host)
+        );
+        // Confirmation still sees a skewed host. The Update hasn't run yet.
         *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::SkewedSupervisor {
             database_schema: None,
             peer_build: "0.1.1-old".to_string(),
@@ -4876,6 +4889,15 @@ mod tests {
         assert!(
             !backend.operations.lock().unwrap().is_empty(),
             "the update run must actually execute its plan"
+        );
+        assert!(
+            !harness
+                .store
+                .provisioning_warnings()
+                .await
+                .unwrap()
+                .contains_key(&host),
+            "a clean Update clears earlier warnings"
         );
         let row = harness
             .store
@@ -5183,6 +5205,14 @@ mod tests {
         // A release build below 1.0.0 would refuse to downgrade the scripted host
         // before storing either path. Give the helm a newer build in this test.
         *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+        // A failed Update cannot certify that an earlier warning is fixed.
+        harness
+            .store
+            .save_provisioning_warning(host, ProvisioningOperation::Add, vec!["old command".into()])
+            .await
+            .unwrap();
+        let warnings = harness.store.provisioning_warnings().await.unwrap();
+        assert!(warnings.contains_key(&host));
         let preview = service.plan_update(host).await.unwrap();
         *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::SkewedSupervisor {
             database_schema: None,
@@ -5201,6 +5231,10 @@ mod tests {
             .unwrap();
         let finished = wait_finished(&service, host).await;
         assert_eq!(finished.status, RunStatus::Failed, "{:?}", finished.message);
+        assert_eq!(
+            harness.store.provisioning_warnings().await.unwrap(),
+            warnings
+        );
 
         let rows = harness.store.list_hosts().await.unwrap();
         let row = rows.iter().find(|row| row.id == host).unwrap();
@@ -8130,6 +8164,19 @@ mod tests {
             RunStatus::Failed,
             "test premise: the ADD failed"
         );
+        // Discovery only used the supervisor as-is. It cannot vouch for
+        // lingering, so it must leave an earlier warning alone.
+        harness
+            .store
+            .save_provisioning_warning(
+                accepted.host_id,
+                ProvisioningOperation::Update,
+                vec!["old command".into()],
+            )
+            .await
+            .unwrap();
+        let warnings = harness.store.provisioning_warnings().await.unwrap();
+        assert!(warnings.contains_key(&accepted.host_id));
         // A second plan for the same host, taken while nothing answers yet, so
         // the end of the test can try to confirm it.
         let ProbeResponse::Provisionable {
@@ -8162,6 +8209,10 @@ mod tests {
             service.view(accepted.host_id).await.unwrap().status,
             RunStatus::Completed,
             "the failed ADD is resolved as used as-is"
+        );
+        assert_eq!(
+            harness.store.provisioning_warnings().await.unwrap(),
+            warnings
         );
         assert!(
             service.memory.lock().await.busy.contains(&accepted.host_id),
@@ -8494,9 +8545,9 @@ mod tests {
     /// may end at logout and give the administrator's command.
     ///
     /// Why it matters: without lingering, closing Farhelm can end the sessions
-    /// on that host. The run's message sums up its warnings under the last
-    /// step, and it once carried a shorter text of its own that left both the
-    /// loss and the remedy out.
+    /// on that host. The run's summary once left out both the loss and
+    /// the remedy. Its degraded step, summary and persisted warning must
+    /// all give the same advice.
     #[farhelm_testtrace::test]
     async fn conditional_linger_reports_both_outcomes() {
         for failure in [
@@ -8542,6 +8593,13 @@ mod tests {
                 .find(|step| step.step == "enable-linger")
                 .expect("Linux setup has a linger step");
             assert_eq!(step.message, expected);
+            let warnings = harness.store.provisioning_warnings().await.unwrap();
+            assert_eq!(
+                warnings
+                    .get(&accepted.host_id)
+                    .map(|warning| warning.warnings.clone()),
+                expected.map(|message| vec![message])
+            );
         }
     }
 
@@ -12181,6 +12239,19 @@ if gate.exists():
     #[farhelm_testtrace::test]
     async fn a_failed_uninstall_keeps_the_host_and_a_retry_finishes_it() {
         let (harness, host, root, backend, service) = uninstall_fixture(Vec::new(), false).await;
+        // Removing the host would drop the warning along with the row.
+        // An interrupted removal leaves both in place.
+        harness
+            .store
+            .save_provisioning_warning(
+                host,
+                ProvisioningOperation::Update,
+                vec!["old command".into()],
+            )
+            .await
+            .unwrap();
+        let warnings = harness.store.provisioning_warnings().await.unwrap();
+        assert!(warnings.contains_key(&host));
         *backend.fail.lock().unwrap() = Some("stop-supervisor".to_string());
         let preview = service.plan_uninstall(host).await.unwrap();
         service
@@ -12194,6 +12265,10 @@ if gate.exists():
             .unwrap();
         let failed = wait_finished(&service, host).await;
         assert_eq!(failed.status, RunStatus::Failed, "{failed:?}");
+        assert_eq!(
+            harness.store.provisioning_warnings().await.unwrap(),
+            warnings
+        );
         let statuses = failed
             .steps
             .iter()
@@ -12272,11 +12347,114 @@ if gate.exists():
                 })
                 .await;
             let before = *feed.borrow();
-            service.clear_failed_uninstall_on_adopt(host).await;
+            service.clear_on_adopt(host, "previous").await;
             assert_eq!(
                 *feed.borrow(),
                 before + u64::from(operation == ProvisioningOperation::Uninstall)
             );
+        }
+    }
+
+    /// Drive the identity mismatch and the real Adopt handler together.
+    /// The handler owns the progress cleanup after the identity commits.
+    async fn adopt_replacement(harness: &Harness, state: Arc<AppState>, host: HostId) {
+        harness.fleet.edit(host, |script| {
+            script.identity = Some("replacement".into());
+            script.build = "1.0.0".into();
+        });
+        harness.fleet.kill_connection(host);
+        harness
+            .await_state(host, |state| {
+                matches!(state, HostState::IdentityMismatch { .. })
+            })
+            .await;
+        let response = crate::hosts::adopt_host(
+            State(state),
+            AxPath(host),
+            axum::Json(crate::hosts::AdoptReq {
+                reported: "replacement".into(),
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        harness.await_refreshed_as(host, "replacement", 0).await;
+    }
+
+    /// With no stored warning, Details falls back to the completed
+    /// step's message. Adopt must therefore clear the old command there
+    /// too, even after Dismiss, without losing unrelated step evidence.
+    #[farhelm_testtrace::test]
+    async fn adopt_retires_the_old_commands_but_keeps_the_completed_run() {
+        use farhelm_proto::provisioning::StepView;
+
+        for (operation, dismissed) in [
+            (ProvisioningOperation::Add, true),
+            (ProvisioningOperation::Update, false),
+        ] {
+            let (harness, host, _root, _backend, service) =
+                uninstall_fixture(Vec::new(), false).await;
+            harness.state._automatic_updates.stop();
+            let state = Arc::new(AppState::with_provisioning(
+                Arc::clone(&harness.manager),
+                harness.store.clone(),
+                Arc::clone(&service),
+            ));
+            state._automatic_updates.stop();
+            let advice = "sudo loginctl enable-linger previous".to_string();
+            let step = |name: &str, status, message| StepView {
+                step: name.into(),
+                name: name.into(),
+                paths: Vec::new(),
+                explanation: None,
+                status,
+                message: Some(message),
+            };
+            let mut run = ProvisioningView {
+                run_id: Some("previous".into()),
+                operation: Some(operation),
+                status: RunStatus::Completed,
+                steps: vec![
+                    step("enable-linger", StepStatus::Degraded, advice.clone()),
+                    step("credentials", StepStatus::Skipped, "No credentials".into()),
+                ],
+                message: Some(advice.clone()),
+                ..ProvisioningView::idle(host)
+            };
+            service.insert_run_for_test(run.clone()).await;
+            harness
+                .store
+                .save_provisioning_warning(host, operation, vec![advice.clone()])
+                .await
+                .unwrap();
+            if dismissed {
+                assert!(
+                    harness
+                        .store
+                        .dismiss_provisioning_warning(host, vec![advice])
+                        .await
+                        .unwrap()
+                );
+            }
+            assert_eq!(
+                harness.store.provisioning_warnings().await.unwrap()[&host].dismissed,
+                dismissed
+            );
+            // Cleanup arriving late for an older run must leave this one alone.
+            service.clear_on_adopt(host, "older").await;
+            assert_eq!(service.view(host).await.unwrap(), run);
+            adopt_replacement(&harness, state, host).await;
+            assert!(
+                !harness
+                    .store
+                    .provisioning_warnings()
+                    .await
+                    .unwrap()
+                    .contains_key(&host)
+            );
+            run.steps[0].message = None;
+            run.message = None;
+            assert_eq!(service.view(host).await.unwrap(), run);
         }
     }
 
@@ -12341,27 +12519,7 @@ if gate.exists():
                 service.view(host).await.unwrap().run_id.as_deref(),
                 Some("previous")
             );
-            harness.fleet.edit(host, |script| {
-                script.identity = Some("replacement".into());
-                script.build = "1.0.0".into();
-            });
-            harness.fleet.kill_connection(host);
-            harness
-                .await_state(host, |state| {
-                    matches!(state, HostState::IdentityMismatch { .. })
-                })
-                .await;
-            let response = crate::hosts::adopt_host(
-                State(state),
-                AxPath(host),
-                axum::Json(crate::hosts::AdoptReq {
-                    reported: "replacement".into(),
-                }),
-            )
-            .await
-            .into_response();
-            assert_eq!(response.status(), StatusCode::OK);
-            harness.await_refreshed_as(host, "replacement", 0).await;
+            adopt_replacement(&harness, state, host).await;
             let retained = service.view(host).await.unwrap();
             if operation == ProvisioningOperation::Uninstall {
                 assert!(retained.run_id.is_none());

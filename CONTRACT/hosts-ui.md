@@ -26,12 +26,14 @@ itself in the session-list part.
   readers; R-8E8QE (the hosts-connection part) states the same promise.
 - R-X5SGW: Rail avatar marks: connection dot (phase), update badge, ring for setup/update/uninstall, dimmed when
   unreachable; host colors identify hosts only.
-- R-13RXQ: A setup, Update or uninstall warning has its own avatar mark and hover. Acknowledging it changes neither
-  diagnostic nor connection state.
+- R-13RXQ: A setup, Update or uninstall warning has its own avatar mark and hover. Acknowledging or dismissing it
+  changes neither diagnostic nor connection state.
 - R-6V03Q: A setup, Update or uninstall that fails or is uncertain while Hosts is closed puts a warning mark on the rail
   avatar until Hosts opens, a later run of that same action succeeds, setup recovery by discovery resolves that failed
   setup, or Adopt clears that failed uninstall while it is still the latest run (a retry or another action does not
-  clear it). An uninstall refused before it starts, or whose reply can't be used, raises no mark by itself (see detail).
+  clear it). A setup or Update that finishes with a warning the user hasn't already dismissed marks the avatar until a
+  clean setup or Update, Adopt or Dismiss. Opening Hosts does not clear that mark. An uninstall refused before it
+  starts, or whose reply can't be used, raises no mark by itself (see detail).
 - R-NCQ3X: An uncertain initial Add marks only its authoritative matching host if one registered; otherwise its Add
   notice remains.
 - R-8TFXG: An uncertain Update after a destination or installation change warns that host entry; Connected or a current
@@ -76,7 +78,8 @@ itself in the session-list part.
   Update all.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
   details show per-row facts (list in detail). Hosts offers Copy for the connection failure as displayed, including when
-  opened from the attention list.
+  opened from the attention list. A closed row with an undismissed setup or Update warning shows an indicator that opens
+  that warning.
 - R-3YMM2: Hosts and sidebar attention show a session-owned environment's alias when set. Otherwise they show the
   recipe, kind of environment, container host if applicable and a short resource suffix. The editor uses the stored
   alias. Suspend keeps the full registry name. Surfaces identifying the resource keep its exact name (detail).
@@ -114,8 +117,9 @@ itself in the session-list part.
 - R-1M6XG: Reduced-motion settings replace the animated progress indicator with a static one.
 - R-R0M7T: Row and hover use the plan's readable step names and fixed step colors: done green, running pulsing amber,
   pending/unchanged grey, degraded amber warning, failed red.
-- R-7RRYK: Success returns the status spot to its normal label and leaves the row folded (unless global details are on);
-  failure or an uncertain outcome expands it.
+- R-7RRYK: Success returns the status spot to its normal label and leaves the row folded (unless global details are on),
+  keeping a warning indicator on the closed row when the run finished with an undismissed warning. Failure or an
+  uncertain outcome expands it.
 
 **The attention list: place and rows**
 
@@ -146,14 +150,15 @@ itself in the session-list part.
 - R-9Z36J: Connecting, connected current, usable newer-build and ordinarily suspended environment hosts need no row
   absent other warnings; a host leaves when it clears.
 - R-QSNZS: Details, or a press on a row outside its button, shows Hosts with that host's row in view and its menu toggle
-  focused; the session filter is unchanged. The target's last connection failure, if any, comes into view even with the
-  details switch off and stays exposed through retries. The switch keeps its setting.
+  focused; the session filter is unchanged. The target's last connection failure and any undismissed setup or Update
+  warning come into view even with the details switch off. The failure stays exposed through retries. The switch keeps
+  its setting.
 
 **The attention list: the amber cue**
 
 - R-XJVWX: An attention row has an amber left edge while SSH needs an answer or retry, a setup, Update or uninstall
-  failed or is uncertain, or the host has an identity or ownership problem (another owner on a different protocol
-  version gives none, see detail).
+  failed or is uncertain, a finished setup or Update has an undismissed warning, or the host has an identity or
+  ownership problem (another owner on a different protocol version gives none, see detail).
 - R-GE1TY: When such a condition first appears in a visible row, an amber light travels from the window centre and
   flashes the row (about 1 s, no focus or input; reduced motion in detail).
 - R-FAQTN: Ordinary connection retries get neither the cue nor the amber edge.
@@ -175,10 +180,11 @@ itself in the session-list part.
 - R-M37S7: A change in what the attention list draws (rows, their words, the header's buttons or error) closes the
   session menus below it and the marked menu; a step or step-count progress tick does not.
 - R-J1X1F: Step-name changes in the attention list do not invalidate session menus below it.
-- R-Y6P3D: The attention list's close control dismisses only optional Update rows; required updates, problems and
-  working hosts cannot be dismissed.
-- R-M8TK3: Dismissal keeps rail badges, ends when a host outside the dismissed set gains an update, and is in-memory
-  only, so restarts and resets bring reminders back; it does not track the helm's build.
+- R-Y6P3D: The attention list's close control dismisses only optional Update rows, never required updates, problems or
+  working hosts (a setup or Update warning has its own Dismiss in Hosts, R-NBDPZ).
+- R-M8TK3: Dismissing Update reminders with the list's close control keeps rail badges, ends when a host outside the
+  dismissed set gains an update, and is in-memory only, so restarts and resets bring reminders back. It does not track
+  the helm's build.
 
 ## Rules
 
@@ -241,8 +247,8 @@ review
 ### R-13RXQ: The setup, Update or uninstall warning mark
 
 The warning mark and its hover explanation sit alongside the connection dot, available-update badge and any running
-ring. The hover's words match the kind of warning. Acknowledging the warning does not change the host's diagnostic or
-connection state.
+ring. The hover's words match the kind of warning. Acknowledging or dismissing the warning does not change the host's
+diagnostic or connection state. A dismissed warning stays readable under Hosts details.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::a_failed_update_marks_the_avatar_until_hosts_opens,
@@ -257,13 +263,15 @@ the warning, and an unrelated action does not clear it. Setup recovery by discov
 run, and so clear the warning. Adopt clears a failed uninstall's mark while that uninstall is still the host's latest
 run. It does not clear the mark of an uncertain uninstall, or of one that another run has replaced.
 
-An outcome is uncertain when a running run disappears or is replaced during the same UI session while the host stays
+An outcome is uncertain when a run in progress disappears or is replaced during the same UI session while the host stays
 listed, or when the reply to a setup or Update request can't be used. An uninstall request that is refused, or whose
 reply can't be used, raises no mark. A dialog shows the message, or it waits in Hosts with a notice (R-1AZV3). If its
 run started after all, that run's own result still marks the avatar. Runs are not kept across a restart of Farhelm, so
 none is reported as uncertain after one.
 
-A host without a rail avatar (R-45WQF) shows these warnings in the attention list and Hosts only.
+The mark of a setup or Update that finished with a warning not already dismissed stays until a clean setup or Update,
+Adopt, or the user's Dismiss (R-ADE27). A host without a rail avatar (R-45WQF) shows all of these warnings in the
+attention list and Hosts only.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_failure_while_hosts_is_closed_warns_until_hosts_opens,
@@ -458,8 +466,13 @@ reveals, under every row, the version, identity, session count, remedies, diagno
 ordinary SSH host, a changed identity's remedy is followed by a button that opens Host settings. Hosts offers Copy for
 the connection failure as displayed, including when opened from the attention list.
 
+Pressing the warning indicator, or opening the host from the attention list (R-QSNZS), shows that row's warning with any
+administrator's command and **Dismiss**, even when the details switch is off. Once dismissed, the indicator goes and the
+warning stays under details until a clean setup or Update, or Adopt, clears it (R-ADE27).
+
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::every_row_shows_its_name_mark_and_phase_words,
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::details_open_and_close_every_row,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_setup_warning_is_shown_once_and_stays_through_reconnect,
 test:crates/gui/farhelm-gui/src/hosts/remedies/tests.rs::a_changed_identitys_remedy_opens_host_settings,
 test:crates/gui/farhelm-gui/src/session_list/host_rail/avatar_menu_tests.rs::a_secondary_click_on_an_avatar_opens_its_hosts_menu_beside_it
 
@@ -635,8 +648,10 @@ review
 
 ### R-7RRYK: After the update
 
-On success the status spot returns to its normal label and the row stays folded unless global details are on. Failure or
-an uncertain outcome expands the row so its step list and diagnostic stay visible in Hosts.
+On success the status spot returns to its normal label and the row stays folded unless global details are on. If the run
+finished with an undismissed warning, the folded row keeps a warning indicator until a clean setup or Update, Adopt or
+Dismiss (R-NBDPZ). Failure or an uncertain outcome expands the row so its step list and diagnostic stay visible in
+Hosts.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_failed_run_opens_only_its_own_row, review
 
@@ -741,11 +756,14 @@ Identity unverified, Duplicate, Retired (worded **Disconnected**), a protocol sk
 the host's higher protocol, **Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH
 host or an environment host), **Tunnels failed** on a connected ordinary SSH or environment host, an environment host's
 own trouble (**Resume failed**, **Stopped**, **Delete failed**), an unacknowledged failed or unknown-outcome uninstall
-(**Uninstall failed** or **Uninstall status unknown**), and an unacknowledged setup or Update failure or uncertain
-outcome (**Setup or update needs attention**). A protocol skew whose required Update is on offer is an Update row
-(R-X9NQB) even if **Credentials not delivered** or any of these setup, Update or uninstall conditions is also present.
-Those stay visible in Hosts details, and each setup, Update or uninstall condition still keeps the row's amber edge and
-accessible status. An environment being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
+(**Uninstall failed** or **Uninstall status unknown**), an unacknowledged setup or Update failure or uncertain outcome
+(**Setup or update needs attention**), and an undismissed setup or Update warning (**Set up with a warning** or
+**Updated with a warning**).
+
+A protocol skew whose required Update is on offer is an Update row (R-X9NQB) even if **Credentials not delivered** or
+any of these setup, Update or uninstall conditions is also present. Those stay visible in Hosts details, and each setup,
+Update or uninstall condition still keeps the row's amber edge and accessible status. An environment being destroyed is
+a working **Deleting** row, with no button (R-EQYJ5).
 
 Why: a sandbox or container a session owns has no avatar in the host rail, so the attention list is the main place its
 own trouble shows. An ordinary SSH host can also stay connected while its sessions lack the credentials or tunnels they
@@ -773,9 +791,11 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::environment_row
 ### R-QSNZS: Details
 
 **Details**, or a press on an attention row outside its action button, opens Hosts with that host's row brought into
-view and its menu toggle focused, without changing the session filter. Opening Hosts this way acknowledges warnings as
-any opening of Hosts does (R-6V03Q). Hosts never opens by itself (R-TK8NV). The target's last connection failure, if
-any, comes into view even with the details switch off and stays exposed through retries. The switch keeps its setting.
+view and its menu toggle focused, without changing the session filter. Opening Hosts this way acknowledges failures and
+uncertain outcomes as any opening of Hosts does (R-6V03Q), and leaves a persisted warning until a clean setup or Update,
+Adopt or Dismiss. Hosts never opens by itself (R-TK8NV). The target's last connection failure and any undismissed setup
+or Update warning come into view even with the details switch off. The failure stays exposed through retries. The
+warning stays exposed across host reconnects. The switch keeps its setting.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::details_opens_hosts_at_the_host_with_its_toggle_focused,
@@ -784,7 +804,8 @@ test:crates/gui/farhelm-gui/src/hosts/tests.rs::reveal_focuses_a_far_rows_toggle
 ### R-XJVWX: The amber edge
 
 An attention row keeps an amber left edge while SSH needs an answer or retry, an unacknowledged setup, Update or
-uninstall failure or uncertain outcome needs attention (R-6V03Q), or a host has an identity or ownership problem.
+uninstall failure or uncertain outcome needs attention, a finished setup or Update has an undismissed warning (R-6V03Q),
+or a host has an identity or ownership problem.
 
 Another helm's ownership of a host on a different protocol version gives no edge. On a lower protocol with its Update on
 offer, the host is a required Update row (R-X9NQB), and the Update button's hover names the other helm (R-B6TC1).
@@ -792,6 +813,7 @@ Otherwise it is a problem row for the protocol difference (R-JPHQX).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_skewed_host_managed_elsewhere_has_its_ordinary_row_without_an_edge,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_persisted_warning_keeps_its_own_cue_and_yields_to_required_update,
 review
 
 ### R-GE1TY: The arrival cue
@@ -906,10 +928,10 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::dismissal_hides
 
 ### R-M8TK3: How long a dismissal lasts
 
-The dismissal leaves the rail badges in place and hides the dismissed optional reminders; a host outside the dismissed
-update set gaining an update ends it. It lives only in interface memory, so a restart, or a reset after a lost
-connection, shows optional reminders again. The helm's build is not tracked: a helm restarted on another build starts a
-new UI session, which shows the reminders again.
+Dismissing Update reminders leaves the rail badges in place and hides the dismissed optional reminders. The dismissal
+ends when a host outside the dismissed set gains an update. It lives only in interface memory, so a restart, or a reset
+after a lost connection, shows optional reminders again. The helm's build is not tracked: a helm restarted on another
+build starts a new UI session, which shows the reminders again.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::dismissal_hides_optional_rows_until_another_host_gains_an_update,

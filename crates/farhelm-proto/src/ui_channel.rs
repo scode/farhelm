@@ -1220,6 +1220,9 @@ pub struct HostView {
     /// recipe). Setup can fail to deliver credentials before a connection exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_warning: Option<String>,
+    /// The last successful setup or Update's warnings survive the run itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provisioning_warning: Option<crate::provisioning::ProvisioningWarning>,
     /// Saved mappings on an ordinary SSH host, including an empty list when
     /// none are configured. Environment hosts use their recipe instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]

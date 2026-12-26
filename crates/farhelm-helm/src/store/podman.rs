@@ -1774,6 +1774,7 @@ mod tests {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE migration_sentinel (host_id INTEGER REFERENCES hosts(id) ON DELETE CASCADE, payload TEXT);
+                 ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
                  ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;

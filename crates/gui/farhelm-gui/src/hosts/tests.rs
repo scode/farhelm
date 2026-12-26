@@ -95,6 +95,7 @@ pub(crate) fn host(id: i64, kind: &str, state: HostStateView) -> HostView {
         outbound_tunnels: (kind == "ssh").then(Vec::new),
         tunnels: None,
         credential_warning: None,
+        provisioning_warning: None,
     }
 }
 
@@ -1577,6 +1578,347 @@ fn reveal_focuses_a_far_rows_toggle_and_scrolls_it_into_view(cx: &mut TestAppCon
         Some("host-menu-toggle-39"),
         "the reveal of a host without a row was dropped"
     );
+}
+
+/// A completed run has the same advice on its step and in its summary.
+/// Hosts should show it once, including after a restart when only the
+/// stored copy remains. Connection recovery must not fold that advice.
+/// Dismiss sends the original command and leaves it in place on a refusal,
+/// announcing the refusal even if the user has since closed Hosts.
+#[gpui::test]
+fn a_setup_warning_is_shown_once_and_stays_through_reconnect(cx: &mut TestAppContext) {
+    use crate::session_list::tests::{listing, open_main, preferences};
+    use crate::test_support::{click, drawn, settle};
+
+    let mut row = host(3, "ssh", connected());
+    let command = "Enable lingering for dev\u{202e}";
+    row.provisioning_warning = Some(farhelm_proto::provisioning::ProvisioningWarning {
+        operation: ProvisioningOperation::Add,
+        warnings: vec![command.into()],
+        dismissed: false,
+    });
+    let mut completed = setup_run(
+        RunStatus::Completed,
+        [
+            StepStatus::Completed,
+            StepStatus::Degraded,
+            StepStatus::Completed,
+        ],
+    );
+    completed.steps[1].message = Some(command.into());
+    completed.message = Some(command.into());
+    let snapshot = |row: &HostView, runs: &[ProvisioningView]| {
+        vec![
+            listing(&[], &[]),
+            preferences(&[], None),
+            hosts(std::slice::from_ref(row)),
+            progress(runs),
+        ]
+    };
+    let (mut fake, cx) = open_main(cx, snapshot(&row, &[completed]));
+    cx.simulate_resize(size(px(1100.), px(850.)));
+    settle(cx);
+    assert!(drawn(cx, "host-attention-details-3"));
+    click(cx, "hosts-panel-toggle");
+    assert!(drawn(cx, "host-rail-warning-3"));
+    assert!(!drawn(cx, "host-attention-details-3"));
+    assert!(label(&frame(cx), "host-warning-open-3").contains("Set up with a warning"));
+    click(cx, "host-warning-open-3");
+    settle(cx);
+    let check = |cx: &mut VisualTestContext| {
+        let nodes = frame(cx);
+        assert_eq!(
+            label(&nodes, "host-warning-3"),
+            "Set up with a warning\nEnable lingering for dev<U+202E>"
+        );
+        assert_eq!(painted(&nodes).matches("Enable lingering").count(), 1);
+        assert!(node(&nodes, "host-warning-dismiss-3").is_some());
+    };
+    check(cx);
+    assert!(!details_switch(&frame(cx)));
+    row.incarnation += 1;
+    push(&mut fake, hosts(std::slice::from_ref(&row)), cx);
+    check(cx);
+    click(cx, "host-details-toggle");
+    let nodes = frame(cx);
+    assert!(node(&nodes, "host-run-3").is_some());
+    assert!(node(&nodes, "host-step-3-1-message").is_none());
+    assert!(node(&nodes, "host-run-message-3").is_none());
+    check(cx);
+    click(cx, "host-details-toggle");
+    check(cx);
+    click(cx, "hosts-panel-toggle");
+    assert!(drawn(cx, "host-attention-details-3"));
+    fake.break_channel();
+    settle(cx);
+    fake.connect(snapshot(&row, &[]));
+    settle(cx);
+    // The notice about the broken connection stays until dismissed.
+    assert_eq!(posted(cx), vec![crate::notices::Notice::ConnectionLost]);
+    click(cx, "host-attention-details-3");
+    settle(cx);
+    assert!(!details_switch(&frame(cx)));
+    check(cx);
+
+    // The wire carries what the helm wrote, even when it needed escaping.
+    click(cx, "host-warning-dismiss-3");
+    settle(cx);
+    let request = fake
+        .commands()
+        .into_iter()
+        .find(|request| request.path == "/api/hosts/3/dismiss-warning")
+        .unwrap();
+    assert_eq!(
+        request.body,
+        Some(serde_json::json!({"warnings": [command]}))
+    );
+    assert!(!Work::DismissHostWarning.creates_a_session());
+    assert!(!Work::DismissHostWarning.changes_host_registry());
+    cx.update(|_, cx| {
+        let operations = session::current_operations(cx).unwrap();
+        assert_eq!(operations.read(cx).in_flight(&OpKey::host("3")), None);
+        assert_eq!(
+            operations
+                .read(cx)
+                .in_flight(&OpKey::dismiss_host_warning("3")),
+            Some(Work::DismissHostWarning)
+        );
+    });
+    check(cx);
+    click(cx, "hosts-panel-toggle");
+    assert!(!hosts_panel_shown(cx));
+    fake.reply(
+        request.id,
+        409,
+        Some(serde_json::json!("Review the new warning")),
+    );
+    settle(cx);
+    let notices = posted(cx);
+    assert!(
+        matches!(
+            notices.as_slice(),
+            [crate::notices::Notice::ConnectionLost, crate::notices::Notice::HostCommand(command)] if command.host() == 3
+        ),
+        "{notices:?}"
+    );
+    click(cx, "host-attention-details-3");
+    settle(cx);
+    check(cx);
+    assert!(label(&frame(cx), "host-dismiss-error-3").contains("Review the new warning"));
+    click(cx, "host-warning-dismiss-3");
+    settle(cx);
+    row.provisioning_warning.as_mut().unwrap().dismissed = true;
+    push(&mut fake, hosts(&[row]), cx);
+    answer(&mut fake, "/api/hosts/3/dismiss-warning", 204, None);
+    settle(cx);
+    assert!(!drawn(cx, "host-rail-warning-3"));
+    assert!(!drawn(cx, "host-warning-open-3"));
+    assert!(node(&frame(cx), "host-warning-3").is_none());
+    click(cx, "host-details-toggle");
+    assert_eq!(
+        label(&frame(cx), "host-warning-3"),
+        "Dismissed warning\nEnable lingering for dev<U+202E>"
+    );
+    assert!(!drawn(cx, "host-warning-dismiss-3"));
+}
+
+/// Start each Dismiss test at the same presented warning. No retained
+/// run or connection failure is needed to reach its button.
+fn open_warning(cx: &mut TestAppContext) -> (FakeHelm, HostView, &mut VisualTestContext) {
+    use crate::session_list::tests::{listing, open_main, preferences};
+    use crate::test_support::{click, drawn, settle};
+
+    let mut row = host(3, "ssh", connected());
+    row.provisioning_warning = Some(farhelm_proto::provisioning::ProvisioningWarning {
+        operation: ProvisioningOperation::Update,
+        warnings: vec!["Enable lingering".into()],
+        dismissed: false,
+    });
+    let (fake, cx) = open_main(
+        cx,
+        vec![
+            listing(&[], &[]),
+            preferences(&[], None),
+            hosts(std::slice::from_ref(&row)),
+            progress(&[]),
+        ],
+    );
+    cx.simulate_resize(size(px(1100.), px(850.)));
+    settle(cx);
+    assert!(drawn(cx, "host-attention-details-3"));
+    click(cx, "host-attention-details-3");
+    test_support::show_next_frame(cx);
+    assert!(drawn(cx, "host-warning-dismiss-3"));
+    (fake, row, cx)
+}
+
+/// A new Update can change the command without moving Dismiss. Releasing
+/// over the new list sends nothing, even if the replacement is already
+/// on screen. A fresh click dismisses exactly the advice now shown.
+#[gpui::test]
+fn a_held_dismiss_does_not_hide_a_replacement(cx: &mut TestAppContext) {
+    use crate::test_support::{center, click, nudge_held_pointer, settle, show_next_frame};
+
+    const DISMISS: &str = "host-warning-dismiss-3";
+    let (mut fake, mut row, cx) = open_warning(cx);
+    let at = center(cx, DISMISS);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    row.provisioning_warning.as_mut().unwrap().warnings = vec!["Changed command".into()];
+    push(&mut fake, hosts(&[row]), cx);
+    show_next_frame(cx);
+    assert_eq!(
+        label(&frame(cx), "host-warning-3"),
+        "Updated with a warning\nChanged command"
+    );
+    assert_eq!(center(cx, DISMISS), at);
+    let at = nudge_held_pointer(cx, at);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    let path = "/api/hosts/3/dismiss-warning";
+    assert!(fake.commands().iter().all(|command| command.path != path));
+    click(cx, DISMISS);
+    settle(cx);
+    let request = fake
+        .commands()
+        .into_iter()
+        .find(|command| command.path == path)
+        .unwrap();
+    assert_eq!(
+        request.body,
+        Some(serde_json::json!({"warnings":["Changed command"]}))
+    );
+}
+
+/// A reorder can move a different host's Dismiss under the pointer
+/// without changing either warning. Both labels must follow their host,
+/// and the button that moved must wait for presentation.
+#[gpui::test]
+fn a_moved_dismiss_button_waits_for_presentation(cx: &mut TestAppContext) {
+    use crate::test_support::{bounds, center, click, settle, show_next_frame};
+
+    let mut rows = [host(2, "ssh", connected()), host(3, "ssh", connected())];
+    for row in &mut rows {
+        row.provisioning_warning = Some(farhelm_proto::provisioning::ProvisioningWarning {
+            operation: ProvisioningOperation::Add,
+            warnings: vec![format!("Advice for {}", row.id), "Also\u{202e}".into()],
+            dismissed: false,
+        });
+    }
+    let (mut fake, _, cx) = open_panel(cx, vec![hosts(&rows)]);
+    cx.simulate_resize(size(px(1100.), px(850.)));
+    click(cx, "host-details-toggle");
+    show_next_frame(cx);
+    let at = center(cx, "host-warning-dismiss-2");
+    assert!(!bounds(cx, "host-warning-dismiss-3").contains(&at));
+    rows.reverse();
+    push(&mut fake, hosts(&rows), cx);
+    assert!(bounds(cx, "host-warning-dismiss-3").contains(&at));
+    for row in &rows {
+        assert_eq!(
+            label(&frame(cx), &format!("host-warning-{}", row.id)),
+            format!("Set up with a warning\nAdvice for {}\nAlso<U+202E>", row.id)
+        );
+    }
+    // A normal click helper would present the new order first.
+    cx.simulate_click(at, gpui::Modifiers::none());
+    settle(cx);
+    assert!(
+        fake.commands()
+            .iter()
+            .all(|command| !command.path.ends_with("/dismiss-warning"))
+    );
+    show_next_frame(cx);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    settle(cx);
+    assert!(
+        fake.commands()
+            .iter()
+            .any(|command| command.path == "/api/hosts/3/dismiss-warning")
+    );
+}
+
+/// Leave Dismiss unanswered while closing Hosts so the reply has to
+/// post a notice. A clean Update can clear the warning on either side
+/// of that reply.
+fn dismissal_in_flight(cx: &mut TestAppContext) -> (FakeHelm, HostView, &mut VisualTestContext) {
+    use crate::test_support::{click, settle};
+
+    let (fake, row, cx) = open_warning(cx);
+    click(cx, "host-warning-dismiss-3");
+    settle(cx);
+    click(cx, "hosts-panel-toggle");
+    assert!(!hosts_panel_shown(cx));
+    (fake, row, cx)
+}
+
+/// A reconnect leaves the same Dismiss to retry. A clean Update takes
+/// both the refusal and its notice away even while Hosts stays closed.
+/// A later run with identical advice must not resurrect the refusal.
+#[gpui::test]
+fn the_dismissal_notice_goes_with_the_warning(cx: &mut TestAppContext) {
+    use crate::test_support::{click, drawn, settle};
+
+    let (mut fake, mut row, cx) = dismissal_in_flight(cx);
+    answer(
+        &mut fake,
+        "/api/hosts/3/dismiss-warning",
+        500,
+        Some(serde_json::json!("Could not save")),
+    );
+    settle(cx);
+    assert!(matches!(
+        posted(cx).as_slice(),
+        [crate::notices::Notice::HostCommand(_)]
+    ));
+    row.incarnation += 1;
+    push(&mut fake, hosts(std::slice::from_ref(&row)), cx);
+    assert!(matches!(
+        posted(cx).as_slice(),
+        [crate::notices::Notice::HostCommand(_)]
+    ));
+    let warning = row.provisioning_warning.take();
+    push(&mut fake, hosts(std::slice::from_ref(&row)), cx);
+    assert!(posted(cx).is_empty());
+    click(cx, "hosts-panel-toggle");
+    settle(cx);
+    assert!(hosts_panel_shown(cx));
+    assert!(node(&frame(cx), "host-dismiss-error-3").is_none());
+    row.provisioning_warning = warning;
+    push(&mut fake, hosts(&[row]), cx);
+    assert!(drawn(cx, "host-warning-open-3"));
+    assert!(node(&frame(cx), "host-dismiss-error-3").is_none());
+}
+
+/// A clean Update can win the race with Dismiss. The refusal must
+/// still reach the user, but with no button left to retry, leaving
+/// Hosts after reading it should clear it.
+#[gpui::test]
+fn a_late_dismissal_refusal_stays_for_one_visit(cx: &mut TestAppContext) {
+    use crate::test_support::{click, settle};
+
+    let (mut fake, mut row, cx) = dismissal_in_flight(cx);
+    row.provisioning_warning = None;
+    push(&mut fake, hosts(&[row]), cx);
+    answer(
+        &mut fake,
+        "/api/hosts/3/dismiss-warning",
+        409,
+        Some(serde_json::json!("Review the host")),
+    );
+    settle(cx);
+    assert!(matches!(
+        posted(cx).as_slice(),
+        [crate::notices::Notice::HostCommand(_)]
+    ));
+    click(cx, "hosts-panel-toggle");
+    settle(cx);
+    assert!(label(&frame(cx), "host-dismiss-error-3").contains("Review the host"));
+    click(cx, "hosts-panel-toggle");
+    assert!(!hosts_panel_shown(cx));
+    click(cx, "hosts-panel-toggle");
+    settle(cx);
+    assert!(hosts_panel_shown(cx));
+    assert!(node(&frame(cx), "host-dismiss-error-3").is_none());
 }
 
 /// A provisioning fold controls the steps alone. Opening a connection failure must work even under a

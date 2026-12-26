@@ -40,6 +40,24 @@ pub enum ProvisioningOperation {
     Uninstall,
 }
 
+/// A completed setup or Update can leave work for the administrator.
+/// Keep the original text even after dismissal so Hosts can show it again
+/// under details and the helm can recognize the same warning on a later run.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProvisioningWarning {
+    pub operation: ProvisioningOperation,
+    pub warnings: Vec<String>,
+    pub dismissed: bool,
+}
+
+/// Send back the exact list the user saw, before any display escaping.
+/// A later run may have left a different administrator's command.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DismissHostWarning {
+    pub warnings: Vec<String>,
+}
+
 /// A path in the helm's plan with its complete spelling and a home-relative spelling for narrow dialog chips.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PlanStepPath {

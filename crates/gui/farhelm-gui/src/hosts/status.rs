@@ -21,6 +21,7 @@
 //!   its own dialog or notice. Each mark lasts until Hosts opens ([`opened`]) or that action succeeds. Adopt
 //!   also clears a failed uninstall while the helm still has that run (R-6V03Q). The row can explain a mark
 //!   throughout the visit that acknowledges it, even if the helm has since replaced that run ([`detail_warnings`]).
+//!   A completed run’s warning comes from the host and stays visible while Hosts is open.
 //! - **Always update** ([`always_update`]) asks for the hosts the attention list shows, exactly as its Update all does
 //!   ([`update::start_all`]), then turns on "Update remote hosts automatically" under the preference row's key, as the
 //!   Settings switch saves it. The save waits until every Update asked for has its first planning answer
@@ -41,8 +42,8 @@
 //!
 //! ## What is kept, and for how long
 //!
-//! The warnings, whether Hosts is open, and Always update's choice, waiting save and failure live in one app global
-//! tagged with the entity id of the operation store they were made under. Every read compares that id with the current
+//! The unseen failures and uncertain outcomes, whether Hosts is open, and Always update's choice, waiting save and
+//! failure live in one app global tagged with the operation store's entity id. Every read compares that id with the current
 //! UI session's store, so a reset forgets all of it, as it forgets R-M8TK3's update dismissal, and as the old app's
 //! reload did. A global rather than a field of the Hosts panel, because the completions of refused requests
 //! ([`failed`]) and of Always update's save have no handle on the panel. The panel's store subscription follows the
@@ -75,7 +76,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use farhelm_proto::provisioning::{ProvisioningOperation, ProvisioningView, RunStatus};
-use farhelm_proto::ui_channel::{Collection, HostView, PREFERENCES_KEY, Preferences};
+use farhelm_proto::ui_channel::{Availability, Collection, HostView, PREFERENCES_KEY, Preferences};
 use gpui::{App, Context, Subscription, Window};
 
 use super::identity::row_name;
@@ -204,6 +205,7 @@ pub fn live(progress: Option<&ProvisioningView>, in_flight: Option<Work>) -> Opt
         | Work::SendFeedback
         | Work::TrashDelete
         | Work::EnableLingering
+        | Work::DismissHostWarning
         | Work::TabOpen
         | Work::TabClose
         | Work::Pin
@@ -252,9 +254,12 @@ pub fn host_status(host: &HostView, cx: &App) -> HostStatus {
         update: update_badge(host, progress, in_flight.is_some()),
         sign_in: crate::sign_in::status(host, cx),
         live: live(progress, in_flight),
-        warnings: kept(cx)
-            .map(|state| state.warnings(host.id))
-            .unwrap_or_default(),
+        warnings: Warnings {
+            persisted: persisted_warning(host),
+            ..kept(cx)
+                .map(|state| state.warnings(host.id))
+                .unwrap_or_default()
+        },
     }
 }
 
@@ -268,6 +273,20 @@ pub(crate) enum Action {
     Update,
 }
 
+/// Opening Hosts acknowledges failures. Only the helm can clear a
+/// completed run's warning, so read it straight from the pushed host.
+pub(super) fn persisted_warning(host: &HostView) -> Option<&'static str> {
+    let warning = host
+        .provisioning_warning
+        .as_ref()
+        .filter(|warning| !warning.dismissed)?;
+    match warning.operation {
+        ProvisioningOperation::Add => Some("Set up with a warning"),
+        ProvisioningOperation::Update => Some("Updated with a warning"),
+        ProvisioningOperation::Uninstall => None,
+    }
+}
+
 /// The avatar and the attention list share the same words and order. Keep both uninstall outcomes since an
 /// uncertain retry doesn't settle an earlier failure, and Adopt can clear a failure without settling uncertainty.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -275,6 +294,7 @@ pub(crate) struct Warnings {
     pub(crate) uninstall_failed: bool,
     pub(crate) uninstall_unknown: bool,
     pub(crate) setup_or_update: bool,
+    pub(crate) persisted: Option<&'static str>,
 }
 
 impl Warnings {
@@ -285,6 +305,7 @@ impl Warnings {
             self.uninstall_unknown.then_some("Uninstall status unknown"),
             self.setup_or_update
                 .then_some("Setup or update needs attention"),
+            self.persisted,
         ]
         .into_iter()
         .flatten()
@@ -328,6 +349,7 @@ impl HostWarning {
             uninstall_failed: self.uninstall_failed
                 && shown_failure != Some(ProvisioningOperation::Uninstall),
             uninstall_unknown: self.uninstall_unknown,
+            persisted: None,
         }
     }
 
@@ -550,7 +572,7 @@ pub(crate) fn failed(host: i64, action: Action, cx: &mut App) {
     change(cx, |state| state.raise(host, action));
 }
 
-/// Hosts shows now: acknowledge every warning, and warn of nothing while it shows. The notices that a message waits
+/// Hosts shows now. Acknowledge failures and uncertain outcomes. The notices that a message waits
 /// there have done their work. The Hosts panel's `shown`.
 pub(super) fn opened(cx: &mut App) {
     change(cx, State::opened);
@@ -565,6 +587,7 @@ pub(super) fn hosts_show(cx: &App) -> bool {
 /// Hosts no longer shows. The Hosts panel's `hidden`.
 pub(super) fn closed(cx: &mut App) {
     change(cx, State::closed);
+    settle_dismissals(true, cx);
 }
 
 /// What brought the user to Hosts that the latest run can't explain. Keep only the labels for this visit.
@@ -579,6 +602,69 @@ pub(super) fn detail_warnings(
         .and_then(|state| state.hosts.get(&host))
         .map(|warning| warning.warnings(super::offers::failed_operation(progress)))
         .unwrap_or_default()
+}
+
+/// Dismiss compares the exact list, so connection changes alone leave
+/// the same refusal and retry button in place.
+fn dismissible(host: &HostView) -> Option<&[String]> {
+    host.provisioning_warning
+        .as_ref()
+        .filter(|warning| !warning.dismissed)
+        .map(|warning| warning.warnings.as_slice())
+}
+
+/// A changed warning may already have reached us by the time the helm
+/// refuses Dismiss. Keep the answer beside what the user can review now.
+pub(super) fn dismissal_refused(id: i64, cx: &mut App) {
+    if let Some(host) = super::listed(id, cx)
+        && let Some(warnings) = dismissible(&host)
+        && let Some(operations) = session::current_operations(cx)
+    {
+        let key = OpKey::dismiss_host_warning(&HostView::key(id));
+        operations.update(cx, |operations, _| {
+            operations.note_dismissal_warnings(&key, warnings)
+        });
+    }
+    announce(About::Host(id), cx);
+}
+
+/// Retire the message with the warning so a later warning, even an
+/// identical one, can't bring back a stale error. A clean Update may
+/// have cleared the warning *before* the refusal arrived. In that case
+/// keep the answer through the next visit to Hosts (R-97RYH), unless
+/// another warning replaces it first.
+fn settle_dismissals(leaving: bool, cx: &mut App) {
+    let (Some(store), Some(operations)) =
+        (session::current_store(cx), session::current_operations(cx))
+    else {
+        return;
+    };
+    let collections = store.read(cx).collections();
+    if !matches!(
+        collections
+            .meta(Collection::Hosts)
+            .map(|meta| &meta.availability),
+        Some(Availability::Available)
+    ) {
+        return;
+    }
+    let stale: Vec<_> = operations
+        .read(cx)
+        .dismissal_failures()
+        .filter(|(_, host, previous)| {
+            collections.get::<HostView>(host).is_none_or(|host| {
+                dismissible(host) != *previous || (leaving && previous.is_none())
+            })
+        })
+        .map(|(key, _, _)| key.clone())
+        .collect();
+    if !stale.is_empty() {
+        operations.update(cx, |operations, cx| {
+            for key in &stale {
+                operations.forget(key, cx);
+            }
+        });
+    }
 }
 
 // ---- The notices for a message only Hosts shows ---------------------------------------------------------------------
@@ -607,7 +693,7 @@ impl About {
     }
 
     /// Whether Hosts has a message about it now: one of the lines at the top, or for a listed host the operation
-    /// store's record under its key, which its row shows. Any work that starts on the host clears that record. A host
+    /// store's records under its two keys. A retry clears only its own record. A host
     /// that is no longer listed has no row to lead to, so a line that still names it doesn't count.
     fn has_message(self, cx: &App) -> bool {
         let under_the_row = match self {
@@ -616,9 +702,14 @@ impl About {
                 if super::listed(host, cx).is_none() {
                     return false;
                 }
-                let key = OpKey::host(&HostView::key(host));
-                session::current_operations(cx)
-                    .is_some_and(|operations| operations.read(cx).failure(&key).is_some())
+                let key = HostView::key(host);
+                session::current_operations(cx).is_some_and(|operations| {
+                    let operations = operations.read(cx);
+                    operations.failure(&OpKey::host(&key)).is_some()
+                        || operations
+                            .failure(&OpKey::dismiss_host_warning(&key))
+                            .is_some()
+                })
             }
         };
         under_the_row || setup::has_line(self, cx) || remove::has_line(self, cx)
@@ -669,6 +760,7 @@ fn withdraw_where(goes: impl Fn(About, &App) -> bool, cx: &mut App) {
 /// Follow the current store's host progress, host list and preferences ([`State::observe`]): the Hosts panel calls it
 /// on every change of the store, whether or not Hosts shows.
 pub(super) fn follow(cx: &mut App) {
+    settle_dismissals(false, cx);
     let Some(store) = session::current_store(cx) else {
         return;
     };

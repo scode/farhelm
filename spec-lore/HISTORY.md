@@ -2077,6 +2077,15 @@ retired: R-976QA
   the four places for checks (R-WWEPC, whose summary was corrected the same way on 2026-12-14). The maintainer decided
   that rules that are wrong or contradict each other are corrected; source: triage outcome
   `trailing-r-5pk8w-still-promises-probe-isolation.md`, plan `rules-hosts-and-app`.
+- 2026-12-26 (R-ADE27, R-QS055, R-NQMYN, R-6V03Q, R-13RXQ): the maintainer authorized keeping setup and Update warnings
+  on the host in `host-setup-update-and-uninstall-follow-ups`. A successful run folds its row, which could hide the only
+  warning that sessions might end at logout. The warning and its dismissal survive a restart. A clean run or adopting a
+  new identity clears the warning. A change to the warning text brings it back, so a different administrator's command
+  won't go unseen.
+- 2026-12-26 (R-JPHQX, R-2CZJV, R-X9NQB, R-XJVWX, R-M8TK3): in `host-setup-update-and-uninstall-follow-ups` the
+  maintainer authorized treating an undismissed warning from a finished setup or Update as a problem in the attention
+  list. A required Update still takes precedence and keeps the amber edge and accessible warning. Closing the list still
+  dismisses only optional Update reminders, for this UI session.
 
 ## Local install and uninstall
 

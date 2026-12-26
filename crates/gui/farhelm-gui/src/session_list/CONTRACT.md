@@ -102,8 +102,8 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-DKCFE: The attention list's rows scroll within at most 280 px or 45% of the column height, keeping its heading and
   header actions reachable.
 - R-1WSEW: The attention classifier treats a routine lifecycle transition as neither a Problem nor an Update;
-  independent provisioning progress and unacknowledged setup, Update or uninstall failures and uncertain outcomes keep
-  their precedence.
+  independent provisioning progress, undismissed setup or Update warnings, and unacknowledged setup, Update or uninstall
+  failures and uncertain outcomes keep their precedence.
 
 **Checkout trash**
 
@@ -294,7 +294,9 @@ test:attention/tests.rs::a_long_delete_failure_wraps_and_scrolls_in_a_narrow_sid
 
 ### R-1WSEW: Routine lifecycle transitions are not attention rows
 
-enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none, review
+enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
+test:attention/tests.rs::a_persisted_warning_keeps_its_own_cue_and_yields_to_required_update,
+test:attention/tests.rs::an_uninstall_failure_cues_once_even_after_a_failed_update, review
 
 ### R-GV0F6: Trash notices come through pushed Notices
 

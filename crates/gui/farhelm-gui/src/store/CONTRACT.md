@@ -390,9 +390,10 @@ review
 The key kinds cover sessions, session groups (and new-group creation), hosts, templates, preferences, pending launches
 and host adds (numbered, since neither has its ID yet), saves into Downloads (numbered, since each is independent), a
 session's tunnels, individual terminal tabs, approval requests, feedback submission, a host's trash, turning on
-lingering for a container host (R-8A4M7), credentials, custom agents, recipes, and configuration import. Keeping
-independent work (tunnels, tabs, trash, lingering) on separate key kinds prevents it from blocking session or host
-lifecycle actions, and keys of different kinds sharing an ID string stay independent.
+lingering for a container host (R-8A4M7), dismissing a host's setup or Update warning (R-NBDPZ), credentials, custom
+agents, recipes, and configuration import. Keeping independent work (tunnels, tabs, trash, lingering, warning dismissal)
+on separate key kinds prevents it from blocking session or host lifecycle actions, and keys of different kinds sharing
+an ID string stay independent.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::work_on_a_host_and_a_template_keeps_its_own_busy_state_and_refusal,

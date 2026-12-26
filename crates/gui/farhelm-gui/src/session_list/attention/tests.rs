@@ -406,6 +406,45 @@ fn auto_on_write() -> (Method, String, Value) {
 
 // ---- Classification, as pure functions -------------------------------------------------------------------------------
 
+/// Restoring the host's warning is quiet. A later Update failure still
+/// cues once, and a protocol mismatch still offers the required Update
+/// while keeping the warning on the row.
+#[test]
+fn a_persisted_warning_keeps_its_own_cue_and_yields_to_required_update() {
+    let mut memory = Memory::default();
+    let mut host = remote(2, "build", connected());
+    let mut status = idle();
+    status.warnings.persisted = Some("Updated with a warning");
+    let rows = classify([(&host, &status)], false);
+    assert_eq!(rows[0].words, "Updated with a warning");
+    assert!(
+        memory
+            .new_cues(&rows, &[(&host, status.clone())], |_| None)
+            .is_empty()
+    );
+    status.warnings.setup_or_update = true;
+    let rows = classify([(&host, &status)], false);
+    assert_eq!(
+        rows[0].words,
+        "Setup or update needs attention; Updated with a warning"
+    );
+    assert_eq!(
+        memory.new_cues(&rows, &[(&host, status.clone())], |_| None),
+        HashSet::from([2])
+    );
+    assert!(
+        memory
+            .new_cues(&rows, &[(&host, status.clone())], |_| None)
+            .is_empty()
+    );
+    status.warnings.setup_or_update = false;
+    host.state = skew(28, 29);
+    status.update = Some(Urgency::Required);
+    let rows = classify([(&host, &status)], false);
+    assert_eq!(rows[0].kind, Kind::Update { required: true });
+    assert_eq!(rows[0].warnings.persisted, Some("Updated with a warning"));
+}
+
 /// Why this matters: a host has one reason to be in the list, and R-2CZJV fixes which wins (live setup, update or
 /// uninstall progress in preference to a problem, and a problem in preference to an available update) and R-8VXDR the
 /// order (problems first, then working hosts, then updates, in rail order within each group), so a host whose Update

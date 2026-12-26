@@ -89,7 +89,12 @@
         },
         "github_token_credential": "work-github"
       },
-      "credential_warning": "could not install the GitHub token"
+      "credential_warning": "could not install the GitHub token",
+      "provisioning_warning": {
+        "operation": "update",
+        "warnings": ["Lingering was refused"],
+        "dismissed": true
+      }
     },
     {
       "alias": "alias3",

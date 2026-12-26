@@ -27,7 +27,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   service, persistence) and proceeds only on confirmation.
 - R-QS055: The setup question names the files and the systemd unit or launchd job it will write, and states persistence
   and reboot behavior for the host's OS, and on Linux that sessions may end at logout when lingering is refused; a run
-  that could not turn lingering on repeats that and gives the administrator's command (details per OS).
+  that could not turn lingering on repeats that and gives the administrator's command. A run that completes its steps
+  also saves the warning and command (best effort, R-ADE27).
 - R-7FTA7: Each setup path chip shows the helm's home-relative spelling where available and the full host path on hover;
   Copy plan copies the helm's exact plain-text confirmation.
 - R-YPTV5: The user may skip the setup question for later additions from the same helm; the choice is shared by every
@@ -118,6 +119,10 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   before uninstall keeps running (accepted).
 - R-ZCG2R: Setup and uninstall planning show in the folded row; confirming expands the run once, the user may fold it,
   success folds the row and failure opens it.
+- R-ADE27: A manual or automatic Setup or Update that completes its steps saves any warnings across restarts (best
+  effort, fallback in detail). A clean run or Adopt clears them. Using a running supervisor as is keeps them. Dismiss
+  hides the indicator but leaves the warnings readable in Hosts. The same list stays dismissed. A changed list brings
+  the indicator back.
 - R-SJSYW: Uninstall refuses, naming them, while the host has any session not ended (unknown counts) or open terminal
   tab, and checks again at confirmation (accepted gap in detail; an offline retry, which can't check, warns instead:
   R-C8FF5).
@@ -191,6 +196,8 @@ login and that sessions may end when the account's last login ends. A run in whi
 repeats that and gives the command an administrator can run (`sudo loginctl enable-linger` with the account's name, or
 with a placeholder when that name is not a plain one). On a remote Mac it names the job's label, says the job runs now
 and restarts after a crash, and states the measured reboot behavior.
+
+If the run completes its steps, Farhelm saves the logout warning and its command under R-ADE27.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_confirmation_names_every_run_step_exactly,
 test:crates/farhelm-helm/src/provisioning.rs::conditional_linger_reports_both_outcomes,
@@ -531,6 +538,25 @@ and the elapsed time. Failure opens the row for the step and its reason.
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_running_setup_opens_its_row_once_and_collapse_folds_it,
 test:crates/gui/farhelm-gui/src/hosts/progress/tests.rs::a_running_setup_opens_its_row_until_folded,
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_failed_setup_opens_its_row_with_the_step_and_the_reason
+
+### R-ADE27: Warnings that stay on the host
+
+The row still folds (R-ZCG2R) and shows a plain-language indicator. Opening Hosts does not clear the warning. The open
+row shows each warning once, with any administrator's command (R-QS055). Different warnings from a later run are shown
+again even if the earlier ones were dismissed. A failed run, or a Setup that used a running supervisor as it was, leaves
+the stored warning alone, and so does editing the host's connection settings (R-MXNY1). Adopting a new identity clears
+it (R-NQMYN). It is never exported or imported (R-YDKKK, R-YQD2C).
+
+Saving the warning is best effort. If it fails, Farhelm logs it, the finished run still counts as done, and the warning
+shows only in that run's steps in Hosts until Farhelm restarts or another run replaces it.
+
+Accepted gap: Farhelm doesn't notice when the cause is fixed some other way, for example by running the administrator's
+command or with **Keep sessions running** on a container host (R-8A4M7). The warning then stays until the next clean
+Setup or Update, or Adopt, or the user dismisses it.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::provisioning_warnings_survive_reopen_and_clear_on_adoption,
+test:crates/farhelm-helm/src/store/config_bundle.rs::provisioning_warnings_never_travel,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_setup_warning_is_shown_once_and_stays_through_reconnect, review
 
 ### R-SJSYW: Uninstall refuses while sessions run
 
