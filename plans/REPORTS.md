@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`paste-flags-and-proxy-secrets`](reports/paste-flags-and-proxy-secrets.report.md) landed 2026-12-25 in #6141, #6142, #6143: Strip a paste's hidden interrupt characters, refuse a Claude settings flag Farhelm would override, and mask every proxy password.
 - [`approvals-show-hidden-text`](reports/approvals-show-hidden-text.report.md) landed 2026-12-25 in #6150, #6151, #6152, #6153: Make approvals say how much text is out of view, name a first message, and show invisible characters and right-to-left text.
 - [`warnings-name-the-loss`](reports/warnings-name-the-loss.report.md) landed 2026-12-25 in #6144, #6145, #6146, #6148: Name the full consequence in the questions for sandbox deletion, settings import, environment deletion and offline uninstall.
 - [`drop-settled-findings`](reports/drop-settled-findings.report.md) landed 2026-12-25 in #6162: Remove the 197 review findings the maintainer dropped, in one PR, with no change to the app.
