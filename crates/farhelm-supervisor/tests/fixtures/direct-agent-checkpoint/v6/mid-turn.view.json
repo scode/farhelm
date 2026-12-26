@@ -63,7 +63,8 @@
         "attachments": [
           "/tmp/uploads/second.wav"
         ],
-        "id": 1,
+        "checkpoint_bytes": 157,
+        "prompt_id": "held-legacy-0",
         "recordings": [
           {
             "attachment": 0,

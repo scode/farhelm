@@ -1631,11 +1631,16 @@ mod tests {
         transcript.push(DirectAgentOutput::TurnUncertain { turn: 1 });
         transcript.push(DirectAgentOutput::QueueUpdated {
             prompts: vec![QueuedPrompt {
-                id: 1,
+                checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
+                    "next",
+                    &[],
+                    &[],
+                    Some("next"),
+                ),
                 text: "next".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
-                prompt_id: None,
+                prompt_id: "next".into(),
             }],
             retracted: None,
         });
@@ -1646,7 +1651,7 @@ mod tests {
         transcript.push(notice.clone());
         transcript.push(DirectAgentOutput::QueueUpdated {
             prompts: Vec::new(),
-            retracted: Some(1),
+            retracted: Some("next".into()),
         });
         transcript.push(DirectAgentOutput::PromptRefused {
             prompt_id: "prompt-1".to_string(),
@@ -2789,24 +2794,26 @@ mod tests {
             "premise: the forms fill their budget"
         );
 
-        // The driver measures a queued prompt with its attachments field
-        // always present, so this is a little more than it would let in.
+        // Give each slot a derived ID. These IDs take space on the
+        // stream even though a legacy queue pays nothing for them.
         let prompt_text = "\u{1}".repeat(MAX_QUEUED_PROMPT_BYTES / MAX_QUEUED_PROMPTS / 6 - 8);
         let queued_prompts: Vec<QueuedPrompt> = (0..MAX_QUEUED_PROMPTS)
             .map(|index| QueuedPrompt {
-                id: index as u64 + 1,
+                checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
+                    &prompt_text,
+                    &[],
+                    &[],
+                    None,
+                ),
                 text: prompt_text.clone(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
-                prompt_id: None,
+                prompt_id: format!("legacy-{index}"),
             })
             .collect();
-        let queued_bytes: usize = queued_prompts
-            .iter()
-            .map(|prompt| serde_json::to_vec(prompt).unwrap().len())
-            .sum();
+        let queued_bytes: usize = queued_prompts.iter().map(|p| p.checkpoint_bytes).sum();
         assert!(
-            queued_bytes > MAX_QUEUED_PROMPT_BYTES * 3 / 4,
+            (MAX_QUEUED_PROMPT_BYTES * 3 / 4..=MAX_QUEUED_PROMPT_BYTES).contains(&queued_bytes),
             "premise: the queue nearly fills its budget ({queued_bytes})"
         );
 

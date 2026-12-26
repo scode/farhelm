@@ -73,11 +73,9 @@
 //! an earlier one, with the same words settles nothing.
 //!
 //! The supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach the view in different
-//! deliveries, so a `UserPrompt` while the agent is ready marks a turn about to start (`turn_pending`) until a turn
-//! starts or ends or the agent exits. That feeds an early stop (R-DBDAA) and the guess at send time of whether the
-//! supervisor will send a prompt at once or queue it ([`InFlight::queued`]), which only a stop and the full-queue check
-//! below read. One that comes while the agent starts is either a load's replay, with no turn to follow, or a prompt sent
-//! as the agent became ready (the launch's, say), whose `TurnStarted` comes before the move to ready is told.
+//! deliveries. A live echo with an ID marks a turn about to start, even during startup. See R-QEZRK for replay.
+//! That distinction feeds an early stop (R-DBDAA) and the guess at send time of whether the supervisor will send a
+//! prompt at once or queue it, which only a stop and the full-queue check below read.
 //!
 //! The view refuses a prompt the supervisor's queue would refuse (more than [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`]
 //! waiting, or [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`] of them) before it clears the editor, by the same measure, so
@@ -91,8 +89,7 @@
 //! is an exception. The clear replaces the transcript, so a missing prompt may still have gone. Name it as uncertain
 //! even when the editor is empty (R-A70GF). A retraction whose answer the reattach cut off is settled more strictly,
 //! since its prompt may have gone to the agent since: it goes back to the editor only when the whole transcript is
-//! shown and neither it nor the queue has the prompt's ID, and is named otherwise, as is any prompt without an ID
-//! ([`DirectAgentView::settle_stale`]).
+//! shown and neither it nor the queue has the prompt's ID, and is named otherwise.
 //!
 //! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when the editor is empty:
 //! no text, no chips, no upload under way, and no history walk, since the editor then shows an entry, not the draft the
@@ -154,8 +151,8 @@
 //!
 //! Both act only on what the frame on screen showed ([`Stoppable`]), and a stop names it, so a press that finds its
 //! target gone stops nothing else. That can be the turn of a prompt of ours still on its way, even before the view
-//! hears it start. A live prompt during startup can be history, so a stop then waits for the very next event to confirm
-//! the turn, whose number it names (`DirectAgentView::stop_shown`, R-DBDAA). An Escape with nothing to stop is not the
+//! hears it start. Escape takes it back if it waits by then. Even the launch prompt has an ID, so a stop never waits
+//! for a turn number ([`DirectAgentView::stop_shown`], R-DBDAA). An Escape with nothing to stop is not the
 //! editor's: it goes on to close a tooltip or put focus help away, as from any other text field (R-X7RG1, R-MJM9P).
 //!
 //! A stop can come to nothing: the agent may ignore it, or not be reading its input. The user then needs to hear that
@@ -463,9 +460,9 @@ use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::direct_agent::{
     ClearObstacle, ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS,
     DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
-    DirectAgentOutput, DirectAgentPhase, NoticeKind, PendingChange, PendingKind, PermissionOption,
-    PermissionOptionKind, PermissionRequest, PromptRecording, StopTarget, clear_refused,
-    diff_common_lines, queued_prompt_bytes,
+    DirectAgentOutput, DirectAgentPhase, IfWaiting, NoticeKind, PendingChange, PendingKind,
+    PermissionOption, PermissionOptionKind, PermissionRequest, PromptRecording, QueuedPrompt,
+    StopTarget, clear_refused, diff_common_lines, queued_prompt_bytes,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -1510,7 +1507,6 @@ struct InFlight {
     /// it by. The supervisor's measure of a queued prompt counts it ([`DirectAgentView::queue_would_refuse`]).
     id: String,
     /// The sending row follows this submission as earlier rows leave (R-SAMRN).
-    /// Even identical submissions need distinct labels before the host assigns queue ids.
     label_id: u64,
     text: String,
     /// The host paths it was sent with, which go back into the editor as chips if it is handed back.
@@ -1523,6 +1519,9 @@ struct InFlight {
     names: Vec<HostText>,
     /// Sent under an attachment that has since ended, so only the next snapshot can say whether it arrived.
     stale: bool,
+    /// Escape named this prompt before the supervisor said whether it started a turn or joined the queue.
+    /// In the latter case we still need the answer to the take-back after the send itself has settled.
+    take_back: bool,
     /// A `/clear` went out after this send, so a transcript without it doesn't show that it never went
     /// ([`DirectAgentView::settle_cut_off`]). The next send, even of the same text, has no such history.
     before_clear: bool,
@@ -1564,18 +1563,14 @@ fn named_by_path(paths: Vec<String>) -> Vec<(HostText, String)> {
         .collect()
 }
 
-/// A retraction this view asked for and the supervisor has not answered yet: the prompt as the queue listed it, so its
-/// text and attachments can go back into the editor once the supervisor confirms (R-ATSYP, R-HCKBW).
+/// The supervisor listed this prompt in its queue but hasn't answered our take-back yet. Keep what should go
+/// back in the editor if it confirms, including the original chip names if Escape caught it in flight (R-ATSYP).
 struct Retracting {
-    /// The queue id the request quoted, good on the attachment it was made on (R-ACCKR).
-    id: u64,
-    text: String,
-    attachments: Vec<String>,
+    prompt_id: String,
+    prompt: Handed,
     recordings: Vec<PromptRecording>,
-    /// The prompt's own ID, which unlike `id` holds across attachments. `None` for one queued before prompts had IDs.
-    prompt_id: Option<String>,
-    /// Asked under an attachment that has since ended. The queue id means nothing to the next one, whose snapshot
-    /// settles it by the prompt's own ID ([`DirectAgentView::settle_stale`]).
+    /// Asked under an attachment that has since ended. Only the new snapshot can settle this request
+    /// ([`DirectAgentView::settle_stale`]).
     stale: bool,
 }
 
@@ -1658,26 +1653,16 @@ struct Stoppable {
     form: bool,
     /// The user's own newest prompt still on its way, by the ID it was sent with. It is newer than every held one.
     sending: Option<String>,
-    /// The newest prompt the supervisor holds, by its queue ID, which Escape takes back.
-    held: Option<u64>,
+    /// The newest prompt the supervisor holds. This stop can only take it back.
+    held: Option<String>,
     /// The newest prompt whose turn the view has not seen start ([`DirectAgentView::starting`]).
-    starting: Option<Starting>,
+    starting: Option<String>,
     /// The open turn's number.
     turn: Option<u64>,
     /// The permission request shown with no turn open.
     request: Option<String>,
     /// The unanswered change the activity line named, by its [`PendingChange::id`].
     pending: Option<u64>,
-}
-
-/// A prompt that is about to start a turn, as a stop can name it before the turn has a number.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Starting {
-    /// By the ID it was sent with. The supervisor finds its turn.
-    Prompt(String),
-    /// A launch's first prompt, or another without an ID, which only its `TurnStarted` can name
-    /// ([`DirectAgentView::cancel_on_start`]).
-    Unnamed,
 }
 
 /// Which key asks for a stop ([`DirectAgentView::stop_shown`]).
@@ -2381,9 +2366,9 @@ pub struct DirectAgentView {
     /// queue" in the module docs).
     in_flight: VecDeque<InFlight>,
     next_send_label: u64,
-    /// The retraction this view asked for and the supervisor has not answered yet. At most one: a press while it waits
-    /// does nothing, since the newest prompt is the one it is taking back.
-    retracting: Option<Retracting>,
+    /// Take-backs awaiting confirmation. A new prompt can go out and be stopped before the answer for a
+    /// previous one gets here. Each confirmation belongs to exactly one prompt.
+    retracting: Vec<Retracting>,
     /// What each render drew for Escape, Ctrl+C and Stop turn to act on, once that frame is on screen, not merely drawn
     /// (R-TS3VJ, [`Stoppable`]). The same things drawn again keep their snapshot, so streaming output never makes a
     /// press wait for a frame.
@@ -2458,17 +2443,9 @@ pub struct DirectAgentView {
     /// The transcript's web addresses and file paths, and the hover, press, display and refusal they drive
     /// ([`links`]).
     pub(super) links: TranscriptLinks,
-    /// A ready agent's `UserPrompt` came and the view is waiting for its turn's start. The next `TurnStarted`,
-    /// `TurnFinished`, `Exited` or snapshot clears this flag. The user can already interrupt the turn, and a prompt
-    /// sent meanwhile to an agent that takes none mid-turn is one the supervisor will queue
-    /// ([`DirectAgentView::takes_prompt_now`]). The activity line reads `Sending` until then
-    /// ([`DirectAgentView::prompt_on_its_way`]). It holds how a stop names that prompt.
-    turn_pending: Option<Starting>,
-    /// One stop pressed after a prompt that only its turn's start can name ([`Starting::Unnamed`]), good only for the
-    /// next output on this usable attachment (R-DBDAA). Repeated presses in that gap still ask for one stop. A new
-    /// submission or losing the ability to send ends the wait even if no output comes. It holds when it was first
-    /// pressed, which its turn takes over ([`Self::stopping`]).
-    cancel_on_start: Option<Instant>,
+    /// ID of a live echo whose turn hasn't started on this stream yet. A stop already names the prompt on
+    /// the wire. The turn takes over the stop's time once its number reaches us (R-DBDAA).
+    turn_pending: Option<String>,
     /// A prompt to put back in the editor at the next draw, which has the window it needs: one of unknown fate after a
     /// reattach, or one the supervisor confirmed taken back from the queue.
     restore: Option<Restore>,
@@ -2661,7 +2638,7 @@ impl DirectAgentView {
             transcript: Transcript::default(),
             in_flight: VecDeque::new(),
             next_send_label: 0,
-            retracting: None,
+            retracting: Vec::new(),
             escape_frame: ActionFrame::default(),
             stopped_prompt: None,
             stopping: None,
@@ -2686,7 +2663,6 @@ impl DirectAgentView {
             selection: None,
             links,
             turn_pending: None,
-            cancel_on_start: None,
             restore: None,
             unsent: None,
             clear_refusal: None,
@@ -2839,7 +2815,6 @@ impl DirectAgentView {
         self.disarm_guards();
         if inert {
             self.interrupt_voice(Stopped::Disconnected, cx);
-            self.cancel_on_start = None;
             self.escape_frame.clear();
             // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
             // One already with the editor is the editor's to land or drop. One that the closing agent cut off can no
@@ -2975,7 +2950,7 @@ impl DirectAgentView {
     /// count either: it outlives the surface on its own (R-F8PMQ).
     pub(crate) fn holds_submitted_work(&self) -> bool {
         !self.in_flight.is_empty()
-            || self.retracting.is_some()
+            || !self.retracting.is_empty()
             || self.restore.is_some()
             || self.answer_on_its_way()
     }
@@ -3115,10 +3090,12 @@ impl DirectAgentView {
             .collect()
     }
 
-    /// The id of the prompt this view asked the supervisor to take back, while it waits for the answer, for tests.
+    /// The most recent take-back waiting for confirmation after the queue listing, for tests.
     #[cfg(test)]
-    pub(crate) fn retracting(&self) -> Option<u64> {
-        self.retracting.as_ref().map(|retracting| retracting.id)
+    pub(crate) fn retracting(&self) -> Option<String> {
+        self.retracting
+            .last()
+            .map(|pending| pending.prompt_id.clone())
     }
 
     /// What Escape would act on now, for tests: `None` while the latest drawn target is not on screen, otherwise
@@ -3416,24 +3393,13 @@ impl DirectAgentView {
             self.fail("unexpected protocol data from the agent stream", cx);
             return;
         }
-        // A startup prompt can be history (R-6A50T). Consume the press on the next output, even if it is a warning
-        // or another prompt with identical text. A later turn could be unrelated.
-        //
-        // The stop goes out by the number of the turn that started. A prompt the user queued can have taken that turn
-        // over by the time it arrives, and then it does nothing (R-HCKBW).
-        let armed = self.cancel_on_start.take();
-        // The turn that starts now, with when a press asked to stop it: the armed one, or one that named its prompt.
-        let stopped = match &output {
-            DirectAgentOutput::TurnStarted { turn, .. } => armed
-                .or_else(|| match (&self.stopped_prompt, &self.turn_pending) {
-                    (Some((stopped, at)), Some(Starting::Prompt(starting)))
-                        if stopped == starting =>
-                    {
-                        Some(*at)
-                    }
-                    _ => None,
-                })
-                .map(|at| (*turn, at)),
+        // The stop already went out by prompt ID. Only its clock needs the turn number.
+        let stopped = match (&output, &self.stopped_prompt) {
+            (DirectAgentOutput::TurnStarted { turn, .. }, Some((id, at)))
+                if self.turn_pending.as_ref() == Some(id) =>
+            {
+                Some((*turn, *at))
+            }
             _ => None,
         };
         let change = match &output {
@@ -3452,22 +3418,12 @@ impl DirectAgentView {
             self.follow_unanswered(change, cx);
         }
         match &output {
-            // A ready agent's turn is about to start even when this view didn't send the prompt. That matters for
-            // an interrupt even when the agent takes prompts mid-turn.
             DirectAgentOutput::UserPrompt { prompt_id, .. } => {
                 if let Some(id) = prompt_id {
                     self.settle_in_flight(id, cx);
                 }
-                // Only a ready agent's prompt starts a turn. One that comes while the agent starts is either the
-                // history a loaded conversation replays, whose turn never comes, or a prompt sent as the agent became
-                // ready (the launch's, say), whose `TurnStarted` comes before the move to ready (R-6A50T).
-                if self.ready() {
-                    self.turn_pending = Some(
-                        prompt_id
-                            .clone()
-                            .map_or(Starting::Unnamed, Starting::Prompt),
-                    );
-                }
+                // Only arm an early stop for a live prompt (R-QEZRK, R-DBDAA).
+                self.turn_pending.clone_from(prompt_id);
             }
             DirectAgentOutput::TurnStarted { .. }
             | DirectAgentOutput::TurnFinished { .. }
@@ -3498,7 +3454,7 @@ impl DirectAgentView {
         // The prompt a queue update names retracted, for settling what this view sent or asked to take back once the
         // new list is applied.
         let queue_update = match &output {
-            DirectAgentOutput::QueueUpdated { retracted, .. } => Some(*retracted),
+            DirectAgentOutput::QueueUpdated { retracted, .. } => Some(retracted.clone()),
             _ => None,
         };
         // A rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
@@ -3533,10 +3489,6 @@ impl DirectAgentView {
         }
         if let Some((turn, at)) = stopped {
             self.stopping = Some((turn, at));
-            if armed.is_some() {
-                // The turn is known now: stop it at once, as the press asked.
-                self.send_stop(StopTarget::Turn { turn });
-            }
         }
         self.settle_stops();
         if matches!(self.attachment_refusal, Some(AttachmentRefusal::Closed))
@@ -3616,8 +3568,7 @@ impl DirectAgentView {
         self.stopping.take_if(|(turn, _)| Some(*turn) != open);
         let (in_flight, starting) = (&self.in_flight, &self.turn_pending);
         self.stopped_prompt.take_if(|(id, _)| {
-            !in_flight.iter().any(|in_flight| in_flight.id == *id)
-                && !matches!(starting, Some(Starting::Prompt(starting)) if starting == id)
+            !in_flight.iter().any(|in_flight| in_flight.id == *id) && starting.as_ref() != Some(id)
         });
     }
 
@@ -3626,7 +3577,6 @@ impl DirectAgentView {
     /// The unanswered change stays until that snapshot replaces it ([`Self::follow_unanswered`]), so that a `/clear`
     /// keeps its time. Nothing shows it or acts on it before then.
     fn forget_stops(&mut self) {
-        self.cancel_on_start = None;
         self.stopped_prompt = None;
         self.stopping = None;
     }
@@ -3650,7 +3600,23 @@ impl DirectAgentView {
         else {
             return;
         };
-        self.in_flight.remove(index);
+        if let Some(sent) = self.in_flight.remove(index)
+            && sent.take_back
+            && self
+                .transcript
+                .held()
+                .iter()
+                .any(|held| held.prompt_id == id)
+        {
+            // Keep the chip names across the two updates (R-6A50T).
+            let (prompt, recordings) = sent.handed();
+            self.retracting.push(Retracting {
+                prompt_id: id.to_owned(),
+                prompt,
+                recordings,
+                stale: false,
+            });
+        }
         let mut refused = Vec::new();
         let mut kept = VecDeque::new();
         for (at, in_flight) in std::mem::take(&mut self.in_flight).into_iter().enumerate() {
@@ -3714,44 +3680,27 @@ impl DirectAgentView {
     /// R-DBDAA).
     ///
     /// - A prompt of ours the list now has is held.
-    /// - Our retraction is confirmed when the update names its queue id as `retracted`, and its prompt goes back to the
+    /// - Our retraction is confirmed when the update names its prompt ID as `retracted`, and its prompt goes back to the
     ///   editor. Another viewer's retraction of the same prompt confirms it too, as the update cannot say who asked,
     ///   so both editors get it back. An update that drops the id without naming it (it went to the agent, the run
     ///   dropped it) ends the wait with nothing restored.
-    fn queue_updated(&mut self, retracted: Option<u64>, cx: &mut App) {
-        let held = self.transcript.held();
-        let listed: Vec<String> = held
+    fn queue_updated(&mut self, retracted: Option<String>, cx: &mut App) {
+        let listed: Vec<_> = self
+            .transcript
+            .held()
             .iter()
-            .filter_map(|prompt| prompt.prompt_id.clone())
+            .map(|p| p.prompt_id.clone())
             .collect();
-        let still_held = self
-            .retracting
-            .as_ref()
-            .filter(|retracting| !retracting.stale)
-            .map(|retracting| {
-                (
-                    retracting.id,
-                    held.iter().any(|prompt| prompt.id == retracting.id),
-                )
-            });
-        match still_held {
-            Some((id, _)) if retracted == Some(id) => {
-                if let Some(Retracting {
-                    text,
-                    attachments,
-                    recordings,
-                    ..
-                }) = self.retracting.take()
-                {
-                    self.hand_back_all(
-                        [((text, named_by_path(attachments)), recordings)],
-                        HandedBack::Retracted,
-                        cx,
-                    );
-                }
+        for pending in std::mem::take(&mut self.retracting) {
+            if pending.stale || listed.contains(&pending.prompt_id) {
+                self.retracting.push(pending);
+            } else if retracted.as_ref() == Some(&pending.prompt_id) {
+                self.hand_back_all(
+                    [(pending.prompt, pending.recordings)],
+                    HandedBack::Retracted,
+                    cx,
+                );
             }
-            Some((_, false)) => self.retracting = None,
-            Some((_, true)) | None => {}
         }
         // Rows that settled when the list gained them are no longer in flight, so going over all of them is harmless.
         for id in listed {
@@ -3789,29 +3738,26 @@ impl DirectAgentView {
     /// cut-off prompts as the oldest. A `/clear` from another viewer during the gap starts a new conversation, whose
     /// transcript cannot show a prompt sent before it: a retraction whose prompt went out before that clear reads as
     /// never sent and comes back under the unconfirmed note, an accepted gap (R-A70GF). Any other is named and goes to
-    /// the prompt history: put back, Enter would run it twice. So is one with no ID, which can't be looked up, even if
-    /// the queue still lists it. A closed run names it too, through `drop_unsendable` when it surely never went.
+    /// the prompt history. Putting it back would risk sending it twice.
     fn settle_stale(&mut self, cx: &mut App) {
-        // The cut-off retraction's prompt, split by whether it may have reached the agent.
-        let mut never_sent = None;
-        let mut maybe_sent = None;
-        if let Some(retracting) = self.retracting.take_if(|retracting| retracting.stale) {
-            let prompt = (retracting.text, named_by_path(retracting.attachments));
-            match retracting.prompt_id {
-                Some(id) if self.transcript.has_prompt(&id) => {}
-                Some(_) if !self.transcript.earlier_omitted() => {
-                    never_sent = Some((prompt, retracting.recordings));
+        let mut never_sent = Vec::new();
+        let mut maybe_sent = Vec::new();
+        for pending in std::mem::take(&mut self.retracting) {
+            if !pending.stale {
+                self.retracting.push(pending);
+            } else if !self.transcript.has_prompt(&pending.prompt_id) {
+                if self.transcript.earlier_omitted() {
+                    maybe_sent.push(pending.prompt);
+                } else {
+                    never_sent.push((pending.prompt, pending.recordings));
                 }
-                _ => maybe_sent = Some(prompt),
             }
         }
         let unknown = self.settle_cut_off();
         if self.closed().is_some() {
             // Dropped and named by `drop_unsendable`, as the closed run takes no prompt: the retraction's prompt, as
             // the oldest, ahead of those cut off.
-            if let Some(prompt) = never_sent {
-                self.hand_back_all([prompt], HandedBack::CutOff, cx);
-            }
+            self.hand_back_all(never_sent, HandedBack::CutOff, cx);
             self.in_flight.extend(unknown);
         } else {
             self.hand_back_all(
@@ -3822,7 +3768,7 @@ impl DirectAgentView {
                 cx,
             );
         }
-        if let Some((text, attachments)) = maybe_sent {
+        for (text, attachments) in maybe_sent {
             drafts::prompt_history_mut(&self.target.session, cx).push(Kept::Prompt(text.clone()));
             if let Some(waiting) = self.restore.as_mut() {
                 // The note a waiting prompt will leave counts this one too.
@@ -3900,7 +3846,7 @@ impl DirectAgentView {
         if same {
             return;
         }
-        self.retracting = None;
+        self.retracting.clear();
         self.clear_back = false;
         self.clear_refusal = None;
         // The prompt the note names, with why it came back and whether it was waiting to be put back.
@@ -3966,7 +3912,7 @@ impl DirectAgentView {
         if !self.live {
             return;
         }
-        self.retracting = None;
+        self.retracting.clear();
         self.clear_back = false;
         // A prompt waiting to be put back (the next draw does that) is the oldest of them: the agent closing before
         // that draw leaves no editor to put it in.
@@ -4050,11 +3996,11 @@ impl DirectAgentView {
             self.attachment = Some(attachment);
             self.awaiting_snapshot = true;
             // A prompt on its way, and a retraction, belong to the attachment that ended; only the new snapshot can
-            // settle them, and the new one's held prompts may carry new ids (R-ACCKR).
+            // settle them (R-ACCKR).
             for in_flight in &mut self.in_flight {
                 in_flight.stale = true;
             }
-            if let Some(retracting) = &mut self.retracting {
+            for retracting in &mut self.retracting {
                 retracting.stale = true;
             }
             // So does an answer this view gave: the snapshot's pending requests say what is still open.
@@ -4272,14 +4218,7 @@ impl DirectAgentView {
         }
         let bytes = held
             .iter()
-            .map(|prompt| {
-                queued_prompt_bytes(
-                    &prompt.text,
-                    &prompt.attachments,
-                    &prompt.recordings,
-                    prompt.prompt_id.as_deref(),
-                )
-            })
+            .map(QueuedPrompt::checkpoint_bytes)
             .chain(waiting().map(|in_flight| {
                 queued_prompt_bytes(
                     &in_flight.text,
@@ -4560,7 +4499,6 @@ impl DirectAgentView {
         self.late_paste = false;
         self.clear_refusal = None;
         self.uncertain_before_clear = None;
-        self.cancel_on_start = None;
         drafts::note_sent(&self.target.session, &text, command.as_deref(), cx);
         self.in_flight.push_back(InFlight {
             id,
@@ -4570,6 +4508,7 @@ impl DirectAgentView {
             recordings,
             names,
             stale: false,
+            take_back: false,
             before_clear: false,
             queued,
             warned: false,
@@ -4586,7 +4525,7 @@ impl DirectAgentView {
     ///
     /// 1. Put an open form away.
     /// 2. Stop the turn of the user's own prompt still on its way. That is their newest, so it comes before the held
-    ///    ones. If the supervisor has queued it, the stop does nothing and the next press takes it back.
+    ///    ones. If the supervisor queued it, the same stop takes it back.
     /// 3. Take back the newest prompt the supervisor holds ([`Self::retract`]).
     /// 4. Stop what else is shown ([`Self::stop_shown`]).
     ///
@@ -4644,24 +4583,42 @@ impl DirectAgentView {
             }
             return true;
         }
-        if let Some(id) = &shown.sending
-            && !self.asked_to_stop(id)
-        {
-            self.stop(
-                StopTarget::Prompt {
-                    prompt_id: id.clone(),
-                    if_waiting: None,
-                },
-                cx,
-            );
-            return true;
+        if let Some(id) = &shown.sending {
+            // The frame still shows it sending. If it's gone or has been overtaken, this press
+            // mustn't reach an older held prompt or a turn in its place.
+            if !self.can_stop() {
+                return true;
+            }
+            let Some(sent) = self
+                .in_flight
+                .iter_mut()
+                .rfind(|sent| !sent.stale)
+                .filter(|sent| sent.id == *id)
+            else {
+                return true;
+            };
+            if !sent.take_back {
+                sent.take_back = true;
+                self.stop(
+                    StopTarget::Prompt {
+                        prompt_id: id.clone(),
+                        if_waiting: Some(IfWaiting::TakeBack),
+                    },
+                    cx,
+                );
+                return true;
+            }
         }
-        let newest = self.transcript.held().last().map(|newest| newest.id);
+        let newest = self
+            .transcript
+            .held()
+            .last()
+            .map(|newest| &newest.prompt_id);
         let sent_since = self
             .sending_newest()
             .is_some_and(|ours| Some(ours) != shown.sending.as_deref());
-        if let Some(held) = shown.held {
-            if newest == Some(held) && !sent_since && self.retracting.is_none() {
+        if let Some(held) = &shown.held {
+            if newest == Some(held) && !sent_since && self.retracting.is_empty() {
                 self.retract(held);
             }
             return true;
@@ -4695,7 +4652,11 @@ impl DirectAgentView {
         Stoppable {
             form: self.form_shown(),
             sending: self.sending_newest().map(str::to_owned),
-            held: self.transcript.held().last().map(|newest| newest.id),
+            held: self
+                .transcript
+                .held()
+                .last()
+                .map(|newest| newest.prompt_id.clone()),
             starting: self.starting(),
             turn,
             request: self
@@ -4716,20 +4677,15 @@ impl DirectAgentView {
     ///
     /// Ours is the newer, except that one bound for the queue will wait behind the turn of the other: an echoed one's,
     /// or that of an earlier one of ours that went straight to the agent.
-    fn starting(&self) -> Option<Starting> {
+    fn starting(&self) -> Option<String> {
         let ours = |queued: bool| {
             self.in_flight
                 .iter()
                 .rfind(|in_flight| !in_flight.stale && in_flight.queued == queued)
-                .map(|ours| Starting::Prompt(ours.id.clone()))
+                .map(|ours| ours.id.clone())
         };
         ours(false)
             .or_else(|| self.turn_pending.clone())
-            .or_else(|| {
-                self.transcript
-                    .settling_startup_prompt()
-                    .then_some(Starting::Unnamed)
-            })
             .or_else(|| ours(true))
     }
 
@@ -4743,21 +4699,26 @@ impl DirectAgentView {
     /// Ask the supervisor to take back held prompt `id`, keeping its text and attachments to put back in the editor
     /// once the supervisor confirms (R-ATSYP, R-HCKBW). One the supervisor has already sent on is a silent no-op there,
     /// and its queue update ends the wait here ([`Self::queue_updated`]); nothing is ever cancelled in its place.
-    fn retract(&mut self, id: u64) {
-        if !self.is_live() || self.inert || self.closed().is_some() {
+    fn retract(&mut self, id: &str) {
+        if !self.can_stop() {
             return;
         }
-        let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) else {
+        let Some(prompt) = self
+            .transcript
+            .held()
+            .iter()
+            .find(|prompt| prompt.prompt_id == id)
+        else {
             return;
         };
-        let Some(prompt) = self.transcript.held().iter().find(|prompt| prompt.id == id) else {
-            return;
-        };
-        handle.input(attachment, vec![DirectAgentInput::RetractQueued { id }]);
-        self.retracting = Some(Retracting {
-            id,
-            text: prompt.text.clone(),
-            attachments: prompt.attachments.clone(),
+        self.send_stop(StopTarget::Queued {
+            prompt_id: id.to_owned(),
+        });
+        self.retracting.push(Retracting {
+            prompt: (
+                prompt.text.clone(),
+                named_by_path(prompt.attachments.clone()),
+            ),
             recordings: prompt.recordings.clone(),
             prompt_id: prompt.prompt_id.clone(),
             stale: false,
@@ -4802,12 +4763,8 @@ impl DirectAgentView {
     ///
     /// A prompt of ours is named by its ID at once, without waiting for its echo or its turn's start: input on one
     /// attachment stays in order, so the stop follows it. The supervisor may queue it instead of starting a turn.
-    /// Ctrl+C then means the turn shown, which that prompt waits behind. An Escape leaves everything as it is, since
-    /// its next press takes the prompt back. The press after a prompt was named goes to what else is shown
-    /// ([`Self::stopped_prompt`]).
-    ///
-    /// Only a prompt without an ID needs its turn's start to name it. A load replays history the same way, so wait for
-    /// the very next output (R-6A50T).
+    /// Ctrl+C then means the turn shown, which that prompt waits behind. Escape already handled the user's
+    /// newest send in escape_shown. A second press can still reach an older turn.
     ///
     /// Answers whether the frame showed anything to stop: `false` lets an idle Escape go on to the window
     /// ([`Self::escape`]).
@@ -4825,20 +4782,13 @@ impl DirectAgentView {
         // What a press after the one that named a prompt can go to instead, or it names the prompt again.
         let further = open.is_some() || (key == StopKey::Escape && shown.pending.is_some());
         let target = match (&shown.starting, open) {
-            (Some(Starting::Unnamed), _) => {
-                // Its turn may have started since that frame, and the next output would then start another.
-                if self.starting() == Some(Starting::Unnamed) {
-                    let now = cx.background_executor().now();
-                    self.cancel_on_start.get_or_insert(now);
-                }
-                return true;
-            }
-            (Some(Starting::Prompt(id)), _) if !further || !self.asked_to_stop(id) => {
-                StopTarget::Prompt {
-                    prompt_id: id.clone(),
-                    if_waiting: shown.turn.filter(|_| key == StopKey::CtrlC),
-                }
-            }
+            (Some(id), _) if !further || !self.asked_to_stop(id) => StopTarget::Prompt {
+                prompt_id: id.clone(),
+                if_waiting: shown
+                    .turn
+                    .filter(|_| key == StopKey::CtrlC)
+                    .map(IfWaiting::Turn),
+            },
             (_, Some(open)) => open,
             (_, None) => {
                 return match shown.pending.filter(|_| key == StopKey::Escape) {
@@ -4912,9 +4862,14 @@ impl DirectAgentView {
                 if !self.asked_to_stop(prompt_id) {
                     self.stopped_prompt = Some((prompt_id.clone(), now));
                 }
-                *if_waiting
+                match if_waiting {
+                    Some(IfWaiting::Turn(turn)) => Some(*turn),
+                    Some(IfWaiting::TakeBack) | None => None,
+                }
             }
-            StopTarget::Request { .. } | StopTarget::Pending { .. } => None,
+            StopTarget::Queued { .. } | StopTarget::Request { .. } | StopTarget::Pending { .. } => {
+                None
+            }
         };
         if let Some(turn) = turn
             && self.stopping.is_none_or(|(stopping, _)| stopping != turn)
@@ -4924,6 +4879,8 @@ impl DirectAgentView {
         self.send_stop(target);
     }
 
+    /// A queued prompt has no turn whose stop time to track. Only the attachment check is common
+    /// to taking it back and stopping a turn.
     fn send_stop(&self, target: StopTarget) {
         if self.can_stop()
             && let (Some(handle), Some(attachment)) = (&self.handle, self.attachment)
@@ -6025,11 +5982,7 @@ impl DirectAgentView {
             Some(ClearObstacle::Permission)
         } else if self.question_waits() {
             Some(ClearObstacle::Question)
-        } else if self.transcript.turn().is_some()
-            || self.turn_pending.is_some()
-            || self.transcript.settling_startup_prompt()
-            || sending
-        {
+        } else if self.transcript.turn().is_some() || self.turn_pending.is_some() || sending {
             Some(ClearObstacle::Working)
         } else if change.is_some() {
             Some(ClearObstacle::Setting)
@@ -9316,7 +9269,7 @@ impl DirectAgentView {
             return Some(at);
         }
         if let Some((id, at)) = &self.stopped_prompt {
-            let echoed = self.turn_pending == Some(Starting::Prompt(id.clone()));
+            let echoed = self.turn_pending.as_ref() == Some(id);
             let idle = open.is_none()
                 && self.transcript.ask().is_none()
                 && !self.question_waits()
@@ -9329,7 +9282,7 @@ impl DirectAgentView {
                 return Some(*at);
             }
         }
-        self.cancel_on_start
+        None
     }
 
     /// How long ago `at` was at this frame.
@@ -9377,7 +9330,6 @@ impl DirectAgentView {
         self.transcript.turn().is_none()
             && self.transcript.ask().is_none()
             && !self.question_waits()
-            && self.cancel_on_start.is_none()
             && self.stopped_prompt.as_ref().is_some_and(|(id, _)| {
                 self.in_flight
                     .iter()
@@ -10247,7 +10199,7 @@ impl DirectAgentView {
                     // The supervisor lists a held prompt's attachments by host path alone, so a prompt of
                     // attachments alone is named after its file's last part, as a chip taken back would be.
                     self.waiting_prompt(
-                        ElementId::NamedInteger(HELD_ID.into(), held.id),
+                        ElementId::Name(format!("{HELD_ID}-{}", held.prompt_id).into()),
                         HELD_SUFFIX,
                         &held.text,
                         &held.attachments,

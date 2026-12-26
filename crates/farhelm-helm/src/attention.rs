@@ -154,7 +154,6 @@ enum DirectInputTag {
     SetConfigOption,
     SetMode,
     NewConversation,
-    RetractQueued,
 }
 
 /// Whether one direct-agent input frame is evidence that the user is attending to its session.
@@ -163,9 +162,9 @@ enum DirectInputTag {
 /// what the surface shows and clearing the conversation count: each is the user acting on the agent from the direct
 /// surface, the way typing is in a terminal, and answering a permission request or a question is exactly the "user
 /// answered it" a blocked mark waits for. Declining or dismissing a question counts as much as submitting answers: the
-/// user dealt with it, and the helm doesn't read which it was. Changing a configuration option or mode does not count:
-/// R-KAMR0 and R-8XZ82 name only those six direct-agent inputs, and a mode or model change answers nothing the agent is
-/// waiting for.
+/// user dealt with it, and the helm doesn't read which it was. A change of option or mode answers nothing the agent
+/// is waiting for, so neither counts. R-KAMR0 and R-8XZ82 count every stop, including a take-back, so the helm
+/// never needs to read its target.
 fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
     // Serde reads a one-field struct from a one-element array too, so `["send_prompt"]` would decode here. The
     // supervisor refuses anything but an object (R-W3HK1, R-77XBE), so such a frame is not input the user sent the
@@ -182,7 +181,6 @@ fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
     };
     match shape.t {
         DirectInputTag::SendPrompt
-        | DirectInputTag::RetractQueued
         | DirectInputTag::RespondPermission
         | DirectInputTag::RespondQuestion
         | DirectInputTag::Stop
@@ -702,7 +700,11 @@ mod tests {
             respond(QuestionAction::Submit),
             respond(QuestionAction::Decline),
             respond(QuestionAction::Cancel),
-            DirectAgentInput::RetractQueued { id: 7 },
+            DirectAgentInput::Stop {
+                target: StopTarget::Queued {
+                    prompt_id: "prompt-1".into(),
+                },
+            },
             DirectAgentInput::Stop {
                 target: StopTarget::Turn { turn: 1 },
             },
@@ -753,7 +755,6 @@ mod tests {
                 DirectAgentInput::SetConfigOption { .. } => DirectInputTag::SetConfigOption,
                 DirectAgentInput::SetMode { .. } => DirectInputTag::SetMode,
                 DirectAgentInput::NewConversation => DirectInputTag::NewConversation,
-                DirectAgentInput::RetractQueued { .. } => DirectInputTag::RetractQueued,
             }
         }
         for sample in [
@@ -784,7 +785,6 @@ mod tests {
                 mode_id: "m".into(),
             },
             DirectAgentInput::NewConversation,
-            DirectAgentInput::RetractQueued { id: 1 },
         ] {
             let shape: DirectInputShape = serde_json::from_slice(&sample.encode().unwrap())
                 .unwrap_or_else(|error| panic!("{sample:?} does not decode: {error}"));

@@ -7443,7 +7443,10 @@ mod tests {
     /// event. An older supervisor cannot decode the input's tag and an older
     /// viewer cannot decode the event's.
     /// Version 119 adds the live-only `clear_refused` event, which an older
-    /// viewer cannot decode.
+    /// viewer cannot decode. Before release, it also made stops and queue
+    /// updates name a waiting prompt by its permanent prompt ID. A stop
+    /// sent before the viewer learns whether a prompt queued can take it
+    /// back if it did.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.

@@ -63,7 +63,7 @@
         "attachments": [
           "/tmp/uploads/second.wav"
         ],
-        "id": 1,
+        "checkpoint_bytes": 180,
         "prompt_id": "prompt-2",
         "recordings": [
           {

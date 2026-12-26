@@ -16,7 +16,7 @@ use tokio::sync::broadcast;
 use super::*;
 use crate::direct_agent::acp::tests::stop;
 use crate::direct_agent::checkpoint::tests::{fixture_options, fixture_plan, stdout};
-use crate::direct_agent::{QueuedPromptIds, initial_checkpoint, new_driver};
+use crate::direct_agent::{initial_checkpoint, new_driver, take_back};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::{AgentChildSpec, DEFAULT_AGENT_JOURNAL_CAP, HostRole, spawn_agent_host};
 
@@ -29,12 +29,8 @@ fn core() -> Core {
 /// Launch prompts enter the record when the core is created, before
 /// the driver gets a chance to open a session.
 fn core_with_initial_prompt(initial_prompt: Option<String>) -> Core {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     Core::fresh(
         LaunchPlan {
             initial_prompt,
@@ -221,7 +217,7 @@ fn stderr_is_shown_while_starting_and_excerpted_on_failure() {
 /// it was made is accepted, and one taken before it does not record it; a
 /// prompt queued after the stored checkpoint was taken is one the core
 /// rebuilt from it does not hold; a core rebuilt from a later checkpoint
-/// holds it under another id, and is not counted as missing it.
+/// holds it under the same ID, and is not counted as missing it.
 #[test]
 fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
     let mut core = core();
@@ -265,27 +261,11 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
     assert_eq!(core.queued_prompts_missing_from(&replacement), 1);
     assert_eq!(replacement.queued_prompts_missing_from(&core), 0);
 
-    // A replacement that holds the prompt gives it a fresh id (here one a
-    // counter shared with other drivers already moved past), and still
-    // counts it as held: prompts are matched by text and attachments.
-    let ids = QueuedPromptIds::starting_at_one();
-    ids.next();
-    ids.next();
-    let restored =
-        checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).expect("decodes");
-    let (driver, protocol) = crate::direct_agent::restore_driver(
-        AgentKind::AntigravityAcp,
-        &restored.protocol,
-        restored.driver.clone(),
-        ids,
-    )
-    .expect("a driver");
-    let holding =
-        Core::restore(restored, core.offset(), driver, protocol).expect("consistent prompt state");
-    assert_ne!(
-        holding.driver.queued_prompts()[0].id,
-        core.driver.queued_prompts()[0].id,
-        "premise: the same prompt under another id"
+    // The replacement names the same prompt even after re-adoption.
+    let holding = from_checkpoint(core.checkpoint_body(), core.offset());
+    assert_eq!(
+        holding.driver.queued_prompts(),
+        core.driver.queued_prompts()
     );
     assert_eq!(core.queued_prompts_missing_from(&holding), 0);
     assert_eq!(holding.queued_prompts_missing_from(&core), 0);
@@ -838,16 +818,14 @@ fn a_waiting_prompt_outlives_the_settled_window() {
     let first = oldest_held_id(&core);
     for i in 0..65 {
         core.on_input(identified(&i.to_string()), 2).unwrap();
-        let id = core.driver.queued_prompts()[1].id;
-        core.on_input(DirectAgentInput::RetractQueued { id }, 3)
-            .unwrap();
+        let id = core.driver.queued_prompts()[1].prompt_id.clone();
+        core.on_input(take_back(&id), 3).unwrap();
     }
     assert!(core.on_input(identified("oldest"), 4).is_err());
     assert_eq!(core.record.accepted, 66);
     assert_eq!(core.record.entries.len(), 65);
     assert!(core.record.get("oldest").unwrap().open());
-    core.on_input(DirectAgentInput::RetractQueued { id: first }, 5)
-        .unwrap();
+    core.on_input(take_back(&first), 5).unwrap();
     assert_eq!(core.record.entries.len(), 64);
     for i in 1..65 {
         assert_eq!(
@@ -1786,12 +1764,8 @@ fn a_failed_start_past_the_notice_cap_shows_its_last_lines() {
 /// not end that viewer again.
 #[test]
 fn a_transcript_replay_ends_the_viewers_attached_before_it() {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -1892,12 +1866,8 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
             observed_at_ms: None,
         },
     ];
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -1971,12 +1941,9 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
 #[test]
 fn a_failed_restarts_error_outlives_its_agents_exit() {
     for exit in [ChildExit::Signal(1), ChildExit::Code(1)] {
-        let (driver, protocol) = new_driver(
-            AgentKind::AntigravityAcp,
-            crate::direct_agent::TEST_RUN_TAG,
-            QueuedPromptIds::starting_at_one(),
-        )
-        .expect("direct");
+        let (driver, protocol) =
+            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+                .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -2042,12 +2009,8 @@ fn a_failed_restarts_error_outlives_its_agents_exit() {
 /// A Restart's core that carried `carried` and whose `session/load` is still
 /// out, so that transcript is set aside, which is asserted.
 fn loading_core(carried: &[DirectAgentOutput]) -> Core {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -2214,12 +2177,9 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
         },
     ];
     let loading = |guarded: bool| {
-        let (driver, protocol) = new_driver(
-            AgentKind::AntigravityAcp,
-            crate::direct_agent::TEST_RUN_TAG,
-            QueuedPromptIds::starting_at_one(),
-        )
-        .expect("direct");
+        let (driver, protocol) =
+            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+                .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -2340,12 +2300,8 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
         },
         warning.clone(),
     ];
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -2461,12 +2417,9 @@ fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
     let chunks = 24;
     let chunk = |n: usize| format!("{n:04}{}", "x".repeat(100_000));
     let replaying = |guarded: bool, readopt: bool| {
-        let (driver, protocol) = new_driver(
-            AgentKind::AntigravityAcp,
-            crate::direct_agent::TEST_RUN_TAG,
-            QueuedPromptIds::starting_at_one(),
-        )
-        .expect("direct");
+        let (driver, protocol) =
+            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+                .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -2620,12 +2573,8 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
             text: RESTART_SEPARATOR.to_string(),
         },
     ];
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -2719,12 +2668,8 @@ fn a_call_left_open_by_a_failed_resume_and_load_reads_cancelled() {
             text: RESTART_SEPARATOR.to_string(),
         },
     ];
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -2864,12 +2809,8 @@ fn a_call_left_open_by_a_failed_resume_and_load_reads_cancelled() {
 /// }` as that step's last event.
 #[test]
 fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready() {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: Some("go".to_string()),
@@ -3000,12 +2941,8 @@ fn a_resumed_runs_request_under_an_earlier_tool_id_shows_only_its_own_action() {
             text: RESTART_SEPARATOR.to_string(),
         },
     ];
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -3884,7 +3821,6 @@ fn from_checkpoint_blob(blob: &[u8], offset: u64) -> Core {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
-        QueuedPromptIds::starting_at_one(),
     )
     .expect("a driver");
     Core::restore(restored, offset, driver, protocol).expect("consistent prompt state")
@@ -4727,8 +4663,7 @@ fn a_waiting_form_reads_as_waiting_until_it_is_settled() {
     send(&mut core, "held");
     assert_eq!(snapshot_queue(&core), ["held"]);
     let id = oldest_held_id(&core);
-    core.on_input(DirectAgentInput::RetractQueued { id }, 5)
-        .expect("taken back");
+    core.on_input(take_back(&id), 5).expect("taken back");
     assert!(snapshot_queue(&core).is_empty());
     assert_eq!(listed(&core), SessionStatus::Waiting);
 
@@ -4933,11 +4868,52 @@ fn a_close_after_the_run_was_dropped_still_compares_the_run_it_showed() {
 }
 
 /// The id the core's catch-up snapshot gives its oldest held prompt.
-fn oldest_held_id(core: &Core) -> u64 {
+fn oldest_held_id(core: &Core) -> String {
     match core.snapshot() {
-        DirectAgentOutput::Snapshot(snapshot) => snapshot.queued_prompts[0].id,
+        DirectAgentOutput::Snapshot(snapshot) => snapshot.queued_prompts[0].prompt_id.clone(),
         other => panic!("expected a snapshot, got {other:?}"),
     }
+}
+
+/// A stop from a viewer still waiting to learn whether the prompt
+/// entered the queue or went straight to the agent.
+fn stop_send(id: &str, if_waiting: Option<IfWaiting>) -> DirectAgentInput {
+    DirectAgentInput::Stop {
+        target: StopTarget::Prompt {
+            prompt_id: id.into(),
+            if_waiting,
+        },
+    }
+}
+
+/// Taking a prompt back costs no write-ahead room, but the very same
+/// key on a running prompt could send a cancel. Judge both branches
+/// before letting a stop past the admission check.
+#[test]
+fn a_stop_can_bypass_backpressure_only_when_it_cannot_cancel() {
+    let mut core = idle_with_history();
+    queue_behind_question(&mut core);
+    assert_eq!(oldest_held_id(&core), "held");
+    let turn = core.status().turn.unwrap().turn;
+    core.deferred = true;
+    for stop in [
+        stop_send("working", Some(IfWaiting::TakeBack)),
+        stop_send("held", Some(IfWaiting::Turn(turn))),
+        stop(turn),
+    ] {
+        assert_eq!(core.on_input(stop, 8), Err(NOT_READING_INPUT.into()));
+    }
+    core.on_input(stop_send("held", None), 8).unwrap();
+    assert_eq!(oldest_held_id(&core), "held");
+    core.on_input(stop_send("held", Some(IfWaiting::TakeBack)), 9)
+        .unwrap();
+    assert!(snapshot_queue(&core).is_empty());
+    assert_eq!(
+        core.record.get("held").unwrap().state,
+        PromptState::TakenBack
+    );
+    assert!(core.queue_change_unsaved());
+    assert_eq!(core.status().turn.unwrap().turn, turn);
 }
 
 /// Why: R-650Q4, R-HCKBW. A retraction sends the agent nothing, so only a
@@ -4963,8 +4939,7 @@ fn a_retraction_reaches_viewers_once_a_checkpoint_holds_it() {
     let core = state.core.as_mut().expect("core");
     let id = oldest_held_id(core);
     core.take_urgent();
-    core.on_input(DirectAgentInput::RetractQueued { id }, 8)
-        .expect("retracted");
+    core.on_input(take_back(&id), 8).expect("retracted");
     assert!(core.take_urgent(), "checkpoint at once");
     assert!(core.queue_change_unsaved());
     assert_eq!(listed(core), SessionStatus::Waiting);
@@ -5018,8 +4993,7 @@ fn an_attach_waits_for_a_retraction_to_be_saved() {
     queue_behind_question(&mut core);
     let id = oldest_held_id(&core);
     core.recorded_through(core.input_mark());
-    core.on_input(DirectAgentInput::RetractQueued { id }, 8)
-        .expect("retracted");
+    core.on_input(take_back(&id), 8).expect("retracted");
     handle.shared.state.lock().expect("state").core = Some(core);
 
     let refusal = handle.attach().expect_err("not yet saved");
@@ -5070,14 +5044,14 @@ fn a_retraction_is_taken_while_the_agent_is_not_reading_its_input() {
         ),
         Err(NOT_READING_INPUT.to_string())
     );
-    core.on_input(DirectAgentInput::RetractQueued { id }, 9)
+    core.on_input(take_back(&id), 9)
         .expect("a retraction is taken anyway");
     assert!(snapshot_queue(&core).is_empty());
     assert!(core.take_urgent());
 
     core.recorded_through(core.input_mark());
     core.take_fresh();
-    core.on_input(DirectAgentInput::RetractQueued { id }, 10)
+    core.on_input(take_back(&id), 10)
         .expect("a stale retraction is no error");
     assert!(!core.take_urgent(), "nothing changed, nothing to save");
     assert!(!core.queue_change_unsaved());
@@ -5112,9 +5086,10 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
     )
     .expect("queued");
     let (first, second) = match core.snapshot() {
-        DirectAgentOutput::Snapshot(snapshot) => {
-            (snapshot.queued_prompts[0].id, snapshot.queued_prompts[1].id)
-        }
+        DirectAgentOutput::Snapshot(snapshot) => (
+            snapshot.queued_prompts[0].prompt_id.clone(),
+            snapshot.queued_prompts[1].prompt_id.clone(),
+        ),
         other => panic!("expected a snapshot, got {other:?}"),
     };
     core.recorded_through(core.input_mark());
@@ -5135,8 +5110,12 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
         Err("the agent is no longer running".to_string()),
         "the premise: the run counts as ended during the grace"
     );
-    core.on_input(DirectAgentInput::RetractQueued { id: first }, 11)
-        .expect("a retraction is taken anyway");
+    assert_eq!(
+        core.on_input(stop_send(&first, Some(IfWaiting::Turn(1))), 10),
+        Err("the agent is no longer running".into())
+    );
+    core.on_input(stop_send(&first, Some(IfWaiting::TakeBack)), 11)
+        .expect("Escape can still take the waiting prompt back");
     assert_eq!(snapshot_queue(&core), ["later"]);
     assert!(core.take_urgent());
     assert!(core.queue_change_unsaved());
@@ -5150,7 +5129,7 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
     core.recorded_through(core.input_mark());
     core.take_fresh();
     core.take_urgent();
-    core.on_input(DirectAgentInput::RetractQueued { id: second }, 13)
+    core.on_input(take_back(&second), 13)
         .expect("a retraction after the end is no error");
     assert!(!core.take_urgent(), "nothing changed, nothing to save");
     assert!(!core.queue_change_unsaved());
@@ -5173,8 +5152,7 @@ fn a_replacement_warns_about_an_unsaved_retraction() {
     let id = oldest_held_id(&core);
     let mark = core.input_mark();
     let mut before = from_checkpoint(core.checkpoint_body(), core.offset());
-    core.on_input(DirectAgentInput::RetractQueued { id }, 8)
-        .expect("retracted");
+    core.on_input(take_back(&id), 8).expect("retracted");
     core.recorded_through(mark);
     assert_eq!(snapshot_queue(&before), ["held"]);
     before.warn_about_lost_input(&core);
@@ -5284,20 +5262,20 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
         (older.text.as_str(), newer.text.as_str()),
         ("held", "newer")
     );
-    assert_ne!(older.id, newer.id);
+    assert_ne!(older.prompt_id, newer.prompt_id);
     let first_update = DirectAgentOutput::QueueUpdated {
         prompts: vec![older.clone()],
-        retracted: Some(newer.id),
+        retracted: Some(newer.prompt_id.clone()),
     };
     let second_update = DirectAgentOutput::QueueUpdated {
         prompts: vec![],
-        retracted: Some(older.id),
+        retracted: Some(older.prompt_id.clone()),
     };
 
     let core = state.core.as_mut().expect("core");
     assert!(core.delivered(), "only queued prompts remain");
     core.take_urgent();
-    core.on_input(DirectAgentInput::RetractQueued { id: newer.id }, 9)
+    core.on_input(take_back(&newer.prompt_id), 9)
         .expect("take back newest");
     assert!(core.take_urgent());
     assert_eq!(snapshot_queue(core), ["held"]);
@@ -5311,7 +5289,7 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
     }
 
     let core = state.core.as_mut().expect("core");
-    core.on_input(DirectAgentInput::RetractQueued { id: older.id }, 10)
+    core.on_input(take_back(&older.prompt_id), 10)
         .expect("take back remaining prompt");
     assert!(core.take_urgent());
     assert!(snapshot_queue(core).is_empty());
@@ -5324,9 +5302,7 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
         assert!(drain(&mut viewer).is_empty(), "both updates must wait");
     }
 
-    // Compare the restored prompts by content since
-    // queue ids belong to the live queue. Keep the original core
-    // to try the same disconnect one checkpoint later.
+    // Keep the original core to try the disconnect one checkpoint later.
     let core = state.core.as_mut().expect("core");
     assert!(
         core.queue_change_unsaved(),
@@ -5713,8 +5689,7 @@ fn a_replayed_opening_keeps_the_lost_retraction_warning() {
         let mut restored = from_checkpoint(core.checkpoint_body(), core.offset());
         assert_eq!(snapshot_queue(&restored), ["held"]);
         let id = oldest_held_id(&core);
-        core.on_input(DirectAgentInput::RetractQueued { id }, 7)
-            .expect("taken back");
+        core.on_input(take_back(&id), 7).expect("taken back");
         assert!(snapshot_queue(&core).is_empty());
         assert!(core.delivered());
 
@@ -7291,12 +7266,8 @@ fn overlong_update() -> Vec<u8> {
 /// else, and goes on starting; the load's answer then makes it ready.
 #[test]
 fn an_overlong_update_during_a_load_only_warns() {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -7611,7 +7582,6 @@ fn a_restored_core_catches_up_through_the_tail_and_any_reported_exit() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver.clone(),
-            QueuedPromptIds::starting_at_one(),
         )
         .expect("a driver");
         (
@@ -7831,12 +7801,8 @@ const OPENED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabil
 /// change.
 #[test]
 fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let core = Core::fresh(
         LaunchPlan {
             initial_prompt: Some("go".to_string()),
@@ -8086,7 +8052,6 @@ fn an_opening_cut_off_by_a_closed_stdout_never_reads_ready() {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
-        QueuedPromptIds::starting_at_one(),
     )
     .expect("a driver");
     let restored =
@@ -8354,7 +8319,6 @@ fn a_closed_stdout_after_ready_reads_session_lost() {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
-        QueuedPromptIds::starting_at_one(),
     )
     .expect("a driver");
     let restored =
@@ -8412,12 +8376,8 @@ fn a_failed_start_reads_failed() {
 /// out.
 #[test]
 fn a_failed_starts_error_outlives_its_closed_output() {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -8579,7 +8539,6 @@ fn output_after_the_exit_is_passed_over() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver.clone(),
-            QueuedPromptIds::starting_at_one(),
         )
         .expect("a driver");
         let mut restored = Core::restore(restored, exit_offset, driver, protocol)
@@ -8640,12 +8599,8 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
     assert_eq!(phase_changes(&core.take_fresh()), []);
     assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
 
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("direct");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut guarded = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -9152,7 +9107,13 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
         recordings: Vec::new(),
         prompt_id: format!("prompt-{text}"),
     };
-    for input in [allow(), prompt("stale"), stop(1)] {
+    for input in [
+        allow(),
+        prompt("stale"),
+        stop(1),
+        stop_send("prompt-delivered", Some(IfWaiting::TakeBack)),
+        stop_send("prompt-delivered", Some(IfWaiting::Turn(1))),
+    ] {
         let refusal = handle
             .viewer_input(earlier, input.clone())
             .expect_err("input over the earlier core is refused");
@@ -9167,11 +9128,16 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
         .expect("another agent's prompt has no attachment to judge");
     let queued = state(handle.attach().expect("attach").0).queued_prompts;
     assert_eq!(queued.len(), 1, "only the delivered prompt: {queued:?}");
-    handle
-        .viewer_input(
+    assert_eq!(queued[0].prompt_id, "prompt-delivered");
+    assert_eq!(
+        handle.viewer_input(
             earlier,
-            DirectAgentInput::RetractQueued { id: queued[0].id },
-        )
+            stop_send(&queued[0].prompt_id, Some(IfWaiting::TakeBack))
+        ),
+        Err(SENT_BEFORE_READOPTION.into())
+    );
+    handle
+        .viewer_input(earlier, take_back(&queued[0].prompt_id))
         .expect("a take-back is never refused");
 
     let (snapshot, mut live, now) = handle.attach().expect("attach");
@@ -10005,10 +9971,11 @@ async fn adopts_golden_mid_turn(format: u16, name: &str) {
     );
     assert_eq!(state.pending_permissions[0].body.is_empty(), format < 9);
     let ids = format >= 8 || name == "prompt-ids";
-    assert_eq!(
-        state.queued_prompts[0].prompt_id.as_deref(),
-        ids.then_some("prompt-2")
-    );
+    if ids {
+        assert_eq!(state.queued_prompts[0].prompt_id, "prompt-2");
+    } else {
+        assert!(state.queued_prompts[0].prompt_id.starts_with("held-"));
+    }
     let sent_id = state.transcript.iter().find_map(|event| match event {
         DirectAgentOutput::UserPrompt { prompt_id, .. } => Some(prompt_id.as_deref()),
         _ => None,
@@ -11173,11 +11140,16 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
         accepted_at: 7,
     };
     let held = QueuedPrompt {
-        id: 1,
+        checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
+            "still held",
+            &[],
+            &[],
+            Some("held"),
+        ),
         text: "still held".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
-        prompt_id: None,
+        prompt_id: "held".into(),
     };
     let named = NamedConversation {
         conversation: "s1".to_string(),
@@ -12199,9 +12171,8 @@ impl ScriptedAgent {
             }
             TakeBack => {
                 if let Some(prompt) = core.driver.queued_prompts().pop() {
-                    core.on_input(DirectAgentInput::RetractQueued { id: prompt.id }, 10)
-                        .unwrap();
-                    assert!(self.taken_back.insert(prompt.prompt_id.unwrap()));
+                    core.on_input(take_back(&prompt.prompt_id), 10).unwrap();
+                    assert!(self.taken_back.insert(prompt.prompt_id));
                 }
             }
             Save | LoseSaveReply => self.save(core, matches!(step, LoseSaveReply)),

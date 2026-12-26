@@ -87,3 +87,6 @@ nothing here is a current rule.
   direct-agent-antigravity-questions
 - 2026-12-24 (R-X79PX, R-QFDQ8): `stop` replaces `cancel_turn` and counts whatever its target, following the same day's
   R-KAMR0 and R-8XZ82 change (root history). The path doesn't read the target. Source: plan `stop-first-then-clear`.
+- 2026-12-24 (R-QFDQ8): the decision to let Escape take back a prompt still on its way folded take-backs into
+  `stop`. Both already counted as user input, so reading the tag alone still suffices. Source is the
+  `keep-typed-messages` plan.

@@ -547,8 +547,8 @@ fn a_withdrawn_form_does_not_repeat_the_announcement(cx: &mut TestAppContext) {
     assert_eq!(test_support::accessible_node(h.cx, ACTIVITY_SAID_ID), node);
 }
 
-/// Why: R-ATSYP. A stop right after a send names the prompt, whose turn has no number yet, and one during startup waits
-/// for the turn to start. The user waits from the press on, so that is where the ten seconds begin.
+/// A stop right after a send names the prompt, even during startup. The ten seconds must count from the
+/// press, however long it takes the view to learn the turn number.
 ///
 /// Spec: an idle agent gets `go`, or a starting one its first prompt, and Escape follows at once. The line says
 /// `Stopping` before the turn starts and after. Ten seconds after the press it says that the turn still runs, although
@@ -583,9 +583,9 @@ fn a_stop_before_the_turn_starts_counts_from_the_press(cx: &mut TestAppContext) 
             started_at_ms: now + 4_000,
         });
         let expected = if launch {
-            stop(1)
+            stop_prompt(&their_id("go").unwrap(), None)
         } else {
-            stop_prompt(SENT_ID, None)
+            take_back_if_waiting()
         };
         assert_eq!(h.sent(), [expected], "launch: {launch}");
         advance(h.cx, Duration::from_secs(5));
@@ -773,7 +773,7 @@ fn a_lost_refusal_holds_no_unanswered_change_back(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [send_prompt("mine")]);
     assert_eq!(h.says(), "Sending");
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)]);
+    assert_eq!(h.sent(), [take_back_if_waiting()]);
     assert_eq!(h.says(), "Waiting for the agent to confirm a setting");
     keys(h.cx, "escape");
     assert_eq!(h.sent(), [give_up()]);
@@ -800,7 +800,7 @@ fn only_a_turn_asked_to_stop_is_said_to_still_run(cx: &mut TestAppContext) {
     h.submit("mine");
     assert_eq!(h.sent(), [send_prompt("mine")]);
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)]);
+    assert_eq!(h.sent(), [take_back_if_waiting()]);
     advance(h.cx, Duration::from_secs(11));
     assert!(h.says().starts_with("Stopping"), "{:?}", h.says());
     keys(h.cx, "escape");

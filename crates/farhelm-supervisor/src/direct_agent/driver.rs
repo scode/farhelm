@@ -588,11 +588,12 @@ pub(crate) trait DirectAgentDriver: Send {
     /// A prompt joins on a viewer's or another agent's send, and leaves on
     /// delivery (`UserPrompt` and `TurnStarted`), on a failure that
     /// prevents delivery, or when a viewer takes it back. Every one of those changes emits a `QueueUpdated` holding
-    /// this whole list, in the same step. A re-adoption compares this list
-    /// with the restored driver's, by text and attachments alone (a
-    /// restored driver gives its prompts fresh ids), to warn about queued
-    /// additions the stored checkpoint missed.
+    /// this whole list, in the same step.
     fn queued_prompts(&self) -> Vec<QueuedPrompt>;
+    /// Whether a stop of this prompt has to follow its waiting branch.
+    /// The runtime checks under the same lock as delivery so it can
+    /// accept a take-back even when a cancel could overflow the journal.
+    fn queued(&self, prompt_id: &str) -> bool;
     /// Whether a conversation clear (`/clear`) is still setting up the
     /// conversation it opens while prompts wait to go to it (`CONTRACT.md`,
     /// R-BWGME). The session reads Idle meanwhile, and viewers were shown

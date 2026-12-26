@@ -727,4 +727,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   explaining what happened to it. See triage outcome `set-aside-draft-lost-on-session-switch.md` and plan
   `keep-typed-messages`.
 
+- 2026-12-24 (R-DBDAA, R-A70GF): The message ID now names the same message on its way, in the queue and after a
+  reconnect. That lets one Escape take it back even before the queue update arrives. Even a launch's first message has
+  an ID now, so a stop can go out at once. A replay has none and can never arm a stop for the next turn. Source: plan
+  `keep-typed-messages`. This replaces the 2026-12-23 exception for prompts saved before IDs. A cut-off take-back used
+  to be named even when the prompt still waited. It also replaces the wait for the launch turn's number in the
+  2026-12-24 stop-first-then-clear decision.
+
 retired: R-89Q4W

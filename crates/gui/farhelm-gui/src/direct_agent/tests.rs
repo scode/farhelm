@@ -25,8 +25,8 @@ use farhelm_helm_client::{SavedDownload, TransferError, UploadSource};
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ActiveTurn, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption,
-    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, ModeInfo,
-    NoticeKind, PendingChange, PendingKind, PermissionOption, PermissionOptionKind,
+    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, IfWaiting,
+    ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption, PermissionOptionKind,
     PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, RESTART_SEPARATOR, SessionMeta,
     StopReason, StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, clear_refused,
 };
@@ -371,7 +371,8 @@ impl Harness<'_> {
                             .push(std::mem::replace(prompt_id, SENT_ID.to_owned()));
                     }
                     if let DirectAgentInput::Stop {
-                        target: StopTarget::Prompt { prompt_id, .. },
+                        target:
+                            StopTarget::Prompt { prompt_id, .. } | StopTarget::Queued { prompt_id },
                     } = &mut input
                         && self.sent_ids.last() == Some(prompt_id)
                     {
@@ -514,13 +515,15 @@ pub(crate) fn answering(
         _ => return output,
     };
     for prompt in prompts {
-        name(&prompt.text, &mut prompt.prompt_id);
+        if let Some(at) = ours.iter().position(|(sent, _)| sent == &prompt.text) {
+            prompt.prompt_id = ours.remove(at).1;
+            measure_queued(prompt);
+        }
     }
     output
 }
 
-/// The ID the fixtures give a prompt that no test says this view sent: the same wherever its text appears, so a queue
-/// entry and its later echo are one prompt, and never one of the view's own.
+/// A live echo from another window. Tests of a queue release use the ID from the queue instead.
 fn their_id(text: &str) -> Option<String> {
     Some(format!("theirs: {text}"))
 }
@@ -547,9 +550,13 @@ pub(crate) fn stop(turn: u64) -> (DirectAgentInput, bool) {
     (DirectAgentInput::Stop { target }, true)
 }
 
-/// A stop of the turn of the prompt with the ID `prompt_id`, or of turn `if_waiting` if that prompt still waits.
-/// [`SENT_ID`] is the newest prompt the view sent.
-fn stop_prompt(prompt_id: &str, if_waiting: Option<u64>) -> (DirectAgentInput, bool) {
+/// The newest submit has no answer yet. Escape retracts it if queued and otherwise stops its turn.
+fn take_back_if_waiting() -> (DirectAgentInput, bool) {
+    stop_prompt(SENT_ID, Some(IfWaiting::TakeBack))
+}
+
+/// Expected stop for a prompt whose turn number the user has yet to see.
+fn stop_prompt(prompt_id: &str, if_waiting: Option<IfWaiting>) -> (DirectAgentInput, bool) {
     let target = StopTarget::Prompt {
         prompt_id: prompt_id.to_owned(),
         if_waiting,
@@ -581,11 +588,16 @@ fn turn_one_started() -> DirectAgentOutput {
 /// The prompt `text` as the supervisor relays it once sent to the agent, not sent by this view ([`their_id`]) unless it
 /// goes through [`answering`].
 fn user_prompt(text: &str) -> DirectAgentOutput {
+    echo(text, their_id(text))
+}
+
+/// A released prompt keeps the ID the queue listed. A session/load replay has none.
+fn echo(text: &str, prompt_id: Option<String>) -> DirectAgentOutput {
     DirectAgentOutput::UserPrompt {
         text: text.into(),
         attachments: Vec::new(),
         recordings: Vec::new(),
-        prompt_id: their_id(text),
+        prompt_id,
     }
 }
 
@@ -598,12 +610,27 @@ fn holding(snapshot: DirectAgentOutput, held: &[&str]) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(snapshot)
 }
 
-/// `snapshot` with the supervisor holding `text` alone, saved before prompts had IDs. For the queue's byte bound, where
-/// the ID [`holding`] gives a prompt would count too and hide what the test measures.
-fn holding_without_id(snapshot: DirectAgentOutput, text: &str) -> DirectAgentOutput {
-    let mut held = queue(&[text], 1);
-    held[0].prompt_id = None;
-    holding_prompts(snapshot, held)
+/// A prompt saved before IDs still has its adopted ID for a stop. That ID doesn't count against
+/// the queue's byte limit, so an old queue that was full still fits.
+fn holding_legacy(snapshot: DirectAgentOutput, text: &str) -> DirectAgentOutput {
+    let mut output = holding(snapshot, &[text]);
+    let DirectAgentOutput::Snapshot(snapshot) = &mut output else {
+        unreachable!()
+    };
+    snapshot.queued_prompts[0].checkpoint_bytes =
+        farhelm_proto::direct_agent::queued_prompt_bytes(text, &[], &[], None);
+    output
+}
+
+/// The host charges the saved slot against the queue limit. Measure after filling in the prompt's
+/// ID, files and recording ranges, all of which can affect the result.
+fn measure_queued(prompt: &mut farhelm_proto::direct_agent::QueuedPrompt) {
+    prompt.checkpoint_bytes = farhelm_proto::direct_agent::queued_prompt_bytes(
+        &prompt.text,
+        &prompt.attachments,
+        &prompt.recordings,
+        Some(&prompt.prompt_id),
+    );
 }
 
 /// `snapshot` with earlier rows of its transcript left out, as a long one's are.
@@ -615,18 +642,23 @@ fn cut(snapshot: DirectAgentOutput) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(snapshot)
 }
 
-/// The prompts `texts` as the supervisor lists them in a snapshot or a queue update, with queue ids counting up from
-/// `first` and, like [`user_prompt`]'s, not sent by this view unless they go through [`answering`].
+/// Give the fake host's prompts stable IDs counting from first. A test replying to a local send
+/// substitutes the real ID in answering().
 fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
     texts
         .iter()
         .zip(first..)
         .map(|(text, id)| farhelm_proto::direct_agent::QueuedPrompt {
-            id,
+            checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
+                text,
+                &[],
+                &[],
+                Some(&id.to_string()),
+            ),
             text: (*text).into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
-            prompt_id: their_id(text),
+            prompt_id: id.to_string(),
         })
         .collect()
 }
@@ -644,13 +676,16 @@ fn queue_updated(texts: &[&str], first: u64) -> DirectAgentOutput {
 fn retracted(texts: &[&str], first: u64, id: u64) -> DirectAgentOutput {
     DirectAgentOutput::QueueUpdated {
         prompts: queue(texts, first),
-        retracted: Some(id),
+        retracted: Some(id.to_string()),
     }
 }
 
 /// The view asking the supervisor to take back held prompt `id`.
 fn retract(id: u64) -> (DirectAgentInput, bool) {
-    (DirectAgentInput::RetractQueued { id }, true)
+    let target = StopTarget::Queued {
+        prompt_id: id.to_string(),
+    };
+    (DirectAgentInput::Stop { target }, true)
 }
 
 impl Harness<'_> {
@@ -1332,14 +1367,17 @@ fn a_key_aimed_at_a_turn_that_just_ended_leaves_the_next_one_alone(cx: &mut Test
 
 /// Why: R-DBDAA. Right after a send behind a running turn, the app can't know whether the agent will take the prompt
 /// or the host will queue it. Ctrl+C means the turn the user sees working, so the host has to be told both. Escape
-/// means the prompt alone, since its next press takes back one that waits.
+/// means the prompt alone and takes it back if it waits.
 ///
 /// Spec: during turn 1, `next` goes out to an agent that takes prompts mid-turn, and nothing answers yet. Ctrl+C stops
-/// the turn of `next`, or turn 1 if `next` waits. Escape stops the turn of `next` and names no other. A second press of
+/// the turn of `next`, or turn 1 if `next` waits. Escape stops `next` or takes it back if it waits. A second press of
 /// either stops turn 1.
 #[gpui::test]
 fn a_stop_right_after_a_send_names_the_prompt_and_then_the_turn(cx: &mut TestAppContext) {
-    for (key, if_waiting) in [("ctrl-c", Some(1)), ("escape", None)] {
+    for (key, if_waiting) in [
+        ("ctrl-c", Some(IfWaiting::Turn(1))),
+        ("escape", Some(IfWaiting::TakeBack)),
+    ] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         h.attach(taking_prompts_mid_turn(snapshot(
@@ -1383,7 +1421,7 @@ fn ctrl_c_after_two_sends_stops_the_one_the_agent_got(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [stop_prompt(&first, None)]);
 }
 
-/// Why: R-DBDAA, R-TS3VJ. Turn numbers and queue IDs start again with a new run or a restarted supervisor, and a
+/// Why: R-DBDAA, R-TS3VJ. Turn numbers start again with a new run, and a
 /// surface that was covered usually shows the same ones when it comes back. What Escape was last shown must not count
 /// as on screen then, or a press on its way would act on a turn or a prompt the user has not seen.
 ///
@@ -1630,11 +1668,14 @@ fn held_keys_still_copy_a_selection_and_close_the_menu(cx: &mut TestAppContext) 
 /// them ([`holding`] makes bare ones).
 fn holding_prompts(
     snapshot: DirectAgentOutput,
-    held: Vec<farhelm_proto::direct_agent::QueuedPrompt>,
+    mut held: Vec<farhelm_proto::direct_agent::QueuedPrompt>,
 ) -> DirectAgentOutput {
     let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
         panic!("holding_prompts() takes a snapshot");
     };
+    for prompt in &mut held {
+        measure_queued(prompt);
+    }
     snapshot.queued_prompts = held;
     DirectAgentOutput::Snapshot(snapshot)
 }
@@ -1885,7 +1926,7 @@ fn a_full_host_queue_refuses_the_prompt_and_keeps_the_draft(cx: &mut TestAppCont
         - queued_prompt_bytes(&heavy, &[], &[], None)
         - queued_prompt_bytes("", &[], &[], None);
     let added = "y".repeat(room);
-    h.attach(holding_without_id(
+    h.attach(holding_legacy(
         snapshot(Vec::new(), turn_one(), Vec::new()),
         &heavy,
     ));
@@ -1913,11 +1954,11 @@ fn a_retracted_prompt_returns_with_its_attachments(cx: &mut TestAppContext) {
     h.attach(holding_prompts(
         snapshot(Vec::new(), turn_one(), Vec::new()),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
-            id: 1,
+            checkpoint_bytes: 0,
             text: "look at this".into(),
             attachments: files.clone(),
             recordings: Vec::new(),
-            prompt_id: None,
+            prompt_id: "1".into(),
         }],
     ));
     h.choose();
@@ -2018,7 +2059,7 @@ fn holding_screenshots(snapshot: DirectAgentOutput) -> DirectAgentOutput {
     holding_prompts(
         snapshot,
         vec![farhelm_proto::direct_agent::QueuedPrompt {
-            id: 1,
+            checkpoint_bytes: 0,
             text: "review these".into(),
             attachments: vec![
                 "/srv/up/a.png".into(),
@@ -2026,7 +2067,7 @@ fn holding_screenshots(snapshot: DirectAgentOutput) -> DirectAgentOutput {
                 "/srv/up/c.png".into(),
             ],
             recordings: Vec::new(),
-            prompt_id: None,
+            prompt_id: "1".into(),
         }],
     )
 }
@@ -2155,7 +2196,7 @@ fn a_repeat_escape_while_a_retraction_is_pending_sends_nothing_more(cx: &mut Tes
     h.choose();
     keys(h.cx, "escape");
     assert_eq!(h.sent(), [retract(2)]);
-    assert_eq!(h.read(|view, _| view.retracting()), Some(2));
+    assert_eq!(h.read(|view, _| view.retracting()), Some("2".into()));
     keys(h.cx, "escape");
     keys(h.cx, "escape");
     assert!(h.sent().is_empty(), "no second take-back and no cancel");
@@ -2190,9 +2231,8 @@ fn another_viewers_retraction_only_updates_the_list(cx: &mut TestAppContext) {
     assert!(!h.has_element(NOTE_ID));
 }
 
-/// Why: R-A70GF, R-ACCKR. A retraction cut off by a reconnect has no answer, and the new attachment's ids need not be
-/// the old one's, so the new snapshot settles it by the prompt's own ID: a prompt still held never went (the user can
-/// press again); one missing from it was taken back and its confirmation lost, so it comes back into the editor.
+/// A reattach can cut off the answer to a take-back. The same ID still held means the user can
+/// ask again. A complete snapshot missing the ID lets the editor put the prompt back (R-A70GF).
 ///
 /// Spec: with the host holding `a` during a turn, Escape asks for it back and the link drops; a reattach still holding
 /// `a` restores nothing and leaves no retraction waiting, and Escape asks again on the new attachment. The link drops
@@ -2359,7 +2399,17 @@ fn a_refused_prompt_comes_back_once_a_later_one_settles(cx: &mut TestAppContext)
     keys(h.cx, "ctrl-c");
     h.present();
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [retract(1)]);
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::Stop {
+                target: StopTarget::Queued {
+                    prompt_id: SENT_ID.into()
+                }
+            },
+            true
+        )]
+    );
 }
 
 /// Why: R-A70GF's accepted gap. With nothing sent after it, a prompt whose refusal was dropped cannot be told from one
@@ -2367,7 +2417,7 @@ fn a_refused_prompt_comes_back_once_a_later_one_settles(cx: &mut TestAppContext)
 /// names, so the next press has to go on to what else is shown, or neither key could stop the agent until then.
 ///
 /// Spec: with the host holding `held` during a turn, `mine` goes out bound for the queue and the host answers nothing;
-/// an unrelated warning changes nothing. `mine` still shows as sending. One Escape stops the turn of `mine`, the next
+/// an unrelated warning changes nothing. `mine` still shows as sending. One Escape stops `mine` or takes it back, the next
 /// takes back `held`, and with that one gone another stops turn 1. One Ctrl+C stops the turn of `mine`, or turn 1 if
 /// `mine` waits, and another stops turn 1. A reattach still holding `held` puts `mine` back in the editor.
 #[gpui::test]
@@ -2383,7 +2433,7 @@ fn a_dropped_refusal_holds_no_stop_back(cx: &mut TestAppContext) {
         h.submit("mine");
         assert_eq!(h.sent(), [send_prompt("mine")]);
         keys(h.cx, "escape");
-        assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)]);
+        assert_eq!(h.sent(), [take_back_if_waiting()]);
         keys(h.cx, "escape");
         assert_eq!(h.sent(), [retract(1)]);
         h.send(retracted(&[], 1, 1));
@@ -2404,7 +2454,7 @@ fn a_dropped_refusal_holds_no_stop_back(cx: &mut TestAppContext) {
     h.present();
     assert_eq!(h.in_flight(), ["mine"]);
     keys(h.cx, "ctrl-c");
-    assert_eq!(h.sent(), [stop_prompt(SENT_ID, Some(1))]);
+    assert_eq!(h.sent(), [stop_prompt(SENT_ID, Some(IfWaiting::Turn(1)))]);
     keys(h.cx, "ctrl-c");
     assert_eq!(h.sent(), [stop(1)], "whatever became of `mine`");
     h.fake().drop_proven_link();
@@ -2786,14 +2836,14 @@ fn a_lost_prompt_matching_earlier_history_comes_back(cx: &mut TestAppContext) {
 
 /// Why: R-A70GF, R-DBDAA, R-PXT0D. A reconnect can cut off the answer to a take-back, and what the user should do next
 /// hangs on whether the prompt went. Its ID says so where the snapshot shows it, and nothing does where rows are
-/// missing or the prompt was saved without an ID. Those are named, never put back, since Enter could run them twice.
+/// missing. A prompt missing from a cut transcript is named, since Enter could run it twice.
 ///
 /// Spec: with the host holding `a`, Escape asks for it back and the link drops. Then by what the reattach shows:
 /// - `a` still queued: the editor stays empty with no note.
 /// - `a` in the transcript: the editor stays empty with no note.
 /// - neither, the whole transcript shown, another prompt `a` in it: `a` is in the editor under the unconfirmed note.
 /// - neither, earlier rows cut: the note names `a`, and the prompt history has it.
-/// - `a` had no ID: the note names it even if the queue still lists it, and also when nothing shows it.
+/// - The same holds for an older queue whose ID is stored separately in the prompt record.
 #[gpui::test]
 fn a_cut_off_retraction_settles_by_id(cx: &mut TestAppContext) {
     use super::view::UNSENT_NAMED_TEXT;
@@ -2804,45 +2854,32 @@ fn a_cut_off_retraction_settles_by_id(cx: &mut TestAppContext) {
         InTheEditor,
         Named,
     }
-    let with_id = |snapshot: DirectAgentOutput, id: Option<String>| {
-        let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
-            unreachable!()
-        };
-        for prompt in &mut snapshot.queued_prompts {
-            prompt.prompt_id = id.clone();
-        }
-        DirectAgentOutput::Snapshot(snapshot)
-    };
     let empty = || snapshot(Vec::new(), turn_one(), Vec::new());
-    let mut same_words = user_prompt("a");
-    let DirectAgentOutput::UserPrompt { prompt_id, .. } = &mut same_words else {
-        unreachable!()
-    };
-    *prompt_id = Some("another".into());
+    let same_id = echo("a", Some("1".into()));
     let cases = [
-        (their_id("a"), holding(empty(), &["a"]), Left::Nothing),
+        (false, holding(empty(), &["a"]), Left::Nothing),
         (
-            their_id("a"),
-            snapshot(
-                vec![user_prompt("a"), user_prompt("b")],
-                turn_one(),
-                Vec::new(),
-            ),
+            false,
+            snapshot(vec![same_id, user_prompt("b")], turn_one(), Vec::new()),
             Left::Nothing,
         ),
         (
-            their_id("a"),
-            snapshot(vec![same_words], turn_one(), Vec::new()),
+            false,
+            snapshot(vec![user_prompt("a")], turn_one(), Vec::new()),
             Left::InTheEditor,
         ),
-        (their_id("a"), cut(empty()), Left::Named),
-        (None, with_id(holding(empty(), &["a"]), None), Left::Named),
-        (None, empty(), Left::Named),
+        (false, cut(empty()), Left::Named),
+        (true, holding_legacy(empty(), "a"), Left::Nothing),
+        (true, empty(), Left::InTheEditor),
     ];
-    for (at, (id, reattach, left)) in cases.into_iter().enumerate() {
+    for (at, (legacy, reattach, left)) in cases.into_iter().enumerate() {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
-        h.attach(with_id(holding(empty(), &["a"]), id));
+        h.attach(if legacy {
+            holding_legacy(empty(), "a")
+        } else {
+            holding(empty(), &["a"])
+        });
         h.choose();
         keys(h.cx, "escape");
         assert_eq!(h.sent(), [retract(1)], "case {at}");
@@ -3264,13 +3301,9 @@ fn a_prompt_handed_back_for_another_reason_keeps_it_in_the_note(cx: &mut TestApp
     );
 }
 
-/// Why: R-DBDAA. The newest prompt on screen can be one still on its way to the host, which has no queue ID to take it
-/// back by yet. Taking back the older held prompt instead would take the wrong one, and stopping the turn would end
-/// work the user may only have meant to add to. The press names the prompt, which costs nothing if the host queued it,
-/// and once the host lists it Escape takes it back.
-///
-/// Spec: with the host holding `held` during a turn, `mine` goes out, bound for the queue, and Escape stops the turn of
-/// `mine` and names no other. Once the host's update lists `mine` after `held`, Escape asks for `mine` back.
+/// Escape has to work before the first queue listing reaches the app. One press targets the newer
+/// message, leaves the older one alone and puts nothing back until the host confirms by ID.
+/// The app still knows the chip's original name even if the upload had to use another one.
 #[gpui::test]
 fn escape_names_a_prompt_on_its_way_and_then_takes_it_back(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -3279,18 +3312,126 @@ fn escape_names_a_prompt_on_its_way_and_then_takes_it_back(cx: &mut TestAppConte
         &["held"],
     ));
     h.choose();
+    let file = "/srv/up/Cargo-2.toml";
+    h.attach_file(real_file(), file);
+    let chip = "Remove attachment Cargo.toml".to_owned();
+    assert!(h.painted().1.contains(&chip));
     h.submit("mine");
-    assert_eq!(h.sent(), [send_prompt("mine")]);
+    assert_eq!(h.sent(), [send_prompt_with("mine", &[file])]);
     assert_eq!(
         h.read(|view, _| view.bound_for_queue()),
         [true],
         "the premise"
     );
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)]);
-    h.send_ours(queue_updated(&["held", "mine"], 1));
+    assert_eq!(h.sent(), [take_back_if_waiting()]);
+    let id = h.id_of("mine");
+    let mut prompts = queue(&["held", "mine"], 1);
+    prompts[1].attachments.push(file.into());
+    h.send_ours(DirectAgentOutput::QueueUpdated {
+        prompts,
+        retracted: None,
+    });
+    h.present();
+    assert_eq!(h.read(|view, _| view.retracting()), Some(id.clone()));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    h.send(DirectAgentOutput::QueueUpdated {
+        prompts: queue(&["held"], 1),
+        retracted: Some(id),
+    });
+    h.present();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
+    assert_eq!(h.read(|view, _| view.chips()), [file]);
+    assert!(h.painted().1.contains(&chip));
+    assert_eq!(h.held(), ["held"]);
+    assert!(h.sent().is_empty());
+}
+
+/// Ctrl+C can stop the older turn even if the latest send has just queued. Unlike Escape, it
+/// must leave that prompt available to take back on a later press.
+#[gpui::test]
+fn ctrl_c_leaves_a_prompt_that_waits_by_then_in_the_queue(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.submit("mine");
+    assert_eq!(h.sent(), [send_prompt("mine")]);
+    assert_eq!(h.read(|v, _| v.bound_for_queue()), [true]);
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.sent(), [stop_prompt(SENT_ID, Some(IfWaiting::Turn(1)))]);
+    h.send_ours(queue_updated(&["mine"], 1));
+    h.present();
+    assert_eq!(h.held(), ["mine"]);
+    assert_eq!(h.read(|v, _| v.retracting()), None);
+    assert!(h.sent().is_empty());
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [retract(2)]);
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::Stop {
+                target: StopTarget::Queued {
+                    prompt_id: SENT_ID.into()
+                },
+            },
+            true
+        )]
+    );
+}
+
+/// A takeover can cut off either side of the first queue listing. A snapshot still holding the exact
+/// prompt must leave the editor alone and allow the user to ask again on the new attachment.
+#[gpui::test]
+fn a_take_back_before_the_queue_listing_can_be_asked_again_after_takeover(cx: &mut TestAppContext) {
+    for listed in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.submit("mine");
+        assert_eq!(h.sent(), [send_prompt("mine")]);
+        let id = h.id_of("mine");
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [take_back_if_waiting()]);
+        let mut held = queue(&["mine"], 1);
+        held[0].prompt_id = id.clone();
+        measure_queued(&mut held[0]);
+        if listed {
+            h.send(DirectAgentOutput::QueueUpdated {
+                prompts: held.clone(),
+                retracted: None,
+            });
+            assert_eq!(h.read(|v, _| v.retracting()), Some(id.clone()));
+        }
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(holding_prompts(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            held,
+        ));
+        assert!(h.in_flight().is_empty());
+        assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(""));
+        assert_eq!(h.held(), ["mine"]);
+        assert!(h.sent().is_empty());
+        keys(h.cx, "escape");
+        assert_eq!(
+            h.sent(),
+            [(
+                DirectAgentInput::Stop {
+                    target: StopTarget::Queued {
+                        prompt_id: SENT_ID.into()
+                    }
+                },
+                true
+            )]
+        );
+        h.send(DirectAgentOutput::QueueUpdated {
+            prompts: Vec::new(),
+            retracted: Some(id),
+        });
+        h.present();
+        assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("mine"));
+        app.quit();
+    }
 }
 
 // ---- Interrupting before the turn appears (R-DBDAA) -----------------------------------------------------------------
@@ -3308,14 +3449,23 @@ impl Harness<'_> {
         });
     }
 
-    /// Stop delivery at a live startup prompt. A load's history looks exactly like a launch prompt here, so
-    /// nothing can go out yet, even if the user repeats the key.
+    /// Pause after a live echo during startup. Its ID suffices for the stop before the turn has a number.
     fn interrupt_startup_prompt(&mut self, text: &str, presses: &str) {
-        self.send(user_prompt(text));
+        let id = self
+            .read(|view, _| {
+                view.transcript()
+                    .held()
+                    .iter()
+                    .find(|held| held.text == text)
+                    .map(|held| held.prompt_id.clone())
+            })
+            .or_else(|| their_id(text))
+            .unwrap();
+        self.send(echo(text, Some(id.clone())));
         self.assert_interrupt_gap(DirectAgentPhase::Starting);
-        assert!(self.read(|view, _| view.transcript().settling_startup_prompt()));
         keys(self.cx, presses);
-        assert!(self.sent().is_empty(), "the prompt may still be history");
+        let stop = stop_prompt(&id, None);
+        assert_eq!(self.sent(), vec![stop; presses.split_whitespace().count()]);
     }
 }
 
@@ -3368,7 +3518,11 @@ fn both_keys_cancel_before_and_after_the_prompt_echo(cx: &mut TestAppContext) {
             keys(h.cx, key);
             assert_eq!(
                 h.sent(),
-                [stop_prompt(SENT_ID, None)],
+                [if key == "escape" && !echoed {
+                    take_back_if_waiting()
+                } else {
+                    stop_prompt(SENT_ID, None)
+                }],
                 "{key}, takes_mid_turn={takes_mid_turn}, turn={turn:?}, echoed={echoed}"
             );
             if !echoed {
@@ -3406,12 +3560,12 @@ fn a_ready_relay_is_interruptible_without_a_local_send(cx: &mut TestAppContext) 
     assert_eq!(h.read(|view, _| view.transcript().held().len()), 1);
     // The supervisor lists its emptied queue ahead of the prompt it sends, in the same batch.
     h.fake().output(queue_updated(&[], 1));
-    h.send(user_prompt("held"));
+    h.send(echo("held", Some("1".into())));
     h.assert_interrupt_gap(DirectAgentPhase::Ready);
     assert!(h.read(|view, _| view.transcript().held().is_empty() && view.sending().is_none()));
     assert!(h.sent().is_empty());
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [stop_prompt(&their_id("held").unwrap(), None)]);
+    assert_eq!(h.sent(), [stop_prompt("1", None)]);
     h.send(DirectAgentOutput::TurnStarted {
         turn: 2,
         started_at_ms: 2,
@@ -3457,22 +3611,18 @@ fn starting_agent(cx: &mut TestAppContext) -> Harness<'_> {
     h
 }
 
-/// A single Escape in the gap must be enough. Repeating it still asks only once, and a press after the
-/// start needs no confirmation even if the agent still reads as starting. A press that arms the interrupt is the
-/// editor's: a tooltip showing before it stays open (R-DBDAA).
+/// Each fresh press names the launch prompt immediately. Learning the turn number must never send
+/// another stop. Escape still belongs to the editor even with a tooltip open.
 #[gpui::test]
-fn a_launch_prompt_needs_its_turn_start_to_confirm_one_interrupt(cx: &mut TestAppContext) {
+fn a_launch_prompt_can_be_stopped_before_its_turn_starts(cx: &mut TestAppContext) {
     for presses in ["escape", "ctrl-c", "escape escape"] {
         let mut app = cx.new_app();
         let mut h = starting_agent(&mut app);
         let _tip = h.show_tooltip();
         h.interrupt_startup_prompt("launch", presses);
-        assert!(
-            h.tooltip_shown(),
-            "{presses}: an armed interrupt is the editor's key, not the tooltip's"
-        );
+        assert!(h.tooltip_shown(), "{presses}: the editor consumed the stop");
         h.send(turn_one_started());
-        assert_eq!(h.sent(), [stop(1)]);
+        assert!(h.sent().is_empty());
         assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
         assert_eq!(
             h.read(|view, _| view.transcript().phase()),
@@ -3486,17 +3636,8 @@ fn a_launch_prompt_needs_its_turn_start_to_confirm_one_interrupt(cx: &mut TestAp
     }
 }
 
-/// Why: a prompt the supervisor releases as the agent becomes ready has no turn the app knows of yet, so a press then
-/// arms one stop that the turn's start confirms (R-DBDAA). It reaches the host only after the step that started the
-/// turn. An agent that takes prompts mid-turn gets every prompt the host still holds in that same step, each taking
-/// over the turn before. The stop must name the turn the press was aimed at, or it would stop a prompt the user queued.
-///
-/// Spec: with the agent starting and the host holding `held`, a prompt submitted now goes out, guessed bound for the
-/// queue, and the host's update lists it behind `held`. The host releasing `held` (the update leaving `next`, then
-/// `held`'s echo) and two Ctrl+C presses send nothing. For an agent that takes prompts only between turns, turn 1's
-/// start and Ready in one delivery then stop turn 1 once and `next` stays held. For one that takes them mid-turn,
-/// turn 1's start, the update leaving nothing, turn 1's end, `next`'s echo, turn 2's start and Ready also send one stop
-/// of turn 1, and none of turn 2.
+/// A prompt released during startup can be overtaken by the next prompt in the same host step.
+/// Ctrl+C must name the first prompt immediately and send nothing as the two turns arrive.
 #[gpui::test]
 fn a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over(cx: &mut TestAppContext) {
     for mid_turn in [false, true] {
@@ -3527,7 +3668,11 @@ fn a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over(cx: &mut Test
         assert_eq!(h.held(), ["held", "next"]);
         assert!(h.in_flight().is_empty());
         // The supervisor lists its shortened queue ahead of the prompt it releases, in the same batch.
-        h.output_ours(queue_updated(&["next"], 2));
+        let next = h.read(|v, _| v.transcript().held()[1].clone());
+        h.fake().output(DirectAgentOutput::QueueUpdated {
+            prompts: vec![next.clone()],
+            retracted: None,
+        });
         h.interrupt_startup_prompt("held", "ctrl-c ctrl-c");
         assert_eq!(h.held(), ["next"]);
 
@@ -3535,13 +3680,13 @@ fn a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over(cx: &mut Test
             h.fake().output(turn_one_started());
             h.fake().output(queue_updated(&[], 3));
             h.fake().output(turn_one_done());
-            h.output_ours(user_prompt("next"));
+            h.fake().output(echo("next", Some(next.prompt_id)));
             h.fake().output(DirectAgentOutput::TurnStarted {
                 turn: 2,
                 started_at_ms: 1,
             });
             h.send(phase_changed(DirectAgentPhase::Ready));
-            assert_eq!(h.sent(), [stop(1)], "not `next`, which is turn 2");
+            assert!(h.sent().is_empty());
             assert_eq!(
                 h.read(|view, _| view.transcript().turn().map(|turn| turn.turn)),
                 Some(2)
@@ -3550,7 +3695,7 @@ fn a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over(cx: &mut Test
             // Queue both events before giving the pump a turn, so the start and Ready share a batch.
             h.fake().output(turn_one_started());
             h.send(phase_changed(DirectAgentPhase::Ready));
-            assert_eq!(h.sent(), [stop(1)]);
+            assert!(h.sent().is_empty());
             assert_eq!(h.held(), ["next"]);
         }
         app.quit();
@@ -3562,8 +3707,7 @@ fn a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over(cx: &mut Test
 /// stop pressed over the startup prompt must not end that prompt's turn instead.
 ///
 /// Spec: with the agent starting and nothing held, `next` is submitted and stays on its way, the startup prompt
-/// `launch` is echoed, and a Ctrl+C sends nothing. Turn 1's start then sends one stop of turn 1, whether or not the
-/// agent takes prompts mid-turn, and `next` is still on its way.
+/// is echoed. Ctrl+C names the launch immediately and sends nothing at the turn start.
 #[gpui::test]
 fn a_startup_interrupt_never_stops_a_prompt_on_its_way_that_takes_over(cx: &mut TestAppContext) {
     for mid_turn in [false, true] {
@@ -3589,45 +3733,28 @@ fn a_startup_interrupt_never_stops_a_prompt_on_its_way_that_takes_over(cx: &mut 
         h.interrupt_startup_prompt("launch", "ctrl-c");
         assert_eq!(h.in_flight(), ["next"], "the premise: still on its way");
         h.send(turn_one_started());
-        assert_eq!(h.sent(), [stop(1)], "mid-turn {mid_turn}");
+        assert!(h.sent().is_empty(), "mid-turn {mid_turn}");
         assert_eq!(h.in_flight(), ["next"]);
         app.quit();
     }
 }
 
-/// A replayed prompt and a live one can be identical. Only adjacency to the start matters, even if a
-/// refusal or another warning slips between a real prompt and its start on the stream.
+/// A load can replay the same text as the launch. A press over that history must never stop
+/// the launch, even if it is the very next prompt.
 #[gpui::test]
-fn intervening_output_consumes_a_startup_interrupt(cx: &mut TestAppContext) {
-    for intervening in [
-        user_prompt("same"),
-        prompt_refused("another"),
-        DirectAgentOutput::Notice {
-            kind: NoticeKind::Warning,
-            text: "Something the host says".into(),
-        },
-        phase_changed(DirectAgentPhase::Ready),
-    ] {
-        let mut app = cx.new_app();
-        let mut h = starting_agent(&mut app);
-        h.interrupt_startup_prompt("same", "ctrl-c");
-        // Put both events in one delivery. After Ready, omit even the next prompt to catch a press that
-        // survived the phase change but would be consumed by that prompt.
-        h.fake().output(intervening.clone());
-        h.send(turn_one_started());
-        assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
-        assert!(
-            h.sent().is_empty(),
-            "the interrupt survived {intervening:?}"
-        );
-        app.quit();
-    }
+fn a_replayed_prompt_cannot_arm_a_stop(cx: &mut TestAppContext) {
+    let mut h = starting_agent(cx);
+    h.send(echo("same", None));
+    h.assert_interrupt_gap(DirectAgentPhase::Starting);
+    keys(h.cx, "escape ctrl-c");
+    h.send(user_prompt("same"));
+    h.send(turn_one_started());
+    assert!(h.sent().is_empty());
 }
 
-/// A new submission supersedes a provisional interrupt, though it goes to the host's queue while the agent starts.
-/// The earlier key must neither cancel the launch turn nor cost the user the new prompt.
+/// A new submission while the launch stop is on its way must survive its turn start.
 #[gpui::test]
-fn a_new_submission_discards_a_startup_interrupt(cx: &mut TestAppContext) {
+fn a_new_submission_survives_a_startup_interrupt(cx: &mut TestAppContext) {
     let mut h = starting_agent(cx);
     h.interrupt_startup_prompt("launch", "escape");
     h.submit("next");
@@ -3636,7 +3763,7 @@ fn a_new_submission_discards_a_startup_interrupt(cx: &mut TestAppContext) {
     h.send(turn_one_started());
     assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
     assert_eq!(h.in_flight(), ["next"]);
-    assert!(h.sent().is_empty(), "the earlier press cancels nothing");
+    assert!(h.sent().is_empty(), "the earlier press sends nothing more");
 }
 
 /// Startup replay is history even when its final item looks exactly like a live prompt. A press during
@@ -3657,15 +3784,13 @@ fn an_interrupt_cannot_come_from_a_snapshot(cx: &mut TestAppContext) {
     h.fake().replay_complete();
     settle(h.cx);
     h.assert_interrupt_gap(DirectAgentPhase::Starting);
-    assert!(!h.read(|view, _| view.transcript().settling_startup_prompt()));
     keys(h.cx, "escape ctrl-c");
     // Deliberately omit a new UserPrompt. It would consume a wrongly remembered key and hide the bug.
     h.send(turn_one_started());
     assert!(h.sent().is_empty());
 }
 
-/// A view under the unreachable card can become usable again on the same attachment, with no intervening
-/// output. Even that short interruption must discard the press.
+/// Even a brief interruption under the unreachable card must never repeat a stop.
 #[gpui::test]
 fn a_startup_interrupt_requires_an_uninterrupted_live_attachment(cx: &mut TestAppContext) {
     let mut h = starting_agent(cx);
@@ -3740,9 +3865,7 @@ fn a_reconnect_never_replays_a_startup_interrupt(cx: &mut TestAppContext) {
     }
 }
 
-/// Retirement must close the stream without sending the remembered interrupt, and the new view of the same
-/// agent must leave the next turn alone. The retired view can never send again, so whether it cleared the
-/// press internally is unobservable here.
+/// A new view of the same agent must leave the next turn alone after the UI session retires.
 #[gpui::test]
 fn a_retired_surface_forgets_a_startup_interrupt(cx: &mut TestAppContext) {
     let mut h = starting_agent(cx);
@@ -5155,11 +5278,11 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one(cx: &mut Test
     h.attach(holding_prompts(
         snapshot(Vec::new(), turn_one(), Vec::new()),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
-            id: 1,
+            checkpoint_bytes: 0,
             text: String::new(),
             attachments: vec!["/srv/up/Cargo.toml".into()],
             recordings: Vec::new(),
-            prompt_id: None,
+            prompt_id: "1".into(),
         }],
     ));
 
@@ -10096,11 +10219,11 @@ fn up_passes_over_messages_that_had_only_files(cx: &mut TestAppContext) {
             Vec::new(),
         ),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
-            id: 1,
+            checkpoint_bytes: 0,
             text: String::new(),
             attachments: vec!["/srv/up/held.txt".into()],
             recordings: Vec::new(),
-            prompt_id: None,
+            prompt_id: "1".into(),
         }],
     ));
     h.choose();
@@ -10387,11 +10510,11 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     h.attach(holding_prompts(
         snapshot(vec![user_prompt("older")], turn_one(), Vec::new()),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
-            id: 1,
+            checkpoint_bytes: 0,
             text: String::new(),
             attachments: vec!["/srv/up/f.txt".into()],
             recordings: Vec::new(),
-            prompt_id: None,
+            prompt_id: "1".into(),
         }],
     ));
     h.choose();
@@ -11154,7 +11277,7 @@ fn recording_metadata_counts_toward_the_queue_limit(cx: &mut TestAppContext) {
         DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES
     );
     let mut h = harness(cx);
-    h.attach(holding_without_id(
+    h.attach(holding_legacy(
         snapshot(Vec::new(), turn_one(), Vec::new()),
         &held,
     ));
@@ -11421,7 +11544,7 @@ fn retracted_recording_follows_the_escaped_command_name(cx: &mut TestAppContext)
     h.attach(holding_prompts(
         advertising(snapshot(Vec::new(), turn_one(), Vec::new()), meta),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
-            id: 1,
+            checkpoint_bytes: 0,
             text: raw.into(),
             attachments: vec!["/srv/a.wav".into()],
             recordings: vec![farhelm_proto::direct_agent::PromptRecording {
@@ -11429,7 +11552,7 @@ fn retracted_recording_follows_the_escaped_command_name(cx: &mut TestAppContext)
                 duration_ms: 6_000,
                 instruction: Some(range.clone()),
             }],
-            prompt_id: None,
+            prompt_id: "1".into(),
         }],
     ));
     h.choose();
@@ -25266,7 +25389,7 @@ impl Harness<'_> {
     #[track_caller]
     fn stop_newest(&mut self) {
         keys(self.cx, "escape");
-        assert_eq!(self.sent(), [stop_prompt(SENT_ID, None)]);
+        assert_eq!(self.sent(), [take_back_if_waiting()]);
     }
 
     /// `keep` goes to an idle agent and is stopped again. With a turn running or `keep` not stopped, the app would
@@ -30868,7 +30991,15 @@ fn only_lost_output_ends_sending_for_an_unsettled_prompt(cx: &mut TestAppContext
         );
         for key in ["escape", "ctrl-c"] {
             keys(h.cx, key);
-            assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)], "{kind:?}, {key}");
+            assert_eq!(
+                h.sent(),
+                [if key == "escape" {
+                    take_back_if_waiting()
+                } else {
+                    stop_prompt(SENT_ID, None)
+                }],
+                "{kind:?}, {key}"
+            );
             assert_eq!(h.in_flight(), ["work"], "{kind:?}, {key}");
         }
         app.quit();
@@ -31316,11 +31447,30 @@ fn prompts_typed_while_the_agent_starts_go_to_the_host_at_once(cx: &mut TestAppC
     assert_eq!(h.held(), ["first", "second", "third"]);
     assert!(h.in_flight().is_empty());
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [retract(3)], "a take-back, and no cancel");
-    h.send_ours(retracted(&["first", "second"], 1, 3));
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::Stop {
+                target: StopTarget::Queued {
+                    prompt_id: SENT_ID.into()
+                }
+            },
+            true
+        )]
+    );
+    let mut held = h.read(|view, _| view.transcript().held().to_vec());
+    let third = held.pop().unwrap();
+    h.send(DirectAgentOutput::QueueUpdated {
+        prompts: held.clone(),
+        retracted: Some(third.prompt_id),
+    });
     h.fake().output(phase_changed(DirectAgentPhase::Ready));
-    h.output_ours(queue_updated(&["second"], 2));
-    h.send_ours(user_prompt("first"));
+    let first = held.remove(0);
+    h.fake().output(DirectAgentOutput::QueueUpdated {
+        prompts: held,
+        retracted: None,
+    });
+    h.send(echo("first", Some(first.prompt_id)));
     assert_eq!(h.held(), ["second"]);
     assert!(h.sent().is_empty());
 }
@@ -31676,18 +31826,18 @@ fn a_held_prompt_of_attachments_alone_is_named_by_its_files(cx: &mut TestAppCont
         snapshot(Vec::new(), turn_one(), Vec::new()),
         vec![
             farhelm_proto::direct_agent::QueuedPrompt {
-                id: 1,
+                checkpoint_bytes: 0,
                 text: String::new(),
                 attachments: vec!["/srv/up/report.pdf".into()],
                 recordings: Vec::new(),
-                prompt_id: None,
+                prompt_id: "1".into(),
             },
             farhelm_proto::direct_agent::QueuedPrompt {
-                id: 2,
+                checkpoint_bytes: 0,
                 text: " \n".into(),
                 attachments: vec!["/srv/up/a.png".into(), "/srv/up/b.png".into()],
                 recordings: Vec::new(),
-                prompt_id: None,
+                prompt_id: "2".into(),
             },
         ],
     ));
@@ -32125,7 +32275,7 @@ fn a_loads_replay_leaves_the_activity_line_ready(cx: &mut TestAppContext) {
         DirectAgentPhase::Starting,
         snapshot(
             vec![
-                user_prompt("an earlier prompt"),
+                echo("an earlier prompt", None),
                 DirectAgentOutput::AssistantTextDelta {
                     observed_at_ms: None,
                     text: "an earlier reply".into(),
@@ -32163,8 +32313,8 @@ fn a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text(cx: &mut TestAp
     h.choose();
     h.submit("mine");
     assert_eq!(h.sent(), [send_prompt("mine")]);
-    h.send(user_prompt("held two"));
-    h.send(user_prompt("mine"));
+    h.send(echo("held two", None));
+    h.send(echo("mine", None));
     h.send(DirectAgentOutput::AssistantTextDelta {
         observed_at_ms: None,
         text: "an earlier reply".into(),
@@ -32177,8 +32327,12 @@ fn a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text(cx: &mut TestAp
     assert_eq!(h.in_flight(), ["mine"], "nor a prompt on its way");
     h.send_ours(queue_updated(&["held one", "held two", "mine"], 1));
     assert!(h.in_flight().is_empty());
-    h.fake().output(queue_updated(&["held two", "mine"], 2));
-    h.send(user_prompt("held one"));
+    let prompts = h.read(|view, _| view.transcript().held()[1..].to_vec());
+    h.fake().output(DirectAgentOutput::QueueUpdated {
+        prompts,
+        retracted: None,
+    });
+    h.send(echo("held one", Some("1".into())));
     h.send(turn_one_started());
     assert_eq!(h.held(), ["held two", "mine"]);
     assert!(h.sent().is_empty());
@@ -33465,11 +33619,11 @@ impl Unsettled {
             h.attach(holding_prompts(
                 snapshot(Vec::new(), turn_one(), Vec::new()),
                 vec![farhelm_proto::direct_agent::QueuedPrompt {
-                    id: 1,
+                    checkpoint_bytes: 0,
                     text: long.into(),
                     attachments: vec!["/srv/up/a".into()],
                     recordings: Vec::new(),
-                    prompt_id: None,
+                    prompt_id: "1".into(),
                 }],
             ));
             h.choose();
@@ -34204,7 +34358,7 @@ fn a_recording_copies_only_what_it_discloses(cx: &mut TestAppContext) {
 fn waiting_recordings_name_the_users_text_first(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let prompt = |id, text: &str, instruction| farhelm_proto::direct_agent::QueuedPrompt {
-        id,
+        checkpoint_bytes: 0,
         text: text.into(),
         attachments: vec!["/uploads/voice-2.wav".into()],
         recordings: vec![farhelm_proto::direct_agent::PromptRecording {
@@ -34212,7 +34366,7 @@ fn waiting_recordings_name_the_users_text_first(cx: &mut TestAppContext) {
             duration_ms: 65_000,
             instruction,
         }],
-        prompt_id: None,
+        prompt_id: format!("{id}"),
     };
     let mut mixed = prompt(4, "", None);
     mixed.attachments.push("/uploads/notes.md".into());

@@ -17,7 +17,7 @@ use super::*;
 use crate::direct_agent::acp::tests::stop;
 use crate::direct_agent::runtime::Core;
 use crate::direct_agent::transcript::MAX_KEPT_LIST;
-use crate::direct_agent::{QueuedPromptIds, initial_checkpoint, new_driver, restore_driver};
+use crate::direct_agent::{initial_checkpoint, new_driver, restore_driver, take_back};
 
 // ---- Scripted states -------------------------------------------------------------
 
@@ -112,12 +112,9 @@ pub(in crate::direct_agent) fn fixture_options(mode: &str) -> serde_json::Value 
 /// request, a queued prompt, a message given a position and not yet
 /// written, half a line of stdout and some stderr.
 pub(crate) fn mid_turn_core() -> Core {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("a direct kind");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+            .expect("a direct kind");
     let mut core = Core::fresh(
         LaunchPlan {
             model: None,
@@ -261,12 +258,9 @@ pub(crate) fn clearing_core(configuring: bool) -> Core {
 /// `configuring` true, the step that is out and unwritten is the one
 /// carrying the model `pro`, with nothing behind it.
 pub(crate) fn clearing_core_of(guarded: bool, configuring: bool) -> Core {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("a direct kind");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+            .expect("a direct kind");
     let mut core = Core::fresh(
         LaunchPlan {
             conversation: None,
@@ -457,12 +451,9 @@ enum ChoicePoint {
 /// The effort is still available, so setup must wait for its answer.
 fn choice_fixture(point: ChoicePoint) -> Vec<u8> {
     let fallback = matches!(point, ChoicePoint::Fallback);
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("a direct kind");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+            .expect("a direct kind");
     let mut core = Core::fresh(
         LaunchPlan {
             restart: true,
@@ -804,7 +795,6 @@ fn restored(blob: &[u8]) -> (DirectAgentOutput, String) {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
-        QueuedPromptIds::starting_at_one(),
     )
     .expect("its driver restores");
     let core = Core::restore(restored, 0, driver, protocol).expect("consistent prompt state");
@@ -894,10 +884,10 @@ fn header(format: u16) -> Vec<u8> {
 /// host's tag, which the checkpoint does not hold (format 3's driver state
 /// holds the run tag its tool call IDs are minted under, R-5B6V2, which is
 /// another thing); `pending` (protocol 118) shows a clear or setting change
-/// whose request the blob holds unanswered; each held prompt's `id`
-/// (protocol 107) is not in the checkpoint either and is minted fresh on
-/// restore, from 1 here, since [`restored`] gives each restore its own
-/// counter; likewise a field `CoreStatus` gains that is derived from the
+/// whose request the blob holds unanswered. The queue shows each held
+/// prompt with its original checkpoint cost and a stable ID. An old
+/// entry without one uses the fixture ledger `legacy` and its position.
+/// Likewise a field `CoreStatus` gains that is derived from the
 /// restored state is added to the view's `status` string by hand; and
 /// where a later rule changes how adopted state is shown, as R-2G0T3 lists a
 /// pending request adopted without its action with its refusing options
@@ -1203,7 +1193,6 @@ fn a_checkpoint_restores_to_the_same_checkpoint() {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
-        QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
     let mut again =
@@ -1224,12 +1213,9 @@ fn a_checkpoint_restores_to_the_same_checkpoint() {
 #[test]
 fn reconciliation_settles_each_message_against_the_hosts_positions() {
     let fresh = || {
-        let (driver, protocol) = new_driver(
-            AgentKind::AntigravityAcp,
-            crate::direct_agent::TEST_RUN_TAG,
-            QueuedPromptIds::starting_at_one(),
-        )
-        .expect("direct");
+        let (driver, protocol) =
+            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+                .expect("direct");
         let mut core = Core::fresh(fixture_plan(), protocol, driver, Vec::new());
         core.begin(1);
         core.assign(100);
@@ -1355,7 +1341,6 @@ fn a_clear_in_flight_restores_to_the_same_checkpoint() {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
-        QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
     let mut again =
@@ -1529,8 +1514,12 @@ fn legacy_queue_at_its_byte_limit_keeps_its_derived_ids() {
     assert_eq!(next.checkpoint_body().runtime.record, expected);
     let queued = snapshot_of(&next).queued_prompts;
     assert_eq!(queued[0].text, text);
-    next.on_input(DirectAgentInput::RetractQueued { id: queued[0].id }, 5)
-        .unwrap();
+    assert_eq!(&queued[0].prompt_id, waiting);
+    assert_eq!(
+        queued[0].checkpoint_bytes,
+        DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES
+    );
+    next.on_input(take_back(&queued[0].prompt_id), 5).unwrap();
     assert_eq!(
         next.checkpoint_body()
             .runtime
@@ -1567,11 +1556,26 @@ fn old_repeated_ids_keep_distinct_places_in_the_queue() {
     assert_ne!(ids[1], ids[2]);
     let mut next = adopted(&encode(saved));
     let held = snapshot_of(&next).queued_prompts;
-    next.on_input(DirectAgentInput::RetractQueued { id: held[1].id }, 7)
+    assert_eq!(held[0].prompt_id, ids[1]);
+    assert_eq!(held[1].prompt_id, ids[2]);
+    // The saved slot lost its duplicate ID. The record alone carries
+    // the replacement, so only the first slot pays for an ID.
+    assert!(held[0].checkpoint_bytes > held[1].checkpoint_bytes);
+    // Move the derived ID to the head and add a modern entry. A new
+    // adoption must get the ID from the record, not its new position.
+    next.on_input(take_back(&held[0].prompt_id), 7).unwrap();
+    next.on_input(crate::direct_agent::acp::tests::prompt("later"), 8)
         .unwrap();
-    let record = next.checkpoint_body().runtime.record;
-    assert!(record.get(&ids[1]).unwrap().open());
+    let mut again = adopted(&encode(next.checkpoint_body()));
+    let moved = snapshot_of(&again).queued_prompts;
+    assert_eq!(moved.len(), 2);
+    assert_eq!(moved[0], held[1]);
+    assert_eq!(moved[1].text, "later");
+    again.on_input(take_back(&held[1].prompt_id), 9).unwrap();
+    let record = again.checkpoint_body().runtime.record;
+    assert!(!record.get(&ids[1]).unwrap().open());
     assert!(!record.get(&ids[2]).unwrap().open());
+    assert!(record.get(&moved[1].prompt_id).unwrap().open());
 }
 
 /// An older supervisor can have trimmed the echo before the update.
@@ -2093,24 +2097,13 @@ fn a_saved_input_refusal_never_reaches_a_snapshot() {
 fn a_hostile_driver_state_is_refused() {
     let good = body_of(&encode(mid_turn_core().checkpoint_body()));
     assert!(
-        restore_driver(
-            AgentKind::AntigravityAcp,
-            "acp",
-            good["driver"].clone(),
-            QueuedPromptIds::starting_at_one()
-        )
-        .is_ok(),
+        restore_driver(AgentKind::AntigravityAcp, "acp", good["driver"].clone()).is_ok(),
         "premise"
     );
     let counted = |count: u64| {
         let mut driver = good["driver"].clone();
         driver["next_call"] = json!(count);
-        restore_driver(
-            AgentKind::AntigravityAcp,
-            "acp",
-            driver,
-            QueuedPromptIds::starting_at_one(),
-        )
+        restore_driver(AgentKind::AntigravityAcp, "acp", driver)
     };
     use crate::direct_agent::acp::MAX_NEXT_CALL;
     assert!(counted(MAX_NEXT_CALL).is_ok(), "the bound itself");
@@ -2118,44 +2111,19 @@ fn a_hostile_driver_state_is_refused() {
     assert!(counted(u64::MAX).is_err());
     let mut too_many = good["driver"].clone();
     too_many["queued"] = json!(vec![json!({ "text": "x", "attachments": [] }); 1000]);
-    assert!(
-        restore_driver(
-            AgentKind::AntigravityAcp,
-            "acp",
-            too_many,
-            QueuedPromptIds::starting_at_one()
-        )
-        .is_err()
-    );
+    assert!(restore_driver(AgentKind::AntigravityAcp, "acp", too_many).is_err());
     let mut bad_request = good["driver"].clone();
     bad_request["permissions"][0]["request_id"] = json!("");
-    assert!(
-        restore_driver(
-            AgentKind::AntigravityAcp,
-            "acp",
-            bad_request,
-            QueuedPromptIds::starting_at_one()
-        )
-        .is_err()
-    );
+    assert!(restore_driver(AgentKind::AntigravityAcp, "acp", bad_request).is_err());
     assert!(
         restore_driver(
             AgentKind::AntigravityAcp,
             "codex-app-server",
             good["driver"].clone(),
-            QueuedPromptIds::starting_at_one()
         )
         .is_err()
     );
-    assert!(
-        restore_driver(
-            AgentKind::Claude,
-            "acp",
-            good["driver"].clone(),
-            QueuedPromptIds::starting_at_one()
-        )
-        .is_err()
-    );
+    assert!(restore_driver(AgentKind::Claude, "acp", good["driver"].clone()).is_err());
 }
 
 /// All four earlier formats have pending requests but no request time.
@@ -2226,7 +2194,6 @@ fn waiting_recordings_require_format_six_and_valid_metadata() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver,
-            QueuedPromptIds::starting_at_one(),
         )
     };
     assert!(restore(&body).is_ok());
@@ -2285,7 +2252,6 @@ fn a_lost_tool_state_record_requires_format_seven() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver,
-            QueuedPromptIds::starting_at_one(),
         )
         .is_err()
     );
@@ -2297,7 +2263,7 @@ fn a_lost_tool_state_record_requires_format_seven() {
 /// entry without one (R-HADPJ).
 ///
 /// Specified: each older format's golden mid-turn checkpoint restores its
-/// waiting prompt without an ID, and is refused as an unreadable body once
+/// waiting prompt with a derived ID, and is refused as an unreadable body once
 /// the prompt holds one, null included, by name and by position.
 #[test]
 fn a_waiting_prompts_id_requires_format_seven() {
@@ -2305,7 +2271,7 @@ fn a_waiting_prompts_id_requires_format_seven() {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let queued = snapshot_of(&adopted(&golden)).queued_prompts;
         assert_eq!(queued.len(), 1);
-        assert_eq!(queued[0].prompt_id, None);
+        assert!(queued[0].prompt_id.starts_with("held-"));
         for id in [Value::Null, json!("prompt-2")] {
             let mut body = body_of(&golden);
             body["driver"]["queued"][0]["prompt_id"] = id.clone();
@@ -2326,8 +2292,8 @@ fn a_waiting_prompts_id_requires_format_seven() {
     body["driver"]["queued"][0] = json!(["then run the tests", [], []]);
     assert_eq!(
         snapshot_of(&adopted(&blob_of(&body))).queued_prompts[0].prompt_id,
-        None,
-        "premise: this format reads a positional entry"
+        "prompt-2",
+        "the prompt record supplies the ID for a positional entry without one"
     );
 }
 
@@ -2402,14 +2368,9 @@ fn questions_require_format_eight() {
 fn a_hostile_waiting_question_is_refused() {
     let good = body_of(&questions_fixture())["driver"].clone();
     let refusal = |driver: Value| {
-        restore_driver(
-            AgentKind::AntigravityAcp,
-            "acp",
-            driver,
-            QueuedPromptIds::starting_at_one(),
-        )
-        .err()
-        .map(|error| error.to_string())
+        restore_driver(AgentKind::AntigravityAcp, "acp", driver)
+            .err()
+            .map(|error| error.to_string())
     };
     assert_eq!(refusal(good.clone()), None, "premise");
     let first = |path: &'static str, value: Value| -> Break {
@@ -2569,12 +2530,7 @@ fn saved_suggestions_must_already_have_normalized_line_breaks() {
         if let Some(format) = format {
             kind["format"] = json!(format);
         }
-        restore_driver(
-            AgentKind::AntigravityAcp,
-            "acp",
-            driver,
-            QueuedPromptIds::starting_at_one(),
-        )
+        restore_driver(AgentKind::AntigravityAcp, "acp", driver)
     };
     restore(None, "Subject\n\nBody").expect("plain text keeps its blank line");
     let refused = |format, separator| {
@@ -2641,8 +2597,8 @@ fn waiting_questions_survive_a_checkpoint() {
 }
 
 /// Why: the app that sent a waiting prompt recognizes it after a supervisor
-/// restart by its ID alone (R-A70GF), since the queue's own ids are minted
-/// afresh (R-ACCKR). Its later echo has to name the same prompt.
+/// restart by its ID alone (R-A70GF).
+/// Its later echo has to name the same prompt.
 ///
 /// Specified: a checkpoint of a turn with one prompt waiting restores to a
 /// core that lists that prompt with the ID it was sent with, and shows the
@@ -2654,10 +2610,7 @@ fn a_queued_prompts_id_survives_adoption() {
     let mut core = adopted(&encode(before.checkpoint_body()));
     let snapshot = snapshot_of(&core);
     assert_eq!(snapshot.queued_prompts.len(), 1);
-    assert_eq!(
-        snapshot.queued_prompts[0].prompt_id.as_deref(),
-        Some("prompt-2")
-    );
+    assert_eq!(snapshot.queued_prompts[0].prompt_id.as_str(), "prompt-2");
     let echoed = |core: &Core| -> Vec<Option<String>> {
         snapshot_of(core)
             .transcript
@@ -2703,7 +2656,6 @@ fn a_damaged_prompt_id_costs_one_event_or_the_checkpoint() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver,
-            QueuedPromptIds::starting_at_one(),
         )
     };
     assert!(restore(&clean).is_ok(), "premise");
@@ -2792,12 +2744,9 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
 #[test]
 fn a_failed_load_restores_only_known_finish_times() {
     use farhelm_proto::direct_agent::StopReason;
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("a direct kind");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+            .expect("a direct kind");
     let finish = |turn, finished_at_ms| DirectAgentOutput::TurnFinished {
         turn,
         stop_reason: StopReason::EndTurn,
@@ -2926,7 +2875,6 @@ fn override_fields_require_format_four() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver,
-            QueuedPromptIds::starting_at_one(),
         )
         .expect("older driver");
         assert_eq!(driver.settled_config_overrides(), None);
@@ -2979,7 +2927,6 @@ fn override_ids_must_fit_the_stream() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver,
-            QueuedPromptIds::starting_at_one(),
         )
     };
     assert!(restore(&good).is_ok());
@@ -3099,54 +3046,26 @@ fn a_driver_state_must_fit_its_headers_format() {
     }
 
     assert!(
-        restore_driver(
-            AgentKind::AntigravityAcp,
-            "acp",
-            older["driver"].clone(),
-            QueuedPromptIds::starting_at_one()
-        )
-        .is_ok(),
+        restore_driver(AgentKind::AntigravityAcp, "acp", older["driver"].clone()).is_ok(),
         "premise"
     );
     for field in ["id", "key"] {
         let mut bad = body["driver"].clone();
         bad["calls"][0][field] = json!("call\u{1}");
         assert!(
-            restore_driver(
-                AgentKind::AntigravityAcp,
-                "acp",
-                bad,
-                QueuedPromptIds::starting_at_one()
-            )
-            .is_err(),
+            restore_driver(AgentKind::AntigravityAcp, "acp", bad).is_err(),
             "a call's {field}"
         );
     }
     let mut bad_legacy = older["driver"].clone();
     bad_legacy["open_tools"] = json!([""]);
-    assert!(
-        restore_driver(
-            AgentKind::AntigravityAcp,
-            "acp",
-            bad_legacy,
-            QueuedPromptIds::starting_at_one()
-        )
-        .is_err()
-    );
+    assert!(restore_driver(AgentKind::AntigravityAcp, "acp", bad_legacy).is_err());
     let mut too_many = body["driver"].clone();
     too_many["calls"] = json!(vec![
         json!({ "key": "k", "id": "i", "running": false });
         257
     ]);
-    assert!(
-        restore_driver(
-            AgentKind::AntigravityAcp,
-            "acp",
-            too_many,
-            QueuedPromptIds::starting_at_one()
-        )
-        .is_err()
-    );
+    assert!(restore_driver(AgentKind::AntigravityAcp, "acp", too_many).is_err());
 }
 
 /// Why: a running agent host outlives the supervisor that wrote its
@@ -3170,7 +3089,6 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
-        QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
     let mut core = Core::restore(restored, 0, driver, protocol).expect("consistent prompt state");
@@ -3244,7 +3162,6 @@ fn a_request_adopted_without_its_action_offers_only_a_refusal() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver.clone(),
-            QueuedPromptIds::starting_at_one(),
         )
         .expect("driver");
         let mut core =
@@ -3303,7 +3220,6 @@ fn a_request_about_a_call_running_across_adoption_is_cancelled() {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
-        QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
     let mut core = Core::restore(restored, 0, driver, protocol).expect("consistent prompt state");
@@ -3376,12 +3292,9 @@ fn corrupted_and_truncated_blobs_never_panic() {
 /// A fresh core whose agent opened conversation `s1` and is in its first
 /// turn, with nothing else said.
 fn turn_core() -> Core {
-    let (driver, protocol) = new_driver(
-        AgentKind::AntigravityAcp,
-        crate::direct_agent::TEST_RUN_TAG,
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("a direct kind");
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+            .expect("a direct kind");
     let mut core = Core::fresh(
         LaunchPlan {
             conversation: None,
@@ -3427,7 +3340,6 @@ fn adopted(blob: &[u8]) -> Core {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
-        QueuedPromptIds::starting_at_one(),
     )
     .expect("driver");
     Core::restore(restored, 0, driver, protocol).expect("consistent prompt state")

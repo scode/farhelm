@@ -343,7 +343,7 @@ pub(crate) enum Item {
         attachments: Vec<String>,
         recordings: Vec<PromptRecording>,
         /// The ID the app that sent it gave it, which tells that app the prompt arrived ([`Transcript::has_prompt`]).
-        /// `None` for a launch's first prompt, replayed history and rows saved before prompts had IDs.
+        /// `None` for replayed history and rows saved before prompts had IDs.
         prompt_id: Option<String>,
     },
     /// The agent's visible reply, consecutive deltas joined.
@@ -465,12 +465,6 @@ pub(crate) struct Transcript {
     /// one leaves the held one alone. The agent ending, or its run failing or losing its session, also empties it
     /// here, since nothing held can reach the agent then; the supervisor's own update says so in the same step.
     held: Vec<QueuedPrompt>,
-    /// A `UserPrompt` came while the agent starts, and the one event after it has not yet said what it was. While
-    /// starting, a `UserPrompt` is either a `session/load` replaying the conversation's history or a prompt sent as the
-    /// agent becomes ready, and only the latter is followed at once by its `TurnStarted` (R-6A50T). An interrupt
-    /// pressed in that gap waits for that next event (R-DBDAA, [`Transcript::settling_startup_prompt`]); any next
-    /// event ends the gap.
-    settling: bool,
     meta: SessionMeta,
     /// Where the agent's protocol session stands: the last snapshot's, then each live change. `None` before the
     /// first snapshot.
@@ -949,8 +943,6 @@ impl Transcript {
         self.plan = snapshot.plan;
         self.meta = snapshot.meta;
         self.held = snapshot.queued_prompts;
-        // A replayed startup prompt is history the snapshot already accounts for, so none is left undecided.
-        self.settling = false;
         self.turn = snapshot.turn;
         // The waiting requests' records go in only now, after the replay. The replay can hold an earlier request under
         // an ID a waiting one reuses (IDs can repeat after a recovery), and its record must not stand for the waiting
@@ -1173,8 +1165,6 @@ impl Transcript {
             | DirectAgentOutput::OutputGap { .. }
             | DirectAgentOutput::Exited { .. } => false,
         };
-        // Whatever comes next decides a starting agent's `UserPrompt`: only its `TurnStarted` makes it a sent one.
-        self.settling = false;
         match event {
             DirectAgentOutput::Snapshot(_) => {}
             // No row of the transcript: the activity line shows it, from the view's own copy (`view`).
@@ -1201,12 +1191,7 @@ impl Transcript {
                 recordings,
                 prompt_id,
             } => {
-                // A starting agent's prompt may be a load's replay, which only the next event can tell
-                // ([`Transcript::settling`]). It never touches the held list: a held prompt that goes to the agent
-                // leaves it by the queue update before its echo.
-                if self.phase == Some(DirectAgentPhase::Starting) {
-                    self.settling = true;
-                }
+                // Only a queue update changes the held list here (R-6A50T).
                 // The prompt takes away the row of an empty turn right before it. That is no output that left.
                 if !self.replaying && self.newest().is_some_and(|last| self.ends_empty(last)) {
                     self.fold_rows -= 1;
@@ -1695,24 +1680,14 @@ impl Transcript {
         &self.held
     }
 
-    /// Whether the last live event was a prompt during startup. Only the very next event can distinguish a prompt
-    /// sent as the agent became ready from a load's history (R-6A50T). A snapshot ends that ambiguity for its own
-    /// replay, even if the replay ends with a prompt.
-    pub(crate) fn settling_startup_prompt(&self) -> bool {
-        self.settling
-    }
-
     /// Whether the supervisor has the prompt sent as `id`, held or gone to the agent: what a prompt cut off by a
     /// reattach is settled by (R-A70GF). `false` proves nothing by itself, since a trim, a `/clear` or a Restart can
     /// take the row away.
     pub(crate) fn has_prompt(&self, id: &str) -> bool {
-        let held = self.held.iter().map(|prompt| &prompt.prompt_id);
-        let sent = self.items.iter().filter_map(|item| match item {
-            Item::Prompt { prompt_id, .. } => Some(prompt_id),
-            _ => None,
-        });
-        held.chain(sent)
-            .any(|prompt_id| prompt_id.as_deref() == Some(id))
+        self.held.iter().any(|p| p.prompt_id == id)
+            || self.items.iter().any(
+                |item| matches!(item, Item::Prompt { prompt_id: Some(sent), .. } if sent == id),
+            )
     }
 
     /// The most recent known action for the running turn. A prompt can start a new turn while earlier commands
@@ -6381,13 +6356,7 @@ mod tests {
         ] {
             let mut transcript = Transcript::default();
             transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
-                queued_prompts: vec![QueuedPrompt {
-                    id: 1,
-                    text: "a".into(),
-                    attachments: Vec::new(),
-                    recordings: Vec::new(),
-                    prompt_id: None,
-                }],
+                queued_prompts: queue(&["a"], 1),
                 ..match snapshot(Vec::new()) {
                     DirectAgentOutput::Snapshot(snapshot) => snapshot,
                     _ => unreachable!("snapshot() makes a snapshot"),
@@ -6416,11 +6385,16 @@ mod tests {
             .iter()
             .zip(first..)
             .map(|(text, id)| QueuedPrompt {
-                id,
+                checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
+                    text,
+                    &[],
+                    &[],
+                    Some(&id.to_string()),
+                ),
                 text: (*text).into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
-                prompt_id: None,
+                prompt_id: id.to_string(),
             })
             .collect()
     }
@@ -6437,23 +6411,17 @@ mod tests {
     /// Why: R-6A50T. The supervisor tells every change to its queue with a queue update, a prompt it sends included,
     /// so the held list must never be settled by matching a prompt's text: while the agent starts, a `UserPrompt` may be
     /// a `session/load` replaying history, and a launch prompt is sent apart from the queue, either of which can share a
-    /// held prompt's text. Taking a held prompt off for one would show the queue emptier than it is. What still hangs on
-    /// a starting agent's `UserPrompt` is whether an interrupt pressed right after it waits for the next event (R-DBDAA).
-    ///
-    /// Spec: a starting snapshot holding `a` and `b`; a `UserPrompt` for `b` leaves the prompt undecided until the next
-    /// event, a reply, and leaves both held; a `UserPrompt` for `b`, then one for `a`, then `TurnStarted` leaves both
-    /// held; a queue update listing only `b` then leaves `b`.
+    /// held prompt's text. A replay and then a turn with the same words both leave the queue alone until
+    /// a queue update says otherwise.
     #[test]
     fn a_prompt_with_a_held_prompts_text_leaves_the_held_list_alone() {
         let mut transcript = Transcript::default();
         transcript.apply(holding(DirectAgentPhase::Starting, &["a", "b"]));
         transcript.apply(prompt("b"));
-        assert!(transcript.settling_startup_prompt());
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
             observed_at_ms: None,
             text: "earlier".into(),
         });
-        assert!(!transcript.settling_startup_prompt());
         assert_eq!(held_texts(&transcript), ["a", "b"]);
         transcript.apply(prompt("b"));
         transcript.apply(prompt("a"));
@@ -6503,7 +6471,7 @@ mod tests {
         assert_eq!(held_texts(&transcript), ["b", "c"]);
         transcript.apply(DirectAgentOutput::QueueUpdated {
             prompts: queue(&["c"], 3),
-            retracted: Some(2),
+            retracted: Some("2".into()),
         });
         assert_eq!(held_texts(&transcript), ["c"]);
         transcript.apply(DirectAgentOutput::QueueUpdated {

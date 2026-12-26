@@ -579,6 +579,10 @@ retired: R-KCWCF
   draft. Escape shows each step, so nobody withdraws a question by one reflex. Its stop may refuse a permission request
   without the 400 ms pause, since refusing is the safe answer. A stop that doesn't work now says so and names Restart,
   where before the turn just ran on. Source: `efforts/direct-agent-slash-and-clear.md`, plan `stop-first-then-clear`.
+- 2026-12-24 (R-ATSYP): One press of Escape takes back a message even if the app hasn't heard that it is waiting yet.
+  This supersedes the `stop-first-then-clear` choice to require a second press in that case. The supervisor knows
+  whether the message is waiting or running when it gets the stop, so the user needn't wait for a round trip to find out
+  which. Source: plan `keep-typed-messages`.
 - 2026-12-23 (R-N40W8, R-WSGMQ, R-Y35VV): the maintainer chose to treat any waiting agent approval card as covering a
   direct agent's ask bar, and approved the wording of all three rules. A card is drawn over the session without taking
   focus, so it could hide the bar while the 400 ms guard ran out underneath, and a key then approved a request the user

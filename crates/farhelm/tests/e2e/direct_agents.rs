@@ -40,7 +40,7 @@ use crate::direct_viewer::{DirectViewer, flatten};
 use crate::harness::*;
 use farhelm_helm::CreateExtras;
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, PromptRecording,
+    DirectAgentInput, DirectAgentOutput, IfWaiting, NoticeKind, PermissionOutcome, PromptRecording,
     QuestionAction, QuestionAnswer, QuestionFieldKind, QuestionOutcome, QuestionRequest,
     QuestionValue, QueuedPrompt, StopReason, StopTarget, ToolKind, ToolOutcome,
 };
@@ -1397,30 +1397,23 @@ fn queued_texts(prompts: Option<&[QueuedPrompt]>) -> Vec<&str> {
         .collect()
 }
 
-/// What `prompts` say apart from the supervisor's queue ids: each one's
-/// text, attachments and the ID its sender gave it. A queue restored from a
-/// checkpoint keeps these and takes new queue ids (R-ACCKR).
-fn contents(prompts: &[QueuedPrompt]) -> Vec<(&str, &[String], Option<&str>)> {
-    prompts
-        .iter()
-        .map(|prompt| {
-            (
-                prompt.text.as_str(),
-                prompt.attachments.as_slice(),
-                prompt.prompt_id.as_deref(),
-            )
-        })
-        .collect()
+/// Escape on a prompt shown waiting must leave its turn alone if the queue has moved on.
+fn take_back(prompt: &QueuedPrompt) -> DirectAgentInput {
+    DirectAgentInput::Stop {
+        target: StopTarget::Queued {
+            prompt_id: prompt.prompt_id.clone(),
+        },
+    }
 }
 
 /// The queue updates in `events`, each as its whole list and the id it
 /// names as taken back.
-fn queue_updates(events: &[DirectAgentOutput]) -> Vec<(&[QueuedPrompt], Option<u64>)> {
+fn queue_updates(events: &[DirectAgentOutput]) -> Vec<(&[QueuedPrompt], Option<&str>)> {
     events
         .iter()
         .filter_map(|event| match event {
             DirectAgentOutput::QueueUpdated { prompts, retracted } => {
-                Some((prompts.as_slice(), *retracted))
+                Some((prompts.as_slice(), retracted.as_deref()))
             }
             _ => None,
         })
@@ -1596,10 +1589,9 @@ async fn answer(
 /// Spec (R-ATSYP, R-ACCKR, R-ZE9PQ): prompts the supervisor
 /// queues outlive the viewer that sent them and the supervisor itself. A
 /// viewer that attaches after the sender went away gets the same queue in
-/// its snapshot, queue ids included. After a supervisor restart the queue is
+/// its snapshot. After a supervisor restart the queue is
 /// restored from the agent host's checkpoint with the same texts,
-/// attachments and sender's IDs (R-QEZRK) in the same order, under fresh
-/// queue ids that no earlier snapshot or update named. Once the question
+/// attachments and prompt IDs (R-QEZRK) in the same order. Once the question
 /// holding the queue is answered, the agent receives the prompts in the
 /// order they were sent, the attached file with its prompt, and never the
 /// prompt taken back before the restart. The recording description follows the attachment from the
@@ -1613,9 +1605,7 @@ async fn answer(
 /// later. A supervisor restart (an update, a crash) is the harder case:
 /// only the host's checkpoint carries the queue across it. It keeps the
 /// senders' IDs, which is how an app that reconnects finds its own prompt
-/// again (R-A70GF), but not the queue ids (R-ACCKR), so the restored prompts
-/// must be numbered afresh rather than answer to ids an earlier viewer was
-/// given.
+/// again (R-A70GF).
 ///
 /// Readiness: a prompt joining the queue reaches viewers without waiting
 /// for a checkpoint, so the test takes the newest prompt back before the
@@ -1628,11 +1618,6 @@ async fn answer(
 /// restart. The runtime's tests check the order
 /// (`a_retraction_reaches_viewers_once_a_checkpoint_holds_it`,
 /// `an_attach_waits_for_a_retraction_to_be_saved`).
-///
-/// The restarted supervisor runs in this same process, whose id counter
-/// carries on, so a fresh id differs from every earlier one here; a new
-/// supervisor process starts counting again, which is why a viewer takes
-/// ids only from its latest snapshot or update.
 #[farhelm_testtrace::test]
 async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
     let h = direct_harness().await;
@@ -1684,25 +1669,23 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
     assert_eq!(held[0].recordings, recordings);
     assert_eq!(
         held.iter()
-            .map(|prompt| prompt.prompt_id.as_deref())
+            .map(|prompt| prompt.prompt_id.as_str())
             .collect::<Vec<_>>(),
         [
-            Some("id of text queued-one"),
-            Some("id of text queued-two"),
-            Some("id of text queued-three"),
-            Some("id of text taken-back"),
+            "id of text queued-one",
+            "id of text queued-two",
+            "id of text queued-three",
+            "id of text taken-back",
         ],
         "the queue names each prompt by the ID it was sent with"
     );
-    let newest = held[3].id;
-    viewer
-        .input(2, &DirectAgentInput::RetractQueued { id: newest })
-        .await;
+    let newest = &held[3];
+    viewer.input(2, &take_back(newest)).await;
     viewer
         .until("the retraction, shown once saved", |viewer| {
             queue_updates(viewer.on(2))
                 .iter()
-                .any(|(_, retracted)| *retracted == Some(newest))
+                .any(|(_, retracted)| *retracted == Some(newest.prompt_id.as_str()))
         })
         .await;
     let saved = queue_shown(viewer.on(2)).expect("shown").to_vec();
@@ -1723,18 +1706,9 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
     let mut restored = DirectViewer::connect(&h.sup).await;
     restored.attach(&session.id, 4).await;
     let after_restart = restored.queue_at_attach(4);
-    assert_eq!(after_restart[0].recordings, recordings);
     assert_eq!(
-        contents(&after_restart),
-        contents(&saved),
-        "the restored queue asks the same, in the same order"
-    );
-    let earlier: Vec<u64> = held.iter().map(|prompt| prompt.id).collect();
-    assert!(
-        after_restart
-            .iter()
-            .all(|prompt| prompt.id != 0 && !earlier.contains(&prompt.id)),
-        "restored prompts take fresh ids: before {earlier:?}, after {after_restart:?}"
+        after_restart, saved,
+        "the restored queue keeps the same IDs, contents and order"
     );
     let asked = restored.pending_at_attach(4);
     assert_eq!(
@@ -1776,11 +1750,11 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;
 }
 
-/// Spec (R-HCKBW, R-ACCKR, R-ZE9PQ): `RetractQueued` naming the newest
+/// Spec (R-HCKBW, R-ACCKR, R-ZE9PQ): a stop naming the newest
 /// queued prompt takes it out of the queue: the viewer gets one queue
 /// update naming it as taken back and listing the rest, with no warning,
 /// and a viewer attaching afterwards gets the queue without it. A
-/// `RetractQueued` naming a prompt that has meanwhile gone to the agent
+/// stop aimed at a queued prompt that has meanwhile gone to the agent
 /// does nothing: no queue update, no warning, no cancel sent to the agent,
 /// and the turn that prompt started runs on to its own end, finished
 /// rather than cancelled.
@@ -1813,14 +1787,12 @@ async fn a_retraction_takes_back_the_newest_prompt_and_a_stale_one_changes_nothi
     let (first, second) = (held[0].clone(), held[1].clone());
 
     let before = viewer.on(2).len();
-    viewer
-        .input(2, &DirectAgentInput::RetractQueued { id: second.id })
-        .await;
+    viewer.input(2, &take_back(&second)).await;
     viewer
         .until("the retraction", |viewer| {
             queue_updates(&viewer.on(2)[before..])
                 .iter()
-                .any(|(_, retracted)| *retracted == Some(second.id))
+                .any(|(_, retracted)| *retracted == Some(second.prompt_id.as_str()))
         })
         .await;
     // The update can arrive before the rest of what the retraction caused:
@@ -1829,7 +1801,10 @@ async fn a_retraction_takes_back_the_newest_prompt_and_a_stale_one_changes_nothi
     let live = behind_barriers(&mut viewer, 2, before, "pro").await;
     assert_eq!(
         queue_updates(&live),
-        [(std::slice::from_ref(&first), Some(second.id))],
+        [(
+            std::slice::from_ref(&first),
+            Some(second.prompt_id.as_str())
+        )],
         "one update takes back the newest prompt and keeps the other: {live:?}"
     );
     let refused = warnings(&live);
@@ -1885,9 +1860,7 @@ async fn a_retraction_takes_back_the_newest_prompt_and_a_stale_one_changes_nothi
     );
 
     let before = viewer.on(3).len();
-    viewer
-        .input(3, &DirectAgentInput::RetractQueued { id: first.id })
-        .await;
+    viewer.input(3, &take_back(&first)).await;
     // The first barrier switched the model to pro, so this one switches it
     // back, or no update would show.
     let live = behind_barriers(&mut viewer, 3, before, "flash").await;
@@ -1989,18 +1962,38 @@ async fn a_busy_clear_is_refused_and_keeps_the_waiting_prompt() {
 /// `/clear` after them opens a new conversation, which detaches the viewer.
 /// The agent never gets the prompt taken back.
 ///
-/// Why: `/clear` may only refuse a busy agent because the user can always
-/// stop it first.
+/// Why: the user can press Escape before the queue update reaches the app.
+/// One press still takes that prompt back, leaving the older turn for the next press.
 #[farhelm_testtrace::test]
 async fn taking_back_and_stopping_clears_the_way_for_a_clear() {
     let h = direct_harness().await;
     let fake = FakeAcp::new();
     let (session, mut viewer) = session_held_by_a_question(&h, &fake, "stop-me", 2).await;
-    let queued = queue(&mut viewer, 2, &[("text taken-back", &[])]).await;
-
+    let prompt = prompt_input("text taken-back", &[]);
+    let DirectAgentInput::SendPrompt { ref prompt_id, .. } = prompt else {
+        unreachable!()
+    };
+    viewer.input(2, &prompt).await;
     viewer
-        .input(2, &DirectAgentInput::RetractQueued { id: queued[0].id })
+        .input(
+            2,
+            &DirectAgentInput::Stop {
+                target: StopTarget::Prompt {
+                    prompt_id: prompt_id.clone(),
+                    if_waiting: Some(IfWaiting::TakeBack),
+                },
+            },
+        )
         .await;
+    viewer
+        .until("the saved take-back before the second press", |viewer| {
+            queue_updates(viewer.on(2))
+                .iter()
+                .any(|(_, retracted)| *retracted == Some(prompt_id.as_str()))
+        })
+        .await;
+    assert_eq!(fake.calls("session/cancel"), 0, "{}", fake.received());
+    assert_eq!(queued_texts(queue_shown(viewer.on(2))), Vec::<&str>::new());
     viewer
         .input(
             2,

@@ -54,7 +54,8 @@
     ],
     "queued_prompts": [
       {
-        "id": 1,
+        "checkpoint_bytes": 46,
+        "prompt_id": "held-legacy-0",
         "text": "then run the tests"
       }
     ],

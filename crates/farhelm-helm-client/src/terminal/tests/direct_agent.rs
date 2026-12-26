@@ -523,15 +523,17 @@ async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
         )
         .await;
         until_agent(&mut events, DirectAgentEvent::ReplayComplete).await;
-        handle.input(
-            Attachment(1),
-            vec![prompt("stale"), DirectAgentInput::RetractQueued { id: 1 }],
-        );
+        let take_back = |id: &str| DirectAgentInput::Stop {
+            target: StopTarget::Queued {
+                prompt_id: id.into(),
+            },
+        };
+        handle.input(Attachment(1), vec![prompt("stale"), take_back("first")]);
         handle.input(
             Attachment(2),
             vec![
                 prompt("one"),
-                DirectAgentInput::RetractQueued { id: 2 },
+                take_back("second"),
                 DirectAgentInput::Stop {
                     target: StopTarget::Turn { turn: 1 },
                 },
@@ -551,7 +553,7 @@ async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
             frames,
             [
                 prompt("one"),
-                DirectAgentInput::RetractQueued { id: 2 },
+                take_back("second"),
                 DirectAgentInput::Stop {
                     target: StopTarget::Turn { turn: 1 },
                 }

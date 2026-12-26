@@ -152,16 +152,15 @@ use farhelm_proto::direct_agent::{
     ActiveTurn, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption,
     ContextUsage, DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LIST,
     DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
-    DirectAgentOutput, ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption,
-    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
-    PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta, StopReason,
-    StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn,
+    DirectAgentOutput, IfWaiting, ModeInfo, NoticeKind, PendingChange, PendingKind,
+    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
+    PlanStatus, PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta,
+    StopReason, StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
-use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
 use super::checkpoint::{
     FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9,
@@ -1488,25 +1487,18 @@ pub(crate) struct AcpDriver {
     adapter: &'static dyn AcpAdapter,
     /// A launch's first send has no viewer to supply its ID.
     initial_id: String,
-    ids: QueuedPromptIds,
 }
 
 impl AcpDriver {
     /// A driver with nothing sent yet, for a run tagged `run_tag`
     /// ([`AcpState::run_tag`]): the caller picks a random one per run
-    /// (`super::fresh_run_tag`), and a test a fixed one. The prompts it
-    /// queues take their ids from `ids`.
-    pub(crate) fn new(
-        adapter: &'static dyn AcpAdapter,
-        run_tag: u64,
-        ids: QueuedPromptIds,
-    ) -> Self {
+    /// (`super::fresh_run_tag`), and a test a fixed one.
+    pub(crate) fn new(adapter: &'static dyn AcpAdapter, run_tag: u64) -> Self {
         AcpDriver {
             state: AcpState::new(run_tag),
             line_end: 0,
             adapter,
             initial_id: format!("initial-{run_tag:016x}"),
-            ids,
         }
     }
 
@@ -1531,18 +1523,11 @@ impl AcpDriver {
     /// sessions stay readable, transcript and all. The run then sends
     /// nothing that carries the ID ([`Self::conversation_fits`]).
     ///
-    /// Every prompt the state holds gets a fresh id from `ids`, oldest
-    /// first ([`PromptQueue`]).
-    ///
     /// Parts that contradict each other are refused too
     /// ([`consistency_refusal`]): no build ever saved them, and a run
     /// continued from one could send its launch prompt twice or into an
     /// open turn.
-    pub(crate) fn restore(
-        adapter: &'static dyn AcpAdapter,
-        saved: Value,
-        ids: QueuedPromptIds,
-    ) -> Result<Self, String> {
+    pub(crate) fn restore(adapter: &'static dyn AcpAdapter, saved: Value) -> Result<Self, String> {
         let mut state: AcpState =
             serde_json::from_value(saved).map_err(|error| error.to_string())?;
         let bounds = [
@@ -1747,7 +1732,7 @@ impl AcpDriver {
                 "{retained} bytes of kept tool call actions, over {MAX_RETAINED_ACTION_BYTES}"
             ));
         }
-        state.queued.restore(ids)?;
+        state.queued.restore()?;
         let mut seen = std::collections::HashSet::new();
         let mut previous = None;
         for p in &state.prompt_requests {
@@ -1825,7 +1810,6 @@ impl AcpDriver {
             state,
             line_end: 0,
             adapter,
-            ids,
         })
     }
 
@@ -1982,7 +1966,7 @@ impl AcpDriver {
 
     /// Tell viewers the queue as it now stands (R-6A50T), naming the prompt
     /// a viewer took back when that is what changed it.
-    fn queue_changed(&self, retracted: Option<u64>, out: &mut Effects) {
+    fn queue_changed(&self, retracted: Option<String>, out: &mut Effects) {
         out.event(DirectAgentOutput::QueueUpdated {
             prompts: self.state.queued.listing(),
             retracted,
@@ -3619,6 +3603,16 @@ impl AcpDriver {
     // user pressed a key at something that ended on its own, and whatever
     // took its place was not what they asked to stop.
 
+    /// Only a real removal needs a checkpoint. A late press already has
+    /// a queue update on its way and must leave the turn alone.
+    fn take_back(&mut self, prompt_id: String, out: &mut Effects) {
+        if self.state.queued.retract(&prompt_id) {
+            out.taken_back = Some(prompt_id.clone());
+            out.queue_removed = true;
+            self.queue_changed(Some(prompt_id), out);
+        }
+    }
+
     fn stop(
         &mut self,
         target: StopTarget,
@@ -3628,22 +3622,29 @@ impl AcpDriver {
     ) -> Result<(), String> {
         match target {
             StopTarget::Turn { turn } => self.stop_turn(turn, now_ms, out),
+            StopTarget::Queued { prompt_id } => {
+                self.take_back(prompt_id, out);
+                Ok(())
+            }
             StopTarget::Prompt {
                 prompt_id,
                 if_waiting,
-            } => {
+            } if self.queued(&prompt_id) => {
+                match if_waiting {
+                    Some(IfWaiting::TakeBack) => self.take_back(prompt_id, out),
+                    Some(IfWaiting::Turn(turn)) => return self.stop_turn(turn, now_ms, out),
+                    None => {}
+                }
+                Ok(())
+            }
+            StopTarget::Prompt { prompt_id, .. } => {
                 let started = self
                     .state
                     .turn
                     .as_ref()
                     .filter(|turn| turn.prompt_id.as_ref() == Some(&prompt_id))
                     .map(|turn| turn.turn);
-                let waits = self
-                    .state
-                    .queued
-                    .iter()
-                    .any(|held| held.prompt_id.as_ref() == Some(&prompt_id));
-                match started.or(if_waiting.filter(|_| waits)) {
+                match started {
                     Some(turn) => self.stop_turn(turn, now_ms, out),
                     None => Ok(()),
                 }
@@ -5668,7 +5669,7 @@ impl DirectAgentDriver for AcpDriver {
                         recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
                         prompt_id,
                     };
-                    self.state.queued.enqueue(prompt, self.ids)?;
+                    self.state.queued.enqueue(prompt)?;
                     self.queue_changed(None, out);
                     self.send_queued(now_ms, out);
                     return Ok(());
@@ -5797,19 +5798,6 @@ impl DirectAgentDriver for AcpDriver {
                 Ok(())
             }
             DirectAgentInput::NewConversation => self.clear(plan, out),
-            // Taking a prompt back sends the agent nothing and works in any
-            // phase. One already gone (sent or dropped) leaves
-            // nothing to do and nothing to say: the press that sent this
-            // raced the queue moving on, and the viewer already has, or is
-            // about to get, the update showing why (R-HCKBW).
-            DirectAgentInput::RetractQueued { id } => {
-                if let Some(prompt) = self.state.queued.retract(id) {
-                    out.taken_back = prompt.prompt_id;
-                    out.queue_removed = true;
-                    self.queue_changed(Some(id), out);
-                }
-                Ok(())
-            }
             // The submission's ID names it only in a refusal, which the
             // attachment it came on writes (`service::direct_stream`).
             DirectAgentInput::RespondQuestion {
@@ -6329,6 +6317,10 @@ impl DirectAgentDriver for AcpDriver {
 
     fn queued_prompts(&self) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
         self.state.queued.listing()
+    }
+
+    fn queued(&self, prompt_id: &str) -> bool {
+        self.state.queued.contains(prompt_id)
     }
 
     /// During a clear, the one request it waits for; its setup goes a step

@@ -142,8 +142,7 @@ impl Refused {
             DirectAgentInput::Stop { .. }
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
-            | DirectAgentInput::SetMode { .. }
-            | DirectAgentInput::RetractQueued { .. } => Refused::Other,
+            | DirectAgentInput::SetMode { .. } => Refused::Other,
             DirectAgentInput::NewConversation => Refused::Clear,
         }
     }
@@ -813,7 +812,7 @@ mod tests {
         let stale = "Farhelm reconnected to the agent before your view updated, so nothing was \
                      sent. Check what the session shows now and try again.";
         for input in [
-            DirectAgentInput::RetractQueued { id: 1 },
+            crate::direct_agent::take_back("first"),
             DirectAgentInput::SendPrompt {
                 text: "go on".to_string(),
                 attachments: Vec::new(),

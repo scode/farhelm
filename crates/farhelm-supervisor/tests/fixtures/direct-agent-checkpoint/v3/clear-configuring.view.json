@@ -42,7 +42,8 @@
     "phase": "ready",
     "queued_prompts": [
       {
-        "id": 1,
+        "checkpoint_bytes": 43,
+        "prompt_id": "held-legacy-0",
         "text": "after the clear"
       }
     ],
