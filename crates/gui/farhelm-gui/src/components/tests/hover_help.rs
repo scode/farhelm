@@ -16,7 +16,9 @@ use crate::components::{Button, HoverHelp, Role};
 use crate::host_text::tests::{painted_words, paints_isolated};
 use crate::host_text::{HostSentence, HostText};
 use crate::layers;
-use crate::test_support::{advance, bounds, center, check, frame, keys, open, redraw};
+use crate::test_support::{
+    advance, bounds, center, check, focused, frame, handle, keys, open, open_dialog, redraw,
+};
 
 use super::{tooltip, wait_hover_delay};
 
@@ -1002,6 +1004,48 @@ fn focus_help_goes_with_focus_and_escape_keeps_it_down_until_focus_moves(cx: &mu
         Some("First help".into()),
         "focus moving on brings help back"
     );
+}
+
+/// Why this matters: a press on empty space reaches no control, so help keyboard focus had called up used to stay over
+/// the page after the user had gone back to the mouse. It shows wherever such a press leaves focus alone, as in a
+/// dialog that keeps focus on it; where the press moves focus, the help goes with it.
+///
+/// Specification: in such a dialog, a press on its empty space takes down the focused control's help, and focus stays;
+/// the help stays down however long focus rests there. The same press while the next control's help still waits keeps
+/// that from showing. Focus landing on either control once more shows its help again.
+#[gpui::test]
+fn a_press_on_empty_space_puts_focus_help_away(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| div().into_any_element());
+    let (one, two) = (handle(cx), handle(cx));
+    let controls = vec![("one", one.clone()), ("two", two.clone())];
+    open_dialog(cx, controls, &one);
+    // Inside the panel's padding, over neither button.
+    let empty = bounds(cx, "panel").origin + point(px(4.), px(4.));
+    let press_empty = |cx: &mut VisualTestContext, holder: &gpui::FocusHandle| {
+        cx.simulate_click(empty, Modifiers::none());
+        redraw(cx);
+        assert!(focused(cx, holder), "the dialog kept focus");
+        assert_eq!(tooltip(cx), None, "the press put the help away");
+        wait_hover_delay(cx);
+        redraw(cx);
+        assert_eq!(tooltip(cx), None, "resting focus brings nothing back");
+    };
+    key(cx, "tab");
+    wait_hover_delay(cx);
+    assert!(tooltip(cx).is_some(), "the premise: focus shows help");
+    press_empty(cx, &two);
+
+    key(cx, "shift-tab");
+    advance(cx, layers::HOVER_DELAY / 2);
+    assert_eq!(tooltip(cx), None, "nothing shows before the delay ends");
+    press_empty(cx, &one);
+
+    for (landing, holder) in [("tab", &two), ("shift-tab", &one)] {
+        key(cx, landing);
+        wait_hover_delay(cx);
+        assert!(focused(cx, holder));
+        assert!(tooltip(cx).is_some(), "focus landing again shows help");
+    }
 }
 
 /// Why this matters: the pointer and keyboard focus can each call for help at once, and two tooltips would cover each

@@ -1129,10 +1129,10 @@ fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut A
 // ---- The root's wiring -----------------------------------------------------------------------------------------------
 
 /// Wire a root view's outermost element: Farhelm's key context, the root's focus handle, the focus actions, and the
-/// clicks the moved-on counter and [`last_input_was_keyboard`] watch (key presses they see through the keystroke
-/// interceptor). Clicks are seen through window-wide listeners, because a dialog's veil occludes the root from the
-/// pointer: one for the press, and one for the release, without which [`press_began_after`] would let a held click
-/// through once the user had also touched a key.
+/// clicks the moved-on counter, [`last_input_was_keyboard`] and hover help ([`layers::pointer_pressed`]) watch (key
+/// presses the first two see through the keystroke interceptor). Clicks are seen through window-wide listeners, because
+/// a dialog's veil occludes the root from the pointer: one for the press, and one for the release, without which
+/// [`press_began_after`] would let a held click through once the user had also touched a key.
 pub fn root(element: Div, attachment: &Attachment) -> Div {
     track_raw(element.key_context(actions::CONTEXT), &attachment.root)
         // A menu can take focus between pressing and releasing the trigger.
@@ -1186,6 +1186,9 @@ pub fn root(element: Div, attachment: &Attachment) -> Div {
                             note_input(false, window, cx);
                             let focused = window.focused(cx);
                             note_click(event.button, focused, cx);
+                            // The one place that tells the tooltip about a press, so a press on empty space, which no
+                            // control hears, puts help away as well (R-MJM9P).
+                            layers::pointer_pressed(window, cx);
                         }
                     });
                     // Capture, because a control's click runs in the bubble phase of the same release.

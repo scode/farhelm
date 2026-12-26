@@ -828,7 +828,8 @@ With a layer open, Escape goes to the layer instead. An Escape taken by active d
 editor (R-X7RG1, R-DBDAA) leaves focus help up.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::focus_help_goes_with_focus_and_escape_keeps_it_down_until_focus_moves
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::focus_help_goes_with_focus_and_escape_keeps_it_down_until_focus_moves,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::a_press_on_empty_space_puts_focus_help_away
 
 ### R-42WBP: Pointer and focus share the tooltip
 

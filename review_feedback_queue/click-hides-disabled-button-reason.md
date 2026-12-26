@@ -11,11 +11,11 @@ unavailable. A user who was reading the help and clicks to try anyway sees it va
 
 ## Details
 
-`with_hover_help` (`crates/gui/farhelm-gui/src/components/mod.rs`, about lines 399 to 435) calls
-`layers::pointer_pressed` for any press on a control with help, without asking whether the control is available.
-`pointer_pressed` (`crates/gui/farhelm-gui/src/layers/tooltip.rs:622`) puts the help away and marks the pressed control
-as the one already decided for. After that `settle_hover` (line 659) sees no change, and `hover_moved` (line 535)
-restarts only a wait that is still pending.
+The window-wide press listener in `focus::root` (`crates/gui/farhelm-gui/src/focus.rs`) calls `layers::pointer_pressed`
+for every press, without asking whether a control under it is available. (At the reviewed commit each control's own
+listener in `with_hover_help` made the call.) `pointer_pressed` (`crates/gui/farhelm-gui/src/layers/tooltip.rs:622`)
+puts the help away and marks the pressed control as the one already decided for. After that `settle_hover` (line 659)
+sees no change, and `hover_moved` (line 535) restarts only a wait that is still pending.
 
 The test `a_press_puts_a_controls_help_away_while_the_pointer_rests_on_it`
 (`crates/gui/farhelm-gui/src/components/tests/hover_help.rs`) gives the reason: help came back over the page a Settings
@@ -28,8 +28,8 @@ Suggested bucket: `other`. It is common, but leaving and returning cures it. Con
 observed running.
 
 Possible cover: R-MJM9P (`crates/gui/farhelm-gui/src/layers/CONTRACT.md`) says a press puts away help shown by keyboard
-focus. It says nothing about unavailable controls. `focus-help-stays-after-empty-space-press.md` is about the opposite
-fault, help that stays.
+focus. It says nothing about unavailable controls. The opposite fault, focus help that stayed after a press on empty
+space, is fixed.
 
 This comes from the whole-product user-experience review at the reviewed commit, by source reading. Nothing was built or
 run.
