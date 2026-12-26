@@ -27,7 +27,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [pending] `attachment-lifetime.md` — Specify when temporary attachments go away. (after `temporary-input.md`)
 - [in-flight 8e6896] `mac-tab-away.md` — Move away from Delete with Tab on Mac. (after `confirm-trash-row.md`)
 - [pending] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
-- [complete] `expired-signin.md` — Keep password typing away from the terminal.
+- [landing 2f029d] `expired-signin.md` — Keep password typing away from the terminal.
 - [complete] `busy-template-keys.md` — Keep shortcut typing out of chat during launch. (after `fresh-template-base.md`)
 - [pending] `invalid-template-keys.md` — Keep template entry open after an unexpected key. (after `busy-template-keys.md`)
 - [complete] `new-tab-focus.md` — Direct typing to the new terminal tab immediately.
