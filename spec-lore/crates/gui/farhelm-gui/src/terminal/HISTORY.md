@@ -78,3 +78,4 @@ retired: R-0P8MA
 - 2026-12-24 (R-6YTCT): a dictated recording's upload no longer leaves an interruption notice, because its holder keeps
   the recording; source: triage outcome `failed-voice-upload-loses-recording.md`, executed by the `keep-dictated-speech`
   plan.
+- 2026-12-26 (R-6YTCT): file uploads used to end with their terminal view. See plan `background-file-uploads`.

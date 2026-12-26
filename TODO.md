@@ -218,13 +218,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   also treating trailing non-whitespace bytes after a complete ordinary update on the same line as a damaged message.
   From plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-malformed-requests-and-transcript.md`.
 
-- **Let ordinary file uploads finish across session switches.** Downloads and dictated voice recordings now survive
-  switching sessions, while ordinary file uploads are still cancelled on switch
-  (`review_feedback_queue/session-switch-cancels-running-upload.md`). Let ordinary file uploads finish in the background
-  across session switches, keeping the uploaded path (or the attached file in chat sessions) waiting when you return
-  without typing into an unattended terminal — or fall back to a clearer cancellation notice if background uploads turn
-  out unexpectedly costly. From plan `files-arrive-whole`. Plan: `plans/queue/background-file-uploads.md`.
-
 - **Improve shortened file edits in the chat view: room sharing, omitted-part counts, around-difference excerpts, and
   real pre-cut totals.** Fix the remaining rough edges in how the chat view trims and summarizes large edit tool calls
   in one coordinated follow-up (`review_feedback_queue/cut-diff-shows-untouched-lines-changed.md`; triage

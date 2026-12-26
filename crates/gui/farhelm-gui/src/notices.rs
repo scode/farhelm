@@ -10,10 +10,10 @@
 //! Notifications panel draw the records that the helm pushes to the store. The sound owner decides when to play
 //! status chimes.
 //!
-//! A notice can carry the host values it names. The banners for an interrupted upload, an ended download, an unfinished
-//! copy and a refused tab close keep the title, file names, saved path or host's message as host text, so they
-//! remain safe to draw after the session row and terminal are gone. The one for a host command keeps the host's name as
-//! its row in Hosts shows it.
+//! A notice can carry the host values it names. The banners for an interrupted or failed upload, an ended download,
+//! an unfinished copy and a refused tab close keep the title, file names, saved path or host's message as host text.
+//! They remain safe to draw after the session row and terminal are gone. The one for a host command keeps the host's
+//! name as its row in Hosts shows it.
 
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -55,9 +55,12 @@ pub enum Notice {
     /// environment may exist, so the notice says to check Hosts rather than that nothing launched; its launcher waits
     /// with the draft, offered and withdrawn as [`Notice::LaunchNotStarted`] is.
     EnvironmentLaunchUnknown,
-    /// Files whose upload was cut off and whose session has no terminal in the open pane. The banner
-    /// outlives the terminal and connection that held the upload.
+    /// Files whose upload was cut off with no surface to report it (R-DYVZK). The banner outlives the
+    /// session and connection that held the uploads.
     InterruptedUpload(Rc<InterruptedUploads>),
+    /// One file failed while its upload strip was hidden or dimmed (R-EDBS2). The banner is the only report,
+    /// so it stays across resets until dismissed.
+    UploadFailed(Rc<FailedUpload>),
     /// A save into Downloads that ended while the terminal or chat it was started in wasn't the one shown, or was
     /// dimmed under the unavailable card, whose status line would otherwise have said so (R-9XT34). A failure the line
     /// did say comes here too when that card hides it before the user pressed it away. Apart from
@@ -183,6 +186,7 @@ impl Notice {
                     .into()
             }
             Notice::InterruptedUpload(upload) => upload.sentence().accessible_name(),
+            Notice::UploadFailed(upload) => upload.sentence.accessible_name(),
             Notice::DownloadEnded(download) => download.sentence().accessible_name(),
             Notice::CopyInterrupted(copy) => copy.sentence().accessible_name(),
             Notice::KeptRecording(kept) => kept.sentence().accessible_name(),
@@ -219,6 +223,7 @@ impl Notice {
     pub(crate) fn sentence(&self, id: impl Into<ElementId>) -> HostSentence {
         match self {
             Notice::InterruptedUpload(upload) => upload.sentence().with_id(id),
+            Notice::UploadFailed(upload) => upload.sentence.clone().with_id(id),
             Notice::DownloadEnded(download) => download.sentence().with_id(id),
             Notice::CopyInterrupted(copy) => copy.sentence().with_id(id),
             Notice::KeptRecording(kept) => kept.sentence().with_id(id),
@@ -362,6 +367,43 @@ impl InterruptedUploads {
 fn next_occurrence() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// One failed attempt, even when the user tried the same file twice and got the same answer both times (R-HNHN8).
+#[derive(Debug)]
+pub struct FailedUpload {
+    occurrence: u64,
+    sentence: HostSentence,
+}
+
+impl PartialEq for FailedUpload {
+    fn eq(&self, other: &Self) -> bool {
+        self.occurrence == other.occurrence
+    }
+}
+
+impl Eq for FailedUpload {}
+
+impl Hash for FailedUpload {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.occurrence.hash(state);
+    }
+}
+
+impl FailedUpload {
+    /// The uploader supplies the complete message, including the destination when known. Keeping the
+    /// sentence preserves each host value's isolation when the banner draws it (R-V5WP6).
+    pub(crate) fn new(sentence: HostSentence) -> Self {
+        Self {
+            occurrence: next_occurrence(),
+            sentence,
+        }
+    }
+
+    /// Dismiss follows this attempt across redraws and resets.
+    pub(crate) fn key(&self) -> u64 {
+        self.occurrence
+    }
 }
 
 /// What stopped a copy. A local refusal stays app text. A message from the host must stay escaped even when the

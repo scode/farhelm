@@ -88,6 +88,7 @@ use crate::session::{self, ObservingCurrent, PerSession};
 use crate::session_list::availability::{SessionAction, SessionAvailability, offers_replace_with};
 use crate::session_list::replace_yolo::Surface;
 use crate::session_list::{self, menu, outcome, replace, restart};
+use crate::terminal::attachments;
 use crate::theme::{self, metrics};
 use crate::{launcher, local_state};
 
@@ -126,8 +127,8 @@ fn shown_reason(key: &str, row: &SessionRow, cx: &App) -> Option<Reason> {
     reason(row).filter(|_| !is_restarted(key, cx))
 }
 
-/// Whether the recovery card applies to the open session filed under `key`. It is drawn only while no shell tab is
-/// shown in the main tab's stead (the module docs, "Where").
+/// Whether the recovery card applies to the session filed under `key`, even while the user is elsewhere.
+/// The pane draws it only for the open session's main tab (the module docs, "Where").
 pub(crate) fn shows_row(key: &str, row: &SessionRow, cx: &App) -> bool {
     shown_reason(key, row, cx).is_some()
 }
@@ -361,6 +362,7 @@ fn text(row: &SessionRow) -> HostSentence {
 /// opens nothing, coming back complete and empty.
 ///
 /// It also notifies while the pane's own map still parks a set for a session that is over, so the pane drops it.
+/// It interrupts uploads directly, since a card can apply to a session the pane no longer has a view for.
 pub(super) struct Follow {
     /// The pane this follows the store for.
     pane: WeakEntity<SessionPane>,
@@ -405,6 +407,13 @@ impl Follow {
     /// returned, so the pane is never being updated.
     fn check(&mut self, cx: &mut Context<Self>) {
         forget_settled(cx);
+        // A session can have an upload with no mounted or parked view left to see the card.
+        // Check even when nothing about the open session changed. Listed shells survive (R-S4T8H).
+        for target in attachments::active_targets(cx) {
+            if target.tab.is_none() && shows(&target.session, cx) {
+                attachments::interrupt(&target, cx);
+            }
+        }
         let now = local_state::selected(cx).map(|key| {
             // One read of the row for both answers, so they describe the same push.
             let row = row(&key, cx);

@@ -894,28 +894,28 @@ impl SessionPane {
     /// A parked set also forgets which terminal the user was last shown, so that the close shortcut waits for the
     /// returning frame, and says in window notices why closing one of its tabs failed ([`TerminalSet::park`]).
     ///
-    /// A session that is already over ([`parking_over`]) is never parked: the sync that parks has already pruned, and
+    /// A session that is already over ([`parking_over`]) is never retained: the sync that parks has already pruned, and
     /// the follower may have made its last check before the selection moved.
     fn park(parked: &mut PerSession<Parking>, previous: Mounted, cx: &mut Context<Self>) {
         let Mounted { key, set, .. } = previous;
         let Some(set) = set else {
             return;
         };
-        if parking_over(&key, cx) {
-            return;
-        }
+        // Even a set we're dropping can outlive the switch in the last frame. An upload finishing
+        // then must leave its path in the strip, never type it into the old terminal (R-FSQB0).
+        set.update(cx, |set, cx| {
+            set.hide_shown_terminal(cx);
+            set.park(cx);
+        });
         let Some(view) = set.read(cx).main().direct_agent().cloned() else {
             return;
         };
-        // A voice upload can finish while this surface is parked, or after a switch back.
         view.update(cx, |view, cx| view.tab_hidden(cx));
-        // A shell tab may be what the set shows, and it can hold a press too.
-        set.update(cx, |set, cx| set.hide_shown_terminal(cx));
+        if parking_over(&key, cx) {
+            return;
+        }
         view.update(cx, |view, cx| view.left_for_another_session(cx));
-        set.update(cx, |set, cx| {
-            set.park(cx);
-            set.set_inert(false, cx)
-        });
+        set.update(cx, |set, cx| set.set_inert(false, cx));
         let parking = parked.current(cx);
         if !view.read(cx).parks_on_switch() {
             if parking.recent.contains(&key)
@@ -945,8 +945,8 @@ impl SessionPane {
     }
 
     /// Forget the visit and attachment together ([`parking_over`]). Prompts a set still held for the run that
-    /// ended go with it, as they do when the open session goes into its card. A dropped set's cut-off uploads go to the
-    /// window's notices as any closed terminal's do (R-DYVZK).
+    /// ended go with it, as they do when the open session goes into its card. Uploads have their own
+    /// lifetime (R-DYVZK). A listed shell tab's upload can outlive both the set and its main surface.
     ///
     /// Reaching the map at all is what drops every parked set after a reset or while the window is inert
     /// ([`PerSession::current`] starts over then), so it comes before anything that could return early.
@@ -968,8 +968,8 @@ impl SessionPane {
         })
     }
 
-    /// Promote interruptions if this connected pane settled without a terminal, or shows the recovery card in the main
-    /// tab's place, which has nowhere to report them. A shown shell tab takes them itself
+    /// Interruptions in other sessions already get window notices. The open session needs one when the connected
+    /// pane settles without a terminal or shows the recovery card. A shown shell tab takes the interruptions itself
     /// (`TerminalSet::take_carried`). Only sync may interpret an absent mount as a failed attempt because a render can
     /// initialize the state before sync tries to mount anything.
     fn report_unmounted_uploads(&self, synced: bool, cx: &mut App) {

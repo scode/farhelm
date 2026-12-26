@@ -399,6 +399,9 @@ means it was deleted elsewhere, and the client moves on as for any removal.
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::the_open_session_rides_outside_a_filter_that_leaves_it_out,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::an_open_session_its_capped_host_cut_away_is_marked_cut_and_the_list_is_not,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_upload_survives_an_unanswered_query_but_not_a_proven_removal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_late_replace_interrupts_the_filtered_sources_upload,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_late_delete_interrupts_the_filtered_sources_upload,
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_selection_moves_only_once_a_complete_listing_shows_it_gone
 
 ### R-G9MQX: What does not unselect the open session

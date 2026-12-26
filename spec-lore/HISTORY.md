@@ -3055,6 +3055,14 @@ retired: R-M5WZD
 - 2026-12-26 (R-FAJVX, R-NY7J3): the maintainer confirmed "Can't download file" for both Download and Open, and "Can't
   copy file" for Copy. Open starts with a download even for a file type that won't open (R-EDXZZ). Source: the
   `file-link-refusal-advice` plan.
+- 2026-12-26 (R-FSQB0, R-DYVZK, R-EDBS2): an ordinary file's upload goes on after a switch to another session or tab, as
+  downloads and dictated recordings already did. If it finishes while the user is away, on return they get the path with
+  Copy and Dismiss or the chip in the chat draft. Leaving used to cancel the upload with a notice. The maintainer asked
+  for this change in a TODO entry and accepted a notice for a failure while away, following the 2026-12-24 decision for
+  downloads (R-9XT34). The alternative was to hold the failure in the strip until the user came back. The landing
+  monitor chose to keep Copy for these paths too, as recorded in the plan. Sources include the TODO from the review of
+  plan `files-arrive-whole`, review finding `session-switch-cancels-running-upload.md` and plan
+  `background-file-uploads`.
 
 ## Notifications and alerts
 

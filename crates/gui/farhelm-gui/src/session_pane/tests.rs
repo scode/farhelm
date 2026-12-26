@@ -4354,8 +4354,9 @@ mod voice {
         );
     }
 
-    /// The card for an ended agent replaces the terminal during an upload. The
-    /// user never left, so the reason must not claim that they did.
+    /// A waiting file gives the upload queue a lifetime of its own. Even if the
+    /// queue sees the card before the terminal does, the kept recording must say
+    /// the agent ended. The file never starts, and gets its own interruption.
     #[gpui::test]
     fn voice_card_during_an_upload_blames_the_agent(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -4363,14 +4364,38 @@ mod voice {
         click(fleet.cx, "voice-send");
         settle(fleet.cx);
         let answer = hand_off(&mut fleet, &mic, 0, false, &mut transfers);
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(terminal_focused(fleet.cx));
+        fleet.cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                vec![file].into(),
+            ))],
+        });
+        fleet.cx.dispatch_action(crate::actions::Paste);
+        settle(fleet.cx);
+        assert_eq!(
+            test_support::label(fleet.cx, "terminal-attachment-status").as_deref(),
+            Some("Attaching Cargo.toml…")
+        );
+        assert!(transfers.take().is_empty());
         fleet.helm.push(change(
             listing_meta(&["a", "b"], 2, false),
             &[session("a").status(serde_json::json!({"state": "interrupted"}))],
             &[],
         ));
         settle(fleet.cx);
+        assert!(!answer.abandoned());
         answer.answer(Ok("/state/voice.wav".into()));
         settle(fleet.cx);
+        assert!(transfers.take().is_empty());
+        let interruptions = fleet
+            .cx
+            .update(|_, cx| notices::posted(cx))
+            .into_iter()
+            .filter(|notice| matches!(notice, Notice::InterruptedUpload(_)))
+            .collect::<Vec<_>>();
+        assert_eq!(interruptions.len(), 1);
+        assert!(interruptions[0].text().contains("Cargo.toml"));
         let notices = kept_notices(fleet.cx);
         assert_eq!(notices.len(), 1);
         assert!(

@@ -37,11 +37,12 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
 - R-Z88Y9: Restoring a remembered shell tab falls back to the main terminal on a marked `tab_unavailable` refusal or
   `tab_closed` before a successful attachment; the shell stays listed until the roster changes, the remembered choice
   survives, and an explicit choice ends restoration.
-- R-6YTCT: A reset abandons the request of an upload it cut off, and nothing retries it. A dictated recording's upload
-  is abandoned the same way, but its holder keeps the recording and no interruption notice is left (R-MC1DX). Shown
-  attachment failures, uploaded paths that were shown rather than typed, and pending upload interruptions survive the
-  reset and go to the restored terminal; interruptions with no terminal to take them become window notices, so the user
-  sees each once (conditions in detail). A direct agent's surface takes them as a terminal does.
+- R-6YTCT: The UI session owns ordinary uploads. They run even after the user leaves the terminal or chat (R-DYVZK). A
+  reset abandons the request of an upload it cut off, and nothing retries it. A dictated recording's upload is abandoned
+  the same way, but its holder keeps the recording and no interruption notice is left (R-MC1DX). Shown attachment
+  failures, uploaded paths that were shown rather than typed, and pending upload interruptions survive the reset and go
+  to the restored terminal; interruptions with no terminal to take them become window notices, so the user sees each
+  once (conditions in detail). A direct agent's surface takes them as a terminal does.
 - R-P79B4: While a remembered tab being restored is still attaching or automatically reconnecting, carried upload
   notices wait and go to the terminal finally shown; leaving before restoration settles promotes interrupted uploads to
   window notices.
@@ -203,16 +204,22 @@ test:set/tests.rs::a_remembered_shell_tab_falls_back_after_a_retry_is_refused
 
 ### R-6YTCT: Carried attachment messages and upload interruptions
 
+Uploads are kept by the session's full key (R-B37QE) and its tab, so two hosts' sessions with the same ID never share
+any. A terminal or chat made again for the same key finds the uploads still running, in their order. A dictated
+recording leaves the queue with its view and stays with its holder (R-37E83). On a session switch, a file waiting behind
+that recording then starts. Quit starts nothing (R-W5BYY).
+
 A reset abandons the request of an upload it cut off, and nothing retries it. A dictated recording's upload is abandoned
 the same way, but its holder (R-37E83) keeps the recording, and no interruption notice is left (R-MC1DX). The terminal's
 shown attachment failures, uploaded paths that were shown rather than typed (with what their Copy buttons need), and
-pending upload interruptions survive a reset in `Carried` (`attachments.rs`). For a session that stays open, the new
-terminal set gives them to its shown terminal once it knows which tab to restore. The notice center gets the
-interruptions when the selection moves on, or when a connected pane settles without a terminal set or on the recovery
-card in the main tab's place (R-S4T8H), including when a filtered listing cannot prove the session gone. Each notice
-names the original files and session title and says whether the upload was sent. Once posted, those interruptions are
-out of `Carried`, so the user sees them once. A complete listing that proves the session gone still prunes its
-already-shown failures and paths when a terminal's attachments check the store.
+pending upload interruptions survive a reset in `Carried` (`attachments.rs`). Shown failures and untyped paths also wait
+there when the user leaves and the queue has drained. For a session that stays open, the new terminal set gives them to
+its shown terminal once it knows which tab to restore. The notice center gets the interruptions when the selection moves
+on, or when a connected pane settles without a terminal set or on the recovery card in the main tab's place (R-S4T8H),
+including when a filtered listing cannot prove the session gone. Each notice names the original files and session title
+and says whether the upload was sent. Once posted, those interruptions are out of `Carried`, so the user sees them once.
+Interruptions of sessions that aren't open become notices at the reset. A complete listing that proves the session gone
+still prunes its already-shown failures and paths when a terminal's attachments check the store.
 
 A directly integrated agent's session has the direct-agent surface as its main surface (R-GB343), whose own attachments
 take the carried notices as an agent terminal's do: the set hands them to the surface while no shell tab is chosen, and
@@ -220,11 +227,18 @@ to the shown shell tab otherwise. While the recovery card is shown in the main t
 agent, interruptions become window notices, and shown failures and paths wait for the next surface.
 
 enforced_by: test:attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
+test:set/tests.rs::a_reset_reports_open_and_background_uploads_once,
+test:set/tests.rs::a_returning_terminal_takes_only_the_path_that_arrives_after_return,
+test:attachments/tests.rs::overlapping_terminals_deliver_each_upload_to_its_owner,
+test:attachments/tests.rs::a_reset_does_not_start_a_recording_behind_a_file,
 test:set/tests.rs::a_shown_path_survives_switch_reset_and_recovery,
+test:set/tests.rs::two_hosts_with_the_same_bare_session_id_keep_separate_uploads,
 test:set/tests.rs::a_chat_copies_the_path_left_by_a_closed_shell,
 test:set/tests.rs::an_interrupted_upload_is_reported_once_across_a_tab_restore,
 test:set/tests.rs::leaving_during_tab_restore_posts_the_pending_upload_notice,
 test:set/tests.rs::an_upload_the_recovery_card_cuts_off_is_reported_once,
+test:set/tests.rs::a_recovery_card_reports_the_selected_sessions_interrupted_upload,
+test:set/tests.rs::retiring_the_open_session_reports_its_closed_shells_upload_once,
 test:attachments/tests.rs::after_a_reset_the_lines_of_a_session_gone_from_the_listing_go, review
 
 ### R-P79B4: Upload notices wait for tab restoration

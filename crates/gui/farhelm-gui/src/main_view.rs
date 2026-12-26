@@ -613,6 +613,7 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::TransferDropped(_)
         | Notice::SessionsSkipped(_)
         | Notice::InterruptedUpload(_)
+        | Notice::UploadFailed(_)
         | Notice::DownloadEnded(_)
         | Notice::CopyInterrupted(_)
         | Notice::TabCloseRefused(_) => true,
@@ -797,9 +798,10 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         Notice::DownloadEnded(download) => Banner::new(words)
             .flush_wrapped_actions()
             .when(download.end().neutral_banner(), Banner::neutral),
-        Notice::InterruptedUpload(_) | Notice::CopyInterrupted(_) | Notice::TabCloseRefused(_) => {
-            Banner::new(words).flush_wrapped_actions()
-        }
+        Notice::InterruptedUpload(_)
+        | Notice::UploadFailed(_)
+        | Notice::CopyInterrupted(_)
+        | Notice::TabCloseRefused(_) => Banner::new(words).flush_wrapped_actions(),
         // Only a session that still exists can show the recording again if we hide its notice.
         // Remember that choice with the recording.
         Notice::KeptRecording(kept) => {
@@ -810,6 +812,7 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         Notice::InterruptedUpload(upload) => {
             format!("notice-dismiss-interrupted-upload-{}", upload.key())
         }
+        Notice::UploadFailed(upload) => format!("notice-dismiss-failed-upload-{}", upload.key()),
         Notice::DownloadEnded(download) => format!("notice-dismiss-download-{}", download.key()),
         Notice::CopyInterrupted(copy) => format!("notice-dismiss-copy-{}", copy.key()),
         Notice::SessionsSkipped(skipped) => {

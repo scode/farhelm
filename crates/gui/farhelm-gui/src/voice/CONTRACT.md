@@ -18,11 +18,12 @@ to its session, whichever surface shows that. Switching inputs preserves samples
 against the same limit. Each new stream starts at Opening and has to supply its own first buffer.
 
 The holder also owns a sent recording's upload and what comes of it (R-MC1DX), so that leaving a view loses nothing. The
-attachment queue of the view that sent it gives it its place, and counts it. Once the host has the file, that view
-decides whether the prompt can go in, and tells the holder. Until it does, the holder keeps the recording. If the view
-goes away before the upload's turn came, the holder uploads without a queue, except when Farhelm is closing or the
-connection was reset (R-6YTCT). The host's path is remembered with it, so that the next Send to that session needs no
-second upload unless more audio was kept on the recording.
+surface's attachment queue gives it its place while the view that sent it is mounted, and counts it. Once the host has
+the file, that view decides whether the prompt can go in, and tells the holder. Until it does, the holder keeps the
+recording. That queue can outlive the view for ordinary files (R-6YTCT), but a recording leaves it as soon as the view
+goes. If its turn hadn't come, the holder then uploads it without a queue, except when Farhelm is closing or the
+connection was reset. The host's path is remembered with it, so that the next Send to that session needs no second
+upload unless more audio was kept on the recording.
 
 `notice.rs` decides which kept recordings need a window notice because no bar shows them (R-3J7J9). It works the whole
 set out again whenever the recordings, the session list, what the pane draws or the recording indicator change. The

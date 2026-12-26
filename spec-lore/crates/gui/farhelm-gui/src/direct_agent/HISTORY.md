@@ -772,4 +772,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   so even a long quote in a narrow pane leaves it readable. An open form hides the Up hint but leaves the reminder below
   the form. Once the agent ends, only the file count stays. See plan `returned-prompt-missing-file-row`.
 
+- 2026-12-26 (R-1S9PD): file uploads used to end with their chat view. See plan `background-file-uploads`.
+
 retired: R-89Q4W

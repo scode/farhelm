@@ -526,10 +526,6 @@ consequences.
   contains only Claude Code and Codex, but the launcher offers every agent for it without a warning. The session fails
   only after the sandbox or container has been made.
 
-- [`session-switch-cancels-running-upload.md`](session-switch-cancels-running-upload.md) — Opening another session while
-  a file uploads cancels it and every file queued behind it, with no warning first; the notice afterwards does not say
-  that nothing was inserted or that the file must be attached again.
-
 - [`upload-has-no-progress-or-cancel.md`](upload-has-no-progress-or-cancel.md) — A slow attachment shows only "Attaching
   name…": no progress and no Cancel, and every later paste in that terminal, even a small screenshot, waits behind it,
   so one wrong drop blocks attaching.
