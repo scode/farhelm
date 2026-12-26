@@ -46,10 +46,6 @@ consequences.
   (`direct_agent/view.rs:1972`) drops an arrow pick when Ctrl+C saves the draft, so the agent's `/clear` recalled with
   Up runs Farhelm's and discards queued prompts (`R-F8PMQ` may accept it).
 
-- [`just-opened-tab-closed-uncounted.md`](just-opened-tab-closed-uncounted.md) — `DeleteGuard::for_session`
-  (`farhelm-proto/src/lib.rs:3519`) and `stop::guard` protect open tabs only when the row listed none, so a second tab
-  not listed yet is closed uncounted (`R-7KJS4` accepts nearly this).
-
 - [`mac-uninstall-deletes-oddly-named-mount.md`](mac-uninstall-deletes-oddly-named-mount.md) — On a remote Mac,
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).

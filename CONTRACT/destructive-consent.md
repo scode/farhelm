@@ -16,8 +16,8 @@ bulk bar and marks in the session-list part.
 **What consent covers**
 
 - R-MSEN9: A destructive confirmation authorizes only what the prompt on screen at the click said; a skipped prompt
-  authorizes only the state the screen showed (exceptions: R-A4QZ1, R-M5PQW, verified unreachable leftover agent runs on
-  Delete or Replace, R-9BG71, and accepted same-text failed-run re-arming in R-G7ACS and R-2PHC8).
+  authorizes only the state the screen showed (exceptions: R-7KJS4, R-A4QZ1, R-M5PQW, verified unreachable leftover
+  agent runs on Delete or Replace, R-9BG71, and accepted same-text failed-run re-arming in R-G7ACS and R-2PHC8).
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
   tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
   skipped; Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches)
@@ -29,8 +29,9 @@ bulk bar and marks in the session-list part.
   session may already exist, and Restart's settle may end stray earlier launches before its final check), opens no
   prompt by itself, and the next attempt asks afresh from the current state (or skips again while Skip session
   confirmations is on).
-- R-7KJS4: A terminal tab opened between a prompt that named open tabs and the click is closed with the others; the
-  prompt need not name the exact tabs (accepted).
+- R-7KJS4: Where the session list showed open tabs, Stop, Delete or Replace also closes a tab opened too recently for
+  the list to show it or between the prompt and the click (accepted). The prompt need not name the exact tabs. This
+  includes Stop with the prompt skipped.
 - R-A4QZ1: Once the main program has exited, consent for Stop, Delete or Replace also covers its leftover background
   jobs, reaped within the containment limits.
 - R-2SRFP: Only what a destructive action or a launch is shown and fenced against has to be current.
@@ -96,10 +97,10 @@ where a directly integrated agent fails again with the same words on screen: one
 covers the newer failed run, for as long as the question or launcher stays open. This applies to open bulk Stop, Delete,
 and Stop and suspend questions (R-G7ACS), and to an open Replace with launcher before submission (R-2PHC8). When Skip
 session confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards
-(R-9BG71). The exceptions are leftover background jobs after the main program exited (R-A4QZ1), processes that ignored
-hangup after the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW), and verified unreachable leftover agent
-runs (earlier or half-started runs, or a run whose runtime was lost, not held by the displayed session) stopped by
-Delete or Replace (R-9BG71).
+(R-9BG71). The exceptions are a terminal tab opened too late to be counted where others were shown (R-7KJS4), leftover
+background jobs after the main program exited (R-A4QZ1), processes that ignored hangup after the session read as ended
+(`CONTRACT/process-cleanup.md`, R-M5PQW), and verified unreachable leftover agent runs (earlier or half-started runs, or
+a run whose runtime was lost, not held by the displayed session) stopped by Delete or Replace (R-9BG71).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
@@ -195,12 +196,17 @@ test:crates/farhelm-helm/src/sessions_tests.rs::replace_refuses_a_changed_failed
 test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_both_rows,
 review
 
-### R-7KJS4: Tabs opened after a tab-naming prompt
+### R-7KJS4: Tabs opened too late to be counted
 
 This holds whether the prompt named open tabs alone or together with stopping the agent.
 
 Accepted gap: a tab opened after such a prompt was shown is closed without its own consent. Why: the user cannot type
 into a tab while the question holds the keyboard.
+
+The same gap is accepted when the session list shows another open tab but hasn't yet shown a newly opened one. Stop,
+Delete or Replace closes the new tab too, even though the question didn't count it. This also applies when Skip session
+confirmations skips the Stop question (R-CR7XB). The app only shows a new tab once the session list includes it, so the
+user couldn't have typed in it yet.
 
 enforced_by: review
 

@@ -103,19 +103,6 @@
   out to need a lot of complexity for something rare that matters little, block and bring it back.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## just-opened-tab-closed-uncounted.md
-
-- Outcome: `fix spec`
-- Assessment: You open a terminal tab and press Delete within about a second. The question counts one tab and closes
-  two. Partly correct: the uncounted tab is one you couldn't have typed in yet. Checked on main (`c755f4a1f`) by source
-  inspection, not reproduced. Bucket: Looks like `other`.
-- Decision: One question settled 7 findings: "Are these seven acceptable as they are, and should Farhelm's rules say
-  so?" The maintainer chose "Accept six, fix the outdated approval" on 2026-12-24: Six stay as they are, with the reason
-  written into the rules. For the last one (an outdated approval after an update), Farhelm withholds Allow when an older
-  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-7KJS4.
-- Completion criteria: The rule says this behavior is accepted, and why. No code change.
-- Execution: planned in `plans/queue/accept-six-edge-cases.md`
-
 ## mac-uninstall-deletes-oddly-named-mount.md
 
 - Outcome: `fix spec`
