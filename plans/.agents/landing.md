@@ -176,20 +176,20 @@ Then, for each `[complete]` plan in queue order:
    `review_feedback_queue/`, `releasing/changelog.d/`, `website/docs-notes.d/`, `plans/`), and (d) the rebase changed
    nothing in the stack's own net diff (no conflict resolution, no schema or protocol renumbering and no edits, verified
    by comparing the pre-rebase and rebased diffs). When all four hold, skip the landing spec-compliance review and
-   record that basis in the landing notes. Otherwise have the spec-compliance review run on the rebased stack
-   (`.agents/spec-compliance-review.md`, one per shard when the routing is split, each told whether it is the lead, as
-   its "Fan-out over shards" says), covering the whole rebased stack as well as what main gained since the stack's base
-   and the round's other plans: give it the stack's pre-rebase base, the rebased range and the ranges of the round's
-   other plans, as git commit ids, with the plan's goal file and its `## Spec compliance` section. An incomplete outcome
-   is never landed on: supply or fix what it names and rerun the missing coverage, or block the plan (the paragraph
-   after this list) when that cannot be done as part of the landing. Fix a "fix in this work" finding as part of the
-   landing when the fix is obvious — and fold in any small, unambiguous detail a reviewer noted as optional or
-   `record only` when it meets `plans/AGENTS.md`, "Trivial fixes go in the work, not the report" — and decide the
-   follow-up tier under `.agents/spec-compliance-review.md`, "Repeating a review" (close locally determined fixes under
-   Tier 0, run a Tier 1b fresh blind delta review via
-   `scripts/spec-for --diff <rebased-base>..<new-tip> --since <prev-tip>` for localized fixes, or run a Tier 2 full
-   rerun on root/category 1/2 changes, broad redesigns or broken coverage). One that needs a design decision, and any
-   finding tagged as needing the maintainer, blocks the plan (the paragraph after this list);
+   record that basis in the landing notes. Verify (a) and choose the review per `.agents/spec-compliance-review.md`,
+   "Choosing the landing review", using the delivery report and `log.md` in `cargo xtask records path plan/<slug>` (read
+   only). For an unchanged, already reviewed stack, normally use one independent reader plus any targeted specialists
+   and sampled audit. Deferred or unverified reviews get full coverage. Tell each reviewer its scope, target and lead
+   assignment. Give it the stack's pre-rebase base, the rebased range and the ranges of the round's other plans, as git
+   commit ids, with the plan's goal file and its `## Spec compliance` section. An incomplete outcome is never landed on:
+   supply or fix what it names and rerun the missing coverage, or block the plan (the paragraph after this list) when
+   that cannot be done as part of the landing. Fix a "fix in this work" finding as part of the landing when the fix is
+   obvious — and fold in any small, unambiguous detail a reviewer noted as optional or `record only` when it meets
+   `plans/AGENTS.md`, "Trivial fixes go in the work, not the report" — and decide the follow-up tier under
+   `.agents/spec-compliance-review.md`, "Repeating a review" (close locally determined fixes under Tier 0, run a Tier 1b
+   fresh blind delta review via `scripts/spec-for --diff <rebased-base>..<new-tip> --since <prev-tip>` for localized
+   fixes, or run a Tier 2 full rerun on root/category 1/2 changes, broad redesigns or broken coverage). One that needs a
+   design decision, and any finding tagged as needing the maintainer, blocks the plan (the paragraph after this list);
    `plans/.agents/landing.md`, "Answering blocks", then handles that block like any other.
 3. Confirm no PR in the stack touches `plans/`, and that a code/spec plan does not edit user-facing docs pages under
    `website/src/content/docs/` (except `custom-agent-contract.md`) or `scripts/docs-shots/` (`website/AGENTS.md`,
@@ -212,16 +212,16 @@ Then, for each `[complete]` plan in queue order:
    maintainer released it, so stop landing that plan and treat it as released (`plans/.agents/landing.md`, "Starting and
    resuming"). Bookkeeping commits make main move often, so a merge refused because the base branch changed means
    re-read and retry, not stop; if main gained non-bookkeeping changes, check them against the stack (running step 2's
-   landing spec-compliance review if step 2 had skipped on the bookkeeping-only rule), and if a PR head had to be edited
-   before merging, check the delta against `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 0, Tier 1b
-   `--since <prev-tip>`, or Tier 2 as applicable). `landing.py land` does this step for a claimed plan, with that claim
-   check and a head guard before each merge, and then compares main with the tree the checks tested (`landing.py tested`
-   records it when they start).
+   landing spec-compliance review if step 2 had skipped on the bookkeeping-only rule and reassessing the review choice
+   for changed interactions), and if a PR head had to be edited before merging, check the delta against
+   `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 0, Tier 1b `--since <prev-tip>`, or Tier 2 as
+   applicable). `landing.py land` does this step for a claimed plan, with that claim check and a head guard before each
+   merge, and then compares main with the tree the checks tested (`landing.py tested` records it when they start).
 6. Write the landing notes. They become the report's `### Landing` section, which the maintainer reads after the fact,
    so follow `plans/.agents/maintainer-writing.md`, "Writing for the maintainer", and `plans/AGENTS.md`, "Public-repo
    hygiene", and use `####` or deeper headings if any. Say what else landed in the same round or since the stack was
-   based and whether any of it interacted with this plan, whether step 2's spec-compliance review ran or was skipped on
-   a clean bookkeeping-only rebase, which fixes the landing made and why (distinguishing fixes closed locally, verified
+   based and whether any of it interacted with this plan, which independent checks step 2 ran or why it skipped on a
+   clean bookkeeping-only rebase, which fixes the landing made and why (distinguishing fixes closed locally, verified
    via delta review, or re-reviewed in full), any leftover or follow-up the landing leaves behind with a brief
    explanation of why it is a leftover (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), the checks
    run, reused and skipped (as redacted commands and recorder run ids, per `.agents/test-evidence.md`), and anything in
