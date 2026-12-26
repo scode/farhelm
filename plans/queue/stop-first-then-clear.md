@@ -749,3 +749,79 @@ python3 -B scripts/spec-for --part keyboard-focus
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-26 (claim 296c5b).
+
+### What is done
+
+This plan makes Escape stop the agent in an Antigravity (Farhelm) session from every state but one, and makes `/clear`
+refuse on a busy agent. Until now `/clear` on a busy agent threw away every waiting message and still left the old
+conversation open. The one state left is the one you accepted: while a `/clear` in Guarded mode is still setting up its
+new conversation, only Restart or Stop ends it.
+
+All of it is built, in three draft pull requests: [#6721](https://github.com/scode/farhelm/pull/6721/changes),
+[#6722](https://github.com/scode/farhelm/pull/6722/changes) and
+[#6723](https://github.com/scode/farhelm/pull/6723/changes). The tests pass, and the code reviews and the
+spec-compliance review are finished. The delivery report is drafted.
+
+### What is missing
+
+Every plan that changes text a user meets gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these texts:
+
+- When `/clear` is refused, it stays in the message box and a line says why. Each reason follows
+  `The conversation was not cleared: `
+  - `the agent is still working. Press Escape until it stops, then try again.`
+  - `the agent is waiting for a permission answer. Answer it or press Escape, then try again.`
+  - `the agent is waiting for an answer to its question. Answer it or press Escape, then try again.`
+  - `the agent has not confirmed a setting yet. Try again, or press Escape to stop waiting.`
+  - `a new conversation is already being started. Press Escape to give up on it.`
+  - `the agent has not finished setting up the new conversation. Restart ends it.` With messages waiting it goes on:
+    `Restart ends it, once you have taken the waiting messages back with Escape.`
+  - Where only Stop is offered, that last one ends with `Stop ends it.` or, with messages waiting,
+    `Stop ends it. Take the waiting messages back with Escape first to keep them.`
+- The line above the message box can now say `Stopping`, and after ten seconds `Still running · Restart ends it`. For
+  something the agent hasn't answered it says `Waiting for the agent to confirm a setting` or
+  `Starting a new conversation`, the latter with ` · Restart ends it` when Escape can't give up on it. A narrow pane
+  shows `Restart ends it`, `Setting unconfirmed` or `New conversation`. Where only Stop is offered, the line names Stop.
+- After you give up on something with Escape, the conversation shows one of these:
+  - `The conversation was not cleared: Farhelm stopped waiting for the agent to start a new one; it goes on as before`
+  - `Farhelm stopped waiting for the new conversation to be set up; its model or effort may not be the ones the conversation had before`
+  - `Farhelm stopped waiting for the agent's answer, so whether the agent made this change is unknown: setting model to pro`
+- The command menu describes `/clear` as `Start a new conversation`.
+- Four existing texts changed in part:
+  - The hover text of a session's YOLO shield:
+    `YOLO observed: the agent switched to a mode that can act without asking (or was asked to switch, and Farhelm saw no answer).`
+    The end used to be `(or was asked to switch before some output was lost).`
+  - After a lost connection:
+    `The connection to the agent's host was lost. Prompts taken back from the queue may still be sent. Check the current queue.`
+    It used to say `Prompts discarded by /clear or taken back from the queue`.
+  - After a `/clear` was lost with the connection, the warning ends with
+    `Check the conversation before using /clear again.` It used to say `Check the conversation and queue`.
+  - After lost output:
+    `some of the agent's output was lost, so whether the agent made this change is unknown: setting model to pro`. It
+    used to say `whether it made`.
+
+On the planning page you saw the stopping line, the line after ten seconds and the first refusal, and said "Looks
+right". The rest is new to you.
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
+   covers all three pull requests, commits `c06780f56..94df70102`. Earlier plans that stopped for the same reason were
+   settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
+   findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you
+   one sign-in to Antigravity, on that machine or on the one this plan ran on.
+2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+   without the review, and the report says so. The risk is that a sentence reads worse than it could until someone
+   rewords it. Most of these texts only explain. Two matter more: the lines that say to take waiting messages back
+   before Restart or Stop, since someone who misreads them can lose those messages, and the shield's hover text, which
+   says that the agent may act without asking.
+
+Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable: until
+this plan lands, `/clear` goes on throwing waiting messages away, and the plan `keep-typed-messages` waits for it.
