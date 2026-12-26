@@ -688,23 +688,6 @@
   trailing-enter-sends-fragment-when-default-withdrawn.md. About 40 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## app-switch-wipes-typed-model.md
-
-- Outcome: `fix code`
-- Assessment: You start typing a model name in the launcher and switch to another app to look up the exact spelling.
-  When you come back, what you typed is gone. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. vendor/gpui/src/window.rs (about 4346-4385) sends focus and blur events when the window is activated or
-  deactivated. The launcher subscribes the model field to both (launcher/view.rs, about 907-920). model_blurred
-  (launcher/view/model_field.rs:152) closes the list and resets the text to the current choice, and model_focused (143)
-  empties the field, clears any error and opens the list. The chosen model itself is unaffected. Not verified: Read from
-  source only; not observed in a running window. Bucket: `other`. `other` fits: only a few typed characters are lost.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
-- Completion criteria: Ignore focus changes caused by the window losing or regaining activation, so the typed text and
-  list state stay as they were. About 50 lines, tests included.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
 ## launch-without-setup-does-nothing-silently.md
 
 - Outcome: `fix code`

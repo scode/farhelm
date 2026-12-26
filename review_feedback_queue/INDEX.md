@@ -1311,10 +1311,6 @@ consequences.
   drawing code reads the launch armed for a checkout preview (`launcher/view/checkout.rs`), so after "Start guarded
   session instead" the form looks as if nothing had been pressed for up to 20 seconds.
 
-- [`app-switch-wipes-typed-model.md`](app-switch-wipes-typed-model.md) — The launcher's model field treats window
-  deactivation as leaving it (launcher/view/model_field.rs:143), so switching apps drops half-typed text and its refusal
-  line, and shows a chosen model as blank.
-
 - [`launch-without-setup-does-nothing-silently.md`](launch-without-setup-does-nothing-silently.md) — continue_launch
   (launcher/view/hook_question.rs:373) clears the Restart setup question and sets no message when the draft can't
   launch, so 'Launch without' does nothing silently (R-Q8HQG).

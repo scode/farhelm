@@ -994,7 +994,7 @@ impl Launcher {
         // later frame. Each is deferred to just after, where it redraws at once.
         let model_focus = cx.on_focus(&model_handle, window, |_, window, cx| {
             cx.defer_in(window, |launcher, window, cx| {
-                launcher.model_focused(window, cx)
+                launcher.model_focus_gained(window, cx)
             });
         });
         let model_blur = cx.on_blur(&model_handle, window, |_, window, cx| {
