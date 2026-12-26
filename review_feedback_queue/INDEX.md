@@ -1308,10 +1308,6 @@ consequences.
   failure in New session shows its first lines in a small scrolling area that the keyboard cannot reach
   (`launcher/view.rs:3348`; `R-A06TZ`; overflow estimated).
 
-- [`unavailable-menu-item-shows-no-focus.md`](unavailable-menu-item-shows-no-focus.md) — An unavailable menu item that
-  has focus shows neither the highlight nor the focus ring, so a keyboard user loses their place in the menu
-  (`components/menu_item.rs:277`; `R-QA2VK`, `R-TB8SP` accepts only the fill).
-
 - [`unavailable-controls-read-as-available.md`](unavailable-controls-read-as-available.md) — No shared control marks
   itself disabled for assistive technology, so greyed-out buttons, menu items, checkboxes and selects read as usable
   (`components/menu_item.rs:278`, `button.rs:1137`, `select.rs:534`).

@@ -16,8 +16,11 @@
 //! - **Disabled is still focusable.** The old menus marked a busy item `aria-disabled` rather than disabling it,
 //!   because a browser cannot focus a disabled control and a menu whose only item went busy under the user's focus
 //!   would have nowhere for its keys to go. This item does the same: drawn at half opacity with no fill, still a tab
-//!   stop, and activation does nothing. Nothing about it tells a screen reader that it is unavailable, so an item
-//!   whose reason is only in its hover help says so in its name ([`MenuItem::accessible_name`]).
+//!   stop, and activation does nothing. While the keyboard has put focus on it, it draws the focus ring as any other
+//!   item does (R-QA2VK), or a keyboard user would lose their place among several unavailable commands. The ring is an
+//!   accent one at full strength, since there is no accent fill for it to stand on and the item itself is dimmed.
+//!   Nothing about it tells a screen reader that it is unavailable, so an item whose reason is only in its hover help
+//!   says so in its name ([`MenuItem::accessible_name`]).
 //! - **Help.** Its tooltip sits beside the menu panel when there is room, keeping the other choices visible. The visible description
 //!   line is its accessible description, as the old item's `aria-describedby` made it. R-4J7VJ lets an item that shows
 //!   a description go without hover text; the component layer has no form of [`HoverHelp`] that stands for a visible
@@ -47,7 +50,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    App, ClickEvent, Edges, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Toggled, Transformation,
     Window, div, prelude::FluentBuilder as _, px, radians, svg,
 };
@@ -325,7 +328,8 @@ impl RenderOnce for MenuItem {
         let expanded = self.submenu.as_ref().map(|trigger| trigger.expanded);
         let focused = enabled && focus.is_focused(window);
         let lit = focused || (enabled && expanded == Some(true));
-        let ring = focused && focus::shows_ring(&focus, window, cx);
+        // Asked of focus alone: an unavailable item that has it shows the ring too.
+        let ring = focus::shows_ring(&focus, window, cx);
         let (ink, icon_ink, description_ink) = if lit {
             (palette.on_fill, palette.on_fill, palette.on_accent_dim)
         } else if self.danger {
@@ -392,7 +396,7 @@ impl RenderOnce for MenuItem {
                     .text_color(theme::color(description_ink))
                     .child(description)
             }));
-        let mut item = div()
+        let item = div()
             .id(ElementId::Name(self.id.clone()))
             .relative()
             // Tests find a control by its id; this records nothing outside test builds.
@@ -475,13 +479,23 @@ impl RenderOnce for MenuItem {
                     .map(Line::accessible_text),
                 |item, description| item.aria_description(description),
             );
-        if ring {
+        let ring_id = format!("{}-ring", self.id);
+        let ring = ring.then(|| {
             // `outline: 2px solid var(--on-fill); outline-offset: -3px`: inside the fill, since an accent ring would
-            // vanish against the accent fill.
-            item = item.child(
-                super::focus_ring(px(1.).into(), palette.on_fill).rounded(metrics::RADIUS_SM),
-            );
-        }
+            // vanish against the accent fill. Drawn on the wrapper around the item, whose margin the insets make up
+            // for, because an unavailable item is at half opacity, which would dim a ring inside it.
+            let side = px(INSET + 1.);
+            let insets = Edges {
+                top: px(1.),
+                right: side,
+                bottom: px(1.),
+                left: side,
+            };
+            let ink = if lit { palette.on_fill } else { palette.accent };
+            super::focus_ring(insets, ink)
+                .rounded(metrics::RADIUS_SM)
+                .debug_selector(move || ring_id)
+        });
         // The visible description is the accessible description, so the help is the tooltip alone.
         let item =
             super::with_hover_help(item, &self.id, &self.help, false, Some(&focus), window, cx);
@@ -493,6 +507,7 @@ impl RenderOnce for MenuItem {
         // That would reopen a submenu dismissed by Escape before the click meant to enter it reaches mouse-up.
         div()
             .id(ElementId::Name(format!("{}-highlight", self.id).into()))
+            .relative()
             .on_key_down(move |event, window, cx| {
                 if event.keystroke.key == "right"
                     && !event.keystroke.modifiers.modified()
@@ -515,5 +530,6 @@ impl RenderOnce for MenuItem {
                 }
             })
             .child(item)
+            .children(ring)
     }
 }

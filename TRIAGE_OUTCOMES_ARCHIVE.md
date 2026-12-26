@@ -82261,3 +82261,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   dialog from assistive technology, which also stops it from being read out. About 60 lines, tests included.
 - Execution: Fixed as decided. Change `wluwlmkl`, bookmark `plan/screen-readers-reach-controls/02-dialog-keeps-focus`,
   [#6652](https://github.com/scode/farhelm/pull/6652/changes).
+
+## unavailable-menu-item-shows-no-focus.md
+
+- Outcome: `fix code`
+- Assessment: You move through a session's or host's menu with the arrow keys. When you reach a greyed-out command, the
+  highlight disappears and you can't see where you are until you press an arrow again. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. components/menu_item.rs:
+  `focused = enabled && focus.is_focused(window)`, and both the fill (`lit`) and the ring derive from it, so an
+  unavailable item that holds focus draws neither. The module docs keep it reachable on purpose and state "no fill", but
+  say nothing about the ring. The arrow keys do stop on it. Its tooltip still appears after a moment. Not verified:
+  Whether the missing ring was intended as part of the no-fill look. Bucket: `other`. `other` is right: a moment's
+  confusion, and pressing Enter there does nothing.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: Draw the keyboard ring on a focused unavailable item too, in a color visible without the fill,
+  and keep it unfilled. About 35 lines, tests included.
+- Execution: Fixed as decided. Change `vvllkkxu`, bookmark `plan/screen-readers-reach-controls/03-ring-on-unavailable`,
+  [#6653](https://github.com/scode/farhelm/pull/6653/changes).

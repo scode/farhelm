@@ -706,25 +706,6 @@
   this after it. About 60 lines, tests included.
 - Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
-## unavailable-menu-item-shows-no-focus.md
-
-- Outcome: `fix code`
-- Assessment: You move through a session's or host's menu with the arrow keys. When you reach a greyed-out command, the
-  highlight disappears and you can't see where you are until you press an arrow again. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. components/menu_item.rs:
-  `focused = enabled && focus.is_focused(window)`, and both the fill (`lit`) and the ring derive from it, so an
-  unavailable item that holds focus draws neither. The module docs keep it reachable on purpose and state "no fill", but
-  say nothing about the ring. The arrow keys do stop on it. Its tooltip still appears after a moment. Not verified:
-  Whether the missing ring was intended as part of the no-fill look. Bucket: `other`. `other` is right: a moment's
-  confusion, and pressing Enter there does nothing.
-- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
-  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
-  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
-  `fix code`.
-- Completion criteria: Draw the keyboard ring on a focused unavailable item too, in a color visible without the fill,
-  and keep it unfilled. About 35 lines, tests included.
-- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
-
 ## unavailable-controls-read-as-available.md
 
 - Outcome: `fix spec+code`
