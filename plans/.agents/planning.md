@@ -322,8 +322,8 @@ For each plan:
    the parts). Read the must-read lists in full and the detail sections of the rules the work touches, and design the
    plan within them.
 2. Answer the planning checklist of concerns: the trigger rules in the root INTERNALS, which are the authority, and the
-   path-independent concerns in `.agents/spec-compliance-review.md`, "Checks beyond the verdicts". For each "yes", name
-   the contract you opened.
+   path-independent concerns in `.agents/spec-review-lead.md`, "Checks beyond the verdicts". For each "yes", name the
+   contract you opened.
 3. Draft the plan, then have a fresh-context sub-agent review the draft per `.agents/spec-compliance-review.md` (one per
    shard when the routing is split, each told whether it is the lead, as its "Fan-out over shards" says), with the
    planning inputs its "Inputs" section names: the TODO entry or triage outcome verbatim, the draft, and the
