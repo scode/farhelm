@@ -315,8 +315,10 @@ rule here that starts "Beyond R-..." adds to that product rule.
   carrying the recorded identity forward unverified (automatic updates: R-39HEM).
 - R-Z1TY7: The desktop's local discovery treats a protocol-skewed supervisor as answering: an ownership boundary,
   whatever its version.
-- R-0AYHN: Any peer can send a wrong-protocol hello and so skip Update's identity checks; that cost is accepted within
-  the bounds in detail.
+- R-0AYHN: Update can't check which machine it reaches when nothing answers there, or when the answer is a
+  wrong-protocol hello, which any peer can send. It then acts on whatever machine the entry reaches. That is accepted:
+  the update itself gives away no more than the bounds in detail allow, but an entry with no recorded identity then
+  takes that machine's identity and gives it what the user set up for the host, credentials included.
 - R-7CJSB: Update refuses a host whose supervisor reports a database schema newer than the helm's supervisor can open,
   whatever the versions say; a host reporting no schema is not refused on this ground.
 - R-T6BVF: The below-floor refusal's recovery advice uses the probed program and data paths and says to remove only
@@ -744,22 +746,36 @@ test:/crates/farhelm-helm/src/provisioning.rs::a_user_can_update_a_skewed_host_t
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::discover_local_treats_a_skewed_supervisor_as_answering
 
-### R-0AYHN: What a forged skewed hello gains
+### R-0AYHN: What a machine Update can't identify gains
 
 Nothing in a skewed hello proves the peer is old: any process at the ssh destination can send a wrong-protocol hello,
-and doing so exempts it from the identity checks a healthy peer faces at update planning and confirmation. What such a
-peer gains is bounded, and these bounds must hold:
+and doing so exempts it from the identity checks a healthy peer faces at update planning and confirmation.
 
-- the update pushes payloads to it (it learns nothing from the helm beyond the binaries) at paths it named;
+A host where nothing answers skips the same checks: a supervisor that isn't running can't say which installation it is.
+If the entry's address already leads to another machine when Update makes its plan, Update installs and starts Farhelm
+there without saying that it couldn't recognize the machine. If the address moves after that, but before the run checks
+the host again (R-4G4QQ), Update still stops when its Tailscale peer differs (R-HG9BC) or, if nothing answers there
+either, when the new machine's processor, home, service folder or launchd user does (R-1NQV8).
+
+In both cases, once the user starts an Update, only the end of the run can find a wrong identity, and only if the entry
+has one recorded. If it has none, this is an ordinary first contact: the entry takes the new machine's identity
+(R-W3F3H), and that machine then gets what the entry's host would get. That includes the credentials (R-HK5RP) and
+outbound tunnels (R-4QT1V) the user chose for it, and the entry's permissions (R-G8CKR).
+
+What a machine gains from the update itself is bounded, and these bounds must hold in both cases:
+
+- the update pushes payloads to it (it learns nothing from the helm beyond the binaries), at paths it named or, where
+  nothing answers, at the paths the entry records or the standard ones;
 - ssh host-key verification is not weakened anywhere in this flow;
 - an owner it reports is kept as a checked four-character tag on that host's own entry, where it only holds back
   automatic updates and is named where Farhelm explains the version difference (R-SRMYE); an identity it reports is only
   compared with the recorded one, and a difference holds back automatic updates too;
-- adoption after the update still runs the full hello, so a wrong identity freezes the host as identity-mismatch and
-  fails the run at attach rather than being taken over.
+- adoption after the update still runs the full hello, so an identity other than the recorded one freezes the host as
+  identity-mismatch and fails the run at attach rather than being taken over.
 
 Why: the alternative, demanding identity proof an old peer cannot give, is not a mitigation; it is the bug the skew
-outcome exists to fix.
+outcome exists to fix. Refusing a host where nothing answers would likewise take Update away from the hosts it should
+repair. SSH's own host-key check normally stops an unknown machine, and Update writes only Farhelm's own files.
 
 enforced_by: test:/crates/farhelm-helm/src/manager.rs::a_skewed_host_keeps_who_manages_it, review
 

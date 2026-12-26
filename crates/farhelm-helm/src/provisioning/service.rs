@@ -2287,9 +2287,11 @@ impl ProvisioningService {
 
     /// Consume one host-bound UPDATE plan and only then claim the run.
     ///
-    /// Confirmation revalidates the registry row, update trust, and the
-    /// supervisor identity, and inspects the host again when no supervisor
-    /// answers ([`Self::require_unchanged_reach`]). It deliberately does NOT
+    /// Confirmation revalidates the registry row and update trust, the
+    /// supervisor's identity when one speaking this helm's protocol answers
+    /// (R-0AYHN has the hosts whose identity can't be checked), and inspects
+    /// the host again when no supervisor answers
+    /// ([`Self::require_unchanged_reach`]). It deliberately does NOT
     /// re-read this machine's supervisor unit. It has nothing to re-read: a
     /// plan can only exist for a row [`Self::plan_update`] accepted, and it
     /// accepts no local row at all. A unit appearing between planning and

@@ -419,10 +419,6 @@ consequences.
   banner (`launcher/view/escalation.rs:218`), refused-launch alert, progress pill and upload failures set a role but no
   live priority, so no screen reader announces them (borderline `high`/`other`).
 
-- [`update-installs-on-unverified-silent-host.md`](update-installs-on-unverified-silent-host.md) — Update never compares
-  the recorded identity when no supervisor answers (`provisioning/service.rs:2091`, `3522`), so it can install Farhelm
-  on another machine now behind the destination before failing with the identity message.
-
 - [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
   'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
   was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
