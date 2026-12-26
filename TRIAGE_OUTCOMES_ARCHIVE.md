@@ -84424,3 +84424,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the prior session and output. Respect Skip session confirmations.
 - Execution: change `zmqsyqyoquxnyutttsvtkqpmztvnqstu`, bookmark `plan/confirm-batch-replace/01-outcome`
   [#6937](https://github.com/scode/farhelm/pull/6937/changes).
+
+## template-undo-offer-out-of-view.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed by code inspection. Undo sits below the list while focus returns to the top. Closing or deleting
+  again ends it early. The exact window size that hides it was not tested. No live reproduction.
+- Decision: On 2026-12-26, “What should get a second chance before it’s gone for good?” settled four items. The
+  maintainer chose “Ask before permanent loss — Name the checkout, old template or saved key and start on Cancel. Keep
+  ordinary Undo visible and explain when it ends early. Medium change.” Make the existing Undo offer visible. Keep
+  R-F116A.
+- Completion criteria: Keep Undo in view even with a long list. Explain that closing Templates or deleting another
+  template ends it early. Retain the single ten-second offer.
+- Execution: change `zvntrpnosmwoywurrvpqwqkxyvwykokl`, bookmark `plan/visible-template-undo/01-outcome`,
+  [#6947](https://github.com/scode/farhelm/pull/6947/changes).

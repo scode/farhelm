@@ -9,8 +9,8 @@
 //!
 //! - **The frame.** The shared dialog frame with the Templates tile, the title "Templates", the old summary and the
 //!   header's Close, 960 pixels wide at most. Its body holds the help paragraph, an optional hint line (set when a
-//!   shortcut opened the dialog, [`Hint`]), the two panes and the list's unavailable line. There is no footer: the
-//!   editor carries its own action row.
+//!   shortcut opened the dialog, [`Hint`]), the two panes and the list's unavailable line. The editor
+//!   carries its own action row, so the frame has a footer only while a deletion's Undo is offered.
 //! - **The list.** "+ New template", then every template the helm pushed, in its order (by name), each drawn as its
 //!   name over its summary ([`super::summary`]); a count under the list. Each row is a button that opens its template
 //!   in the editor, drawn pressed while the editor holds that template; opening the row the editor already holds does
@@ -29,8 +29,8 @@
 //!   a click "before" means before the press ([`focus::focus_as_the_press_began`]). Discard goes where the user was
 //!   heading. Save saves, and goes there only once the save has succeeded; a refused save stays with its
 //!   reason in the status line. The veil keeps the editor and the departure fixed while the question is open.
-//! - **Deleting.** Delete takes effect at once. Its editor goes, focus moves to "+ New template", and a notice under the
-//!   panes offers Undo for about ten seconds ([`UNDO_FOR`]): Undo saves the copy the dialog had loaded back under its old
+//! - **Deleting.** Delete takes effect at once. Its editor goes, focus moves to "+ New template", and a pinned notice
+//!   offers Undo for about ten seconds ([`UNDO_FOR`]). Undo saves the copy the dialog had loaded back under its old
 //!   name, unless another template has taken that name since. A later deletion replaces the notice, and closing the
 //!   dialog ends it. Undo never restores the ⚡ mark or a number key, which the helm cleared with the deletion, and
 //!   "Delete permanently" asks first because there is no Undo ([`super::editor::DeleteKind`]).
@@ -1570,23 +1570,23 @@ impl Render for TemplatesDialog {
                     .child(refused),
             );
         }
-        if let Some(status) = self
-            .editor
-            .as_ref()
-            .and_then(Editor::status)
-            .or(self.status.as_ref())
-        {
-            // The status line (`.templates-error[role=status]`): why a save, a delete or an Undo was refused, in the
-            // app's or the helm's words, until the next one or another template opens.
-            body = body.child(
-                div()
-                    .id("templates-editor-status")
-                    .debug_selector(|| "templates-editor-status".into())
-                    .role(Role::Status)
-                    .text_size(metrics::TEXT_SM)
-                    .text_color(theme::color(palette.warn))
-                    .child(status.clone()),
-            );
+        // Keep a refused Undo beside its button. Once the offer expires, its reason still belongs in the
+        // ordinary status line. Only mount the sentence once, since it has its own element id.
+        let editor_status = self.editor.as_ref().and_then(Editor::status);
+        let mut undo_status = None;
+        if let Some(status) = editor_status.or(self.status.as_ref()) {
+            let line = div()
+                .id("templates-editor-status")
+                .debug_selector(|| "templates-editor-status".into())
+                .role(Role::Status)
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(palette.warn))
+                .child(status.clone());
+            if editor_status.is_none() && self.undo.is_some() {
+                undo_status = Some(line);
+            } else {
+                body = body.child(line);
+            }
         }
         if let Some(error) = unavailable {
             // `.templates-error`: the helm's own words, in the warning color, below both panes.
@@ -1602,45 +1602,63 @@ impl Render for TemplatesDialog {
                     ),
             );
         }
+        let mut frame = DialogFrame::new("templates", "Templates", body, Vec::new());
         if let Some(undo) = &self.undo {
-            // `.templates-undo-notice`: "Deleted <name>." and Undo, on the raised surface, while Undo is offered.
+            // Focus returns to the top of the list on Delete. A notice below the last row can spend its entire
+            // lifetime off screen. Keep the button alongside the text even when the name takes all the space left.
             let weak = cx.weak_entity();
-            body = body.child(
-                div()
-                    .id("templates-undo-notice")
-                    .debug_selector(|| "templates-undo-notice".into())
-                    .role(Role::Status)
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(10.))
-                    .p(px(10.))
-                    .rounded(metrics::RADIUS_SM)
-                    .bg(theme::color(palette.bg_1))
-                    .child(
-                        HostSentence::new("templates-undo-text")
-                            .text("Deleted ")
-                            .host(&HostText::from_host(undo.template.name.clone()))
-                            .text("."),
-                    )
-                    .child(
-                        Button::new(
-                            "templates-undo",
-                            "Undo",
-                            HoverHelp::tooltip("Restore the deleted template"),
-                            Role::Button,
+            const HELP: &str = "Undo lasts about 10 seconds, or until you close Templates or delete another template.";
+            frame = frame
+                .notices(
+                    div()
+                        .id("templates-undo-notice")
+                        .debug_selector(|| "templates-undo-notice".into())
+                        .role(Role::Status)
+                        // The dialog's body sets this size; its footer sets none.
+                        .text_size(metrics::TEXT_SM)
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    HostSentence::new("templates-undo-text")
+                                        .text("Deleted ")
+                                        .host(&HostText::from_host(undo.template.name.clone()))
+                                        .text("."),
+                                )
+                                .child(
+                                    div()
+                                        .id("templates-undo-help")
+                                        .debug_selector(|| "templates-undo-help".into())
+                                        .role(Role::Label)
+                                        .aria_label(HELP)
+                                        .child(small(HELP.into())),
+                                )
+                                .children(undo_status),
                         )
-                        .tier(Tier::Neutral)
-                        .busy(busy)
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |dialog, cx| dialog.restore(window, cx));
-                        }),
-                    ),
-            );
+                        .child(
+                            Button::new(
+                                "templates-undo",
+                                "Undo",
+                                HoverHelp::tooltip("Restore the deleted template"),
+                                Role::Button,
+                            )
+                            .tier(Tier::Neutral)
+                            .busy(busy)
+                            .on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |dialog, cx| dialog.restore(window, cx));
+                            }),
+                        ),
+                )
+                // A long name with a refusal can outgrow the capped region, so Page Down on Undo scrolls it (R-W4PPP).
+                .notices_stop("Deleted template");
         }
 
         let writing = self.writing(cx);
-        DialogFrame::new("templates", "Templates", body, Vec::new())
+        frame
             .summary(SUMMARY)
             .tile(
                 svg()
