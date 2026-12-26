@@ -3132,20 +3132,10 @@ async fn agent_delete(
                 .await
         }
     }?;
-    // Whatever the Delete warns about (a checkout it left on disk, a Podman
-    // container whose stop it could not confirm) is the user's to deal with,
-    // not only the asking agent's: the agent's reply can arrive after its
-    // supervisor stopped waiting, and the agent may say nothing. So every such
-    // warning reaches the notices bell as well, the way a client Delete's does
-    // once its reply deadline passes. A failure to record it does not undo the
-    // Delete.
-    if let Some(detail) = outcome.notice.clone()
-        && let Err(error) = state
-            .store
-            .record_late_delete(target.clone(), detail, Arc::clone(state.manager.events()))
-            .await
-    {
-        tracing::warn!(%error, "could not record the agent Delete's notice");
+    // The agent may never relay the warning. Save it for the user, but keep
+    // the bell ID local to the helm and app.
+    if let Some(detail) = outcome.notice.clone() {
+        crate::notices::persist_cleanup_notice(state, target.clone(), detail).await;
     }
     Ok(AgentReply::Deleted { outcome })
 }
@@ -8560,7 +8550,8 @@ mod tests {
     /// exact target and guard dispatched. The live shell's card covers all
     /// tabs even with none listed. The card also says that the live session
     /// uses a managed checkout, which the cached one doesn't (R-WEFWM).
-    /// Checkout advice must reach both the agent's reply and the notices bell.
+    /// Checkout advice must reach both the agent's reply and the notices bell,
+    /// but only the user needs the ID to acknowledge the saved copy.
     #[farhelm_testtrace::test]
     async fn agent_delete_preserves_the_card_guard_and_checkout_notice() {
         use farhelm_proto::ControlMsg;
@@ -8684,6 +8675,7 @@ mod tests {
                     reply: AgentReply::Deleted {
                         outcome: farhelm_proto::SessionDeleteOutcome {
                             notice: Some(_),
+                            notice_id: None,
                             archived: false,
                             ..
                         }

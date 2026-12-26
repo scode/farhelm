@@ -20,7 +20,7 @@ use gpui::{AppContext as _, Modifiers, Pixels, TestAppContext, VisualTestContext
 use gpui_component::Root;
 use serde_json::{Value, json};
 
-use super::delete_notice_tests::band_notices;
+use super::delete_notice_tests::{band_notices, dismiss_saved_notice};
 use super::groups_tests::group;
 use super::host_rail::tests::filtered;
 use super::menu_tests::{
@@ -1087,10 +1087,11 @@ fn replacing_open(cx: &mut TestAppContext, a: Fixture) -> (FakeHelm, &mut Visual
 }
 
 /// The helm's reply to a's Replace once it has made n: n's own session, as the helm's fixture shapes one, and the notice
-/// the source's Delete carried.
+/// the source's Delete carried with its saved ID.
 fn replacement_reply() -> Value {
     let mut reply = session("n").entry().value;
     reply["delete_notice"] = json!("the checkout moved to the trash");
+    reply["delete_notice_id"] = json!(57);
     reply
 }
 
@@ -1242,7 +1243,7 @@ fn a_replace_refused_after_its_source_went_lets_the_selection_move_on(cx: &mut T
 /// the one outcome R-74JV4 says is never silent went unseen. The band belongs to no session's operations, so nothing
 /// running anywhere keeps the notice out of it. Specified: with a's Replace sent and n listed without tabs, n's Stop is
 /// sent; the Replace's reply carries a delete notice, which the band shows at once; once n's Stop succeeds, the band
-/// still shows it and n's row shows no line.
+/// still shows it and n's row shows no line. Dismiss acknowledges the source's saved notice even though its row is gone.
 #[gpui::test]
 fn a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_running(
     cx: &mut TestAppContext,
@@ -1272,6 +1273,7 @@ fn a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_run
     test_support::settle(cx);
     assert_eq!(band_notices(cx), ["the checkout moved to the trash"]);
     assert_eq!(label_of(cx, "session-outcome-n"), None);
+    dismiss_saved_notice(&mut fake, cx, 57);
 }
 
 /// R-V4P1S: "Once the user has moved on, a later result moves no focus". The replacement still opens,

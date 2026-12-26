@@ -101,8 +101,9 @@ The merged list and the viewer marks are the session list module's.
   Stop routes default to protecting tabs and allowing agent stop, and reject ended-agent plus failed-run together.
   Grouped Stop and suspend checks every request before the first Stop. Desktop sends both guards explicitly and pins
   failed runs on non-ended direct Errors.
-- R-CJASV: The session Delete reply includes `archived: true` only when its last-reference teardown moved a checkout;
-  other replies keep their JSON shapes.
+- R-CJASV: The session Delete reply includes `archived: true` only when its last-reference teardown moved a checkout.
+  The app gets `notice_id` exactly when the cleanup notice was saved. An agent never gets the ID. Other replies keep
+  their JSON shapes.
 - R-P28Q5: The helm routes each trash request to one connected supervisor after checking host incarnation, and keeps no
   archive listing cache.
 - R-58387: A managed-checkout create retried under a known intent key reconciles its original snapshot before reading
@@ -120,7 +121,8 @@ The merged list and the viewer marks are the session list module's.
   retry. Never roll back creation or claim success. A supervisor's answer that the original no longer exists is no
   failure: Replace succeeds. A failure the helm reports after the replacement exists, a failed copy of the source's
   group, pin or mute included, carries the helm-only marker saying so; a host timeout does not (R-JEEEJ).
-- R-APG16: A Replace's reply carries its source Delete's notice, shown wherever that Delete's result is.
+- R-APG16: A Replace's reply carries its source Delete's notice, shown wherever that Delete's result is, and
+  `delete_notice_id` when that notice was saved in the notices bell.
 - R-43TD4: Replace with uses the replace endpoint's optional `with` (a whole `CreateReq`, resolved like a create body);
   absent, it is exactly plain Replace.
 - R-P845M: A `with.github_checkout` is refused with `InvalidRequest` before routing.
@@ -362,11 +364,16 @@ test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_forwards_the_failed_run_and_the_tab_guard_together,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_checks_every_target_before_stopping_any
 
-### R-CJASV: The archived fact on Delete
+### R-CJASV: Additive facts on the Delete reply
 
-Bare successes and notice-only replies keep their existing JSON shapes.
+Bare successes keep their existing JSON shape. A cleanup notice that could not be saved is sent without `notice_id`
+(R-TD4PH). An agent's Delete reply never carries the ID, although it uses the same type. The app uses the ID to mark the
+saved notice read when the user dismisses the inline one (R-74JV4).
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_happy_path_returns_200_with_the_archive_fact
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_happy_path_returns_200_with_the_archive_fact,
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice
 
 ### R-P28Q5: Trash routing
 
@@ -432,7 +439,7 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_whose_original_is_gone
 ### R-APG16: Replace carries the Delete's notice
 
 Beyond R-74JV4: the replacement starts in the source's folder and normally keeps the checkout referenced, but the notice
-is the Delete's own answer.
+is the Delete's own answer. It is saved, and its ID omitted when saving fails, as for a Delete (R-CJASV).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_reply_carries_the_source_deletes_notice, review
 

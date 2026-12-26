@@ -19,6 +19,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   its turn can now also be lost to a reconnect, so R-QMEWR's window includes that wait. Source: triage outcome
   `batched-ntfy-alerts-ignore-late-changes.md`, plan `status-follows-the-agent`.
 
+## Delete and Replace notices
+
+- 2026-12-26 (R-068V0, R-T383X): The helm saves every Delete or Replace cleanup notice, including a timely one, and
+  sends its ID to the app so Dismiss can mark it read. Until then only a late one or an agent's Delete was saved, so
+  dismissing the window's copy, or a reset, lost the leftover path. Source: the TODO entry on persisting left-behind
+  checkout notices, plan `delete-trash-and-bell-notices`.
+
 ## Schema changelog
 
 - undated (R-QC9C7): helm schema 47 added the dedicated ntfy settings singleton; source: I0572.1.

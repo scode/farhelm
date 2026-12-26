@@ -477,7 +477,9 @@ pub(super) fn start(
                 let outcome = decode(reply.as_ref());
                 crate::trash::cue::archived(outcome.as_ref(), cx);
                 // A checkout the host could not archive is never silent (R-74JV4).
-                delete_notice::publish(outcome.and_then(|outcome| outcome.notice), cx);
+                if let Some(outcome) = outcome {
+                    delete_notice::publish(outcome.notice, outcome.notice_id, cx);
+                }
             }
             then(cx);
         },

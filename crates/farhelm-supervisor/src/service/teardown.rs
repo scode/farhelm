@@ -1237,6 +1237,7 @@ impl Supervisor {
         Ok(farhelm_proto::SessionDeleteOutcome {
             notice: (!notices.is_empty()).then(|| notices.join(" ")),
             archived,
+            notice_id: None,
             environment_remaining: None,
         })
     }

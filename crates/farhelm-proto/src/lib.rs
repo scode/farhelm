@@ -3841,6 +3841,9 @@ pub struct CheckoutTrashDeleted {
 pub struct SessionDeleteOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
+    /// The saved cleanup notice, so Dismiss can mark it read. Only the helm sets this, and only on a client reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_id: Option<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
     /// Set when the Delete of a session in a disposable environment kept
@@ -3997,6 +4000,9 @@ pub struct SessionReplaceReply {
     pub session: SessionInfo,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_notice: Option<String>,
+    /// The source Delete's saved notice, with the same omissions as [`SessionDeleteOutcome::notice_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_notice_id: Option<i64>,
 }
 
 /// The original managed-checkout request retained under one authenticated key.
@@ -7737,6 +7743,7 @@ mod tests {
             outcome: SessionDeleteOutcome {
                 notice: Some("checkout preserved".into()),
                 archived: false,
+                notice_id: None,
                 environment_remaining: None,
             },
         };
@@ -12224,6 +12231,7 @@ mod tests {
         let session: SessionInfo = serde_json::from_value(fixture["sessions"][0].clone()).unwrap();
         let bare = SessionReplaceReply {
             session: session.clone(),
+            delete_notice_id: None,
             delete_notice: None,
         };
         assert_eq!(

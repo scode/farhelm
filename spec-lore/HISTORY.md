@@ -2378,6 +2378,11 @@ retired: R-ZP6WB
   gives the reason it failed or could not be confirmed, not only the checkout it left behind. This extends the
   2026-09-28 confirmation; source: the `deletes-finish-or-say-why` plan (triage outcome
   `late-delete-replace-failure-only-logged.md`).
+- 2026-12-26 (R-74JV4, R-CP3RF, R-BBMQG, R-FN8KY): The maintainer asked for every cleanup notice of a Delete or Replace
+  to be saved in the notices bell, timely replies included. Until then only a late one or an agent's Delete was saved,
+  so dismissing the window's copy, or a reset, lost the leftover path. Dismissing that copy marks the saved one read.
+  This extends the confirmations of 2026-09-28 and 2026-12-24. Source: the TODO entry on persisting left-behind checkout
+  notices, plan `delete-trash-and-bell-notices`.
 
 ## Restart and resume
 
