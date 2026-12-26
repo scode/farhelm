@@ -22,8 +22,10 @@ meets. How setup, Update and uninstall behave is in part `hosts-provisioning`.
   and restarts it after a crash.
 - R-6CS4N: After a remote Mac reboots, reconnecting over SSH does not load its launchd job (Update in the host menu
   starts it); whether the job loads at screen login is unverified (known gap).
-- R-X4HJ6: The Mac's own supervisor follows the same ownership rule as any host: a second helm must take it over
-  explicitly, and while another Farhelm manages it the Mac app still opens and its host row shows that, with Take over.
+- R-X4HJ6: The app checks this computer before opening. It opens for a duplicate built-in entry (R-JWFRY) or a
+  compatible ownership refusal (R-QPEP8). Only the latter offers Take over, which the app never does by itself.
+  Incompatible protocols prevent opening and takeover. The refusal identifies the older side and the last known other
+  Farhelm by short ID when available, warns of possible disconnection and gives local recovery steps without rebooting.
 - R-WYD8B: The desktop app has no helmless mode in v1: it always runs its own helm.
 
 **Targets**
@@ -126,11 +128,16 @@ review
 
 ### R-X4HJ6: The Mac's supervisor has an owner too
 
-The Mac runs a normal supervisor. The app opens while another Farhelm manages it, and takes nothing over by itself. If
-the app's registry is lost, the host row offers the same Take over action.
+The Mac runs a normal supervisor. A second helm must take it over explicitly. Even after losing its registry the app
+offers Take over in Hosts on a compatible ownership refusal. For a duplicate, Hosts names the entry that already holds
+this computer so the user can remove an extra SSH entry and choose Retry on the built-in entry.
+
+On a protocol mismatch the other Farhelm's four-character ID may come from an earlier connection. Changing versions can
+disconnect that Farhelm.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::takeover_recovers_the_local_host_after_a_failed_dial,
-test:crates/farhelm-desktop/src/lib.rs::the_startup_wait_ends_once_the_local_state_is_settled, review
+test:crates/farhelm-desktop/src/lib.rs::the_startup_wait_ends_once_the_local_state_is_settled,
+test:crates/farhelm-desktop/src/lib.rs::a_refusing_local_supervisor_ends_startup_with_its_state_and_remedy, review
 
 ### R-WYD8B: No helmless mode in v1
 

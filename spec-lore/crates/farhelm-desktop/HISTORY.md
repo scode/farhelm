@@ -31,6 +31,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## The local supervisor
 
+- 2026-12-26 (R-93MYF) The maintainer adopted item 3 of
+  `product-council/decisions/2026-12-26-app-starts-and-explains-review.md`, "Decision". Recovery advice must work
+  without rebooting. Rebooting ends running sessions and may bring back the incompatible service. The
+  `startup-duplicate-and-version-recovery` plan chose the platform-specific steps and kept the refusal before the window
+  opens. The accepted gap when a crash leaves a supervisor without a record remains.
+
 - undated (R-XQ8JT, R-SKQ6W, R-M2ZZ2): bug: a successor supervisor started while the old one's threads were still
   exiting (its main thread already read as a zombie) came up read-only and never served; this is why a stopped
   supervisor counts as gone only once every thread has finished; source: I0746.9.

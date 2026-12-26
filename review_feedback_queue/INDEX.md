@@ -455,9 +455,9 @@ consequences.
   after it starts, say on a nearly full disk, Farhelm stops updating for good. Later checks and Check for updates refuse
   until the user runs the installer in a terminal, although trying again would repair it.
 
-- [`local-service-fault-hides-remote-hosts.md`](local-service-fault-hides-remote-hosts.md) — If the background service
-  on the user's own computer can't connect at startup, Farhelm shows an alert and quits. The user can't reach agents on
-  healthy remote hosts either, although the window could show that one machine as unavailable.
+- [`local-service-fault-hides-remote-hosts.md`](local-service-fault-hides-remote-hosts.md) — An incompatible version,
+  identity problem or other startup failure of this computer's background service still keeps healthy remote hosts out
+  of reach. Duplicate entries and compatible ownership refusals now let the window open.
 
 - [`shell-startup-failure-locks-user-out.md`](shell-startup-failure-locks-user-out.md) — If the user's shell startup
   files hang, exit early or need a terminal, Farhelm refuses to open. All sessions, remote ones included, are out of

@@ -1,9 +1,9 @@
 //! What startup reads from the helm's host listing to tell whether the window can open, and if it never can, why;
 //! plus the escaping that makes host-supplied text safe to show in a native alert.
 //!
-//! Startup asks the embedded helm `GET /api/hosts` and looks only at the reserved local row: its connection phase
-//! (connected or managed by another Farhelm, either of which opens the window, a protocol version mismatch, an
-//! identity that does not match the recorded one, or anything else).
+//! Startup checks the reserved local row in the embedded helm's `GET /api/hosts` response. A duplicate or a compatible
+//! ownership refusal needs the window for recovery (R-JWFRY, R-X4HJ6). The app has to explain a protocol mismatch
+//! before the window exists. The other manager's tag can be historical, so it cannot tell us who started the supervisor.
 //!
 //! The listing decodes into the shared [`HostView`] from `farhelm-proto`, the same type the helm serializes and the
 //! GPUI app receives over the UI channel, so there is no second description of a host to drift. Strict decoding is safe

@@ -62,9 +62,10 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
 - R-MPHND: The app does not pass `--exit-on-stdin-close` to its supervisor; the option stays for tests.
 - R-F8CXT: A supervisor started by hand during a replacement races the new one; if it wins, this launch fails to start
   and the next launch reuses it (accepted gap).
-- R-93MYF: A crash between spawn and record write leaves a supervisor the app treats as foreign: reused while it
-  answers, not replaced on an update until it exits (accepted gap). A refusal over its protocol says that Farhelm may
-  have started it and how to end it.
+- R-93MYF: A crash between spawn and record write leaves a supervisor the app treats as foreign, reused while answering
+  and never replaced on update until it exits (accepted gap). On protocol mismatch, explain how to update an older app.
+  For an older supervisor, explain its possible origins and how to stop the identified supervisor locally without
+  rebooting (R-X4HJ6).
 
 **The saved window frame**
 
@@ -294,11 +295,15 @@ enforced_by: review
 
 ### R-93MYF: A crash before the record is written
 
-The record is written right after the spawn. Without it the app cannot tell such a supervisor from one started by hand.
-When their protocols do not match, the refusal therefore names both origins: stop it if you started it, otherwise reboot
-the computer, which also ends the programs running in sessions.
+Without the record the app cannot tell which launch left that process running. If the app is older, update the app
+before reopening it. If the supervisor is older, a manual process can be stopped where it was started. Identify a
+leftover app supervisor by its state directory. An SSH-installed service may restart a stopped process and needs the
+platform's user service manager. The app leaves the choice to the user.
 
-enforced_by: test:src/lib.rs::a_refusing_local_supervisor_ends_startup_with_its_state_and_remedy, review
+enforced_by: test:src/lib.rs::a_refusing_local_supervisor_ends_startup_with_its_state_and_remedy,
+test:src/lib.rs::an_older_app_never_advises_stopping_the_newer_supervisor,
+test:src/lib.rs::recovery_checks_the_user_service_before_stopping_it,
+test:src/lib.rs::native_supervisor_refusals_escape_only_peer_fragments, review
 
 ### R-TFCB6: The window file
 

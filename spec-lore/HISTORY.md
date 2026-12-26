@@ -53,6 +53,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   Build 2.0.15 (public 1.0.106) and Antigravity 1.6.4. No live hook was run. Source: Q1 of
   `product-council/decisions/2026-12-26-host-uninstall-is-complete-review.md`.
 
+- 2026-12-26 (R-X4HJ6) The maintainer adopted items 2, 3 and 5 of
+  `product-council/decisions/2026-12-26-app-starts-and-explains-review.md`, "Decision". A duplicate built-in entry must
+  leave Hosts reachable so the user can remove the extra SSH entry and retry. The rule and release note must say when
+  the app opens and when it offers Take over. On incompatible protocols, identify the older side and the last known
+  other Farhelm if available, warn about disconnecting it and give recovery steps without rebooting. The
+  `startup-duplicate-and-version-recovery` plan chose item 3's fallback of keeping that advice in the startup refusal.
+  Opening the window on incompatible protocols was tentative.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.

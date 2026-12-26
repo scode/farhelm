@@ -1706,8 +1706,7 @@ fn local_supervisor_label(spawned: bool) -> &'static str {
     }
 }
 
-/// The startup deadline ran out before the local host connected or was found
-/// to be managed by another Farhelm.
+/// The local row neither connected nor reached a state the user can resolve in Hosts.
 fn not_connected_in_time(spawned: bool) -> anyhow::Error {
     anyhow::anyhow!(
         "{} did not connect within 30 seconds",
@@ -1715,30 +1714,49 @@ fn not_connected_in_time(spawned: bool) -> anyhow::Error {
     )
 }
 
+/// Give manual steps only for an older supervisor the app found already
+/// running. A lost launch record leaves no proof of origin (R-93MYF).
+/// Check for a service first because its manager can restart the process.
+/// The commands are fixed text: no peer or directory name enters a shell.
+fn older_supervisor_steps(mac: bool) -> &'static str {
+    if mac {
+        "In a terminal on this Mac, check for a service installed over SSH with \
+         “launchctl print user/$(id -u) >/dev/null && launchctl print user/$(id -u)/io.farhelm.supervisor”. \
+         Only if the service shows a PID, the file ~/Library/LaunchAgents/io.farhelm.supervisor.plist \
+         and farhelm supervisor run with --state-dir matching the folder above, run \
+         “launchctl bootout user/$(id -u)/io.farhelm.supervisor”. \
+         Allow about a minute. Repeat the check until “launchctl print user/$(id -u)” succeeds and launchctl \
+         reports that it could not find the service. The service stays installed and may start again. \
+         If no service was running for this folder and you started the supervisor by hand, stop it where you started it. \
+         Farhelm may have lost track of a supervisor it started earlier. Check “ps -axww -o pid,command” \
+         for farhelm supervisor run with that exact --state-dir. In Activity Monitor, select only \
+         the matching PID, click Stop and choose Quit."
+    } else {
+        "In a terminal on this computer, check for a service installed over SSH with \
+         “systemctl --user show -p MainPID -p FragmentPath -p ExecStart farhelm-supervisor.service”. \
+         Only if FragmentPath points to your systemd user configuration, MainPID is nonzero, \
+         and ExecStart shows farhelm supervisor run with --state-dir \
+         matching the folder above, run “systemctl --user stop farhelm-supervisor.service”. \
+         Allow up to 90 seconds for it to stop. It may start again at login or boot. \
+         If no service was running for this folder and you started the supervisor by hand, stop it where you started it. \
+         Farhelm may have lost track of a supervisor it started earlier. Check “ps -axww -o pid,command” \
+         for farhelm supervisor run with that exact --state-dir. Stop only that process with SIGTERM."
+    }
+}
+
 /// Why the local host can never connect as things stand, if the helm says
 /// so: the supervisor answering in `state_dir` speaks another protocol
 /// version, or reports an identity other than the one recorded, or none.
+/// Returning None leaves readiness to the caller. A duplicate needs the
+/// window, for example, while a connection attempt needs more time.
 ///
 /// Each of those is a settled refusal, not a slow start, so waiting out the
 /// startup deadline only delayed the same failure by 30 seconds and then
 /// reported it as a timeout that named neither the cause nor the remedy.
-/// `None` while the local host is connected, still connecting, managed by
-/// another Farhelm (which opens the window), or in any other state.
-///
-/// The remedy differs by state. A version mismatch with a supervisor the
-/// app did not spawn has two usual origins that the app cannot tell apart:
-/// the user started it by hand and it kept running across an upgrade
-/// (R-HNJRC: such a supervisor may be refused, with a clear message), or an
-/// earlier launch of the app started it and died before writing its record
-/// (R-93MYF). The message therefore names both, and a way to end each:
-/// stopping it, or rebooting the computer for someone who has nothing to
-/// stop. A third origin, a supervisor that another computer's Farhelm set up
-/// here over SSH before the app was installed, gets the same words, although
-/// a reboot need not end that one (R-N565P on a Mac, R-WYK2G on Linux).
-/// The helm's own remediation ("update the farhelm binary") is left
-/// out there, because the app's binary is already the current one. An
-/// identity refusal is NOT fixed by stopping a hand-started
-/// supervisor: the identity lives in the shared state directory, so the
+/// The protocol numbers establish which side needs updating, even for
+/// development builds. The helm's general remedy lacks the app's evidence
+/// about who launched the process. Stopping a hand-started supervisor
+/// cannot fix an identity refusal. The identity lives in the shared state directory, so the
 /// app's own supervisor would report the same one on the next launch. The
 /// message says so instead of sending the user round that loop.
 ///
@@ -1780,28 +1798,61 @@ fn local_supervisor_refusal(
             peer_build,
             our_protocol,
             our_build,
-            remediation,
+            other_manager,
             ..
         } => {
-            // Our build and the local remedy are app-authored on this path.
-            // Their original line breaks belong to the native alert's structure.
+            // The manager can retain the last owner's tag across failed
+            // connections. It is evidence of past management only (R-X4HJ6).
             let peer_build = farhelm_proto::text::escaped_or_placeholder(peer_build);
-            let our_build = our_build.as_str();
-            let remediation = remediation.as_str();
             let mismatch = format!(
                 "the {label} in {dir} speaks protocol {peer_protocol} (build {peer_build}), but \
-                 this app speaks protocol {our_protocol} (build {our_build})"
+                 this app speaks protocol {our_protocol} (build {our_build})."
             );
-            if spawned {
-                format!("{mismatch}: {remediation}")
+            let warning = match other_manager {
+                Some(tag) => format!(
+                    "Another Farhelm ({}) last managed this computer. Changing versions could disconnect it.",
+                    crate::local_host::display_identity(tag)
+                ),
+                None => "If another Farhelm manages this computer, changing versions could disconnect it.".into(),
+            };
+            let remedy = if our_protocol < peer_protocol {
+                // R-8QWNH rules out sending a Linux user to the installer. On a Mac the installer updates only the
+                // copy in ~/Applications, so opening an old copy elsewhere again would bring this refusal back.
+                let (update, reopen) = if cfg!(target_os = "macos") {
+                    (
+                        "Update Farhelm with the latest installer, or build a matching app from source.",
+                        "Then open Farhelm from Applications in your home folder, or open the app you built.",
+                    )
+                } else {
+                    (
+                        "Build a matching app from source.",
+                        "Then open the updated app.",
+                    )
+                };
+                let override_check = if spawned {
+                    " If you set FARHELM_DESKTOP_FARHELM, check that it matches the updated app."
+                } else {
+                    ""
+                };
+                // An override that still points to the old program would refuse again, so check it before reopening.
+                format!("This app is older. {update}{override_check} {reopen}")
+            } else if spawned {
+                "The supervisor this app started is older. If FARHELM_DESKTOP_FARHELM is set, update or unset it. \
+                 Otherwise, rebuild the app and supervisor together. For the released Mac app, reinstall it instead. \
+                 Then open Farhelm again.".to_string()
             } else {
+                // The app's own supervisor outlives a refused launch, and the next launch reuses it. An override
+                // that still points to the old program would start it again after every stop.
                 format!(
-                    "{mismatch}. Farhelm may have started it itself, or it may be one you started \
-                     for {dir} (for example a `farhelm supervisor run` still running in a \
-                     terminal). If you started it, stop it. Otherwise reboot this computer, which \
-                     also ends the programs running in your sessions. Then open Farhelm again."
+                    "This supervisor is older. If FARHELM_DESKTOP_FARHELM is set, update or unset it. If you built \
+                     Farhelm from source, rebuild the app and supervisor together. If you did either, open Farhelm \
+                     again. Otherwise, or if it still can't open, follow these steps. {} If you're unsure which process it is, don't stop anything. Check the service and process \
+                     details with whoever set up Farhelm. Wait for the supervisor to exit before reopening \
+                     Farhelm so the app can start its own.",
+                    older_supervisor_steps(cfg!(target_os = "macos"))
                 )
-            }
+            };
+            format!("{mismatch} {warning} {remedy}")
         }
         farhelm_proto::ui_channel::HostStateView::IdentityMismatch { recorded, reported } => {
             let recorded = crate::local_host::display_identity(recorded);
@@ -1835,8 +1886,8 @@ fn local_supervisor_refusal(
 /// Wait for the reserved local row to reach the supervisor started above.
 /// The manager intentionally starts actors without waiting for connections;
 /// desktop startup is the consumer that needs the stronger readiness point.
-/// A computer that another Farhelm manages is as ready as it gets: waiting
-/// longer changes nothing, and Take over is in the window (R-X4HJ6).
+/// A duplicate or compatible ownership refusal needs a decision in Hosts
+/// (R-JWFRY, R-X4HJ6). Waiting would lock the user out of the remedy.
 async fn await_local_supervisor(
     base: &str,
     state_dir: &Path,
@@ -1897,6 +1948,7 @@ async fn await_local_supervisor_until(
                         host.state,
                         farhelm_proto::ui_channel::HostStateView::Connected { .. }
                             | farhelm_proto::ui_channel::HostStateView::OwnedElsewhere { .. }
+                            | farhelm_proto::ui_channel::HostStateView::Duplicate { .. }
                     )
             }) {
                 ensure_managed_supervisor_running(supervisor)?;
@@ -2656,7 +2708,7 @@ mod tests {
     /// which locked the user out of the whole app, although Take over sits in
     /// its window. Specified: with a deadline an hour out, a fake helm that
     /// answers every host-list read with the local host in version skew ends
-    /// the wait with the refusal message. One that shows it managed elsewhere
+    /// the wait with the refusal message. A duplicate or another manager
     /// ends the wait successfully, whether the app found the supervisor or
     /// started it. Another host in that state does not end the wait while this
     /// computer is still connecting.
@@ -2748,11 +2800,33 @@ mod tests {
                 .await
                 .expect("the wait must end long before its deadline")
         };
+        let duplicate = farhelm_proto::ui_channel::HostStateView::Duplicate {
+            twin: 2,
+            identity: "shared".into(),
+        };
+        // The SSH entry claimed this identity before the built-in entry
+        // recorded one. Hosts needs the window to let the user undo that.
+        let mut holder = host(
+            "ssh",
+            farhelm_proto::ui_channel::HostStateView::Connected {
+                identity: Some("shared".into()),
+                build_version: "dev".into(),
+                old_version: false,
+                newer_version: false,
+                refresh: farhelm_proto::ui_channel::RefreshView::Pending,
+            },
+        );
+        holder.id = 2;
+        holder.identity = Some("shared".into());
+        let local_duplicate = listed(&[host("local", duplicate.clone()), holder.clone()]);
         for mut started in [None, Some(stand_in_supervisor("exec sleep 60"))] {
             let managed_elsewhere = listed(&[host("local", elsewhere.clone())]);
             wait([managed_elsewhere, refused.clone()], &mut started)
                 .await
                 .expect("a computer managed elsewhere ends the wait at once, unrefused");
+            wait([local_duplicate.clone(), refused.clone()], &mut started)
+                .await
+                .expect("the first listing must open the window for Remove and Retry");
             if let Some(started) = started {
                 end(started.child);
             }
@@ -2762,7 +2836,25 @@ mod tests {
             stage: farhelm_proto::ui_channel::ConnectionStage::WaitingForHello,
             last_error: None,
         };
-        let undecided = listed(&[host("ssh", elsewhere), host("local", connecting)]);
+        // An already exited child must fail even before we read the listing.
+        let mut gone = Some(exited(exiting_supervisor(root.path(), "exit 3")));
+        let error = wait([local_duplicate, refused.clone()], &mut gone)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("exited during startup"),
+            "{error}"
+        );
+        let mut remote_duplicate = host("ssh", duplicate);
+        remote_duplicate.id = 3;
+        let mut remote_owned = host("ssh", elsewhere);
+        remote_owned.id = 4;
+        let undecided = listed(&[
+            remote_owned,
+            remote_duplicate,
+            holder,
+            host("local", connecting),
+        ]);
         let error = wait([undecided, refused], &mut None)
             .await
             .expect_err("another host's state must not end the wait before the next list");
@@ -2780,15 +2872,14 @@ mod tests {
     /// "managed local supervisor did not connect", naming neither the cause
     /// nor what to do, on every launch. Specified: each refusing state yields
     /// a message carrying its details; when the app spawned nothing a version
-    /// skew's message is not "managed" and names both ways that supervisor can
-    /// have come about (Farhelm's own launch, whose record was lost, or the
-    /// user) with a remedy for each, rebooting the computer included; an
+    /// skew's message distinguishes a service from a manual start and a
+    /// previous app launch whose record was lost. An
     /// identity mismatch names the two databases that disagree and says to
     /// restore both from one backup with no supervisor
     /// running. Backup sidecars must accompany them, and current sidecars absent
     /// from that backup must be removed so unrelated journal data cannot be replayed
-    /// into the restored pair. Other local-host states, and refusing states on
-    /// another host, leave startup waiting.
+    /// into the restored pair. Other local states and refusals on another
+    /// host leave the readiness decision to the startup wait.
     #[farhelm_testtrace::test]
     fn a_refusing_local_supervisor_ends_startup_with_its_state_and_remedy() {
         let dir = Path::new("/home/someone/.local/state/farhelm");
@@ -2809,10 +2900,14 @@ mod tests {
             "old-build",
             "protocol 10",
             "new-build",
-            "Farhelm may have started it itself, or it may be one you started",
-            "If you started it, stop it",
-            "Otherwise reboot this computer, which also ends the programs running in your sessions",
-            "Then open Farhelm again",
+            "This supervisor is older",
+            "If another Farhelm manages this computer",
+            "stop it where you started it",
+            "FARHELM_DESKTOP_FARHELM",
+            "lost track of a supervisor",
+            "ps -axww -o pid,command",
+            "Wait for the supervisor to exit",
+            older_supervisor_steps(cfg!(target_os = "macos")),
             "/home/someone/.local/state/farhelm",
         ] {
             assert!(
@@ -2820,7 +2915,8 @@ mod tests {
                 "{expected:?} missing from {refusal:?}"
             );
         }
-        assert!(!refusal.contains("managed"), "{refusal:?}");
+        assert!(!refusal.contains("last managed"), "{refusal:?}");
+        assert!(!refusal.contains("reboot"), "{refusal:?}");
         assert!(
             !refusal.contains("update the supervisor"),
             "the helm's update advice points at the wrong binary when the app spawned nothing: \
@@ -2882,10 +2978,8 @@ mod tests {
             .expect("a refusal of the app's own supervisor still ends startup");
         assert!(own.contains("managed local supervisor"), "{own:?}");
         assert!(!own.contains("If you started it"), "{own:?}");
-        assert!(
-            own.contains("update the supervisor"),
-            "with the app's own supervisor refused, the helm's remediation is the remedy: {own:?}"
-        );
+        assert!(own.contains("FARHELM_DESKTOP_FARHELM"), "{own:?}");
+        assert!(!own.contains("update the supervisor"), "{own:?}");
 
         assert_eq!(
             local_supervisor_refusal(&[host("ssh", skew)], dir, false),
@@ -2908,6 +3002,80 @@ mod tests {
             None,
             "a local host still connecting keeps startup waiting"
         );
+    }
+
+    /// Owner tags can come from a previous connection. Neither the tag nor
+    /// build names tell us which program to update or who started it.
+    #[farhelm_testtrace::test]
+    fn an_older_app_never_advises_stopping_the_newer_supervisor() {
+        for spawned in [false, true] {
+            for tag in [None, Some("AB12"), Some("C\u{202E}\u{200B}D")] {
+                let row = crate::local_host::tests::host(
+                    "local",
+                    farhelm_proto::ui_channel::HostStateView::VersionSkew {
+                        peer_protocol: 11,
+                        peer_build: "dev".into(),
+                        our_protocol: 10,
+                        our_build: "dev".into(),
+                        remediation: "reboot or choose Take over".into(),
+                        other_manager: tag.map(str::to_owned),
+                    },
+                );
+                let text = local_supervisor_refusal(&[row], Path::new("/state"), spawned).unwrap();
+                for expected in [
+                    "This app is older",
+                    "from source",
+                    "disconnect",
+                    "protocol 11",
+                    "protocol 10",
+                ] {
+                    assert!(text.contains(expected), "{text}");
+                }
+                for absent in ["stop", "launchctl", "systemctl", "reboot", "Take over"] {
+                    assert!(!text.contains(absent), "{text}");
+                }
+                assert_eq!(text.contains("FARHELM_DESKTOP_FARHELM"), spawned);
+                assert_eq!(text.contains("installer"), cfg!(target_os = "macos"));
+                // The installer leaves a copy outside ~/Applications as old as it was.
+                assert_eq!(
+                    text.contains("open Farhelm from Applications in your home folder"),
+                    cfg!(target_os = "macos")
+                );
+                match tag {
+                    Some("AB12") => assert!(text.contains("(AB12) last managed"), "{text}"),
+                    Some(_) => {
+                        assert!(text.contains("(C<U+202E><U+200B>D) last managed"), "{text}")
+                    }
+                    None => assert!(!text.contains("last managed"), "{text}"),
+                }
+            }
+        }
+    }
+
+    /// A bare launchd domain would stop unrelated jobs. Both platforms
+    /// must identify the running service and state directory before a stop.
+    #[farhelm_testtrace::test]
+    fn recovery_checks_the_user_service_before_stopping_it() {
+        for (mac, inspect, stop) in [
+            (
+                true,
+                "launchctl print user/$(id -u) >/dev/null && launchctl print user/$(id -u)/io.farhelm.supervisor",
+                "launchctl bootout user/$(id -u)/io.farhelm.supervisor",
+            ),
+            (
+                false,
+                "systemctl --user show -p MainPID -p FragmentPath -p ExecStart farhelm-supervisor.service",
+                "systemctl --user stop farhelm-supervisor.service",
+            ),
+        ] {
+            let steps = older_supervisor_steps(mac);
+            let (_, after_check) = steps.split_once(inspect).unwrap();
+            let (guard, _) = after_check.split_once(stop).unwrap();
+            assert!(
+                guard.contains("PID") && guard.contains("--state-dir"),
+                "{steps}"
+            );
+        }
     }
 
     /// Native startup refusals must expose peer-controlled formatting without
@@ -2942,7 +3110,7 @@ mod tests {
                         our_protocol: 10,
                         our_build: "new build\u{200B}\nlocal build detail".into(),
                         remediation: "update the supervisor\nthen relaunch".into(),
-                        other_manager: None,
+                        other_manager: Some("AB12".into()),
                     },
                 )],
                 dir,
@@ -2952,7 +3120,10 @@ mod tests {
             let expected = format!(
                 "the managed local supervisor in /state/farhelm speaks protocol 9 (build \
                  {shown_build}), but this app speaks protocol 10 (build new build\u{200B}\n\
-                 local build detail): update the supervisor\nthen relaunch"
+                 local build detail). Another Farhelm (AB12) last managed this computer. Changing versions could disconnect it. \
+                 The supervisor this app started is older. If FARHELM_DESKTOP_FARHELM is set, update or unset it. \
+                 Otherwise, rebuild the app and supervisor together. For the released Mac app, reinstall it instead. \
+                 Then open Farhelm again."
             );
             assert_eq!(refusal, expected);
             let argv = native_refusal_commands(CANNOT_START, &refusal);
@@ -2964,6 +3135,35 @@ mod tests {
                 )
             );
         }
+
+        // The long remedy has to survive both native surfaces and the
+        // single-line stderr contract even with a remembered owner.
+        let reused = local_supervisor_refusal(
+            &[host(
+                farhelm_proto::ui_channel::HostStateView::VersionSkew {
+                    peer_protocol: 9,
+                    peer_build: "dev".into(),
+                    our_protocol: 10,
+                    our_build: "dev".into(),
+                    remediation: "choose Take over".into(),
+                    other_manager: Some("AB12".into()),
+                },
+            )],
+            dir,
+            false,
+        )
+        .unwrap();
+        assert!(reused.contains("(AB12) last managed"), "{reused}");
+        assert!(reused.contains(older_supervisor_steps(cfg!(target_os = "macos"))));
+        assert!(!reused.contains("Take over") && !reused.contains('\n'));
+        let argv = native_refusal_commands(CANNOT_START, &reused);
+        assert_eq!(argv[0][4], reused);
+        assert_eq!(
+            argv[1][2],
+            format!(
+                "display alert \"farhelm-desktop cannot start\" message \"{reused}\" as critical"
+            )
+        );
 
         // Identity evidence exposes spaces and keeps actual controls distinct
         // from literal marker text. Reversing the space pair also exercises a
