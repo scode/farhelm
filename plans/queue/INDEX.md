@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [pending] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
 - [in-flight d48ab9] `slash-menu-keeps-the-pick.md` — Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked. (after `keep-typed-messages.md`, `menus-act-on-what-you-chose.md`, `approvals-show-hidden-text.md`)
-- [in-flight a0a578] `returned-prompt-missing-file-row.md` — Put returned-prompt missing-file reminders on their own unclamped row above the editor and hide the Up recall hint while a question form is open. (after `keep-typed-messages.md`)
+- [complete] `returned-prompt-missing-file-row.md` — Put returned-prompt missing-file reminders on their own unclamped row above the editor and hide the Up recall hint while a question form is open. (after `keep-typed-messages.md`)
 - [complete] `recent-agent-views.md` — Keep the five most recently visited Farhelm conversations attached so switching back skips replay. (after `keep-typed-messages.md`)
 - [complete] `container-host-and-lifecycle-follow-ups.md` — Container host identity, template disabling, deletion guards, and build status follow-ups.
 - [complete] `config-transfer-follow-ups.md` — Config export/import quit cleanup, identity-conflict refusal persistence, and Settings card outcomes.
