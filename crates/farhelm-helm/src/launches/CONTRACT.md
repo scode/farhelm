@@ -1,9 +1,9 @@
 +++
 summary = "Turning launch intent into a launch: the release-owned model catalog and argv compiler (start and resume), workspace-trust policy, custom agents compiled at admission, the templates catalog, conversation-hook consent, composer history; and checkout configuration (where fresh checkouts go, post-clone command, preview resolution, compare_on_save, per-harness agent-trust switches, repository history, the checkout-config CLI)."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/launch"]
-wire_depends = ["crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch"]
+wire_depends = ["crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts"]
 implements = ["launcher-flow","launch-agent-options","templates","templates-quick-launch","session-creation","sessions-lifecycle","sessions-restart","agent-integration","checkouts","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","agent-cli-core","agent-cli-launch","durability-and-upgrades","direct-agents","agent-cli-approvals"]
-implements_rules = ["R-SD8RV","R-3YMM2"]
+implements_rules = ["R-SD8RV","R-3YMM2","R-AHFM9","R-09A25","R-AM9XZ"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_hook_setup.rs"
@@ -119,7 +119,13 @@ R-..." adds only what this module promises on top of that product rule.
 - R-F6ZGS: Protected `GET`/`PUT /api/checkout-agent-trust/{harness}` exposes one harness's switch and its dismissal; the
   original Claude route keeps its exact request body and reply.
 - R-VX02Y: `GET`/`PUT /api/checkout-spare` exposes only an explicit `enabled` boolean through the protected
-  owned-mutation router; writes announce invalidation and keep the path-preview revision.
+  owned-mutation router. Writes announce invalidation and keep the path-preview revision. Turning it off starts a
+  best-effort discard on connected hosts without delaying the reply (parallel sends, recheck on re-enable and failure
+  logging in detail).
+- R-A8EQ9: `POST /api/hosts/{id}/checkout-cache/clear` clears one connected host's cached repositories as a protected
+  owned mutation with no agent verb. It answers 404 for an unknown host and 409 naming any non-connected state, without
+  dialing or resuming, and waits at most `HOST_REPLY_BOUND`. At the bound it answers 504 saying the cache may still be
+  cleared (late failures and dispatch checks in detail).
 - R-1MZQ5: The helm stores an off-by-default hook-setup switch per agent (Grok, Antigravity (TUI)) behind
   `GET`/`PUT /api/agent-hook-setup/{kind}`; the shared dismissal is a separate preference.
 - R-RFSYZ: A supervisor older than protocol 51 applies a Claude launch's trust in a fresh checkout without recording it,
@@ -329,8 +335,27 @@ test:crates/farhelm-helm/src/checkout_config.rs::agent_trust_routes_are_independ
 
 ### R-VX02Y: The spare-checkout route
 
+The helm asks the hosts at the same time, so a slow one does not hold up the others (R-AHFM9). It checks the switch
+again just before each send and skips the host if the switch is on. A change after that check can still meet a discard
+already on its way, which costs only the ready checkout. For the reason R-9D6XX gives, a failed request is only logged,
+bounded and escaped (R-BN9KY). What a host could not remove is in its own log (R-FMJAG).
+
 enforced_by:
-test:crates/farhelm-helm/src/checkout_config.rs::spare_http_choice_is_global_typed_and_invalidates_without_changing_paths
+test:crates/farhelm-helm/src/checkout_config.rs::spare_http_choice_is_global_typed_and_invalidates_without_changing_paths,
+test:crates/farhelm-helm/src/checkout_config.rs::switch_off_reaches_each_connected_host_without_waiting,
+test:crates/farhelm-helm/src/checkout_config.rs::reenable_skips_discard_and_clear_bounds_host_errors, review
+
+### R-A8EQ9: Clearing a host's cached repositories
+
+Past the bound the helm answers 504 and says the cache may still be cleared. The helm logs a request that then fails,
+bounded and escaped (R-BN9KY). Repositories a late sweep could not clear are in that host's supervisor log (R-FMJAG).
+Neither raises a bell notice. The request takes no provisioning lock (R-09A25). There is no host incarnation check as
+for Trash (R-P28Q5), since this names no entries from an earlier listing and what it removes can be downloaded again. A
+session-owned host is accepted. Only Settings leaves it out.
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::cache_clear_requires_a_connected_host,
+test:crates/farhelm-helm/src/checkout_config.rs::cache_clear_timeout_keeps_activity_until_the_reply,
+test:crates/farhelm-helm/src/checkout_config.rs::reenable_skips_discard_and_clear_bounds_host_errors, review
 
 ### R-1MZQ5: Hook-setup switches
 

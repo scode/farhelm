@@ -8,9 +8,9 @@
 //! helm.db (tables introduced in schema 27 — see
 //! [`crate::store::CHECKOUT_CONFIG_SCHEMA`] for their current shape). Preview
 //! and create consume the same resolved snapshot.
-//! The running helm observes CLI writes and invalidates client readers; this
-//! module deliberately touches no host, creates no directories, and never
-//! runs the configured hook.
+//! The running helm observes CLI writes and invalidates client readers.
+//! Only a cache clear or switching off ready checkouts contacts hosts here.
+//! Neither creates directories or runs the configured hook.
 //! Dedicated authenticated client routes expose the all-hosts root and
 //! post-clone command, and each host's own root alongside its global default.
 //! Per-host post-clone overrides remain outside client replies.
@@ -37,7 +37,7 @@
 
 use crate::store::{HelmStore, HostId, HostRow};
 use anyhow::Context;
-use farhelm_proto::LaunchHarness;
+use farhelm_proto::{CheckoutCacheClearScope, LaunchHarness};
 use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 
@@ -64,8 +64,9 @@ pub(crate) async fn get_checkout_spare(
 }
 
 /// Persist and announce the global switch under the router's mutation ownership.
-/// A disconnected caller cannot leave a committed write without invalidation;
-/// path previews and already accepted creates remain unchanged.
+/// A disconnected caller cannot leave a committed write without invalidation.
+/// Path previews and accepted launches retain their choices. R-9D6XX covers
+/// the separate best-effort discard.
 pub(crate) async fn put_checkout_spare(
     axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::AppState>>,
     axum::Json(body): axum::Json<CheckoutSpareBody>,
@@ -74,10 +75,84 @@ pub(crate) async fn put_checkout_spare(
     match state.store.set_keep_spare(body.enabled).await {
         Ok(()) => {
             state.manager.events().bump();
+            if !body.enabled {
+                // The snapshot fixes the recipients. A host that reconnects
+                // before we get its client has a new incarnation and misses
+                // this discard. Each send can outlive the save independently.
+                for host in state.manager.snapshots() {
+                    if host.state.is_connected()
+                        && let Ok((claim, client)) = crate::sessions::host_client(&state, host.id)
+                        && claim.incarnation == host.incarnation
+                    {
+                        let store = state.store.clone();
+                        tokio::spawn(async move {
+                            if let Err(error) = discard_ready_checkouts(&store, &client).await {
+                                tracing::warn!(
+                                    host = host.id,
+                                    error = %crate::manager::peer_text(&format!("{error:#}")),
+                                    "discard of ready checkouts was not confirmed"
+                                );
+                            }
+                        });
+                    }
+                }
+            }
             axum::http::StatusCode::NO_CONTENT.into_response()
         }
         Err(error) => crate::http_error(error),
     }
+}
+
+/// Recheck the switch at dispatch. An enable racing a discard already
+/// on its way can cost a ready checkout, which the next launch can rebuild.
+/// This best-effort work never holds off idle suspension (R-AM9XZ).
+/// Leave per-repository diagnostics to the host (R-FMJAG).
+async fn discard_ready_checkouts(
+    store: &HelmStore,
+    client: &crate::client::SupervisorClient,
+) -> anyhow::Result<()> {
+    if !store.checkout_config_snapshot(None).await?.keep_spare {
+        tokio::time::timeout(
+            crate::sessions::HOST_REPLY_BOUND,
+            client.clear_checkout_caches(CheckoutCacheClearScope::ReadyCheckoutsOnly),
+        )
+        .await
+        .context("the host did not answer in time. The discard may still finish")??;
+    }
+    Ok(())
+}
+
+/// Clear both cached copies on the currently connected host. Unlike Trash,
+/// this names no previously listed entries and needs no incarnation check.
+/// Keep the activity guard inside the work that can outlive the 504 (R-AM9XZ).
+pub(crate) async fn clear_checkout_caches(
+    axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::AppState>>,
+    axum::extract::Path(host): axum::extract::Path<HostId>,
+) -> axum::response::Response {
+    use crate::sessions::{HOST_REPLY_BOUND, host_client, within_host_reply_bound_saying};
+    use axum::response::IntoResponse;
+
+    within_host_reply_bound_saying(
+        async move {
+            let _activity = state.manager.activity().mutation(host);
+            let (_, client) = match host_client(&state, host) {
+                Ok(target) => target,
+                Err(error) => return crate::http_error(error),
+            };
+            match client
+                .clear_checkout_caches(CheckoutCacheClearScope::All)
+                .await
+            {
+                Ok(result) => axum::Json(result).into_response(),
+                Err(error) => crate::http_error(error),
+            }
+        },
+        format!(
+            "The host did not answer within {} seconds. The cache may still be cleared.",
+            HOST_REPLY_BOUND.as_secs()
+        ),
+    )
+    .await
 }
 
 /// Explicit boolean opt-in; a missing or unknown field is a refused write.
@@ -243,10 +318,14 @@ pub(crate) async fn put_claude_trust(
 mod spare_tests {
     use super::*;
     use crate::rest_harness;
+    use crate::rest_harness::{FakeSupervisor, FleetBuilder, HostScript};
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
+    use farhelm_proto::{CheckoutCacheClearResult, ControlMsg};
+    use std::time::Duration;
+    use tokio::time::timeout;
     use tower::ServiceExt;
 
     /// Requests use the actual protected router, including typed extraction.
@@ -258,6 +337,254 @@ mod spare_tests {
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .unwrap()
+    }
+
+    /// The host is the only input. In particular, there is no listing
+    /// whose incarnation or selected IDs a client would have to echo.
+    fn clear(host: HostId) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/hosts/{host}/checkout-cache/clear"))
+            .header("host", "127.0.0.1:7433")
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    /// The save and both sends must finish before either host answers or
+    /// times out. A stalled host must neither serialize the requests nor
+    /// keep an idle sandbox running on account of this best-effort work.
+    #[farhelm_testtrace::test]
+    async fn switch_off_reaches_each_connected_host_without_waiting() {
+        let (a, first) = tokio::io::duplex(65536);
+        let (b, second) = tokio::io::duplex(65536);
+        let script = |peer, identity: &str| HostScript {
+            identity: Some(identity.to_owned()),
+            peer: Some(peer),
+            ..Default::default()
+        };
+        let builder = FleetBuilder::new().await.local(script(a, "one")).await;
+        let (builder, remote) = builder.ssh("other.invalid", script(b, "two")).await;
+        let (h, mut first, mut second) = tokio::join!(
+            builder.start(),
+            FakeSupervisor::accept(first),
+            FakeSupervisor::accept(second),
+        );
+        let local = rest_harness::local_id(&h.store).await;
+        for host in [local, remote] {
+            h.await_refreshed(host).await;
+            assert_eq!(h.manager.activity().snapshot(host).in_flight, 0);
+        }
+        let scope = CheckoutCacheClearScope::ReadyCheckoutsOnly;
+        let (one, two) = timeout(Duration::from_secs(5), async {
+            let response = h
+                .router()
+                .oneshot(request("PUT", serde_json::json!({"enabled": false})))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            tokio::join!(
+                first.recv_cache_clear(scope),
+                second.recv_cache_clear(scope)
+            )
+        })
+        .await
+        .expect("both hosts were connected, neither has answered");
+        for (host, peer, req_id) in [(local, &mut first, one), (remote, &mut second, two)] {
+            assert_eq!(h.manager.activity().snapshot(host).in_flight, 0);
+            peer.send(&ControlMsg::CheckoutCachesCleared {
+                req_id,
+                result: Default::default(),
+            })
+            .await;
+        }
+    }
+
+    /// Put the enable between the off write and the background dispatch.
+    /// The next request on the FIFO must be the explicit clear, which also
+    /// checks that the helm bounds even a misbehaving host's failure text.
+    #[farhelm_testtrace::test]
+    async fn reenable_skips_discard_and_clear_bounds_host_errors() {
+        let (client, peer) = tokio::io::duplex(65536);
+        let (h, mut peer) = tokio::join!(
+            rest_harness::spliced_helm(client),
+            FakeSupervisor::accept(peer)
+        );
+        let local = rest_harness::local_id(&h.store).await;
+        let (_, client) = crate::sessions::host_client(&h.state, local).unwrap();
+        h.store.set_keep_spare(false).await.unwrap();
+        assert!(
+            !h.store
+                .checkout_config_snapshot(None)
+                .await
+                .unwrap()
+                .keep_spare
+        );
+        h.store.set_keep_spare(true).await.unwrap();
+        timeout(
+            Duration::from_secs(5),
+            discard_ready_checkouts(&h.store, &client),
+        )
+        .await
+        .expect("a re-enabled switch skips the send")
+        .unwrap();
+        let (response, ()) = tokio::join!(h.router().oneshot(clear(local)), async {
+            let req_id = peer.recv_cache_clear(CheckoutCacheClearScope::All).await;
+            peer.send(&ControlMsg::CheckoutCachesCleared {
+                req_id,
+                result: CheckoutCacheClearResult {
+                    cleared_repos: 2,
+                    skipped_busy: 3,
+                    failures: 1,
+                    first_error: Some("x".repeat(8192)),
+                },
+            })
+            .await;
+        });
+        let response = response.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 5000)
+            .await
+            .unwrap();
+        let result: CheckoutCacheClearResult = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            (result.cleared_repos, result.skipped_busy, result.failures),
+            (2, 3, 1)
+        );
+        assert_eq!(result.first_error, Some("x".repeat(4096)));
+    }
+
+    /// The router must refuse even a suspended or changing host without
+    /// trying to wake it. Park the actor so each real routing decision sees
+    /// exactly the injected phase, independent of its retry ladder.
+    #[farhelm_testtrace::test]
+    async fn cache_clear_requires_a_connected_host() {
+        use crate::manager::{ConnectionStage, HostState, UnreachableCause};
+        let h = rest_harness::idle_helm().await;
+        let local = rest_harness::local_id(&h.store).await;
+        let response = h.router().oneshot(clear(local + 1)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let dials = h.fleet.dials(local);
+        for state in [
+            HostState::SignInNeeded,
+            HostState::Connecting {
+                attempt: 0,
+                stage: ConnectionStage::WaitingToConnect,
+                last_error: None,
+            },
+            HostState::Unreachable {
+                cause: UnreachableCause::TransportFailure,
+                last_error: "unreachable".into(),
+            },
+            HostState::VersionSkew {
+                peer_protocol: farhelm_proto::PROTOCOL_VERSION - 1,
+                peer_build: "older".into(),
+                our_protocol: farhelm_proto::PROTOCOL_VERSION,
+                our_build: "current".into(),
+                remediation: "update".into(),
+                known_manager: None,
+                identity_unexpected: false,
+            },
+            HostState::OwnedElsewhere {
+                host_identity: "host".into(),
+                owner: farhelm_proto::HelmOwnerRefusal {
+                    tag: "owner".into(),
+                    owner_revision: "revision".into(),
+                    connected: true,
+                    last_connected_at: 0,
+                },
+                suspending_observed_at: None,
+            },
+            HostState::IdentityMismatch {
+                recorded: "old".into(),
+                reported: "new".into(),
+            },
+            HostState::IdentityUnverified {
+                recorded: "old".into(),
+            },
+            HostState::Duplicate {
+                twin: 7,
+                identity: "shared".into(),
+            },
+            HostState::EnvironmentChanging {
+                direction: farhelm_proto::LifecycleDirection::Suspending,
+                requested_at: Some(1),
+                observed_at: None,
+                starting: false,
+            },
+            HostState::Stopped { start_failed: None },
+            HostState::Suspended {
+                observed_at: 1,
+                suspension: None,
+                resume_failed: None,
+            },
+            HostState::Retired {
+                reason: "retired".into(),
+            },
+            HostState::Deleting { failure: None },
+        ] {
+            let phase = state.phase();
+            assert!(h.manager.hold_connection(local, state).await);
+            let status = h.manager.status(local).unwrap();
+            assert_eq!(status.state.phase(), phase);
+            assert!(status.client.is_none());
+            let response = h.router().oneshot(clear(local)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let text = String::from_utf8_lossy(&body);
+            assert!(
+                text.contains(phase) && text.contains("nothing was queued"),
+                "{text}"
+            );
+            assert_eq!(h.fleet.dials(local), dials);
+        }
+    }
+
+    /// A timeout only ends the window's wait. A late failure must release
+    /// the idle suspension guard without becoming a Trash or session notice.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn cache_clear_timeout_keeps_activity_until_the_reply() {
+        let (client, peer) = tokio::io::duplex(65536);
+        let (h, mut peer) = tokio::join!(
+            rest_harness::spliced_helm(client),
+            FakeSupervisor::accept(peer)
+        );
+        let local = rest_harness::local_id(&h.store).await;
+        let activity = h.manager.activity();
+        assert_eq!(activity.snapshot(local).in_flight, 0);
+        assert!(h.store.notices().await.unwrap().notices.is_empty());
+        let start = tokio::time::Instant::now();
+        let (response, req_id) = rest_harness::within_reply_bound(async {
+            tokio::join!(
+                h.router().oneshot(clear(local)),
+                peer.recv_cache_clear(CheckoutCacheClearScope::All)
+            )
+        })
+        .await;
+        rest_harness::assert_answered_at_reply_bound(start.elapsed(), "cache clear");
+        let response = response.unwrap();
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("may still be cleared"));
+        assert_eq!(activity.snapshot(local).in_flight, 1);
+        peer.send(&ControlMsg::Error {
+            req_id,
+            kind: farhelm_proto::ErrorKind::Internal,
+            message: "worker stopped".into(),
+            create_unaccepted: false,
+        })
+        .await;
+        timeout(Duration::from_secs(5), async {
+            while activity.snapshot(local).in_flight != 0 {
+                activity.changed().await;
+            }
+        })
+        .await
+        .expect("the late refusal releases the clear's activity guard");
+        assert!(h.store.notices().await.unwrap().notices.is_empty());
     }
 
     /// Global policy must affect fresh resolution without changing previews,

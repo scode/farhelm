@@ -298,7 +298,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_122` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_123` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -309,7 +309,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 122;
+pub const PROTOCOL_VERSION: u32 = 123;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -3807,6 +3807,35 @@ impl DeleteGuard {
     }
 }
 
+/// The scope selects which cached copies the supervisor may remove.
+/// See R-B9MTB for the exception for old nested checkouts.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckoutCacheClearScope {
+    ReadyCheckoutsOnly,
+    All,
+}
+
+/// The counts can overlap. Do not sum them to infer a repository total (R-FQSWW).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CheckoutCacheClearResult {
+    pub cleared_repos: u32,
+    pub skipped_busy: u32,
+    pub failures: u32,
+    pub first_error: Option<String>,
+}
+
+impl CheckoutCacheClearResult {
+    /// Keep even a worst-case JSON-escaped failure well inside one frame.
+    /// The supervisor applies this before replying and the helm repeats it
+    /// before forwarding untrusted host text to the window.
+    pub fn cap_first_error(&mut self) {
+        if let Some(error) = &mut self.first_error {
+            error.truncate(error.floor_char_boundary(4096));
+        }
+    }
+}
+
 /// One recorded archive on the answering supervisor's host. Retained removal
 /// records remain visible even when their files cannot currently be verified.
 /// Paths are recovery information, never client-supplied deletion authority.
@@ -4595,6 +4624,17 @@ pub enum ControlMsg {
         children: Vec<String>,
         truncated: bool,
         managed_checkout: bool,
+    },
+    /// Only full-authority connections may discard this host's cached copies.
+    ClearCheckoutCaches {
+        req_id: u64,
+        scope: CheckoutCacheClearScope,
+    },
+    /// Sent after the sweep, so a busy repository is distinguishable from
+    /// one whose cached copies were actually removed.
+    CheckoutCachesCleared {
+        req_id: u64,
+        result: CheckoutCacheClearResult,
     },
     /// Read only recorded retired archives on this host. Size measurement is
     /// optional because the sidebar count must not traverse checkout trees.
@@ -5570,6 +5610,7 @@ impl ControlMsg {
             | ControlMsg::SessionList { req_id, .. }
             | ControlMsg::DirectoryListing { req_id, .. }
             | ControlMsg::CheckoutTrashListed { req_id, .. }
+            | ControlMsg::CheckoutCachesCleared { req_id, .. }
             | ControlMsg::CheckoutTrashDeleted { req_id, .. }
             | ControlMsg::GithubCheckoutPreviewed { req_id, .. }
             | ControlMsg::SessionStopped { req_id, .. }
@@ -5607,6 +5648,7 @@ impl ControlMsg {
             | ControlMsg::ListSessions { .. }
             | ControlMsg::BrowseDirectory { .. }
             | ControlMsg::ListCheckoutTrash { .. }
+            | ControlMsg::ClearCheckoutCaches { .. }
             | ControlMsg::DeleteCheckoutTrash { .. }
             | ControlMsg::GithubCheckoutPreview { .. }
             | ControlMsg::StopSession { .. }
@@ -5670,6 +5712,7 @@ impl ControlMsg {
             | ControlMsg::ListSessions { req_id, .. }
             | ControlMsg::BrowseDirectory { req_id, .. }
             | ControlMsg::ListCheckoutTrash { req_id, .. }
+            | ControlMsg::ClearCheckoutCaches { req_id, .. }
             | ControlMsg::DeleteCheckoutTrash { req_id, .. }
             | ControlMsg::GithubCheckoutPreview { req_id, .. }
             | ControlMsg::StopSession { req_id, .. }
@@ -5711,6 +5754,7 @@ impl ControlMsg {
             | ControlMsg::SessionList { .. }
             | ControlMsg::DirectoryListing { .. }
             | ControlMsg::CheckoutTrashListed { .. }
+            | ControlMsg::CheckoutCachesCleared { .. }
             | ControlMsg::CheckoutTrashDeleted { .. }
             | ControlMsg::GithubCheckoutPreviewed { .. }
             | ControlMsg::SessionStopped { .. }
@@ -5792,6 +5836,8 @@ impl ControlMsg {
             ControlMsg::SessionList { .. } => "SessionList",
             ControlMsg::BrowseDirectory { .. } => "BrowseDirectory",
             ControlMsg::ListCheckoutTrash { .. } => "ListCheckoutTrash",
+            ControlMsg::ClearCheckoutCaches { .. } => "ClearCheckoutCaches",
+            ControlMsg::CheckoutCachesCleared { .. } => "CheckoutCachesCleared",
             ControlMsg::CheckoutTrashListed { .. } => "CheckoutTrashListed",
             ControlMsg::DeleteCheckoutTrash { .. } => "DeleteCheckoutTrash",
             ControlMsg::CheckoutTrashDeleted { .. } => "CheckoutTrashDeleted",
@@ -7584,6 +7630,8 @@ mod tests {
     /// Version 122 marks shortened edits in the direct-agent stream.
     /// An older viewer would ignore the mark and count only the lines
     /// left in the transcript as though it had the whole edit.
+    /// Version 123 adds the cache clear request and reply. Older peers
+    /// cannot decode either tag.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7594,8 +7642,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_122() {
-        assert_eq!(PROTOCOL_VERSION, 122);
+    fn protocol_version_is_pinned_at_123() {
+        assert_eq!(PROTOCOL_VERSION, 123);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -8777,6 +8825,44 @@ mod tests {
             );
         }
     }
+
+    /// A switch-off must never turn into a full clear. Pin the two wire
+    /// spellings and reject an unknown one. The reply must preserve counts
+    /// and the complete UTF-8 prefix when the byte limit splits a character.
+    #[farhelm_testtrace::test]
+    fn checkout_cache_clear_roundtrips_and_correlates() {
+        use CheckoutCacheClearScope::{All, ReadyCheckoutsOnly};
+        let mut result = CheckoutCacheClearResult {
+            cleared_repos: 2,
+            skipped_busy: 3,
+            failures: 1,
+            first_error: Some(format!("{}é", "x".repeat(4095))),
+        };
+        result.cap_first_error();
+        assert_eq!(result.first_error, Some("x".repeat(4095)));
+        assert!(serde_json::from_str::<CheckoutCacheClearScope>(r#""other""#).is_err());
+        for (scope, name) in [(ReadyCheckoutsOnly, "ready_checkouts_only"), (All, "all")] {
+            let request = ControlMsg::ClearCheckoutCaches { req_id: 7, scope };
+            assert_eq!(serde_json::to_value(&request).unwrap()["scope"], name);
+            let reply = ControlMsg::CheckoutCachesCleared {
+                req_id: 7,
+                result: result.clone(),
+            };
+            assert_eq!(request.request_req_id(), Some(7));
+            assert_eq!(reply.reply_req_id(), Some(7));
+            for message in [request, reply] {
+                let mut wire = Vec::new();
+                Frame::control(&message).encode(&mut wire).unwrap();
+                let (frame, used) = Frame::decode(&wire).unwrap().unwrap();
+                assert_eq!(used, wire.len());
+                assert_eq!(
+                    serde_json::from_slice::<ControlMsg>(&frame.body).unwrap(),
+                    message
+                );
+            }
+        }
+    }
+
     /// Trash vocabulary must participate in correlation and actual framed
     /// decoding. A session Delete's archive fact remains optional on the wire.
     #[farhelm_testtrace::test]

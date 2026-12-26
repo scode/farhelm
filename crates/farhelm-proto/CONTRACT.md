@@ -182,6 +182,13 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-7WTY8: `ResolvedGithubCheckout` carries the frozen `keep_spare`; the hello refuses older protocols, and omitting
   false keeps old fingerprint bytes.
 
+**Checkout caches**
+
+- R-94R08: `ClearCheckoutCaches` names a closed scope (`ready_checkouts_only` or `all`) and requires full authority
+  (R-SJNQK). After the sweep, `CheckoutCachesCleared` reports the number of repositories cleared, the number skipped as
+  busy, the number of failures and the first failure's text cut to 4096 bytes at a character boundary. The helm
+  reapplies that limit on receipt.
+
 **Session identity**
 
 - R-C8037: Inside the helm a session is `SessionKey { host, session_id }`; publicly it is a `SessionRef`: entry UUID,
@@ -666,6 +673,17 @@ test:crates/farhelm-proto/src/lib.rs::error_kind_json_shape_is_pinned, review
 Why: a receiver ignoring `true` would behave differently, so older protocols are refused.
 
 enforced_by: test:crates/farhelm-proto/src/github_checkout.rs::payloads_round_trip
+
+### R-94R08: Clearing a host's cached repositories
+
+The supervisor, helm and GUI share the scope and result types defined here (R-5MTN3). Cutting the first error to 4096
+bytes at a character boundary keeps the reply far below `MAX_FRAME_LEN` (R-069ZK). The helm applies the limit again to
+what a host sends (R-BN9KY).
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::checkout_cache_clear_roundtrips_and_correlates,
+test:crates/farhelm-helm/src/checkout_config.rs::reenable_skips_discard_and_clear_bounds_host_errors,
+test:crates/farhelm-supervisor/src/service/handlers.rs::github_checkout_dispatch_paths_preserve_authority_and_require_configuration,
+review
 
 ### R-C8037: SessionKey and SessionRef
 

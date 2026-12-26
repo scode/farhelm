@@ -1,25 +1,29 @@
-//! One owed cache/spare attempt per repository, one host worker, no retry queue.
+//! One host worker runs post-clone attempts, daily sweeps and requested clears.
 //!
 //! Fresh accepted origins register their frozen policy. Replays and Restart do
 //! not. The ticker wakes pending clone gates; this worker alone mutates records
-//! after startup. Registration shares only the final token-check/rename gate,
-//! never a clone wait, cache flock or durability barrier.
+//! after startup. A clear withdraws builds under the same short gate as
+//! registration and the final publication rename (R-SPY06). No caller holds
+//! that gate across a clone wait, cache flock or durability barrier.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::Context as _;
-use tokio::sync::{Notify, watch};
+use farhelm_proto::{CheckoutCacheClearResult, CheckoutCacheClearScope};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tracing::warn;
 
 use super::core::Supervisor;
 use crate::bounded_command::{GroupChild, OutputCaps};
 use crate::launch::PreparationState;
+use crate::repo_cache::SweepMode;
 
 /// Only original fresh-create provenance can authorize background work. Root,
-/// shell and switch are frozen inputs, not current helm configuration.
+/// shell and switch come from the accepted launch. R-DGW4M allows a clear
+/// to withdraw just the worker's permission to build.
 #[derive(Clone)]
 pub(super) struct Trigger {
     pub(super) repo: farhelm_proto::GithubRepo,
@@ -32,28 +36,39 @@ pub(super) struct Trigger {
 }
 
 /// One coalesced action. Pending registrations replace the gate; once claimed,
-/// same-policy creates owe no trailing build. Off/root changes invalidate either.
+/// same-policy creates owe no trailing build. R-SPY06 covers invalidation.
 #[derive(Clone)]
 pub(super) struct Desired {
     trigger: Trigger,
     token: uuid::Uuid,
     running: bool,
+    /// When the create registered this attempt. A launch stopped during its clone never settles it, so the daily sweep
+    /// stops waiting after a day (R-47P4S).
+    pub(super) registered: std::time::Instant,
     /// Captured only after the registry's original root identity verifies.
     /// This is a transient worker projection, not another persisted identity.
     root_identity: Option<crate::working_copies::DirectoryEvidence>,
 }
 
-/// The mutex holds only registration and the final no-replace rename. Disk
-/// preparation and record fsync run outside it on the single worker.
+/// The worker owns the receiver so an exit, even a panic, drops every
+/// outstanding reply and closes admission. Losing a caller drops only its reply.
+struct Clear {
+    scope: CheckoutCacheClearScope,
+    reply: oneshot::Sender<Result<CheckoutCacheClearResult, String>>,
+}
+
+/// Policy changes serialize with the final no-replace rename. Disk
+/// preparation and record fsync run outside the mutex on the single worker.
 #[derive(Default)]
 pub(super) struct Builder {
     desired: Mutex<HashMap<String, Desired>>,
+    clears: OnceLock<mpsc::UnboundedSender<Clear>>,
     pub(super) wake: Notify,
 }
 
 impl Builder {
     /// Read-only test observation of the actual coalesced policy, rather than
-    /// a second scheduler model. Production callers only register and wake.
+    /// a second scheduler model.
     #[cfg(test)]
     pub(super) fn policy(
         &self,
@@ -67,6 +82,38 @@ impl Builder {
             )
         })
     }
+
+    /// Queue the sweep synchronously so losing the connection before the first
+    /// poll can only lose the reply (R-S6GA7).
+    ///
+    /// Queueing and revoking publication authority are one policy change.
+    /// Keep each launch's clone gate so its cache-only pass still waits for
+    /// the visible clone to finish (R-SPY06, R-9QEWR).
+    pub(super) fn clear(
+        &self,
+        scope: CheckoutCacheClearScope,
+    ) -> impl Future<Output = Result<CheckoutCacheClearResult, String>> + Send + 'static + use<>
+    {
+        let (reply, result) = oneshot::channel();
+        if let Some(queue) = self.clears.get() {
+            let mut entries = self.desired.lock().expect("spare policy mutex poisoned");
+            for entry in entries.values_mut() {
+                entry.trigger.enabled = false;
+                entry.running = false;
+                entry.token = uuid::Uuid::new_v4();
+            }
+            // A failed send drops the reply, just like a worker exit.
+            let _ = queue.send(Clear { scope, reply });
+        }
+        // The receiver wakes an idle worker. A running attempt listens here.
+        self.wake.notify_one();
+        async move {
+            result
+                .await
+                .map_err(|_| "Cache cleanup is not running on this host.".to_owned())?
+        }
+    }
+
     /// Registration order is this process's policy order. There is no persisted
     /// high-water mark and no startup rebuild of old completed creates.
     pub(super) fn register(&self, trigger: Trigger) {
@@ -86,12 +133,21 @@ impl Builder {
                     trigger,
                     token: uuid::Uuid::new_v4(),
                     running: false,
+                    registered: std::time::Instant::now(),
                     root_identity: None,
                 },
             );
         }
         drop(desired);
         self.wake.notify_one();
+    }
+
+    /// Make a pending attempt look `age` older, since no test can wait out [`ATTEMPT_WAIT`].
+    #[cfg(test)]
+    pub(super) fn backdate(&self, repo: &farhelm_proto::GithubRepo, age: Duration) {
+        let mut entries = self.desired.lock().expect("spare policy mutex poisoned");
+        let entry = entries.get_mut(&key(repo)).expect("a pending attempt");
+        entry.registered -= age;
     }
 
     /// A missing entry is not publication authority. Completed/failed attempts
@@ -172,6 +228,16 @@ impl Drop for Handle {
 }
 
 impl Handle {
+    /// Keep the fixture's files alive through any in-flight blocking sweep.
+    #[cfg(test)]
+    pub(super) async fn stop_and_join(mut self) {
+        self.stop.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), self.task.take().unwrap())
+            .await
+            .expect("spare worker did not stop")
+            .unwrap();
+    }
+
     /// A dead worker is reported once, not silently replaced with an automatic
     /// retry loop. No other background worker can publish concurrently.
     pub(super) async fn watch(&mut self) {
@@ -189,30 +255,64 @@ impl Handle {
 
 /// Start after startup recovery, never in a losing supervisor constructor.
 pub(super) fn start(sup: &Arc<Supervisor>, farhelm_exe: PathBuf) -> Handle {
+    start_with_period(sup, farhelm_exe, Duration::from_secs(24 * 60 * 60))
+}
+
+/// Start the clock once, independent of requested sweeps. Tests shorten the
+/// period to exercise the same scheduling and lock checks as the daily sweep.
+pub(super) fn start_with_period(
+    sup: &Arc<Supervisor>,
+    farhelm_exe: PathBuf,
+    period: Duration,
+) -> Handle {
     let weak = Arc::downgrade(sup);
     let builder = sup.spare_builder.clone();
     let owner = builder.clone();
     let (stop, mut stopped) = watch::channel(false);
+    let (sender, mut clears) = mpsc::unbounded_channel();
+    builder
+        .clears
+        .set(sender)
+        .expect("one spare worker per supervisor");
+    let mut daily = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    daily.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let task = tokio::spawn(async move {
-        loop {
+        while !*stopped.borrow() {
             tokio::select! {
+                biased;
                 _ = stopped.changed() => break,
-                _ = builder.wake.notified() => {}
-            }
-            while !*stopped.borrow() {
-                let Some(sup) = weak.upgrade() else { return };
-                let Some(desired) = next(&sup).await else {
-                    break;
-                };
-                if !builder.claim(&desired) {
+                Some(clear) = clears.recv() => {
+                    let Some(sup) = weak.upgrade() else { return };
+                    let mode = match clear.scope {
+                        CheckoutCacheClearScope::ReadyCheckoutsOnly => SweepMode::DiscardReadyOnly,
+                        CheckoutCacheClearScope::All => SweepMode::ClearAll,
+                    };
+                    let _ = clear.reply.send(sweep(&sup, mode).await);
                     continue;
                 }
+                _ = daily.tick() => {
+                    let Some(sup) = weak.upgrade() else { return };
+                    let _ = sweep(&sup, SweepMode::Age30Days).await;
+                    continue;
+                }
+                _ = builder.wake.notified() => {}
+            }
+            let Some(sup) = weak.upgrade() else { return };
+            let Some(desired) = next(&sup).await else {
+                continue;
+            };
+            // A clear can arrive during the async gate reads. It invalidates
+            // old tokens, but next() might already see the replacement token.
+            if clears.is_empty() && builder.claim(&desired) {
                 if let Err(error) = attempt(&sup, &farhelm_exe, &desired, &mut stopped).await {
                     warn!(repository = %key(&desired.trigger.repo), error = %format!("{error:#}"),
                         "background spare failed; ordinary visible clone remains available");
                 }
                 builder.consume(&desired);
             }
+            // Recheck the queue and the clock even under continuous launch
+            // load. One wake can cover several repositories.
+            builder.wake.notify_one();
         }
     });
     Handle {
@@ -220,6 +320,35 @@ pub(super) fn start(sup: &Arc<Supervisor>, farhelm_exe: PathBuf) -> Handle {
         task: Some(task),
         builder: owner,
     }
+}
+
+/// How long the daily sweep leaves a repository to its pending attempt.
+const ATTEMPT_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The daily sweep leaves recently pending repositories to their own attempts ([`ATTEMPT_WAIT`]).
+/// Requested sweeps must visit them too (R-9QEWR). The sweep itself skips
+/// any cache whose lock a launch still holds.
+async fn sweep(sup: &Supervisor, mode: SweepMode) -> Result<CheckoutCacheClearResult, String> {
+    let state = sup.state_dir.clone();
+    let builder = sup.spare_builder.clone();
+    let daily = matches!(mode, SweepMode::Age30Days);
+    disk(sup, move || {
+        Ok(crate::repo_cache::sweep_runtime(&state, mode, |repo| {
+            daily
+                && builder
+                    .desired
+                    .lock()
+                    .expect("spare policy mutex poisoned")
+                    .get(repo)
+                    // Locks and claims still protect a live clone that takes longer.
+                    .is_some_and(|entry| entry.registered.elapsed() < ATTEMPT_WAIT)
+        }))
+    })
+    .await
+    .map_err(|error| {
+        warn!(error = %format!("{error:#}"), "checkout cache sweep failed");
+        format!("Could not clear the repository cache: {error:#}")
+    })
 }
 
 /// Positive clone completion comes from existing durable preparation evidence,
@@ -410,7 +539,7 @@ async fn attempt(
     .await;
     if let Err(error) = &cleanup {
         warn!(repository = %key(&desired.trigger.repo), error = %format!("{error:#}"),
-            "spare cleanup retained ownership evidence for startup");
+            "spare cleanup retained ownership evidence for a later cleanup");
     }
     // The cleanup's failure is already logged. Returning it too would report an
     // attempt that did its work as a failed one.
@@ -489,7 +618,7 @@ fn clean_up_and_prepare(
 
 /// Cleanup is one nonblocking attempt under the same cache inode as Git. A busy
 /// visible clone retains every recorded identity and generated directory for a
-/// later create/startup; it cannot strand shutdown behind a credential prompt.
+/// later cleanup. It cannot strand shutdown behind a credential prompt.
 fn discard_if_cache_free(
     cache: &std::path::Path,
     repo: &farhelm_proto::GithubRepo,
@@ -498,7 +627,7 @@ fn discard_if_cache_free(
     let lock = crate::repo_cache::open_lock(cache)?;
     anyhow::ensure!(
         lock.try_acquire()?,
-        "cache is busy; spare cleanup retained for startup"
+        "cache is busy; spare cleanup retained for a later cleanup"
     );
     crate::spare_checkouts::discard_except(cache, repo, root)
 }

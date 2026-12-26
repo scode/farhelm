@@ -127,30 +127,19 @@ pub(crate) fn trash_name(repo: &str) -> CString {
 }
 
 /// Finish spare recovery while the caller holds this repository's existing
-/// nonblocking cache flock. A take never takes that lock; its live claim is
-/// protected by the separately collected launch snapshot instead.
+/// nonblocking cache flock. A take doesn't take that lock, so only startup's
+/// launch snapshot can authorize removing a claim (R-2RM31). Report actual
+/// removals even if a later barrier fails and the record has to stay.
 pub(crate) fn sweep(
     cache: &Path,
     repo: &GithubRepo,
     live: &LiveClaims,
     evict: bool,
+    removed: &mut bool,
 ) -> anyhow::Result<()> {
-    sweep_with_namespace_sync(cache, repo, live, evict, &mut |namespace| {
+    sweep_locations(cache, repo, live, &|_| evict, removed, &mut |namespace| {
         namespace.sync_all()
     })
-}
-
-/// Inject only the durability barrier, keeping tests on the real rename,
-/// confined removal and record-publication path. A failed namespace sync must
-/// retain the original evidence even when directory removal already completed.
-fn sweep_with_namespace_sync(
-    cache: &Path,
-    repo: &GithubRepo,
-    live: &LiveClaims,
-    evict: bool,
-    sync_namespace: &mut impl FnMut(&fs::File) -> std::io::Result<()>,
-) -> anyhow::Result<()> {
-    sweep_locations(cache, repo, live, &|_| evict, sync_namespace)
 }
 
 /// Runtime never guesses whether a claim is abandoned: a shim can claim after
@@ -170,6 +159,7 @@ pub(crate) fn discard_except(
         &|location| {
             root.is_none_or(|root| location.path.parent().and_then(Path::parent) != Some(root))
         },
+        &mut false,
         &mut |namespace| namespace.sync_all(),
     )
 }
@@ -181,6 +171,7 @@ fn sweep_locations(
     repo: &GithubRepo,
     live: &LiveClaims,
     evict: &impl Fn(&Namespace) -> bool,
+    removed: &mut bool,
     sync_namespace: &mut impl FnMut(&fs::File) -> std::io::Result<()>,
 ) -> anyhow::Result<()> {
     let record_path = cache.with_extension("spare.json");
@@ -197,15 +188,33 @@ fn sweep_locations(
     let record: SpareRecord =
         serde_json::from_slice(&bytes).context("reading spare ownership record")?;
     let mut retained = Vec::new();
-    let mut failures = Vec::new();
+    let mut first_failure = None;
     for original in record.locations {
         let mut location = original.clone();
         let remove_ready = evict(&location);
-        match sweep_namespace(&mut location, repo, live, remove_ready, sync_namespace) {
+        match sweep_namespace(
+            &mut location,
+            repo,
+            live,
+            remove_ready,
+            removed,
+            |namespace| namespace_names(namespace, MAX_NAMESPACE_ENTRIES),
+            sync_namespace,
+        ) {
             Ok(false) => {}
             Ok(true) => retained.push(location),
             Err(error) => {
-                failures.push(format!("{}: {error:#}", location.path.display()));
+                // The caller logs the returned failure. Log only the ones
+                // that won't reach it through that path.
+                if first_failure.is_none() {
+                    first_failure = Some(format!("{}: {error:#}", location.path.display()));
+                } else {
+                    tracing::warn!(
+                        repository = %format!("{}/{}", repo.owner, repo.name),
+                        path = ?location.path, error = ?format!("{error:#}"),
+                        "another spare location could not be cleaned up"
+                    );
+                }
                 // A later cleanup or durability failure may follow ready
                 // removal. Keep the old identity until its deletion is durable.
                 retained.push(original);
@@ -218,19 +227,24 @@ fn sweep_locations(
         fs::remove_file(&record_path)?;
         fs::File::open(record_path.parent().context("record parent missing")?)?.sync_all()?;
     } else {
-        crate::files::write_durable_sync(
-            &record_path,
-            &serde_json::to_vec(&SpareRecord {
+        write_record(
+            cache,
+            &SpareRecord {
                 locations: retained,
-            })?,
-            &crate::files::RealFs,
-        )?;
+            },
+        )
+        .inspect_err(|_| {
+            // The record error now goes to the caller instead.
+            if let Some(error) = &first_failure {
+                tracing::warn!(
+                    repository = %format!("{}/{}", repo.owner, repo.name),
+                    ?error, "spare location could not be cleaned up before record write failed"
+                );
+            }
+        })?;
     }
-    if !failures.is_empty() {
-        bail!(
-            "spare cleanup retained uncertain folders: {}",
-            failures.join("; ")
-        );
+    if let Some(error) = first_failure {
+        bail!("Could not remove ready checkouts: {error}");
     }
     Ok(())
 }
@@ -528,6 +542,11 @@ fn open_namespace(location: &Namespace, repo: &GithubRepo) -> anyhow::Result<Opt
 /// Cleanup recognizes only this repository's ready slot and generated names.
 /// Other repositories and unknown files in the shared owner directory stay
 /// untouched, and cannot by themselves keep this repository's record alive.
+/// The return value says whether to retain the location. Independently,
+/// `removed` records any completed tree removal across all locations,
+/// including one followed by an error here or in the record update.
+/// Only the initial listing is injectable. A claim can win the race with
+/// that snapshot, so retirement always relies on a fresh listing.
 ///
 /// A folder that can't be removed (nested too deeply, say, or write-protected)
 /// doesn't stop the removal of the others (R-RAE6N). The sweep still fails in the
@@ -539,12 +558,14 @@ fn sweep_namespace(
     repo: &GithubRepo,
     live: &LiveClaims,
     evict: bool,
+    removed: &mut bool,
+    list: impl FnOnce(&fs::File) -> anyhow::Result<Vec<CString>>,
     sync_namespace: &mut impl FnMut(&fs::File) -> std::io::Result<()>,
 ) -> anyhow::Result<bool> {
     let Some(namespace) = open_namespace(location, repo)? else {
         return Ok(false);
     };
-    let names = namespace_names(&namespace, MAX_NAMESPACE_ENTRIES)?;
+    let names = list(&namespace)?;
     let mut first_failure = None;
     let mut failures = 0;
     for name in names {
@@ -556,12 +577,15 @@ fn sweep_namespace(
                 let expected = location
                     .ready
                     .context("ready spare has no recorded identity")?;
-                let directory = open_child_dir(&namespace, &name, true)?;
+                let directory = match open_child_dir(&namespace, &name, true) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    result => result?,
+                };
                 expected
                     .verify(&directory)
                     .context("ready spare was replaced")?;
-                if evict {
-                    discard_child(&namespace, &name, expected, repo, &location.path)?;
+                if evict && discard_child(&namespace, &name, expected, repo, &location.path)? {
+                    *removed = true;
                     location.ready = None;
                 }
             } else if let Some(kind) = private_name(&repo.name, text) {
@@ -578,7 +602,7 @@ fn sweep_namespace(
                 // first, then capture the actual child before parking and removing.
                 let directory = open_child_dir(&namespace, &name, true)?;
                 let expected = DirectoryEvidence::capture(&directory)?;
-                discard_child(&namespace, &name, expected, repo, &location.path)?;
+                *removed |= discard_child(&namespace, &name, expected, repo, &location.path)?;
             }
             Ok(())
         })();
@@ -590,7 +614,7 @@ fn sweep_namespace(
             } else {
                 tracing::warn!(
                     repository = %format!("{}/{}", repo.owner, repo.name),
-                    path = ?location.path, error = %format!("{error:#}"),
+                    path = ?location.path, error = ?format!("{error:#}"),
                     "another spare folder could not be cleaned up"
                 );
             }
@@ -599,9 +623,8 @@ fn sweep_namespace(
     // The caller keeps the original evidence on a failure, so nothing is about to
     // be forgotten and the barrier below has nothing to protect yet.
     if let Some(error) = first_failure {
-        return Err(error.context(format!(
-            "{failures} spare folder(s) could not be cleaned up; the first"
-        )));
+        let folders = if failures == 1 { "folder" } else { "folders" };
+        return Err(error.context(format!("Could not remove {failures} checkout {folders}")));
     }
     // Re-read after removal: directory iteration during mutation can skip an
     // entry, and absence of the ready slot alone never proves a root empty.
@@ -640,8 +663,10 @@ fn namespace_names(namespace: &fs::File, cap: usize) -> anyhow::Result<Vec<CStri
 }
 
 /// Rename before recursively removing, then verify the opened moved object.
-/// An ordinary replacement never inherits a previous object's authority. A
-/// failure leaves a strict trash name that the next sweep can safely retry.
+/// Return false only if the ready slot disappeared before we could park
+/// it. A take races both the open and the rename (R-KK22G). After the
+/// rename, even a missing directory is a failure. An ordinary replacement
+/// never inherits a previous object's authority.
 /// The completion event uses the selected name and namespace, even after the
 /// object has moved; it retains partial traversal counts on removal failure.
 fn discard_child(
@@ -650,15 +675,24 @@ fn discard_child(
     expected: DirectoryEvidence,
     repo: &GithubRepo,
     location: &Path,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let started = Instant::now();
     let mut counts = RemovalCounts::default();
     let mut removal = Duration::ZERO;
+    let ready_gone = |error: &std::io::Error| {
+        name.to_bytes() == repo.name.as_bytes() && error.kind() == std::io::ErrorKind::NotFound
+    };
     let result = (|| {
-        let selected = open_child_dir(namespace, name, true)?;
+        let selected = match open_child_dir(namespace, name, true) {
+            Err(error) if ready_gone(&error) => return Ok(false),
+            result => result?,
+        };
         expected.verify(&selected)?;
         let trash = trash_name(&repo.name);
-        rename_at_noreplace(namespace.as_raw_fd(), name, namespace.as_raw_fd(), &trash)?;
+        match rename_at_noreplace(namespace.as_raw_fd(), name, namespace.as_raw_fd(), &trash) {
+            Err(error) if ready_gone(&error) => return Ok(false),
+            result => result?,
+        }
         let moved = open_child_dir(namespace, &trash, true)?;
         expected.verify(&moved)?;
         let removing = Instant::now();
@@ -666,12 +700,17 @@ fn discard_child(
         removal = removing.elapsed();
         // The folder is still there, under this name and no longer the selected
         // one, so the message has to say where to find it.
-        result.with_context(|| format!("removing it as {trash:?}"))
+        result.with_context(|| format!("removing it as {trash:?}"))?;
+        Ok(true)
     })();
     tracing::info!(
         repository = ?format!("{}/{}", repo.owner, repo.name),
         spare_name = ?name, path = ?location,
-        outcome = if result.is_ok() { "removed" } else { "failed" },
+        outcome = match &result {
+            Ok(true) => "removed",
+            Ok(false) => "already gone",
+            Err(_) => "failed",
+        },
         total_ms = started.elapsed().as_millis() as u64,
         removal_ms = removal.as_millis() as u64,
         files_removed = counts.files, directories_removed = counts.directories,
@@ -878,7 +917,7 @@ mod tests {
             }
         }
         let error = format!("{:#}", swept.unwrap_err());
-        assert!(error.contains("2 spare folder(s)"), "{error}");
+        assert!(error.contains("2 checkout folders"), "{error}");
         assert_eq!(left.len(), 2, "the ordinary leftover is gone: {left:?}");
         for path in &left {
             let name = path.file_name().unwrap().to_str().unwrap();
@@ -1008,7 +1047,14 @@ mod tests {
         assert!(!building.exists());
         assert!(claim.join("partial").is_file());
         assert_eq!(fixture.record().locations.len(), 1);
-        sweep(&fixture.cache, &fixture.repo, &LiveClaims::default(), false).unwrap();
+        sweep(
+            &fixture.cache,
+            &fixture.repo,
+            &LiveClaims::default(),
+            false,
+            &mut false,
+        )
+        .unwrap();
         assert!(!claim.exists());
         assert!(!fixture.cache.with_extension("spare.json").exists());
     }
@@ -1223,6 +1269,81 @@ mod tests {
         }
     }
 
+    /// A take can claim the listed ready slot without the sweep's lock.
+    /// Losing that race leaves the claim and its location intact and
+    /// counts as neither a removal nor a failed clear.
+    #[farhelm_testtrace::test]
+    fn take_between_listing_and_removal_keeps_the_claim_without_failing() {
+        let mut fixture = Fixture::new(1);
+        let ready = fixture.ready();
+        let claim = claim_name("repo", &uuid::Uuid::new_v4().to_string(), 3).unwrap();
+        let claimed = fixture.location.path.join(claim.to_str().unwrap());
+        assert!(ready.join("marker").is_file() && !claimed.exists());
+        let mut removed = false;
+        let retained = sweep_namespace(
+            &mut fixture.location,
+            &fixture.repo,
+            &LiveClaims {
+                uncertain: true,
+                ..Default::default()
+            },
+            true,
+            &mut removed,
+            |namespace| {
+                let names = namespace_names(namespace, MAX_NAMESPACE_ENTRIES)?;
+                assert!(names.iter().any(|name| name.as_c_str() == c"repo"));
+                let fd = namespace.as_raw_fd();
+                rename_at_noreplace(fd, c"repo", fd, &claim)?;
+                Ok(names)
+            },
+            &mut |namespace| namespace.sync_all(),
+        )
+        .unwrap();
+        assert!(retained && !removed);
+        assert!(!ready.exists());
+        assert_eq!(fs::read(claimed.join("marker")).unwrap(), b"ready spare");
+    }
+
+    /// A failed record replacement displaces the location failure in the
+    /// caller's result. Both diagnostics must survive that combination.
+    #[farhelm_testtrace::test]
+    fn failed_record_write_logs_the_displaced_location_error() {
+        let fixture = Fixture::new(1);
+        fixture.remember(vec![fixture.location.clone()]);
+        let record = fixture.cache.with_extension("spare.json");
+        assert!(record.is_file());
+        let error = sweep_locations(
+            &fixture.cache,
+            &fixture.repo,
+            &LiveClaims::default(),
+            &|_| true,
+            &mut false,
+            &mut |_| {
+                // The record has been read. A directory in its place
+                // refuses the staged file's rename even when run as root.
+                fs::remove_file(&record)?;
+                fs::create_dir(&record)?;
+                assert!(record.is_dir());
+                Err(std::io::Error::other("fixture namespace barrier failed"))
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<std::io::Error>()
+                .unwrap()
+                .raw_os_error()
+                .is_some()
+        );
+        let lines = farhelm_testtrace::current_capture()
+            .unwrap()
+            .matching("spare location could not be cleaned up before record write failed")
+            .unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].fields["repository"], "example/repo");
+        assert!(lines[0].fields["error"].contains("fixture namespace barrier failed"));
+    }
+
     /// Deletion can succeed while its directory fsync fails. Both that first
     /// failure and an absence-only retry must retain the original ready identity
     /// and location until the checkout filesystem confirms the mutation durable.
@@ -1250,11 +1371,13 @@ mod tests {
                         .is_empty()
                 );
             }
-            let result = sweep_with_namespace_sync(
+            let mut removed = false;
+            let result = sweep_locations(
                 &fixture.cache,
                 &fixture.repo,
                 &LiveClaims::default(),
-                true,
+                &|_| true,
+                &mut removed,
                 &mut |namespace| {
                     fixture.location.identity.verify(namespace).unwrap();
                     assert!(
@@ -1266,6 +1389,7 @@ mod tests {
                 },
             );
             assert!(result.is_err());
+            assert_eq!(removed, attempt == 0);
             assert_eq!(failed_barriers, attempt + 1);
             assert!(!ready.exists());
             assert_eq!(fs::read(&record_path).unwrap(), original);
@@ -1275,11 +1399,12 @@ mod tests {
             assert_eq!(retained.locations[0].ready, fixture.location.ready);
         }
         let mut successful_barriers = 0;
-        sweep_with_namespace_sync(
+        sweep_locations(
             &fixture.cache,
             &fixture.repo,
             &LiveClaims::default(),
-            true,
+            &|_| true,
+            &mut false,
             &mut |namespace| {
                 fixture.location.identity.verify(namespace).unwrap();
                 successful_barriers += 1;
@@ -1303,7 +1428,16 @@ mod tests {
         fs::rename(&fixture.location.path, &parked).unwrap();
         fs::create_dir(&fixture.location.path).unwrap();
         let replacement = fixture.building();
-        assert!(sweep(&fixture.cache, &fixture.repo, &LiveClaims::default(), true).is_err());
+        assert!(
+            sweep(
+                &fixture.cache,
+                &fixture.repo,
+                &LiveClaims::default(),
+                true,
+                &mut false
+            )
+            .is_err()
+        );
         assert_eq!(
             fs::read_to_string(replacement.join("partial")).unwrap(),
             "partial clone"
@@ -1319,7 +1453,16 @@ mod tests {
         let mut invalid = fixture.location.clone();
         invalid.path = parked;
         fixture.remember(vec![invalid]);
-        assert!(sweep(&fixture.cache, &fixture.repo, &LiveClaims::default(), true).is_err());
+        assert!(
+            sweep(
+                &fixture.cache,
+                &fixture.repo,
+                &LiveClaims::default(),
+                true,
+                &mut false
+            )
+            .is_err()
+        );
         assert!(replacement.join("partial").exists());
     }
 
@@ -1333,7 +1476,16 @@ mod tests {
         fs::rename(&ready, fixture.location.path.join("saved-original")).unwrap();
         fs::create_dir(&ready).unwrap();
         fs::write(ready.join("marker"), "replacement").unwrap();
-        assert!(sweep(&fixture.cache, &fixture.repo, &LiveClaims::default(), true).is_err());
+        assert!(
+            sweep(
+                &fixture.cache,
+                &fixture.repo,
+                &LiveClaims::default(),
+                true,
+                &mut false
+            )
+            .is_err()
+        );
         assert_eq!(
             fs::read_to_string(ready.join("marker")).unwrap(),
             "replacement"
@@ -1356,7 +1508,16 @@ mod tests {
             DirectoryEvidence::capture(&fs::File::open(&fixture.location.path).unwrap()).unwrap(),
             fixture.location.identity
         );
-        assert!(sweep(&fixture.cache, &fixture.repo, &LiveClaims::default(), true).is_err());
+        assert!(
+            sweep(
+                &fixture.cache,
+                &fixture.repo,
+                &LiveClaims::default(),
+                true,
+                &mut false
+            )
+            .is_err()
+        );
         assert!(building.join("partial").exists());
         assert_eq!(fixture.record().locations.len(), 1);
     }
@@ -1397,6 +1558,71 @@ mod tests {
             fs::read_to_string(trash.join("mounted/precious")).unwrap(),
             "outside mount"
         );
+    }
+
+    /// Even without a held cache lock, a launch may be using a claim.
+    /// Every runtime mode must keep it and its recovery evidence (R-2RM31).
+    /// The lock, while held, protects the entire repository.
+    #[farhelm_testtrace::test]
+    fn runtime_sweeps_skip_locks_and_protect_every_claim() {
+        use crate::repo_cache::{SweepMode, acquire, open_lock, sweep_runtime};
+        for mode in [
+            SweepMode::Age30Days,
+            SweepMode::DiscardReadyOnly,
+            SweepMode::ClearAll,
+        ] {
+            let mut fixture = Fixture::new(if mode == SweepMode::Age30Days { 31 } else { 1 });
+            let ready = fixture.ready();
+            let claim = fixture.claim(&uuid::Uuid::new_v4().to_string(), 3);
+            fixture.remember(vec![fixture.location.clone()]);
+            let lock = acquire(&fixture.cache).unwrap();
+            assert!(!open_lock(&fixture.cache).unwrap().try_acquire().unwrap());
+            assert!(claim.join("partial").is_file() && ready.join("marker").is_file());
+            assert!(fixture.cache.join("objects").is_file());
+
+            let sweep = || sweep_runtime(&fixture.state, mode, |_| false);
+            let skipped = sweep();
+            assert_eq!(skipped.skipped_busy, 1);
+            assert_eq!(skipped.cleared_repos, 0);
+            assert_eq!(skipped.failures, 0);
+            assert!(claim.join("partial").is_file() && ready.join("marker").is_file());
+            assert!(fixture.cache.join("objects").is_file());
+            drop(lock);
+
+            let cleared = sweep();
+            assert_eq!(cleared.cleared_repos, 1);
+            assert_eq!(cleared.failures, 0);
+            assert!(!ready.exists());
+            assert_eq!(fixture.cache.exists(), mode == SweepMode::DiscardReadyOnly);
+            assert!(claim.join("partial").is_file());
+            assert_eq!(fixture.record().locations.len(), 1);
+            assert_eq!(sweep(), farhelm_proto::CheckoutCacheClearResult::default());
+            assert!(claim.join("partial").is_file());
+        }
+    }
+
+    /// The worker may still owe a build while the cache lock is free.
+    /// The daily sweep skips that repository. Once eligible, both copies
+    /// share the same observation of the lock's age.
+    #[farhelm_testtrace::test]
+    fn daily_sweep_skips_pending_and_uses_the_cache_clock() {
+        use crate::repo_cache::{SweepMode, sweep_runtime};
+        for age in [1, 31] {
+            let mut fixture = Fixture::new(age);
+            let ready = fixture.ready();
+            fixture.remember(vec![fixture.location.clone()]);
+            assert!(ready.is_dir() && fixture.cache.is_dir());
+            let skipped = sweep_runtime(&fixture.state, SweepMode::Age30Days, |repo| {
+                repo == "example/repo"
+            });
+            assert_eq!(skipped.skipped_busy, 1);
+            assert!(ready.is_dir() && fixture.cache.is_dir());
+            let report = sweep_runtime(&fixture.state, SweepMode::Age30Days, |_| false);
+            assert_eq!(report.failures, 0);
+            assert_eq!(report.cleared_repos, u32::from(age == 31));
+            assert_eq!(ready.exists(), age == 1);
+            assert_eq!(fixture.cache.exists(), age == 1);
+        }
     }
 
     /// Ready spares follow the cache's real thirty-day age; private building
@@ -1553,8 +1779,14 @@ mod tests {
         oversized.resize(usize::try_from(MAX_RECORD_BYTES).unwrap() + 1, b' ');
         assert!(serde_json::from_slice::<SpareRecord>(&oversized).is_ok());
         fs::write(&record_path, &oversized).unwrap();
-        let error = sweep(&fixture.cache, &fixture.repo, &LiveClaims::default(), false)
-            .expect_err("an oversized record was accepted");
+        let error = sweep(
+            &fixture.cache,
+            &fixture.repo,
+            &LiveClaims::default(),
+            false,
+            &mut false,
+        )
+        .expect_err("an oversized record was accepted");
         assert!(
             error
                 .to_string()

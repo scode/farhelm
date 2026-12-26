@@ -3534,6 +3534,24 @@ impl SupervisorClient {
         }
     }
 
+    /// Treat a missing reply as an unknown outcome. A retry sees only what remains (R-94R08).
+    pub(crate) async fn clear_checkout_caches(
+        &self,
+        scope: farhelm_proto::CheckoutCacheClearScope,
+    ) -> anyhow::Result<farhelm_proto::CheckoutCacheClearResult> {
+        let req_id = self.req_id();
+        match self
+            .request(req_id, ControlMsg::ClearCheckoutCaches { req_id, scope })
+            .await?
+        {
+            ControlMsg::CheckoutCachesCleared { mut result, .. } => {
+                result.cap_first_error();
+                Ok(result)
+            }
+            other => Err(wrong_reply("ClearCheckoutCaches", &other)),
+        }
+    }
+
     /// Fetch this connected host's recorded archives; paths and sizes come
     /// from its supervisor, never from the helm's local filesystem.
     pub async fn list_checkout_trash(

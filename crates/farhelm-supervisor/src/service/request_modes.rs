@@ -52,7 +52,7 @@ pub(crate) enum ExecutionClass {
     /// Refuse immediately if general admission is full, otherwise run in a
     /// connection-owned tracked handler. Its permit stays through the reply;
     /// shared waits and subprocess work happen after leaving the reader. Core
-    /// tab and trash operations may hand accepted work to owned tasks that
+    /// tab, cache and trash operations may hand accepted work to owned tasks that
     /// outlive this handler and its permit; this class describes the wire
     /// handler's ownership, not a cancellation bound on every backend task.
     AdmittedConnectionTask,
@@ -245,6 +245,9 @@ declare_execution_classes! {
         BrowseDirectory => AdmittedConnectionTask => |c| ControlMsg::BrowseDirectory {
             req_id: c.req_id, cwd: c.cwd.into(), membership_only: false,
         };
+        ClearCheckoutCaches => AdmittedConnectionTask => |c| ControlMsg::ClearCheckoutCaches {
+            req_id: c.req_id, scope: farhelm_proto::CheckoutCacheClearScope::All,
+        };
         ListCheckoutTrash => AdmittedConnectionTask => |c| ControlMsg::ListCheckoutTrash {
             req_id: c.req_id, measure_sizes: false,
         };
@@ -360,6 +363,7 @@ declare_execution_classes! {
         ControlMsg::GithubCheckoutReconciled { .. },
         ControlMsg::SessionList { .. },
         ControlMsg::DirectoryListing { .. },
+        ControlMsg::CheckoutCachesCleared { .. },
         ControlMsg::CheckoutTrashListed { .. },
         ControlMsg::CheckoutTrashDeleted { .. },
         ControlMsg::GithubCheckoutPreviewed { .. },

@@ -498,14 +498,16 @@ resize, pointer movement without a button or scrolling alone does not.
 
 The full interval must pass after blocking activity clears. A disconnected host, a failed, pending or incomplete session
 listing, provisioning, an in-flight session mutation (including an attachment upload, launch and single or grouped Stop
-and suspend), an unanswered checkout Trash delete or an approval pending for an agent on this host prevents
-auto-suspend. A pending approval counts on the asking host only. A checkout Trash delete counts until the host answers
-or the request fails. The file removal that continues after the answer (R-69JHM) does not count: a suspension pauses it
-until Resume. The helm checks again with a fresh, complete supervisor listing before suspending. Running and Unknown
-block, even if the session is marked blocked. Waiting, Idle, Exited, Error and Interrupted permit suspension. Input in
-extra shell tabs still resets the timer. Processes in those tabs do not block suspension. A host with zero sessions
-remains eligible. Traffic through outbound or localhost tunnels and file downloads are not activity signals, so a
-sandbox used only through them can be suspended; its tunnel listeners stay and work again after Resume (R-8K2DW).
+and suspend), an unanswered checkout Trash delete, an unanswered request to clear the host's cached repositories or an
+approval pending for an agent on this host prevents auto-suspend. A pending approval counts on the asking host only. A
+checkout Trash delete or a request to clear the host's cached repositories counts until the host answers or the request
+fails. The discard sent when ready checkouts are turned off does not count. Neither does the Trash removal that
+continues after the answer (R-69JHM). A suspension pauses it until Resume. The helm checks again with a fresh, complete
+supervisor listing before suspending. Running and Unknown block, even if the session is marked blocked. Waiting, Idle,
+Exited, Error and Interrupted permit suspension. Input in extra shell tabs still resets the timer. Processes in those
+tabs do not block suspension. A host with zero sessions remains eligible. Traffic through outbound or localhost tunnels
+and file downloads are not activity signals, so a sandbox used only through them can be suspended; its tunnel listeners
+stay and work again after Resume (R-8K2DW).
 
 An open voice recording counts on the target host just like an upload (R-2P4J5). The desktop app tells the helm when the
 recording opens and ends. Opening the microphone and listening block idle suspension. A kept recording (R-3J7J9) does
@@ -528,6 +530,7 @@ test:crates/farhelm-helm/src/terminal.rs::term_ws_with_tab_and_lease_together_ca
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_shell_job_changes_no_row_and_earns_no_hint,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::voice_recording_blocks_idle_until_stop_or_disconnect,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows,
+test:crates/farhelm-helm/src/checkout_config.rs::cache_clear_timeout_keeps_activity_until_the_reply,
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::late_activity_or_disabling_cancels_a_clean_listing,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_opening_times_out_in_an_inactive_window,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,

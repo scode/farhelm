@@ -41,12 +41,13 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
   old path until publication succeeds.
 - R-CD385: Only background cleanup runs `git gc --auto` on the cache, and it leaves cache recovery to checkout
   preparation.
-- R-47P4S: Startup sweeps `<state_dir>/repo-cache/` on a blocking worker, trying each permanent lock without waiting and
-  skipping caches still in use.
-- R-PVFKG: Under the lock the sweep removes unselected generations, staged selector leftovers and legacy trash,
-  identified by exact private names with canonical UUIDs.
-- R-Y79FZ: Evicting a cache unused for more than 30 days clears and syncs its selector first, and moves a legacy cache
-  out of its slot before deleting it.
+- R-47P4S: Startup and the single spare worker (daily and on request) sweep `<state_dir>/repo-cache/` off the async
+  runtime, trying each permanent lock without waiting and skipping caches still in use. The daily sweep also skips
+  repositories whose attempt has been pending for less than a day and keeps its own schedule across requested sweeps.
+- R-PVFKG: Under the lock every sweep except the switch-off discard removes unselected generations, staged selector
+  leftovers and legacy trash, identified by exact private names with canonical UUIDs.
+- R-Y79FZ: Evicting a cache, whether unused for more than 30 days or cleared on request, clears and syncs its selector
+  first, and moves a legacy cache out of its slot before deleting it.
 
 **Spare records and namespace cleanup**
 
@@ -72,8 +73,9 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
   cleanup or barrier keeps the evidence, unless preparation then finds the namespace replaced (R-9D0NT).
 - R-X4J3N: Startup collects launch, preparation and terminal evidence before the cache sweep, and keeps any claim that
   may still be live.
-- R-RAZEW: Spare cleanup runs under the sweep's nonblocking repository lock, skips held locks, and evicts ready spares
-  on the caches' 30-day observation.
+- R-RAZEW: Spare cleanup runs under the sweep's nonblocking repository lock and skips held locks. Startup and daily
+  sweeps evict ready spares on the caches' 30-day observation, while a switch-off discard and an explicit clear evict
+  them all.
 - R-MYDGV: Missing ready content alone never lets the record forget a location that still has a claim; a cleanup failure
   keeps the record (exception: R-9D0NT). Neither it nor a failed preparation ends the attempt before cache maintenance.
 - R-RX9VA: Record reads stop at 16 MiB and namespace scans at 100,000 iterator calls; exhausting either refuses cleanup
@@ -106,8 +108,9 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 - R-2N36C: Each physically accepted fresh managed-checkout launch registers one background attempt; reconciliation,
   replay and Restart do not.
 - R-SPY06: One entry per repository coalesces work: a later same-policy create replaces a pending gate, and once work
-  runs, same-policy triggers coalesce with no cancellation or trailing attempt; turning spares off or changing the
-  checkout root invalidates either phase.
+  runs, same-policy triggers coalesce with no cancellation or trailing attempt. Turning spares off, changing the
+  checkout root or a cache-clear request invalidates either phase. Either scope of `ClearCheckoutCaches` keeps the
+  launch's clone gate and the cache maintenance it is owed.
 - R-2JKFH: Successful publication retires its entry under the final rename gate; a create arriving during the old
   cleanup can register the next attempt, which that cleanup keeps.
 - R-7Y8AV: One worker owned by the server runs a host's attempts serially; clone, cache waits and record fsync stay off
@@ -116,7 +119,8 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
   deadline, and never leaves a blocking waiter holding supervisor ownership.
 - R-EH7G0: An attempt waits on the launch's durable preparation state; only post-clone states authorize it, and a
   pre-clone refusal consumes it harmlessly.
-- R-9QEWR: With spares off, cleanup waits for the same clone-stage evidence before taking the cache lock.
+- R-9QEWR: With spares off, a launch's own cleanup waits for the same clone-stage evidence before taking the cache lock.
+  The discard sent when the switch goes off waits for no launch and skips busy repositories.
 - R-2RM31: Runtime discard protects every claimed name and keeps locations holding claims; only startup does exact
   claim-liveness cleanup.
 
@@ -132,8 +136,8 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 - R-W6W7S: A background spare build fetches with foreground cleanup settings so cleanup finishes inside the cache lock;
   the clone never runs cleanup.
 - R-YP1CQ: With spares off, a spare already ready or a failed preparation, an attempt only runs `gc --auto` on the
-  cache. After a failed build it runs that once in the time left, unless cancelled, and publishes nothing. With no
-  cache on disk the cache-only pass succeeds without running Git.
+  cache. After a failed build it runs that once in the time left, unless cancelled, and publishes nothing. With no cache
+  on disk the cache-only pass succeeds without running Git.
 - R-DJWKX: Both modes take the cache flock inside the helper after login startup; the supervisor never holds it around
   the login shell.
 - R-HZE9X: A build starts only with an empty ready slot; right after taking the flock and before any Git, a clone helper
@@ -249,19 +253,27 @@ Before migration the legacy path is the one consolidated.
 enforced_by: test:crates/farhelm-supervisor/src/launch.rs::consolidation_core_locks_cache_and_preserves_checkout_use,
 review
 
-### R-47P4S: The startup cache sweep
+### R-47P4S: Startup, daily and requested cache sweeps
 
-A cache still in use belongs to a shim that survived a supervisor restart.
+At startup, a cache still in use belongs to a shim that survived a supervisor restart. At runtime it can also belong to
+a live clone. The daily sweep runs between attempts about 24 hours after startup or the last daily sweep, counting only
+time the machine is awake. It also skips repositories whose attempt has been pending for less than a day, since a launch
+stopped during its clone never settles its attempt. A clone that takes longer is still protected by its lock or claim.
+Requested sweeps leave that schedule alone.
 
-enforced_by: test:crates/farhelm-supervisor/src/repo_cache.rs::locked_cache_is_retained_until_guard_ends
+enforced_by: test:crates/farhelm-supervisor/src/repo_cache.rs::locked_cache_is_retained_until_guard_ends,
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_daily_sweep_skips_pending_repositories,
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_daily_sweep_stops_waiting_for_an_old_attempt
 
 ### R-PVFKG: What the sweep removes
 
 The legacy trash is `<name>.git.trash`. The exact private names keep interrupted work from overlapping valid repository
 names. A malformed selector leaves the affected generations in place for diagnosis. The sweep unlinks obsolete files and
-symlinks and recursively removes real directories.
+symlinks and recursively removes real directories. A switch-off discard touches only the spare namespace (R-2RM31) and
+its recovery record.
 
 enforced_by: test:crates/farhelm-supervisor/src/repo_cache.rs::sweep_reclaims_only_unselected_owned_paths,
+test:crates/farhelm-supervisor/src/repo_cache.rs::runtime_sweep_preserves_cache_generations_on_discard,
 test:crates/farhelm-supervisor/src/repo_cache.rs::sweep_keeps_repo_generations_when_its_selector_is_malformed,
 test:crates/farhelm-supervisor/src/repo_cache.rs::leftover_trash_symlink_is_unlinked_without_visiting_its_target
 
@@ -270,6 +282,7 @@ test:crates/farhelm-supervisor/src/repo_cache.rs::leftover_trash_symlink_is_unli
 Beyond R-V7A8S.
 
 enforced_by: test:crates/farhelm-supervisor/src/repo_cache.rs::stale_cache_is_removed_but_lock_survives,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::clearing_both_cached_copies_allows_a_fresh_checkout,
 test:crates/farhelm-supervisor/src/repo_cache.rs::fresh_cache_is_retained, review
 
 ### R-PE2MX: The spare recovery record
@@ -367,6 +380,8 @@ test:crates/farhelm-supervisor/src/service/core.rs::spare_claim_cleanup_requires
 Beyond R-348NA.
 
 enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::held_cache_lock_skips_all_spare_cleanup,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::runtime_sweeps_skip_locks_and_protect_every_claim,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::daily_sweep_skips_pending_and_uses_the_cache_clock,
 test:crates/farhelm-supervisor/src/spare_checkouts.rs::cache_eviction_and_spare_retention_share_the_same_observation
 
 ### R-MYDGV: A surviving claim keeps its location
@@ -487,10 +502,13 @@ test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_frozen_gate_re
 
 ### R-SPY06: Coalescing per repository
 
-Beyond R-EXM5Q: a pending gate here is the pending clone gate and token.
+Beyond R-EXM5Q, a pending gate here is the pending clone gate and token. A `ClearCheckoutCaches` request of either scope
+also invalidates every entry. Each becomes cache-only work with a new token, which cancels a running attempt without
+publishing and keeps the consolidation its launch is owed (R-PY7ND).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/spare_builder.rs::coalescing_preserves_one_attempt_and_replaces_changed_policy_gate,
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_clear_cancels_running_and_pending_builds,
 test:crates/farhelm-supervisor/src/service/spare_builder.rs::pending_same_policy_replaces_gate_before_atomic_claim
 
 ### R-2JKFH: Replenishment after publication
@@ -511,8 +529,8 @@ test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_worker_seriali
 ### R-HAR01: Runtime cache admission
 
 Runtime admission opens the existing permanent lock; its deadline is the same ten-minute attempt deadline as login and
-Git. Post-attempt cleanup tries that lock once; a busy cache keeps and logs its ownership evidence for startup instead
-of adding another owed attempt.
+Git. Post-attempt cleanup tries that lock once. If the cache is busy, the worker keeps and logs its ownership evidence
+for a later cleanup instead of adding another owed attempt.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/spare_builder.rs::held_cache_admission_cancels_without_a_blocking_waiter,
@@ -534,17 +552,21 @@ test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_unknown_and_st
 
 ### R-9QEWR: Cleanup with spares off
 
-Beyond R-9D6XX: the cleanup discards the repository's spares.
+Beyond R-9D6XX, the cleanup discards the repository's spares. A repository skipped as busy is cleaned up by its launch's
+own attempt if this supervisor registered one. Otherwise its spare goes with R-9D6XX's later discards.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_disabled_spares_wait_for_clone_before_cleanup
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_disabled_spares_wait_for_clone_before_cleanup,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::runtime_sweeps_skip_locks_and_protect_every_claim
 
 ### R-2RM31: Runtime discard
 
-Runtime discard (R-348NA) removes verified ready objects its policy no longer keeps, and building and trash objects,
-through the same confined remover and namespace barrier. It leaves every claimed name for startup.
+Beyond R-348NA, runtime discard (after a launch, daily, on switch-off and on an explicit clear) removes verified ready
+objects its policy no longer keeps, and building and trash objects, through the same confined remover and namespace
+barrier. It leaves every claimed name for startup.
 
 enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::runtime_discard_keeps_all_claims_for_startup,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::runtime_sweeps_skip_locks_and_protect_every_claim,
 test:crates/farhelm/tests/e2e/github_checkouts.rs::declined_spares_are_removed_after_concurrent_launches_and_failed_clones
 
 ### R-TTN2M: Identity before the building folder
