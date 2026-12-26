@@ -2,9 +2,9 @@
 kind: fixed
 ---
 
-- A failed Restart of an Antigravity (ACP) session no longer leaves processes of the agent it had just started running
-  when that agent's background process died or stopped answering. This could happen on a Mac, or on Linux without
-  systemd user services.
+- When Restart fails in an Antigravity (Farhelm) session, Farhelm now tries to stop any programs the new agent started
+  and warns if its launch helper disappeared before Farhelm could identify the agent. The agent could be left running
+  on a Mac or on Linux without systemd user services.
 - When a failed Restart or Delete leaves such a session on its earlier background process, deleting it again now works
   even if that process has stopped answering. The app's Delete used to refuse and keep the session.
 

@@ -9,7 +9,9 @@
 //! is a script that hides every Farhelm marker and becomes an agent that
 //! ignores the hangup, so that only a sweep rooted at the host's pinned
 //! child, or a scope, can reach it. A failed confirmation is an SQLite
-//! trigger on the one write that confirms a launch.
+//! trigger on the one write that confirms a launch. Tests of an unfinished
+//! host start use stand-ins instead, since a real host would obey the
+//! spawn's Shutdown before rollback got to its child check.
 
 use super::direct_agents::{KillProcess, UnmarkedTree, executable, tree_dir, unmarked_tree_script};
 use super::*;
@@ -513,8 +515,9 @@ fn sql(state: &StateDir, statement: &str) {
 /// as a trailing Codex launch's does; while `refuse-host-starts` exists it
 /// refuses the start, as a host that cannot start does. While
 /// `lose-host-starts` exists it names its socket in `lost-socket`, waits for
-/// a [`LostStart`] to serve it, and dies without reporting readiness.
-fn host_program(state: &StateDir) -> PathBuf {
+/// a [`LostStart`] or [`lost_helper`] to serve it, and dies without reporting
+/// readiness.
+pub(super) fn host_program(state: &StateDir) -> PathBuf {
     let dir = state.path().display();
     executable(
         state,
@@ -1366,6 +1369,282 @@ async fn a_lost_agent_host_start_whose_agent_cannot_be_read_keeps_the_session() 
         lost.heal();
         lost.failing.assert_deletes_and_frees_the_key(&shown).await;
     }
+}
+
+/// Where rollback loses the host. Restart needs to tell these apart
+/// even when none of them gives it a process to pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChildCheck {
+    /// Already gone when rollback first tries to read the tag.
+    Gone,
+    /// Vanishes after reporting a running child.
+    Vanish,
+    /// Vanishes at the same point, having already reported an exit.
+    Reaped,
+    /// Stops answering but stays alive after reporting a running child.
+    Freeze,
+}
+
+/// A stand-in can play either side of a socket replacement. Only the
+/// original helper ever answered with this session's tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HelperMode {
+    /// Fail at the specified point in rollback.
+    Check(ChildCheck),
+    /// Answer the second tag check only.
+    Retry,
+    /// Drop the connection once another process holds the socket.
+    Replace,
+    /// Serve a different session at the same path.
+    Foreign,
+    /// Answer with a tag the supervisor cannot decode.
+    Unreadable,
+    /// Hold the replacement socket without answering.
+    Silent,
+}
+
+impl HelperMode {
+    /// Rust builds the Info replies. Cases differing only in the reply
+    /// have the same conversation with the supervisor.
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Check(ChildCheck::Gone) => "gone",
+            Self::Check(ChildCheck::Vanish | ChildCheck::Reaped) => "vanish",
+            Self::Check(ChildCheck::Freeze) => "freeze",
+            Self::Retry => "retry",
+            Self::Replace => "replace",
+            Self::Foreign | Self::Unreadable => "refuse",
+            Self::Silent => "silent",
+        }
+    }
+}
+
+/// A lost start as in [`LostStart`], with a separate process serving the
+/// socket. An in-process stand-in can't catch a mistaken signal or prove
+/// the right one was sent. This one has a host's argv and peer credentials.
+///
+/// The spawn sends Hello+Shutdown before rollback gets its turn. Leave
+/// the socket in place even in the "gone" case, so the spawn reports a
+/// possible survivor. The first Info of rollback checks the tag. The
+/// second is the first chance to fail the child check. On "vanish", die
+/// with the socket still in place too. Unlinking it first would let the
+/// client see a missing socket while the process still names it (R-HQRVS).
+pub(super) async fn lost_helper(
+    state: &StateDir,
+    sup: &Supervisor,
+    mode: HelperMode,
+) -> tokio::process::Child {
+    use crate::hosts::{HostRole, HostTag};
+    use agent_host::protocol::{HostMessage, Info, StdinState, encode_host};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    const HELPER: &str = r#"
+import base64, os, signal, socket, sys
+mode, path = sys.argv[1], sys.argv[-1]
+welcome, info = map(base64.b64decode, sys.argv[2:4])
+listener = socket.socket(socket.AF_UNIX)
+listener.bind(path + '.new')
+listener.listen()
+os.rename(path + '.new', path)
+
+def frame(conn):
+    n = int.from_bytes(conn.recv(4, socket.MSG_WAITALL), 'big')
+    return conn.recv(n, socket.MSG_WAITALL)[0]
+
+def answer():
+    conn, _ = listener.accept()
+    assert frame(conn) == 0x10
+    conn.sendall(welcome)
+    assert frame(conn) == 0x40
+    return conn
+
+if mode in ('refuse', 'silent'):
+    print('bound', flush=True)
+    if mode == 'silent':
+        signal.pause()
+    while True:
+        with answer() as conn:
+            conn.sendall(info)
+            assert not conn.recv(1)
+
+with listener.accept()[0] as spawn:
+    assert frame(spawn) == 0x10 and frame(spawn) == 0x16
+if mode == 'gone':
+    sys.exit(0)
+if mode == 'retry':
+    answer().close()
+with answer() as conn:
+    conn.sendall(info)
+    if mode == 'retry':
+        assert frame(conn) == 0x16
+        os.unlink(path)
+        sys.exit(0)
+    assert frame(conn) == 0x40
+    print('pin', flush=True)
+    if mode == 'vanish':
+        os._exit(0)
+    if mode == 'freeze':
+        signal.pause()
+    assert mode == 'replace'
+    sys.stdin.read()
+signal.pause()
+"#;
+    let named = state.path().join("lost-socket");
+    super::host_terminals::poll_until("the host's start", || named.exists()).await;
+    let socket = std::fs::read_to_string(named).unwrap();
+    let rows = sup.store.load_all().await.unwrap();
+    let [row] = &rows[..] else {
+        panic!("expected one session: {rows:?}")
+    };
+    let tag = HostTag {
+        session_id: if mode == HelperMode::Foreign {
+            "other".into()
+        } else {
+            row.id.clone()
+        },
+        created_ns: crate::hosts::tag::creation_stamp(),
+        role: HostRole::Agent {
+            generation: row.generation,
+        },
+    };
+    // Neither pid in the wire sample identifies the peer. That authority
+    // comes from the socket, and the child check won't get an answer.
+    let info = Info {
+        host_pid: 1,
+        child_pid: 1,
+        child_exit: (mode == HelperMode::Check(ChildCheck::Reaped))
+            .then_some(agent_host::protocol::ChildExit::Code(0)),
+        checkpoint_seq: 1,
+        checkpoint_offset: 0,
+        tail_start: 0,
+        end: 0,
+        input_accepted: 0,
+        input_written: 0,
+        stdin: StdinState::Open,
+        tag: if mode == HelperMode::Unreadable {
+            vec![]
+        } else {
+            tag.encode().unwrap()
+        },
+    };
+    tokio::process::Command::new("/usr/bin/python3")
+        .args(["-I", "-c", HELPER, mode.argument()])
+        .arg(STANDARD.encode(encode_host(&HostMessage::Welcome { version: 1 })))
+        .arg(STANDARD.encode(encode_host(&HostMessage::InfoReply(info))))
+        .arg("--socket")
+        .arg(socket)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start the stand-in agent host")
+}
+
+/// Check the stand-in reached the intended request. For a replacement,
+/// wait for the socket to change hands before releasing the first host.
+pub(super) async fn helper_ready(host: &mut tokio::process::Child, expected: &[u8]) {
+    use tokio::io::AsyncReadExt as _;
+    let mut buf = vec![0; expected.len()];
+    tokio::time::timeout(WAIT, host.stdout.as_mut().unwrap().read_exact(&mut buf))
+        .await
+        .expect("stand-in did not reach its boundary")
+        .unwrap();
+    assert_eq!(buf.as_slice(), expected);
+}
+
+/// A host that goes silent after the tag check can leave a session
+/// undeletable. End that very process by signal, but keep the warning and
+/// the session because nothing established whether its child ended.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_create_signals_the_host_that_froze_during_the_child_check() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let failing = Failing::unscoped(Kind::Direct, false).await;
+    std::fs::write(failing.state.path().join("lose-host-starts"), b"").unwrap();
+    let ((message, _), mut host) = tokio::join!(
+        failing.refused_create(),
+        lost_helper(
+            &failing.state,
+            &failing.sup,
+            HelperMode::Check(ChildCheck::Freeze)
+        )
+    );
+    helper_ready(&mut host, b"pin\n").await;
+    assert_eq!(
+        host.try_wait().unwrap().and_then(|status| status.signal()),
+        Some(libc::SIGTERM),
+        "{message}"
+    );
+    assert!(
+        message.contains("stopped answering before its child was read"),
+        "{message}"
+    );
+    failing.assert_kept(&message).await;
+}
+
+/// A replacement socket must not transfer authority to signal or shut
+/// down a host. A refusal at the tag check leaves both processes alone,
+/// including when the new host answered with an unreadable tag. If it
+/// never answers, the verified process alone must receive the signal,
+/// even though both processes still name the socket in their argv.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_create_spares_a_replacement_host_it_cannot_verify() {
+    use std::os::unix::process::ExitStatusExt as _;
+    for (mode, refusal) in [
+        (HelperMode::Foreign, Some("belongs to another session")),
+        (
+            HelperMode::Unreadable,
+            Some("carries a tag this build cannot read"),
+        ),
+        (HelperMode::Silent, None),
+    ] {
+        let failing = Failing::unscoped(Kind::Direct, false).await;
+        std::fs::write(failing.state.path().join("lose-host-starts"), b"").unwrap();
+        let replace = async {
+            let mut old = lost_helper(&failing.state, &failing.sup, HelperMode::Replace).await;
+            helper_ready(&mut old, b"pin\n").await;
+            let mut new = lost_helper(&failing.state, &failing.sup, mode).await;
+            helper_ready(&mut new, b"bound\n").await;
+            drop(old.stdin.take());
+            (old, new)
+        };
+        let ((message, _), (mut old, mut new)) = tokio::join!(failing.refused_create(), replace);
+        assert!(new.try_wait().unwrap().is_none(), "{mode:?}: {message}");
+        if let Some(refusal) = refusal {
+            assert!(message.contains(refusal), "{message}");
+            assert!(old.try_wait().unwrap().is_none(), "{message}");
+            old.kill().await.unwrap();
+        } else {
+            assert_eq!(
+                old.try_wait().unwrap().and_then(|status| status.signal()),
+                Some(libc::SIGTERM),
+                "{message}"
+            );
+        }
+        new.kill().await.unwrap();
+    }
+}
+
+/// A transient failure of the first tag read must still get a retry.
+/// The second connection verifies the tag and sends Shutdown, but the
+/// missing child check still leaves the session listed with a warning.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_create_retries_once_when_the_first_tag_check_fails() {
+    let failing = Failing::unscoped(Kind::Direct, false).await;
+    std::fs::write(failing.state.path().join("lose-host-starts"), b"").unwrap();
+    let ((message, _), mut host) = tokio::join!(
+        failing.refused_create(),
+        lost_helper(&failing.state, &failing.sup, HelperMode::Retry)
+    );
+    assert!(
+        tokio::time::timeout(WAIT, host.wait())
+            .await
+            .expect("stand-in never received Shutdown")
+            .unwrap()
+            .success(),
+        "{message}"
+    );
+    assert!(message.contains("did not answer usefully"), "{message}");
+    failing.assert_kept(&message).await;
 }
 
 /// What a user does next with a kept session.

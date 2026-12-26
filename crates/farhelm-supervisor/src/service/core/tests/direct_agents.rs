@@ -12,6 +12,8 @@
 //! direct_agents.rs`); the fixture here builds the session entry around a
 //! runtime it started itself.
 
+#[cfg(target_os = "linux")]
+use super::failed_creates::ChildCheck;
 use super::host_terminals::TakenOverFrom;
 use super::*;
 use crate::direct_agent::DirectAgentHandle;
@@ -4236,6 +4238,134 @@ async fn check_ambiguous_restart(replace_launch: bool) {
         .end_agent_host(&stored.socket, &stored.id)
         .await
         .expect("end the previous host");
+}
+
+/// The host's death says nothing about the agent that could have
+/// survived it. Losing a host that reported a running agent before we
+/// could pin it must warn and keep the replacement, even on an empty
+/// sweep. An exit in that same reply already settles the child.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_restart_losing_its_host_during_the_child_check_is_unconfirmed() {
+    check_restart_without_a_root(ChildCheck::Vanish).await;
+    check_restart_without_a_root(ChildCheck::Reaped).await;
+}
+
+/// A host already gone on the first look never gave us a child to
+/// check. A confirmed sweep must still restore the previous run.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_restart_restores_the_previous_run_when_its_host_was_already_gone() {
+    check_restart_without_a_root(ChildCheck::Gone).await;
+}
+
+/// A hung host can still hold the new run. Restart leaves it alone,
+/// publishes it and reports that it may still run, without adding a
+/// second error about the sweep.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_restart_leaves_a_host_hung_during_the_child_check_running() {
+    check_restart_without_a_root(ChildCheck::Freeze).await;
+}
+
+/// Fail the start of a replacement without ever pinning its agent.
+/// With scopes disabled and no marked processes the sweep alone would
+/// always succeed. Check both the durable decision and the published run.
+#[cfg(target_os = "linux")]
+async fn check_restart_without_a_root(mode: ChildCheck) {
+    use super::failed_creates::{HelperMode, helper_ready, host_program, lost_helper};
+    let state = StateDir::new();
+    std::fs::write(state.path().join("lose-host-starts"), b"").unwrap();
+    let stored = stored_direct_session_shaped(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+        false,
+        Some(RestartPrograms {
+            shim: dummy_exe(),
+            host: host_program(&state),
+        }),
+        || {},
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the previous run to open").await;
+    let (failed, mut helper) = tokio::join!(
+        stored.sup.restart_session(&stored.id, true, None, None),
+        lost_helper(&state, &stored.sup, HelperMode::Check(mode))
+    );
+    // In particular, a reported exit and a host never seen have the
+    // same outcome. Make sure the former actually got the child check.
+    if mode != ChildCheck::Gone {
+        helper_ready(&mut helper, b"pin\n").await;
+    }
+    let error = format!("{:#}", failed.expect_err("the first stage died"));
+    assert!(error.contains("something may be left"), "{error}");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    assert_eq!(row.generation, 2, "{error}");
+    assert_eq!(entry.generation, row.generation);
+    assert_eq!(*entry.run.outcome.lock().unwrap(), row.outcome);
+    assert_eq!(
+        error.contains("stopped answering before its child was read"),
+        matches!(mode, ChildCheck::Vanish | ChildCheck::Freeze),
+        "{error}"
+    );
+    assert_eq!(
+        error.contains("could not check whether the new agent is still running"),
+        mode == ChildCheck::Vanish,
+        "{error}"
+    );
+    assert_eq!(
+        error.contains("may still be running"),
+        mode == ChildCheck::Freeze,
+        "{error}"
+    );
+    match mode {
+        ChildCheck::Gone | ChildCheck::Reaped => {
+            assert_eq!(row.outcome, LastOutcome::Running, "{error}");
+            let published = entry.direct.as_ref().unwrap();
+            assert_eq!(published.socket(), stored.socket);
+            // Let adoption finish before teardown connects to the old
+            // socket, or the two connections can displace one another.
+            until(published, "the old run to be read again", |status| {
+                status.core.as_ref().is_some_and(|core| core.exit.is_some())
+            })
+            .await;
+            published.close();
+        }
+        ChildCheck::Vanish => {
+            assert_eq!(row.outcome, LastOutcome::Launching, "{error}");
+            assert!(row.terminal_address.is_empty());
+            assert!(entry.direct.is_none(), "the previous run was restored");
+        }
+        ChildCheck::Freeze => {
+            assert_eq!(row.outcome, LastOutcome::Launching, "{error}");
+            assert!(!error.contains("could not be swept"), "{error}");
+            assert!(helper.try_wait().unwrap().is_none(), "{error}");
+            let published = entry.direct.as_ref().unwrap();
+            let socket = std::fs::read_to_string(state.path().join("lost-socket")).unwrap();
+            assert_eq!(published.socket(), Path::new(&socket));
+            published.close();
+            helper.kill().await.unwrap();
+        }
+    }
+    if mode != ChildCheck::Freeze {
+        assert!(
+            helper
+                .try_wait()
+                .unwrap()
+                .is_some_and(|status| status.success()),
+            "{error}"
+        );
+    }
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .unwrap();
 }
 
 /// How the new agent host of [`check_failed_start_with_a_running_agent`]
