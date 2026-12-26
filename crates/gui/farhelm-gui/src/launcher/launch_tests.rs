@@ -371,28 +371,41 @@ fn a_second_press_after_a_refusal_launches_the_fixed_draft(cx: &mut gpui::TestAp
 #[gpui::test]
 fn a_refusal_after_the_host_moved_installation_is_generic(cx: &mut gpui::TestAppContext) {
     assert_eq!(
-        after_the_host_moved(cx, 409).as_deref(),
+        after_the_host_moved(cx, 409, vec![]).as_deref(),
         Some("Not launched. The previous launch was refused before the host changed.")
     );
 }
 
-/// The timeout half of [`a_refusal_after_the_host_moved_installation_is_generic`]: the create may still start, since
-/// the host took too long or its answer was lost, and the generic words must say so rather than "refused". Specified:
-/// host1 retargeted while the create is out, then a 504; the launcher returns with words that are true for both causes
-/// and no "Not launched." lead.
+/// A lost answer leaves the launch in doubt even after the host changes. Don't promise a late report for a
+/// request the helm has already stopped waiting for.
 #[gpui::test]
 fn a_timeout_after_the_host_moved_installation_is_generic(cx: &mut gpui::TestAppContext) {
     assert_eq!(
-        after_the_host_moved(cx, 504).as_deref(),
+        after_the_host_moved(cx, 504, vec![]).as_deref(),
         Some(
             "The host changed before it confirmed the previous launch, so that session may still start."
         )
     );
 }
 
-/// Launch, retarget host1 onto another installation while the create is out (checked in the store), then answer the
-/// create with `status` and the helm's own words; returns the refusal the launcher shows once it is back.
-fn after_the_host_moved(cx: &mut gpui::TestAppContext, status: u16) -> Option<String> {
+/// Even when a host change hides the earlier installation's words, a user waiting for the launch still needs
+/// to know where a late failure will appear.
+#[gpui::test]
+fn a_late_create_on_a_changed_host_still_points_to_notifications(cx: &mut gpui::TestAppContext) {
+    let words = after_the_host_moved(cx, 504, vec![crate::operations::HelmMarker::HostReplyBound])
+        .expect("the launcher's message");
+    assert!(words.contains("Notifications"), "{words}");
+    assert!(!words.contains("old-target"), "{words}");
+    assert!(!words.contains("Not launched."), "{words}");
+}
+
+/// Retarget host1 during the create and check that the store has seen the change before the reply. Otherwise
+/// the launcher could still legitimately show the old installation's words.
+fn after_the_host_moved(
+    cx: &mut gpui::TestAppContext,
+    status: u16,
+    markers: Vec<crate::operations::HelmMarker>,
+) -> Option<String> {
     let (mut helm, cx, create) = launched(cx);
     let mut state = super::view_tests::fixture_hosts(&[0]);
     state.entries[0].value["identity"] = json!("replacement-install");
@@ -416,7 +429,12 @@ fn after_the_host_moved(cx: &mut gpui::TestAppContext, status: u16) -> Option<St
         Some("replacement-install"),
         "the premise: host1 names another installation"
     );
-    helm.reply(create.id, status, Some(json!("old-target private words")));
+    helm.reply_marked(
+        create.id,
+        status,
+        markers,
+        Some(json!("old-target private words")),
+    );
     settle(cx);
     assert!(any_open(cx), "the launcher came back");
     shown_refusal(cx)
@@ -738,7 +756,7 @@ pub(super) const TIMED_OUT: &str = "The host didn't answer within 20 seconds. Fa
                                    Check the session list for the result and Notifications for any problems.";
 
 /// Only the helm's own deadline gets this marker. A supervisor can also return 504.
-fn reply_at_bound(helm: &mut FakeHelm, id: u64) {
+pub(super) fn reply_at_bound(helm: &mut FakeHelm, id: u64) {
     helm.reply_marked(
         id,
         504,
@@ -764,7 +782,11 @@ pub(super) fn times_out_after_moving_on(
     let line = cx.update(|_, cx| crate::session_list::outcome::current_line(key, cx));
     let line = line.expect("the row has a line while the launcher waits");
     assert_eq!((line.work, line.message.raw()), (work, TIMED_OUT));
-    test_support::click(cx, "notice-open-launcher-LaunchMayStillStart");
+    assert!(matches!(
+        line.tone,
+        crate::operations::Tone::ReplyBound { .. }
+    ));
+    test_support::click(cx, "notice-open-launcher-LaunchStillWaiting");
     assert!(any_open(cx), "the notice brought the launcher back");
     assert_eq!(shown_refusal(cx).as_deref(), Some(TIMED_OUT));
 }
@@ -805,14 +827,13 @@ fn a_create_the_host_never_accepted_is_not_launched(cx: &mut gpui::TestAppContex
     );
 }
 
-/// The notice for a timed-out create the user moved on from must not say "Not launched." either. Specified: a key
-/// press after Launch, then a 504: the notice for a launch that may still start is posted, not the not-launched one, and
-/// its Open launcher brings the launcher back with the helm's words.
+/// The helm stopped waiting when it lost the answer. The session may still start, but no late failure can
+/// follow in Notifications. Keep the advice to check before launching again.
 #[gpui::test]
-fn a_timed_out_create_the_user_moved_on_from_has_its_own_notice(cx: &mut gpui::TestAppContext) {
+fn a_lost_create_answer_does_not_promise_a_notification(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched(cx);
     keys(cx, "x");
-    reply_at_bound(&mut helm, create.id);
+    helm.reply(create.id, 504, Some(json!("The host disconnected.")));
     settle(cx);
     let posted = cx.update(|_, cx| notices::posted(cx));
     assert!(
@@ -823,12 +844,31 @@ fn a_timed_out_create_the_user_moved_on_from_has_its_own_notice(cx: &mut gpui::T
         words.contains("Check the session list before trying again"),
         "{words}"
     );
+    assert!(!words.contains("Notifications"), "{words}");
+    test_support::click(cx, "notice-open-launcher-LaunchMayStillStart");
+    assert_eq!(shown_refusal(cx).as_deref(), Some("The host disconnected."));
+}
+
+/// Only a launch still waiting at the bound can report a late failure. Its notice points to Notifications
+/// and brings back the draft with the helm's words when the user asks.
+#[gpui::test]
+fn a_timed_out_create_the_user_moved_on_from_has_its_own_notice(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx, create) = launched(cx);
+    keys(cx, "x");
+    reply_at_bound(&mut helm, create.id);
+    settle(cx);
+    let posted = cx.update(|_, cx| notices::posted(cx));
+    assert!(
+        matches!(posted.as_slice(), [Notice::WaitingLaunch(launch)] if launch.kind == notices::LaunchNotice::StillWaiting)
+    );
+    let words = posted[0].text();
+    assert!(words.contains("Notifications"), "{words}");
     assert_eq!(
-        name_of(cx, "notice-open-launcher-LaunchMayStillStart").as_deref(),
+        name_of(cx, "notice-open-launcher-LaunchStillWaiting").as_deref(),
         Some("Open launcher"),
         "its banner offers the launcher"
     );
-    test_support::click(cx, "notice-open-launcher-LaunchMayStillStart");
+    test_support::click(cx, "notice-open-launcher-LaunchStillWaiting");
     assert_eq!(shown_refusal(cx).as_deref(), Some(TIMED_OUT));
     assert!(
         cx.update(|_, cx| notices::posted(cx)).is_empty(),

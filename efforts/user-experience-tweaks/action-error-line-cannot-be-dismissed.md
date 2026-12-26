@@ -52,5 +52,4 @@ was caused by the host's state could be cleared once that host is connected agai
 
 R-5ZTSZ wants a failed Delete's reason to stay visible, and R-0GZCQ wants failures shown. Neither says that the user may
 not close the line. A decision recorded in `TRIAGE_OUTCOMES.md` states the principle "A message is tied to what it is
-about and goes away with it." The special case of a line that turns false after 20 seconds is in
-`timed-out-action-line-never-settles.md`.
+about and goes away with it." R-0AM7N covers the waiting line after 20 seconds.

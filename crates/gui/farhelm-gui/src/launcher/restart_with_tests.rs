@@ -2596,12 +2596,28 @@ fn the_catalog_retry_keeps_an_edit(cx: &mut TestAppContext) {
 
 // ---- A timed-out restart ----------------------------------------------------------------------------------------
 
-/// A Restart with whose reply is the host's timeout may still restart the session: its row says so once the reply
-/// comes, even with the launcher out of sight, and the launcher, brought back from its notice, shows the helm's words
-/// rather than a refusal's, with its edit (nonblocking-launch.spec's "Restart with settles its unknown before its
-/// launcher can return"). Specified: a key press after Restart, then a 504 with the bounded route's words: no launcher
-/// opens, and the store's line for a is a Restart with those words; Open launcher brings it back showing them alone,
-/// with the Medium effort.
+/// A supervisor timeout ends the restart. Even though it shares the helm deadline's 504, both the row and
+/// the launcher must report a failure (R-Q8HQG).
+#[gpui::test]
+fn a_supervisor_timeout_keeps_restart_error(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(restart_with(cx, "a"));
+    edit_effort(cx);
+    let restart = pressed(&mut helm, cx);
+    helm.reply(restart.id, 504, Some(json!("The supervisor timed out.")));
+    settle(cx);
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Restart error. The supervisor timed out.")
+    );
+    let line = cx
+        .update(|_, cx| outcome::current_line("a", cx))
+        .expect("a's failure");
+    assert_eq!(line.tone, crate::operations::Tone::Danger);
+}
+
+/// A Restart with still waiting at the helm's deadline can succeed. Show the waiting line on its row even
+/// while the launcher waits behind its notice. Reopening shows the edit and no "Restart error." prefix.
 #[gpui::test]
 fn a_timed_out_restart_with_settles_its_row_before_the_launcher_returns(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));

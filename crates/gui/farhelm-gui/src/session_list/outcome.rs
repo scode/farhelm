@@ -10,18 +10,20 @@
 //! Delete and Replace go to the list's Delete notice band (`super::delete_notice`), since the row they were
 //! about is gone. Here's the TLDR of the rules:
 //!
-//! - **One line per session, shown until the session's next operation starts.** This is the one statement of that rule;
+//! - **One line per session, replaced when the next operation starts.** This is the one statement of that rule;
 //!   the row, its menu and each operation's module link here. The line is the operation store's slot for the session
 //!   ([`crate::operations::Operations::failure`]): a refusal, or a partial result a success carried (a Stop that could
 //!   not close a tab), which the operation's completion records there with [`crate::operations::Operations::note`]. The
 //!   store keeps either until the key's next start or a reset, whoever starts that work, so an editor or a later header
-//!   needs no call here. A slow environment session Delete uses the slot in neutral ink (R-1CJK0).
+//!   needs no call here. At the helm's own reply bound the line uses neutral ink with no prefix. A pushed result
+//!   can clear it earlier ([`forget_settled`], R-0AM7N). A slow environment session Delete uses its own neutral
+//!   notice (R-1CJK0).
 //!   A Stop and suspend deadline and a successful Stop whose sibling failed use the same slot in
 //!   neutral ink, without a prefix. Both clear once the host is suspended or deleting. A failed Suspend or incomplete
 //!   cleanup when every Stop succeeded has the same lifetime and no prefix, but keeps the failure ink. Its Suspend
 //!   button belongs on the row and in the open session's pane: below the header's top row, or on the recovery card
 //!   while that draws the line instead. The menu already has Suspend. Refusals and partial results are drawn in the
-//!   danger ink. A Stop, Replace, Restart, seen-toggle, pin or move line carries its operation's name in front of the
+//!   danger ink. A Stop, Replace, Restart, seen-toggle, pin or move failure carries its operation's name in front of the
 //!   words, as that slot did, and a Rename or Delete refusal shows the words alone, as before. The open session's
 //!   header shows the same line below its top row ([`pane_line`]), as the old header's error lines did, or on the
 //!   recovery card while that is drawn.
@@ -29,7 +31,7 @@
 //!   so ("Pin: not started, …", "Delete: not started, …"), and so does a session whose own confirmed action found it
 //!   busy. [`super::bulk`] records that line in the same slot with [`crate::operations::Operations::skipped`], so it lasts
 //!   until the session's next operation starts and a refusal the busy request settles with replaces it, as the old
-//!   app's one error slot did. When a skipped action finds a Delete or Stop and suspend notice or recovery
+//!   app's one error slot did. When a skipped action finds a waiting line, host notice or recovery
 //!   offer, the explanation shares that line and its lifetime. The earlier outcome
 //!   still determines the ink and the action offered.
 //! - **The wait clock is the ticker's, never a timer of its own.** One clock serves Replace and Restart, the two
@@ -49,6 +51,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
+use farhelm_helm_client::Collections;
+use farhelm_proto::notices::{LateAction, Notice, NoticeContent};
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
     App, AppContext as _, Context, Div, ElementId, Entity, Global, Hsla, InteractiveElement,
@@ -60,7 +64,7 @@ use super::availability::{Availability, SessionAction, SessionAvailability};
 use super::{environment, menu};
 use crate::components::{Button, HoverHelp, spinner_icon};
 use crate::host_text::HostSentence;
-use crate::operations::{Failure, OpKey, Tone, Work};
+use crate::operations::{Failure, OpKey, ReplyBound, Tone, Work};
 use crate::theme::{self, metrics};
 use crate::{session, ticker};
 
@@ -71,8 +75,8 @@ pub(crate) const PROGRESS_SHOWS_AFTER: Duration = Duration::from_secs(2);
 // ---- The words -------------------------------------------------------------------------------------------------------
 
 /// The name a line about `work` carries in front of the host's words on the row, as the old app's error slot did:
-/// "Stop: ", "Replace: " and "Restart: ", for a refusal and a partial result alike, but never for a Stop and suspend
-/// deadline notice ([`crate::operations::Tone::Notice`]), which [`sentence`] leaves unprefixed. Other prefixes also
+/// "Stop: ", "Replace: " and "Restart: ", for a refusal and a partial result alike. [`sentence`] leaves waiting lines
+/// and host notices unprefixed (R-0AM7N, R-VFSWX). Other prefixes also
 /// name the action the user took, including Mark read and Mark unread. A Rename or a
 /// Delete refusal (an environment Delete's included) shows the words alone, as it did before Stop and Replace came, and
 /// a save belongs to an editor, which shows its own refusal. Exhaustive, so a new kind of work decides.
@@ -131,6 +135,42 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
 pub(crate) fn current_line(key: &str, cx: &App) -> Option<Failure> {
     session::current_operations(cx)
         .and_then(|operations| operations.read(cx).failure(&OpKey::session(key)).cloned())
+}
+
+/// Compare against what the window knew when it sent this session's request (R-0AM7N).
+/// This only clears the shared line. The Rename editor needs proof about one specific Save (R-XRY0V).
+fn is_settled(wait: &mut ReplyBound, key: &str, collections: &Collections) -> bool {
+    for notice in collections.ordered::<Notice>() {
+        if notice.id > wait.newest_notice
+            && let NoticeContent::LateDelete {
+                problem: Some(problem),
+                ..
+            } = &notice.content
+            && problem.action == wait.action
+            && problem.session_id.as_deref() == Some(key)
+        {
+            return true;
+        }
+    }
+
+    if matches!(wait.action, LateAction::Delete | LateAction::Replace) {
+        return session::listing_proves_gone(collections, key);
+    }
+    let Some(current) = ReplyBound::success(collections, key, wait.action) else {
+        return false;
+    };
+    // A queued bulk action can be sent while a filter hides its row. The first number we see may predate
+    // the request. Only a subsequent increase proves success.
+    current > *wait.seen.get_or_insert(current)
+}
+
+/// Leave late problems to Notifications. Their arrival retires the waiting line just as a late success does.
+pub(super) fn forget_settled(cx: &mut App) {
+    if let Some(operations) = session::current_operations(cx) {
+        operations.update(cx, |operations, cx| {
+            operations.forget_settled(is_settled, cx);
+        });
+    }
 }
 
 // ---- The lines -------------------------------------------------------------------------------------------------------
@@ -274,7 +314,7 @@ fn outcome_ink(tone: Tone, selected: bool, palette: &theme::Palette) -> theme::T
     } else {
         match tone {
             Tone::Danger | Tone::UnprefixedDanger | Tone::RecoverSuspend { .. } => palette.danger,
-            Tone::Notice { .. } => palette.fg_1,
+            Tone::Notice { .. } | Tone::ReplyBound(_) => palette.fg_1,
         }
     }
 }
@@ -656,9 +696,18 @@ mod tests {
     #[test]
     fn a_notice_uses_neutral_ink_off_the_selection_fill() {
         for palette in [&theme::DARK, &theme::LIGHT] {
-            let tone = Tone::Notice { host: 2 };
-            assert_eq!(outcome_ink(tone, true, palette), palette.on_fill);
-            assert_eq!(outcome_ink(tone, false, palette), palette.fg_1);
+            for tone in [
+                Tone::Notice { host: 2 },
+                Tone::ReplyBound(ReplyBound {
+                    request: 1,
+                    action: LateAction::Restart,
+                    seen: Some(0),
+                    newest_notice: 0,
+                }),
+            ] {
+                assert_eq!(outcome_ink(tone, true, palette), palette.on_fill);
+                assert_eq!(outcome_ink(tone, false, palette), palette.fg_1);
+            }
         }
     }
 

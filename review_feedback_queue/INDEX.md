@@ -674,10 +674,6 @@ consequences.
   or dropping a dragged row nowhere, opens nothing and leaves the keyboard on an invisible drag handle, so what the user
   types next goes nowhere until they click the terminal.
 
-- [`timed-out-action-line-never-settles.md`](timed-out-action-line-never-settles.md) — When a Stop, Restart or Rename
-  takes over 20 seconds, a red line says it is still being carried out. The line stays after the action succeeds, and if
-  it fails the reason goes only to the log, so an agent the user believes stopped can keep running.
-
 - [`late-suspend-resume-failure-shown-nowhere.md`](late-suspend-resume-failure-shown-nowhere.md) — If suspending a
   sandbox takes over 20 seconds and then fails, "Suspending…" turns back into a running session with no message in the
   list, Hosts or the bell. The sandbox keeps running and billing while the user believes it is suspended. Resume is just

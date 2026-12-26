@@ -78,9 +78,10 @@ sessions-lifecycle, and the main pane in session-view.
   concurrently across hosts.
 - R-7VQSH: Accepted queued rows stay pending until done; filtering or a listing failure neither cancels accepted work
   nor adds targets.
-- R-87FAP: Bulk failures stay on the affected rows. Explain each refusal on its row. For bulk environment actions a busy
-  marked sibling holds back its host. A failed Stop in Stop and suspend prevents suspension there but leaves the other
-  Stops and other hosts independent.
+- R-87FAP: Bulk failures stay on the affected rows, except that a bulk Stop, Restart, Replace or session Delete that
+  fails or can't be confirmed after the 20-second host reply bound reports in Notifications instead (R-FYHV7). Explain
+  each refusal on its row. For bulk environment actions a busy marked sibling holds back its host. A failed Stop in Stop
+  and suspend prevents suspension there but leaves the other Stops and other hosts independent.
 - R-Q4DVY: A finished batch clears admitted targets, including failures, unless a newer marking choice, marked menu,
   bulk question or bulk activity check intervened. Skipped rows keep their marks (which rows count as skipped: detail).
 - R-JB2D0: Pending bulk rows do not prevent opening sessions, marking other rows, Clear or actions on other rows.
@@ -547,6 +548,7 @@ Accepted queued rows remain pending until their completions finish.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_queued_row_is_pending_until_its_turn_and_free_after_it,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_hidden_bulk_stop_learns_its_baseline_when_the_row_returns,
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::an_action_keeps_its_drawn_targets_still_shown_and_marked_and_gains_none
 
 ### R-87FAP: Bulk failures stay on their rows
@@ -557,7 +559,13 @@ not-started explanation. A host failure stays on that host's marked rows. Once g
 remaining Stops to run. Report it on the failed row and explain the withheld suspension on siblings without labelling
 their Stops failures (R-CCZG5). Never undo successful work.
 
+A request still waiting at the bound gets the ordinary waiting line on its row (R-FYHV7). An environment session's
+Delete keeps its own notice (R-1CJK0). Bulk Suspend, Resume and Stop and suspend keep their own late reporting (R-KS7NC,
+R-SQRNA, R-KND66).
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_hidden_bulk_stop_learns_its_baseline_when_the_row_returns,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_skipped_bulk_stop_keeps_the_waiting_line,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_busy_sibling_withholds_only_its_host,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_refused_row_keeps_its_line_and_its_siblings_go_on,
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_busy_row_gets_the_not_started_line_until_its_next_operation

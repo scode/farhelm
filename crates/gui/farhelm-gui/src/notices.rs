@@ -215,7 +215,12 @@ impl Notice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LaunchNotice {
     NotStarted,
+    /// The create's answer was lost within the bound. The session may still start, but the helm has no further
+    /// answer to report in Notifications (R-RY0KN).
     MayStillStart,
+    /// The helm was still waiting for the host at the bound, so a late failure will reach Notifications. This and
+    /// [`Self::MayStillStart`] can each have drafts waiting behind them (R-G2CDR).
+    StillWaiting,
     ReplacementStarted,
     EnvironmentUnknown,
 }
@@ -226,6 +231,7 @@ impl LaunchNotice {
         match self {
             Self::NotStarted => "LaunchNotStarted",
             Self::MayStillStart => "LaunchMayStillStart",
+            Self::StillWaiting => "LaunchStillWaiting",
             Self::ReplacementStarted => "ReplacementStarted",
             Self::EnvironmentUnknown => "EnvironmentLaunchUnknown",
         }
@@ -239,6 +245,26 @@ pub(crate) enum LaunchAction {
     Start,
     Replace,
     Restart,
+}
+
+impl LaunchAction {
+    /// The action as the subject of a sentence, in the words the helm's own waiting message uses.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Start => "the launch",
+            Self::Replace => "Replace",
+            Self::Restart => "Restart",
+        }
+    }
+
+    /// What the host has yet to confirm about the session, as the end of a sentence.
+    fn past(self) -> &'static str {
+        match self {
+            Self::Start => "started",
+            Self::Replace => "was replaced",
+            Self::Restart => "restarted",
+        }
+    }
 }
 
 /// A quick launch can need more input without anything having failed.
@@ -335,13 +361,20 @@ impl WaitingLaunch {
                             the session list before trying again, or open the session launcher to see the details.")
             }
             LaunchNotice::MayStillStart => {
-                let verb = match self.action {
-                    Start => "started",
-                    Replace => "was replaced",
-                    Restart => "restarted",
-                };
+                let verb = self.action.past();
                 self.subject(words.text("The host didn't confirm that "), "the session")
                     .text(format!(" {verb}. Check the session list before trying again."))
+            }
+            LaunchNotice::StillWaiting => {
+                let (verb, action) = (self.action.past(), self.action.noun());
+                self.subject(
+                    words.text("Farhelm is still waiting for the host to confirm that "),
+                    "the session",
+                )
+                .text(format!(
+                    " {verb}. Check the session list before trying again. If {action} fails or can't be \
+                     confirmed, Notifications will say why."
+                ))
             }
             LaunchNotice::ReplacementStarted => {
                 let words = self.subject(words.text("The new session started, but "), "the old one")

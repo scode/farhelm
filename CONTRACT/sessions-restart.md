@@ -63,6 +63,9 @@ part.
 - R-RS0C3: Restart touches the agent terminal only; the session's open terminal tabs keep running until closed.
 - R-N3XXK: After a Restart request has waited about two seconds, the sidebar row, session header and interrupted-session
   card share a spinner, the host and elapsed seconds until the reply.
+- R-S3ZQR: When Restart or Restart with… outlasts the 20-second host reply bound, the session shows a neutral waiting
+  line pointing to the session list and Notifications. It clears when the restart settles, even if the session was live
+  before and after (exceptions in R-FYHV7). Late failures and unconfirmed outcomes appear in Notifications.
 
 **Interrupted sessions**
 
@@ -375,6 +378,16 @@ The display updates about once a second.
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_restart_says_after_two_seconds_how_long_it_has_waited_and_then_its_refusal,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_restart_that_waited_two_seconds_turns_its_rows_spinner
+
+### R-S3ZQR: Restart past the host reply bound
+
+The waiting line follows R-FYHV7. A timeout the supervisor itself reports has ended the restart and stays a failure,
+with "Restart error." in Restart with… (R-Q8HQG).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::only_the_helms_timeout_waits_for_a_late_restart,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_supervisor_timeout_keeps_restart_error,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_timed_out_restart_with_settles_its_row_before_the_launcher_returns
 
 ### R-DYVAN: Declining resume keeps a session Interrupted
 

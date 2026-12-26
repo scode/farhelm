@@ -11,7 +11,10 @@ use std::rc::Rc;
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::DeleteGuard;
-use farhelm_proto::ui_channel::{Availability, CollectionChanges, CollectionState, ListCounts};
+use farhelm_proto::notices::{LateAction, LateOutcome};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, CollectionChanges, CollectionState, LateRename, ListCounts,
+};
 use gpui::{
     ClipboardItem, DriverNode, Entity, Modifiers, Role, TestAppContext, VisualTestContext, point,
     px, size,
@@ -24,8 +27,9 @@ use crate::focus::{self, TabReach};
 use crate::hosts::identity::LOCAL_NAME;
 use crate::layers;
 use crate::main_view::MainView;
-use crate::operations::OpKey;
+use crate::operations::{HelmMarker, OpKey};
 use crate::session;
+use crate::session_list::lifecycle_tests::late_problem;
 use crate::session_list::menu_tests::label_of;
 use crate::session_list::tests::{Fixture, listing, preferences, row_order, session};
 use crate::test_support::started;
@@ -63,7 +67,7 @@ fn open_main(
     (helm, window)
 }
 
-/// A push of the sessions collection as `state` holds it, removing `remove`.
+/// Push the entries in `state` and remove the named keys in that collection.
 fn push(helm: &mut FakeHelm, state: CollectionState, remove: &[&str], cx: &mut VisualTestContext) {
     helm.push(CollectionChanges {
         collection: state.collection,
@@ -730,7 +734,7 @@ fn escape_on_the_dialog_itself_does_not_close_it_while_saving(cx: &mut TestAppCo
     assert!(!any_open(cx), "with the save settled, Escape closes it");
 }
 
-/// R-XRY0V: "a refusal leaves the draft and error visible for correction". The field keeps a pasted line feed so that
+/// R-XRY0V keeps the draft and refusal visible for correction. The field keeps a pasted line feed so that
 /// the supervisor, which refuses one, is the one to say so; and its words may quote the title, so they must show
 /// escaped. Specified: a pasted "fix\nbug" is sent with its line feed; the helm's refusal, which quotes a
 /// right-to-left override, leaves the editor open with the pasted text in its focused field and shows the refusal with
@@ -762,6 +766,360 @@ fn a_refusal_keeps_the_draft_and_shows_the_helms_words_escaped(cx: &mut TestAppC
         label.contains("<U+202E>") && !label.contains('\u{202E}'),
         "the refusal is escaped: {label:?}"
     );
+}
+
+// ---- Saves past the host reply bound -------------------------------------------------------------------------------
+
+/// Use the same words for both kinds of timeout so only the helm marker can distinguish them.
+const TIMEOUT: &str = "Waiting for the host";
+
+/// Start with an empty notice history so a pushed problem can be distinguished from one
+/// already on file when the user retries.
+fn open_for_save(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let mut snapshot = fleet("old");
+    snapshot.push(CollectionState {
+        collection: Collection::Notices,
+        meta: test_support::meta(&[]),
+        entries: Vec::new(),
+    });
+    let (helm, cx) = open_main(cx, snapshot);
+    assert!(terminal_focused(cx));
+    keys(cx, RENAME);
+    assert!(field_focused(cx));
+    (helm, cx)
+}
+
+/// Save from the focused field and hold the reply so a test can put a push on either side of it.
+fn submit(helm: &mut FakeHelm, cx: &mut VisualTestContext, expected: &str) -> u64 {
+    assert!(field_focused(cx));
+    keys(cx, "enter");
+    let (id, title) = one_rename(helm);
+    assert_eq!(title, json!(expected));
+    id
+}
+
+/// After the marked reply the field should be editable again, with the wait in the body
+/// and no error. A push that beat this reply can already have settled it.
+fn reply_at_bound(helm: &mut FakeHelm, id: u64, cx: &mut VisualTestContext) {
+    helm.reply_marked(
+        id,
+        504,
+        vec![HelmMarker::HostReplyBound],
+        Some(json!(TIMEOUT)),
+    );
+    settle(cx);
+}
+
+/// A successful Save and the current title travel together. Another writer can already
+/// have changed that title by the time the helm pushes the list.
+fn succeeded(title: &str, request: u64) -> CollectionState {
+    let mut rows = only(&[session("a").title(title), session("b")]);
+    rows.entries[0].value["late_successes"] = json!({"rename": 3});
+    rows.meta.late_rename = Some(LateRename {
+        request,
+        problem: None,
+    });
+    rows
+}
+
+/// Keep the failure independent of which sessions the listing still contains.
+fn failed(mut rows: CollectionState, request: u64, reason: &str) -> CollectionState {
+    rows.meta.late_rename = Some(LateRename {
+        request,
+        problem: Some(reason.into()),
+    });
+    rows
+}
+
+/// The bell keeps only one problem for this session and action. A newer notice may
+/// describe an earlier Save when the replies arrived out of order.
+fn rename_notice(id: i64, outcome: LateOutcome, reason: &str) -> CollectionState {
+    let entry = late_problem(id, "a", LateAction::Rename, outcome, reason);
+    CollectionState {
+        collection: Collection::Notices,
+        meta: test_support::meta(&[&entry.key]),
+        entries: vec![entry],
+    }
+}
+
+/// The prior Save can still finish even though the field accepts another Save.
+fn waiting_save(helm: &mut FakeHelm, cx: &mut VisualTestContext, title: &str) -> u64 {
+    let request = submit(helm, cx, title);
+    reply_at_bound(helm, request, cx);
+    assert_eq!(label_of(cx, "rename-waiting").as_deref(), Some(TIMEOUT));
+    assert_eq!(label_of(cx, "rename-refusal"), None);
+    request
+}
+
+/// The listing arrives before notices. Even when the title already matches and another
+/// operation succeeded, wait for this rename's result. Retrying also tests that the earlier
+/// notice can't settle a new save. Both kinds of problem must leave the reason escaped.
+#[gpui::test]
+fn a_same_title_save_waits_for_its_own_result(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    for (notice, outcome) in [(1, LateOutcome::Failed), (2, LateOutcome::Unconfirmed)] {
+        let request = waiting_save(&mut helm, cx, "old");
+
+        let mut rows = only(&[session("a").title("old"), session("b")]);
+        rows.entries[0].value["late_successes"] = json!({"stop": notice});
+        push(&mut helm, rows.clone(), &[], cx);
+        assert_eq!(label_of(cx, "rename-waiting").as_deref(), Some(TIMEOUT));
+        let reason = "host\u{202e}reason";
+        push(&mut helm, failed(rows, request, reason), &[], cx);
+        let notices = rename_notice(notice, outcome, reason);
+        push(
+            &mut helm,
+            notices,
+            if notice == 1 { &[] } else { &["1"] },
+            cx,
+        );
+        assert_eq!(field(cx), "old");
+        assert_eq!(label_of(cx, "rename-waiting"), None);
+        assert_eq!(
+            label_of(cx, "rename-refusal").as_deref(),
+            Some("host<U+202E>reason")
+        );
+    }
+
+    // The same title does close the editor once the current Save succeeds.
+    let request = waiting_save(&mut helm, cx, "old");
+    let mut rows = succeeded("old", request);
+    rows.entries[0].value["late_successes"]["stop"] = json!(2);
+    push(&mut helm, rows, &[], cx);
+    assert!(!any_open(cx));
+    assert!(terminal_focused(cx));
+}
+
+/// Save twice without editing. The first success advances the row's number with the
+/// submitted title already visible. The second Save still needs to report its own failure.
+#[gpui::test]
+fn a_repeated_save_ignores_an_earlier_success(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let first = waiting_save(&mut helm, cx, "old");
+    let second = waiting_save(&mut helm, cx, "old");
+    assert_ne!(first, second);
+    let rows = succeeded("old", first);
+    push(&mut helm, rows.clone(), &[], cx);
+    assert_eq!(label_of(cx, "rename-waiting").as_deref(), Some(TIMEOUT));
+
+    let problem = failed(rows, second, "refused");
+    push(&mut helm, problem, &[], cx);
+    assert_eq!(field(cx), "old");
+    assert_eq!(label_of(cx, "rename-refusal").as_deref(), Some("refused"));
+    assert_eq!(label_of(cx, "rename-waiting"), None);
+}
+
+/// Closing Rename leaves the first Save running. Even a new failure notice for that Save
+/// must leave the reopened editor waiting for its own answer.
+#[gpui::test]
+fn a_reopened_editor_ignores_an_earlier_failure(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let first = waiting_save(&mut helm, cx, "old");
+    keys(cx, "escape");
+    assert!(terminal_focused(cx));
+    keys(cx, RENAME);
+    let second = waiting_save(&mut helm, cx, "old");
+    assert_ne!(first, second);
+    let earlier = failed(
+        only(&[session("a").title("old"), session("b")]),
+        first,
+        "previous failure",
+    );
+    push(&mut helm, earlier, &[], cx);
+    let problem = rename_notice(1, LateOutcome::Failed, "previous failure");
+    push(&mut helm, problem, &[], cx);
+    assert_eq!(label_of(cx, "rename-waiting").as_deref(), Some(TIMEOUT));
+    assert_eq!(label_of(cx, "rename-refusal"), None);
+    push(&mut helm, succeeded("old", second), &[], cx);
+    assert!(!any_open(cx));
+}
+
+/// Both Saves finish before the next push, the older one last. Its success advances the
+/// shared number. Only the tagged result identifies the failure of the more recent Save.
+#[gpui::test]
+fn a_newer_failure_survives_an_older_completion_in_the_same_push(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let first = waiting_save(&mut helm, cx, "old");
+    let second = submit(&mut helm, cx, "old");
+    assert_ne!(first, second);
+    let mut rows = only(&[session("a").title("old"), session("b")]);
+    rows.entries[0].value["late_successes"] = json!({"rename": 1});
+    push(
+        &mut helm,
+        failed(rows, second, "host\u{202e}reason"),
+        &[],
+        cx,
+    );
+    reply_at_bound(&mut helm, second, cx);
+    assert_eq!(field(cx), "old");
+    assert_eq!(label_of(cx, "rename-waiting"), None);
+    assert_eq!(
+        label_of(cx, "rename-refusal").as_deref(),
+        Some("host<U+202E>reason")
+    );
+}
+
+/// Both Saves fail before the next push, the first one last. Its notice replaces
+/// the second's, and the row is gone. The editor still shows the second failure.
+#[gpui::test]
+fn a_rename_failure_can_settle_without_a_row(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let first = waiting_save(&mut helm, cx, "old");
+    assert!(field_focused(cx));
+    keys(cx, "end x");
+    let second = waiting_save(&mut helm, cx, "oldx");
+    assert_ne!(first, second);
+    push(&mut helm, only(&[session("b")]), &["a"], cx);
+    assert!(cx.debug_bounds("rename-unavailable").is_some());
+    assert_eq!(label_of(cx, "rename-waiting").as_deref(), Some(TIMEOUT));
+    let rows = failed(only(&[session("b")]), second, "answer lost");
+    push(&mut helm, rows, &[], cx);
+    let problem = rename_notice(2, LateOutcome::Failed, "first failed");
+    push(&mut helm, problem, &[], cx);
+    assert_eq!(field(cx), "oldx");
+    assert_eq!(label_of(cx, "rename-waiting"), None);
+    assert_eq!(
+        label_of(cx, "rename-refusal").as_deref(),
+        Some("answer lost")
+    );
+}
+
+/// A filter or deletion can remove the row before the answer. The Save
+/// succeeded, but closing would discard the draft without checking the title.
+#[gpui::test]
+fn a_success_without_a_row_clears_only_the_editor_wait(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    keys(cx, "end x");
+    let request = waiting_save(&mut helm, cx, "oldx");
+    let mut rows = only(&[session("b")]);
+    rows.meta.late_rename = succeeded("oldx", request).meta.late_rename;
+    push(&mut helm, rows, &["a"], cx);
+    assert_eq!(field(cx), "oldx");
+    assert_eq!(label_of(cx, "rename-waiting"), None);
+    assert_eq!(label_of(cx, "rename-refusal"), None);
+}
+
+/// A failed read leaves the old entries and order in place. Only metadata changes (R-YAEY1).
+fn unavailable_listing() -> CollectionState {
+    let mut rows = only(&[session("a").title("old"), session("b")]);
+    rows.entries.clear();
+    rows.meta.availability = Availability::Unavailable {
+        error: "the helm could not read the list".into(),
+    };
+    rows
+}
+
+/// The old title happens to match. A failed read cannot confirm what
+/// the session shows now. A fresh list lets the editor close.
+#[gpui::test]
+fn a_late_success_waits_for_an_available_listing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let request = waiting_save(&mut helm, cx, "old");
+    let current = succeeded("old", request);
+    let mut unavailable = unavailable_listing();
+    unavailable.meta.late_rename = current.meta.late_rename.clone();
+    push(&mut helm, unavailable, &[], cx);
+    assert_eq!(label_of(cx, "rename-waiting").as_deref(), Some(TIMEOUT));
+    push(&mut helm, current, &[], cx);
+    assert!(!any_open(cx));
+}
+
+/// The host disconnected after answering. A stale title cannot confirm
+/// the Save, but the editor knows it no longer needs to wait for an answer.
+#[gpui::test]
+fn success_after_a_draft_edit_clears_the_wait_even_on_a_stale_row(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let request = waiting_save(&mut helm, cx, "old");
+    keys(cx, "end x");
+    let mut stale = succeeded("old", request);
+    stale.entries[0].value["stale"] = json!(true);
+    push(&mut helm, stale, &[], cx);
+    assert_eq!(field(cx), "oldx");
+    assert_eq!(label_of(cx, "rename-waiting"), None);
+    assert_eq!(label_of(cx, "rename-refusal"), None);
+}
+
+/// A failed list read can outlast the editor. The Save's own failure should
+/// be visible immediately, even if the helm never sends another list.
+#[gpui::test]
+fn an_unavailable_listing_still_reports_a_rename_failure(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let request = waiting_save(&mut helm, cx, "old");
+    let rows = failed(unavailable_listing(), request, "rename refused");
+    push(&mut helm, rows, &[], cx);
+    assert_eq!(field(cx), "old");
+    assert_eq!(label_of(cx, "rename-waiting"), None);
+    assert_eq!(
+        label_of(cx, "rename-refusal").as_deref(),
+        Some("rename refused")
+    );
+}
+
+/// No further push is guaranteed after the reply. A successful rename already visible in
+/// the store should close the unedited editor and return focus just like a timely save.
+#[gpui::test]
+fn a_late_success_can_arrive_before_the_waiting_reply(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    keys(cx, "end x");
+    let id = submit(&mut helm, cx, "oldx");
+    push(&mut helm, succeeded("oldx", id), &[], cx);
+    assert!(any_open(cx));
+    reply_at_bound(&mut helm, id, cx);
+    assert!(!any_open(cx));
+    assert!(terminal_focused(cx));
+}
+
+/// Comparing draft text would discard an edit followed by a correction back to the same
+/// title. Keep the editor and its focus even when the saved bytes match again.
+#[gpui::test]
+fn a_late_success_keeps_a_retyped_draft(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let request = waiting_save(&mut helm, cx, "old");
+    assert!(field_focused(cx));
+    keys(cx, "end x");
+    assert_eq!(field(cx), "oldx");
+    keys(cx, "backspace");
+    assert_eq!(field(cx), "old");
+    push(&mut helm, succeeded("old", request), &[], cx);
+    assert_eq!(field(cx), "old");
+    assert!(field_focused(cx));
+    assert_eq!(label_of(cx, "rename-waiting"), None);
+    assert_eq!(label_of(cx, "rename-refusal"), None);
+}
+
+/// A push already on its way when we save again can still carry the first request's
+/// success. Only the second request's result clears the wait. If another writer has
+/// changed the title again by then, keep the editor open.
+#[gpui::test]
+fn a_late_success_with_a_different_title_only_clears_the_message(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let first = waiting_save(&mut helm, cx, "old");
+    assert!(field_focused(cx));
+    keys(cx, "end x");
+    let second = submit(&mut helm, cx, "oldx");
+    assert_ne!(first, second);
+    push(&mut helm, succeeded("old", first), &[], cx);
+    reply_at_bound(&mut helm, second, cx);
+    assert_eq!(label_of(cx, "rename-waiting").as_deref(), Some(TIMEOUT));
+    let mut rows = succeeded("elsewhere", second);
+    rows.entries[0].value["late_successes"]["rename"] = json!(4);
+    push(&mut helm, rows, &[], cx);
+    assert_eq!(field(cx), "oldx");
+    assert_eq!(label_of(cx, "rename-waiting"), None);
+    assert_eq!(label_of(cx, "rename-refusal"), None);
+}
+
+/// A supervisor's own timeout ends this save, so even a later matching row cannot close it.
+#[gpui::test]
+fn a_supervisor_timeout_stays_a_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_for_save(cx);
+    let id = submit(&mut helm, cx, "old");
+    helm.reply(id, 504, Some(json!(TIMEOUT)));
+    settle(cx);
+    assert_eq!(label_of(cx, "rename-waiting"), None);
+    assert_eq!(label_of(cx, "rename-refusal").as_deref(), Some(TIMEOUT));
+    push(&mut helm, succeeded("old", id), &[], cx);
+    assert_eq!(label_of(cx, "rename-refusal").as_deref(), Some(TIMEOUT));
 }
 
 // ---- The current title, escaped ------------------------------------------------------------------------------------

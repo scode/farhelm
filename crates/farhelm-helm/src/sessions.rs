@@ -4060,22 +4060,29 @@ pub(crate) async fn do_rename_session(
 pub(crate) async fn rename_session(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
+    reply: Option<axum::Extension<crate::ui_channel::RenameReply>>,
     axum::Json(req): axum::Json<RenameReq>,
 ) -> axum::response::Response {
     let key = match resolve_session_ref(&state, &id).await {
         Ok(key) => key,
         Err(error) => return http_error(error),
     };
-    await_session_action(Arc::clone(&state), LateAction::Rename, false, async move {
-        let title = listed_title(&state, &key).await;
-        match do_rename_session(&state, &key, &req.title, None)
-            .await
-            .and_then(session_reply)
-        {
-            Ok(response) => (response, None, Some(key)),
-            Err(error) => action_failure(key, Some(id), title, LateAction::Rename, error),
-        }
-    })
+    await_session_action_with_reply(
+        Arc::clone(&state),
+        LateAction::Rename,
+        false,
+        reply.map(|axum::Extension(reply)| reply),
+        async move {
+            let title = listed_title(&state, &key).await;
+            match do_rename_session(&state, &key, &req.title, None)
+                .await
+                .and_then(session_reply)
+            {
+                Ok(response) => (response, None, Some(key)),
+                Err(error) => action_failure(key, Some(id), title, LateAction::Rename, error),
+            }
+        },
+    )
     .await
 }
 
@@ -4199,6 +4206,18 @@ pub(crate) async fn await_session_action(
     environment_delete: bool,
     work: impl std::future::Future<Output = ActionReply> + Send + 'static,
 ) -> axum::response::Response {
+    await_session_action_with_reply(state, action, environment_delete, None, work).await
+}
+
+/// The Rename editor also needs the outcome of its particular Save.
+/// Plain HTTP requests have no channel to report it on.
+async fn await_session_action_with_reply(
+    state: Arc<AppState>,
+    action: LateAction,
+    environment_delete: bool,
+    rename: Option<crate::ui_channel::RenameReply>,
+    work: impl std::future::Future<Output = ActionReply> + Send + 'static,
+) -> axum::response::Response {
     let (send, late) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
         let (response, report, success) = work.await;
@@ -4221,8 +4240,19 @@ pub(crate) async fn await_session_action(
                 .headers_mut()
                 .insert(name, HeaderValue::from_static(value));
         }
+        // Reserve before answering. The next Save can start as soon as
+        // we reply, while the late tasks can finish in either order.
+        if let Some(reply) = &rename {
+            reply.reserve();
+            state.manager.events().bump();
+        }
         tokio::spawn(async move {
             if let Ok((report, success)) = late.await {
+                // Saving a notice can wake the feed. Publish a failure
+                // first, even if the notice itself can't be saved.
+                if let (Some(reply), Some(report)) = (&rename, &report) {
+                    reply.finish(Some(crate::notices::bounded_late_text(&report.detail)));
+                }
                 if let Some(report) = report {
                     retain_late_report(&state, report).await;
                 }
@@ -4230,6 +4260,9 @@ pub(crate) async fn await_session_action(
                 // success advances the row, even if a failure notice was lost.
                 if let Some(key) = success {
                     record_late_success(&state, &key, action).await;
+                    if let Some(reply) = rename {
+                        reply.finish(None);
+                    }
                 }
                 state.manager.events().bump();
             }

@@ -821,7 +821,7 @@ the user's own edit canceled gets a plain line instead (R-QHP63, R-P8CTX). The a
 Launch (or Restart), puts its prefix before the refusal's own words, and is announced to assistive technology. The
 prefix is left out where it would be untrue:
 
-- the host did not answer in time, so the launch or restart may still happen (R-JEEEJ);
+- the helm's own wait for the host ran out, so the launch or restart may still happen (R-JEEEJ);
 - the answer to a New, Clone or Replace with on an existing host was lost or unusable after it was sent, so the session
   may still start;
 - Replace with created the new session, but copying the source's group, pin or mute failed, or the source could not be
@@ -831,12 +831,13 @@ prefix is left out where it would be untrue:
 While a reopened waiting form shows an open YOLO or sandbox confirmation and another launch is busy, a refused press
 shows the alert together with the confirmation, which stays (R-G2CDR).
 
-A failed environment launch shows the helm's words whole, which already start with "Not launched." (R-0NTQR). A Restart
-with whose answer was lost for another reason than the host's timeout keeps "Restart error.". The notice shown to a user
-who has moved on makes the same distinctions, names the session when one is known, and tells a pending question, or a
-quick launch that needs more choices, from a failed launch, replace or restart. A launch that was refused or dropped is
-told as a failure even when it began as a quick launch or as an answer to a question. For a Restart with whose answer
-was lost, it does not say that the restart failed.
+A failed environment launch shows the helm's words whole, which already start with "Not launched." (R-0NTQR). Restart
+with… keeps "Restart error." unless the helm's own 20-second wait for the host ran out (R-JEEEJ). A timeout the host
+itself reported or an answer lost for another reason keeps the prefix. The notice shown to a user who has moved on makes
+the same distinctions, names the session when one is known, and tells a pending question, or a quick launch that needs
+more choices, from a failed launch, replace or restart. A launch that was refused or dropped is told as a failure even
+when it began as a quick launch or as an answer to a question. For a Restart with whose answer was lost, it does not say
+that the restart failed. R-RY0KN says which messages point to Notifications.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_refusal_beside_launch_is_an_alert,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::enter_keeps_the_waiting_yolo_question_until_an_edit,
@@ -849,6 +850,9 @@ test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_stale_proposal
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_failed_wake_posts_a_refusal,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_quick_launch_refusal_never_asks_for_more_choices,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::restart_with_starts_on_cancel_and_says_restart_error,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_supervisor_timeout_keeps_restart_error,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_timed_out_restart_with_settles_its_row_before_the_launcher_returns,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::only_the_launch_still_waiting_points_to_notifications,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_timed_out_create_comes_back_without_not_launched,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_timed_out_create_the_user_moved_on_from_has_its_own_notice,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_replacement_that_started_is_not_called_not_launched,
@@ -867,7 +871,13 @@ Losing the answer after the bound counts as unconfirmed. The notice advises chec
 again. A create whose answer was lost within the bound says so in the launcher (R-Q8HQG) and adds no entry. A new
 environment's launch reports through its run (R-0NTQR).
 
+Only the 20-second message and its notice for a user who has moved on point to Notifications. A create whose answer was
+lost within the bound makes no such promise.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_lost_create_answer_does_not_promise_a_notification,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_late_create_on_a_changed_host_still_points_to_notifications,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_timed_out_create_the_user_moved_on_from_has_its_own_notice,
 test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_create_notice_names_the_intended_session, review
 

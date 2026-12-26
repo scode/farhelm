@@ -3,7 +3,7 @@ summary = "App-wide messages and alerts: persistent condition notices (stable ke
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
-implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7","R-6Y7V6","R-AJ1SR","R-19PR4","R-0Z07M","R-6ZWQB","R-RY0KN"]
+implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7","R-6Y7V6","R-AJ1SR","R-19PR4","R-0Z07M","R-6ZWQB","R-RY0KN","R-S3ZQR"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/announcements.rs"

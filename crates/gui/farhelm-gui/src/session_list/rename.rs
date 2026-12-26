@@ -21,10 +21,11 @@
 //! - **Saving.** Save, or Enter in the field, sends exactly what the field holds: no trimming, no emptiness check, no
 //!   screening ([`command`]). The field keeps a pasted line feed ([`TextInputState::new_keeping_line_breaks`]),
 //!   so a title the supervisor refuses reaches the supervisor, and its refusal is what the user reads. A refusal keeps
-//!   the draft and shows the helm's words, escaped, under the field; a success closes the editor. While a save is in
-//!   flight the field is read-only, Cancel and Close are disabled, Escape does nothing (the layer manager asks the
-//!   editor's dismissal hook), and Save draws busy and ignores presses (the old app's busy rules; R-SA17S: "Close uses
-//!   the same cancellation and busy-state rules as Cancel"). Save is busy rather than disabled because a disabled
+//!   the draft and shows the helm's words, escaped, under the field. A timely success closes the editor. Past the
+//!   helm's reply bound the field is editable again. See R-XRY0V for when a late result closes the editor.
+//!   While a save is in flight the field is read-only, Cancel and Close are disabled, Escape does nothing (the layer
+//!   manager asks the editor's dismissal hook), and Save draws busy and ignores presses (R-SA17S).
+//!   Save is busy rather than disabled because a disabled
 //!   button gives up focus, and the old app kept a clicked Save focused. A Save that is turned off because the subject
 //!   is gone is drawn and behaves the same way.
 //! - **Focus.** It starts in the title field, and Tab follows R-SA17S's order, with Close first even though it is
@@ -35,14 +36,15 @@
 //!   focus then goes back to what held it when the editor opened (the menu's button, or for a context menu what held
 //!   focus before it). Opened with the shortcut, it goes to the open session's terminal, whatever held focus when the
 //!   shortcut was pressed (R-JV4T2: "closing that dialog returns focus to the terminal"; [`ReturnTo::Home`]).
-//! - **The session going away.** The editor has no layer subject, so nothing but the user closes it. When a complete
+//! - **The session going away.** The editor has no layer subject, so losing the row leaves it open. When a complete
 //!   listing no longer has the session ([`session::listing_proves_gone`]) it says so and turns Save off, keeping the
 //!   draft for the user to copy; a filtered, truncated or failed listing proves nothing and leaves Save enabled.
 //! - **New group's sessions going away.** The helm refuses a whole new group over one missing session, so the editor
 //!   leaves out those that a complete listing proves gone, when it opens and while it is open, and says how many
 //!   (R-YF39B). They stay left out whatever a later listing shows. With none left it turns Create off, as for a
 //!   session.
-//! - **One request per session.** The shortcut and naming mode honor the same holds as the row menu
+//! - **One request per session until the helm replies.** A reply at the bound releases the hold even though
+//!   the host may still be working. The shortcut and naming mode honor the same holds as the row menu
 //!   ([`menu::refused`]), including an inline confirmation and a change to the session's environment. The store
 //!   refuses a Save if other work started on the session while the editor was open, and the editor says so where it
 //!   shows the helm's refusals, keeping the draft.
@@ -91,7 +93,7 @@ use crate::drafts::DraftInput;
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::layers::{self, Dialog, DismissHook, Dismissal, LayerId, MainAction};
-use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
+use crate::operations::{Command, NotStarted, OpKey, Outcome, Tone, Work};
 use crate::store::HelmStore;
 use crate::theme::{self, Palette, metrics};
 use crate::{local_state, session};
@@ -149,7 +151,7 @@ enum Mode<'a> {
 
 /// `POST /api/sessions/{id}/rename` with `title` exactly as given: no trimming, no emptiness check, no screening of
 /// control characters. The supervisor owns every rule about what a title may hold, and its refusal is the text the user
-/// acts on; an empty title is a legal rename. Ported from the old app's `api::rename_session`.
+/// acts on. An empty title is a legal rename. Ported from the old app's `api::rename_session`.
 pub(crate) fn command(session: &str, title: &str) -> Result<Command, PathError> {
     Ok(Command::new(
         Work::Rename,
@@ -432,6 +434,40 @@ impl Subject {
     }
 }
 
+/// Two Saves can have identical titles and edit revisions. Only the request identifies
+/// which one finished. The row's waiting line can clear on either (R-0AM7N, R-XRY0V).
+struct WaitingRename {
+    request: u64,
+    submitted: String,
+    revision: u64,
+    message: HostText,
+}
+
+impl WaitingRename {
+    /// Match the Save by command ID (R-W9HNJ, R-XRY0V). A failed list read
+    /// leaves old rows in the store. Their titles can't confirm a success, but the
+    /// editor needs no row to show the reason a Save failed.
+    /// On success, say whether the list confirms the submitted title.
+    fn result(&self, key: &str, collections: &Collections) -> Option<Result<bool, HostText>> {
+        let meta = collections.meta(Collection::Sessions)?;
+        let result = meta.late_rename.as_ref()?;
+        if result.request != self.request {
+            return None;
+        }
+        if let Some(reason) = result.problem.as_deref() {
+            return Some(Err(HostText::from_host(reason)));
+        }
+        if meta.availability != Availability::Available {
+            return None;
+        }
+        // The host answered even if it has since disconnected. A stale
+        // or missing row can't confirm the title, so keep the draft.
+        Some(Ok(collections.get::<SessionRow>(key).is_some_and(|row| {
+            !row.stale && row.info.title == self.submitted
+        })))
+    }
+}
+
 /// The open naming dialog tracks one subject and keeps the draft even if
 /// the subject disappears while the user is typing.
 pub(crate) struct RenameEditor {
@@ -442,6 +478,7 @@ pub(crate) struct RenameEditor {
     /// The title field (one row that keeps pasted line feeds) over its draft: the raw title until the user edits it,
     /// their text after.
     title: DraftInput,
+    waiting: Option<WaitingRename>,
     /// Whether the subject is gone ([`Subject::unavailable`]), which turns Save off.
     unavailable: bool,
     /// Whether the last Save was not even sent because other work held the subject, which the editor says until the next
@@ -487,6 +524,7 @@ impl RenameEditor {
             subject,
             current: HostText::from_host(title),
             title: title_field,
+            waiting: None,
             unavailable,
             busy: false,
             layer: None,
@@ -514,11 +552,38 @@ impl RenameEditor {
                 self.title.input().select_all(window, cx);
             }
         }
+        self.settle_wait(window.window_handle(), cx);
         cx.notify();
     }
 
+    /// Check both on the reply and on pushes. The result can reach the store before
+    /// the waiting reply, in which case there may never be another push.
+    fn settle_wait(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        let (Some(waiting), Subject::Session { key, .. }) = (&self.waiting, &self.subject) else {
+            return;
+        };
+        let Some(store) = session::current_store(cx) else {
+            return;
+        };
+        let collections = store.read(cx).collections();
+        match waiting.result(key, collections) {
+            None => return,
+            Some(Err(reason)) => {
+                self.busy = false;
+                self.title.refuse(reason);
+            }
+            Some(Ok(matches_title)) => {
+                if matches_title && waiting.revision == self.title.edit_revision() {
+                    self.close_later(window, cx);
+                }
+            }
+        }
+        self.waiting = None;
+    }
+
     /// Save the draft as the session's title, exactly as it stands. Does nothing while Save is unavailable or a save is
-    /// in flight. A success closes the editor; a refusal is kept in the draft, which the editor draws. A save the store
+    /// in flight. A timely success closes the editor. A refusal stays in the draft unless the helm is still
+    /// waiting for the host, in which case [`Self::settle_wait`] decides what to show. A save the store
     /// refuses because the subject has other work in flight sends nothing and says so in the same place. In naming mode a
     /// draft that is the session's current title closes the editor with nothing sent.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -533,6 +598,10 @@ impl RenameEditor {
         }
         self.busy = false;
         let subject = self.subject.clone();
+        // An untouched field can already have followed a newer title by the time
+        // DraftInput delivers the 504. Keep the exact bytes this Save sends.
+        let submitted = self.title.draft().value().clone();
+        let revision = self.title.edit_revision();
         let handle = window.window_handle();
         let started = DraftInput::save(
             self,
@@ -544,11 +613,28 @@ impl RenameEditor {
             move |editor, settled, cx| {
                 if let Outcome::Done(_) = settled.outcome {
                     editor.close_later(handle, cx);
+                } else if let Outcome::Refused(refusal) = &settled.outcome
+                    && let Some(operations) = session::current_operations(cx)
+                    && let Some(failure) = operations.read(cx).failure(&editor.subject.key())
+                    && let Tone::ReplyBound(wait) = failure.tone
+                {
+                    // Share the row's classification of the 504, but only this Save's
+                    // own result can settle the editor.
+                    editor.title.forget_refusal();
+                    editor.waiting = Some(WaitingRename {
+                        request: wait.request,
+                        submitted,
+                        revision,
+                        message: refusal.words.clone(),
+                    });
+                    editor.settle_wait(handle, cx);
                 }
             },
         );
         match started {
             Ok(()) => {
+                // Only a Save that went out supersedes an earlier wait.
+                self.waiting = None;
                 // A marked metadata choice clears its marks when it sends
                 // the write. Cancel before dispatch leaves them available.
                 if let Subject::NewGroup {
@@ -709,8 +795,11 @@ impl Render for RenameEditor {
                 )
         });
         let left_out = self.subject.left_out();
-        let has_body =
-            current.is_some() || self.unavailable || left_out.is_some() || refusal.is_some();
+        let has_body = current.is_some()
+            || self.unavailable
+            || left_out.is_some()
+            || refusal.is_some()
+            || self.waiting.is_some();
         let body = div()
             .flex()
             .flex_col()
@@ -731,6 +820,12 @@ impl Render for RenameEditor {
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(palette.warn))
                     .child(HostSentence::new("rename-left-out").text(left_out))
+            }))
+            .children(self.waiting.as_ref().map(|waiting| {
+                div()
+                    .text_size(metrics::TEXT_SM)
+                    .text_color(theme::color(palette.fg_1))
+                    .child(HostSentence::new("rename-waiting").host(&waiting.message))
             }))
             .children(refusal.map(|refusal| {
                 // The helm's words may quote the refused title, so they are host text: escaped, as one labelled node.

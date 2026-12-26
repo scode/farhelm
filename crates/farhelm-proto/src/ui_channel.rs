@@ -497,6 +497,15 @@ pub struct CollectionChanges {
     pub remove: Vec<String>,
 }
 
+/// The Rename editor needs to distinguish two Saves of the same title.
+/// The command ID belongs to this channel alone (R-W9HNJ).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LateRename {
+    pub request: u64,
+    /// A bounded refusal or unconfirmed outcome. Absent on success.
+    pub problem: Option<String>,
+}
+
 /// What a collection says about itself beside its entries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollectionMeta {
@@ -514,6 +523,10 @@ pub struct CollectionMeta {
     /// the list draws headers only for groups with displayed members.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_groups: Vec<SessionGroup>,
+    /// A filter can hide the session while the editor still needs the reason
+    /// its Save failed. Only the Sessions collection carries this answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_rename: Option<LateRename>,
     /// The key of the one entry the session list carries only because the
     /// channel's [`SessionQuery::selected`] names it: the session the GUI has
     /// open, which the query's filter or the listing cap left out. `None`
@@ -1965,6 +1978,7 @@ mod tests {
             }),
             selected_outside_query: Some("carried".into()),
             session_groups: Vec::new(),
+            late_rename: None,
             selected_cut: false,
         };
         let json = serde_json::json!({

@@ -53,6 +53,7 @@ fn empty_sent() -> Sent {
             counts: None,
             session_groups: Vec::new(),
             selected_outside_query: None,
+            late_rename: None,
             selected_cut: false,
         },
         entries: BTreeMap::new(),
@@ -70,6 +71,7 @@ fn the_diff_sends_added_and_replaced_entries_whole_and_names_removed_ones() {
         Collection::Approvals,
         empty_sent(),
         Ok(projected(vec![entry("a", "one"), entry("b", "two")])),
+        None,
     );
     let first = first.expect("a first read is a change");
     assert_eq!(first.upsert.len(), 2);
@@ -82,6 +84,7 @@ fn the_diff_sends_added_and_replaced_entries_whole_and_names_removed_ones() {
             entry("b", "two, renamed"),
             entry("c", "three"),
         ])),
+        None,
     );
     let second = second.expect("a different read is a change");
     assert_eq!(
@@ -98,6 +101,7 @@ fn the_diff_sends_added_and_replaced_entries_whole_and_names_removed_ones() {
             entry("b", "two, renamed"),
             entry("c", "three"),
         ])),
+        None,
     );
     assert_eq!(third, None, "an identical read sends nothing");
 }
@@ -113,9 +117,10 @@ fn a_failed_read_marks_the_collection_unavailable_without_removing_anything() {
         Collection::Approvals,
         empty_sent(),
         Ok(projected(vec![entry("a", "one"), entry("b", "two")])),
+        None,
     );
 
-    let (failed, during) = diff(Collection::Approvals, sent, Err("boom".to_string()));
+    let (failed, during) = diff(Collection::Approvals, sent, Err("boom".to_string()), None);
     let failed = failed.expect("losing availability is a change");
     assert!(failed.upsert.is_empty() && failed.remove.is_empty());
     assert_eq!(
@@ -129,15 +134,21 @@ fn a_failed_read_marks_the_collection_unavailable_without_removing_anything() {
 
     // A failure that repeats on every feed bump must not push again; a new
     // error text is news and must.
-    let (repeated, during) = diff(Collection::Approvals, during, Err("boom".to_string()));
+    let (repeated, during) = diff(Collection::Approvals, during, Err("boom".to_string()), None);
     assert_eq!(repeated, None, "the same failure again sends nothing");
-    let (other, during) = diff(Collection::Approvals, during, Err("other".to_string()));
+    let (other, during) = diff(
+        Collection::Approvals,
+        during,
+        Err("other".to_string()),
+        None,
+    );
     assert!(other.is_some(), "a different failure is sent");
 
     let (recovered, _) = diff(
         Collection::Approvals,
         during,
         Ok(projected(vec![entry("b", "two")])),
+        None,
     );
     let recovered = recovered.expect("recovering is a change");
     assert_eq!(recovered.meta.availability, Availability::Available);
@@ -171,7 +182,7 @@ fn an_empty_selected_key_selects_nothing() {
 fn the_diff_keeps_the_entry_carried_outside_the_query_out_of_the_order() {
     let mut carried = projected(vec![entry("a", "one"), entry("open", "two")]);
     carried.selected_outside_query = Some("open".into());
-    let (first, sent) = diff(Collection::Sessions, empty_sent(), Ok(carried));
+    let (first, sent) = diff(Collection::Sessions, empty_sent(), Ok(carried), None);
     let first = first.expect("a first read is a change");
     assert_eq!(first.meta.order, ["a"]);
     assert_eq!(first.meta.selected_outside_query.as_deref(), Some("open"));
@@ -185,6 +196,7 @@ fn the_diff_keeps_the_entry_carried_outside_the_query_out_of_the_order() {
         Collection::Sessions,
         sent,
         Ok(projected(vec![entry("a", "one"), entry("open", "two")])),
+        None,
     );
     let listed = listed.expect("the mark moving is a change");
     assert!(listed.upsert.is_empty() && listed.remove.is_empty());
@@ -1381,6 +1393,209 @@ async fn the_reply_bound_answers_a_slow_host_with_a_timeout_and_keeps_the_work()
         .send(())
         .expect("the work is still running after the reply");
     finished.await.expect("the work runs to completion");
+}
+
+/// Hold an unconditional Save past the reply bound. The editor uses the
+/// channel command ID. Return the supervisor request ID so the test can
+/// answer the two requests independently.
+async fn held_save(
+    channel: &Channel,
+    peer: &mut rest_harness::FakeSupervisor,
+    session: &str,
+    id: u64,
+) -> u64 {
+    let save = Command {
+        id,
+        method: WireMethod::Post,
+        path: farhelm_proto::ui_channel::ApiPath::api(&["sessions", session, "rename"]).unwrap(),
+        body: Some(serde_json::json!({"title": "renamed"})),
+        lane: Lane::Ordered,
+    };
+    tokio::time::pause();
+    let mut call = channel.start(save);
+    let sent = tokio::select! {
+        early = &mut call => panic!("Save {id} answered before dispatch: {early:?}"),
+        sent = peer.recv() => sent,
+    };
+    let reply = rest_harness::within_reply_bound(call).await;
+    tokio::time::resume();
+    assert_eq!((reply.id, reply.status), (id, 504));
+    assert_eq!(reply.markers, [HelmMarker::HostReplyBound]);
+    let farhelm_proto::ControlMsg::RenameSession {
+        req_id,
+        title,
+        expected_title: None,
+        ..
+    } = sent
+    else {
+        panic!("expected an unconditional rename for {id}");
+    };
+    assert_eq!(title, "renamed");
+    req_id
+}
+
+/// Wait for this refusal to replace any earlier one. A feed wake alone
+/// could be from the previous Save. The editor must get the same bounded
+/// reason as the bell, even if the next refusal replaces this notice.
+async fn rename_notice(h: &rest_harness::Harness, reason: &str) -> String {
+    use farhelm_proto::notices::{LateAction, NoticeContent};
+    let mut events = h.manager.events().subscribe();
+    tokio::time::timeout(NOTICE, async {
+        loop {
+            let notices = h.store.notices().await.unwrap().notices;
+            assert!(notices.len() <= 1, "Rename has one condition per session");
+            if let Some(notice) = notices.into_iter().next()
+                && let NoticeContent::LateDelete {
+                    detail,
+                    problem: Some(problem),
+                } = notice.content
+                && detail.contains(reason)
+            {
+                assert_eq!(problem.action, LateAction::Rename);
+                assert!(detail.len() < 4096);
+                return detail;
+            }
+            events.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no Rename notice for {reason}"))
+}
+
+/// A failed read keeps the previous rows. A refusal is still useful to
+/// the editor, but those rows cannot prove the title after a successful Save.
+#[farhelm_testtrace::test]
+fn an_unavailable_list_can_report_only_a_failed_rename() {
+    let failed = |sent, problem| {
+        diff(
+            Collection::Sessions,
+            sent,
+            Err("list unavailable".into()),
+            Some(LateRename {
+                request: 7,
+                problem,
+            }),
+        )
+    };
+    let (_, stale) = failed(empty_sent(), None);
+    assert_eq!(stale.meta.late_rename, None);
+    let (update, _) = failed(stale, Some("refused".into()));
+    let update = update.expect("a new refusal matters even when availability hasn't changed");
+    assert_eq!(
+        update.meta.late_rename.unwrap().problem.as_deref(),
+        Some("refused")
+    );
+}
+
+/// Two identical Saves can both finish between pushes. The bell keeps the
+/// last refusal to arrive. The editor must still see the second submission's
+/// own result, even if a filter hides the session (R-XRY0V).
+#[farhelm_testtrace::test]
+async fn late_rename_keeps_the_last_submitted_save_in_either_reply_order() {
+    use farhelm_proto::{ControlMsg, ErrorKind, notices::LateAction};
+    for failures in [[false, false], [true, true], [false, true], [true, false]] {
+        for order in [[0, 1], [1, 0]] {
+            let (client, supervisor) = tokio::io::duplex(64 * 1024);
+            let (h, mut peer) = tokio::join!(
+                rest_harness::spliced_helm(client),
+                rest_harness::FakeSupervisor::accept(supervisor)
+            );
+            let secret = h.state.auth.mint_device().unwrap();
+            let mut channel = Channel::new(
+                crate::api_router(Arc::clone(&h.state)),
+                HeaderValue::from_str(&format!("Bearer {secret}")).unwrap(),
+                production_collections()
+                    .into_iter()
+                    .filter(|spec| spec.collection == Collection::Sessions)
+                    .collect(),
+                h.manager.activity().clone(),
+            );
+            let session = h.local_session_ref("sess-1");
+            channel.snapshot().await;
+            assert!(
+                channel.sent[&Collection::Sessions]
+                    .entries
+                    .contains_key(&session)
+            );
+            let ids = [
+                held_save(&channel, &mut peer, &session, 71).await,
+                held_save(&channel, &mut peer, &session, 72).await,
+            ];
+            assert_ne!(ids[0], ids[1]);
+
+            // Take the baseline after filtering. A change in the rows or
+            // counts must not be what gets the answer to the editor.
+            channel.query.title = Some("unrelated".into());
+            let filtered = channel.changes().await;
+            let [ServerMessage::Changes(hidden)] = filtered.as_slice() else {
+                panic!("filter must hide the renamed session");
+            };
+            assert_eq!(hidden.remove, [session]);
+            let baseline = &channel.sent[&Collection::Sessions];
+            assert!(baseline.entries.is_empty());
+            assert_eq!(baseline.meta.counts.as_ref().unwrap().matching, Some(0));
+            assert_eq!(baseline.meta.late_rename, None);
+
+            let key =
+                crate::store::SessionKey::new(rest_harness::local_id(&h.store).await, "sess-1");
+            let mut number = 0;
+            let mut problem = None;
+            for i in order {
+                let req_id = ids[i];
+                if failures[i] {
+                    let reason = format!("refused Save {i}");
+                    peer.send(&ControlMsg::Error {
+                        req_id,
+                        kind: ErrorKind::Conflict,
+                        message: format!("{reason} {}", "x".repeat(4096)),
+                        create_unaccepted: false,
+                    })
+                    .await;
+                    let detail = rename_notice(&h, &reason).await;
+                    if i == 1 {
+                        problem = Some(detail);
+                    }
+                } else {
+                    let mut session = rest_harness::session("sess-1", 100);
+                    session.title = "renamed".into();
+                    let mut events = h.manager.events().subscribe();
+                    peer.send(&ControlMsg::SessionRenamed { req_id, session })
+                        .await;
+                    // The cache can wake the feed before the number moves,
+                    // and the editor's result can follow the number.
+                    number = tokio::time::timeout(NOTICE, async {
+                        loop {
+                            if let Some(&value) =
+                                h.manager.late_successes.get(&key).get(&LateAction::Rename)
+                                && value > number
+                                && (i == 0 || channel.late_rename(Collection::Sessions).is_some())
+                            {
+                                return value;
+                            }
+                            events.changed().await.unwrap();
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|_| panic!("Save {i} did not settle, order={order:?}"));
+                }
+                if i == 0 && order[0] == 0 {
+                    assert_eq!(channel.late_rename(Collection::Sessions), None);
+                }
+            }
+            let changes = channel.changes().await;
+            let [ServerMessage::Changes(change)] = changes.as_slice() else {
+                panic!("expected one metadata change, failures={failures:?}, order={order:?}");
+            };
+            assert!(change.upsert.is_empty() && change.remove.is_empty());
+            let save = change
+                .meta
+                .late_rename
+                .as_ref()
+                .expect("the latest Save has answered");
+            assert_eq!(save.request, 72, "failures={failures:?}, order={order:?}");
+            assert_eq!(save.problem, problem);
+        }
+    }
 }
 
 /// A supervisor that holds a tab reply must leave the channel responsive.
