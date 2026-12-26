@@ -53,7 +53,8 @@ consent for permanent deletion is in the destructive-consent part.
 - R-DNR1S: Unreachable hosts stay visible in Trash but cannot be checked or deleted; unknown sizes make totals
   explicitly partial.
 - R-ADFJ2: Per-host and global trash delete ask once in place, naming hosts, count and size and warning of lost work;
-  global skips unreachable hosts and waits for every reachable one.
+  the question leaves out checkouts already being removed when it opens, and neither is available when nothing else is
+  listed; global skips unreachable hosts and waits for every reachable one.
 - R-XFFVE: Trash has no restore action and no automatic cleanup.
 - R-HVZFM: Each archived checkout has a delete button that removes it immediately without confirmation or a lost-work
   warning, under the same guards as bulk cleanup.
@@ -262,10 +263,15 @@ test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::the_words_tell_waiting_f
 ### R-ADFJ2: Per-host and global delete
 
 The question names the confirmed hosts, the checkout count and size, and warns that uncommitted or unpushed work is
-permanently lost. The global action skips unreachable hosts and waits until every reachable host can be read.
+permanently lost. The global action skips unreachable hosts and waits until every reachable host can be read. Checkouts
+already being removed when the question opens are left out of it, of its count and size, and of what it deletes. One
+whose removal starts while the question is open stays in its frozen batch (R-3Q9K1). An action with nothing else to
+delete is unavailable.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::the_confirmation_names_counts_size_and_hosts_and_warns,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::bulk_deletes_leave_out_what_is_already_being_removed,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_question_covers_only_what_is_not_already_being_removed,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::delete_all_waits_for_every_reachable_host,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_delete_all_asks_inside_its_card_and_deletes_only_there
 
@@ -319,6 +325,7 @@ The hosts progress independently.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::delete_all_sends_one_frozen_delete_per_reachable_host,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_question_covers_only_what_is_not_already_being_removed,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone
 
 ### R-548ED: Rows stay removing until a listing confirms

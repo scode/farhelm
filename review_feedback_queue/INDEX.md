@@ -1556,10 +1556,6 @@ consequences.
   first answer says "0 checkouts · 0 B measured" in its header (`trash/dialog.rs`, `render`) and not that hosts are
   still being checked, so it reads as empty.
 
-- [`delete-all-repeats-running-trash-removals.md`](delete-all-repeats-running-trash-removals.md) — Trash's Delete all
-  counts and resends checkouts already being removed (`trash/listing.rs:457`); one that finishes before the user
-  confirms is then reported as 'could not be deleted', and the message stays (`R-3N7MJ`).
-
 - [`held-interaction-signal-drop-untested.md`](held-interaction-signal-drop-untested.md) — Test gap:
   `the_interaction_signal_is_throttled_but_not_lost` (`session_pane/interaction_tests.rs:159`) keeps the session
   waiting, so removing the check that drops the signal (`R-11XY6`) fails nothing.

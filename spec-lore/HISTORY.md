@@ -1984,6 +1984,11 @@ retired: R-ZP6WB
   outlive the checkouts it was about until the app restarted. The maintainer accepted the known gap this leaves (R-77RVK
   has it); source: triage outcome `trash-delete-warning-never-clears.md` and the maintainer's planning answers of
   2026-12-24 for the `trash-counts-and-warnings` plan.
+- 2026-12-24 (R-ADFJ2): the maintainer approved, word for word, that a bulk trash delete leaves out checkouts already
+  being removed, and is unavailable when nothing else is listed. Before, it counted them and sent them again; one that
+  finished before the user confirmed came back as a refusal that nothing cleared; source: triage outcome
+  `delete-all-repeats-running-trash-removals.md` and the maintainer's planning answers of 2026-12-24 for the
+  `trash-counts-and-warnings` plan.
 
 ## Sessions list and session view
 

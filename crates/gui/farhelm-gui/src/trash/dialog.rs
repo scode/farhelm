@@ -116,8 +116,8 @@ pub(crate) struct TrashDialog {
     /// Held here rather than by the button itself so drawing can tell which entry [`TrashDialog::return_focus`] names.
     entry_deletes: HashMap<(i64, String), FocusHandle>,
     /// The question asked last while it is open. Dropped as the dialog draws once the question has closed or its subject
-    /// is gone: a host's once the host has left or a settled listing proves its trash empty, the footer's once nothing
-    /// it named is listed any more ([`Snapshot::all_gone`]). A newer question replaces it.
+    /// is gone: nothing it named is listed any more ([`Snapshot::all_gone`]) or, for a host's, the host's card has left.
+    /// A newer question replaces it.
     asked: Option<Asked>,
     /// The control the latest question returns focus to. If it is an entry's Delete or a host's "Delete all on", it is
     /// drawn busy rather than disabled while unavailable, because a disabled button cannot take focus: the move would
@@ -552,15 +552,12 @@ impl Render for TrashDialog {
             .filter(|host| shows_host_section(host))
             .collect();
         let is_shown = |id| shown.iter().any(|host| host.id == id);
-        let subject_gone = self.asked.as_ref().is_some_and(|asked| match asked.host {
-            Some(id) => shown
-                .iter()
-                .find(|host| host.id == id)
-                .is_none_or(|host| snapshot.hosts_known && has_settled_empty_listing(host)),
-            None => snapshot.all_gone(&asked.targets),
+        let subject_gone = self.asked.as_ref().is_some_and(|asked| {
+            asked.host.is_some_and(|id| !is_shown(id)) || snapshot.all_gone(&asked.targets)
         });
-        // A card can stay visible to show a notice after the last cleanup target is gone. Its old question still
-        // has to release other Deletes and stop consuming Close.
+        // A card can stay visible after the question's last target is gone, for a notice or for a checkout the question
+        // never named (one that was already being removed, say). The question still has to release other Deletes and
+        // stop consuming Close.
         if subject_gone {
             self.asked = None;
             // The user closed nothing here, so nothing returns. Focus moves off the vanished question by itself, and a
@@ -707,7 +704,8 @@ impl Render for TrashDialog {
             "trash-delete-all",
             "Delete all",
             HoverHelp::tooltip(
-                "Permanently delete every trashed checkout on all reachable hosts (asks to confirm)",
+                "Permanently delete every trashed checkout on all reachable hosts (asks to confirm). Skips checkouts \
+                 already being removed.",
             ),
             Role::Button,
         )
@@ -768,7 +766,7 @@ impl Render for TrashDialog {
     }
 }
 
-/// A pending or unsuccessful read gives no proof that the confirmation's targets are gone.
+/// Whether the host has answered that its trash holds nothing. A pending or unsuccessful read is no such answer.
 fn has_settled_empty_listing(host: &HostSnapshot) -> bool {
     !host.pending
         && host
@@ -832,7 +830,8 @@ fn host_section(
         format!("trash-host-delete-{id}"),
         "Delete all on",
         HoverHelp::tooltip(
-            "Permanently delete every trashed checkout on this host (asks to confirm)",
+            "Permanently delete every trashed checkout on this host (asks to confirm). Skips checkouts already being \
+             removed.",
         )
         .beside_list(false),
         Role::Button,

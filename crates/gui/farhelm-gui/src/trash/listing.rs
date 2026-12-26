@@ -25,7 +25,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 use farhelm_proto::ui_channel::{HostStateView, HostView};
-use farhelm_proto::{CheckoutTrashDeleted, CheckoutTrashIssue, CheckoutTrashListing};
+use farhelm_proto::{
+    ArchivedCheckout, CheckoutTrashDeleted, CheckoutTrashIssue, CheckoutTrashListing,
+};
 use serde::Deserialize;
 
 use crate::host_text::{HostSentence, HostText};
@@ -107,7 +109,9 @@ pub(crate) fn checkouts(count: usize) -> &'static str {
     if count == 1 { "checkout" } else { "checkouts" }
 }
 
-/// How many distinct IDs a cleanup of the whole listing would name: checkouts and diagnostic-only records, each once.
+/// How many distinct IDs `listing` holds: checkouts, those being removed included, and diagnostic-only records, each
+/// once. This is what [`MAX_SELECTION`] bounds: a checkout counts until it is no longer listed, so a host that accepts a
+/// removal doesn't come under the limit by that alone.
 pub(crate) fn selection_size(listing: &CheckoutTrashListing) -> usize {
     listing
         .checkouts
@@ -118,9 +122,15 @@ pub(crate) fn selection_size(listing: &CheckoutTrashListing) -> usize {
         .len()
 }
 
-/// A listing's counts and known size. Unchecked entries (diagnostics the host could not inspect) count apart from
-/// checkouts, and any unknown size makes the byte sum partial, so an archive the host could not measure never reads as
-/// zero bytes.
+/// The checkouts of `listing` that a bulk delete takes: all but those the host is already removing (R-ADFJ2). One whose
+/// removal failed isn't being removed, so it is taken too.
+fn deletable(listing: &CheckoutTrashListing) -> impl Iterator<Item = &ArchivedCheckout> + Clone {
+    listing.checkouts.iter().filter(|entry| !entry.removing)
+}
+
+/// The counts and known size of a listing, or of the part of one that a bulk delete takes. Unchecked entries
+/// (diagnostics the host could not inspect) count apart from checkouts, and any unknown size makes the byte sum
+/// partial, so an archive the host could not measure never reads as zero bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Totals {
     pub count: usize,
@@ -141,23 +151,28 @@ impl Totals {
     }
 }
 
-/// The totals of `listing` (see [`Totals`]).
+/// The totals of everything `listing` holds (see [`Totals`]).
 pub(crate) fn totals(listing: &CheckoutTrashListing) -> Totals {
+    totals_of(listing.checkouts.iter(), &listing.issues)
+}
+
+/// The totals of `checkouts` and `issues`, which the caller has picked from one listing.
+fn totals_of<'a>(
+    checkouts: impl Iterator<Item = &'a ArchivedCheckout> + Clone,
+    issues: &[CheckoutTrashIssue],
+) -> Totals {
     Totals {
-        count: listing.checkouts.len(),
-        unchecked: listing
-            .issues
+        count: checkouts.clone().count(),
+        unchecked: issues
             .iter()
             .map(|issue| &issue.id)
             .collect::<HashSet<_>>()
             .len(),
-        bytes: listing
-            .checkouts
-            .iter()
+        bytes: checkouts
+            .clone()
             .filter_map(|entry| entry.bytes)
             .fold(0, u64::saturating_add),
-        partial: !listing.issues.is_empty()
-            || listing.checkouts.iter().any(|entry| entry.bytes.is_none()),
+        partial: !issues.is_empty() || checkouts.clone().any(|entry| entry.bytes.is_none()),
     }
 }
 
@@ -202,10 +217,10 @@ pub(crate) fn folders(listing: &CheckoutTrashListing) -> Vec<String> {
         .collect()
 }
 
-/// What one delete request cleans on one host: the one checkout an entry's Delete or Retry names, or every ID a host
-/// listed when its confirmation opened. Frozen then, with the connection it was listed on, so the helm refuses it if the
-/// host reconnected since (R-TJJMT: a single-entry delete "freezes only that ID and host incarnation"; R-HYK37:
-/// confirmations "freeze the deduplicated IDs and observed host incarnations").
+/// What one delete request cleans on one host: the one checkout an entry's Delete or Retry names, or what the host's
+/// bulk delete took when its confirmation opened ([`HostSnapshot::batch`]). Frozen then, with the connection it was
+/// listed on, so the helm refuses it if the host reconnected since (R-TJJMT: a single-entry delete "freezes only that
+/// ID and host incarnation"; R-HYK37: confirmations "freeze the deduplicated IDs and observed host incarnations").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Target {
     pub host: i64,
@@ -214,7 +229,7 @@ pub(crate) struct Target {
 }
 
 /// One host's share of a confirmed delete, frozen when its question opens: what is sent ([`Target`]), and what the
-/// question says about it (the host's name and the listing's totals then). A listing that changes while the question
+/// question says about it (the host's name and the totals of what is sent). A listing that changes while the question
 /// is up changes neither.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Batch {
@@ -421,8 +436,9 @@ impl Snapshot {
 
     /// Whether nothing `targets` name is left in any trash, so a question about them has lost its subject (R-2805S).
     /// Only a settled listing without the IDs proves that, or a registry that no longer has the host: a host being
-    /// read, unreadable or disconnected may still hold them. An ID counts while it is listed in any form, including a
-    /// checkout being removed and an unchecked entry.
+    /// read, unreadable or disconnected may still hold them, and so may one whose listing has a diagnostic without an
+    /// ID, which is about the whole host ([`settle_unconfirmed`] says why). An ID counts while it is listed in any form,
+    /// including a checkout being removed and an unchecked entry.
     pub(crate) fn all_gone(&self, targets: &[Target]) -> bool {
         let gone = |target: &Target| {
             // A set, because this runs on every frame and both sides can hold MAX_SELECTION IDs.
@@ -430,7 +446,7 @@ impl Snapshot {
             let clear = |listing: &CheckoutTrashListing| {
                 let checkouts = listing.checkouts.iter().map(|entry| &entry.id);
                 let mut listed = checkouts.chain(listing.issues.iter().map(|issue| &issue.id));
-                !listed.any(|id| ids.contains(id.as_str()))
+                !listed.any(|id| id.is_empty() || ids.contains(id.as_str()))
             };
             let host = self.hosts.iter().find(|host| host.id == target.host);
             host.is_none_or(|host| !host.pending && host.listed().is_some_and(clear))
@@ -517,25 +533,27 @@ impl HostSnapshot {
         if stuck { self.entry_target(id) } else { None }
     }
 
-    /// This host's share of a confirmed delete now, or `None` while its guards refuse (the old `target`): connected, its
-    /// listing settled and within the batch limit, its own key free, and something listed. Every listed ID goes in,
-    /// each once: the checkouts, then the diagnostic-only records, which cleanup rechecks and may delete once verifiable
-    /// or forget without touching their folders.
+    /// This host's share of a confirmed delete now, or `None` while its guards refuse (the old `target`): connected,
+    /// its listing settled and within the batch limit, its own key free, and something to take. Each ID goes in once:
+    /// the checkouts not already being removed ([`deletable`]), then the diagnostic-only records, which cleanup
+    /// rechecks and may delete once verifiable or forget without touching their folders. The totals count the same
+    /// selection, so the question names what is sent; the dialog's own counts keep the checkouts being removed.
     pub(crate) fn batch(&self) -> Option<Batch> {
         if !self.connected || self.pending || self.busy {
             return None;
         }
         let listing = self.listed()?;
+        if selection_size(listing) > MAX_SELECTION {
+            return None;
+        }
         let mut seen = HashSet::new();
-        let ids: Vec<String> = listing
-            .checkouts
-            .iter()
+        let ids: Vec<String> = deletable(listing)
             .map(|entry| &entry.id)
             .chain(listing.issues.iter().map(|issue| &issue.id))
             .filter(|id| seen.insert(id.as_str()))
             .cloned()
             .collect();
-        if ids.is_empty() || ids.len() > MAX_SELECTION {
+        if ids.is_empty() {
             return None;
         }
         Some(Batch {
@@ -545,7 +563,7 @@ impl HostSnapshot {
                 ids,
             },
             name: self.name.clone(),
-            totals: totals(listing),
+            totals: totals_of(deletable(listing), &listing.issues),
         })
     }
 
@@ -590,10 +608,10 @@ impl Snapshot {
             })
     }
 
-    /// What the global Delete all would delete now, one batch per reachable host holding something, or `None` while it
-    /// must wait (R-ADFJ2: "The global action skips unreachable hosts and waits until every reachable host can be
-    /// read"): the registry unread, a reachable host's listing not settled or over the batch limit, a reachable host
-    /// holding something whose own key is busy, or nothing anywhere. Unreachable hosts are skipped, never waited for.
+    /// What the global Delete all would delete now (R-ADFJ2), one batch per reachable host with something to take, or
+    /// `None` while it must wait: the registry unread, a reachable host's listing not settled or over the batch limit,
+    /// a reachable host with something to take whose own key is busy, or nothing to take anywhere. An unreachable
+    /// host is skipped and never waited for. So is, once its listing has settled, one that is empty or only removing.
     pub(crate) fn global_batches(&self) -> Option<Vec<Batch>> {
         if !self.all_ready() {
             return None;
@@ -602,9 +620,9 @@ impl Snapshot {
         for host in self.reachable() {
             match host.batch() {
                 Some(batch) => batches.push(batch),
-                None if host
-                    .listed()
-                    .is_some_and(|listing| selection_size(listing) > 0) =>
+                None if host.listed().is_some_and(|listing| {
+                    deletable(listing).next().is_some() || !listing.issues.is_empty()
+                }) =>
                 {
                     return None;
                 }
