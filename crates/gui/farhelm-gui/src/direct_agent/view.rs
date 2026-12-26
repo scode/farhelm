@@ -5545,8 +5545,7 @@ impl DirectAgentView {
     }
 
     /// Queue a recording for upload once [`Self::voice_accepts_kept`] has agreed to it, which rules out every refusal
-    /// `offer` has for a paste. Pass the `guard` taken at Send. At the ten-minute limit there was no Send, so `None`
-    /// starts watching here.
+    /// `offer` has for a paste. Pass the `guard` taken at Send. Without a snapshot, start watching here.
     pub(crate) fn voice_attach(
         &mut self,
         id: RecordingId,

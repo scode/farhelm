@@ -6043,40 +6043,80 @@ mod voice {
         );
     }
 
-    /// The native recorder enforces the actual sample count. Simulate its
-    /// cap event here to check that a pending hold needs no release to upload,
-    /// and that the eventual release cannot submit the same audio twice.
-    /// The note that says so is announced (R-EF4P7).
-    #[gpui::test]
-    fn voice_cap_sends_without_a_release(cx: &mut TestAppContext) {
-        let (fleet, mic, mut transfers) = live(cx);
-        assert!(fleet.cx.update(controller::press));
-        let starts = mic.starts.borrow();
-        assert_eq!(starts[0].remaining, MAX_SAMPLES);
-        starts[0].events.try_send(VoiceEvent::Ready).unwrap();
-        starts[0]
+    /// Model the recorder's final buffer, including all the space left after any earlier take.
+    /// A short buffer would leave Continue available and miss the full recording case.
+    fn reach_limit(fleet: &mut Fleet<'_>, mic: &Mic, index: usize) {
+        let start = &mic.starts.borrow()[index];
+        start
             .events
             .try_send(VoiceEvent::Finished {
-                samples: vec![17],
+                samples: vec![17; start.remaining],
                 capped: true,
             })
             .unwrap();
         settle(fleet.cx);
-        assert!(matches!(
-            transfers.take().as_slice(),
-            [FakeTransfer::Upload { .. }]
-        ));
-        let status = fleet.cx.update(|_, cx| controller::status(cx).unwrap());
-        let controller::Phase::Note(note) = status.phase else {
-            panic!("a capped recording leaves a note");
-        };
+        assert_kept(fleet, "Recording stopped at the 10-minute limit.");
+        assert!(kept(fleet).unwrap().full);
+        for id in ["voice-continue", "voice-kept-input"] {
+            assert!(test_support::label(fleet.cx, id).is_none());
+        }
+    }
+
+    /// A hold normally sends on release. Once the recorder stopped on its own, the same
+    /// release must leave the user free to discard everything without a copy on the host.
+    #[gpui::test]
+    fn voice_cap_ends_the_hold_without_sending(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        assert!(fleet.cx.update(controller::press));
+        advance(fleet.cx, Duration::from_millis(350));
+        ready(&mut fleet, &mic, 0);
+        reach_limit(&mut fleet, &mic, 0);
         assert_eq!(
-            test_support::announced(fleet.cx, "voice-readiness"),
-            Some((note, Live::Polite))
+            test_support::announced(fleet.cx, "voice-kept-reason"),
+            Some((
+                "Recording stopped at the 10-minute limit.".into(),
+                Live::Polite
+            ))
         );
         fleet.cx.update(controller::release);
         settle(fleet.cx);
-        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        assert!(transfers.take().is_empty());
+        click(fleet.cx, "voice-discard");
+        settle(fleet.cx);
+        assert_eq!(kept(&mut fleet), None);
+        assert!(transfers.take().is_empty());
+    }
+
+    /// If the old microphone fills the recording while closing, switching can neither
+    /// start the new microphone nor stand in for Send.
+    #[gpui::test]
+    fn voice_cap_during_a_switch_keeps_the_recording(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        fleet
+            .cx
+            .update(|_, cx| choose_input(Some("usb".into()), cx));
+        assert!(mic.starts.borrow()[0].stopped.get());
+        reach_limit(&mut fleet, &mic, 0);
+        assert_eq!(mic.starts.borrow().len(), 1);
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Continue records hands-free even behind another app. Filling the remaining time
+    /// must keep both takes together without sending either of them.
+    #[gpui::test]
+    fn voice_cap_keeps_a_continued_recording_in_the_background(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        let id = kept(&mut fleet).unwrap().id;
+        click(fleet.cx, "voice-continue");
+        settle(fleet.cx);
+        ready(&mut fleet, &mic, 1);
+        fleet.cx.deactivate_window();
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES - 2);
+        reach_limit(&mut fleet, &mic, 1);
+        assert_eq!(kept(&mut fleet).unwrap().id, id);
         assert!(transfers.take().is_empty());
     }
 
@@ -7317,17 +7357,24 @@ mod voice {
         assert_delivery(&mut fleet, answer, false, "composing at the handover");
     }
 
-    /// At ten minutes nobody presses Send, so the handoff itself has to start the watch. Typing during
-    /// the recording is fine, because hands-free mode leaves the terminal usable (R-6VHWT). Typing
-    /// during the upload still holds back Enter.
+    /// The user may keep typing after the limit. Only input after the later Send
+    /// should hold back Enter, just as for any other kept recording.
     #[gpui::test]
-    fn voice_cap_watches_for_input_from_the_handoff(cx: &mut TestAppContext) {
+    fn voice_cap_watches_for_input_from_the_later_send(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
         for (index, typed) in [false, true].into_iter().enumerate() {
             listen(&mut fleet, &mic, index);
+            reach_limit(&mut fleet, &mic, index);
+            assert!(transfers.take().is_empty());
             keys(fleet.cx, "x");
             assert_eq!(fleet.input(0), [letter("x", 88)]);
-            let answer = hand_off(&mut fleet, &mic, index, true, &mut transfers);
+            click(fleet.cx, "voice-kept-send");
+            settle(fleet.cx);
+            let [FakeTransfer::Upload { answer, .. }]: [FakeTransfer; 1] =
+                transfers.take().try_into().unwrap()
+            else {
+                panic!("expected a recording upload after Send");
+            };
             assert!(!mic.starts.borrow()[index].stopped.get());
             if typed {
                 keys(fleet.cx, "x");

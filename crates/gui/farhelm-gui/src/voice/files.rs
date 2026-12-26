@@ -34,7 +34,7 @@ pub(super) const MISSING_AUDIO: &str = " Part of the recording may be missing.";
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(tag = "why", content = "detail", rename_all = "snake_case")]
 pub(crate) enum Stopped {
-    /// The recorder's own message, which already says what to do about the microphone.
+    /// The recorder's own message, including the audio limit (see [`Self::LIMIT`]).
     Microphone(String),
     /// Opening a microphone took ten minutes. A permission prompt nobody answered is the likely cause.
     NotReady,
@@ -99,6 +99,11 @@ impl Undelivered {
 }
 
 impl Stopped {
+    /// Older readers can display this recorder message but can't load a new stop variant.
+    /// Keep the stored wording stable. A failed append can leave fewer than ten minutes on
+    /// disk, so the length alone can't distinguish this stop from a microphone failure.
+    pub(super) const LIMIT: &str = "Recording stopped at the 10-minute limit.";
+
     /// The bar's first line. A host can have written part of it, so it stays a sentence until it is drawn: escaped
     /// (R-07RYQ), and isolated from our own words, which right-to-left text would otherwise reorder (R-V21EK).
     ///
@@ -190,7 +195,8 @@ impl Stopped {
     /// may be about the next prompt, and must not open a microphone (R-06NS4).
     pub(crate) fn microphone(&self) -> bool {
         match self {
-            Self::Microphone(_) | Self::NotReady => true,
+            Self::Microphone(reason) => reason != Self::LIMIT,
+            Self::NotReady => true,
             Self::Switched
             | Self::Left
             | Self::AgentEnded

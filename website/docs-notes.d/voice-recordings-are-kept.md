@@ -1,5 +1,8 @@
 # Interrupted voice recordings are kept
 
+`work-in-a-session.mdx` still says recordings send automatically after ten minutes. At the limit Farhelm keeps the
+recording locally for Send or Discard, even in the background (R-MC1DX).
+
 `work-in-a-session.mdx` still says that switching away, losing the window's focus during a hold, a suspended host and
 similar interruptions discard the recording. They now keep it (`CONTRACT/voice-dictation.md`, R-2P4J5 and R-3J7J9).
 Only Escape, Cancel, Discard, and pressing another key or the terminal grid while holding a lone modifier discard speech.

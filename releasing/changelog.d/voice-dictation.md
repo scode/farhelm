@@ -41,6 +41,9 @@ you're looking at something else, a notice says where it is. If the session has 
 to the open one. Until it's sent or discarded, the recording is saved on your computer, readable only by you. Quitting
 or a crash can cost about the last second.
 
+At ten minutes of audio, Farhelm stops recording and keeps the recording on your computer until you send or discard it.
+This also applies if you continued an earlier recording or switched to another app.
+
 Choosing a microphone in Settings or the session bar switches a live recording and leaves a stopped one alone. If a
 microphone problem interrupted you, you can resume with **Continue** or choose a microphone from the recording's own
 **Mic** menu.

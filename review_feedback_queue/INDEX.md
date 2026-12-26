@@ -41,10 +41,6 @@ consequences.
   chosen for an SSH host loses to exports in the host's shell startup files, and probably to Claude's own settings,
   while Farhelm reports it saved and sent.
 
-- [`stray-tap-records-and-sends.md`](stray-tap-records-and-sends.md) — Brushing Right Option starts a hands-free
-  recording that continues behind other apps; if unnoticed, ten minutes of room sound is uploaded and submitted to the
-  agent as a prompt.
-
 - [`local-file-drop-gives-copy.md`](local-file-drop-gives-copy.md) — In a session on the user's own computer, dropping a
   project file types the path of a private copy, so an agent told to fix "this file" edits the copy; nothing says it is
   a copy, and it goes away with the session.

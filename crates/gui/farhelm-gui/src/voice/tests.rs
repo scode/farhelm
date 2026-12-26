@@ -181,6 +181,22 @@ mod saved {
         names
     }
 
+    /// A failed final append can leave a short recording with a limit notice. Choosing
+    /// a microphone after restart must not resume recording behind the user's back.
+    #[test]
+    fn recording_limit_survives_a_missing_tail() {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = Folder(parent.path().join("voice-recordings"));
+        let id = Uuid::from_u128(1);
+        let mut description = description(5);
+        description.stopped = Some(Stopped::Microphone(Stopped::LIMIT.into()));
+        folder.apply(id, &Change::Describe(description)).unwrap();
+        folder.apply(id, &Change::Append(vec![17])).unwrap();
+        let found = folder.read();
+        assert_eq!(found[0].samples, [17]);
+        assert!(!found[0].description.stopped.as_ref().unwrap().microphone());
+    }
+
     /// Speech on disk is for this user's eyes only, whatever mode the folder
     /// had before. What a start reads back must be what was said, with the
     /// session it belongs to and the reason it stopped.
