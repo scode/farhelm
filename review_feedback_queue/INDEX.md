@@ -54,10 +54,6 @@ consequences.
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).
 
-- [`agent-stop-approval-ends-newer-run.md`](agent-stop-approval-ends-newer-run.md) — An approved agent Stop
-  (`agent_requests.rs:654`) carries no run or status guard, so Allow ends an agent restarted while the card waited
-  (`R-2ABHP` and `R-1K60C` may specify it; borderline `highest`/`other`).
-
 - [`restart-unwritten-prompt-unnamed.md`](restart-unwritten-prompt-unnamed.md) — `Core::carried_run`
   (`direct_agent/runtime.rs:2321`) reports only queued prompts, not ones released but not yet written, so Restart shows
   such a prompt as sent although the agent never got it, and gives no warning.

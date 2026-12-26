@@ -30,10 +30,9 @@ than the card said.
 
 Confidence: confirmed from source.
 
-Coverage: `R-1K60C` says that an approved stop closes all tabs and that the heading names both. A planned change to that
-rule in `plans/queue/accept-six-edge-cases.md` would add "It shows no status and no particular run, and that is what
-happens", which describes the missing state without mentioning the tab count. Triage should settle this together with
-`agent-stop-approval-ends-newer-run.md`, which is about a different run being stopped.
+Coverage: `R-1K60C` says that an approved stop closes all tabs and that the heading names both. The maintainer accepted
+that Allow can stop a run started while the card waited (`TRIAGE_OUTCOMES_ARCHIVE.md`,
+`agent-stop-approval-ends-newer-run.md`). Whether the card should show the status and tab count is still open.
 
 From the whole-product user-experience review at the commit above. Source and contract reading only; nothing was built
 or run. Line numbers are at that commit. Main at `f3cacd97a` still has the problem.

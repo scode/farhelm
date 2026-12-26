@@ -83146,3 +83146,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: The rule says this behavior is accepted, and why. No code change.
 - Execution: `mqxlxrowowsxrlpsylopqupynozltnto`, `plan/accept-six-edge-cases/01-delete-after-takeover`,
   [#6735](https://github.com/scode/farhelm/pull/6735/changes).
+
+## agent-stop-approval-ends-newer-run.md
+
+- Outcome: `fix spec`
+- Assessment: An agent asks to stop a session. Before you answer, someone restarts it. Allow stops the new agent. Partly
+  correct: the card says it stops the session's agent and tabs, and that is what happens. Checked on main (`c755f4a1f`)
+  by source inspection, not reproduced. Bucket: Looks like `other`.
+- Decision: One question settled 7 findings: "Are these seven acceptable as they are, and should Farhelm's rules say
+  so?" The maintainer chose "Accept six, fix the outdated approval" on 2026-12-24: Six stay as they are, with the reason
+  written into the rules. For the last one (an outdated approval after an update), Farhelm withholds Allow when an older
+  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-1K60C.
+- Completion criteria: The rule says this behavior is accepted, and why. No code change.
+- Execution: `tzwvvsqnmmquppzwqkzluwuxzponwpxp`, `plan/accept-six-edge-cases/02-agent-stop-newer-run`,
+  [#6736](https://github.com/scode/farhelm/pull/6736/changes).

@@ -103,19 +103,6 @@
   out to need a lot of complexity for something rare that matters little, block and bring it back.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## agent-stop-approval-ends-newer-run.md
-
-- Outcome: `fix spec`
-- Assessment: An agent asks to stop a session. Before you answer, someone restarts it. Allow stops the new agent. Partly
-  correct: the card says it stops the session's agent and tabs, and that is what happens. Checked on main (`c755f4a1f`)
-  by source inspection, not reproduced. Bucket: Looks like `other`.
-- Decision: One question settled 7 findings: "Are these seven acceptable as they are, and should Farhelm's rules say
-  so?" The maintainer chose "Accept six, fix the outdated approval" on 2026-12-24: Six stay as they are, with the reason
-  written into the rules. For the last one (an outdated approval after an update), Farhelm withholds Allow when an older
-  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-1K60C.
-- Completion criteria: The rule says this behavior is accepted, and why. No code change.
-- Execution: planned in `plans/queue/accept-six-edge-cases.md`
-
 ## just-opened-tab-closed-uncounted.md
 
 - Outcome: `fix spec`

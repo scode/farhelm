@@ -9,6 +9,8 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-1K60C): the maintainer accepted that allowing an agent's Stop request also covers a run started while
+  the card waited. Source: triage outcome `agent-stop-approval-ends-newer-run.md`, plan `accept-six-edge-cases`.
 - 2026-12-24 (R-S6GA7): the maintainer accepted that a Delete already waiting on the supervisor proceeds after a host
   takeover without warning the new owner. Source: triage outcome `waiting-delete-runs-after-takeover.md`, plan
   `accept-six-edge-cases`.

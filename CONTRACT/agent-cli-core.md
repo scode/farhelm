@@ -85,7 +85,7 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
   reports an unobserved completion as success.
 - R-RAFEN: There is no `farhelm agent replace`.
 - R-1K60C: An approved agent stop stops the session's main program and closes all its terminal tabs; the card's Stop
-  heading names both.
+  heading names both. Approval covers a new run started while the card waited (accepted).
 - R-C5WEG: Stop and Delete cards name the shell for Bash or Zsh, the agent for agent sessions, and otherwise "the main
   program".
 
@@ -479,6 +479,10 @@ enforced_by: review
 ### R-1K60C: Agent stop
 
 The verb is `farhelm agent stop --session <id>`.
+
+If the session restarts while the card waits, Allow stops the new main program. This is accepted because Stop does what
+the card says. It stops the session's main program (R-C5WEG) and closes all its terminal tabs. The card names the
+session without showing a status or identifying a particular run. The target connection must still match (R-YART0).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_reports_tab_cleanup_notice_and_uses_no_tab_guard,
