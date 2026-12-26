@@ -139,6 +139,8 @@ The marks are the stops `。` `．` `｡`, the commas `、` `，` `､`, and the
 `〗` `〙` `〛` `）` `］` `｝` `｠` `｣`. Chinese and Japanese text puts no space after them, so they end a link even when
 more text follows. A file name or an unescaped address that contains one is cut there.
 
+One colon after a path, or after its line/column suffix, counts as trailing punctuation, as in `src/a.c:12:5: error`.
+
 enforced_by:
 test:crates/gui/farhelm-grid-model/tests/paths.rs::paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::cjk_marks_end_printed_paths_and_separate_what_follows,

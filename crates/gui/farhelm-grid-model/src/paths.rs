@@ -9,11 +9,10 @@
 //!
 //! The rules, from CONTRACT/file-links.md: absolute and `~/` paths, and relative paths containing a slash or a file
 //! extension, count; plain words, version numbers and scheme-bearing text do not, and file names with whitespace are
-//! not supported. Diagnostic `:line:column` suffixes and trailing sentence punctuation stay outside the link, and an
-//! ideographic or full-width stop, comma or closing bracket ends it wherever it stands ([`CJK_MARKS`]). A path that a
-//! soft wrap splits joins as one logical line. As a deliberate exception, a path a program cut with its own line
-//! break joins across one isolated pair of rows when the continuation could not have fit on the head row (see
-//! [`GridModel::cut_path_link`]).
+//! not supported. What stays outside a link is R-N67K8's: `without_suffix` drops it from a path's end, and the
+//! [`CJK_MARKS`] end a path wherever they stand. A path that a soft wrap splits joins as one logical line. As a
+//! deliberate exception, a path a program cut with its own line break joins across one isolated pair of rows when the
+//! continuation could not have fit on the head row (see [`GridModel::cut_path_link`]).
 //!
 //! A program's hyperlink (OSC 8) owns its cells, whatever its scheme and whether or not it is concealed: a printed path
 //! never includes one of them, and when a cut is joined, a hyperlink's space is never taken for the padding or
@@ -117,6 +116,20 @@ fn without_location(text: &str) -> &str {
         .map_or(text, |found| &text[..found.start()])
 }
 
+/// `text` without what may follow a path: trailing `marks`, then one colon with any `marks` before it, then a
+/// diagnostic location. Compilers print that colon after the location (`src/a.c:12:5: error`), and tools print one
+/// after a bare path (`Modified a.rs:`) or a quoted location (`(main.c:12):`).
+///
+/// A scheme followed by any text keeps its colon, so its chunk is still refused. One followed only by marks loses it,
+/// which is harmless, because nothing is left there to be taken for a path.
+fn without_suffix<'t>(text: &'t str, marks: &[char]) -> &'t str {
+    let text = text.trim_end_matches(marks);
+    let text = text
+        .strip_suffix(':')
+        .map_or(text, |rest| rest.trim_end_matches(marks));
+    without_location(text)
+}
+
 /// The maximal runs of `text` containing no `separator`, with their byte offsets.
 fn runs(text: &str, separator: impl Fn(char) -> bool) -> Vec<(usize, &str)> {
     let mut found = Vec::new();
@@ -158,16 +171,12 @@ fn separates(ch: char) -> bool {
 fn path_tokens(text: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     for (chunk_at, chunk) in runs(text, ends_chunk) {
-        let unwrapped = without_location(
-            chunk
-                .trim_start_matches(DELIMITERS)
-                .trim_end_matches(CHUNK_END),
-        );
+        let unwrapped = without_suffix(chunk.trim_start_matches(DELIMITERS), CHUNK_END);
         if SCHEME.is_match(unwrapped) || chunk.contains("://") || unwrapped.starts_with("//") {
             continue;
         }
         for (piece_at, piece) in runs(chunk, |ch| DELIMITERS.contains(&ch)) {
-            let path = without_location(piece.trim_end_matches(SENTENCE_END));
+            let path = without_suffix(piece, SENTENCE_END);
             // A slash covers absolute and `~/` paths as well as relative ones. A version is refused even though
             // it has a file-extension shape (`1.5x`); nothing with a slash matches the version pattern, so
             // `./1.5x` stays a path.
@@ -506,14 +515,13 @@ impl GridModel {
         let end = a.padded_end();
         // The head row's last path must end exactly at the padding. A path token starts where a run between
         // separators does and loses only what it strips from its end, so a token ending at the padding is the row's
-        // whole last run: no quote, bracket or CJK mark, sentence end or `:line` suffix follows it. A plain word or a
-        // URI there gives no token, and an earlier path then ends short of the padding.
+        // whole last run: no quote, bracket or CJK mark, sentence end, colon or `:line` suffix follows it. A plain word
+        // or a URI there gives no token, and an earlier path then ends short of the padding.
         let (last_at, last_end) = path_tokens(&a.text[..end]).pop()?;
         let indent = b.indentation();
         let rest = &b.text[indent..];
         let next_len = rest.find(separates).unwrap_or(rest.len());
         if last_end != end
-            || a.text[last_at..end].ends_with(':')
             || next_len == 0
             || rest.starts_with([',', ';', '!', '?', ':'])
             || rest.starts_with("~/")

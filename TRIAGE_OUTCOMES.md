@@ -2165,28 +2165,6 @@
   characters are added to the table. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## trailing-colon-blocks-file-link.md
-
-- Outcome: `fix code`
-- Assessment: A compiler or linter prints an error with the file name, line and a colon, such as "src/a.c:12:5: error".
-  You hover over the file name to open or download it and nothing happens, although the same path without that last
-  colon is a link. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. paths.rs:68
-  `SENTENCE_END` and paths.rs:70 `CHUNK_END` have no colon, and paths.rs:63 `LOCATION` is anchored at the end, so
-  `path_tokens` (143-173) keeps `src/a.c:12:5:` whole and the host finds no such file. Without a slash, `main.c:12:5:`
-  matches `SCHEME` (paths.rs:60) and is refused. tests/paths.rs:161 covers a location followed by `).` but not by a
-  colon; the label test (tests/paths.rs:553-554) pins `video/mp4:` with its colon. The same recognizer serves
-  transcripts in the Farhelm interface. No correction to the finding. Bucket: `other`. `other` is right; a convenience
-  is missing and nothing wrong opens.
-- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
-  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
-  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
-  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
-  this finding that means `fix code`.
-- Completion criteria: Strip one colon that follows a line or line:column suffix before stripping the suffix, in both
-  places that judge the token. The broader shape also strips a bare label colon ("Modified src/main.rs:") and updates
-  the test that pins it. About 35 lines, tests included.
-- Execution: planned in `plans/queue/terminal-links-open-whole.md`
-
 ## two-long-paths-joined-as-one.md
 
 - Outcome: `fix spec+code`
