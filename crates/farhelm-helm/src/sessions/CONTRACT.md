@@ -44,7 +44,7 @@ reason = "the helm's session HTTP surface (lifecycle, Replace, files, terminal r
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "54 rule summaries come to 8.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "55 rule summaries come to 10.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The helm's session routes
@@ -163,6 +163,10 @@ The merged list and the viewer marks are the session list module's.
   them as plain HTTP, never UI channel commands.
 - R-5ZBG8: Stat, download and attachments use session-owner routing behind the device-credential layer and answer no
   preflight.
+- R-Y217D: An upload refused by the helm's upload route before its whole body has arrived still delivers the refusal,
+  with its status, words and not-published mark, whatever the upload's size. The helm answers at once and discards the
+  rest until the body ends or a minute passes without a byte, keeping neither the upload open on the host nor the host
+  awake. The client stops sending once it has the answer.
 - R-6D2GZ: Stat returns the host display name with the resolved path, size and typed status.
 - R-2G1PC: Download reopens the file independently and streams an octet body with no opening Content-Length promise.
 - R-ESSR9: A `save_to_downloads` request stages in the desktop's Downloads filesystem, privately where that filesystem
@@ -581,6 +585,19 @@ enforced_by: test:crates/farhelm-helm/src/downloads.rs::stat_routes_and_returns_
 The device-credential layer is `api_router` in `crates/farhelm-helm/src/lib.rs`.
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::auth_and_native_capability_are_enforced_before_dispatch, review
+
+### R-Y217D: Refused uploads still deliver their reason
+
+Closing a connection that still has unread bytes can cost the client the answer. So the helm answers at once and goes on
+discarding the body until the client ends it or sends nothing for a minute, and the client stops sending once it has the
+answer, so a large file isn't read to its end. The client's half is in `crates/farhelm-helm-client/src/transfers.rs`. A
+refusal from a layer in front of the route (the credential check, the loopback guard) is not covered and can still read
+as a lost connection.
+
+enforced_by: test:crates/farhelm-helm/src/uploads.rs::a_quiet_client_ends_the_upload_drain,
+test:crates/farhelm-helm/src/uploads.rs::large_upload_refusals_reach_loopback_before_and_during_transfer,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_refused_large_upload_keeps_the_reason_and_stops_sending,
+test:crates/farhelm-helm-client/tests/real_helm.rs::transfers_reach_the_helms_routes_with_the_device_credential, review
 
 ### R-6D2GZ: What stat returns
 

@@ -8,7 +8,7 @@
 //! that publishes on the host while the caller is told it failed, or a
 //! caller left waiting on a transfer nobody is still working on.
 //!
-//! ## Three ways a transfer stops that are not "it finished"
+//! ## Four ways a transfer stops that are not "it finished"
 //!
 //! The client streams a body, this handler rechunks it onto the wire, and
 //! the supervisor acks what it has written. Each of those can stop without
@@ -44,6 +44,7 @@ use axum::extract::{Path as AxPath, Query, State};
 use axum::response::IntoResponse;
 use farhelm_proto::ErrorKind;
 use farhelm_proto::file_transfers::UploadReply;
+use futures_util::StreamExt;
 use serde::Deserialize;
 use std::sync::Arc;
 use tracing::{info, warn};
@@ -113,7 +114,7 @@ fn upload_ended_error(reason: String) -> axum::response::Response {
 /// the supervisor" discipline, but for a send-direction attachment
 /// instead of a terminal.
 ///
-/// STREAMS rather than buffers: `request.into_body().into_data_stream()`
+/// STREAMS rather than buffers: the request's body stream
 /// is read one chunk at a time and each chunk is forwarded (and its
 /// memory released) before the next is read, so a multi-gigabyte upload
 /// costs this handler time, never a proportional amount of memory — the
@@ -153,6 +154,9 @@ fn upload_ended_error(reason: String) -> axum::response::Response {
 /// - Success: `CommitUpload` answers with the published path, returned as
 ///   `{"path": "..."}` — `UploadCommitted::path` passed through verbatim.
 ///
+/// A failure before commit answers at once and leaves a task discarding
+/// the rest of the body so the client still gets the refusal (R-Y217D).
+///
 /// Every failure also says whether the file may have landed all the same
 /// (R-632BV): one that provably published nothing carries
 /// `UPLOAD_OUTCOME_HEADER`, and one without it is unknown.
@@ -162,12 +166,23 @@ pub(crate) async fn upload_attachment(
     Query(q): Query<UploadQuery>,
     request: axum::extract::Request,
 ) -> axum::response::Response {
+    let (parts, body) = request.into_parts();
+    // A last send to the supervisor can still fail after EOF. Fuse the
+    // stream so the drain never polls the underlying body past its end.
+    let mut body = body.into_data_stream().fuse();
     // The supervisor publishes only on a commit, and the commit is sent
     // below and nowhere else. So whatever stopped the upload before it (a
     // refused begin, a stall, a lost connection) published nothing.
-    let relayed = match relay_body(&state, &id, &q, request).await {
+    let relayed = match relay_body(&state, &id, &q, &parts.headers, &mut body).await {
         Ok(relayed) => relayed,
-        Err(failure) => return unpublished(failure),
+        Err(failure) => {
+            // R-Y217D. Closing with bytes still arriving can lose the
+            // refusal. Waiting for EOF before replying would make the
+            // client read the whole file. Only the body outlives the
+            // reply, never the upload guard or the host activity claim.
+            tokio::spawn(discard_body(body));
+            return unpublished(failure);
+        }
     };
     let channel = relayed.upload.channel();
     match relayed.upload.commit().await {
@@ -181,6 +196,26 @@ pub(crate) async fn upload_attachment(
                 unpublished(response)
             } else {
                 response
+            }
+        }
+    }
+}
+
+/// Keep the HTTP connection readable until the client sees the refusal and
+/// stops sending. Like the relay, give up after a minute without a byte,
+/// even if a stream keeps returning empty items.
+async fn discard_body(mut body: futures_util::stream::Fuse<axum::body::BodyDataStream>) {
+    use tokio::time::Instant;
+
+    let mut deadline = Instant::now() + CLIENT_UPLOAD_STALL_TIMEOUT;
+    loop {
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return,
+            item = body.next() => match item {
+                Some(Ok(bytes)) if bytes.is_empty() => tokio::task::yield_now().await,
+                Some(Ok(_)) => deadline = Instant::now() + CLIENT_UPLOAD_STALL_TIMEOUT,
+                Some(Err(_)) | None => return,
             }
         }
     }
@@ -221,17 +256,17 @@ async fn relay_body(
     state: &AppState,
     id: &str,
     q: &UploadQuery,
-    request: axum::extract::Request,
+    headers: &axum::http::HeaderMap,
+    body: &mut futures_util::stream::Fuse<axum::body::BodyDataStream>,
 ) -> Result<Relayed, axum::response::Response> {
     use farhelm_proto::UPLOAD_CHUNK_BYTES;
-    use futures_util::{FutureExt, StreamExt};
+    use futures_util::FutureExt;
 
     // Declared size = Content-Length (the pinned contract's own words):
     // the client sets this from the file it is uploading, so an absent
     // or unparsable value means this was never a conformant upload
     // request at all, and there is nothing to declare to `BeginUpload`.
-    let Some(size) = request
-        .headers()
+    let Some(size) = headers
         .get(axum::http::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
@@ -261,7 +296,6 @@ async fn relay_body(
         .map_err(http_error)?;
     let channel = upload.channel();
 
-    let mut body = request.into_body().into_data_stream();
     let mut sent: u64 = 0;
     // Bytes accepted from the body but not yet framed. Rechunking works
     // in both directions — a body chunk larger than
@@ -1279,6 +1313,144 @@ mod tests {
         );
 
         peer.await.unwrap();
+    }
+
+    /// A router called in process never has to send a reply over a socket
+    /// still carrying the upload. On real loopback both a refused begin
+    /// and an abort after bytes arrive must keep their status, exact
+    /// reason and publication mark, on every attempt (R-Y217D).
+    #[farhelm_testtrace::test]
+    async fn large_upload_refusals_reach_loopback_before_and_during_transfer() {
+        use farhelm_proto::{ControlMsg, ErrorKind};
+        use futures_util::StreamExt;
+
+        const SIZE: u64 = 2 * 1024 * 1024 * 1024;
+        let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+        let (mut harness, mut peer) = tokio::join!(
+            rest_harness::spliced_helm(client_side),
+            FakeSupervisor::accept(peer_side)
+        );
+        let addr = harness.serve().await;
+        let path = session_path(&harness, "/api/sessions/sess-1/attachments");
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let host = rest_harness::local_id(&harness.store).await;
+        let mut aborted = None;
+        for _ in 0..20 {
+            for (early, reason) in [(true, "attachments directory gone"), (false, "disk full")] {
+                let refuse = async {
+                    // Data already in flight when the previous upload was
+                    // aborted can still arrive ahead of this request.
+                    let begin = loop {
+                        let frame = peer.recv_frame().await;
+                        if Some(frame.channel) != aborted {
+                            break farhelm_proto::io::parse_control(&frame).unwrap();
+                        }
+                    };
+                    let ControlMsg::BeginUpload {
+                        req_id,
+                        channel,
+                        size,
+                        ..
+                    } = begin
+                    else {
+                        panic!("expected BeginUpload");
+                    };
+                    assert_eq!(size, SIZE);
+                    if early {
+                        peer.send(&ControlMsg::Error {
+                            req_id,
+                            kind: ErrorKind::NotFound,
+                            message: reason.into(),
+                            create_unaccepted: false,
+                        })
+                        .await;
+                    } else {
+                        peer.send(&ControlMsg::UploadStarted { req_id, channel })
+                            .await;
+                        let frame = peer.recv_frame().await;
+                        assert_eq!(frame.channel, channel);
+                        assert!(!frame.body.is_empty());
+                        aborted = Some(channel);
+                        peer.send(&ControlMsg::UploadAborted {
+                            channel,
+                            reason: reason.into(),
+                        })
+                        .await;
+                    }
+                };
+                let upload = async {
+                    // A shared chunk gives us a body much larger than the
+                    // socket buffers without allocating a file that size.
+                    let chunk = axum::body::Bytes::from_static(&[0; 65536]);
+                    let chunks = futures_util::stream::iter(
+                        (0..SIZE / 65536).map(move |_| Ok::<_, std::io::Error>(chunk.clone())),
+                    );
+                    let (_stop, stopped) = tokio::sync::oneshot::channel::<()>();
+                    let response = http
+                        .post(format!("http://{addr}{path}"))
+                        .header("content-length", SIZE)
+                        .body(reqwest::Body::wrap_stream(chunks.take_until(stopped)))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert_eq!(response.status().as_u16(), if early { 404 } else { 500 });
+                    assert_eq!(
+                        response.headers()["x-farhelm-upload-outcome"],
+                        "definitely-unpublished"
+                    );
+                    assert_eq!(response.bytes().await.unwrap().as_ref(), reason.as_bytes());
+                    assert_eq!(harness.manager.activity().snapshot(host).in_flight, 0);
+                };
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    tokio::join!(refuse, upload);
+                })
+                .await
+                .expect("the upload refusal never arrived");
+            }
+        }
+    }
+
+    /// A client that doesn't see the refusal may leave its connection
+    /// open. Each byte buys the client another minute, but an empty
+    /// item must not keep the drain alive past that deadline.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_quiet_client_ends_the_upload_drain() {
+        use futures_util::StreamExt;
+
+        let (send, receive) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let stream = futures_util::stream::unfold(receive, |mut receive| async move {
+            receive
+                .recv()
+                .await
+                .map(|bytes| (Ok::<_, std::io::Error>(bytes), receive))
+        });
+        let body = axum::body::Body::from_stream(stream)
+            .into_data_stream()
+            .fuse();
+        let drain = super::discard_body(body);
+        tokio::pin!(drain);
+        // Arm the initial deadline before advancing the clock, so it
+        // differs from the one set by the first byte.
+        assert!(futures_util::poll!(&mut drain).is_pending());
+        let minute = super::CLIENT_UPLOAD_STALL_TIMEOUT;
+        tokio::time::advance(minute / 2).await;
+        send.try_send(vec![1]).unwrap();
+        assert!(futures_util::poll!(&mut drain).is_pending());
+        assert_eq!(send.capacity(), 1, "the drain didn't consume the byte");
+
+        // Past the original deadline, just short of the new one.
+        tokio::time::advance(minute - Duration::from_secs(1)).await;
+        send.try_send(Vec::new()).unwrap();
+        assert!(futures_util::poll!(&mut drain).is_pending());
+        assert_eq!(
+            send.capacity(),
+            1,
+            "the drain didn't consume the empty item"
+        );
+        tokio::time::timeout(Duration::from_secs(2), drain)
+            .await
+            .expect("no byte arrived but the drain did not end");
+        assert!(send.is_closed());
     }
 
     /// An `UploadAborted` arriving mid-stream (the supervisor giving up —

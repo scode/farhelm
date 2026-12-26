@@ -260,6 +260,16 @@ impl FileLinks {
             Err(TransferError::TooLarge { .. }) => {
                 return self.copy_failed(Reason::Ours(too_large()), cx);
             }
+            Err(TransferError::BodyCutShort(cause)) => {
+                tracing::warn!(%cause, "file contents copy ended before EOF");
+                return self.copy_failed(
+                    Reason::Ours(
+                        "the file could not be read to the end — the host may have disconnected. Try again."
+                            .into(),
+                    ),
+                    cx,
+                );
+            }
             Err(error) => {
                 return self.copy_failed(Reason::Hosts(failure(&error, "Copy refused")), cx);
             }

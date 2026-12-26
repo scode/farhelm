@@ -964,9 +964,10 @@ fn may_have_replaced(result: &Result<ConfigImportResult, TransferError>) -> bool
     match result {
         Ok(_) => true,
         Err(TransferError::Refused { status, .. }) => *status >= 500,
-        // No import ends with the upload mark; read as the doubtful case, which only reads Settings again.
+        // Neither the file copy's short body nor the upload mark can occur here. Treat both like a lost answer.
         Err(
             TransferError::Lost(_)
+            | TransferError::BodyCutShort(_)
             | TransferError::BadReply(_)
             | TransferError::UnpublishedUpload { .. },
         ) => true,

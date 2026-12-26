@@ -953,10 +953,6 @@ consequences.
   and name no way out. A detach that ends a live attachment, such as one that warns of lost input, still shows no
   reason.
 
-- [`cut-short-copy-blames-helm.md`](cut-short-copy-blames-helm.md) — When a remote host drops while a file's contents
-  are being copied, `read_capped` (`farhelm-helm-client/src/transfers.rs`) reports a lost connection to the helm, which
-  is fine, instead of the host (`R-0GZCQ`).
-
 - [`failed-chat-delete-ends-unreadable-tab.md`](failed-chat-delete-ends-unreadable-tab.md) — `still_alive_for_delete`
   (`service/core.rs:15018`) lets a failed chat's Delete or Replace go ahead over an unreadable shell tab when the row
   listed tabs, where R-9BG71 says unreadable recorded hosts still refuse.

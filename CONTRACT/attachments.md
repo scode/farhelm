@@ -288,7 +288,7 @@ healthy local filesystem.
 
 enforced_by:
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_dead_connection_fails_visibly_and_says_whether_an_upload_may_have_landed,
-test:crates/farhelm-helm-client/src/transfers/tests.rs::an_early_refusal_of_a_large_upload_fails_truthfully_either_way,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_refused_large_upload_keeps_the_reason_and_stops_sending,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_file_cut_short_mid_upload_fails_as_unpublished,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_marked_server_error_reads_as_not_published,
 test:crates/farhelm-helm/src/uploads.rs::a_failure_is_marked_unpublished_only_when_that_is_known,
