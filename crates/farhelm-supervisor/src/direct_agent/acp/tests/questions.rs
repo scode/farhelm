@@ -30,6 +30,62 @@ fn mid_turn() -> Agent {
     agent
 }
 
+/// A restored unusable request cannot be answered, even through the
+/// driver's own input path. Cancelling it must leave the other question
+/// in charge of the queue, whether a permission request or a form.
+#[test]
+fn settling_a_saved_request_respects_the_other_wait() {
+    for form in [false, true] {
+        let mut agent = mid_turn();
+        agent.line(permission_request(70));
+        agent.line(if form {
+            note_form(json!(71))
+        } else {
+            permission_request(71)
+        });
+        agent.input(prompt("held")).unwrap();
+        assert_eq!(agent.driver.open_work().waiting, 2);
+        let hidden = agent.driver.view().pending_permissions[0]
+            .request_id
+            .clone();
+        let mut saved = agent.driver.save();
+        saved["permissions"][0]["options"][0]["label"] = json!(" ");
+        agent.driver = AcpDriver::restore(&ADAPTER, saved).unwrap();
+        assert_eq!(agent.driver.open_work().waiting, 1);
+        assert_eq!(
+            agent
+                .input(DirectAgentInput::RespondPermission {
+                    request_id: hidden,
+                    option_id: "o0".into(),
+                })
+                .unwrap_err(),
+            "that permission request is no longer waiting"
+        );
+        let mut out = Effects::default();
+        agent.driver.settle_restored(10_000, &mut out);
+        agent.take(out);
+        assert_eq!(agent.sent.last().unwrap()["id"], 70);
+        assert_eq!(
+            agent.sent.last().unwrap()["result"]["outcome"]["outcome"],
+            "cancelled"
+        );
+        assert_eq!(prompts_sent(&agent), ["go"]);
+        assert_eq!(agent.driver.queued_prompts().len(), 1);
+        let answer = if form {
+            respond(&question(0), QuestionAction::Decline, Vec::new())
+        } else {
+            DirectAgentInput::RespondPermission {
+                request_id: agent.driver.view().pending_permissions[0]
+                    .request_id
+                    .clone(),
+                option_id: "o0".into(),
+            }
+        };
+        agent.input(answer).unwrap();
+        assert_eq!(prompts_sent(&agent), ["go", "held"]);
+    }
+}
+
 /// A form of conversation `s1` with `properties`, asked under `id`.
 fn form(id: Value, properties: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": "elicitation/create", "params": {
