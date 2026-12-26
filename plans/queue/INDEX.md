@@ -40,7 +40,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `mac-tab-away.md` — Move away from Delete with Tab on Mac. (after `confirm-trash-row.md`)
 - [pending] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
 - [complete] `expired-signin.md` — Keep password typing away from the terminal.
-- [in-flight 080882] `busy-template-keys.md` — Keep shortcut typing out of chat during launch. (after `fresh-template-base.md`)
+- [complete] `busy-template-keys.md` — Keep shortcut typing out of chat during launch. (after `fresh-template-base.md`)
 - [pending] `invalid-template-keys.md` — Keep template entry open after an unexpected key. (after `busy-template-keys.md`)
 - [complete] `new-tab-focus.md` — Direct typing to the new terminal tab immediately.
 - [pending] `confirm-retry-replace.md` — Ask again when retrying would replace a session. (after `ended-drafts.md`)
