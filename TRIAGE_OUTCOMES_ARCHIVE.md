@@ -84276,3 +84276,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   keys to the previous session, retain a draft or replay them later.
 - Execution: change `klspokqzpqozqvswuoopkxvtlmsunzqz`, bookmark `plan/new-tab-focus/01-outcome`,
   [#6913](https://github.com/scode/farhelm/pull/6913/changes).
+
+## delete-question-hides-other-computers-sandbox.md
+
+- Outcome: `fix spec+code`
+- Assessment: Code inspection confirms the reported behavior. The row indicates another helm. The question mentions lost
+  files but omits origin and possible active use elsewhere. It starts on Cancel. No live reproduction during triage.
+- Decision: On 2026-12-26, “Should Delete ask again if a sandbox reconnects while you’re deciding?” settled 2 items. The
+  maintainer chose “Update the warning and ask again — Show where the sandbox came from and its last known state. After
+  reconnecting, ask about deleting just the chosen sessions instead. Medium change.” Show the sandbox’s origin and last
+  known state at the decision. Update R-PQ18N, R-AGMPB. In the maintainer’s words, “Assuming this is reasonably
+  straightforward, otherwise it is not worth the complexity.”
+- Completion criteria: Name the other computer where known and explain that work may still be active elsewhere.
+  Distinguish last known state from live knowledge and keep Cancel as the default. Proceed only if reasonably
+  straightforward. If this requires substantial complexity, stop before implementing and report that it fell outside the
+  approved scope.
+- Execution: Delete shows the sandbox's origin and last known state and warns about possible use elsewhere.
+  Change `uqxnwzrsxyusstlzmxmztpkwomlnuvpz`, bookmark `plan/sandbox-origin/01-outcome`,
+  [#6911](https://github.com/scode/farhelm/pull/6911/changes).

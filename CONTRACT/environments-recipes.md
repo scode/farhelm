@@ -199,10 +199,11 @@ Tensorlake hosts in the tensorlake-hosts part.
   prefixes that nothing on this helm owns; a session-owned leftover with a host row stays in Hosts instead.
 - R-JMSXK: The repository's test-sandbox namespace farhelm-sbx- and sandboxes without Farhelm's reserved prefixes never
   appear in the list.
-- R-PQ18N: Each unowned sandbox shows its creation time when available, its state, and "from another helm" when its name
-  carries another helm's tag.
-- R-AGMPB: Delete asks plainly before terminating an unowned sandbox and deleting its snapshots, except any that a
-  recipe on this helm uses as its base.
+- R-PQ18N: Each unowned sandbox shows its creation time when available, last known state and "from another helm" when
+  its name carries another helm's tag. Carry the known origin and last known state into the Delete question.
+- R-AGMPB: Delete asks plainly before terminating an unowned sandbox and deleting its snapshots except any serving as a
+  recipe base on this helm. Start on Cancel, name the originating computer if known, give the last known state and warn
+  that work may still be active elsewhere.
 - R-7JSJ7: Farhelm never cleans up an unowned sandbox automatically.
 - R-JGA4K: Unfinished cleanup stays listed with its error and Retry cleanup (even across reopening Settings) until it
   succeeds or the helm restarts; running cleanup shows Cleaning up….
@@ -959,12 +960,18 @@ test:crates/farhelm-helm/src/tensorlake/orphans.rs::list_excludes_local_owners_a
 
 ### R-PQ18N: What each listed sandbox shows
 
+The tag identifies a helm. It does not give the computer's name.
+
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::rows_show_their_state_and_cleanup,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::delete_warns_about_another_helms_sandbox,
 test:crates/farhelm-helm/src/tensorlake/orphans.rs::list_excludes_local_owners_and_harness_and_marks_other_helms
 
 ### R-AGMPB: Deleting an unowned sandbox
 
+Use the selected row's state. The last discovery cannot tell the user whether the sandbox is still in use.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::delete_warns_about_another_helms_sandbox,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::delete_asks_sends_the_sandbox_and_reads_the_list_again,
 test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_sweeps_only_its_source_and_refuses_non_farhelm_names,
 test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_keeps_a_recipes_base_and_waits_for_recipes_it_can_read

@@ -493,9 +493,9 @@ fn a_superseded_read_can_retire_a_cached_discovery(cx: &mut TestAppContext) {
 
 // ---- Rows and Delete -----------------------------------------------------------------------------------------------
 
-/// R-PQ18N and R-JGA4K: each row "shows its creation time when available, its state, and **from another helm** when its
-/// name carries another helm's tag", and "Unfinished cleanup remains in the list with its error and **Retry cleanup**
-/// ... running cleanup shows **Cleaning up…**". These come from the helm's list, so they must show whatever the GUI did
+/// R-PQ18N and R-JGA4K: each row shows the last known state, creation time when available and
+/// **from another helm** for another helm's tag. Unfinished cleanup shows its error and **Retry cleanup**.
+/// Running cleanup shows **Cleaning up…**. These come from the helm's list, so they must show whatever the GUI did
 /// before. Specified: a row's details are its state, "from another helm" when so marked and its creation time to the
 /// second in the viewer's local time (the app's zone pinned an hour east of UTC here); a failed cleanup's row shows
 /// "Cleanup unfinished:" with the helm's reason and offers Retry cleanup; a running cleanup's row offers Cleaning up…,
@@ -545,10 +545,43 @@ fn rows_show_their_state_and_cleanup(cx: &mut TestAppContext) {
     assert_eq!(available(cx, "tensorlake-sandbox-sb-4-delete"), Some(false));
 }
 
+/// Another helm may still be using a sandbox that looks abandoned here. The question must repeat the
+/// tag warning and the selected row's escaped state without a new request or a claim of live knowledge.
+#[gpui::test]
+fn delete_warns_about_another_helms_sandbox(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let read = show_with_key(&mut helm, cx);
+    let mut other = sandbox("sb-2", "farhelm-host-zzzz-other-abcd");
+    other["from_another_helm"] = json!(true);
+    other["state"] = json!("running\u{202e}");
+    helm.reply(read.id, 200, Some(leftover_list(&[other], &[])));
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "tensorlake-sandbox-sb-2-details").as_deref(),
+        Some("running<U+202E> · from another helm")
+    );
+    click_in_view(cx, "tensorlake-sandbox-sb-2-delete");
+    let shown = painted(cx);
+    assert!(
+        shown.contains(
+            "This sandbox is from another helm and may still be in use on another computer."
+        ),
+        "{shown}"
+    );
+    assert_eq!(
+        label_of(cx, "tensorlake-sandboxes-question-state").as_deref(),
+        Some("Last known state: running<U+202E>")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    click_in_view(cx, "prompt-cancel");
+    assert_eq!(sent(&mut helm), [], "asking and cancelling send nothing");
+}
+
 /// The question is the user's only consent to losing a sandbox this helm doesn't own, so it must say what goes and that
 /// a base of this helm's recipes stays (R-AGMPB). The helm answers a Delete at its bound saying the cleanup carries on,
-/// which only a fresh read of the list shows. Specified:
-/// Delete asks "Delete sandbox <name>?" with focus on Cancel and sends nothing; Cancel closes it with nothing sent;
+/// which only a fresh read of the list shows. On retry the question must keep the failure reason visible.
+/// Even without a foreign tag, Delete warns of possible use elsewhere and shows the last known state.
+/// It starts on Cancel and sends nothing. Cancel closes it with nothing sent.
 /// Delete sandbox sends `DELETE /api/tensorlake/orphans/<id>`, and while it is out Refresh and the row's Delete are
 /// busy, the Delete holding focus again once the question has answered (a disabled one would have dropped it); the
 /// helm's 504 shows its words under the list and reads the list again, which then shows the row cleaning up and moves
@@ -559,16 +592,21 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     let read = show_with_key(&mut helm, cx);
     let other = sandbox("sb-2", "farhelm-host-k7q2-other-efgh");
-    let listed = [
-        sandbox("sb-1", "farhelm-host-k7q2-left-abcd"),
-        other.clone(),
-    ];
+    let listed = [sandbox("sb-1", "farhelm-host-untagged"), other.clone()];
     helm.reply(read.id, 200, Some(leftover_list(&listed, &[])));
     settle(cx);
 
     click_in_view(cx, "tensorlake-sandbox-sb-1-delete");
     let shown = painted(cx);
     assert!(shown.contains("Delete sandbox"), "{shown}");
+    assert!(
+        shown.contains("This sandbox may still be in use elsewhere."),
+        "{shown}"
+    );
+    assert_eq!(
+        label_of(cx, "tensorlake-sandboxes-question-state").as_deref(),
+        Some("Last known state: running")
+    );
     assert!(
         shown.contains(
             "Its files, sessions and snapshots will be deleted, except any snapshot that a recipe on this helm uses as \
@@ -607,7 +645,7 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
         Some(words)
     );
     let read = one_list_read(&mut helm);
-    let mut running = sandbox("sb-1", "farhelm-host-k7q2-left-abcd");
+    let mut running = sandbox("sb-1", "farhelm-host-untagged");
     running["cleanup"] = json!({ "phase": "running" });
     helm.reply(read.id, 200, Some(leftover_list(&[other], &[running])));
     settle(cx);
@@ -624,7 +662,8 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
 
     click_in_view(cx, "tensorlake-sandboxes-refresh");
     let read = one_list_read(&mut helm);
-    let mut failed = sandbox("sb-1", "farhelm-host-k7q2-left-abcd");
+    let mut failed = sandbox("sb-1", "farhelm-host-untagged");
+    failed["state"] = json!("Cleanup unfinished");
     failed["cleanup"] = json!({ "phase": "failed", "reason": "snapshot cleanup blocked" });
     helm.reply(read.id, 200, Some(leftover_list(&[], &[failed])));
     settle(cx);
@@ -632,6 +671,10 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     assert!(
         !drawn(cx, "tensorlake-sandbox-sb-1-cleanup-error"),
         "the question takes the failed cleanup's line while it is open"
+    );
+    assert_eq!(
+        label_of(cx, "tensorlake-sandboxes-question-state").as_deref(),
+        Some("Cleanup unfinished: snapshot cleanup blocked")
     );
     click_in_view(cx, "prompt-confirm");
     let delete = sent(&mut helm);

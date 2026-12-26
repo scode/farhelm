@@ -69,10 +69,6 @@ consequences.
   killed for lack of memory, the agent and everything else in that session or shell tab is ended too, unlike in an SSH
   login, and nothing says that memory was the cause.
 
-- [`delete-question-hides-other-computers-sandbox.md`](delete-question-hides-other-computers-sandbox.md) — With one
-  Tensorlake project used from two computers, Settings lists the other computer's working sandboxes among leftovers, and
-  the Delete question does not say that another Farhelm may be using them (`settings/tensorlake_sandboxes.rs:324`).
-
 - [`restart-replace-discards-sessions-unasked.md`](restart-replace-discards-sessions-unasked.md) — One click on
   Restart/Replace deletes every marked session that can't resume and starts an empty one in its place. Unless one of
   them has an open terminal tab, nothing asks or says which ones, though a single session's Replace asks first.
