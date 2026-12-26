@@ -264,10 +264,12 @@ fn hover_help(
     availability: Availability,
 ) -> HoverHelp {
     let words = match action {
-        Action::Stop => format!(
-            "Stop the {} and close its terminal tabs",
-            crate::session_list::stop::program_word(row)
-        ),
+        Action::Stop => {
+            return stop::stop_warnings(format!(
+                "Stop the {} and close its terminal tabs",
+                crate::session_list::stop::program_word(row)
+            ));
+        }
         Action::Restart => {
             return restart_help(
                 restart::hover_help(row, "header-restart-help"),
@@ -284,8 +286,8 @@ fn hover_help(
         }
     };
     match action {
-        Action::Stop | Action::Replace | Action::Delete => stop::cleanup_help(words),
-        Action::Clone | Action::Restart => HoverHelp::tooltip(words),
+        Action::Replace | Action::Delete => stop::cleanup_help(words),
+        Action::Stop | Action::Clone | Action::Restart => HoverHelp::tooltip(words),
     }
 }
 
@@ -1092,13 +1094,13 @@ fn action_button(
         (Some(blocker), _, _) if blocker != Blocker::RestartUnavailable => {
             HoverHelp::tooltip(blocker.reason())
         }
-        (_, SessionAction::StopAndSuspend, Some(environment)) => stop::cleanup_help(
+        (_, SessionAction::StopAndSuspend, Some(environment)) => stop::stop_warnings(
             environment
                 .ui
                 .stop_and_suspend_help(environment::stop_target(row)),
         ),
         (_, SessionAction::Stop, Some(environment)) => {
-            stop::cleanup_help(environment.ui.stop_help())
+            stop::stop_warnings(environment.ui.stop_help())
         }
         // An environment Delete always asks. Its help names the lane the question will offer.
         (_, SessionAction::Delete, Some(environment)) => stop::cleanup_help(format!(

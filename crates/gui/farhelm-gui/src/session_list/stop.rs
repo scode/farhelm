@@ -55,11 +55,31 @@ use crate::session;
 /// ask no question, so put the warning in the control's help. Use paragraphs to keep the last
 /// sentence visible and expose the same warning to screen readers (R-VVCRW).
 pub(crate) fn cleanup_help(words: impl Into<SharedString>) -> HoverHelp {
+    HoverHelp::paragraphs(cleanup_paragraphs(words))
+}
+
+/// The help of every Stop, alone or with a suspend, of one session or of all the marked ones: the background-job
+/// warning and the shared tmux server's (R-XEDC6). The first paragraph can differ because Stop and suspend also explains
+/// what happens to the environment.
+pub(crate) fn stop_warnings(action: impl Into<SharedString>) -> HoverHelp {
+    let [action, jobs] = cleanup_paragraphs(action);
     HoverHelp::paragraphs([
+        action,
+        jobs,
+        HostSentence::new("stop-tmux").text(
+            "If a tmux server first started in a session or one of its tabs, stopping that session \
+             can end the server and work you started in it from another login.",
+        ),
+    ])
+}
+
+/// What an action does, then the background jobs it can stop: the start of every such control's help.
+fn cleanup_paragraphs(words: impl Into<SharedString>) -> [HostSentence; 2] {
+    [
         HostSentence::new("session-cleanup-action").text(words),
         HostSentence::new("session-cleanup-jobs")
             .text("This action can stop background jobs even after the agent or shell exits."),
-    ])
+    ]
 }
 
 /// The menu's Stop item's hover help. In a sandbox or container the item's description line says something else: what

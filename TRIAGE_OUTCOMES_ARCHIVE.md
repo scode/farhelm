@@ -84390,3 +84390,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   choice. Launching by name uses the intrinsic default for omitted settings. Keep the checkbox behavior.
 - Execution: change `vpxvkqqmspzzqtzmllrrmvuvuwoptrlv`, bookmark `plan/template-mode-help/01-outcome`
   [#6927](https://github.com/scode/farhelm/pull/6927/changes).
+
+## tab-end-kills-users-tmux-server.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. A shared server first started in Farhelm can still belong to that session.
+  Losing it can end later work from other logins. Some migrated jobs can survive. No live reproduction.
+- Decision: On 2026-12-26, “When Restart or Delete can stop a program you left running, should Farhelm warn you or check
+  first?” settled 6 items. The maintainer chose “Warn about all six — Explain cancellation, suspension, Restart,
+  deleting an ended session, shell exit and shared programs in help and existing questions. Keep current cleanup. Medium
+  change.” Explain how ending one session can affect work started elsewhere. Update R-XEDC6, R-WYGMZ, R-XV11R, R-T55JR.
+  In the maintainer’s words, “As long as "warning" here means spelling out the consequences and not adding a separate
+  dialogue that gets in your way, that's what. If that's what you mean by "warn about all six," we need to talk more. If
+  "warn about all six" just means clarifying in the appropriate place what's going to happen, without adding an
+  additional dialogue in your face, let's go.”
+- Completion criteria: Explain in existing help that a shared tmux server first started in a Farhelm session or tab can
+  end with it, including work added from another login. Keep ownership rules unchanged. Change wording only. No
+  additional dialog, job tracking or change to cleanup.
+- Execution: change `zyknvktvtsyuxqzkqulyqllluvkwpszk`, bookmark `plan/shared-job-lifetime/01-outcome`
+  [#6925](https://github.com/scode/farhelm/pull/6925/changes)

@@ -6681,7 +6681,7 @@ fn the_delete_shortcut_closes_the_shown_tab_on_a_mac_and_deletes_elsewhere(
 /// New terminal names its shortcut in its hover help, as the header's Delete does, so a mouse user learns the chord
 /// without opening the Keyboard shortcuts dialog (R-C1C20). The same help warns about detached jobs before the
 /// user starts one, since exiting the shell closes the tab without a question (R-X6VMT).
-/// The first paragraph ends with the platform shortcut. The second warns that shell exit can stop detached jobs.
+/// Keep the shortcut and both warnings, including the risk to work added from another login.
 #[gpui::test]
 fn new_terminal_names_its_shortcut(cx: &mut TestAppContext) {
     let window = open(cx, snapshot(&[]));
@@ -6696,7 +6696,9 @@ fn new_terminal_names_its_shortcut(cx: &mut TestAppContext) {
         help,
         Some(format!(
             "Open a new shell tab in this session's folder ({})\n\n\
-             Exiting the new tab's shell can stop even detached jobs started in it.",
+             Exiting the new tab's shell can stop even detached jobs started in it.\n\n\
+             If a tmux server first starts in the new tab, closing the tab or exiting its shell \
+             can end the server and work you started in it from another login.",
             crate::actions::NEW_TERMINAL_TAB_SHORTCUT_NAME
         ))
     );

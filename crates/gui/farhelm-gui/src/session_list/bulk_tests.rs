@@ -3679,8 +3679,14 @@ fn bulk_stop_rechecks_the_host_before_asking_or_sending(cx: &mut TestAppContext)
     assert_eq!(
         hover_help(cx, STOP_ID).as_deref(),
         Some(
-            crate::session_list::menu_tests::with_cleanup_warning(super::bulk::STOP_HELP).as_str()
-        )
+            format!(
+                "{}\n\n{}",
+                super::bulk::STOP_HELP,
+                super::environment_tests::STOP_WARNINGS
+            )
+            .as_str()
+        ),
+        "Stop asks nothing here, so its help warns about jobs and a shared tmux server (R-XEDC6)"
     );
     let position = test_support::center(cx, STOP_ID);
     let owned_host = registry(&environment_host(Provider::Sandbox, connected()));

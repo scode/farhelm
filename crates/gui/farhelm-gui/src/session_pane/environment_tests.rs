@@ -93,7 +93,10 @@ fn the_header_suspends_and_resumes_beside_stop(cx: &mut TestAppContext) {
     assert_eq!(
         hover_help(cx, "session-header-stop").as_deref(),
         Some(
-            "Stop this session's agent, then suspend the whole sandbox. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits."
+            "Stop this session's agent, then suspend the whole sandbox. Other sessions freeze until Resume.\n\n\
+             This action can stop background jobs even after the agent or shell exits.\n\n\
+             If a tmux server first started in a session or one of its tabs, stopping that session \
+             can end the server and work you started in it from another login."
         )
     );
 
