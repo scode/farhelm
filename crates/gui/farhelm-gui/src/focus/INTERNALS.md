@@ -17,8 +17,9 @@ guards around closing layers, how the keystroke interceptor orders its work, and
   control.
 - R-X3YRT: Key presses count toward "the user moved on" before any binding runs, and keys an input method takes count
   when the platform reports them.
-- R-B6QNX: After Escape closes the last layer or cancels voice dictation, the interceptor swallows a second Escape
-  within 500 ms inclusive. A fresh Escape can still dismiss a layer that stayed open or opened in the meantime.
+- R-B6QNX: After Escape closes the last dialog or menu (a direct agent's slash menu included, a link display not) or
+  cancels voice dictation, the interceptor swallows a second Escape within 500 ms inclusive. A fresh Escape can still
+  dismiss a layer that takes focus and stayed open or opened in the meantime.
 - R-TJPYT: A held key counts only where it was first pressed: once focus has moved, its repeats do nothing until a fresh
   press or a click, except for keys that walk through controls and shortcuts that repeat across tabs (detail).
 - R-WDPFA: A key press is recorded before anything acts on it.
@@ -124,15 +125,19 @@ enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_
 
 ### R-B6QNX: The after-close Escape guard
 
-When Escape cancels active dictation (opening or listening), arm the same guard as when it closes the last layer.
+When Escape cancels active dictation (opening or listening), arm the same guard as when it closes the last dialog or
+menu. A direct agent's slash menu counts as a menu although it takes no focus. After any other layer that takes no
+focus, such as a link display, only the held key is swallowed (R-6V6DF).
 
 Beyond R-REG31 (the half-second Escape guard): the keystroke interceptor swallows the second tap, and the 500 ms window
-(`CLOSING_REPEAT`) includes its endpoint. A fresh Escape can still dismiss the next layer if one stayed open or opened
-in the meantime.
+(`CLOSING_REPEAT`) includes its endpoint. A fresh Escape can still dismiss the next layer if one that takes focus stayed
+open or opened in the meantime.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
-test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_quick_escape_after_a_link_display_still_interrupts
 
 ### R-TJPYT: Held keys never cross a handoff
 

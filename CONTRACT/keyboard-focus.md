@@ -518,13 +518,15 @@ directly integrated agent from an accidental retraction or interrupt.
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_guard_survives_modifier_release,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
-test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal
+test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn
 
 ### R-RPNXY: Escape closes one layer at a time
 
 The half-second guard of R-REG31 applies only once the last one has closed.
 
-enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_held_escape_closes_one_list_and_keeps_the_launcher
 
 ### R-M8STH: Escape on a header question returns to the terminal
 

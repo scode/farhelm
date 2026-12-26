@@ -289,7 +289,8 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_t
 test:crates/gui/farhelm-gui/src/layers_tests.rs::escape_closes_a_menu_over_a_dialog_and_leaves_the_dialog,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_that_may_not_be_dismissed_ignores_escape,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_idle_escape_in_an_empty_editor_still_closes_a_tooltip,
-test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popovers_dismissal_hook_is_asked_by_escape_and_by_no_other_close
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popovers_dismissal_hook_is_asked_by_escape_and_by_no_other_close,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_held_escape_closes_one_list_and_keeps_the_launcher
 
 ### R-DBKX9: The dismissal hook
 

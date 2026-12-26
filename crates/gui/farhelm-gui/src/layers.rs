@@ -337,6 +337,9 @@ pub type DismissHook = Rc<dyn Fn(&mut Window, &mut App) -> Dismissal>;
 pub enum Dismissal {
     /// Close the layer, as a dismissal does without a hook.
     Close,
+    /// Close a layer that takes no focus but counts as a menu: after Escape, a quick second one goes nowhere unless a
+    /// layer that takes focus is still open. For a direct agent's slash menu (R-B6QNX).
+    CloseMenu,
     /// Keep it open: it is busy with work it must not lose, or it has just asked the user what to do (and closes itself
     /// later, through [`close`], if the answer says so).
     Stay,
@@ -1017,8 +1020,8 @@ impl Popover {
     ///
     /// No other close asks (R-KB711): not a press outside the popover, not focus or Tab leaving it, not its anchor
     /// going, its owner's [`close`], the layer it was opened from closing, or a reset ([`close_all`]). So an owner that
-    /// must tell Escape from the rest can note it in the hook and answer [`Dismissal::Close`], as a direct agent's
-    /// slash-command menu does: only Escape gives up the command picked in it (R-51AQN).
+    /// must tell Escape from the rest can note it in the hook, as a direct agent's slash-command menu
+    /// does: only Escape gives up the command picked in it (R-51AQN).
     pub fn on_dismiss(mut self, hook: DismissHook) -> Self {
         self.on_dismiss = Some(hook);
         self
@@ -1620,7 +1623,7 @@ enum CloseCause {
 /// of the key press that closed it the focus coordinator swallows (see [`focus::return_to`]): for `Closed` and
 /// `Dismissed`, the press's held repeats (except Enter) and a fresh Escape within the repeat interval if no layer
 /// remains open or opens next. For `TabbedOut`, only held repeats can be swallowed. A close that
-/// returns no focus swallows nothing, which is always so for `Left`.
+/// returns no focus swallows nothing, which is always so for `Left`, unless Escape dismissed a layer that takes none.
 fn close_as(id: LayerId, why: CloseCause, window: &mut Window, cx: &mut App) {
     close_taking(why, window, cx, |layers| {
         let closing = layer_branch(layers, id)?;
@@ -1708,14 +1711,16 @@ fn close_taking(
     let Some(closed) = closed else {
         return;
     };
-    // A hover preview leaves focus on its trigger, so there is no focus return to remember the dismissal key.
-    // Record it here to keep a held Escape from going on to dismiss the parent.
+    // A layer that takes no focus has none to return, so nothing below remembers the Escape that closed it. Note it
+    // here, or its held repeats go on to dismiss the layer underneath (R-X7RG1). Only the repeats: a fresh Escape may
+    // close that one at once (R-RPNXY). [`dismiss`] adds the rest for a menu. A submenu that hover opened counts only
+    // while its trigger has focus.
     if why == CloseCause::Dismissed
         && closed.iter().any(|layer| {
             !layer.takes_focus
-                && layer.kind.is_submenu()
-                && matches!(&layer.returns_to, focus::ReturnTo::Control(trigger)
-                    if trigger.is_focused(window))
+                && (!layer.kind.is_submenu()
+                    || matches!(&layer.returns_to, focus::ReturnTo::Control(trigger)
+                        if trigger.is_focused(window)))
         })
     {
         focus::note_closing(true, window, cx);
@@ -1859,8 +1864,11 @@ pub fn dismiss(id: LayerId, window: &mut Window, cx: &mut App) {
         return;
     };
     let dismissal = hook.map_or(Dismissal::Close, |hook| hook(window, cx));
-    if dismissal == Dismissal::Close && is_open(id, window, cx) {
+    if dismissal != Dismissal::Stay && is_open(id, window, cx) {
         close_as(id, CloseCause::Dismissed, window, cx);
+        if dismissal == Dismissal::CloseMenu {
+            focus::note_closing(false, window, cx); // Replaces the close's own note, which remembers only the held key.
+        }
     }
 }
 

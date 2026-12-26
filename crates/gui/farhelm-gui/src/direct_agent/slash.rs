@@ -1422,7 +1422,7 @@ impl Slash {
         let by_escape = self.dismissed_by_escape.clone();
         let hook: DismissHook = Rc::new(move |_, _| {
             by_escape.set(true);
-            Dismissal::Close
+            Dismissal::CloseMenu
         });
         self.layer = layers::open_popover(
             Popover::floating(menu, container, anchor).on_dismiss(hook),
