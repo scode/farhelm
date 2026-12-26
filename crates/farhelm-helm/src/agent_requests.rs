@@ -3745,22 +3745,15 @@ async fn write_template_for_agent(
     } else {
         crate::templates::Precondition::Unchanged(expected_template)
     };
-    if !crate::templates::store_template(state, template.clone(), unchanged).await? {
+    let Some(template) = crate::templates::store_template(state, template, unchanged).await? else {
         return Err(if changes_bindings {
             template_or_shortcuts_changed()
         } else {
             template_changed()
         });
-    }
+    };
     let bindings = TemplateBindings::from_preferences(&state.store.preferences().await?);
     let mut listed = farhelm_proto::AgentTemplate::listed(&template, shown_host);
-    // The writer normalizes its owned clone; this reply must describe that
-    // saved definition too. Validate before normalizing so an orphan Base
-    // is refused rather than silently becoming an empty template.
-    listed.fields.name_kind = listed
-        .fields
-        .name_kind
-        .filter(|kind| *kind == farhelm_proto::launcher::TemplateNameKind::Fixed);
     listed.quick_launch = bindings.quick_launch.as_deref() == Some(template.name.as_str());
     listed.key = bindings
         .keys

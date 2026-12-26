@@ -96,6 +96,10 @@ nothing here is a current rule.
 - 2026-12-26 (R-MDN9D, R-QWZHF): under the `template-validation-and-stacking` plan even an agent's shortcut-only edit
   must pass the value check before approval, since it saves the whole template. The store still accepts the previous
   values so Undo can restore them.
+- 2026-12-26 (R-HQ281, R-Y9CTY): template renames got one atomic route, `POST /api/template-rename`, with both names in
+  the JSON body, so a stored name holding `/` or `\` needs no query form. A fixed `rename` segment under
+  `/api/templates/` would shadow `PUT` and `DELETE` of a template named `rename`. The change follows the maintainer's
+  TODO entry from plan `templates-apply-what-they-show`, planned in `atomic-template-rename`.
 
 ## Composer and repository history
 

@@ -1779,6 +1779,122 @@ async fn a_template_saved_outside_the_channel_reaches_an_idle_connected_ui() {
     assert_eq!(template.fields.prompt.as_deref(), Some("review this"));
 }
 
+/// The editor can adopt the new name as soon as the reply arrives. Both
+/// collections must already reflect the rename by then (R-6XCCZ), even
+/// for a name the UI channel refuses in a path (R-B39R9).
+#[farhelm_testtrace::test]
+async fn template_rename_pushes_the_catalog_and_shortcuts_before_reply() {
+    use farhelm_proto::launcher::LaunchTemplate;
+    use farhelm_proto::ui_channel::Preferences;
+    use serde_json::json;
+
+    let mut harness = rest_harness::idle_helm().await;
+    harness
+        .store
+        .put_launch_template(LaunchTemplate {
+            name: "web/api".into(),
+            fields: Default::default(),
+        })
+        .await
+        .unwrap();
+    harness
+        .store
+        .update_preferences(
+            serde_json::from_value(json!({
+                "quick_launch_template":"web/api", "template_shortcuts":{"1":"web/api"}
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let addr = harness.serve().await;
+    let mut ws = WsTestClient::connect(addr, UI_CHANNEL).await;
+    let ServerMessage::Snapshot { collections } = recv_message(&mut ws).await else {
+        panic!("the first message is the snapshot");
+    };
+    let old: LaunchTemplate = entry_of(
+        snapshot_entries(&collections, Collection::Templates),
+        "web/api",
+    );
+    assert_eq!(old.name, "web/api");
+    let before: Preferences = entry_of(
+        snapshot_entries(&collections, Collection::Preferences),
+        PREFERENCES_KEY,
+    );
+    assert_eq!(before.quick_launch_template.as_deref(), Some("web/api"));
+    assert_eq!(before.template_shortcuts["1"], "web/api");
+
+    let body = json!({"from":"web/api", "to":"web-api", "fields":{"prompt":"review"}});
+    send_message(
+        &mut ws,
+        &command(1, "POST", "/api/template-rename", Some(body)),
+    )
+    .await;
+    // A feed pass can straddle the commit, so either change may arrive
+    // first. Never skip a reply while looking for the second one.
+    let (mut catalog, mut shortcuts) = (false, false);
+    loop {
+        match recv_message(&mut ws).await {
+            ServerMessage::Changes(changes) if changes.collection == Collection::Templates => {
+                assert_eq!(changes.remove, ["web/api"]);
+                let saved: LaunchTemplate = entry_of(&changes.upsert, "web-api");
+                assert_eq!(saved.fields.prompt.as_deref(), Some("review"));
+                catalog = true;
+            }
+            ServerMessage::Changes(changes) if changes.collection == Collection::Preferences => {
+                let after: Preferences = entry_of(&changes.upsert, PREFERENCES_KEY);
+                assert_eq!(after.quick_launch_template.as_deref(), Some("web-api"));
+                assert_eq!(after.template_shortcuts["1"], "web-api");
+                shortcuts = true;
+            }
+            ServerMessage::Reply(reply) => {
+                assert_eq!((reply.id, reply.status), (1, 200), "{:?}", reply.body);
+                assert!(
+                    catalog && shortcuts,
+                    "before reply: catalog={catalog}, shortcuts={shortcuts}"
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A channel command rechecks collections even without a feed bump.
+/// Only an external rename tests that the handler wakes an idle UI (R-3FF5Q).
+#[farhelm_testtrace::test]
+async fn template_rename_over_http_reaches_an_idle_connected_ui() {
+    let mut harness = rest_harness::idle_helm().await;
+    harness
+        .store
+        .put_launch_template(farhelm_proto::launcher::LaunchTemplate {
+            name: "old".into(),
+            fields: Default::default(),
+        })
+        .await
+        .unwrap();
+    let addr = harness.serve().await;
+    let mut ws = WsTestClient::connect(addr, UI_CHANNEL).await;
+    let ServerMessage::Snapshot { collections } = recv_message(&mut ws).await else {
+        panic!("the first message is the snapshot");
+    };
+    assert_eq!(
+        snapshot_entries(&collections, Collection::Templates)[0].key,
+        "old"
+    );
+    let status = http(
+        &harness,
+        "POST",
+        "/api/template-rename",
+        serde_json::json!({"from":"old","to":"new","fields":{}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let changes = changes_of(&mut ws, Collection::Templates).await;
+    assert_eq!(changes.remove, ["old"]);
+    assert_eq!(changes.upsert[0].key, "new");
+}
+
 /// Why: a template stored under a name holding a slash could not be deleted
 /// or saved from the app, because the channel refuses a path segment that
 /// encodes one ([`an_encoded_separator_is_refused_without_being_routed`]), and

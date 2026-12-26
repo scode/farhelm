@@ -1,8 +1,7 @@
-//! The helm's launch templates API (R-CYBYP):
-//! `GET /api/templates`, `PUT /api/templates/{name}` and
-//! `DELETE /api/templates/{name}`, with `PUT` and
-//! `DELETE /api/templates?name=` for a stored name holding `/` or `\`,
-//! which the UI channel refuses in a path (R-HQ281). Both forms do the same.
+//! The helm's launch templates API (R-HQ281). `GET /api/templates` lists
+//! the catalog. PUT and DELETE take the name in the path or, for names
+//! with separators, in the query (R-B39R9). `POST /api/template-rename`
+//! takes both names in the body and is exclusive to the GUI.
 //!
 //! Templates belong to the helm, one catalog for every host it manages. The
 //! helm checks a template's shape when storing it, including refusing a
@@ -10,9 +9,8 @@
 //! command may declare (R-MDN9D). Older definitions are listed as stored
 //! so the user can fix or delete them. Whether the other fields apply is decided
 //! when it is applied, against the launcher as it is then
-//! (`farhelm_proto::launcher::apply_template`). Writes come from these routes
-//! and from an agent's `farhelm agent template` verbs, which share
-//! [`store_template`] and [`remove_template`] with them; an agent's write
+//! (`farhelm_proto::launcher::apply_template`). PUT and DELETE share
+//! [`store_template`] and [`remove_template`] with the agent verbs. An agent's write
 //! waits for the user's approval first, because a template can carry a
 //! command line every host the helm manages may later run (R-XNJQT).
 
@@ -20,9 +18,13 @@ use std::sync::Arc;
 
 use axum::extract::{Path as AxPath, Query, State};
 use axum::response::{IntoResponse, Response};
-use farhelm_proto::launcher::{LaunchTemplate, TemplateFields, check_template_shape};
+use farhelm_proto::ErrorKind;
+use farhelm_proto::launcher::{
+    LaunchTemplate, RenameTemplateRequest, TemplateFields, check_new_template_name,
+    check_template_shape,
+};
 
-use crate::{AppState, http_error};
+use crate::{AppState, SupervisorError, http_error, store::RenameLaunchTemplateOutcome};
 
 /// What `GET /api/templates` answers with.
 #[derive(Debug, serde::Serialize)]
@@ -69,32 +71,62 @@ pub(crate) async fn put_template_by_query(
 /// Save the template a `PUT` names, by either form of the route.
 ///
 /// The URL is the name's only authority, so a body cannot redirect a write
-/// to another template; the body is the fields alone. Last write wins
-/// (R-RDBA3 wants no concurrency check for the GUI's writes; only an
-/// agent's write carries a [`Precondition`]). A saved write bumps the fleet
-/// feed (in [`store_template`], which agent writes share), and the UI channel
-/// pushes the changed catalog to the connected GUI on that bump.
-async fn put_named(state: &Arc<AppState>, name: String, mut fields: TemplateFields) -> Response {
-    // The reply describes the saved definition, including retirement of an
-    // old client's trust field, rather than echoing unsaved request content.
-    fields.workspace_trust = None;
-    let mut template = LaunchTemplate { name, fields };
-    match store_template(state, template.clone(), Precondition::None).await {
-        Ok(_) => {
-            template.fields.name_kind = template
-                .fields
-                .name_kind
-                .filter(|kind| *kind == farhelm_proto::launcher::TemplateNameKind::Fixed);
+/// to another template. Last write wins (R-RDBA3).
+async fn put_named(state: &Arc<AppState>, name: String, fields: TemplateFields) -> Response {
+    match store_template(state, LaunchTemplate { name, fields }, Precondition::None).await {
+        Ok(Some(template)) => axum::Json(template).into_response(),
+        Ok(None) => unreachable!("an unconditional PUT has no precondition to fail"),
+        Err(error) => http_error(error),
+    }
+}
+
+/// Rename only an existing template and never replace another (R-HQ281).
+/// Only the destination is a new name (R-Y9CTY). This HTTP-only path
+/// relies on the router to own both commit and notification through
+/// disconnects (R-S6GA7, R-448M9).
+pub(crate) async fn rename_template(
+    State(state): State<Arc<AppState>>,
+    axum::Json(RenameTemplateRequest { from, to, fields }): axum::Json<RenameTemplateRequest>,
+) -> Response {
+    let refuse =
+        |kind, message: &str| http_error(SupervisorError::helm(kind, message.into()).into());
+    if from == to {
+        return refuse(
+            ErrorKind::InvalidRequest,
+            "The new template name must be different from the current name.",
+        );
+    }
+    if let Err(message) = check_new_template_name(&to) {
+        return refuse(ErrorKind::InvalidRequest, &message);
+    }
+    let mut template = LaunchTemplate { name: to, fields };
+    if let Err(error) = normalize_and_check_template(&mut template) {
+        return http_error(error);
+    }
+    match state
+        .store
+        .rename_launch_template(from, template.name.clone(), template.fields.clone())
+        .await
+    {
+        Ok(RenameLaunchTemplateOutcome::Renamed) => {
+            state.manager.events().bump();
             axum::Json(template).into_response()
         }
+        Ok(RenameLaunchTemplateOutcome::SourceNotFound) => refuse(
+            ErrorKind::NotFound,
+            "The original template no longer exists.",
+        ),
+        Ok(RenameLaunchTemplateOutcome::TargetExists) => refuse(
+            ErrorKind::Conflict,
+            "Another template already uses that name.",
+        ),
         Err(error) => http_error(error),
     }
 }
 
 /// What a template write or delete requires of the template it replaces.
 pub(crate) enum Precondition {
-    /// Nothing: last write wins. The GUI's editor and its delete button,
-    /// which R-RDBA3 wants without a concurrency check.
+    /// Last write wins for the GUI's PUT and DELETE (R-RDBA3).
     None,
     /// The template of that name must still be exactly this (`None`: no
     /// template has the name). An agent's write verbs, which the user
@@ -110,24 +142,12 @@ pub(crate) enum Precondition {
     },
 }
 
-/// Store `template`, creating or replacing it, and announce the change: the
-/// one write path for templates, shared by the GUI's editor (`PUT`) and an
-/// agent's `farhelm agent template create`/`edit` (R-EAS4J: agent template
-/// writes go through the same path as the GUI's template editor). Reports whether it
-/// wrote, which is `false` only when `precondition` no longer held.
-///
-/// The shape is checked first, and a bad one is the API's typed 400. The write
-/// and its change hint run in a detached task, so a request dropped after the
-/// commit still bumps the hint, like every other helm write. Retired trust
-/// is removed only from the new definition; an approval's raw precondition
-/// must still match the exact older stored definition.
-pub(crate) async fn store_template(
-    state: &Arc<AppState>,
-    mut template: LaunchTemplate,
-    precondition: Precondition,
-) -> anyhow::Result<bool> {
+/// PUT, rename and agent writes all store and return the same checked
+/// shape (R-MDN9D, R-2ZF2Q, R-E1FN4). Only normalize the new fields.
+/// An approval still compares against the raw stored definition.
+fn normalize_and_check_template(template: &mut LaunchTemplate) -> anyhow::Result<()> {
     template.fields.workspace_trust = None;
-    check_template_shape(&template).map_err(|message| {
+    check_template_shape(template).map_err(|message| {
         anyhow::Error::new(crate::SupervisorError::helm(
             farhelm_proto::ErrorKind::InvalidRequest,
             message,
@@ -139,11 +159,24 @@ pub(crate) async fn store_template(
         .fields
         .name_kind
         .filter(|kind| *kind == farhelm_proto::launcher::TemplateNameKind::Fixed);
+    Ok(())
+}
+
+/// Create or replace for PUT and agent writes (R-QWZHF). Return the saved
+/// definition, or `None` only if the agent's precondition no longer holds.
+/// The write and its notification share a task even outside HTTP (R-PPPBX).
+pub(crate) async fn store_template(
+    state: &Arc<AppState>,
+    mut template: LaunchTemplate,
+    precondition: Precondition,
+) -> anyhow::Result<Option<LaunchTemplate>> {
+    normalize_and_check_template(&mut template)?;
     // Agent-relay callers do not pass through HTTP ownership. This shared
     // write-plus-announcement also preserves its JoinError-to-error mapping;
     // the router's panic-resuming task cannot replace it.
     let task_state = Arc::clone(state);
     tokio::spawn(async move {
+        let saved = template.clone();
         let wrote = match precondition {
             Precondition::None => {
                 task_state.store.put_launch_template(template).await?;
@@ -174,7 +207,7 @@ pub(crate) async fn store_template(
         if wrote {
             task_state.manager.events().bump();
         }
-        Ok::<_, anyhow::Error>(wrote)
+        Ok::<_, anyhow::Error>(wrote.then_some(saved))
     })
     .await
     .map_err(|error| anyhow::Error::new(error).context("template write task panicked"))?
@@ -568,33 +601,168 @@ mod tests {
             let mut stale = old.clone();
             stale.workspace_trust = None;
             assert!(
-                !super::store_template(
+                super::store_template(
                     &harness.state,
                     replacement.clone(),
                     super::Precondition::Unchanged(Some(Box::new(stale)))
                 )
                 .await
-                .unwrap(),
+                .unwrap()
+                .is_none(),
                 "a precondition differing only in retired trust is still stale"
             );
             assert_eq!(
                 harness.store.launch_templates().await.unwrap()[0].fields,
                 old
             );
-            assert!(
-                super::store_template(
-                    &harness.state,
-                    replacement,
-                    super::Precondition::Unchanged(Some(Box::new(old)))
-                )
-                .await
-                .unwrap()
-            );
+            let saved = super::store_template(
+                &harness.state,
+                replacement,
+                super::Precondition::Unchanged(Some(Box::new(old))),
+            )
+            .await
+            .unwrap()
+            .expect("the original approval still matches");
             let stored = harness.store.launch_templates().await.unwrap();
+            assert_eq!(stored[0], saved);
             assert_eq!(stored[0].fields.workspace_trust, None);
             assert_eq!(stored[0].fields.name.as_deref(), Some("review"));
             assert_eq!(stored[0].fields.command.as_deref(), Some("echo old"));
         }
+    }
+
+    /// A rename saves the draft, including explicit resets, with the same
+    /// normalization as PUT. Old names need no path encoding (R-HQ281).
+    #[farhelm_testtrace::test]
+    async fn template_rename_saves_the_normalized_draft_even_from_a_legacy_name() {
+        use axum::http::StatusCode;
+        use serde_json::json;
+
+        let harness = rest_harness::idle_helm().await;
+        for from in ["ordinary", "web/api", "web\\api", "web api"] {
+            let old = super::LaunchTemplate {
+                name: from.into(),
+                fields: Default::default(),
+            };
+            harness
+                .store
+                .put_launch_template(old.clone())
+                .await
+                .unwrap();
+            assert_eq!(harness.store.launch_templates().await.unwrap(), [old]);
+            let body = json!({
+                "from": from,
+                "to": "web-api",
+                "fields": {
+                    "name": "review",
+                    "name_kind": "base",
+                    "workspace_trust": true,
+                    "model": null
+                }
+            });
+            let (status, saved) =
+                request(&harness, "POST", "/api/template-rename", Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert_eq!(
+                saved,
+                json!({"name":"web-api","fields":{"name":"review","model":null}})
+            );
+            let (_, listed) = request(&harness, "GET", "/api/templates", None).await;
+            assert_eq!(listed["templates"], json!([saved]));
+            assert!(
+                harness
+                    .store
+                    .delete_launch_template("web-api".into())
+                    .await
+                    .unwrap()
+            );
+        }
+    }
+
+    /// The GUI can have stale data or send invalid fields. Refuse the
+    /// entire rename before it changes either name (R-HQ281, R-Y9CTY).
+    #[farhelm_testtrace::test]
+    async fn template_rename_refuses_invalid_requests_and_stale_names() {
+        use axum::http::StatusCode;
+        use serde_json::json;
+
+        let harness = rest_harness::idle_helm().await;
+        for name in ["old", "other"] {
+            let (status, _) = request(
+                &harness,
+                "PUT",
+                &format!("/api/templates/{name}"),
+                Some(json!({"prompt":name})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        let rows = harness.store.launch_templates().await.unwrap();
+        assert_eq!(
+            rows.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["old", "other"]
+        );
+        for (from, to, fields, expected) in [
+            ("old", "old", json!({}), StatusCode::BAD_REQUEST),
+            ("old", "bad name", json!({}), StatusCode::BAD_REQUEST),
+            ("old", "web/api", json!({}), StatusCode::BAD_REQUEST),
+            ("old", "web\\api", json!({}), StatusCode::BAD_REQUEST),
+            (
+                "old",
+                "new",
+                json!({"name_kind":"base"}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "old",
+                "new",
+                json!({"command":"tool '{cwd}'"}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "old",
+                "new",
+                json!({"agent":"cursor"}),
+                StatusCode::BAD_REQUEST,
+            ),
+            ("missing", "new", json!({}), StatusCode::NOT_FOUND),
+            ("old", "other", json!({}), StatusCode::CONFLICT),
+        ] {
+            let body = json!({"from":from,"to":to,"fields":fields});
+            let (status, reason) =
+                request(&harness, "POST", "/api/template-rename", Some(body.clone())).await;
+            assert_eq!(status, expected, "{body} returned {reason}");
+            if status == StatusCode::NOT_FOUND {
+                assert_eq!(reason, "The original template no longer exists.");
+            } else if status == StatusCode::CONFLICT {
+                assert_eq!(reason, "Another template already uses that name.");
+            }
+            assert_eq!(harness.store.launch_templates().await.unwrap(), rows);
+        }
+        let unknown = json!({"from":"old","to":"new","fields":{}, "unexpected":true});
+        let (status, reason) =
+            request(&harness, "POST", "/api/template-rename", Some(unknown)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reason}");
+        assert_eq!(harness.store.launch_templates().await.unwrap(), rows);
+    }
+
+    /// A literal action under /api/templates would shadow an ordinary
+    /// template named "rename" and turn its PUT and DELETE into 405s.
+    #[farhelm_testtrace::test]
+    async fn template_rename_leaves_the_name_rename_usable() {
+        use axum::http::StatusCode;
+        let harness = rest_harness::idle_helm().await;
+        let path = "/api/templates/rename";
+        let (status, saved) = request(&harness, "PUT", path, Some(serde_json::json!({}))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(saved["name"], "rename");
+        assert_eq!(
+            harness.store.launch_templates().await.unwrap()[0].name,
+            "rename"
+        );
+        let (status, _) = request(&harness, "DELETE", path, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(harness.store.launch_templates().await.unwrap().is_empty());
     }
 
     /// One request against the real router: its status and JSON body.
