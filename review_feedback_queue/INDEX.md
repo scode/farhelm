@@ -1254,10 +1254,6 @@ consequences.
   beside the form show no Recent group and no reason when the host is offline or its history was not read (recent_rows,
   launcher/view/recents.rs; R-CHJ9S, R-0GZCQ).
 
-- [`recovery-preference-moved-on-test-cannot-fail.md`](recovery-preference-moved-on-test-cannot-fail.md) — Test gap:
-  `a_recovery_preference_is_refused_once_the_user_moved_on` draws a frame that ends the preference first, so it passes
-  without the `has_moved_on` check (`focus_tests.rs:3327`; `R-RW94D`).
-
 - [`hidden-row-yolo-question-disables-header.md`](hidden-row-yolo-question-disables-header.md) — While a session has an
   open question about replacing it, its greyed buttons say to wait for an action, though only an answer frees them, and
   the question can be scrolled out of view (what is left of a finding fixed otherwise).

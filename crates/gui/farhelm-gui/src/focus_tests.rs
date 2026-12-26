@@ -27,9 +27,9 @@ use crate::focus::{self, Mark, OnPress};
 use crate::layers::{self, Anchor, Dialog};
 use crate::prompt::{self, Presentation};
 use crate::test_support::{
-    Panel, advance, anchor_element, bounds, button, center, check, click, focused, focused_id,
-    follow, handle, is_open, keys, open, open_dialog, open_dialog_returning, open_menu, question,
-    redraw, request_focus, settle,
+    Panel, advance, anchor_element, bounds, button, center, check, click, click_before_redraw,
+    focused, focused_id, follow, handle, is_open, keys, open, open_dialog, open_dialog_returning,
+    open_menu, question, redraw, request_focus, settle,
 };
 
 // ---- Helpers on top of the shared harness ----------------------------------------------------------------------------
@@ -3602,26 +3602,48 @@ fn closing_a_dialog_goes_to_the_control_named_for_one_that_went_under_it(cx: &mu
 
 /// R-8E0C9: a key or click after the action and before the frame that shows its result means the user moved on, and
 /// focus is then where the general rule puts it, as for any late move ([`focus::focus_in_layer`] refuses the same
-/// way). Specified: with recovery preferring the far target, a key press dispatched before the next frame, and that
-/// frame no longer drawing the near control, focus goes to the start control beside it.
+/// way). Specified: with recovery preferring the far target, a click on the dialog's empty space before the next
+/// frame, and that frame no longer drawing the near control, focus goes to the start control beside it.
+///
+/// The click lands on nothing because a press on a control moves focus, and a focus move drops the preference by
+/// itself ([`a_recovery_preference_is_dropped_by_a_newer_focus_move`]).
+///
+/// NOTE: the near control is hidden inside the same update as the click. The test context draws a dirty window as the
+/// update returns, and a frame that still shows the near control ends the preference without any recovery, so the test
+/// would pass whether or not recovery asks if the user moved on. A key press can't stand in for the click, since
+/// dispatching one draws a dirty window first.
 #[gpui::test]
 fn a_recovery_preference_is_refused_once_the_user_moved_on(cx: &mut TestAppContext) {
     let (cx, dialog, mark) = near_focused_preferring_target(cx);
-    // Dispatched inside one update, so no frame is drawn between the ask and the press.
-    let moved_on = cx.update(move |window, cx| {
-        window.dispatch_keystroke(gpui::Keystroke::parse("x").expect("a keystroke"), cx);
-        focus::has_moved_on(&mark, cx)
+    let near = bounds(cx, "near");
+    let empty = point(near.center().x, near.bottom() + px(100.));
+    assert!(
+        bounds(cx, "tall-body").contains(&empty)
+            && ["start", "near", "target"]
+                .into_iter()
+                .all(|control| !bounds(cx, control).contains(&empty)),
+        "the premise: {empty:?} is empty space in the dialog's body"
+    );
+    let near_shown = dialog.near_shown.clone();
+    let near = dialog.near.clone();
+    let (moved_on, kept_focus) = cx.update(move |window, cx| {
+        near_shown.set(false);
+        click_before_redraw(empty, window, cx);
+        (focus::has_moved_on(&mark, cx), near.is_focused(window))
     });
     assert!(
         moved_on,
-        "the premise: the key press before the frame counts as moving on"
+        "the premise: the click before the frame counts as moving on"
     );
     assert!(
-        focused(cx, &dialog.near),
-        "the premise: the key press left focus on the near control"
+        kept_focus,
+        "the premise: the click left focus on the near control"
     );
-    dialog.near_shown.set(false);
     redraw(cx);
+    assert!(
+        cx.debug_bounds("near").is_none(),
+        "the premise: the near control is no longer drawn"
+    );
     assert!(
         focused(cx, &dialog.start),
         "recovery went to the closest control, not the preferred one"
