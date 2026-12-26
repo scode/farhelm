@@ -590,8 +590,8 @@ linux/settings-appearance--dark.png e389a39614601dc67e632af094affd0b6ecd6b8a
 linux/settings-appearance--light.png 4782939fda463558a5e0ac09f41ba109bde628bf
 linux/settings-checkouts--dark.png d18e6b97892ac71be364fdf7751ab08a0f4c53f4
 linux/settings-checkouts--light.png a779c5640ea498e4fd6e16c8f81c5040c571f535
-linux/settings-checkouts-capped--dark.png 6e6f0b24bc52cea273e0e4f1cc41862abaf091bf
-linux/settings-checkouts-capped--light.png 81eb1dd126af6320743380c1b265505b7ebadf69
+linux/settings-checkouts-capped--dark.png 22f64d5a6d7863edb896a88a0d07f5b6bfa4cf66
+linux/settings-checkouts-capped--light.png 09448bc6481dca49fd089d4c2a7d2081be0c216c
 linux/settings-checkouts-edited--dark.png 22465d7333f500480fdbf6070f311da79ac4d455
 linux/settings-checkouts-edited--light.png 182b4c224fddfb2088d3c8294af1882b0e489f59
 linux/settings-claude--dark.png 57285797fd322de62e69b95808c58b7143363581

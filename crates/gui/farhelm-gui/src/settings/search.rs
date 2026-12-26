@@ -460,6 +460,16 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                         &[checkouts::SPARE_HELP, checkouts::SPARE_TOOLTIP],
                         Target::SpareCheckout,
                     ),
+                    add(
+                        checkouts::CACHE_ID,
+                        checkouts::CACHE_LABEL,
+                        &[
+                            checkouts::CACHE_NOTE,
+                            checkouts::CLEAR_LABEL,
+                            checkouts::CLEAR_HELP,
+                        ],
+                        Target::Top,
+                    ),
                 ]);
             }
             Section::Agent(harness) => {
@@ -918,8 +928,14 @@ impl Search {
         Some((entry.section.clone(), entry.target))
     }
 
+    /// Search stays on screen across host updates. Checkouts names it as a safe place to recover
+    /// focus when the focused host goes away.
+    pub(super) fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        self.input.focus_handle(cx)
+    }
+
     pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
-        focus::focus_in_layer(&self.input.focus_handle(cx), &Mark::take(cx), window, cx);
+        focus::focus_in_layer(&self.focus_handle(cx), &Mark::take(cx), window, cx);
     }
 
     /// Result headings are scroll children but not keyboard stops; [`Self::reveal_selected`] counts them.

@@ -799,9 +799,9 @@ impl Transfer {
 ///
 /// Settings can stay usable behind the panel, so the user may have moved to another page or to search since. Choosing
 /// the file is their latest action, so the page comes back for it. It does not come back over something they still have
-/// to answer: with a question, dialog or menu open over Settings, an unanswered Tensorlake key question, or a leftover
-/// list's Delete waiting or running, the import stops here. A notice says so, since a line on this page could be out of
-/// view, and could go with Settings once that question is answered.
+/// to answer. With a question, dialog or menu open over Settings, an unanswered Tensorlake key question, a leftover
+/// list's Delete waiting or running, or a cache clear in progress, the import stops here. A notice says so, since a
+/// line on this page could be out of view and could go with Settings once that question is answered.
 ///
 /// The top layer is compared, not the layers opened from Settings: a dialog opened from an approval card covers
 /// Settings but belongs to no layer.
@@ -813,6 +813,7 @@ fn come_back(page: &Entity<Transfer>, window: &mut Window, cx: &mut App) -> bool
     let settings = dialog.read(cx);
     if layers::top_layer(window, cx) != settings.layer
         || settings.leftover_delete_active(cx)
+        || settings.cache_clear_active()
         || settings.key_question_open(cx)
     {
         page.update(cx, |page, cx| page.idle(cx));
@@ -921,7 +922,7 @@ fn transfers(cx: &App) -> Option<Transfers> {
 /// An unanswered Tensorlake key question, or a leftover list's Delete question or running Delete (Containers,
 /// Tensorlake), refuses it too (R-818J3): the import drops those pages, which would dismiss the question unanswered
 /// while the container or sandbox it asks about is still there (R-2805S), and lose a failed Delete's reason, the same
-/// harm a closing Save waits on them for (R-56SP9).
+/// harm a closing Save waits on them for (R-56SP9). A cache clear has its only outcome on its page too.
 fn import_refusal(dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Option<&'static str> {
     let dialog = dialog.upgrade();
     if dialog
@@ -944,6 +945,13 @@ fn import_refusal(dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Option<&'sta
     {
         Some(
             "Not imported: a container or sandbox deletion is still waiting for confirmation or running. Finish it first, then try again.",
+        )
+    } else if dialog
+        .as_ref()
+        .is_some_and(|dialog| dialog.read(cx).cache_clear_active())
+    {
+        Some(
+            "Not imported: Farhelm is clearing a host's cache. Wait for it to finish, then import again.",
         )
     } else if crate::hosts::launch_in_flight(cx) {
         Some("Not imported: a session is starting. Wait for it to start, then import again.")

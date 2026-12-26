@@ -142,7 +142,8 @@ checkouts-trash part.
   (R-865TB).
 - R-V7A8S: On the ordinary clone path, the clone stage refreshes a per-host repository cache under the supervisor's
   state directory, then clones from GitHub using it. Caches unused over 30 days go at startup and in a roughly daily
-  sweep. The daily sweep skips busy repositories, including those with a pending attempt.
+  sweep. The daily sweep skips busy repositories, including those whose attempt has been pending for less than a day. A
+  host's caches can be cleared from Settings.
 - R-BH3YR: Concurrent checkouts of the same repository take turns on the cache.
 - R-T14D8: Every checkout is independent: its origin stays the GitHub URL and removing the cache cannot break it.
 - R-HQ05T: A cache failure fails the clone stage with the cache path in the error; there is no fallback to cloning
@@ -217,9 +218,18 @@ checkouts-trash part.
 **Checkout settings**
 
 - R-QRFJF: Settings' Checkouts section holds the saved **Default checkout folder**, a monospace multi-line post-clone
-  command, and the default-on **Keep a checkout ready for faster launches** switch.
+  command, the default-on **Keep a checkout ready for faster launches** switch, and **Cached repositories**, which
+  clears a host's cached copies.
 - R-A4C2C: The ready-checkout switch's help names both cached copies Farhelm keeps, explains the switch's costs and
   caveats (disk, promptless preparation, file times, hooks, discard), and links the full caveats.
+- R-457RG: **Cached repositories** in Settings → Checkouts lists every host except session-owned ones. On a connected
+  host, one click on **Clear cache** cancels outstanding spare builds and clears repository caches and unused ready
+  checkouts. It skips busy repositories and claims and leaves working checkouts and Trash alone (exception for old
+  nested checkouts, R-B9MTB). Offline rows show the host state and disable the button unless a clear is pending. A busy
+  button ignores presses and keeps focus. The host's row shows progress and the outcome (counts and failures in detail).
+  If the host disappears or the list is unavailable, the card keeps that status without a button. Closing Settings drops
+  the result but lets the clear finish. A configuration import that may have committed or a UI-session reset also drops
+  the result.
 - R-YW714: The folder and post-clone command help explain where and when each applies (details).
 
 **Interrupted and failed creates**
@@ -727,9 +737,11 @@ test:crates/farhelm/tests/e2e/github_checkouts.rs::a_host_checkout_clone_receive
 On the ordinary clone path, the clone stage first creates or refreshes the host's cache of that repository's branches
 and tags, then clones from GitHub using its cached objects. The cache is always used on this path. It is removed after
 more than 30 days without a successful checkout, at supervisor startup and by a roughly daily sweep on the host that
-skips busy repositories.
+skips busy repositories, and it can be cleared per host from Settings → Checkouts.
 
 enforced_by: test:crates/farhelm-supervisor/src/repo_cache.rs::stale_cache_is_removed_but_lock_survives,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::clearing_both_cached_copies_allows_a_fresh_checkout,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_keeps_focus_and_exposes_partial_failure,
 test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_daily_sweep_skips_pending_repositories,
 test:crates/farhelm-supervisor/src/repo_cache.rs::fresh_cache_is_retained,
 test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_clones_with_a_commit_graph_in_the_cache
@@ -947,10 +959,11 @@ test:crates/farhelm-supervisor/src/spare_checkouts.rs::producer_records_before_p
 The switch is the global Keep-a-checkout-ready switch. For a create accepted with spares off, the background attempt
 discards the spare instead of building one. The immediate discard skips busy repositories. A host the helm could not
 reach gets no request when it reconnects, and importing a configuration with the switch off sends no request. Those
-spares go after the repository's next clone stage on that host or once unused for 30 days. Because of these fallbacks, a
-failed notification is only logged and never fails the save, an exception to R-0GZCQ.
+spares go after the repository's next clone stage on that host, once unused for 30 days, or with **Clear cache**.
+Because of these fallbacks, a failed notification is only logged and never fails the save, an exception to R-0GZCQ.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/spare_builder.rs::a_missing_old_root_does_not_stop_the_attempt,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::clearing_both_cached_copies_allows_a_fresh_checkout,
 test:crates/farhelm-helm/src/checkout_config.rs::switch_off_reaches_each_connected_host_without_waiting,
 test:crates/farhelm/tests/e2e/github_checkouts.rs::switching_off_discards_only_the_ready_checkout,
 test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_disabled_spares_wait_for_clone_before_cleanup
@@ -997,11 +1010,12 @@ test:crates/farhelm-supervisor/src/spare_checkouts.rs::confined_spare_removal_ke
 
 ### R-QRFJF: The Checkouts section
 
-The post-clone command field sits below the folder, with the switch (R-EPYQH).
+The post-clone command field sits below the folder, then the switch (R-EPYQH), then **Cached repositories**.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_spare_switch_saves_through_its_route_and_a_refusal_restores_it,
-review
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_search_needs_no_host_or_read,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_keeps_focus_and_exposes_partial_failure, review
 
 ### R-A4C2C: The ready-checkout switch's help
 
@@ -1009,10 +1023,36 @@ The help names the ready checkout in `.farhelm-spares` under the checkout folder
 repository and host, which the switch controls, and the shared repository cache in `repo-cache` under the host's state
 folder, which ordinary clones keep whatever the switch says. It explains promptless login-shell preparation, earlier
 file times, and Git hooks and filters. It says that turning the switch off asks connected hosts to discard ready
-checkouts right away, that busy repositories and offline hosts discard them after that repository's next checkout, and
-that both copies go after 30 days unused. It links the full earlier-clone caveats (R-DJZYG, R-N2WX2).
+checkouts right away, that busy repositories and offline hosts discard them after that repository's next checkout, that
+both copies go after 30 days unused, and that a host's copies can be cleared below. It links the full earlier-clone
+caveats (R-DJZYG, R-N2WX2).
 
 enforced_by: review
+
+### R-457RG: Clear cache
+
+There is no confirmation, since the copies are Farhelm's own and can be downloaded again. It clears both copies also
+while the ready-checkout switch is on. It cancels spare builds that are running or still owed to a launch (R-DGW4M), so
+a checkout being cloned at that moment gets no ready copy. With the switch on, the repository's next checkout triggers a
+fresh attempt (R-4PYXC, R-PG6DD). Copies an interrupted launch left claimed stay until the host's supervisor next starts
+(R-348NA). R-B9MTB has the accepted gap for old checkouts made inside a ready-checkout folder.
+
+The list does not measure sizes. An offline host shows its state. The button is disabled unless the host is connected or
+a clear is pending. While a clear is pending, the button stays busy and keeps focus even if the host disconnects. The
+outcome gives the repositories cleared, the busy ones skipped, and the number of failures with the first reason. A
+refused or timed-out request shows its error there (R-0GZCQ, R-07RYQ).
+
+If the host's row goes away, the card still shows the host's name and the pending clear or its result, without a button.
+It distinguishes a removed host from a temporarily unavailable list. Closing Settings does not stop a clear, but drops
+its outcome, an exception to R-0GZCQ. What could not be removed is in the host's log, and clearing again is harmless and
+reports what is still left.
+
+enforced_by: test:crates/farhelm/tests/e2e/github_checkouts.rs::clearing_both_cached_copies_allows_a_fresh_checkout,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_keeps_focus_and_exposes_partial_failure,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_focus_survives_host_changes,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::a_clear_failure_outlives_its_host_row,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::a_clear_failure_survives_an_unavailable_host_list,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_refuses_import_but_allows_close, review
 
 ### R-YW714: Folder and command help
 

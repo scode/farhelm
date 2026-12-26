@@ -4,7 +4,7 @@
 
 - [Agent commands](#agent-commands) (20)
 - [Agent setup and restart](#agent-setup-and-restart) (16)
-- [Checkouts and trash](#checkouts-and-trash) (14)
+- [Checkouts and trash](#checkouts-and-trash) (13)
 - [Containers and sandboxes](#containers-and-sandboxes) (36)
 - [Conversations and agent activity](#conversations-and-agent-activity) (42)
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
@@ -190,10 +190,6 @@
 - [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) —
   `farhelm helm checkout-config` names its settings differently from the app and does not say that checkouts are refused
   while no folder is set.
-
-- [`hidden-repository-cache-never-disclosed.md`](hidden-repository-cache-never-disclosed.md) — Beside the ready
-  checkout, each host keeps a Git cache of every repository (`repo_cache.rs:24`) that the settings and docs do not
-  count; turning ready checkouts off frees nothing by itself, and 30-day cleanup runs only when the supervisor starts.
 
 - [`checkout-errors-use-unknown-names.md`](checkout-errors-use-unknown-names.md) — A refused Default checkout folder is
   called a 'checkout root' (`checkout_config.rs:1681`) and a failed ready-checkout switch 'the cached checkout setting'
