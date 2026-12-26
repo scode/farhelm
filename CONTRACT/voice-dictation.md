@@ -21,7 +21,8 @@ connection for dictation.
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
 - R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
   works live. Report a missing input without falling back. When a microphone fails, disconnects or can't be replaced,
-  keep what was recorded (R-3J7J9). Choosing a microphone then continues it hands-free. An attempt to open one ends
+  keep what was recorded (R-3J7J9). Choosing a microphone from the kept recording's bar then continues it hands-free.
+  Settings and the session bar only save the choice and switch an already-live recording. An attempt to open one ends
   after ten minutes with an error and keeps earlier audio (R-2P4J5).
 - R-CTAZT: You can edit or reset the preamble. The configuration bundle carries the shortcut and preamble and leaves the
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
@@ -124,13 +125,18 @@ during capture switches microphones without restarting the app. Omit the resting
 If the pinned device is missing or disconnects, report it in the recording pill and offer System Default and the other
 connected microphones right there. Never substitute another input silently. If the microphone fails while recording, or
 opening a replacement fails, keep everything recorded until then and show it as a kept recording (R-3J7J9). Only
-choosing a microphone or pressing Continue resumes it, hands-free. Each attempt to open a microphone has a ten-minute
-limit. If it expires, keep the earlier audio and report the error (R-2P4J5).
+choosing a microphone from the kept recording's bar or pressing Continue resumes it, hands-free. Settings and the
+session details bar only save the choice and switch an already-live recording. Each attempt to open a microphone has a
+ten-minute limit. If it expires, keep the earlier audio and report the error (R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_keeps_the_audio_and_the_limit,
 test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::opening_the_list_refreshes_inputs_and_a_refusal_restores_the_pin,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_switches_the_live_microphone_after_save,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_settings_switches_the_live_microphone_after_save,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_session_bar_switches_only_a_live_microphone,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_choice_does_not_reopen_a_lost_input,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_mic_continues_after_save,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_choice_continues_only_the_recording_it_was_made_for,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_failed_switch_waits_for_a_device_before_resuming,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_live_switch_opening_times_out,
@@ -255,9 +261,9 @@ Discard deletes it. Escape leaves it alone, since the user is not dictating (R-Y
 the oldest first, with how many there are. A new dictation starts another one.
 
 Send and Continue need a running agent on a connected host. Until then disable them and say what to do. Continue adds to
-the same recording within its ten minutes. Choosing a microphone continues it too, but only if a microphone problem
-stopped it (R-PPJJJ). Otherwise only Continue opens a microphone. At the limit there is nothing left to add, so offer
-neither Continue nor the microphone choice.
+the same recording within its ten minutes. Choosing a microphone on its bar continues it too, but only if a microphone
+problem stopped it (R-PPJJJ). Otherwise only Continue opens a microphone. At the limit there is nothing left to add, so
+offer neither Continue nor the microphone choice.
 
 While another session or tab is open, a card stands in for the agent, or the recording indicator (R-EF4P7) or a message
 about recording has its place, that status isn't shown. A window notice then names the session and gives the length and
@@ -277,6 +283,11 @@ recording, go on in memory and say that quitting loses it. Uninstall keeps recor
 settings export never includes them (R-GTD84).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_settings_switches_the_live_microphone_after_save,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_session_bar_switches_only_a_live_microphone,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_choice_does_not_reopen_a_lost_input,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_mic_continues_after_save,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_choice_continues_only_the_recording_it_was_made_for,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_continue_adds_to_a_kept_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_discarding_deletes_the_recording_from_disk,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_new_dictation_leaves_a_kept_recording_alone,

@@ -181,8 +181,8 @@ impl Stopped {
         }
     }
 
-    /// Whether choosing a microphone is an answer to what went wrong, and so continues the recording by itself. After
-    /// any other stop the choice may be about the next prompt, and must not open a microphone (R-06NS4).
+    /// Whether choosing a microphone on the kept recording's bar continues it. After any other stop the choice
+    /// may be about the next prompt, and must not open a microphone (R-06NS4).
     pub(crate) fn microphone(&self) -> bool {
         match self {
             Self::Microphone(_) | Self::NotReady => true,

@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-PPJJJ, R-3J7J9) Choosing a microphone in Settings or the session bar can be about the next prompt. After
+  a microphone problem, only the kept recording's own Mic menu or Continue starts recording again. This follows the
+  council's recommendation in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and the maintainer's
+  approval of the `dictation-kept-recording-follow-ups` plan.
+
 - 2026-12-26 (R-39HEM, R-NQMYN, R-NEN0F, R-QPEP8) The maintainer authorized these changes with the
   `host-setup-update-and-uninstall-follow-ups` plan. Adopt ends the automatic-update pause from a failed uninstall of
   the old installation. When the user's Update finds a changed identity, or Setup or Update finds another owner, Farhelm

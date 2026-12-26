@@ -15,7 +15,7 @@ use gpui::{
 
 use super::controller::{self, Phase, Status};
 use super::files::{Stopped, Undelivered};
-use super::recordings::{self, Kept};
+use super::recordings::{self, Kept, RecordingId};
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, MenuItem, Role, ScrollBox, Tier};
 use crate::focus::{self, Mark};
@@ -587,7 +587,11 @@ pub(crate) fn kept_bar(
             bar.child(Picker::Kept {
                 on_dark: !terminal,
                 refused: records.clone().err(),
-                continues: kept.reason.as_ref().is_some_and(Stopped::microphone),
+                continues: kept
+                    .reason
+                    .as_ref()
+                    .is_some_and(Stopped::microphone)
+                    .then_some(id),
             })
             .child(
                 button(
@@ -627,12 +631,13 @@ pub(crate) enum Picker {
     /// The chip on a live recording's pill, with the name saved when the input opened.
     Recording { label: Line, on_dark: bool },
     /// The button on a kept recording's bar. No input is open, so it names none. `refused` says why the agent can't
-    /// take the recording, since choosing a microphone may start one. `continues` says whether this choice will
-    /// ([`Stopped::microphone`]), which the user has to hear before a microphone opens.
+    /// take the recording. When choosing a microphone would continue this recording ([`Stopped::microphone`]),
+    /// say so in the help and carry its ID through the menu and the save. Another recording can take its place
+    /// before the user chooses a device or the save finishes (R-G9KB0).
     Kept {
         on_dark: bool,
         refused: Option<String>,
-        continues: bool,
+        continues: Option<RecordingId>,
     },
 }
 
@@ -659,12 +664,12 @@ impl RenderOnce for Picker {
             Self::Kept {
                 refused, continues, ..
             } => (refused.clone(), *continues),
-            Self::Details | Self::Recording { .. } => (None, false),
+            Self::Details | Self::Recording { .. } => (None, None),
         };
         let disabled = refused.is_some();
         let help = HoverHelp::line(match refused {
             Some(refused) => refused.into(),
-            None if continues => "Choose a microphone and continue recording".into(),
+            None if continues.is_some() => "Choose a microphone and continue recording".into(),
             None => name.clone(),
         });
         let mut button = Button::new(id, "Mic", help, Role::Button)
@@ -699,14 +704,14 @@ impl RenderOnce for Picker {
                     layers::close(id, window, cx);
                     return;
                 }
-                let layer = open_menu(anchor.clone(), opener.clone(), window, cx);
+                let layer = open_menu(anchor.clone(), opener.clone(), continues, window, cx);
                 state.update(cx, |current, _| *current = layer);
             }))
             .child(tracked)
     }
 }
 
-/// Settings and both menus keep UIDs out of the display text. A name can
+/// Settings and the microphone menus keep UIDs out of the display text. A name can
 /// contain invisible characters or be shared by several devices.
 pub(crate) fn devices(cx: &App) -> Result<Vec<(String, HostText)>, String> {
     let recorder = super::recorder(cx).ok_or("Voice dictation is unavailable.")?;
@@ -720,6 +725,7 @@ pub(crate) fn devices(cx: &App) -> Result<Vec<(String, HostText)>, String> {
 /// Each open snapshots the available inputs. The current selection still
 /// follows the helm while this list is open, including a pending save.
 struct Menu {
+    continues: Option<RecordingId>,
     items: Vec<(Option<String>, Option<HostSentence>, FocusHandle)>,
     layer: Option<LayerId>,
     scroll: ScrollHandle,
@@ -741,6 +747,7 @@ fn selected(cx: &App) -> Option<String> {
 fn open_menu(
     anchor: Anchor,
     opener: FocusHandle,
+    continues: Option<RecordingId>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<LayerId> {
@@ -755,6 +762,7 @@ fn open_menu(
         Err(reason) => picker_error("Only System Default is available here.", reason, cx),
     }
     let menu = cx.new(|_| Menu {
+        continues,
         items,
         layer: None,
         scroll: ScrollHandle::new(),
@@ -774,6 +782,7 @@ impl Render for Menu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = selected(cx);
         let layer = self.layer;
+        let continues = self.continues;
         let items = self.items.iter().map(|(uid, name, handle)| {
             let id = uid.as_ref().map_or_else(
                 || "voice-default".to_string(),
@@ -796,7 +805,7 @@ impl Render for Menu {
                 if let Some(layer) = layer {
                     layers::close(layer, window, cx);
                 }
-                save(uid.clone(), cx);
+                save(uid.clone(), continues, cx);
             })
         });
         let panel = layers::panel(cx)
@@ -825,7 +834,7 @@ fn picker_error(action: &'static str, reason: String, cx: &mut App) {
 
 /// Save through the same exclusion key as Settings. Nothing changes until
 /// the helm accepts this choice, so a refusal leaves the live input alone.
-fn save(uid: Option<String>, cx: &mut App) {
+fn save(uid: Option<String>, continues: Option<RecordingId>, cx: &mut App) {
     let Some(operations) = session::current_operations(cx) else {
         failed("Wait for Farhelm to reconnect and try again.".into(), cx);
         return;
@@ -836,7 +845,6 @@ fn save(uid: Option<String>, cx: &mut App) {
         failed("Try again.".into(), cx);
         return;
     };
-    let about = controller::choosing_for(cx);
     let result = operations.update(cx, |operations, cx| {
         operations.start(
             &OpKey::preferences(),
@@ -844,7 +852,7 @@ fn save(uid: Option<String>, cx: &mut App) {
             cx,
             move |settled, cx| match &settled.outcome {
                 Outcome::Refused(reason) => failed(reason.words.raw().to_owned(), cx),
-                Outcome::Done(_) => controller::switch(uid.clone(), about, cx),
+                Outcome::Done(_) => controller::switch(uid.clone(), continues, cx),
                 // Keep the input until the change is confirmed (R-JC44E, R-2SENP).
                 Outcome::Accepted(_) => picker_error(
                     "Couldn’t confirm the microphone change.",
