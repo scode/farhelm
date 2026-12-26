@@ -737,13 +737,15 @@ pub(in crate::launcher) fn ask_question(
 
 /// The question for `ask`. Its one-off answer is the confirmation, whose action [`ask_question`] supplies.
 fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Question<YoloAsk> {
+    let launcher = owner.launcher.as_ref().map(|entity| entity.entity_id());
+    let starting = |button| super::launch_answer(button, launcher);
     let mut question = Question::new(
         "Confirm YOLO launch",
-        answer(
+        starting(answer(
             "Start YOLO session anyway",
             "Start the session in YOLO mode, where the agent acts without asking",
             Tier::Danger,
-        ),
+        )),
         ask.clone(),
     )
     .summary(
@@ -765,17 +767,17 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
         Tier::Neutral,
     ));
     if let Some(guarded) = guarded {
-        question = question.alternative(guarded.button, move |ask, window, cx| {
+        question = question.alternative(starting(guarded.button), move |ask, window, cx| {
             (guarded.run)(&ask, window, cx)
         });
     }
     question
         .fallible_alternative(
-            answer(
+            starting(answer(
                 "Start, and don't ask again on this host",
                 "Start this session and stop asking before YOLO launches on this host",
                 Tier::DangerOutline,
-            ),
+            )),
             move |ask: YoloAsk, attempt: Attempt, window, cx| {
                 stop_asking_then_launch(ask, attempt, owner.clone(), window, cx)
             },

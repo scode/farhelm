@@ -108,7 +108,10 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-G2CDR: A failed or questioned launch waiting for the user comes back, with its draft and error, through its notice
   or, whenever that action is available, through the same action on the same session (New, Clone, Replace with, Restart
   with); any other of these four opens a fresh form and keeps the waiting one. A quick launch, template pick, sequence
-  prefix or Cmd+J that a waiting New form holds back brings that form back and applies no template.
+  prefix or Cmd+J that a waiting New form holds back brings that form back and applies no template. While another launch
+  is busy, a reopened form keeps its YOLO or billed-sandbox confirmation until cancelled or edited. Its launch answers
+  are disabled with Launch's wait message. Cancel works. Once the other launch ends, the answers work again on a fresh
+  press. Nothing launches by itself.
 - R-80E9X: Switching to a session on another host does not change a submitted launch's destination.
 - R-AVZ5E: The acted-on session's progress, actions, terminal attachment and row outcome settle as soon as the reply
   arrives.
@@ -469,13 +472,15 @@ test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_beside_an_open_envi
 
 This includes Restart with and Replace with. While the request is pending the user can switch sessions, type in their
 terminals and act on other sessions. The same launcher cannot accept a second launch or be replaced with another draft.
-Nor can a waiting form opened meanwhile launch (R-G2CDR).
+Nor can a waiting form opened meanwhile launch, and a confirmation it holds stays as R-G2CDR says.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::launching_sends_one_create_and_hides_the_launcher,
 test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::the_window_keeps_working_while_a_create_is_out,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_waits_for_a_pending_launch_and_then_brings_back_its_refusal,
-test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_form_cannot_launch_over_a_busy_one
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_form_cannot_launch_over_a_busy_one,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_forms_yolo_answer_does_not_launch_over_a_busy_one,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sandbox_question_stays_cancellable
 
 ### R-0762X: Launches and host-registry changes exclude each other
 
@@ -547,6 +552,11 @@ form back, which cannot launch until that ends. A notice opens the newest form b
 forms. A launcher a template prepared out of sight also waits behind the notice, as a New form (R-680DB). R-BSNBS says
 when the Cmd+J list stays closed.
 
+When a waiting form reopened while another launch is busy holds a pending YOLO or billed-sandbox confirmation, the
+confirmation stays visible, its launch-starting answers are disabled with Launch's wait message, and Cancel works. The
+answers are enabled again once the busy launch ends, so one click starts the session. Consent is never queued to launch
+later. An edit of the form still takes the confirmation away, since it asked about the launch as it was.
+
 A template shortcut, a template or the Quick launch row picked in the quick switcher, the sequence prefix or Cmd+J used
 on the page while a New form waits brings that form back as New does, whether or not its notice still shows. No template
 is applied, since it would overwrite the draft the error is about. While a launch is busy, a host change is in flight,
@@ -574,6 +584,10 @@ test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::two_kinds_of_lau
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_dismissed_replace_with_form_stays_and_blocks_nothing,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_form_cannot_launch_over_a_busy_one,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_forms_yolo_answer_does_not_launch_over_a_busy_one,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::enter_keeps_the_waiting_yolo_question_until_an_edit,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hidden_preparation_ending_releases_the_yolo_question,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sandbox_question_stays_cancellable,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sandbox_answer_needs_a_frame_after_a_run_ends,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_reset_drops_every_waiting_form,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_waiting_restart_with_comes_back_only_through_restart_with,
 review

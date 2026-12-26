@@ -8,6 +8,8 @@ the parent's `INTERNALS.md`.
 
 **Questions**
 
+- R-WG0N3: The launcher observes the launch slot as well as the store. When another launch stops being busy, an open
+  YOLO or sandbox confirmation waits for a presented frame before its launch answers count (R-45WFZ, R-G9KB0).
 - R-ZZS4P: Hook-setup continues the launch only if available and the destination still matches; otherwise a successful
   save asks for a fresh press.
 - R-ZS29Q: Hook-setup "Launch without" makes no settings write.
@@ -41,6 +43,17 @@ the parent's `INTERNALS.md`.
   uncertain/partial attempts as settled.
 
 ## Rules
+
+### R-WG0N3: A waiting confirmation becoming available
+
+Only confirmations a launcher owns follow this. Plain Replace's does not.
+
+Why: An accepted environment create and a hidden quick-launch preparation can end without an operation-store change.
+Without a new frame the user could still see disabled buttons when a press would start a session.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hidden_preparation_ending_releases_the_yolo_question,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sandbox_answer_needs_a_frame_after_a_run_ends
 
 ### R-ZZS4P: When the hook-setup answer continues
 

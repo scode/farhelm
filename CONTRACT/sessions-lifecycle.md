@@ -603,7 +603,8 @@ running, ends, or gains or loses tabs, the warning and the answer's precondition
 Accepted gap: before submission the launcher itself follows the listing, a newer failed run included. Every failed
 direct agent not shown as ended gets the same warning, so nothing visible changes when the source restarts and fails
 again, and one frame later Launch authorizes stopping the newer run. Pressing the launcher's own Launch button while a
-YOLO question is open is a new submission under the same terms.
+YOLO question is open is a new submission under the same terms, except while another launch is busy. Then nothing is
+sent, the question stays, and the launcher says why (R-G2CDR, R-Q8HQG).
 
 Known gap: when the source is a directly integrated agent showing Error whose agent has not ended and its failed run has
 already changed before create starts, single Replace refuses up front before creating anything. Other preconditions —
@@ -616,6 +617,8 @@ test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_war
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_follows_the_source_and_sends_the_guard_it_shows,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_follows_a_newer_failed_run_until_it_is_submitted,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::launch_beside_a_yolo_question_submits_for_the_listed_failed_run,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hidden_preparation_ending_releases_the_yolo_question,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::enter_keeps_the_waiting_yolo_question_until_an_edit,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_yolo_answer_keeps_the_failed_run_that_was_submitted,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_yolo_answer_keeps_its_failed_run_across_a_restart,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_yolo_answer_keeps_the_first_failed_run_its_question_showed,

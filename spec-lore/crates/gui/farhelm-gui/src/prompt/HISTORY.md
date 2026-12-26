@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-45WFZ) A waiting confirmation's answers become available again without changing a word. They wait for a
+  presented frame so a press aimed at a disabled button cannot start a session. Source: plan
+  `menu-escape-focus-and-waiting-forms`, TODO `pf-020`.
 - 2026-12-26 (R-45WFZ): the rule now also names something its owner puts beside an inline question that the user must
   see first. It follows from the exception to R-5BEXS approved on 2026-12-24: "Launch without" waits until the line
   about a dropped template is on screen. Source: plan `launcher-finds-agents-and-models`.

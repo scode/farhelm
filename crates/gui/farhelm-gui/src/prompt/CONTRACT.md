@@ -2,7 +2,7 @@
 summary = "The prompt: the one way to ask a question; answers act on the frozen value the question showed; centered, anchored and inline presentations; fallible answers."
 depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers"]
 implements = ["destructive-consent","keyboard-focus","desktop-chrome-and-ui","helm-connection"]
-implements_rules = ["R-2PHC8","R-2743Q","R-M0DN7","R-HGHZ2","R-W3WBW"]
+implements_rules = ["R-2PHC8","R-2743Q","R-M0DN7","R-HGHZ2","R-W3WBW","R-G2CDR"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/prompt_tests.rs"
@@ -62,8 +62,9 @@ never on what is current when the answer arrives.
 - R-70PPJ: Cancel may be relabelled or given its own hover help without changing what it does.
 - R-45WFZ: A non-Cancel answer does nothing until a frame showing what the question now asks is on screen: when it
   opens, after a reword or a change to its live warning or launch, after its owner puts something beside it that must be
-  seen first, and after a refusal, whose reason must be on screen. A later click of a double-click answers nothing,
-  Cancel included. A click whose press began before the frame with the current words gives no answer but Cancel.
+  seen first, after another launch that held a launcher confirmation's answers back ends, and after a refusal, whose
+  reason must be on screen. A later click of a double-click answers nothing, Cancel included. A click whose press began
+  before the frame with the current words gives no answer but Cancel.
 
 **Bodies and presentations**
 
@@ -455,15 +456,17 @@ Beyond R-G7ACS (a changed bulk target rewords the question and nothing dispatche
 Cancel does nothing until a frame showing what the question now asks is on screen. The wait starts when the question
 opens and again after each reword, each change to the live warning or launch an inline question's answers carry, each
 time an inline question's owner puts something beside it that the user must see first (the line about a dropped
-template, R-5BEXS), and each refusal, whose reason must be on screen. An ignored press isn't replayed. No question opts
-out. Shown, not drawn, because GPUI draws a dirty window before it handles a key and shows that frame only at the next
-frame. The second and later clicks of a double-click press no answer, so the click that raised a question, or that
-answered the one before it in the same place, can't also answer this one. That includes Cancel, which leaves the
-question up to be read. A separate click answers at once. Keys and a screen reader's press are never such a click. If
-the frame that shows the current words came between the mouse button going down and coming up, an answer other than
-Cancel does nothing. Keys act as they go down.
+template, R-5BEXS), each time another launch that held a launcher confirmation's answers back ends (R-G2CDR), and each
+refusal, whose reason must be on screen. An ignored press isn't replayed. No question opts out. Shown, not drawn,
+because GPUI draws a dirty window before it handles a key and shows that frame only at the next frame. The second and
+later clicks of a double-click press no answer, so the click that raised a question, or that answered the one before it
+in the same place, can't also answer this one. That includes Cancel, which leaves the question up to be read. A separate
+click answers at once. Keys and a screen reader's press are never such a click. If the frame that shows the current
+words came between the mouse button going down and coming up, an answer other than Cancel does nothing. Keys act as they
+go down.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_takes_no_answer_until_it_is_on_screen,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sandbox_answer_needs_a_frame_after_a_run_ends,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_second_click_of_a_double_click_answers_nothing,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_click_held_through_a_reword_answers_nothing_but_cancel,

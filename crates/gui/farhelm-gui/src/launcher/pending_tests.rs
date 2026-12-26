@@ -29,6 +29,30 @@ use crate::session_list::menu_tests::{drawn, ended, plain_snapshot};
 use crate::session_list::tests::{Fixture, change, launcher_drawn, listing_meta, session};
 use crate::test_support::{self, any_open, focused_id, settle, terminal_focused};
 
+/// A waiting answer has to explain the hold to both a pointer user and a screen reader. Press it too, so
+/// a button that only looks disabled can't spend the answer. The caller checks what reached the helm.
+pub(super) fn check_waiting_answer(
+    cx: &mut gpui::VisualTestContext,
+    id: &'static str,
+    label: &str,
+) {
+    let answer = test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(id))
+        .expect("the confirmation is still up");
+    assert!(answer.disabled, "{label}");
+    assert_eq!(
+        test_support::spoken(&answer),
+        Some(format!("{label}: wait for the pending launch to finish").as_str())
+    );
+    assert_eq!(
+        crate::session_list::host_rail::tests::hover_help(cx, id).as_deref(),
+        Some("Wait for the pending launch to finish")
+    );
+    test_support::click(cx, id);
+    assert!(name_of(cx, id).is_some(), "{label} retired the question");
+}
+
 // ---- Fixtures --------------------------------------------------------------------------------------------------------
 
 /// A fleet with the first row open, no tabs and Skip session confirmations on. `visited` gives the helm's visit

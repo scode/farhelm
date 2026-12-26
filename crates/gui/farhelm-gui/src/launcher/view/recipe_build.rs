@@ -81,7 +81,8 @@ impl RecipeBuilds {
     /// Nothing followed yet. From here on the launcher settles refusals whenever it sees a build start (and a container
     /// host's lingering refusal as its check changes), names fallbacks for disappearing controls (R-RW94D)
     /// and catches up whenever Settings closes
-    /// ([`Launcher::settings_closed`]).
+    /// ([`Launcher::settings_closed`]). This is also the launcher's store observer for the launch slot. A
+    /// reset replaces the store, so the slot's contents can cease to apply without a change to the slot itself.
     pub(super) fn new(window: &Window, cx: &mut Context<Launcher>) -> Self {
         let window = window.window_handle();
         RecipeBuilds {
@@ -93,6 +94,7 @@ impl RecipeBuilds {
             keep_open_settings: false,
             open_settings: cx.focus_handle().tab_stop(true),
             _pushed: session::observe_current(cx, move |launcher: &mut Launcher, cx| {
+                launcher.follow_launch(cx);
                 settings::settle_recipe_refusals(&mut launcher.recipe_builds.building, cx);
                 settings::lingering::settle_refusals(cx);
                 launcher.a_build_row_went(window, cx);
