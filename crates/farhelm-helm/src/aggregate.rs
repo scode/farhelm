@@ -1501,6 +1501,8 @@ mod tests {
                 seq,
                 at: 0,
                 text: format!("n{seq}"),
+                dropped_conversation_id: None,
+                podman_container_ids: vec![],
                 resolved: false,
             })
             .collect();
@@ -1520,6 +1522,8 @@ mod tests {
                 seq,
                 at: 0,
                 text: String::new(),
+                dropped_conversation_id: None,
+                podman_container_ids: vec![],
                 resolved: false,
             })
             .collect();

@@ -377,7 +377,8 @@ async fn notices(sup: &Arc<Supervisor>, id: &str) -> Vec<StoredSessionNotificati
 }
 
 /// Require exactly one notification on session `id`: the unresolved one on launch `generation` that names [`ID`] and
-/// tells the user how to reopen it from a session with this kind of `launch`.
+/// tells the user how to reopen it from a session with this kind of `launch`. The bell needs the same ID separately
+/// for Copy, since it cannot recover it from the prose.
 ///
 /// The two ways are told apart by what each alone names: Restart with can name a conversation only for an agent launch
 /// (R-ANCKG, R-EY4Z6). Both must name the limit in a session's own sandbox or container, which the supervisor cannot
@@ -397,6 +398,10 @@ async fn assert_dropped_notice(
         ("conversation_dropped", generation)
     );
     assert!(!notice.notification.resolved, "{notice:?}");
+    assert_eq!(
+        notice.notification.dropped_conversation_id.as_deref(),
+        Some(ID)
+    );
     let text = &notice.notification.text;
     assert!(
         text.contains("didn't resume") && text.contains(&format!("conversation ({ID})")),

@@ -90,6 +90,8 @@ fn session_list_body() -> SessionListBody {
             seq: 4,
             at: 1_700_000_095,
             text: "Restart stopped offering to resume the conversation.".to_string(),
+            dropped_conversation_id: None,
+            podman_container_ids: vec![],
             resolved: true,
         }],
     };

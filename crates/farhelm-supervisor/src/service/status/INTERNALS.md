@@ -31,7 +31,7 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
 **Session notifications**
 
 - R-X3CFR: Store session notifications in `session_notifications` (per-session sequence, kind, generation, time, text,
-  nullable `resolved_at`).
+  nullable IDs to copy, nullable `resolved_at`).
 - R-JPCEW: `(session, generation, kind)` is unique: resolution keeps the row, recurrence reopens it, unresolved
   duplicates are ignored (Podman exception: R-XWYAY).
 - R-4WRGJ: Record silent-hook notices only for resume-capable launches expected to report by first prompt (never after
@@ -159,14 +159,16 @@ The supervisor records session notifications because it holds the specifics thei
 reporter, why a hook was not added), in a `session_notifications` table of its own database. Each row has a per-session
 sequence number, higher than any the session's other rows hold when it is recorded or reopened (a withdrawn row's number
 can be used again, R-2Q321), a kind naming the problem, the launch generation it belongs to, the time it was recorded,
-its user-facing text and a nullable `resolved_at`. The in-memory copy each session's replies read is the session-scoped
-notifications cell in `crates/farhelm-supervisor/src/service/core.rs`, which keeps kind and generation so a capture pass
-with nothing resolvable for the current launch skips the store.
+its user-facing text, the IDs that text names for Copy (null when none and on rows last written before schema 46), and a
+nullable `resolved_at`. The in-memory copy each session's replies read is the session-scoped notifications cell in
+`crates/farhelm-supervisor/src/service/core.rs`, which keeps kind and generation so a capture pass with nothing
+resolvable for the current launch skips the store.
 
 Why: the supervisor holds the specifics the wording depends on.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/store.rs::session_notifications_cap_once_per_launch_and_follow_the_session
+test:crates/farhelm-supervisor/src/store.rs::session_notifications_cap_once_per_launch_and_follow_the_session,
+test:crates/farhelm-supervisor/src/store.rs::notification_ids_follow_the_warning_across_refresh_and_reopen
 
 ### R-JPCEW: One row per launch and kind
 

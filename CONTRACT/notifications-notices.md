@@ -34,8 +34,8 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-VFKDN: A launch whose selected conversation is corrected by a recorded ancestor's report notifies, with per-agent
   wording (agents and wording in detail).
 - R-NEB0H: When Restart gives up a Claude conversation to run the start command (R-KFY26), a notification on the new
-  launch names the dropped conversation's ID and says how to try to reopen it, or where that is not possible; it stays
-  unresolved (accepted gap in detail).
+  launch names the dropped conversation's ID, offers to copy it (eligibility and feedback in detail), and says how to
+  try to reopen it, or where that is not possible. It stays unresolved (accepted gap in detail).
 - R-EZETZ: Other refused conversation reports (subagent, child agent process, overtaken by relaunch or delete, passing
   error) never notify (exception: the OMP reporter mismatch, R-KX083).
 - R-S25PS: Each session-tracking notification says what happened and what the user can do, or what they lose; it never
@@ -54,7 +54,8 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 **Podman cleanup warnings**
 
 - R-1E79V: When Podman cannot confirm that a container stopped during Stop, Restart or a tab close, the session's
-  warning names the affected containers.
+  warning names the first four affected containers and counts any more. **Copy container ID** or **Copy container IDs**
+  copies the IDs of the ones it names (eligibility and feedback in detail).
 - R-0NRH2: A later Podman cleanup on the same launch that reports different containers updates the warning and makes it
   unread again.
 - R-SH76K: Resuming the agent's conversation leaves the Podman cleanup warning in place.
@@ -250,6 +251,10 @@ folder, so for a conversation moved to another one the text points to a new Clau
 not possible in a session's own sandbox or container. It does not promise that Claude still has the conversation. It is
 posted whenever the old conversation stays cleared, also when Farhelm cannot tell whether the new run started, so it
 says that the old conversation was not resumed. A Restart that failed and kept the old conversation posts nothing.
+**Copy conversation ID** copies the ID. Since the label hides what is copied, the button requires a separately recorded
+ID that passes `validate_named_conversation` and contains only ASCII letters, digits, `-` and `_`. The text still names
+it even when the button is absent, including on older notifications saved without a separate ID. Copy keeps the list
+open, retains keyboard focus and briefly shows and announces "Copied".
 
 Accepted gap: when the supervisor crashes between clearing the conversation and saving the notification, or its database
 cannot be written then, only the supervisor's log names it (R-XJFA6, R-DCCV6).
@@ -261,7 +266,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_resta
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::the_new_runs_report_does_not_resolve_the_dropped_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_fresh_start_that_goes_wrong_still_names_the_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_client_that_disconnects_still_gets_the_dropped_conversations_notice,
-test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_fresh_start_that_fails_before_spawning_keeps_the_old_capture
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_fresh_start_that_fails_before_spawning_keeps_the_old_capture,
+test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::copy_requires_valid_explicit_ids,
+test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::keyboard_copy_keeps_the_list_open_and_confirms_the_last_click
 
 ### R-EZETZ: Other refused reports never notify
 
@@ -317,9 +324,15 @@ test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_res
 R-WJ1HG (the process-cleanup part) says when this happens. A container that stopped but could not be removed raises no
 warning (R-S3YVB).
 
+The button requires one to four separately recorded IDs, each exactly 64 ASCII hexadecimal digits. It copies the full
+IDs in display order, separated by spaces, without the containers' names. Focus and feedback follow R-NEB0H.
+
 enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close,
 test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply,
-test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_a_direct_agents_restart
+test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_a_direct_agents_restart,
+test:crates/farhelm-supervisor/src/service/sweep.rs::podman_warning_copies_only_the_four_ids_it_names,
+test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::copy_requires_valid_explicit_ids,
+test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::keyboard_copy_keeps_the_list_open_and_confirms_the_last_click
 
 ### R-0NRH2: A later Podman cleanup failure updates the warning
 

@@ -44,8 +44,8 @@
 //! A stored row may also carry a kind no variant names: earlier releases
 //! recorded `old_terminal` and `old_terminal_ended` for sessions that ran in
 //! their private tmux server, and those rows stay in the store as history.
-//! Nothing here needs a variant for them: a row's text and resolved flag are
-//! all a reply carries ([`notification_wire`]), and a kind no variant
+//! Nothing here needs a variant for them. [`notification_wire`] can
+//! forward the stored fields as is, and a kind no variant
 //! matches never resolves on Resume, which neither of those ever did.
 //!
 //! # The wording rule
@@ -67,8 +67,8 @@ use tracing::warn;
 ///
 /// The unit of the one-row-per-launch rule (the store's `(session, generation,
 /// kind)` key) and the reason the record does not assume there is only one
-/// kind of notification. Kind stays private to the supervisor; peers receive the
-/// text and resolved flag without interpreting a kind enum
+/// kind of notification. Kind stays private to the supervisor. Peers can
+/// display the notification without interpreting a kind enum
 /// (see [`farhelm_proto::SessionInfo::notifications`] for why).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotificationKind {
@@ -141,28 +141,6 @@ impl NotificationKind {
             | Self::CustomPinCorrected
             | Self::ConversationDropped
             | Self::PodmanStopFailed => false,
-        }
-    }
-
-    /// A report can arrive while the notification is in flight. The store
-    /// checks this condition in the insert itself (R-QCJ51). Hook setup
-    /// failures use the more specific [`HookSkip::requires_no_identity`].
-    fn requires_no_identity(self) -> bool {
-        match self {
-            // Silence tells us nothing about the usability of an earlier
-            // capture. It can still be waiting for records or blocked by
-            // the saved command's compatibility.
-            NotificationKind::HookSilent | NotificationKind::HookNotAdded => true,
-            NotificationKind::ResumeWithdrawn
-            | NotificationKind::ReporterMismatch
-            | NotificationKind::CodexPinCorrected
-            | NotificationKind::GrokPinCorrected
-            | NotificationKind::ClaudePinCorrected
-            | NotificationKind::MusePinCorrected
-            | NotificationKind::AntigravityPinCorrected
-            | NotificationKind::CustomPinCorrected
-            | NotificationKind::ConversationDropped
-            | NotificationKind::PodmanStopFailed => false,
         }
     }
 
@@ -444,21 +422,23 @@ impl Supervisor {
         entry: &SessionEntry,
         report: Option<&Reaped>,
     ) {
-        if let Some(text) = report.and_then(Reaped::podman_notice) {
-            self.notify_session(
+        if let Some(report) = report
+            && let Some(text) = report.podman_notice()
+        {
+            self.notify_session_with_admission(
                 &entry.info.id,
                 entry.generation,
                 NotificationKind::PodmanStopFailed,
                 &text,
+                NotificationAdmission::PodmanStopFailed(report.podman_container_ids()),
             )
             .await;
         }
     }
 
     /// Record a notification of `kind` for launch `generation` of session
-    /// `id` and show it. An unresolved warning usually stays as first
-    /// recorded. Podman refreshes it when another cleanup reports different
-    /// containers.
+    /// `id` and show it. Use the dedicated helpers for warnings with IDs
+    /// to copy, including Podman warnings that can refresh.
     ///
     /// Best effort, like every diagnostic it replaces: a store failure is
     /// logged and the session carries on. A notification added or reopened
@@ -474,11 +454,30 @@ impl Supervisor {
         text: &str,
     ) {
         let admission = match kind {
-            NotificationKind::PodmanStopFailed => NotificationAdmission::RefreshChanged,
+            // A report can arrive while the warning is in flight, so
+            // the store checks for a capture at insertion (R-QCJ51).
             NotificationKind::HookSilent => NotificationAdmission::HookSilent,
-            _ => NotificationAdmission::Once {
-                unless_captured: kind.requires_no_identity(),
+            NotificationKind::HookNotAdded => NotificationAdmission::Once {
+                unless_captured: true,
             },
+            NotificationKind::ResumeWithdrawn
+            | NotificationKind::ReporterMismatch
+            | NotificationKind::CodexPinCorrected
+            | NotificationKind::GrokPinCorrected
+            | NotificationKind::ClaudePinCorrected
+            | NotificationKind::MusePinCorrected
+            | NotificationKind::AntigravityPinCorrected
+            | NotificationKind::CustomPinCorrected => NotificationAdmission::Once {
+                unless_captured: false,
+            },
+            NotificationKind::ConversationDropped | NotificationKind::PodmanStopFailed => {
+                debug_assert!(
+                    false,
+                    "use notify_conversation_dropped or notify_podman_cleanup to supply the IDs"
+                );
+                warn!(session = %id, ?kind, "notification missing required IDs");
+                return;
+            }
         };
         self.notify_session_with_admission(id, generation, kind, text, admission)
             .await;
@@ -493,11 +492,12 @@ impl Supervisor {
         launch: &SessionLaunch,
         conversation: &str,
     ) {
-        self.notify_session(
+        self.notify_session_with_admission(
             id,
             generation,
             NotificationKind::ConversationDropped,
             &conversation_dropped_text(launch, conversation),
+            NotificationAdmission::ConversationDropped(conversation.to_owned()),
         )
         .await;
     }
@@ -817,6 +817,8 @@ mod tests {
                 seq: 2,
                 at: 100,
                 text: "warning".into(),
+                dropped_conversation_id: None,
+                podman_container_ids: vec![],
                 resolved: false,
             },
             generation: 1,

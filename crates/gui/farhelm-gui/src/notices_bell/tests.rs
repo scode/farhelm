@@ -218,6 +218,155 @@ fn the_bells_ink_and_drawing_follow_unread_selection_and_open() {
     assert_eq!(bell_hover_ink(palette, false, true), None);
 }
 
+/// A fixed label hides the clipboard bytes. A peer cannot use it to
+/// supply shell syntax, ambiguous targets or more IDs than a warning
+/// can name. Legacy prose alone never enables Copy.
+#[test]
+fn copy_requires_valid_explicit_ids() {
+    let mut warning = decoded(note(3, 10, "Lost abc-123"));
+    assert_eq!(super::copy_details(&warning), None);
+    for id in ["$(id)", ";reboot", "`id`", "abc def", "-opt", "å", ""] {
+        warning.dropped_conversation_id = Some(id.into());
+        assert_eq!(super::copy_details(&warning), None, "{id:?}");
+    }
+    let valid = "A".repeat(64);
+    warning.dropped_conversation_id = Some("abc-123".into());
+    warning.podman_container_ids = vec![valid.clone()];
+    assert_eq!(super::copy_details(&warning), None);
+    warning.dropped_conversation_id = None;
+    assert_eq!(
+        super::copy_details(&warning),
+        Some((
+            "Copy container ID",
+            "Copy the full container ID to the clipboard",
+            valid.clone()
+        ))
+    );
+    for ids in [
+        vec!["abc".into()],
+        vec![valid.clone(), "g".repeat(64)],
+        vec![valid; 5],
+    ] {
+        warning.podman_container_ids = ids;
+        assert_eq!(super::copy_details(&warning), None);
+    }
+}
+
+/// Restart with closes the list, so keyboard users need to copy the
+/// conversation first. Both buttons must leave focus where it was,
+/// announce the click, and count the write so a pending copy can yield.
+#[gpui::test]
+fn keyboard_copy_keeps_the_list_open_and_confirms_the_last_click(cx: &mut TestAppContext) {
+    let mut conversation = note(9, 10, "Lost abc-123_X");
+    conversation["dropped_conversation_id"] = json!("abc-123_X");
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    let mut containers = note(7, 20, &format!("Failed to stop db ({a}), web ({b})"));
+    containers["podman_container_ids"] = json!([a, b]);
+    let (mut fake, cx) = open_main(cx, snapshot(belled(json!([conversation, containers]), 0)));
+    cx.update(|_, cx| crate::focus::follow_tab_reach(Rc::new(|| TabReach::EveryControl), cx));
+    open_list(cx);
+    assert!(focus_in_list(cx));
+    assert!(cx.read_from_clipboard().is_none());
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("notification-entries-stop"));
+    for (seq, label, expected) in [
+        (9, "Copy conversation ID", "abc-123_X".to_owned()),
+        (7, "Copy container IDs", format!("{a} {b}")),
+    ] {
+        let button = format!("notification-copy-{seq}");
+        test_support::keys(cx, "tab");
+        assert_eq!(focused_id(cx).as_deref(), Some(button.as_str()));
+        assert_eq!(test_support::label(cx, &button).as_deref(), Some(label));
+        let before = cx.update(|_, cx| crate::components::clipboard_writes(cx));
+        test_support::keys(cx, "enter");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some(expected)
+        );
+        assert_eq!(
+            cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+            before + 1
+        );
+        assert!(drawn(cx, LIST_ID) && focus_in_list(cx));
+        assert_eq!(focused_id(cx).as_deref(), Some(button.as_str()));
+        assert_eq!(
+            test_support::announced(cx, &format!("notification-copied-{seq}")),
+            Some(("Copied".into(), gpui::accesskit::Live::Polite))
+        );
+        assert!(notification_commands(&mut fake).is_empty());
+    }
+    assert!(node(&frame(cx), "notification-copied-9").is_none());
+    test_support::advance(cx, crate::components::CONFIRMATION);
+    assert!(node(&frame(cx), "notification-copied-7").is_none());
+    assert_eq!(focused_id(cx).as_deref(), Some("notification-copy-7"));
+}
+
+/// The wheel can leave focus on a Copy button the user can no longer see. Enter and Space then bring it back
+/// without overwriting the clipboard, advancing the write count or announcing success. The next press copies the ID.
+#[gpui::test]
+fn a_scrolled_out_copy_button_leaves_the_clipboard_alone(cx: &mut TestAppContext) {
+    const COPY: &str = "notification-copy-10";
+    let mut entries: Vec<_> = (1..10)
+        .map(|seq| note(seq, 60, &"Some more words. ".repeat(12)))
+        .collect();
+    let mut conversation = note(10, 10, "Lost abc-123_X");
+    conversation["dropped_conversation_id"] = json!("abc-123_X");
+    entries.push(conversation);
+    let (_fake, cx) = open_main(cx, snapshot(belled(json!(entries), 0)));
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    test_support::settle(cx);
+    cx.update(|_, cx| crate::focus::follow_tab_reach(Rc::new(|| TabReach::EveryControl), cx));
+    open_list(cx);
+    test_support::keys(cx, "tab tab");
+    assert_eq!(focused_id(cx).as_deref(), Some(COPY));
+    assert!(!node(&frame(cx), COPY).unwrap().visible_bounds.is_empty());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".into()));
+    let clipboard =
+        |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|item| item.text());
+    let writes =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    let before = writes(cx);
+    assert_eq!(clipboard(cx).as_deref(), Some("keep"));
+
+    for key in ["enter", "space"] {
+        let position = node(&frame(cx), "notification-entries")
+            .unwrap()
+            .bounds
+            .center();
+        cx.simulate_mouse_move(position, None, Modifiers::none());
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+            ..Default::default()
+        });
+        test_support::settle(cx);
+        let hidden = frame(cx);
+        let copy = node(&hidden, COPY).unwrap();
+        assert!(
+            copy.flags.focused,
+            "the wheel left Copy focused before {key}"
+        );
+        assert!(
+            copy.visible_bounds.is_empty(),
+            "Copy still visible before {key}: {:?}",
+            copy.visible_bounds
+        );
+
+        test_support::keys(cx, key);
+        assert_eq!(clipboard(cx).as_deref(), Some("keep"), "{key}");
+        assert_eq!(writes(cx), before, "{key}");
+        let revealed = frame(cx);
+        assert!(node(&revealed, "notification-copied-10").is_none());
+        let copy = node(&revealed, COPY).unwrap();
+        assert!(copy.flags.focused);
+        assert_eq!(copy.visible_bounds, copy.bounds, "{key}");
+    }
+    test_support::keys(cx, "space");
+    assert_eq!(clipboard(cx).as_deref(), Some("abc-123_X"));
+    assert_eq!(writes(cx), before + 1);
+    assert!(node(&frame(cx), "notification-copied-10").is_some());
+}
+
 /// Why this matters: the list lets Tab through and closes once focus has left it (R-6Z885), so a screen reader may
 /// leave it as Tab does; bringing focus back, as an open dialog does, would trap a user the list means to let go.
 ///
