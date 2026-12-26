@@ -22,7 +22,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [pending] `preserve-answer.md` — Keep focus on the answer being typed. (after `enter-in-chat.md`)
 - [pending] `quit-drafts.md` — Ask before quitting with unfinished messages. (after `ended-drafts.md`, `failed-first-message.md`, `preserve-answer.md`)
 - [in-flight 211f9b] `visible-template-undo.md` — Keep Undo visible after template deletion. (after `confirm-old-template.md`)
-- [pending] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
+- [in-flight 6e7df2] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
 - [landing 3c5079] `voice-send.md` — Wait for Send when recording times out.
 - [complete] `claude-endpoint.md` — Use the Claude Code connection you chose.
 - [pending] `temporary-input.md` — Specify that prompt attachments are temporary. (after `voice-send.md`)
