@@ -567,6 +567,9 @@ pub(crate) fn settle(source: &str, settled: &Settled, cx: &mut App) {
     let Outcome::Done(body) = &settled.outcome else {
         return;
     };
+    // Success proves the source gone (R-5ET5A) even if the user moved on and a filter hides it.
+    // The pane may still have its attachment.
+    delete::record_removal(source, cx);
     // A copy of the body, because decoding from a borrowed `Value` needs serde's `Deserialize` trait, which this crate
     // does not depend on directly.
     let reply = body

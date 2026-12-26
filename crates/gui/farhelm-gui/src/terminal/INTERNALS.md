@@ -454,18 +454,17 @@ enforced_by: test:crates/gui/farhelm-gui/src/theme.rs::a_link_warnings_marked_di
 
 ### R-G4KWT: Tunnel state outlives the session's views
 
-Choosing another session drops the views of the one left (the session pane's keyed remount), unless the pane parks its
-set while a directly integrated agent holds submitted work (R-CZFGC), whose views then keep the state alive out of view.
-So the session's tunnel state cannot live only in its views. `SessionTunnels` (`tunnels.rs`) keeps, per session, a weak
-handle on the live `Tunnels` and the failures not yet dismissed: the last tunnel action's, followed by any refusal said
-while a close ran (a Cmd-click refused as busy), which the close's own lines do not replace. An open's or close's
-operation callback holds the `Tunnels` strongly until the helm answers; every view of the session gets its tunnels
-through `Tunnels::for_session`, which reuses the live state when there is one, so a view made while an action is in
-flight shows that action's answer. The failures stay in `SessionTunnels` until they are dismissed or the next open or
-close starts, so a view made after the state itself went still shows them (R-14Z7Z, R-97RYH). A read's failure is not
-kept there; it lives and goes with the live state. A view that reuses the live state shows that state's read failure as
-it stands and sends no open-time read of its own; a view made after the state went starts without one and reads the
-listing as any new state does.
+A switch can drop all views, retain the recent direct surface alone or park the protected set (R-CZFGC). Any surviving
+view keeps the shared tunnel state alive. So the session's tunnel state cannot live only in its views. `SessionTunnels`
+(`tunnels.rs`) keeps, per session, a weak handle on the live `Tunnels` and the failures not yet dismissed: the last
+tunnel action's, followed by any refusal said while a close ran (a Cmd-click refused as busy), which the close's own
+lines do not replace. An open's or close's operation callback holds the `Tunnels` strongly until the helm answers; every
+view of the session gets its tunnels through `Tunnels::for_session`, which reuses the live state when there is one, so a
+view made while an action is in flight shows that action's answer. The failures stay in `SessionTunnels` until they are
+dismissed or the next open or close starts, so a view made after the state itself went still shows them (R-14Z7Z,
+R-97RYH). A read's failure is not kept there; it lives and goes with the live state. A view that reuses the live state
+shows that state's read failure as it stands and sends no open-time read of its own; a view made after the state went
+starts without one and reads the listing as any new state does.
 
 The map is filed by the session's key as the store files it, the full entry-bound reference (R-VQKYV), so sessions that
 share a bare ID on different host entries keep separate failures (R-B37QE). It lives in `session::PerSession`, so a

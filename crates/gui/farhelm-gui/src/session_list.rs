@@ -572,10 +572,6 @@ impl SessionList {
                 .any_in_flight(|work| matches!(work, operations::Work::Launch))
         });
         let selected = local_state::selected(cx);
-        // Read before the store is borrowed below: `delete`'s "This window's own Delete is evidence".
-        let deleted_here = selected
-            .as_deref()
-            .is_some_and(|key| delete::deleted_here(key, cx));
         let timed_out = delete::timed_out(cx);
         let current = self.current.current(cx);
         let Some(store) = session::current_store(cx) else {
@@ -590,8 +586,7 @@ impl SessionList {
             .as_deref()
             .is_some_and(|key| current.filters.serves_named(key));
         let collections = store.read(cx).collections();
-        // A mark goes on the same evidence as a session: a listing that proves it gone, never a filtered, cut or failed
-        // one (`marking`'s "Stored and effective marks").
+        // Only a complete listing prunes marks, even when we have other evidence for the open session (R-83Z5B).
         current
             .marks
             .prune(|key| session::listing_proves_gone(collections, key));
@@ -603,14 +598,19 @@ impl SessionList {
                 || !(timed_out.contains(session.key)
                     || environment::machine_deleting(session.row, collections))
         });
-        // Gone on a complete listing without it, on any available listing without it once the query the helm serves
-        // names it and no cap cut it away, or once this window's own Delete of it succeeded and the store no longer
-        // holds it (`selection`'s "A selection stays until it is proven gone"); and never while its own Replace is in
-        // flight (`selection`'s "A Replace keeps its own source open until it answers").
+        // Only the list knows which query the helm has answered. Keep that evidence for the pane even while
+        // Replace holds its source open. A complete listing needs no such help.
+        let gone_from_fleet = selected
+            .as_deref()
+            .is_some_and(|key| session::listing_proves_gone(collections, key));
+        let named_removal = selected.as_deref().filter(|key| {
+            !gone_from_fleet && selection::absent_while_named(collections, key, serves_named)
+        });
         let gone = selected.as_deref().is_some_and(|key| {
-            let proven = session::listing_proves_gone(collections, key)
-                || selection::absent_while_named(collections, key, serves_named)
-                || (deleted_here && collections.get::<SessionRow>(key).is_none());
+            let proven = gone_from_fleet
+                || named_removal.is_some()
+                || (collections.get::<SessionRow>(key).is_none()
+                    && delete::confirmed_gone(key, cx));
             proven && !replace::in_flight(key, cx)
         });
         // `selection`'s "A launch keeps an empty selection empty": set by a launch seen in flight with nothing open and
@@ -637,11 +637,11 @@ impl SessionList {
         // The seen mark is for whichever session is open once the change is made, read by key: the helm carries the
         // open session in the store also while the list leaves it out (`filters`, "The query names the open session").
         let open = match &change {
-            Change::Keep => selected,
-            Change::Select(key) => Some(key.clone()),
+            Change::Keep => selected.as_deref(),
+            Change::Select(key) => Some(key.as_str()),
             Change::Clear => None,
         };
-        let shown = match open.as_deref() {
+        let shown = match open {
             None => Open::Nothing,
             Some(key) => collections
                 .get::<SessionRow>(key)
@@ -653,7 +653,7 @@ impl SessionList {
         // running session marks it once more").
         let left = selection::leave_due(
             &current.stamped,
-            open.as_deref(),
+            open,
             |key| collections.get::<SessionRow>(key),
             |key| {
                 matches!(
@@ -663,6 +663,14 @@ impl SessionList {
             },
         );
 
+        // A host without a recorded identity can disappear on disconnect and return with the same session
+        // (R-9X5HR). Once its row returns, even outside the filter, a later omission needs its own proof.
+        if named_removal.is_some()
+            || delete::named_omission(cx)
+                .is_some_and(|key| collections.get::<SessionRow>(key).is_some())
+        {
+            delete::set_named_omission(named_removal, cx);
+        }
         match change {
             Change::Keep => {}
             Change::Select(key) => selection::open_automatically(&key, cx),

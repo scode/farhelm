@@ -1354,15 +1354,15 @@ its columns or indentation change, or when the rows move because a pinned headin
 
 A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
-unfinished selection. So does the set choosing a shell tab, or the session pane parking the set for another session
-(R-CZFGC), which also withdraws the row probes and marks the transcript as not drawn until the next draw, so a press
-dispatched to the old frame starts nothing: no link, no selection, no fold, no opened line, no drag of a table's
-scrollbar and no Copy table, whether or not the row pressed has a link. The window losing focus cancels both as well,
-since the release can then go to another window. A completed selection survives either while its rows stay the same. A
-drag past the selection threshold, movement past the click jitter anywhere in the window or going inert cancels the
-click. Going inert also ends the selection and the link's hover, which closes its display and withdraws its check; while
-inert, a press or move that reaches the rows of the frame drawn before the veil starts no click, selection or hover, and
-a repaint looks no hover up.
+unfinished selection. So does the set choosing a shell tab, or the session pane parking the direct surface, with or
+without its shell tabs, for another session (R-CZFGC), which also withdraws the row probes and marks the transcript as
+not drawn until the next draw, so a press dispatched to the old frame starts nothing: no link, no selection, no fold, no
+opened line, no drag of a table's scrollbar and no Copy table, whether or not the row pressed has a link. The window
+losing focus cancels both as well, since the release can then go to another window. A completed selection survives
+either while its rows stay the same. A drag past the selection threshold, movement past the click jitter anywhere in the
+window or going inert cancels the click. Going inert also ends the selection and the link's hover, which closes its
+display and withdraws its check; while inert, a press or move that reaches the rows of the frame drawn before the veil
+starts no click, selection or hover, and a repaint looks no hover up.
 
 The terminal's file links take the row, byte range in the row's shown text and path as printed. They handle the check,
 display, click, refusals, save, copy and status line. The display opens by the pointer.

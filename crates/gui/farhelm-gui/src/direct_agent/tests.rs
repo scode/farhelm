@@ -9810,8 +9810,8 @@ fn sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history(cx: &mut T
     );
 }
 
-/// Once the send settles, switching sessions drops the view. The draft it set aside and a refused prompt
-/// can then have no other copy. Both must still be under Up in this session alone, until a UI reset.
+/// Once the send settles, a view left behind goes when its session leaves the five recent conversations (R-SXBM3).
+/// The draft it set aside and a refused prompt can then have no other copy. Both must still be under Up in this session alone, until a UI reset.
 /// Enter on the draft must send the agent's `/clear` as picked, even though its text also names a built-in.
 #[gpui::test]
 fn local_prompt_history_survives_switching_sessions_until_a_reset(cx: &mut TestAppContext) {
@@ -12471,8 +12471,8 @@ impl Harness<'_> {
     }
 }
 
-/// Why: a draft is the user's unsent words, and switching to another session and back makes the session view build the
-/// surface again; a draft that lived only in the old view's editor would be lost there. The draft is kept for the UI
+/// Why: a draft is the user's unsent words, and a session that has left the five recent conversations gets a new
+/// surface when it is opened again (R-SXBM3); a draft that lived only in the old view's editor would be lost there. The draft is kept for the UI
 /// session, and the new view's editor must open on it.
 ///
 /// Spec: with `half a thought` typed into the live view's editor, a new view for the same session, mounted in its
@@ -24048,7 +24048,7 @@ fn tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does(cx: &mut Test
     assert_eq!(h.read(|view, _| view.in_flight()), queued);
 }
 
-/// Switching sessions remounts the editor with the menu closed. Enter must still
+/// A view made again opens with the menu closed. Enter must still
 /// run the agent's /clear, even though the same text typed would leave the conversation.
 #[gpui::test]
 fn a_view_made_again_keeps_what_tab_completed(cx: &mut TestAppContext) {

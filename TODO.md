@@ -43,10 +43,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
   and recovery checks pass. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-codex.md`.
 
-- Keep the five most recently visited Farhelm interface conversations attached, including the open one, so switching
-  back to a connected conversation skips transcript replay. Preserve pending work and leave terminal sessions alone.
-  Skip benchmarks. Plan: `plans/queue/recent-agent-views.md`.
-
 ## Plan follow-ups
 
 - **Move keyboard focus to a harmless control when "Keep sessions running" disappears.** When a focused **Keep sessions

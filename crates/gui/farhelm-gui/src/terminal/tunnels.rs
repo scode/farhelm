@@ -49,12 +49,11 @@
 //!   list while it is open, which would otherwise cover it. The last read's failure stays until a read succeeds; the
 //!   last action's failures stay until the next open or close starts, and no read, failed or not, puts them away
 //!   (R-14Z7Z). Dismiss clears both. A declined warning adds nothing and leaves an earlier failure up.
-//! - **Across a session switch** (R-G4KWT). Choosing another session drops the session's views (unless the pane parks
-//!   them while a direct agent holds submitted work, R-CZFGC), so what must outlive them is kept per session rather
-//!   than per view ([`SessionTunnels`]): the last action's failures, so returning shows them until they are dismissed,
-//!   and a weak handle on the session's live [`Tunnels`], which an open or close still in flight keeps alive until it
-//!   answers, so returning meanwhile shows the same pending state and the answer lands in it
-//!   ([`Tunnels::for_session`]). Both are kept under the UI session, so a reset starts them over.
+//! - **Across a session switch** (R-G4KWT). A recent direct view or a whole protected set (R-CZFGC) keeps the live
+//!   state for any tabs made on return. Even when every view goes, [`SessionTunnels`] keeps the last action's
+//!   failures and a weak handle on the session's live [`Tunnels`]. An open or close still in flight keeps that
+//!   state alive until it answers, so returning meanwhile shows the same pending state and the answer lands in
+//!   it ([`Tunnels::for_session`]). A UI session reset drops both the failures and the handle.
 //! - **Settings' switch** asks the same warning through [`ask_consent`] and saves the same preference, and so does an
 //!   approval card's Tunnel and open ([`ask_consent_about`]), whose warning goes with the card's request. All three
 //!   openers share one question and one save; only what follows a stored save differs (the open, the card's answer, or

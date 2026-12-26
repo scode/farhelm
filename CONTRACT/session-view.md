@@ -62,7 +62,10 @@ filters in the session-list part, and the terminal's own behavior in the termina
 
 - R-9V7NV: Changes made outside the window (command line, agents, the sessions themselves) appear in it automatically;
   agent-spawned sessions are one instance.
-- R-SXBM3: Opening a session attaches to it, and opening a client counts as opening a session.
+- R-SXBM3: Opening a session attaches to it, and opening a client counts as opening a session. Within one UI session,
+  the five most recently visited direct-agent conversations, including the open one, stay attached where available.
+  Returning to a connected one skips replay. Terminal visits leave the five alone. Protected work may keep more attached
+  (R-CZFGC).
 - R-6B2BH: Automatic selection picks the first listed session in the shared visit history (excluding one just removed),
   else the newest-created listed session, skipping sessions this window knows are being deleted (which ones in detail).
 - R-FK99M: Until visit history exists, automatic choice treats a retained legacy last selection as one visit, under the
@@ -314,7 +317,25 @@ review
 
 ### R-SXBM3: Opening a session attaches it
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::selecting_a_session_attaches_it_and_only_it
+Count a visit as soon as the selected session has a direct-agent surface. This includes startup, a late row that
+establishes the kind, a return to a shell tab and a retained surface waiting behind the unavailable card. Move the full
+session ID (R-B37QE) to the front once per visit. Background output, routine refreshes, work settling and reconnects
+never move it. This order starts empty, independent of the helm's shared visit history (R-M95F6). Nothing opens ahead of
+a visit.
+
+Visiting a sixth distinct conversation displaces the least recently visited one. Release its attachment unless it still
+has protected work (R-CZFGC). This never stops the agent. Drop the retained conversation and its place on proven
+removal, retirement, recovery or a known change to a terminal. An older protected conversation doesn't take a vacant
+place without another visit. A reset, displacement or window close forgets the order and drops all the attachments.
+
+Returning to a connected conversation shows the current transcript without a new connection or catch-up step. If the
+first attach is still under way, it continues. A real disconnect still shows its status and follows the ordinary retry
+rules, including ending a retry wait on return (R-58N4A). Without a retained view the session opens normally.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::selecting_a_session_attaches_it_and_only_it,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_recent_agent_shows_the_hidden_reply_without_replay,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::five_visits_count_the_open_agent_and_ignore_background_traffic,
+review
 
 ### R-6B2BH: Automatic selection
 

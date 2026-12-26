@@ -47,7 +47,7 @@
 //! **This window's own Delete is evidence.** The selection rules drop a selected session once a complete, unfiltered
 //! listing proves it gone (`session::listing_proves_gone`), or once an available listing without it answers a query
 //! that named it, with no cap having cut it away (`selection::absent_while_named`), which is how the open session a
-//! filter hides is found deleted, here or elsewhere. A Delete this window sent that the helm did ([`deleted_here`]),
+//! filter hides is found deleted, here or elsewhere. A Delete this window sent that the helm did ([`confirmed_gone`]),
 //! with the session gone from the store, counts as proof too, whatever query the helm serves. It is what proves a
 //! filtered listing's loss of a session that the query in force does not name: a later query is in flight (the user
 //! chose a filter while the Delete was on its way), or the helm refused the query naming it (`filters`'
@@ -452,7 +452,7 @@ fn send_delete(key: &str, guard: DeleteGuard, cx: &mut App) {
 /// [`send_delete`] for a caller that has to know what happened: the bulk Delete (`super::bulk`), which shows a refused
 /// start on the row and moves its host's queue on when each Delete settles. Says why nothing was sent, and otherwise
 /// runs `then` once the Delete has settled, after its answer was noted for automatic selection ([`timed_out`]) and a
-/// success was recorded as this window's own ([`deleted_here`]), its
+/// success was recorded for selection and the session pane ([`confirmed_gone`]), its
 /// trash cue played and its notice, if the reply carried one, put in the list's Delete notice band
 /// ([`delete_notice`]); a reset drops `then` with the Delete's own waiting.
 ///
@@ -473,7 +473,7 @@ pub(super) fn start(
         move |settled, cx| {
             record_answer(&deleted, &settled.outcome, cx);
             if let Outcome::Done(reply) = &settled.outcome {
-                record_deleted_here(&deleted, cx);
+                record_removal(&deleted, cx);
                 let outcome = decode(reply.as_ref());
                 crate::trash::cue::archived(outcome.as_ref(), cx);
                 // A checkout the host could not archive is never silent (R-74JV4).
@@ -496,32 +496,63 @@ pub(super) fn decode(reply: Option<&Value>) -> Option<SessionDeleteOutcome> {
     reply.and_then(|reply| serde_json::from_value::<SessionDeleteOutcome>(reply.clone()).ok())
 }
 
-/// Record that this window's Delete of `key` succeeded under the current UI session ([`deleted_here`]): from the
-/// ordinary Delete's completion, and from an environment Delete's, a 404 included (`environment_delete`).
-pub(super) fn record_deleted_here(key: &str, cx: &mut App) {
-    cx.update_default_global::<DeletedHere, _>(|here, cx| {
-        here.0.current(cx).insert(key.to_owned());
+/// Remember a successful Delete (including an environment Delete's 404) or a successful Replace's source.
+/// Only new evidence needs to wake the pane.
+pub(super) fn record_removal(key: &str, cx: &mut App) {
+    if confirmed_gone(key, cx) {
+        return;
+    }
+    cx.update_default_global::<ConfirmedGone, _>(|removed, cx| {
+        removed.0.current(cx).commands.insert(key.to_owned());
     });
 }
 
-/// The sessions this window deleted under the current UI session: every Delete it sent that the helm did (a 2xx other
-/// than 202). Per UI session, since a reset's new store is read afresh and a key from an earlier one proves nothing about
-/// it. Kept app-wide like the selection itself ([`crate::local_state`]), which assumes one window.
+/// Removal evidence the session pane can't recover from the listing alone. A selection change can already have
+/// replaced the query that proved removal by the time the pane decides whether to keep the attachment.
+/// A reset's new store is read afresh. Kept app-wide like the selection itself (one window).
 #[derive(Default)]
-struct DeletedHere(PerSession<HashSet<String>>);
+pub(crate) struct ConfirmedGone(PerSession<Removals>);
 
-impl Global for DeletedHere {}
+impl Global for ConfirmedGone {}
 
-/// Whether this window's own Delete of `key` succeeded under the current UI session (the module docs' "This window's
-/// own Delete is evidence"). It says nothing about whether the session is still in the store: the selection rules pair
-/// it with the store holding no row for `key`.
+/// A successful Delete or Replace still counts if an older row lingers after a failed read. An omission
+/// under a query naming the open session (R-269TH) can instead end with that same session reappearing.
+#[derive(Default)]
+struct Removals {
+    commands: HashSet<String>,
+    named: Option<String>,
+}
+
+/// The open session an answered query proved missing, until its row comes back or another omission takes
+/// its place. Only the pane needs this after the query changes. Selection always judges the current query
+/// afresh, including on a quick switch.
+pub(crate) fn named_omission(cx: &App) -> Option<&str> {
+    cx.try_global::<ConfirmedGone>()
+        .and_then(|removed| removed.0.read(cx))?
+        .named
+        .as_deref()
+}
+
+/// Carry one named omission through the selection change. Writing the global wakes the pane, so a repeated
+/// observation while Replace holds the source open should leave it alone.
+pub(super) fn set_named_omission(key: Option<&str>, cx: &mut App) {
+    if named_omission(cx) != key {
+        cx.update_default_global::<ConfirmedGone, _>(|removed, cx| {
+            removed.0.current(cx).named = key.map(str::to_owned);
+        });
+    }
+}
+
+/// Whether a command confirmed removal of `key` even on a partial listing. Callers must check for a row too.
 ///
 /// NOTE: The list's settle on the Delete's own settling sees the record only because GPUI runs the operation store's
 /// observers when the update that settled the Delete returns, after its completion recorded the key here.
 /// `session_pane/carried_tests.rs`'s `this_windows_delete_proves_its_session_gone_while_a_later_query_is_in_flight`
 /// fails if that order changes, or if this record stops counting.
-pub(crate) fn deleted_here(key: &str, cx: &mut App) -> bool {
-    cx.update_default_global::<DeletedHere, _>(|here, cx| here.0.current(cx).contains(key))
+pub(crate) fn confirmed_gone(key: &str, cx: &App) -> bool {
+    cx.try_global::<ConfirmedGone>()
+        .and_then(|removed| removed.0.read(cx))
+        .is_some_and(|removed| removed.commands.contains(key))
 }
 
 /// Take note of the helm's answer to this window's Delete of `key`, for [`timed_out`]: from the ordinary Delete's
@@ -541,7 +572,7 @@ pub(super) fn record_answer(key: &str, outcome: &Outcome, cx: &mut App) {
 }
 
 /// The sessions whose latest Delete from this window the helm answered with its host timeout, under the current UI
-/// session. Kept app-wide and per UI session as [`DeletedHere`] is.
+/// session. Kept app-wide and per UI session as [`ConfirmedGone`] is.
 #[derive(Default)]
 struct TimedOut(PerSession<HashSet<String>>);
 

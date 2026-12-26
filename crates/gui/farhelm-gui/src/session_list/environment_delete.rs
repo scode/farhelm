@@ -37,7 +37,7 @@
 //!   it as a Delete in flight and the session's other commands wait. Both warnings cover all tabs. A session Delete
 //!   still requires the displayed failed run (R-5939G). An answer given once the environment started being deleted
 //!   sends nothing, as the old answer was disabled then.
-//! - **Settling** ([`settle`]). A success records the Delete as this window's own (`super::delete::deleted_here`) and
+//! - **Settling** ([`settle`]). A success records removal (`super::delete::record_removal`) and
 //!   puts the result in the Delete notice band: a session-lane reply with a count says the environment stays and how
 //!   many other sessions its Farhelm counted, and every other success retires an earlier count for the same host
 //!   ([`super::delete_notice`]). A 404 counts as deleted: an earlier Delete, perhaps elsewhere, sealed and destroyed
@@ -287,7 +287,7 @@ fn settle(
     delete::record_answer(&frozen.key, &settled.outcome, cx);
     let refusal = match &settled.outcome {
         Outcome::Done(reply) => {
-            delete::record_deleted_here(&frozen.key, cx);
+            delete::record_removal(&frozen.key, cx);
             // Only the session lane's reply says anything: the whole lane's carries no count and no checkout notice.
             let (kept, notice) = match asked.lane {
                 Lane::Session => {
@@ -310,7 +310,7 @@ fn settle(
     };
     let carries_on = refusal.status == CARRIES_ON;
     let shown_elsewhere = if refusal.status == GONE {
-        delete::record_deleted_here(&frozen.key, cx);
+        delete::record_removal(&frozen.key, cx);
         delete_notice::publish_environment(asked.host, None, None, cx);
         true
     } else if carries_on {

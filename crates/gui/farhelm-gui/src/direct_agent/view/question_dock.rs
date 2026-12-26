@@ -36,8 +36,8 @@
 //!
 //! An answer locks the form until the supervisor settles it. The form is not gone until the supervisor says so: a
 //! refusal unlocks it with the reason, and a reconnect that still shows it waiting unlocks it with a note, since the
-//! answer never arrived. Both are kept with the answers ([`Said`]), because the user can be in another session by then,
-//! and this view goes away as soon as nothing is on its way.
+//! answer never arrived. Both are kept with the answers ([`Said`]). Once the answer settles, the user can lose the
+//! view before returning to see the result, for example by visiting enough other conversations (R-CZFGC).
 
 use farhelm_proto::direct_agent::{QuestionAction, QuestionRequest};
 
@@ -412,9 +412,9 @@ impl DirectAgentView {
         }
     }
 
-    /// The user opened another session and this view is kept for it (R-CZFGC). Coming back has to decide again whether
-    /// the form opens, as the new view of an ordinary switch does, unless the user had taken it up or put it away
-    /// (R-YC4WY). Those are exactly the forms whose answers are kept.
+    /// The user opened another session and this view stayed attached (R-CZFGC). Coming back has to decide again whether
+    /// the form opens, as a new view would, unless the user had taken it up or put it away (R-YC4WY). Those are
+    /// exactly the forms whose answers are kept.
     ///
     /// Not for a switch to a shell tab: that isn't leaving the session, so nothing opens on the way back.
     pub(crate) fn left_for_another_session(&mut self, cx: &App) {
@@ -431,8 +431,8 @@ impl DirectAgentView {
         }
     }
 
-    /// The supervisor did not take the answer sent as `submission`. The reason is kept with the answers: with nothing
-    /// on its way any more, a view of another session's agent is dropped, and the user comes back to a new one.
+    /// The supervisor did not take the answer sent as `submission`. Keep the reason with the answers so the user
+    /// sees it even if settling the answer lets the pane drop this view before they return.
     pub(super) fn question_refused(
         &mut self,
         request: &str,

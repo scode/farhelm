@@ -21,7 +21,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::bulk::{AFTER_CARRIES_ON, ALL_BEING_DELETED, DELETE_ID, STOP_ID};
-use super::delete::{MANAGED_CHECKOUT, deleted_here};
+use super::delete::{MANAGED_CHECKOUT, confirmed_gone};
 use super::delete_notice::{BAND_ID, KEPT_ID};
 use super::delete_notice_tests::band_notices;
 use super::environment_delete_tests::SANDBOX_SESSION_LINE;
@@ -3059,7 +3059,7 @@ fn mixed_marks_keep_each_rows_delete_and_a_404_counts_as_deleted(cx: &mut TestAp
         None,
         "a 404 is a deletion"
     );
-    assert!(cx.update(|_, cx| deleted_here("a", cx)));
+    assert!(cx.update(|_, cx| confirmed_gone("a", cx)));
     let next = sent_deletes(&mut fake);
     assert_eq!(
         owned(&next),

@@ -436,8 +436,8 @@ use farhelm_proto::launch::LaunchHarness;
 use farhelm_proto::text::blank_placeholder;
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, AvailableSpace, ClipboardItem, Context,
-    ElementId, Entity, ExternalPaths, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    AnyElement, AnyWindowHandle, App, AppContext as _, AvailableSpace, Bounds, ClipboardItem,
+    Context, ElementId, Entity, ExternalPaths, FocusHandle, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
     Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
     Task, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
@@ -473,7 +473,7 @@ use crate::main_view::reveal_main_pane;
 use crate::prompt::{ActionFrame, ShownAction};
 use crate::session::{self, UiSession};
 use crate::session_list::age;
-use crate::terminal::attached::{BATCH, Measured, yield_now};
+use crate::terminal::attached::{BATCH, yield_now};
 use crate::terminal::attachments::{self, Attachments, Offered, Paste, Unready, Uploaded};
 use crate::terminal::chrome::{self, Hold, NoticeHold, StatusLine};
 use crate::terminal::disclosure::LineLook;
@@ -2093,6 +2093,16 @@ struct Composer {
     _events: Subscription,
 }
 
+/// A drawn transcript measures the space its shell tabs would get. The set can change between layout and
+/// delivery while the transcript stays alive, so the measurement belongs to one uninterrupted showing.
+pub(crate) struct PaneMeasured {
+    pub(crate) pane: Bounds<Pixels>,
+    pub(crate) scale: f32,
+    showing: u64,
+}
+
+impl gpui::EventEmitter<PaneMeasured> for DirectAgentView {}
+
 /// A directly integrated agent's main surface. See the module docs.
 pub struct DirectAgentView {
     target: DirectAgentTarget,
@@ -2308,8 +2318,8 @@ pub struct DirectAgentView {
     clock: Option<(Cadence, ticker::Clock)>,
     /// Copy must use the frame's clock even if the next tick falls between drawing and copying.
     drawn_at: SystemTime,
-    /// Told the pane's size after each frame, so the set can fit its hidden shell tabs.
-    measured: Option<Measured>,
+    /// Invalidates a deferred fit even if the same view is back on screen before the callback runs.
+    showing: u64,
     _session: [Subscription; 3],
     _store: session::ObservingCurrent,
     _size_steps: Subscription,
@@ -2459,7 +2469,7 @@ impl DirectAgentView {
             tunnels,
             clock: None,
             drawn_at: UNIX_EPOCH,
-            measured: None,
+            showing: 0,
             _session: subscriptions,
             _store: store,
             _size_steps: size_steps,
@@ -2511,14 +2521,19 @@ impl DirectAgentView {
         self.hold.as_ref().map_or(Hold::Nothing, |hold| hold(cx))
     }
 
-    /// Tell `measured` the pane's size after each frame the surface is drawn in, as an attached terminal does
-    /// (`AttachedTerminal::on_measured`), so the set fits its hidden shell tabs to the pane they would be shown in.
-    pub(crate) fn on_measured(&mut self, measured: Measured) {
-        self.measured = Some(measured);
+    /// Check again at event delivery. A switch can land after the deferred fit queued the event.
+    pub(crate) fn still_shown(&self, measured: &PaneMeasured) -> bool {
+        self.showing == measured.showing && !self.hidden && !self.retired
     }
 
-    /// The set chose a shell tab or the session pane parked this set. Withdraw the row probes until the next
-    /// draw and disarm dictation. The agent and the prompts on their way stay live in the background.
+    /// A tab or session switch hides the view until its next draw. The text size shortcut can't infer this
+    /// from the stream, which stays live across both kinds of switch.
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// The set chose a shell tab or the session pane kept this view across a switch. Withdraw the row probes
+    /// until the next draw and disarm dictation. The agent and prompts on their way stay live in the background.
     ///
     /// Drop the clock and animations here, since only a draw settles what this view subscribes to and a hidden view isn't
     /// drawn. They would tick for as long as it stayed hidden. The next draw takes back whichever it needs.
@@ -2530,6 +2545,7 @@ impl DirectAgentView {
     /// either, so it must not count as seen.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.hidden = true;
+        self.showing = self.showing.wrapping_add(1);
         self.disarm_guards();
         self.drawn_connection = None;
         // Coming back to the tab is not typing in it, so a form found waiting then may open at once.
@@ -2706,15 +2722,15 @@ impl DirectAgentView {
             .any(|entry| entry.returned().is_some() && entry.payload.place != Some(Place::Editor))
     }
 
-    /// Whether the session pane parks this surface when the user selects another session (R-CZFGC): it holds
+    /// Whether a switch must keep the whole terminal set, even outside the recent conversations (R-CZFGC). It holds
     /// submitted work ([`Self::holds_submitted_work`]), or a note names or counts a prompt outside the editor
     /// ([`Self::names_unsent_work`]) and the run can still take prompts.
     ///
     /// The note's lifetime is what decides it. On a run that takes prompts the note stays until the user's next send,
-    /// so a set parked for it is released once the user sends and switches away again. A run that cannot take prompts
-    /// (ended, failed to set up, lost its protocol session) refuses every send, so its note never goes; parking for it
-    /// on every switch would hold the set, its streams and its lease for as long as the session lists. The outbox
-    /// reconstructs the note when the user comes back.
+    /// so that send ends the note's claim on the set. A run that cannot take prompts (ended, failed to set up, lost
+    /// its protocol session) refuses every send. Its note protects an already parked set until the user returns.
+    /// Parking for it on every switch would hold the set and all its streams for as long as the session lists.
+    /// If the view itself goes, the outbox reconstructs the note on return.
     pub(crate) fn parks_on_switch(&self) -> bool {
         self.holds_submitted_work() || (self.names_unsent_work() && self.closed().is_none())
     }
@@ -3627,7 +3643,7 @@ impl DirectAgentView {
     /// The session retired or went away: close the stream and open no other. The transcript stays drawn.
     ///
     /// Everything the view runs on its own stops with the stream: a reset drops the UI's async owners (R-PFA82), but
-    /// the session pane or a parked set can keep a retired view alive a while (R-CZFGC), and a task or timer it held
+    /// the pane can keep a retired view alive a while, with or without its set (R-CZFGC). A task or timer it held
     /// would go on working for a surface that will never send again. Dropping the paste task drops the clipboard read
     /// still in flight and the earlier ones it waits on, as retiring an attached terminal does, so a read that finishes
     /// later offers nothing and posts no refusal. The surface's clock and its animations go too, and the draw starts
@@ -10493,22 +10509,24 @@ impl Render for DirectAgentView {
         let view = cx.weak_entity();
         // Fit the editor and the set's hidden tabs after the frame. Kit's notify must land outside
         // layout (R-6A4K7).
+        let showing = self.showing;
         let measure = canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 let scale = window.scale_factor();
                 window.defer(cx, move |window, cx| {
-                    let measured = view
-                        .update(cx, |view, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        let measured = PaneMeasured {
+                            pane: bounds,
+                            scale,
+                            showing,
+                        };
+                        if view.still_shown(&measured) {
                             let height = bounds.size.height - px(voice_room + spelling_room);
                             view.fit_composer(bounds.size.width, height, window, cx);
-                            view.measured.clone()
-                        })
-                        .ok()
-                        .flatten();
-                    if let Some(measured) = measured {
-                        measured(bounds, scale, cx);
-                    }
+                            cx.emit(measured);
+                        }
+                    });
                 });
             },
         )

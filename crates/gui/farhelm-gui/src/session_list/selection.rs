@@ -24,8 +24,8 @@
 //!   it, so an available listing without it proves it gone, filtered or not, unless the helm says a host's cap cut it
 //!   away ([`absent_while_named`]; R-269TH's exception for the open session, decided by the maintainer on 2026-11-15):
 //!   that is how a hidden open session deleted by an agent or from the command line is noticed. Or this window's own
-//!   Delete of it succeeded (`delete`'s "This window's own Delete is evidence"). When it is proven gone, the automatic
-//!   choice picks the next one, never the one that just went.
+//!   Delete or Replace of it succeeded (`delete`'s "This window's own Delete is evidence"). Once it is proven gone,
+//!   the automatic choice picks the next one, never the one that just went.
 //! - **Choosing tells the helm, once.** Every accepted choice, a click or automatic, is written as the `last_selected`
 //!   preference, from which the helm also keeps its visit history. Choosing the session that is already open writes
 //!   nothing.
@@ -147,7 +147,8 @@ pub(crate) fn listed(collections: &Collections) -> Vec<Listed<'_>> {
 /// on from a session that still exists (the risk the maintainer's decision of 2026-11-15, that a listing without the
 /// carried session proves it deleted, brought with it).
 ///
-/// It is the list's rule only. A layer about a session ([`crate::session::Subject::session`]) and Rename's
+/// The list shares this proof with the pane so it can drop an attachment after the selection changes.
+/// A layer about a session ([`crate::session::Subject::session`]) and Rename's
 /// unavailability keep the complete-listing rule, since they cannot see the query: a Rename editor open on a hidden
 /// session deleted elsewhere stays open, and the helm refuses its save.
 pub(crate) fn absent_while_named(collections: &Collections, key: &str, serves_named: bool) -> bool {

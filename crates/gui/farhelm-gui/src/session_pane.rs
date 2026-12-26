@@ -10,27 +10,23 @@
 //! session's state: both read the store and the operation store while they draw. The bar's copy fields' brief
 //! confirmations are the one thing kept, with the mounted terminals, so they go when the selection does.
 //!
-//! - **One set of terminals, remade on every change of selection.** Choosing another session drops the set (which ends
-//!   every one of its streams, tabs included) and makes a new one with a fresh attachment lease. This is the old app's
-//!   keyed remount (its `SessionView` keyed by the session's id, so a switch tore the old view down and mounted a new
-//!   one, which attached again), not the GPUI prototype's deck of terminals kept attached across selections, which the
-//!   old app never had. A terminal is made for whichever session is selected, listed or not, because a selection the
-//!   list cannot show (past a cut listing, say) is still the open session.
-//! - **Except while a directly integrated agent holds submitted work.** The outbox survives a switch (R-A70GF),
+//! - **Recent conversations.** Switching sessions normally drops the terminal set and all its streams. For the
+//!   most recent directly integrated agents visited ([`RECENT_CONVERSATIONS`]), including the open one, the pane keeps
+//!   the direct view and its lease (R-SXBM3). The stream keeps feeding the same transcript, so a return needs no
+//!   replay. A new set around it restores the shell tabs. Opening a terminal session leaves the order alone.
+//!   A selection the list cannot show (past a cut listing, say) is still the open session.
+//! - **Submitted work protects the whole set, however old the visit.** The outbox survives a switch (R-A70GF),
 //!   but only the attachment can keep receiving live answers. So when the selection moves on while the surface
 //!   holds submitted work (`DirectAgentView::holds_submitted_work`), or a note about prompts the user has yet to deal
 //!   with (`DirectAgentView::names_unsent_work`) on a run that still takes prompts, the pane parks the set, attached,
 //!   under its own lease, and not inert, so that work still settles while another session shows (R-CZFGC). A note on a
 //!   run that takes none cannot be cleared by a send, so it keeps a set parked only until the user has seen it once.
-//!   Selecting the session again mounts that very set, on the same attachment, rather than a new one. A parked set is
-//!   dropped, its streams with it, once its work settles and no such note is left, once the store proves its session
-//!   gone or retired or shows its recovery card (R-S4T8H: the agent's own surface never attaches behind that card, and
-//!   a set out of view is not kept for its shell tabs alone), or with its UI session (a reset or a displacement,
-//!   through [`PerSession`]). A parked session is not shown: nothing draws it, so it takes no
-//!   keys (focus on an undrawn handle takes none, `crate::focus`), and neither the automatic seen mark, which follows
-//!   the open session (`session_list::selection`), nor the pane's interaction watch, which reports attention only for
-//!   the open session, sees it. R-CZFGC covers its shell tabs and transfers. A press still held on a shell tab's
-//!   link or text selection ends as on a tab switch (R-DVRZ1, [`TerminalSet::hide_shown_terminal`]).
+//!   Selecting the session again mounts that very set. Until the work settles and no such note is left, even its
+//!   shell tabs stay attached. Then only a recent conversation keeps its stream. R-CZFGC covers transfers.
+//! - **Out of view.** Both reasons end when [`parking_over`] rules out reuse. Nothing draws a parked view, so
+//!   it takes no keys (focus on an undrawn handle takes none, `crate::focus`). Both the automatic seen mark
+//!   (`session_list::selection`) and the pane's interaction watch follow the open session alone. A held press
+//!   on a link or selection ends as on a tab switch (R-DVRZ1, [`TerminalSet::hide_shown_terminal`]).
 //! - **One UI session.** The terminal is made with the current UI session's opener and retires with that session. The
 //!   pane keeps it in [`PerSession`], which compares the current UI session with the one it was made under each time
 //!   the pane reaches it, drawing included, so a terminal made for an earlier connection is never drawn or focused. The
@@ -91,14 +87,12 @@
 //!
 //! - **The recovery card.** A session whose agent a host reboot or a Farhelm update ended, or whose terminal is gone,
 //!   has no agent terminal to attach to, so the pane draws the recovery card ([`card`]) in its place, with the card as
-//!   home. That is the one thing the pane learns from the store rather than from the selection and the connection
-//!   ([`card::Follow`] tells it when). What becomes of the terminal set depends on the session's shell tabs, which can
+//!   home. [`card::Follow`] tells it when. What becomes of the terminal set depends on the session's shell tabs, which can
 //!   outlive the agent (R-S4T8H):
 //!   - **None listed.** The pane mounts no set, or drops the one it has, streams and all, unless the shown shell tab
 //!     has only just gone, which the set must remember for the next Cmd+W (R-X3S14). The card stands alone between the
 //!     top row and the details bar. When the session comes out of its card (restarted, from here or anywhere), the pane
-//!     mounts a new set under a new lease, as a fresh view would, unless it parked a set for the session while another
-//!     one showed, which it mounts instead.
+//!     mounts a new set under a new lease, as a fresh view would.
 //!   - **Some listed.** The pane keeps or mounts the set, whose main surface gives way to the card
 //!     ([`TerminalSet::set_card`]): the strip shows, the shell tabs work, and the card is drawn, and is home, only
 //!     while the main tab is shown. A set kept this way stays while the card applies, also after its last shell tab
@@ -108,12 +102,12 @@
 //!   over the area the terminals take, with its last-known status and age in a band above that area. Stale beats
 //!   interrupted, so such a session never shows the interrupted card. The terminals the pane already shows stay, inert
 //!   beneath the card with their notices held back, and come back to life when the host answers; a session opened while
-//!   its host is away gets none until then, its parked set included. While the card shows it is home, and an inert
+//!   its host is away gets none until then, any parked attachment included. While the card shows it is home, and an inert
 //!   terminal holds no focus, so focus one of the session's terminals held goes home to the card through the focus
 //!   coordinator. For a suspended or stopped host the card offers Resume, and a session's own suspended environment
 //!   reads "Session suspended" in its provider's words (`unavailable.rs`, "A suspended or stopped host offers Resume").
 //!   When the host answers, retained terminals skip what is left of their reconnect wait (up to 30 seconds), as the
-//!   old app's did when the session's `unavailable` flag cleared (`terminal.js` `sync`). A parked set does so when its
+//!   old app's did when the session's `unavailable` flag cleared (`terminal.js` `sync`). A parked view does so when its
 //!   session is opened again, because nobody watches its host while it is parked (R-58N4A).
 //! - **The retired card.** A retired containerized session supports Delete only and has no terminal to attach to, so
 //!   the pane mounts none for it, ever, and draws the retired card ([`retired`]) where the terminals would be, with the
@@ -181,8 +175,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use farhelm_helm_client::Collections;
-use farhelm_proto::SessionAttention;
 use farhelm_proto::ui_channel::{Collection, SessionRow};
+use farhelm_proto::{SessionAttention, StreamKind};
 use gpui::{
     AnyElement, App, AppContext as _, Context, DispatchPhase, Div, Entity, FocusHandle, Global,
     HitboxBehavior, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
@@ -203,7 +197,7 @@ use std::rc::Rc;
 
 use crate::terminal::CellMetrics;
 use crate::terminal::attached::Hold;
-use crate::terminal::set::{SharedHold, TabStep, TerminalSet};
+use crate::terminal::set::{RetainedDirect, SharedHold, TabStep, TerminalSet};
 use crate::voice::files::Stopped;
 use crate::welcome::{PANE_PREFIX, WelcomeContent};
 use crate::{session_list, theme, ticker};
@@ -292,11 +286,9 @@ pub struct SessionPane {
     /// The selected session's terminal under the current UI session, `None` with no session open (or while the window is
     /// inert). Reached only through [`PerSession::current`], so a reset drops it.
     mounted: PerSession<Option<Mounted>>,
-    /// The terminal sets of sessions the user moved away from while their directly integrated agent held submitted
-    /// work, by session key, under the current UI session (the module docs, "Except while a directly integrated agent
-    /// holds submitted work"). At most one per session, and never one the pane shows: a session behind its
-    /// unavailable card keeps its parked set here while mounted without one.
-    parked: PerSession<HashMap<String, Parked>>,
+    /// The visit order and the attachments kept out of view. A session opened while unavailable has a mounted
+    /// card but leaves its attachment here until it can show terminals again.
+    parked: PerSession<Parking>,
     /// The serial of the last choice acted on ([`Chosen`]).
     handled: u64,
     /// The pane's spinner, held exactly while the scrim, the Stop button's "Stopping…", a long Restart's or Replace's
@@ -338,8 +330,8 @@ pub struct SessionPane {
 
 /// What the pane keeps for the open session: the session's key, the terminals it shows (the session's agent terminal
 /// and its tabs) unless its recovery card stands alone or it opened on an unreachable host, the cards' focus handle,
-/// the cards' scroll state, and the details bar's copy confirmations. All of it is made and dropped with
-/// the selection (the old view's keyed remount reset it the same way); the terminals also go when the session goes into
+/// the cards' scroll state, and the details bar's copy confirmations. Only the attachments [`SessionPane::park`]
+/// keeps survive a switch. The terminals also go when the session goes into
 /// its recovery card with no shell tab listed. The Replace question the recovery card asked is kept by the card
 /// ([`card::keep_question`]), since the row menu reads it too, and the pane drops it when the selection changes and
 /// whenever the card is not shown, a shell tab or the unavailable card in its place included
@@ -369,49 +361,139 @@ struct Mounted {
     /// `render` asserts it in debug builds.
     card_row: Option<(String, SessionRow)>,
     /// The row's stale reading at the last `sync`, kept per open session so that opening another session never reads as
-    /// recovery. A set taken back from [`SessionPane::parked`] starts as stale whatever its row said last: its host can
-    /// have gone and come back while nobody watched, so its first `sync` on a reachable host has to count as the host
-    /// answering again (R-58N4A).
+    /// recovery. An attachment taken back from [`SessionPane::parked`] starts as stale whatever its row said last.
+    /// Its host can have gone and come back while nobody watched, so its first `sync` on a reachable host has to
+    /// count as the host answering again (R-58N4A).
     stale: bool,
 }
 
-/// Whether the session filed under `key` is over as far as a parked set goes: the store proves it gone, so nothing can
-/// select it again to read what its surface still says; it is retired and never has terminals; or it shows its recovery
-/// card, behind which the agent's surface, which the set was parked for, never attaches (R-S4T8H). A stream parked there
-/// would go on retrying a terminal that is gone, and meet a Restart's new run only on its next retry. Shell tabs alone
-/// are no reason to keep a set out of view: opening the session attaches them again.
+/// Whether the store rules out reusing a direct attachment, even for protected work. A recovery card replaces
+/// the main surface (R-S4T8H), so a Restart gets a fresh attachment. An omitted row can mean a filter or a cut
+/// listing, so only a real row can tell us the main surface changed kind. On a partial listing the list can
+/// still have evidence of removal from the query that named the open session, or a Delete or Replace reply.
 fn parking_over(key: &str, cx: &App) -> bool {
-    retired::is(key, cx)
-        || card::shows(key, cx)
-        || session::current_store(cx)
-            .is_some_and(|store| session::listing_proves_gone(store.read(cx).collections(), key))
+    session::current_store(cx).is_some_and(|store| {
+        let collections = store.read(cx).collections();
+        match collections.get::<SessionRow>(key) {
+            Some(row) => {
+                session_list::retired::is(row)
+                    || card::shows_row(key, row, cx)
+                    || row.info.agent_kind.stream_kind() != StreamKind::DirectAgent
+            }
+            None => {
+                session::listing_proves_gone(collections, key)
+                    || delete::confirmed_gone(key, cx)
+                    || delete::named_omission(cx) == Some(key)
+            }
+        }
+    })
 }
 
-/// A set the pane holds out of view so its direct agent's submitted work can still go out or settle, and the watch that
-/// drops it once that work has settled.
-struct Parked {
-    set: Entity<TerminalSet>,
-    /// Observes the set's direct-agent surface; dropping it with the entry ends the watch.
-    _settled: Subscription,
+/// Count the open conversation too. Protected work can hold more than this many attachments.
+const RECENT_CONVERSATIONS: usize = 5;
+
+/// Both kinds of parking share the mounted set's lifetime boundary (`PerSession`). The order is local to the
+/// pane. The helm's visit history also counts terminal sessions and survives resets, so it can't tell us what to keep.
+#[derive(Default)]
+struct Parking {
+    /// Distinct full session keys, oldest first. Includes the mounted direct surface, which has no entry in `owners`.
+    recent: Vec<String>,
+    owners: HashMap<String, Parked>,
+}
+
+impl Parking {
+    /// Count a visit once the selected session has a direct surface, even behind the unavailable card or on a
+    /// shell tab. Only the selected session gets here, so notifications after the first find it newest already.
+    fn visit(&mut self, mounted: &Mounted, cx: &App) {
+        let key = &mounted.key;
+        if self.recent.last() == Some(key) || parking_over(key, cx) {
+            return;
+        }
+        if !self.owners.contains_key(key)
+            && !mounted
+                .set
+                .as_ref()
+                .is_some_and(|set| set.read(cx).main().direct_agent().is_some())
+        {
+            return;
+        }
+        // Move the incoming key before evicting. In particular, returning to the oldest of five drops nothing.
+        self.recent.retain(|other| other != key);
+        self.recent.push(key.clone());
+        if self.recent.len() > RECENT_CONVERSATIONS {
+            let oldest = self.recent.remove(0);
+            if matches!(self.owners.get(&oldest), Some(Parked::Recent(_))) {
+                self.owners.remove(&oldest);
+            }
+        }
+    }
+
+    /// A notification can arrive after another set has taken over the same key, even with the same direct view.
+    /// Release only the set that subscribed. Settlement never changes the order or fills a vacancy.
+    fn settled(&mut self, key: &str, watched: gpui::EntityId, cx: &App) {
+        let Some(Parked::Protected { set, .. }) = self.owners.get(key) else {
+            return;
+        };
+        if set.entity_id() != watched {
+            return;
+        }
+        if self.recent.iter().any(|recent| recent == key)
+            && let Some(direct) = set.read(cx).retain_direct()
+        {
+            self.owners.insert(key.to_owned(), Parked::Recent(direct));
+        } else {
+            self.owners.remove(key);
+        }
+    }
+}
+
+/// Only a protected set keeps shell viewers and observes settlement. Dropping the entry on return, eviction or
+/// retirement ends any watch along with it.
+enum Parked {
+    Protected {
+        set: Entity<TerminalSet>,
+        _settled: Subscription,
+    },
+    Recent(RetainedDirect),
 }
 
 impl Parked {
-    /// Hand the set back to be mounted and shown again with the cards' focus handle `card_focus`
-    /// ([`TerminalSet::unpark`]), on the tab the user now wants ([`TerminalSet::returned`]).
-    fn bring_back(self, card_focus: &FocusHandle, cx: &mut App) -> Entity<TerminalSet> {
-        self.set.update(cx, |set, cx| {
-            set.unpark(card_focus.clone());
-            set.returned(cx);
-        });
-        self.set
+    /// Protected sets return with their tabs intact. Otherwise restore the remembered tab as on a fresh open,
+    /// supplying the existing direct attachment before the set opens anything.
+    fn bring_back(
+        self,
+        session: &Entity<UiSession>,
+        key: &str,
+        card_focus: &FocusHandle,
+        cx: &mut App,
+    ) -> Entity<TerminalSet> {
+        match self {
+            Self::Protected { set, .. } => {
+                set.update(cx, |set, cx| {
+                    set.unpark(card_focus.clone());
+                    set.returned(cx);
+                });
+                set
+            }
+            Self::Recent(direct) => cx.new(|cx| {
+                TerminalSet::with_retained(
+                    session,
+                    key.to_owned(),
+                    notice_hold(key),
+                    card_focus.clone(),
+                    direct,
+                    cx,
+                )
+            }),
+        }
     }
 }
 
 impl Mounted {
     /// What the pane keeps for the session filed under `key` under `session`: `parked` when the pane held that
-    /// session's set out of view, else its terminals when `terminal` says so ([`terminals`]), beside the recovery card
-    /// when `card` says that applies. `None` when it wants new terminals and they cannot be made: the pane then stays
-    /// blank, and the next change it observes tries again. With the card, only its shell tabs are missing then.
+    /// session's attachment out of view, else its terminals when `terminal` says so ([`terminals`]), beside the
+    /// recovery card when `card` says that applies. `None` when it wants new terminals and they cannot be made.
+    /// The pane then stays blank and tries again on the next change. With the card, only its shell tabs are missing.
     fn new(
         session: &Entity<UiSession>,
         key: String,
@@ -423,7 +505,7 @@ impl Mounted {
         let card_focus = cx.focus_handle().tab_stop(true);
         let stale = parked.is_some();
         let set = match parked {
-            Some(parked) => Some(parked.bring_back(&card_focus, cx)),
+            Some(parked) => Some(parked.bring_back(session, &key, &card_focus, cx)),
             None if terminal => {
                 let set = terminals(session, &key, &card_focus, card, cx);
                 if set.is_none() && !card {
@@ -491,6 +573,22 @@ fn terminals(
         tracing::warn!("could not measure the terminal font; the session's terminal is not shown");
         return None;
     };
+    let card_focus = card_focus.clone();
+    Some(cx.new(|cx| {
+        TerminalSet::new(
+            session,
+            key.to_owned(),
+            metrics,
+            notice_hold(key),
+            card_focus,
+            card,
+            cx,
+        )
+    }))
+}
+
+/// Both new and restored terminals follow the current operation and host state, even across set replacements.
+fn notice_hold(key: &str) -> SharedHold {
     let held = key.to_owned();
     // Asked while the terminals draw, from the current UI session's operation store, which notifies when a request
     // starts or settles, and its store, which notifies with every push. A terminal outlives no UI session (it retires
@@ -499,7 +597,7 @@ fn terminals(
     // terminals, which says why they are not live, so their own reconnect card would only say it again; the reconnect
     // card alone while this window's Restart or Suspend is in flight. A Delete and a Restart never overlap: one per
     // session at a time.
-    let hold: SharedHold = Rc::new(move |cx| {
+    Rc::new(move |cx| {
         if delete::in_flight(&held, cx).is_some() || unavailable::shows(&held, cx) {
             Hold::Everything
         } else if restart::in_flight(&held, cx) || environment::suspend_in_flight(&held, cx) {
@@ -507,11 +605,7 @@ fn terminals(
         } else {
             Hold::Nothing
         }
-    });
-    let card_focus = card_focus.clone();
-    Some(
-        cx.new(|cx| TerminalSet::new(session, key.to_owned(), metrics, hold, card_focus, card, cx)),
-    )
+    })
 }
 
 impl SessionPane {
@@ -540,6 +634,9 @@ impl SessionPane {
         let mut observing = vec![
             cx.observe_global_in::<LocalState>(window, Self::sync),
             cx.observe_global_in::<Chosen>(window, Self::sync),
+            // A hidden session's successful Delete or Replace can follow a filtered push with no further
+            // change to the store or selection (R-6XCCZ). Release its attachment on that reply.
+            cx.observe_global::<delete::ConfirmedGone>(Self::prune_parked),
             cx.observe_global_in::<crate::terminal::Carried>(window, |pane, _, cx| {
                 pane.report_unmounted_uploads(false, cx);
             }),
@@ -616,26 +713,18 @@ impl SessionPane {
         let mounted = self.mounted.current(cx);
         if mounted.as_ref().map(|mounted| &mounted.key) != wanted.as_ref() {
             crate::voice::controller::interrupt(Stopped::Switched, cx);
-            // The old terminals go with this assignment, and their streams with them, unless a directly integrated
-            // agent among them holds submitted work, which parks them (`park`). A session opened on a host the helm
-            // cannot reach gets no new terminals, whatever its last status says (stale beats interrupted): there is
-            // nothing live to attach to, and the branch below mounts them once the host answers. A set parked for it
-            // waits for that too (R-WHJ9X: a session opened while its host is away has no terminal until it answers),
-            // and the branch below then mounts the parked set rather than new terminals. The old card's question goes
-            // too: the session now open may show a card of its own, which the drop below leaves alone, and the
-            // question would otherwise go on refusing the actions of the session it was about.
+            // The old card's question must stop refusing actions on the session the user just left.
             card::drop_question(cx);
             if let Some(previous) = mounted.take() {
                 Self::park(&mut self.parked, previous, cx);
             }
-            // A session behind its unavailable card keeps its parked set parked: the card mounts nothing here, and the
-            // set comes back once its host answers (the branch below). One in its recovery card has none left
-            // (`prune_parked`).
+            // Opening while unavailable mounts nothing, even on a hit. Leave the attachment parked until the
+            // host answers (R-WHJ9X). A recovery card has already ended both reasons to keep it.
             let mounts = !unavailable && !retired && !nothing_to_mount;
             let parked = wanted
                 .as_deref()
                 .filter(|_| mounts)
-                .and_then(|key| self.parked.current(cx).remove(key));
+                .and_then(|key| self.parked.current(cx).owners.remove(key));
             *mounted = session
                 .zip(wanted)
                 .and_then(|(session, key)| Mounted::new(&session, key, parked, mounts, card, cx));
@@ -650,7 +739,7 @@ impl SessionPane {
                 let remembers_a_tab = set.holds_card() || set.just_lost_shown_tab(cx);
                 retired || (nothing_to_mount && !remembers_a_tab)
             });
-            // It came out of its card (new terminals, under a new lease, or the set the pane parked for it), or its row
+            // It came out of its card (new terminals or the attachment the pane parked for it), or its row
             // began to list shell tabs beside the card. Either way on a host the helm reaches: a card whose host drops
             // away mounts nothing, since the terminal is gone there too.
             let mounts = mounted.set.is_none() && !retired && reachable && !nothing_to_mount;
@@ -669,8 +758,12 @@ impl SessionPane {
                     }
                     None
                 } else {
-                    match self.parked.current(cx).remove(&mounted.key) {
-                        Some(parked) => Some(parked.bring_back(&mounted.card_focus, cx)),
+                    match self.parked.current(cx).owners.remove(&mounted.key) {
+                        Some(parked) => {
+                            // A missing row between the unavailable and reachable rows may have cleared stale.
+                            mounted.stale = true;
+                            Some(parked.bring_back(session, &mounted.key, &mounted.card_focus, cx))
+                        }
                         None => terminals(session, &mounted.key, &mounted.card_focus, card, cx),
                     }
                 };
@@ -719,19 +812,23 @@ impl SessionPane {
             mounted._home = Some(cx.observe_in(set, window, |pane, set, window, cx| {
                 // Through the session's whole rule, not the set's alone: the set also notifies when it goes inert under
                 // the unavailable card, which must stay home then.
-                let shown = pane
+                let Some(mounted) = pane
                     .mounted
                     .current(cx)
                     .as_ref()
                     .filter(|mounted| mounted.set.as_ref() == Some(&set))
-                    .map(|mounted| (mounted.home_now(cx), mounted.draws_card(cx)));
-                let Some((home, draws_card)) = shown else {
+                else {
                     return;
                 };
+                // A late row can give the selected set a direct surface without changing the selection.
+                if local_state::selected(cx).as_ref() == Some(&mounted.key) {
+                    pane.parked.current(cx).visit(mounted, cx);
+                }
+                let home = mounted.home_now(cx);
                 focus::set_home(home.as_ref(), window, cx);
                 // The user moved between the recovery card and a shell tab beside it. The card's question goes with
                 // the card, and what waited for a surface to report it on is reported in the card's place.
-                if !draws_card {
+                if !mounted.draws_card(cx) {
                     card::drop_question(cx);
                 }
                 pane.report_unmounted_uploads(true, cx);
@@ -753,6 +850,7 @@ impl SessionPane {
         // app: the helm refuses it, and the stream waits its next rung. A stream that is attached, or that waits for the
         // user, ignores this.
         if let Some(mounted) = mounted.as_mut() {
+            self.parked.current(cx).visit(mounted, cx);
             if mounted.stale
                 && !unavailable
                 && let Some(set) = &mounted.set
@@ -778,31 +876,26 @@ impl SessionPane {
         self.report_unmounted_uploads(true, cx);
     }
 
-    /// Hold `previous`'s terminals out of view for submitted work or a note about prompts the user has yet to deal
-    /// with (the module docs, "Except while a directly integrated agent holds submitted work"), else
-    /// let them go with it. A note on a run that takes no prompts does not park the set: no send can clear it, so it
+    /// Keep only the recent conversation unless submitted work or a note about prompts protects the whole set.
+    /// A note on a run that takes no prompts does not park the set on departure. No send can clear it, so it
     /// would park on every switch for as long as the session lists (`DirectAgentView::parks_on_switch`).
     ///
-    /// Whatever `previous` showed, its transcript or a shell tab, is told it goes out of view first, so a link press or
-    /// selection drag held across the switch ends there. Going back finds the same surfaces, and one that kept the
-    /// press would act on a release that belongs to something else (R-DVRZ1).
+    /// End any link press or selection drag on the transcript or shown shell tab. A surface kept across the
+    /// switch would otherwise act on a release that belongs to something else (R-DVRZ1).
     ///
     /// A parked set is made live (not inert) even if the unavailable card had it inert: nothing draws it, and an inert
     /// surface sends nothing, so it would otherwise hold its queue until the user came back. Its stream still sends
-    /// only on a live attachment. The watch drops the set when its surface settles: no submitted work left and no note
-    /// about prompts awaiting the user. A note keeps the set parked until the user comes back to read it, whatever the
-    /// run; on a run that takes prompts, it then lasts until the user's next send.
+    /// only on a live attachment. Once no submitted work or prompt note remains, [`Parking::settled`] releases
+    /// the set and keeps the direct view and its stream if the session is still recent. A note keeps the set parked
+    /// until the user comes back to read it, whatever the run. On a run that takes prompts, the note then lasts
+    /// until the user's next send.
     ///
     /// A parked set also forgets which terminal the user was last shown, so that the close shortcut waits for the
     /// returning frame, and says in window notices why closing one of its tabs failed ([`TerminalSet::park`]).
     ///
     /// A session that is already over ([`parking_over`]) is never parked: the sync that parks has already pruned, and
     /// the follower may have made its last check before the selection moved.
-    fn park(
-        parked: &mut PerSession<HashMap<String, Parked>>,
-        previous: Mounted,
-        cx: &mut Context<Self>,
-    ) {
+    fn park(parked: &mut PerSession<Parking>, previous: Mounted, cx: &mut Context<Self>) {
         let Mounted { key, set, .. } = previous;
         let Some(set) = set else {
             return;
@@ -813,38 +906,44 @@ impl SessionPane {
         let Some(view) = set.read(cx).main().direct_agent().cloned() else {
             return;
         };
-        // Park for the note until the user can see it (R-CZFGC).
-        // On a run that takes no prompts, no send can clear that note, so park only until the user has seen it.
         // A voice upload can finish while this surface is parked, or after a switch back.
         view.update(cx, |view, cx| view.tab_hidden(cx));
         // A shell tab may be what the set shows, and it can hold a press too.
         set.update(cx, |set, cx| set.hide_shown_terminal(cx));
-        if !view.read(cx).parks_on_switch() {
-            return;
-        }
         view.update(cx, |view, cx| view.left_for_another_session(cx));
         set.update(cx, |set, cx| {
             set.park(cx);
             set.set_inert(false, cx)
         });
-        let watched = key.clone();
+        let parking = parked.current(cx);
+        if !view.read(cx).parks_on_switch() {
+            if parking.recent.contains(&key)
+                && let Some(direct) = set.read(cx).retain_direct()
+            {
+                parking.owners.insert(key, Parked::Recent(direct));
+            }
+            return;
+        }
+        let watched = set.entity_id();
+        let watched_key = key.clone();
+        // Once parked, even a note on a closed run has to survive until the user can see it (R-CZFGC).
         let settled = cx.observe(&view, move |pane, view, cx| {
             let view = view.read(cx);
             if view.holds_submitted_work() || view.names_unsent_work() {
                 return;
             }
-            pane.parked.current(cx).remove(&watched);
+            pane.parked.current(cx).settled(&watched_key, watched, cx);
         });
-        parked.current(cx).insert(
+        parking.owners.insert(
             key,
-            Parked {
+            Parked::Protected {
                 set,
                 _settled: settled,
             },
         );
     }
 
-    /// Drop the parked sets of sessions that are over ([`parking_over`]). Prompts a set still held for the run that
+    /// Forget the visit and attachment together ([`parking_over`]). Prompts a set still held for the run that
     /// ended go with it, as they do when the open session goes into its card. A dropped set's cut-off uploads go to the
     /// window's notices as any closed terminal's do (R-DYVZK).
     ///
@@ -852,13 +951,20 @@ impl SessionPane {
     /// ([`PerSession::current`] starts over then), so it comes before anything that could return early.
     fn prune_parked(&mut self, cx: &mut Context<Self>) {
         let parked = self.parked.current(cx);
-        parked.retain(|key, _| !parking_over(key, cx));
+        parked.owners.retain(|key, _| !parking_over(key, cx));
+        parked.recent.retain(|key| !parking_over(key, cx));
     }
 
-    /// Whether the pane parks a set for a session that is over ([`parking_over`]), which its next sync drops.
+    /// Ask the store follower for a sync even when only a hidden session or the mounted visit's eligibility changed.
     pub(crate) fn parks_in_vain(&self, cx: &App) -> bool {
         let parked = self.parked.read(cx);
-        parked.is_some_and(|parked| parked.keys().any(|key| parking_over(key, cx)))
+        parked.is_some_and(|parked| {
+            parked
+                .owners
+                .keys()
+                .chain(&parked.recent)
+                .any(|key| parking_over(key, cx))
+        })
     }
 
     /// Promote interruptions if this connected pane settled without a terminal, or shows the recovery card in the main

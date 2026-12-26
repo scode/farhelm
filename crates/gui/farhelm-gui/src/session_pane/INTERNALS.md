@@ -7,12 +7,11 @@ How the session list follows the same store is R-RXT95 in the session list's INT
 
 ## Summary
 
-- R-75PZX: The pane follows the connection, keyed on the session through `PerSession`, and the store for the open
-  session's recovery card, whether its row lists shell tabs, its host's reachability and whether it is retired; these
-  decide whether it mounts terminals and whether they are inert, and when they allow terminals, a set it parked for the
-  session is mounted rather than new ones; it follows the store for its parked sessions too, and drops a parked set as
-  soon as the store shows its session gone, retired or in its recovery card, which in the open session replaces only the
-  main surface when shell tabs are listed.
+- R-75PZX: The pane follows the connection and store for the open and parked sessions. It reuses the parked set or the
+  retained direct surface with its lease when mounting is allowed. Both wait behind the unavailable card on entry and
+  both go on proven removal, retirement, recovery or a known incompatible kind. An already mounted set stays inert under
+  the unavailable card. In the open session the recovery card replaces only the main surface when shell tabs are listed.
+  Reset and displacement clear both forms of parking and the visit order.
 - R-Z8BKW: The trust band keeps its × hide while hidden, so a redraw never brings it back before the question leaves the
   screen, and it is a row of the pane's layout above the terminal, which the terminal's ordinary fit sizes around.
 
@@ -24,14 +23,19 @@ The session pane (`crates/gui/farhelm-gui/src/session_pane.rs`) follows the conn
 `PerSession`, and follows the store for the open session's recovery card (Interrupted or `terminal_missing`), whether
 its row lists shell tabs, its host's reachability and whether the session is retired. These decide whether the pane
 mounts terminals, including the separate shell tabs and a directly integrated agent's surface in the agent terminal's
-place, and whether they are inert under the unavailable card. A set the pane parked for the session while another
-session showed (R-CZFGC) does not change that: while the unavailable card stands in for the terminals the set stays
-parked, and once the host answers it is mounted in place of new ones, so the session keeps one attachment. The recovery
-card drops a parked set. In the open session it takes the main surface's place and leaves the shell tabs attached, and
-that set stays while the card applies. With no shell tab listed when the card takes over, the whole set goes (R-S4T8H),
-unless the shown shell tab has only just gone: the set alone remembers that for the next Cmd+W (R-X3S14). The pane
-follows the store for its parked sessions too, so a parked set goes as soon as the store shows its session gone, retired
-or behind that card (R-CZFGC).
+place, and whether they are inert under the unavailable card.
+
+The pane keeps one owner per full session key (R-B37QE) and the visit order (R-SXBM3) in the same UI session. On entry
+while unavailable it mounts nothing. The parked set or retained direct surface and lease (R-CZFGC) wait until the host
+answers, then the pane reuses them. It follows the store for both forms even while hidden. Drop the owner and its place
+as soon as the store proves removal (R-269TH), retirement, recovery or a change away from a direct surface. A successful
+Delete or Replace from this window also proves removal once the store has no row for the session, even under a filter
+and with no further push. A filtered or cut list alone proves no removal of a hidden session. Only a real row can
+establish a change of kind, even on return before the row reappears.
+
+In the open session the recovery card takes the main surface's place and leaves the shell tabs attached, and that set
+stays while the card applies. With no shell tab listed when the card takes over, the whole set goes (R-S4T8H), unless
+the shown shell tab has only just gone: the set alone remembers that for the next Cmd+W (R-X3S14).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::interruption_drops_the_terminal_and_recovery_mounts_a_new_one,
@@ -43,6 +47,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_whe
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_shows_the_recovery_card,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_a_session_in_its_recovery_card_parks_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::deleting_a_hidden_agent_releases_its_protected_set_on_success,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::replacing_a_hidden_agent_releases_the_source_without_opening_its_replacement,
 review
 
 ### R-Z8BKW: The band's hide and its place in the layout

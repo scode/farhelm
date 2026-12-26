@@ -6396,17 +6396,18 @@ type OpenedAgents = Rc<
     >,
 >;
 
+/// A direct session, with the same harness on the row and in its stored launch.
+fn direct_row(key: &'static str, tabs: &[&str]) -> KeyedEntry {
+    let mut entry = row(key, tabs);
+    entry.value["agent_kind"] = json!("antigravity-acp");
+    entry.value["launch"]["selection"]["harness"] = json!("antigravity-acp");
+    entry
+}
+
 /// [`snapshot`] with session a listed as an Antigravity (Farhelm) session, a directly integrated agent's.
 fn direct_snapshot(tabs: &[&str]) -> Vec<CollectionState> {
     let mut state = snapshot(tabs);
-    let row = &mut state[0].entries[0].value;
-    assert_eq!(
-        row["id"],
-        json!("a"),
-        "the premise: the first row is session a"
-    );
-    row["agent_kind"] = json!("antigravity-acp");
-    row["launch"]["selection"]["harness"] = json!("antigravity-acp");
+    state[0].entries[0] = direct_row("a", tabs);
     state
 }
 
@@ -7308,15 +7309,37 @@ fn still_holds(
         .update(|_, cx| view.read(cx).holds_submitted_work())
 }
 
-/// The prompt keeps the chat alive, the copy doesn't. The copy runs until the prompt settles and is then
-/// cancelled exactly once, even though the user left this session earlier (R-CZFGC).
-#[gpui::test]
-fn a_parked_chat_cancels_its_copy_when_the_prompt_settles(cx: &mut TestAppContext) {
-    let (mut transfers, handle) = FakeTransfers::new();
-    let (mut window, agents, view) = sent_while_starting_with(cx, &[], Some(handle));
-    let read = pending_copy(&mut window, &mut transfers);
+/// List five more conversations and open each of them once.
+fn visit_five(window: &mut Window<'_>, agents: &OpenedAgents) {
+    let others = ["c", "d", "e", "f", "g"];
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a", "b", "c", "d", "e", "f", "g"], 7, false),
+        upsert: others.map(|key| direct_row(key, &[])).into(),
+        remove: Vec::new(),
+    });
+    settle(window.cx);
+    for key in others {
+        window
+            .cx
+            .update(|_, cx| crate::session_list::selection::choose(key, cx));
+        settle(window.cx);
+        assert_eq!(agents.borrow().last().unwrap().1.session, key);
+    }
+}
+
+/// Leave protected a outside the five recent conversations, with terminal b open. A simple switch to b would keep
+/// even an idle a attached, masking a failure to protect work that only a's stream can settle.
+fn visit_five_then_b(window: &mut Window<'_>, agents: &OpenedAgents) {
+    let original = window.set().downgrade();
+    visit_five(window, agents);
     click(window.cx, "session-row-b");
     settle(window.cx);
+    assert_eq!(agents.borrow().len(), 6, "one stream per conversation");
+    assert!(
+        original.upgrade().is_some(),
+        "protection keeps the whole set"
+    );
     assert_eq!(
         window
             .cx
@@ -7324,6 +7347,16 @@ fn a_parked_chat_cancels_its_copy_when_the_prompt_settles(cx: &mut TestAppContex
             .as_deref(),
         Some("b")
     );
+}
+
+/// Outside the five recent conversations the prompt keeps the chat alive, the copy doesn't. The copy runs until the
+/// prompt settles and is then cancelled exactly once, even though the user left this session earlier (R-CZFGC).
+#[gpui::test]
+fn a_parked_chat_cancels_its_copy_when_the_prompt_settles(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, agents, view) = sent_while_starting_with(cx, &[], Some(handle));
+    let read = pending_copy(&mut window, &mut transfers);
+    visit_five_then_b(&mut window, &agents);
     assert!(still_holds(&mut window, &view));
     assert!(!read.abandoned());
     assert!(notice_texts(&mut window).is_empty());
@@ -7348,27 +7381,44 @@ fn a_parked_chat_cancels_its_copy_when_the_prompt_settles(cx: &mut TestAppContex
     assert_copy_cancelled(&mut window, read);
 }
 
-/// The review finding behind R-CZFGC's parked surface: selecting another session dropped a surface with submitted work
-/// in it, and with it whatever would have settled that work or named it lost. A prompt on its way is such work: only
-/// the supervisor's answer, or the next snapshot, says whether it arrived. Specified: with "first" sent while a starts,
-/// a click on b's row shows b and leaves a's direct-agent stream attached, with no second stream; the supervisor's
-/// queue update listing "first" then settles it while b is still the open session, and a's stream closes, since nothing
-/// is left to settle. Nothing is sent again.
+/// Being recent is enough to keep a chat's copy going, with nothing submitted to protect it. Only losing its place
+/// among the five drops the chat, and that cancels the copy with its notice (R-CZFGC, R-NY7J3).
+#[gpui::test]
+fn a_recent_chat_keeps_its_copy_until_it_leaves_the_five(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, agents, view) = sent_while_starting_with(cx, &[], Some(handle));
+    let read = pending_copy(&mut window, &mut transfers);
+    agent_answers(
+        &mut window,
+        &agents,
+        0,
+        &view,
+        vec![queue_updated(&["first"], 1, None)],
+    );
+    let protected = window.cx.update(|_, cx| {
+        let view = view.upgrade().unwrap();
+        view.read(cx).parks_on_switch()
+    });
+    assert!(!protected, "only the recent visit can keep this chat");
+
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(view.upgrade().is_some(), "the chat is still recent");
+    assert!(!read.abandoned());
+    assert!(notice_texts(&mut window).is_empty());
+
+    visit_five(&mut window, &agents);
+    assert!(view.upgrade().is_none(), "five later visits drop the chat");
+    assert_copy_cancelled(&mut window, read);
+}
+
+/// Only a's attachment can settle the prompt. Even outside the five, it stays until the host
+/// reports the prompt queued and saved, then closes while b is still open. Nothing is sent again.
 #[gpui::test]
 fn a_prompt_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppContext) {
     let (mut window, agents, view) = sent_while_starting(cx);
 
-    click(window.cx, "session-row-b");
-    settle(window.cx);
-    assert_eq!(
-        window
-            .cx
-            .update(|_, cx| crate::local_state::selected(cx))
-            .as_deref(),
-        Some("b"),
-        "the premise: b is open"
-    );
-    assert_eq!(agents.borrow().len(), 1, "no second direct-agent stream");
+    visit_five_then_b(&mut window, &agents);
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Attached,
@@ -7405,7 +7455,7 @@ fn a_prompt_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppCon
 /// Why: an answer to a form is submitted work like a prompt (R-CZFGC). Dropped with its surface, nothing would tell the
 /// user whether the agent got it, and what they wrote would be gone if it did not.
 ///
-/// Specified: with an answer on its way, a click on b's row leaves a's stream attached. The form's settlement closes it
+/// With an answer on its way, five later visits leave a's stream attached. The form's settlement closes it
 /// while b is open, and nothing is sent again.
 #[gpui::test]
 fn an_answer_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppContext) {
@@ -7425,8 +7475,7 @@ fn an_answer_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppCo
         "{sent:?}"
     );
 
-    click(window.cx, "session-row-b");
-    settle(window.cx);
+    visit_five_then_b(&mut window, &agents);
     assert!(still_holds(&mut window, &view));
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
@@ -7506,10 +7555,32 @@ fn a_parked_set_returns_on_the_main_tab_once_its_choice_is_forgotten(cx: &mut Te
 /// with the first option.
 #[gpui::test]
 fn a_parked_surfaces_waiting_request_gets_a_new_guard_on_return(cx: &mut TestAppContext) {
+    check_return_guard(cx, true);
+}
+
+/// With only the recent visit keeping the conversation open, a new tab strip must not inherit
+/// permission to answer a request from its previous presentation.
+#[gpui::test]
+fn a_recent_conversations_waiting_request_gets_a_new_guard_on_return(cx: &mut TestAppContext) {
+    check_return_guard(cx, false);
+}
+
+/// Leave the same request pending across a switch, varying only whether the host has already
+/// saved the prompt. Both paths must wait for a new presentation and the full guard after it.
+fn check_return_guard(cx: &mut TestAppContext, protected: bool) {
     use crate::direct_agent::{tests::three_way_ask, view::ASK_GUARD};
     use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput};
 
     let (mut window, agents, view) = sent_while_starting(cx);
+    if !protected {
+        agent_answers(
+            &mut window,
+            &agents,
+            0,
+            &view,
+            vec![queue_updated(&["first"], 1, None)],
+        );
+    }
     let request = DirectAgentOutput::PermissionRequested(three_way_ask("r1", None));
     agent_says(&mut window, &agents, 0, vec![request]);
     test_support::show_next_frame(window.cx);
@@ -7523,12 +7594,11 @@ fn a_parked_surfaces_waiting_request_gets_a_new_guard_on_return(cx: &mut TestApp
     drop(drawn);
     test_support::advance(window.cx, ASK_GUARD);
 
+    let original = window.set().downgrade();
     click(window.cx, "session-row-b");
     settle(window.cx);
-    assert!(
-        still_holds(&mut window, &view),
-        "the premise: b is open and a's surface is parked"
-    );
+    assert_eq!(still_holds(&mut window, &view), protected);
+    assert_eq!(original.upgrade().is_some(), protected);
     test_support::advance(window.cx, ASK_GUARD * 2);
     click(window.cx, "session-row-a");
     settle(window.cx);
@@ -7841,22 +7911,93 @@ fn returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream(cx: &mu
     );
 }
 
-/// The one-set-per-selection rule still holds for a surface with nothing submitted: parking it would keep a stream
-/// attached for a session nobody looks at. Specified: with a's agent ready and nothing typed, a click on b's row
-/// closes a's direct-agent stream.
+/// A recent conversation keeps its stream and lease. Its shell has a separate lifetime. Leaving drops
+/// the grid, and returning restores the chosen shell under that same lease with focus ready for input.
+/// Once Agent is shown again, its measurements must reach the new set to resize the hidden shell.
 #[gpui::test]
-fn a_switch_with_nothing_submitted_lets_the_stream_go(cx: &mut TestAppContext) {
-    let (mut window, agents) = open_direct(cx, &[]);
+fn a_recent_conversation_restores_its_shell_with_a_fresh_grid(cx: &mut TestAppContext) {
+    let (mut window, agents) = open_direct(cx, &["t1"]);
     attach_direct(&mut window, &agents, 0);
-    assert_eq!(
-        agents.borrow_mut()[0].0.phase(),
-        FakePhase::Attached,
-        "the premise: a is live"
-    );
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    click(window.cx, T1_TAB);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    assert_eq!(window.phase(shell), FakePhase::Attached);
+    let old = window.set().downgrade();
 
     click(window.cx, "session-row-b");
     settle(window.cx);
-    assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
+    assert!(old.upgrade().is_none());
+    assert_eq!(window.phase(shell), FakePhase::Closed);
+    assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+    let first = window.opened.borrow().len();
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    assert_eq!(window.opened.borrow().len(), first + 1);
+    let restored = window.reopened_stream(first, Some("t1"));
+    assert_eq!(agents.borrow().len(), 1);
+    assert_eq!(
+        window.opened.borrow()[restored].1.lease,
+        agents.borrow()[0].1.lease
+    );
+    window.go_live(restored, "shell");
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    assert!(test_support::terminal_focused(window.cx));
+    window.received(restored);
+    keys(window.cx, "x");
+    assert!(window.typed_into(restored));
+    assert!(sent_inputs(&agents, 0).is_empty());
+
+    click(window.cx, AGENT_TAB_ID);
+    settle(window.cx);
+    assert!(drawn(window.cx, crate::direct_agent::view::VIEW_ID));
+    window.received(restored);
+    window
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1600.), gpui::px(930.)));
+    settle(window.cx);
+    assert!(
+        window
+            .received(restored)
+            .iter()
+            .any(|r| matches!(r, FakeTerminalRequest::Resize { .. }))
+    );
+}
+
+/// Once the host saves the prompt, a recent session needs only its conversation. The shell viewer
+/// must stop receiving output at settlement, even if the user never switches sessions again.
+#[gpui::test]
+fn settling_a_recent_send_releases_only_the_shell(cx: &mut TestAppContext) {
+    let (mut window, agents, view) = sent_while_starting_beside(cx, &["t1"]);
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    let old = window.set().downgrade();
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(old.upgrade().is_some());
+    assert_eq!(window.phase(shell), FakePhase::Attached);
+    agent_answers(
+        &mut window,
+        &agents,
+        0,
+        &view,
+        vec![queue_updated(&["first"], 1, None)],
+    );
+    assert!(!still_holds(&mut window, &view));
+    assert!(old.upgrade().is_none());
+    assert_eq!(window.phase(shell), FakePhase::Closed);
+    assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    let set = window.set();
+    assert_eq!(
+        window
+            .cx
+            .update(|_, cx| set.read(cx).main().direct_agent().unwrap().entity_id()),
+        view.entity_id()
+    );
+    assert_eq!(agents.borrow().len(), 1);
+    assert!(sent_prompts(&agents, 0).is_empty());
 }
 
 /// R-CZFGC's other boundary: switching back while a prompt is on its way must keep it on its way, never put it back
@@ -7892,14 +8033,12 @@ fn switching_back_during_a_send_settles_it_without_resending(cx: &mut TestAppCon
 }
 
 /// A parked surface reconnects like any other, and the new attachment's snapshot settles what the old one cut off
-/// (R-A70GF): a prompt the host holds needs nothing more. Specified: with "first" sent while a starts and b open, a's
-/// link drops and reattaches to a snapshot of the same run, now ready and holding "first"; nothing is sent again, the
-/// surface holds no more work, and the pane lets it go, closing a's stream.
+/// (R-A70GF). After five more visits, a reconnects to the same run with "first" saved in its queue.
+/// Nothing is sent again, and the pane lets the settled surface go, closing a's stream.
 #[gpui::test]
 fn a_parked_surface_settles_after_a_reconnect_to_the_same_run(cx: &mut TestAppContext) {
     let (mut window, agents, view) = sent_while_starting(cx);
-    click(window.cx, "session-row-b");
-    settle(window.cx);
+    visit_five_then_b(&mut window, &agents);
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Attached,
@@ -8179,16 +8318,16 @@ fn a_parked_surface_goes_when_its_session_does(cx: &mut TestAppContext) {
 /// run takes prompts, so the note lasts until the user's next send, and the release that follows is what keeps a parked
 /// set from outliving it.
 ///
-/// Specified: with "first" sent while a starts and b open, a's link drops and comes back to a snapshot naming another
-/// run after enough sends to evict it. Nothing is sent, the surface holds no submitted work but names the prompt, and
+/// After five more visits, a reconnects to another run whose record no longer covers "first".
+/// Nothing is sent, the surface holds no submitted work but names the prompt, and
 /// its stream stays attached. Opening a mounts that same surface, still naming it, and switching to b parks it again.
-/// Back on a, "again" is sent and the new run echoes it: the note is gone, and switching to b then lets the surface and
-/// its stream go.
+/// Back on a, the new run echoes "again". The note is gone, so switching to b releases the set
+/// while the recent visit keeps the conversation.
 #[gpui::test]
 fn a_note_naming_a_recovered_prompt_parks_the_surface_until_the_next_send(cx: &mut TestAppContext) {
     let (mut window, agents, view) = sent_while_starting(cx);
-    click(window.cx, "session-row-b");
-    settle(window.cx);
+    let original = window.set().downgrade();
+    visit_five_then_b(&mut window, &agents);
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Attached,
@@ -8235,7 +8374,8 @@ fn a_note_naming_a_recovered_prompt_parks_the_surface_until_the_next_send(cx: &m
     });
     drop(set);
     assert_eq!(shown, view.entity_id(), "the same surface comes back");
-    assert_eq!(agents.borrow().len(), 1, "on the same stream");
+    assert_eq!(window.set().entity_id(), original.entity_id());
+    assert_eq!(agents.borrow().len(), 6, "no second stream for a");
     {
         let view = view.upgrade().expect("shown");
         assert!(
@@ -8253,9 +8393,14 @@ fn a_note_naming_a_recovered_prompt_parks_the_surface_until_the_next_send(cx: &m
         "the note parks the surface again"
     );
     assert!(view.upgrade().is_some());
+    assert!(
+        original.upgrade().is_some(),
+        "the note still protects the set"
+    );
 
     click(window.cx, "session-row-a");
     settle(window.cx);
+    assert_eq!(window.set().entity_id(), original.entity_id());
     {
         let view = view.upgrade().expect("the same surface comes back");
         choose_direct(&mut window, &view);
@@ -8278,26 +8423,22 @@ fn a_note_naming_a_recovered_prompt_parks_the_surface_until_the_next_send(cx: &m
 
     click(window.cx, "session-row-b");
     settle(window.cx);
-    assert_eq!(
-        agents.borrow_mut()[0].0.phase(),
-        FakePhase::Closed,
-        "nothing left to keep the stream"
-    );
-    assert!(view.upgrade().is_none(), "the pane let the surface go");
+    assert!(original.upgrade().is_none(), "no note to protect the set");
+    assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
 }
 
 /// R-CZFGC: a note on a run that takes no prompts cannot be cleared, since that run refuses every send. Parking for it
 /// on every switch would hold the whole set, its streams and its lease for as long as the session lists, so such a
-/// note parks the set only until the user has seen it once. Specified: with "first" sent while a starts and b open,
-/// a's agent exits. Nothing is sent, the surface names the unconfirmed prompt and its stream stays attached. Opening a
-/// mounts that same surface, still naming it; switching to b then lets the surface and its stream go.
+/// note parks the set only until the user has seen it once. After five more visits a's agent exits.
+/// Nothing is sent, the surface names the unconfirmed prompt and its stream stays attached. Opening a
+/// mounts that same set, still naming it. Switching to b then releases the set but keeps the recent conversation.
 #[gpui::test]
 fn a_note_on_an_agent_that_ended_parks_the_surface_only_until_the_user_returns(
     cx: &mut TestAppContext,
 ) {
     let (mut window, agents, view) = sent_while_starting(cx);
-    click(window.cx, "session-row-b");
-    settle(window.cx);
+    let original = window.set().downgrade();
+    visit_five_then_b(&mut window, &agents);
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Attached,
@@ -8341,16 +8482,16 @@ fn a_note_on_an_agent_that_ended_parks_the_surface_only_until_the_user_returns(
             "the note is there to read"
         );
     }
-    assert_eq!(agents.borrow().len(), 1, "on the same stream");
+    assert_eq!(window.set().entity_id(), original.entity_id());
+    assert_eq!(agents.borrow().len(), 6, "no second stream for a");
 
     click(window.cx, "session-row-b");
     settle(window.cx);
-    assert_eq!(
-        agents.borrow_mut()[0].0.phase(),
-        FakePhase::Closed,
-        "seen once, the note no longer holds the stream"
+    assert!(
+        original.upgrade().is_none(),
+        "seen once, the note no longer protects the set"
     );
-    assert!(view.upgrade().is_none(), "the pane let the surface go");
+    assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
     assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
 }
 
@@ -8424,9 +8565,8 @@ fn leaving_a_session_in_its_recovery_card_parks_nothing(cx: &mut TestAppContext)
 /// R-A70GF names a send outstanding at a `/clear` as uncertain when the next record may have evicted it,
 /// and that note is all the user has to decide whether to send it again; a parked surface released once its work
 /// settled would take the note away unread. Specified: with a's agent ready, "first" sent and stopped and a `/clear`
-/// dispatched before its echo, a switch to b parks the surface; a's link drops and comes back to the same run with no
-/// trace of the prompt; the surface then holds no submitted work but names the uncertain send, and its stream stays
-/// attached.
+/// dispatched before its echo, five later visits leave the surface parked. It reconnects to the same run with
+/// no trace of the prompt. The surface then holds no submitted work but names the uncertain send and stays attached.
 #[gpui::test]
 fn an_uncertain_send_before_clear_keeps_the_parked_surface(cx: &mut TestAppContext) {
     let (mut window, agents) = open_direct(cx, &[]);
@@ -8451,10 +8591,9 @@ fn an_uncertain_send_before_clear_keeps_the_parked_surface(cx: &mut TestAppConte
     window.cx.simulate_input("/clear");
     settle(window.cx);
     keys(window.cx, "enter");
-    let view = view.downgrade();
-    drop(set);
-    click(window.cx, "session-row-b");
-    settle(window.cx);
+    let weak = view.downgrade();
+    drop((set, view));
+    visit_five_then_b(&mut window, &agents);
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Attached,
@@ -8465,7 +8604,7 @@ fn an_uncertain_send_before_clear_keeps_the_parked_surface(cx: &mut TestAppConte
     settle(window.cx);
     attach_after_eviction(&mut window, &agents, FIRST_RUN);
     {
-        let view = view.upgrade().expect("the pane keeps the surface");
+        let view = weak.upgrade().expect("the pane keeps the surface");
         window.cx.update(|_, cx| {
             let view = view.read(cx);
             assert!(
@@ -8493,9 +8632,9 @@ fn an_uncertain_send_before_clear_keeps_the_parked_surface(cx: &mut TestAppConte
 /// R-CZFGC: a retraction is submitted work too. Escape asked the host to take a queued prompt back, and the host's
 /// confirmation is what puts the prompt back in the editor (R-ATSYP); a surface dropped while it waited would leave
 /// the prompt in neither the queue nor the editor. Specified: with a's agent ready and the host holding "first", Escape
-/// in the empty editor asks to take it back; a switch to b keeps a's stream attached; the confirmation arrives while b
-/// is open, and the surface still holds the prompt to put back, stream and all; switching back to a mounts the same
-/// surface with "first" in its editor, and nothing else is sent.
+/// in the empty editor asks to take it back. Five later visits leave a's stream attached. The confirmation
+/// arrives while b is open. Switching back to a mounts the same surface with "first" in its editor,
+/// and nothing else is sent.
 #[gpui::test]
 fn a_pending_retraction_keeps_the_parked_surface_until_it_settles(cx: &mut TestAppContext) {
     use farhelm_proto::direct_agent::DirectAgentInput;
@@ -8527,16 +8666,15 @@ fn a_pending_retraction_keeps_the_parked_surface_until_it_settles(cx: &mut TestA
         }],
         "the premise: Escape asked for the queued prompt back"
     );
-    let view = view.downgrade();
-    drop(set);
-    click(window.cx, "session-row-b");
-    settle(window.cx);
+    let weak = view.downgrade();
+    drop((set, view));
+    visit_five_then_b(&mut window, &agents);
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Attached,
         "a retraction waiting for its answer keeps the stream"
     );
-    assert!(still_holds(&mut window, &view));
+    assert!(still_holds(&mut window, &weak));
 
     agent_says(
         &mut window,
@@ -8545,7 +8683,7 @@ fn a_pending_retraction_keeps_the_parked_surface_until_it_settles(cx: &mut TestA
         vec![queue_updated(&[], 1, Some(1))],
     );
     assert!(
-        still_holds(&mut window, &view),
+        still_holds(&mut window, &weak),
         "the prompt waits to go back into the editor"
     );
     assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
@@ -8553,7 +8691,7 @@ fn a_pending_retraction_keeps_the_parked_surface_until_it_settles(cx: &mut TestA
     click(window.cx, "session-row-a");
     settle(window.cx);
     test_support::redraw(window.cx);
-    let view = view.upgrade().expect("the same surface comes back");
+    let view = weak.upgrade().expect("the same surface comes back");
     assert_eq!(
         window.cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
         Some("first"),
@@ -8571,7 +8709,7 @@ fn a_pending_retraction_keeps_the_parked_surface_until_it_settles(cx: &mut TestA
 /// lose the user's only pointer to it (R-CZFGC, R-ATSYP).
 ///
 /// With a's agent ready and the host holding "first", Escape in the empty editor asks to take it back. The user types
-/// "new", and the confirmation names "first" beside the draft. Switching to b keeps a's surface and stream. Switching
+/// "new", and the confirmation names "first" beside the draft. Five later visits keep a's surface and stream. Switching
 /// back to a mounts the same surface, still naming it, with "new" in the editor, and Up brings "first" back. Nothing
 /// else is sent.
 #[gpui::test]
@@ -8620,10 +8758,9 @@ fn a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface(cx: &mut T
         assert!(!view.holds_submitted_work(), "the premise: put back");
         assert!(view.names_unsent_work(), "the note names \"first\"");
     });
-    let view = view.downgrade();
-    drop(set);
-    click(window.cx, "session-row-b");
-    settle(window.cx);
+    let weak = view.downgrade();
+    drop((set, view));
+    visit_five_then_b(&mut window, &agents);
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Attached,
@@ -8633,7 +8770,7 @@ fn a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface(cx: &mut T
     click(window.cx, "session-row-a");
     settle(window.cx);
     test_support::redraw(window.cx);
-    let view = view.upgrade().expect("the same surface comes back");
+    let view = weak.upgrade().expect("the same surface comes back");
     assert!(window.cx.update(|_, cx| view.read(cx).names_unsent_work()));
     assert_eq!(
         window.cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
@@ -8687,6 +8824,48 @@ fn direct_with_link(
     window.cx.simulate_mouse_move(on, None, Modifiers::none());
     settle(window.cx);
     (window, view, on)
+}
+
+/// The same link can still be under the pointer on return. A release there must not finish a
+/// click begun before a session switch, even when the transcript survived with no work pending.
+#[gpui::test]
+fn leaving_a_recent_conversation_cancels_a_transcript_link_press(cx: &mut TestAppContext) {
+    use gpui::MouseButton::Left;
+    let (window, view, on) = direct_with_link(cx);
+    let cmd = Modifiers {
+        platform: true,
+        ..Modifiers::none()
+    };
+    window.cx.simulate_mouse_down(on, Left, cmd);
+    settle(window.cx);
+    assert_eq!(
+        window.cx.update(|_, cx| view.read(cx).pending_gestures()),
+        (true, true)
+    );
+    let weak = view.downgrade();
+    drop(view);
+    // A second mouse press would itself cancel the first.
+    window
+        .cx
+        .update(|_, cx| crate::session_list::selection::choose("b", cx));
+    settle(window.cx);
+    assert!(!drawn(window.cx, crate::direct_agent::view::VIEW_ID));
+    let view = weak.upgrade().expect("the recent conversation");
+    assert_eq!(
+        window.cx.update(|_, cx| view.read(cx).pending_gestures()),
+        (false, false)
+    );
+    window
+        .cx
+        .update(|_, cx| crate::session_list::selection::choose("a", cx));
+    settle(window.cx);
+    assert_eq!(
+        window.cx.update(|_, cx| view.read(cx).link_point(0, 0)),
+        Some(on)
+    );
+    window.cx.simulate_mouse_up(on, Left, cmd);
+    settle(window.cx);
+    assert_eq!(window.cx.opened_url(), None);
 }
 
 /// A keyboard switch can hide the entire drag from the transcript, or even a release and a second press.
@@ -9435,7 +9614,7 @@ fn a_held_tab_chord_walks_from_terminal_to_terminal(cx: &mut TestAppContext) {
 /// (R-TJPYT, R-N40W8). The editor itself refuses a held Enter too, so this also holds two keys it would take: a held
 /// Backspace would delete the draft and a held letter would run on into it.
 ///
-/// Specified, for a session with a kept draft and for one with an empty editor and a request past its guard: Enter on
+/// For a session with a kept draft and one where a request arrived while hidden, Enter on
 /// the row opens the session with focus in its editor, and its repeats send the agent nothing. Backspace and a letter
 /// pressed on the row and held while the app moves focus into the editor leave the draft as it was. A fresh Enter sends
 /// the draft in the first case and answers the request in the second.
@@ -9465,25 +9644,30 @@ fn enter_held_on_a_direct_agents_row_neither_sends_nor_answers(cx: &mut TestAppC
         }
         click(window.cx, "session-row-b");
         settle(window.cx);
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+        if draft.is_none() {
+            let request = DirectAgentOutput::PermissionRequested(three_way_ask("r1", None));
+            agent_says(&mut window, &agents, 0, vec![request]);
+            test_support::advance(window.cx, ASK_GUARD * 2);
+        }
         focus_row(&mut window, "session-menu-a", "shift-tab", "session-row-a");
 
         test_support::press(window.cx, "enter", false);
-        assert_eq!(
-            agents.borrow().len(),
-            2,
-            "the premise: Enter opened a again"
-        );
-        attach_direct(&mut window, &agents, 1);
-        if draft.is_none() {
-            let request = DirectAgentOutput::PermissionRequested(three_way_ask("r1", None));
-            agent_says(&mut window, &agents, 1, vec![request]);
+        assert_eq!(agents.borrow().len(), 1, "the same stream");
+        {
+            let view = surface(&mut window);
+            assert!(window.cx.update(|w, cx| {
+                view.read(cx)
+                    .composer_focus(cx)
+                    .is_some_and(|focus| focus.is_focused(w))
+            }));
         }
         test_support::show_next_frame(window.cx);
         test_support::advance(window.cx, ASK_GUARD * 2);
-        sent_inputs(&agents, 1);
+        assert_eq!(sent_inputs(&agents, 0), [], "opening the session");
         test_support::press(window.cx, "enter", true);
         test_support::press(window.cx, "enter", true);
-        assert_eq!(sent_inputs(&agents, 1), [], "{draft:?}: the repeats");
+        assert_eq!(sent_inputs(&agents, 0), [], "{draft:?}: the repeats");
         test_support::release(window.cx, "enter");
 
         if let Some(draft) = draft {
@@ -9503,7 +9687,7 @@ fn enter_held_on_a_direct_agents_row_neither_sends_nor_answers(cx: &mut TestAppC
         }
 
         test_support::press(window.cx, "enter", false);
-        let sent = sent_inputs(&agents, 1);
+        let sent = sent_inputs(&agents, 0);
         match (draft, sent.as_slice()) {
             (Some(draft), [DirectAgentInput::SendPrompt { text, .. }]) => assert_eq!(text, draft),
             (None, [DirectAgentInput::RespondPermission { option_id, .. }]) => {
