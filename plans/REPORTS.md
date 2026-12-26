@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`clear-start-lost-details`](reports/clear-start-lost-details.report.md) landed 2026-12-24 in #6068: Cancel permission requests with possibly outdated details during `/clear`, start and resume too, not only in a ready session.
 - [`agent-name-parentheses`](reports/agent-name-parentheses.report.md) landed 2026-12-24 in #6069: Reword the six launcher and template-editor messages that wrap an agent's name in parentheses or add `'s` to it.
 - [`config-import-remaining-guards`](reports/config-import-remaining-guards.report.md) landed 2026-12-24 in #6070: Refuse an Add sandbox answer, recipe Delete or custom-agent environment launch that began before a configuration import committed.
 - [`permission-request-blocked-reason`](reports/permission-request-blocked-reason.report.md) landed 2026-12-24 in #6073: Say why a permission request can't be answered yet, and dim its answers until they work.
