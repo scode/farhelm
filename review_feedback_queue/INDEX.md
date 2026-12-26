@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`agent-waiting-on-you-not-announced.md`](agent-waiting-on-you-not-announced.md) — When the agent in the open session
-  asks a question or for permission, a screen reader user hears nothing. The agent waits, and the next key they press in
-  the prompt can answer something they never heard.
-
 - [`agent-yolo-refusal-only-offers-loosening.md`](agent-yolo-refusal-only-offers-loosening.md) — An agent's launch
   refused as YOLO, even plain `--agent goose` or a copy of an older Guarded session, gets one text for all causes, whose
   only advice is to let every agent there start YOLO sessions.
