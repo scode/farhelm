@@ -1391,10 +1391,6 @@ consequences.
   `CONTRACT/launcher-flow.md:243` (`R-EJQPF`) quotes "Pick the host or folder again" while `launcher/draft.rs:467`
   (`FOLDER_INSTALLATION_MOVED`) renders "Choose the host or folder again".
 
-- [`trailing-permission-help-omits-always-allow-and-yolo-claim.md`](trailing-permission-help-omits-always-allow-and-yolo-claim.md)
-  — `permission/words.rs:103,116-119` dropped "always-allow answers" from the Guarded caveat (`R-X68AF`) and states YOLO
-  as an unqualified runtime claim rather than Farhelm's classification (`R-PE5YE`).
-
 - [`trailing-spec-rules-stale-after-5669-wording.md`](trailing-spec-rules-stale-after-5669-wording.md) — Spec text:
   `R-B54V2`, `R-RGF7Y`, and `R-VCW6N` still cite pre-`#5669` UI labels and idle-readout hover text
   (`welcome/content.rs:126`, `update_readout.rs:272`).
