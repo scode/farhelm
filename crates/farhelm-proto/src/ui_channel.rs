@@ -305,10 +305,9 @@ pub enum HelmMarker {
     /// [`crate::http::REPLACEMENT_HEADER`]: a Replace that failed after its
     /// new session was created, so a client must not say that nothing started.
     ReplacementExists,
-    /// [`crate::http::REPLACE_TIMEOUT_HEADER`]: the helm's wait for a Replace
-    /// elapsed and the Replace goes on. A 504 without it is a Replace that
-    /// ended.
-    ReplaceReplyBound,
+    /// [`crate::http::HOST_REPLY_BOUND_HEADER`] means the helm answered
+    /// at its own deadline and is still waiting for the host (R-JEEEJ).
+    HostReplyBound,
     /// [`crate::http::RESTART_REGISTRATION_HEADER`]. The launcher knows the
     /// ID it submitted and can offer to add that agent in Settings.
     RestartRegistrationMissing,
@@ -332,7 +331,7 @@ impl HelmMarker {
         HelmMarker::StopAndSuspendSuspendFailed,
         HelmMarker::StopAndSuspendCleanupIncomplete,
         HelmMarker::ReplacementExists,
-        HelmMarker::ReplaceReplyBound,
+        HelmMarker::HostReplyBound,
         HelmMarker::RestartRegistrationMissing,
     ];
 
@@ -382,9 +381,7 @@ impl HelmMarker {
                 http::STOP_AND_SUSPEND_CLEANUP_INCOMPLETE,
             ),
             HelmMarker::ReplacementExists => (http::REPLACEMENT_HEADER, http::REPLACEMENT_EXISTS),
-            HelmMarker::ReplaceReplyBound => {
-                (http::REPLACE_TIMEOUT_HEADER, http::REPLACE_REPLY_BOUND)
-            }
+            HelmMarker::HostReplyBound => (http::HOST_REPLY_BOUND_HEADER, http::HOST_REPLY_BOUND),
             HelmMarker::RestartRegistrationMissing => (
                 http::RESTART_REGISTRATION_HEADER,
                 http::RESTART_REGISTRATION_MISSING,
@@ -757,6 +754,10 @@ pub struct SessionRow {
     /// Older helms omit the field and read as not blocked.
     #[serde(default)]
     pub blocked: bool,
+    /// The most recent late success number per action (R-CN3XF).
+    /// Even a successful Restart can leave the row otherwise unchanged.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub late_successes: std::collections::BTreeMap<crate::notices::LateAction, u64>,
 }
 
 impl SessionRow {
@@ -2102,10 +2103,10 @@ mod tests {
                 "replacement_exists",
             ),
             (
-                HelmMarker::ReplaceReplyBound,
-                "x-farhelm-replace-timeout",
+                HelmMarker::HostReplyBound,
+                "x-farhelm-reply-bound",
                 "helm-reply-bound",
-                "replace_reply_bound",
+                "host_reply_bound",
             ),
             (
                 HelmMarker::RestartRegistrationMissing,

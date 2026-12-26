@@ -2425,7 +2425,7 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
     peer.await.unwrap();
 }
 
-/// The timeout told the user that Stop was still running, so by the time a tab
+/// The timeout told the user Farhelm was still waiting, so by the time a tab
 /// turns out not to close, nobody is waiting for the reply that says so. Without
 /// a notice the tab's program would go on running unseen (R-PHXYW).
 ///
@@ -2456,11 +2456,15 @@ async fn a_late_stop_keeps_its_tab_notice_in_the_feed() {
             problem: Some(LateProblem {
                 action: LateAction::Stop,
                 outcome: LateOutcome::Partial,
+                session_id: Some(late.harness.local_session_ref("sess-1")),
                 session_title: LateOperation::TITLE.into(),
             }),
         }
     );
     assert_eq!(late.condition_key(notice.id), "\x1fpstop-problem:sess-1");
+    // The agent stopped. The partial notice about its tabs must not suppress
+    // the success that clears the waiting line.
+    await_late_success(&late.harness, late.host, LateAction::Stop, 0).await;
     late.finish().await;
 }
 
@@ -2925,6 +2929,10 @@ async fn a_late_delete_or_replace_failure_reaches_the_feed() {
             "{method}: {detail}"
         );
         assert_eq!(problem.session_title, LateOperation::TITLE);
+        assert_eq!(
+            problem.session_id,
+            Some(late.harness.local_session_ref("sess-1"))
+        );
         assert!(detail.contains(REASON), "{method}: {detail}");
         if method == "POST" {
             assert!(
@@ -3033,6 +3041,12 @@ async fn a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed() {
             "{method}: {detail}"
         );
         assert_eq!(problem.session_title, LateOperation::TITLE);
+        assert_eq!(
+            problem.session_id,
+            Some(late.harness.local_session_ref("sess-1"))
+        );
+        assert_eq!(notice.host, Some(late.host));
+        assert!(!detail.is_empty());
         if method == "POST" {
             assert!(
                 detail.contains("unknown") && !detail.contains("both sessions still exist"),
@@ -3233,6 +3247,11 @@ async fn a_timely_delete_or_replace_failure_adds_nothing_to_the_feed() {
                 .unwrap();
             let response = harness.router().oneshot(request).await.unwrap();
             assert_eq!(response.status(), expected, "{method} {kind:?}");
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(farhelm_proto::http::HOST_REPLY_BOUND_HEADER)
+            );
             let body = axum::body::to_bytes(response.into_body(), 8 * 1024)
                 .await
                 .unwrap();
@@ -3312,6 +3331,386 @@ async fn assert_feed_stays_empty(harness: &rest_harness::Harness, what: &str) {
     tokio::time::sleep(Duration::from_millis(250)).await;
     let notices = harness.store.notices().await.unwrap().notices;
     assert!(notices.is_empty(), "{what}: {notices:?}");
+}
+
+/// The host may never return a session ID. The notice has to identify
+/// the draft even when the folder is generated for a managed checkout.
+#[farhelm_testtrace::test]
+fn a_create_notice_names_the_intended_session() {
+    let mut req: super::CreateReq = serde_json::from_value(serde_json::json!({
+        "cwd": "/projects/folder/", "title": "launch",
+        "github_checkout": {"title": "checkout", "repo": "owner/repo"}
+    }))
+    .unwrap();
+    assert_eq!(super::create_notice_title(&req), "launch");
+    req.title = Some(String::new());
+    assert_eq!(super::create_notice_title(&req), "checkout");
+    req.github_checkout.as_mut().unwrap().title = None;
+    assert_eq!(super::create_notice_title(&req), "owner/repo");
+    req.github_checkout = None;
+    for (folder, name) in [
+        ("/projects/folder/", "folder"),
+        ("~", "~"),
+        ("/", "/"),
+        ("", "New session"),
+    ] {
+        req.cwd = folder.into();
+        assert_eq!(super::create_notice_title(&req), name);
+    }
+}
+
+/// Keep the same supervisor connection for repeated launches and actions.
+/// Only the test releases a request, so it can put the very same answer
+/// on either side of the helm's 20-second deadline.
+struct ActionHost {
+    helm: rest_harness::Harness,
+    peer: rest_harness::FakeSupervisor,
+    host: store::HostId,
+}
+
+impl ActionHost {
+    /// The session title must differ both from the ID and from the requested rename.
+    async fn new() -> Self {
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let mut session = rest_harness::session("sess-1", 100);
+        session.title = LateOperation::TITLE.into();
+        let (helm, peer) = tokio::join!(
+            rest_harness::spliced_helm_listing(client, vec![session]),
+            rest_harness::FakeSupervisor::accept(peer)
+        );
+        let host = rest_harness::local_id(&helm.store).await;
+        Self { helm, peer, host }
+    }
+
+    /// Return only once the supervisor has the mutation. Otherwise closing
+    /// the connection could test a refusal before dispatch instead.
+    async fn start(
+        &mut self,
+        verb: &str,
+    ) -> (u64, tokio::task::JoinHandle<axum::response::Response>) {
+        use farhelm_proto::ControlMsg;
+        use tower::ServiceExt;
+
+        let path = match verb {
+            "create" => "/api/sessions".to_owned(),
+            "restart with" => self.helm.local_session_uri("/api/sessions/sess-1/restart"),
+            _ => self
+                .helm
+                .local_session_uri(&format!("/api/sessions/sess-1/{verb}")),
+        };
+        let body = match verb {
+            "create" => {
+                r#"{"cwd":"/project","title":"New work","command":{"command":"sh","yolo":false}}"#
+            }
+            "restart with" => r#"{"with_command":{"command":"sh","yolo":false}}"#,
+            "rename" => r#"{"title":"renamed"}"#,
+            _ => "{}",
+        };
+        let request = axum::http::Request::post(path)
+            .header("host", "127.0.0.1:7433")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let router = self.helm.router();
+        let mut call = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+        let request = tokio::select! {
+            early = &mut call => panic!("{verb} answered before dispatch: {early:?}"),
+            request = self.peer.recv() => request,
+        };
+        let id = match (verb, request) {
+            ("create", ControlMsg::CreateSession { req_id, .. })
+            | ("stop", ControlMsg::StopSession { req_id, .. })
+            | (
+                "restart",
+                ControlMsg::RestartSession {
+                    req_id, with: None, ..
+                },
+            )
+            | (
+                "restart with",
+                ControlMsg::RestartSession {
+                    req_id,
+                    with: Some(_),
+                    ..
+                },
+            )
+            | ("rename", ControlMsg::RenameSession { req_id, .. }) => req_id,
+            (_, request) => panic!("expected {verb}, got {request:?}"),
+        };
+        (id, call)
+    }
+
+    /// Wait out the reply before allowing the host to finish. Resume real
+    /// time for the database and feed work after the deadline.
+    async fn late(&mut self, verb: &str, disconnect: bool) -> u64 {
+        tokio::time::pause();
+        let (id, call) = self.start(verb).await;
+        if disconnect {
+            // A window reset drops the router future. Pass the deadline
+            // only after that future has actually been dropped (R-2N7QS).
+            call.abort();
+            assert!(call.await.is_err_and(|e| e.is_cancelled()));
+            // sleep-ok: virtual time, so the helm's earlier deadline fires first.
+            tokio::time::sleep(super::HOST_REPLY_BOUND + Duration::from_secs(1)).await;
+            tokio::time::resume();
+            return id;
+        }
+        let response = rest_harness::within_reply_bound(call).await.unwrap();
+        tokio::time::resume();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::GATEWAY_TIMEOUT,
+            "{verb}"
+        );
+        assert_eq!(
+            response.headers()[farhelm_proto::http::HOST_REPLY_BOUND_HEADER],
+            farhelm_proto::http::HOST_REPLY_BOUND
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("still waiting") && text.contains("Notifications"),
+            "{verb}: {text}"
+        );
+        id
+    }
+}
+
+/// Once a reply has timed out, the bell is the only way to tell a refusal
+/// from a request that may have succeeded. Neither can advance the row's
+/// success number. Two identical creates must leave two distinct entries,
+/// including the one whose window disconnected before the deadline.
+#[farhelm_testtrace::test]
+async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
+    use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
+    use farhelm_proto::{ControlMsg, ErrorKind};
+    for (verb, action) in [
+        ("stop", LateAction::Stop),
+        ("restart", LateAction::Restart),
+        ("restart with", LateAction::Restart),
+        ("rename", LateAction::Rename),
+        ("create", LateAction::Create),
+    ] {
+        let mut fixture = ActionHost::new().await;
+        let create = action == LateAction::Create;
+        let failures = if create { 2 } else { 1 };
+        for attempt in 0..=failures {
+            let lost = attempt == failures;
+            let req_id = fixture.late(verb, create && attempt == 1).await;
+            let h = &fixture.helm;
+            let mut events = h.manager.events().subscribe();
+            let previous = h.store.notices().await.unwrap().notices;
+            assert_eq!(previous.len(), attempt);
+            if lost {
+                h.fleet.kill_connection(fixture.host);
+            } else {
+                fixture
+                    .peer
+                    .send(&ControlMsg::Error {
+                        req_id,
+                        kind: ErrorKind::NotFound,
+                        message: "target disappeared".into(),
+                        create_unaccepted: false,
+                    })
+                    .await;
+            }
+            let notice = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    events.changed().await.unwrap();
+                    let mut notices = h.store.notices().await.unwrap().notices;
+                    if let Some(index) = notices
+                        .iter()
+                        .position(|n| previous.iter().all(|old| old.id != n.id))
+                    {
+                        let notice = notices.remove(index);
+                        assert_eq!(notices, if create { previous } else { vec![] });
+                        break notice;
+                    }
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{verb}: no fresh notice after attempt {attempt}"));
+            assert_eq!(notice.host, Some(fixture.host));
+            assert!(!notice.read && !notice.resolved);
+            let NoticeContent::LateDelete {
+                detail,
+                problem: Some(problem),
+            } = notice.content
+            else {
+                panic!("{verb}: {notice:?}");
+            };
+            assert_eq!(problem.action, action);
+            assert_eq!(
+                problem.session_id,
+                (!create).then(|| h.local_session_ref("sess-1"))
+            );
+            assert_eq!(
+                problem.session_title,
+                if create {
+                    "New work"
+                } else {
+                    LateOperation::TITLE
+                }
+            );
+            if lost {
+                assert_eq!(problem.outcome, LateOutcome::Unconfirmed);
+                assert!(
+                    detail.contains("connection closed after the request was sent"),
+                    "{verb}: {detail}"
+                );
+                if create {
+                    assert!(
+                        detail.contains("Check the session list before launching again"),
+                        "{detail}"
+                    );
+                }
+            } else {
+                assert_eq!(problem.outcome, LateOutcome::Failed);
+                assert!(detail.contains("target disappeared"), "{verb}: {detail}");
+            }
+            assert!(
+                h.manager
+                    .late_successes
+                    .get(&store::SessionKey::new(fixture.host, "sess-1"))
+                    .is_empty()
+            );
+        }
+    }
+}
+
+/// A supervisor can report its own timeout, even quoting the marker.
+/// Only the helm's deadline justifies a waiting line and a later notice.
+#[farhelm_testtrace::test]
+async fn timely_session_problems_stay_in_the_reply() {
+    use axum::http::StatusCode;
+    use farhelm_proto::{ControlMsg, ErrorKind};
+    for verb in ["stop", "restart", "restart with", "rename", "create"] {
+        let mut fixture = ActionHost::new().await;
+        for lost in [false, true] {
+            let (req_id, call) = fixture.start(verb).await;
+            if lost {
+                fixture.helm.fleet.kill_connection(fixture.host);
+            } else {
+                fixture
+                    .peer
+                    .send(&ControlMsg::Error {
+                        req_id,
+                        kind: ErrorKind::Timeout,
+                        message: farhelm_proto::http::HOST_REPLY_BOUND.into(),
+                        create_unaccepted: false,
+                    })
+                    .await;
+            }
+            let response = call.await.unwrap();
+            let expected = if lost && verb != "create" {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else {
+                StatusCode::GATEWAY_TIMEOUT
+            };
+            assert_eq!(response.status(), expected, "{verb}");
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(farhelm_proto::http::HOST_REPLY_BOUND_HEADER)
+            );
+        }
+        assert_feed_stays_empty(&fixture.helm, verb).await;
+    }
+}
+
+/// The mutation can wake the feed for the cache update before the late
+/// success is recorded. Keep watching until the number itself advances.
+async fn await_late_success(
+    h: &rest_harness::Harness,
+    host: store::HostId,
+    action: farhelm_proto::notices::LateAction,
+    previous: u64,
+) -> u64 {
+    let mut events = h.manager.events().subscribe();
+    let key = store::SessionKey::new(host, "sess-1");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(&value) = h.manager.late_successes.get(&key).get(&action)
+                && value > previous
+            {
+                return value;
+            }
+            events.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{action:?} did not advance past {previous}"))
+}
+
+/// Live-to-live Restart and a same-title Rename give the app no other way
+/// to know they worked. A timely success or another action must leave the
+/// number alone, even when a previous attempt already set it.
+#[farhelm_testtrace::test]
+async fn only_the_action_that_succeeded_late_advances() {
+    use farhelm_proto::{ControlMsg, notices::LateAction};
+    let mut fixture = ActionHost::new().await;
+    let key = store::SessionKey::new(fixture.host, "sess-1");
+    let mut expected = std::collections::BTreeMap::new();
+    for (verb, action) in [
+        ("restart", LateAction::Restart),
+        ("rename", LateAction::Rename),
+        ("stop", LateAction::Stop),
+    ] {
+        for late in [true, false, true] {
+            let (req_id, call) = if late {
+                (fixture.late(verb, false).await, None)
+            } else {
+                let (id, call) = fixture.start(verb).await;
+                (id, Some(call))
+            };
+            let h = &fixture.helm;
+            assert_eq!(h.manager.late_successes.get(&key), expected);
+            let mut session = rest_harness::session("sess-1", 100);
+            session.title = if action == LateAction::Restart {
+                LateOperation::TITLE
+            } else {
+                "renamed"
+            }
+            .into();
+            fixture
+                .peer
+                .send(&match action {
+                    LateAction::Restart => ControlMsg::SessionRestarted { req_id, session },
+                    LateAction::Rename => ControlMsg::SessionRenamed { req_id, session },
+                    LateAction::Stop => ControlMsg::SessionStopped {
+                        req_id,
+                        notice: None,
+                    },
+                    _ => unreachable!(),
+                })
+                .await;
+            if let Some(call) = call {
+                assert_eq!(call.await.unwrap().status(), axum::http::StatusCode::OK);
+            } else {
+                let value = await_late_success(
+                    h,
+                    fixture.host,
+                    action,
+                    expected.get(&action).copied().unwrap_or_default(),
+                )
+                .await;
+                expected.insert(action, value);
+            }
+            assert_eq!(h.manager.late_successes.get(&key), expected);
+        }
+    }
+    assert!(
+        fixture
+            .helm
+            .store
+            .notices()
+            .await
+            .unwrap()
+            .notices
+            .is_empty()
+    );
 }
 
 /// Builds the supervisor's reply to a held removal or Stop from its request ID.
@@ -3399,7 +3798,7 @@ impl LateOperation {
             Held::Stop => (
                 "/api/sessions/sess-1/stop",
                 "",
-                "Notifications will name any terminal tab that can't be closed",
+                "Check there for any terminal tabs that couldn't be closed",
             ),
             _ => (
                 "/api/sessions/sess-1/replace",
@@ -3511,18 +3910,15 @@ impl LateOperation {
                 "the bound answers before the operation says how far it got"
             );
             assert_eq!(
-                response
-                    .headers()
-                    .contains_key(farhelm_proto::http::REPLACE_TIMEOUT_HEADER),
-                path.ends_with("/replace"),
-                "a Replace that goes on says so: {:?}",
-                response.headers()
+                response.headers()[farhelm_proto::http::HOST_REPLY_BOUND_HEADER],
+                farhelm_proto::http::HOST_REPLY_BOUND
             );
             let body = axum::body::to_bytes(response.into_body(), 8 * 1024)
                 .await
                 .unwrap();
             let timed_out = String::from_utf8_lossy(&body);
             assert!(timed_out.contains(promise), "{timed_out}");
+            assert!(timed_out.contains("still waiting"), "{timed_out}");
         }
         tokio::time::resume();
 
@@ -3607,7 +4003,8 @@ impl LateOperation {
             loop {
                 revisions.changed().await.unwrap();
                 let notices = self.harness.store.notices().await.unwrap().notices;
-                if let Some(notice) = notices.into_iter().next() {
+                if !notices.is_empty() {
+                    let [notice] = notices.try_into().expect("exactly one notice");
                     break notice;
                 }
             }
@@ -3780,11 +4177,10 @@ async fn delete_session_unknown_id_returns_404_with_supervisor_message() {
 /// stray row would sit in the table forever with nothing to ever read it
 /// back out, since the id it names is gone. Mirrors
 /// `delete_session_happy_path_returns_200_with_the_archive_fact`'s
-/// scripted-peer shape; the only addition is marking the session seen
-/// before the delete and checking the store directly afterward, since the
+/// scripted-peer shape. Seed viewer state and inspect it directly since the
 /// REST reply carries no evidence either way (R-K3WPG's "delete" leaves
 /// nothing behind to inspect through the API once the session is gone).
-/// The blocked mark goes the same way.
+/// The blocked mark and in-memory late successes go the same way.
 #[farhelm_testtrace::test]
 async fn delete_session_drops_viewer_state() {
     use farhelm_proto::ControlMsg;
@@ -3883,6 +4279,9 @@ async fn delete_session_drops_viewer_state() {
             .newly_blocked,
         "fixture premise: the session is blocked"
     );
+    let successes = &harness.manager.late_successes;
+    successes.record(&key, super::LateAction::Stop);
+    assert!(!successes.get(&key).is_empty());
     let app = harness.router();
     let request = axum::http::Request::builder()
         .method("DELETE")
@@ -3893,6 +4292,7 @@ async fn delete_session_drops_viewer_state() {
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
 
+    assert!(successes.get(&key).is_empty());
     assert!(
         harness
             .store
@@ -6208,7 +6608,8 @@ async fn a_replace_forwards_its_source_delete_precondition() {
 /// A move from another client must be refused once Replace has copied the
 /// original's group. Otherwise a successful move could vanish at cleanup.
 /// The source's blocked mark is cleared and not inherited: the replacement
-/// is a fresh agent that has asked nothing (R-KAMR0).
+/// is a fresh agent that has asked nothing (R-KAMR0). Likewise its row
+/// must never inherit the old session's late successes.
 #[farhelm_testtrace::test]
 async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -6401,6 +6802,9 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
         .unwrap();
     assert_eq!(view.roster[0].id, group);
     assert_eq!(view.placements[&source].group, Some(group));
+    let successes = &harness.manager.late_successes;
+    successes.record(&source, super::LateAction::Restart);
+    assert!(!successes.get(&source).is_empty());
     let replace_uri = harness.local_session_uri("/api/sessions/sess-1/replace");
     let ((status, body), ()) = tokio::join!(
         post_text(&harness, &replace_uri, serde_json::json!({})),
@@ -6430,6 +6834,8 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
         }
     );
     assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert!(successes.get(&source).is_empty());
+    assert!(successes.get(&replacement).is_empty());
     assert!(
         harness
             .store
@@ -8114,7 +8520,7 @@ async fn a_create_that_lost_its_answer_may_still_start() {
                 "{case}: neither outcome is known: {headers:?}"
             );
             assert!(
-                !headers.contains_key(farhelm_proto::http::REPLACE_TIMEOUT_HEADER),
+                !headers.contains_key(farhelm_proto::http::HOST_REPLY_BOUND_HEADER),
                 "{case}: the request has ended: {headers:?}"
             );
             let advice = if route == "replace" {
@@ -8135,6 +8541,7 @@ async fn a_create_that_lost_its_answer_may_still_start() {
             );
             let _ = finished.send(());
             peer.await.unwrap();
+            assert_feed_stays_empty(&harness, &case).await;
         }
     }
 }
@@ -13887,6 +14294,123 @@ async fn a_session_created_before_an_identity_less_hosts_first_refresh_is_routab
     peer.abort();
 }
 
+/// An identity-less host publishes an empty list before its first refresh.
+/// A completion in that window must not erase other sessions' numbers.
+#[farhelm_testtrace::test]
+async fn an_empty_list_before_refresh_cannot_retire_a_late_success() {
+    use super::{LateAction, record_late_success};
+
+    let (builder, host) = rest_harness::FleetBuilder::new()
+        .await
+        .ssh(
+            "live.example",
+            rest_harness::HostScript {
+                identity: None,
+                ..Default::default()
+            },
+        )
+        .await;
+    let release = builder.hold_first_list(host);
+    let harness = builder.start().await;
+    harness
+        .await_state(host, |state| state.phase() == "connected")
+        .await;
+    let status = harness.manager.status(host).unwrap();
+    assert!(!status.list_complete);
+    assert!(status.live_sessions.unwrap().is_empty());
+    let first = store::SessionKey::new(host, "first");
+    let second = store::SessionKey::new(host, "second");
+    record_late_success(&harness.state, &first, LateAction::Stop).await;
+    let number = harness.manager.late_successes.get(&first)[&LateAction::Stop];
+    record_late_success(&harness.state, &second, LateAction::Rename).await;
+    assert_eq!(
+        harness.manager.late_successes.get(&first)[&LateAction::Stop],
+        number
+    );
+    drop(release);
+}
+
+/// A live-to-live Restart can leave every host field unchanged. Its number
+/// must reach both reads, including for a host without a cache. Recording
+/// another action there must preserve the first number on the listed row
+/// and discard only other sessions that have fallen out of the listing.
+#[farhelm_testtrace::test]
+async fn late_successes_follow_cached_and_identity_less_rows() {
+    use super::{LateAction, record_late_success};
+
+    let mut builder = rest_harness::FleetBuilder::new().await;
+    let mut keys = Vec::new();
+    for (destination, identity) in [("cached.example", Some("cached")), ("live.example", None)] {
+        let host;
+        (builder, host) = builder
+            .ssh(
+                destination,
+                rest_harness::HostScript {
+                    identity: identity.map(str::to_owned),
+                    sessions: vec![rest_harness::session("shared", 100)],
+                    ..Default::default()
+                },
+            )
+            .await;
+        keys.push(store::SessionKey::new(host, "shared"));
+    }
+    let harness = builder.start().await;
+    let successes = &harness.manager.late_successes;
+    let mut last = 0;
+    for (index, key) in keys.iter().enumerate() {
+        harness.await_refreshed(key.host).await;
+        let live = index == 1;
+        assert_eq!(
+            harness
+                .manager
+                .status(key.host)
+                .unwrap()
+                .live_sessions
+                .is_some(),
+            live
+        );
+        assert_eq!(harness.store.has_cached_session(key).await.unwrap(), !live);
+        assert!(
+            successes.get(key).is_empty(),
+            "equal suffixes must stay separate"
+        );
+
+        // A reply can land after its session has gone from the listing.
+        // Keep that success until the next one on this host.
+        let gone = store::SessionKey::new(key.host, "gone");
+        record_late_success(&harness.state, &gone, LateAction::Stop).await;
+        let first = successes.get(&gone)[&LateAction::Stop];
+        assert!(first > last);
+        record_late_success(&harness.state, key, LateAction::Restart).await;
+        assert!(successes.get(&gone).is_empty());
+        let restart = successes.get(key)[&LateAction::Restart];
+        assert!(restart > first);
+        // A listing that keeps only the just-recorded key would erase
+        // Restart here. Reusing the evicted key must advance its number too.
+        record_late_success(&harness.state, &gone, LateAction::Stop).await;
+        let second = successes.get(&gone)[&LateAction::Stop];
+        assert!(second > restart);
+        record_late_success(&harness.state, key, LateAction::Rename).await;
+        last = successes.get(key)[&LateAction::Rename];
+        assert!(last > second);
+
+        let expected = serde_json::json!({"restart": restart, "rename": last});
+        let (status, list) = get_json(&harness, "/api/sessions").await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        let row = list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["host"] == key.host)
+            .unwrap();
+        assert_eq!(row["late_successes"], expected);
+        let uri = harness.session_uri(key.host, "/api/sessions/shared");
+        let (status, detail) = get_json(&harness, &uri).await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(detail["late_successes"], expected);
+    }
+}
+
 /// Equal suffixes remain distinct across durable and identity-less entries.
 /// Both storage paths must contribute their own rows and counts; deduplicating
 /// by bare ID would hide a valid session the caller can address by its full ID.
@@ -14167,7 +14691,8 @@ async fn a_restart_that_cannot_improve_the_status_wakes_the_refresh() {
 /// status) remains available". Refusing here would leave the UI nothing
 /// to draw behind that card, so the read is served from the cache and
 /// marked `stale`, while every mutating route on the same session still
-/// refuses (pinned above).
+/// refuses (pinned above). A disconnect must preserve late successes
+/// alongside the cached session even though they live only in memory.
 #[farhelm_testtrace::test]
 async fn a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale() {
     let builder = rest_harness::FleetBuilder::new().await;
@@ -14194,6 +14719,11 @@ async fn a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale() {
         .await;
     let harness = builder.start().await;
     harness.await_refreshed(host).await;
+    let key = store::SessionKey::new(host, "owned");
+    let number = harness
+        .manager
+        .late_successes
+        .record(&key, super::LateAction::Stop);
     harness.fleet.take_down(host);
     harness
         .await_state(host, |state| state.phase() == "unreachable-reprobing")
@@ -14203,6 +14733,7 @@ async fn a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale() {
         get_json(&harness, &harness.session_uri(host, "/api/sessions/owned")).await;
     assert_eq!(status, axum::http::StatusCode::OK);
     assert_eq!(value["title"], "the work in progress");
+    assert_eq!(value["late_successes"]["stop"], number);
     assert_eq!(value["cwd"], "/home/user/project");
     assert_eq!(value["host"], host);
     assert_eq!(
@@ -16269,6 +16800,11 @@ async fn a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
+    assert!(
+        !response
+            .headers()
+            .contains_key(farhelm_proto::http::HOST_REPLY_BOUND_HEADER)
+    );
     let bytes = axum::body::to_bytes(response.into_body(), 65536)
         .await
         .unwrap();

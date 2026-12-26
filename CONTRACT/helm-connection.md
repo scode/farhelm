@@ -45,9 +45,10 @@ keyboard-focus part, and how a question freezes what it showed is in the prompt'
   reports now; terminals re-attach and replay as on any reconnect.
 - R-SWM7Z: One generic notice covers a reset: "Lost connection to the helm. Anything you did right before may or may not
   have gone through."
-- R-2N7QS: No action tracks its own fate across a reset, and there is no per-action report that an outcome is unknown.
-  Two exceptions: an attachment upload is reported by file name (detail), and a dictated recording is kept, and says
-  when its upload may have arrived (R-MC1DX).
+- R-2N7QS: The window neither tracks individual actions across a reset nor reports which outcomes are unknown, except
+  that it reports an attachment upload by file name (detail) and keeps a dictated recording and says when its upload may
+  have arrived (R-MC1DX). Separately, the helm reports late failures and unconfirmed outcomes in the notices bell after
+  its 20-second host reply bound (R-W9SPS).
 - R-YDC47: Work the helm already accepted carries on through a reset, and the session list shows its result.
 - R-EYM56: A file transfer still in flight when the window resets is covered by the generic notice. An attachment upload
   is also reported by file name (R-2N7QS). A dictated recording is kept instead (R-MC1DX).
@@ -164,7 +165,8 @@ test:crates/farhelm-helm-client/src/channel/tests.rs::the_watchdog_counts_a_queu
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_tests.rs::a_command_lost_in_a_break_reports_nothing_and_the_notice_covers_it,
-review
+test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_stop_whose_caller_left_keeps_its_tab_notice, review
 
 ### R-HTCR3: Streams and transfers break on their own
 
@@ -209,10 +211,14 @@ test:crates/gui/farhelm-gui/src/session_tests.rs::the_first_connect_posts_no_not
 
 ### R-2N7QS: No per-action fate
 
-Beyond R-SWM7Z: the generic notice is the only report of what a break did to actions in flight, with two exceptions. An
-attachment upload the break cut off is also reported after the reset, naming the file and saying whether it was sent
+The generic notice (R-SWM7Z) is the window's only report of what a break did to actions in flight, with two exceptions.
+An attachment upload the break cut off is also reported after the reset, naming the file and saying whether it was sent
 (`crates/gui/farhelm-gui/src/terminal/INTERNALS.md`, R-6YTCT), because an attachment never disappears silently
 (R-EDBS2). A dictated recording is kept, and says when its upload may have arrived (R-MC1DX).
+
+The helm saves a notice for an action covered by R-W9SPS that fails or can't be confirmed after the bound, even if the
+window reset before the bound. A failure or unconfirmed outcome within the bound while the window was gone has only the
+generic notice.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_tests.rs::a_command_lost_in_a_break_reports_nothing_and_the_notice_covers_it,

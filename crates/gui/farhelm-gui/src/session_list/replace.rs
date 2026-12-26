@@ -518,9 +518,9 @@ fn start_sent(
         cx,
         move |settled, cx| {
             settle_sent(&source, sent, window, settled, cx);
-            // After the helm's own reply bound the Replace goes on, so its words stay as they are. A 504 without the
-            // marker is a Replace that ended, such as one whose create was never answered.
-            if matches!(&settled.outcome, Outcome::Refused(refusal) if !refusal.has(HelmMarker::ReplaceReplyBound))
+            // R-WCVME keeps the setting note off a Replace the helm is still waiting for.
+            // A lost create answer also gives a 504, but ends the Replace.
+            if matches!(&settled.outcome, Outcome::Refused(refusal) if !refusal.has(HelmMarker::HostReplyBound))
             {
                 say_yolo_allowed(&source, allowed_on, cx);
             }

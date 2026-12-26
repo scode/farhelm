@@ -101,7 +101,10 @@
 
 use crate::manager::{ConnectionManager, HostSnapshot};
 use crate::store::{self, HelmStore, HostId, HostKind};
+use farhelm_proto::notices::LateAction;
 use farhelm_proto::{LIST_SESSIONS_CAP, SessionInfo, SessionStatus};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
 
 impl HostSnapshot {
     /// Session rows and agent replies name the host as it was when we took
@@ -172,11 +175,76 @@ pub(crate) fn apply_notification_marks(info: &mut SessionInfo, marks: Notificati
 
 pub(crate) use farhelm_proto::ui_channel::SessionList as SessionListBody;
 
-/// Helm-owned choices joined to a row by its registry entry and session ID.
+/// A late Restart can leave every session field unchanged. Keep the
+/// comparison numbers in memory only (R-CN3XF).
+#[derive(Default)]
+pub(crate) struct LateSuccesses(Mutex<SuccessState>);
+
+/// Allocate and publish under one lock so concurrent completions cannot
+/// publish out of order. Keep the sequence even when the last row goes
+/// away. A window can still hold the previous number for that session.
+#[derive(Default)]
+struct SuccessState {
+    sequence: u64,
+    rows: HashMap<store::SessionKey, BTreeMap<LateAction, u64>>,
+}
+
+impl LateSuccesses {
+    /// Only hold this lock over in-memory work. Host removal can take it
+    /// with the actor map locked, so never call the manager under it.
+    fn state(&self) -> std::sync::MutexGuard<'_, SuccessState> {
+        self.0.lock().expect("late successes mutex poisoned")
+    }
+
+    /// Capture this completion's place in the sequence before sampling the
+    /// listing for cleanup. Numbers start at one so readers can use zero
+    /// for a row that has never reported a late success.
+    pub(crate) fn record(&self, key: &store::SessionKey, action: LateAction) -> u64 {
+        let mut state = self.state();
+        state.sequence += 1;
+        let number = state.sequence;
+        state
+            .rows
+            .entry(key.clone())
+            .or_default()
+            .insert(action, number);
+        number
+    }
+
+    /// The listing can predate concurrent completions. Neither they nor
+    /// the completion that triggered this read can be pruned by it, even
+    /// if a cache write failed or the host cut its list at the cap.
+    pub(crate) fn prune(&self, host: HostId, listed: &[SessionInfo], before: u64) {
+        let ids: HashSet<_> = listed.iter().map(|info| info.id.as_str()).collect();
+        self.state().rows.retain(|key, values| {
+            key.host != host
+                || ids.contains(key.session_id.as_str())
+                || values.values().any(|&value| value >= before)
+        });
+    }
+
+    /// Both branches of the detail read carry the same values as the list.
+    pub(crate) fn get(&self, key: &store::SessionKey) -> BTreeMap<LateAction, u64> {
+        self.state().rows.get(key).cloned().unwrap_or_default()
+    }
+
+    /// A confirmed Delete (including Replace's source) ends the row's lifetime.
+    pub(crate) fn forget(&self, key: &store::SessionKey) {
+        self.state().rows.remove(key);
+    }
+
+    /// Removal and adoption both discard the old installation's sessions.
+    pub(crate) fn forget_host(&self, host: HostId) {
+        self.state().rows.retain(|key, _| key.host != host);
+    }
+}
+
+/// Helm-owned state joined to a row by its registry entry and session ID.
 /// Keep them together so a row builder cannot pair the observations from one
 /// session with another session's viewer state.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct ViewerState {
+    late_successes: BTreeMap<LateAction, u64>,
     seen: Option<store::SeenRecord>,
     placement: store::SessionPlacement,
     marks: NotificationMarks,
@@ -205,6 +273,7 @@ fn row_of(
         .and_then(|mute| mute.order_hold(info.effective_work_started_at()));
     SessionRow {
         info,
+        late_successes: viewer.late_successes,
         notifications_read_through,
         host: host.id,
         entry_uuid: host.entry_uuid.clone(),
@@ -414,11 +483,12 @@ async fn session_list_staged(
         .map(|row| (row.id, row.host_identity.clone()))
         .collect();
     staged_between_reads.await;
-    // ONE snapshot, for the rows, the scope, the live rows and the per-host
-    // cap flags alike. Nothing fleet-wide is sampled before it except the
-    // identity join above (ordered first on purpose — see its comment),
-    // and nothing this reply says about the live hosts comes from anywhere
-    // else — which is what makes the counts and the rows one answer.
+    // Sample successes before either source of session data. A Rename
+    // updates its row first. Reading the other way around could pair its
+    // new number with the old title and clear the row's waiting line too early.
+    let mut successes = manager.late_successes.state().rows.clone();
+    // ONE snapshot for the scope, the live rows and the live per-host cap
+    // flags alike, so the counts and the rows are one answer.
     let snapshots = manager.snapshots();
     let by_id: std::collections::HashMap<HostId, &HostSnapshot> = snapshots
         .iter()
@@ -485,7 +555,8 @@ async fn session_list_staged(
     // And the blocked marks, from the table rather than the store's in-memory
     // gate, so the listing shows exactly what is stored.
     let blocked = store.blocked_sessions(&seen_ids).await?;
-    let viewer_state = |key: &store::SessionKey| ViewerState {
+    let mut viewer_state = |key: &store::SessionKey| ViewerState {
+        late_successes: successes.remove(key).unwrap_or_default(),
         seen: seen.get(key).copied(),
         placement: groups.placements.get(key).copied().unwrap_or_default(),
         marks: notification_marks.get(key).copied().unwrap_or_default(),
@@ -599,6 +670,7 @@ mod tests {
             notifications_read_through: 0,
             stale: false,
             blocked: false,
+            late_successes: Default::default(),
         }
     }
 

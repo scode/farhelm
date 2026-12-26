@@ -5364,6 +5364,7 @@ fn agent_row_of_mutation(
         activity_order_hold: None,
         // Likewise never read: notifications are a human-viewer surface.
         notifications_read_through: 0,
+        late_successes: Default::default(),
         stale,
         // Never read either: the agent-facing projection carries no blocked mark.
         blocked: false,
@@ -6173,6 +6174,7 @@ mod tests {
             mute: None,
             activity_order_hold: None,
             notifications_read_through: 0,
+            late_successes: Default::default(),
             stale: false,
             blocked: false,
         }
@@ -23001,6 +23003,13 @@ mod tests {
                 let response = router.oneshot(request).await.unwrap();
                 let waited = started.elapsed();
                 let status = response.status();
+                // Environment and host Deletes have their own follow-through.
+                // The app would wait for a session action on this marker (R-JEEEJ).
+                assert!(
+                    !response
+                        .headers()
+                        .contains_key(farhelm_proto::http::HOST_REPLY_BOUND_HEADER)
+                );
                 let unasked = response
                     .headers()
                     .get(farhelm_proto::http::ENVIRONMENT_UNASKED_HEADER)
@@ -23443,6 +23452,7 @@ mod tests {
                     Some(LateProblem {
                         action: LateAction::Delete,
                         outcome,
+                        session_id: Some(h.session_ref(owned, "one")),
                         session_title: "Fix the build".into(),
                     }),
                     "{end:?}: {detail}"

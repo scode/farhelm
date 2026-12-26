@@ -1858,7 +1858,7 @@ fn a_timed_out_replace_says_nothing_about_the_setting(cx: &mut TestAppContext) {
     fake.reply_marked(
         again,
         504,
-        vec![HelmMarker::ReplaceReplyBound],
+        vec![HelmMarker::HostReplyBound],
         Some(json!(LATE)),
     );
     test_support::settle(cx);

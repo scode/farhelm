@@ -163,12 +163,12 @@ pub const STOP_AND_SUSPEND_CLEANUP_INCOMPLETE: &str = "suspension-skipped";
 pub const REPLACEMENT_HEADER: &str = "x-farhelm-replacement";
 /// The one value of [`REPLACEMENT_HEADER`].
 pub const REPLACEMENT_EXISTS: &str = "exists";
-/// Identifies the 504 from Replace's helm reply deadline, after which the
-/// Replace goes on. The status alone cannot say that: a create whose answer
-/// was lost gets a 504 too, and that Replace has ended (R-JEEEJ, R-WCVME).
-pub const REPLACE_TIMEOUT_HEADER: &str = "x-farhelm-replace-timeout";
-/// The only value of [`REPLACE_TIMEOUT_HEADER`].
-pub const REPLACE_REPLY_BOUND: &str = "helm-reply-bound";
+/// Marks a 504 while the helm keeps waiting for a session action (R-JEEEJ).
+/// A timeout reported by the supervisor or a lost create answer can have
+/// the same status, but the helm has finished waiting in those cases.
+pub const HOST_REPLY_BOUND_HEADER: &str = "x-farhelm-reply-bound";
+/// The only value of [`HOST_REPLY_BOUND_HEADER`].
+pub const HOST_REPLY_BOUND: &str = "helm-reply-bound";
 
 /// Restart with… could not find the requested custom agent in the helm's catalog.
 /// A missing session also gives a 404, but adding a registration cannot fix that.

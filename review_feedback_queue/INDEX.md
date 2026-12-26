@@ -639,9 +639,8 @@ consequences.
   feedback, or on a Mac its checkbox or Discord link, silently ends typing in the message, and the next Enter, meant as
   a new line, sends the half-written message for good.
 
-- [`late-restart-launch-failure-only-logged.md`](late-restart-launch-failure-only-logged.md) — When a slow or
-  disconnected host takes over 20 seconds, Farhelm says the session list will show the result of a Launch, Restart, Stop
-  or Rename, but a later failure and its reason reach only a log file.
+- [`late-restart-launch-failure-only-logged.md`](late-restart-launch-failure-only-logged.md) — If opening or closing a
+  terminal tab takes over 20 seconds, a later failure and its reason reach only a log file.
 
 - [`slow-replace-opens-another-session.md`](slow-replace-opens-another-session.md) — When Replace of the open session
   takes over 20 seconds, the old session later vanishes and Farhelm opens another existing session instead of the

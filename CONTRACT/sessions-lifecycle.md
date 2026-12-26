@@ -25,10 +25,10 @@ the environments-sandbox-sessions and environments-containers parts.
   acting on other sessions.
 - R-DEXZZ: While a session has an open lifecycle confirmation or pending request, another lifecycle action, New terminal
   or Clone on it is refused; opening it stays possible, even while its Delete is pending.
-- R-FYHV7: Lifecycle actions and their results survive switching sessions; a failure or partial result shows on the
-  source row and at the top when reopened (past the reply deadline, the failure notice of a Replace or of one session's
-  Delete, and a plain Stop's notice of tabs it could not close, show in the notices bell instead; a cleanup notice of a
-  Delete or Replace, such as a checkout left behind, is always saved there too).
+- R-FYHV7: Lifecycle actions and their results survive switching sessions. A failure or partial result shows on the
+  source row and at the top when reopened. Past the reply deadline, failures and unconfirmed outcomes of plain Stop,
+  Restart, Rename, Replace and one session's Delete show in the notices bell instead, as do tabs a plain Stop could not
+  close. Farhelm always saves Delete and Replace cleanup notices there too.
 - R-RZT7J: A view opened during a Stop or Restart observes that operation's completion, including any terminal refresh
   or reattachment it needs.
 - R-WPQ75: A completed Replace opens its replacement only if the source is still selected; otherwise the user stays
@@ -196,13 +196,13 @@ review
 
 ### R-FYHV7: Results survive switching sessions
 
-Switching to another session does not cancel or lose a lifecycle action or its result. When the Delete of one session or
-a Replace ends after the helm's reply deadline, its failure or cleanup notice appears in the notices bell instead
-(R-CP3RF), and so does the notice of a plain Stop that could not close every tab (R-PHXYW). The cleanup notice of a
-Delete or Replace is in the bell after a timely reply too (R-74JV4, R-CP3RF). The row keeps the message that the
-operation is still running until the session's next operation, a window reset, or the row goes. The Delete of one
-session in an environment keeps it too, and drops it also once the environment is being deleted or is gone (R-1CJK0). A
-whole-environment Delete leaves no such message (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
+Switching to another session does not cancel or lose a lifecycle action or its result. The bell reports late failures
+and unconfirmed outcomes of plain Stop, Restart, Rename, Replace and one session's Delete (R-W9SPS), and tabs a plain
+Stop could not close (R-PHXYW). Delete and Replace cleanup notices, such as a checkout left behind, reach the bell even
+after a timely reply (R-74JV4, R-CP3RF). The row keeps the message that Farhelm is waiting for the host's answer until
+the session's next operation, a window reset, or the row goes. The Delete of one session in an environment keeps its own
+notice and drops it also once the environment is being deleted or is gone (R-1CJK0). A whole-environment Delete leaves
+no such message (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_refusal_stays_on_its_own_row_whatever_another_rows_stops_do,
@@ -293,8 +293,8 @@ review
 
 The notice in the bell appears once the Stop ends, and names the host and the session as well as the tabs. Reading it
 marks it resolved, so that it can be cleared from the history. This covers the app's plain Stop, for one session or
-several. An agent's Stop answers the agent. Stop and suspend follows R-KND66 instead and puts no such notice in the
-bell.
+several. A plain Stop's late failures also go to the bell (R-FYHV7). An agent's Stop answers the agent. Stop and suspend
+follows R-KND66 instead and puts no such notice in the bell.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_stop_keeps_its_tab_notice_in_the_feed, review

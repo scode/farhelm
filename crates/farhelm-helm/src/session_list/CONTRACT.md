@@ -3,7 +3,7 @@ summary = "The merged multi-host session list and helm-local viewer marks: whole
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/store","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","destructive-consent","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts","harness-grok","sessions-restart"]
-implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP","R-8X97J"]
+implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP","R-8X97J","R-FYHV7"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/aggregate.rs"
@@ -149,6 +149,9 @@ to a supervisor.
   ownership preamble and publish only after a committed change.
 - R-MXQDN: Viewer-state store APIs take the (host_id, session_id) pair from the caller's resolved host; equal bare ids
   on different entries never share viewer state.
+- R-CN3XF: For the app's plain Stop, Restart and Rename, a session row carries a number per action that rises only on
+  success after the 20-second reply bound. The helm keeps these numbers in memory, omits the field when empty and drops
+  the numbers with the session, its host or the host's old identity.
 
 **Seen, mute and attention routes**
 
@@ -464,6 +467,34 @@ The pair comes from the caller's resolved or snapshotted host, and batch results
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::viewer_state_is_paired_and_follows_only_the_entry_lifetime,
 test:crates/farhelm-helm/src/store.rs::viewer_state_reads_cross_bounded_batches
+
+### R-CN3XF: Late successes on the session row
+
+A Restart can leave a live session looking exactly as it did before. The list and the single-session read both carry
+`late_successes` so the app can tell the action succeeded. The helm updates its record of the session first, then the
+number, then wakes the feed. A Stop that succeeded but left tabs open counts and also reports the tabs (R-FYHV7). A
+failure or unconfirmed outcome never advances the number. The app receives sessions before notices and would take the
+change for success. Delete, Replace and closing a tab show in the list itself, and a create has no row yet.
+
+The numbers are keyed by host entry and session (R-MXQDN), but come from one increasing sequence across the helm. Even
+after the helm drops an entry, the next number exceeds any the app saw before. A confirmed Delete or Replace drops the
+session's numbers. Removing a host or adopting a new identity drops that host's numbers.
+
+When recording a number the helm drops numbers for other sessions that have left that host's listing. It uses the cache
+or, for a host without an identity, the live list in memory (R-61YQM). With no listing it drops nothing. Recording a
+number never drops the entry being recorded.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
+test:crates/farhelm-helm/src/sessions_tests.rs::only_the_action_that_succeeded_late_advances,
+test:crates/farhelm-helm/src/sessions_tests.rs::late_successes_follow_cached_and_identity_less_rows,
+test:crates/farhelm-helm/src/sessions_tests.rs::an_empty_list_before_refresh_cannot_retire_a_late_success,
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_drops_viewer_state,
+test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale,
+test:crates/farhelm-helm/src/manager.rs::adopting_a_mismatched_identity_purges_the_old_cache_and_reconnects,
+test:crates/farhelm-helm/src/manager.rs::removing_an_actor_retires_a_retained_published_client,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_stop_keeps_its_tab_notice_in_the_feed, review
 
 ### R-XJBGQ: The seen route is helm-local
 

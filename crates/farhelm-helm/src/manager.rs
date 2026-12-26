@@ -1446,6 +1446,9 @@ pub struct ConnectionManager {
     self_ref: std::sync::Weak<ConnectionManager>,
     /// One bounded ntfy sender for the whole fleet, shared with configuration routes.
     pub(crate) ntfy: crate::ntfy::Alerts,
+    /// Shared with both session read paths. Cleanup follows the host's
+    /// registry entry, including the identity change at adoption.
+    pub(crate) late_successes: crate::aggregate::LateSuccesses,
     /// Source of [`ActorStatus::incarnation`] tokens: monotonic, never
     /// reset, never reused, shared by every actor this manager ever spawns.
     /// Starts at a random value from [`initial_incarnation`], never zero, so
@@ -1961,6 +1964,7 @@ impl ConnectionManager {
         Arc::new_cyclic(|weak| ConnectionManager {
             self_ref: weak.clone(),
             ntfy,
+            late_successes: Default::default(),
             incarnations: Arc::new(std::sync::atomic::AtomicU64::new(initial_incarnation())),
             attempts: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             store,
@@ -2303,6 +2307,7 @@ impl ConnectionManager {
             // of `serve`, and the removed rows cascade past
             // `attention::cleared_marks`, so withdraw the host's held alerts here.
             self.ntfy.cancel_host(*id);
+            self.late_successes.forget_host(*id);
             false
         });
         // Handles released as this reconcile installs them; the actors
@@ -3778,6 +3783,7 @@ impl ConnectionManager {
             }
             return Err(error.context(format!("adopting host {host}'s new identity")));
         }
+        self.late_successes.forget_host(host);
         if let Some(places) = &places {
             places.invalidate_check(host);
         }
@@ -4215,6 +4221,7 @@ impl ConnectionManager {
         // `attention::cleared_marks`, so withdraw the host's held alerts here,
         // as the reconcile does for the hosts it stops.
         self.ntfy.cancel_host(host);
+        self.late_successes.forget_host(host);
         // A removed host disappears from the hosts list and takes its
         // sessions with it — a registry shape change, and the one that
         // arrives by this path rather than through `sync_registry`'s
@@ -13736,10 +13743,9 @@ mod tests {
         );
     }
 
-    /// Adopting the reported identity is the user's explicit
-    /// acknowledgment, and it must do all three things at once: swap the
-    /// identity, purge the dead install's cached sessions, and reconnect
-    /// — without the user having to do anything else.
+    /// Adopting the reported identity must also purge the old install's
+    /// sessions and late successes before reconnecting. The new install
+    /// can report the same session IDs.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn adopting_a_mismatched_identity_purges_the_old_cache_and_reconnects() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -13781,11 +13787,16 @@ mod tests {
             .await
             .expect("actor is running");
 
+        let ghost = SessionKey::new(host, "ghost");
+        let successes = &fixture.manager.late_successes;
+        successes.record(&ghost, farhelm_proto::notices::LateAction::Stop);
+        assert!(!successes.get(&ghost).is_empty());
         fixture
             .manager
             .adopt(host, "identity-reinstalled")
             .await
             .expect("adopt");
+        assert!(successes.get(&ghost).is_empty());
 
         let state = fixture
             .manager
@@ -17864,6 +17875,8 @@ mod tests {
     /// A retained clone used to keep the peer transport serving after either
     /// path, so the peer's observed closure is the consumer boundary this
     /// test protects rather than a check that an internal map entry vanished.
+    /// Both paths must also forget just this host's late successes. Those
+    /// live outside the actor, so retirement alone would leave them behind.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn removing_an_actor_retires_a_retained_published_client() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -17908,8 +17921,16 @@ mod tests {
         let retained_direct =
             status_client(&fixture.manager, direct).expect("the direct actor published a client");
 
+        let successes = &fixture.manager.late_successes;
+        let keys = [reconciled, direct].map(|host| SessionKey::new(host, "same"));
+        for key in &keys {
+            successes.record(key, farhelm_proto::notices::LateAction::Stop);
+            assert!(!successes.get(key).is_empty());
+        }
         fixture.store.remove_ssh_host(reconciled).await.unwrap();
         fixture.manager.sync_registry().await.unwrap();
+        assert!(successes.get(&keys[0]).is_empty());
+        assert!(!successes.get(&keys[1]).is_empty());
         // Keep this clone alive through the peer observation: closure must
         // come from explicit retirement, not from its final `Arc` drop.
         let _ = &retained_reconciled;
@@ -17927,6 +17948,7 @@ mod tests {
         );
 
         assert!(fixture.manager.stop_actor(direct).await);
+        assert!(successes.get(&keys[1]).is_empty());
         let _ = &retained_direct;
         let direct_close = tokio::time::timeout(
             Duration::from_secs(10),
@@ -18276,6 +18298,7 @@ mod tests {
         // No previously released actor may publish into this observation.
         // Build the manager before registry reconciliation starts any actors.
         let manager = ConnectionManager {
+            late_successes: Default::default(),
             self_ref: std::sync::Weak::new(),
             ntfy: crate::ntfy::Alerts::new(store.clone()),
             incarnations: Arc::new(std::sync::atomic::AtomicU64::new(1)),

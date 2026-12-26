@@ -6,26 +6,37 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A Delete, Replace or Stop that ended after its reply deadline without doing all that was asked. Beside the notice's
-/// detail, which says why, this is what the user needs to recognize the operation, since the request that started it is
-/// long answered.
+/// Identifies a session action whose problem came too late for its reply (R-068V0).
+/// The notice's detail holds the reason. Matching the action to a row needs the ID,
+/// since two sessions can have the same title.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct LateProblem {
     pub action: LateAction,
     pub outcome: LateOutcome,
-    /// The session's title when the request began, or its ID when it had none listed. A copy, because the session may
-    /// be gone or renamed by the time the notice is read. Host text.
+    /// Full public reference on the original host entry (R-C8037). Creates have no
+    /// session yet, and notices saved before this field was added omit it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// Host text captured at dispatch, since the session may be gone or renamed
+    /// by the time the notice is read. A create carries its intended name.
+    /// An existing session without a listed title falls back to its ID.
     pub session_title: String,
 }
 
-/// The session operation a [`LateProblem`] is about.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+/// A session action has the same identity in a [`LateProblem`] and on a
+/// [`SessionRow`](crate::ui_channel::SessionRow) reporting a late success.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum LateAction {
     Delete,
     Replace,
     /// The app's plain Stop of one session. Stop and suspend reports elsewhere.
     Stop,
+    /// Includes “Restart with…”.
+    Restart,
+    Rename,
+    /// New, Clone or quick launch on an existing host.
+    Create,
 }
 
 /// How a [`LateProblem`]'s operation ended. They are never merged: calling an unknown outcome a failure would tell the
@@ -68,8 +79,8 @@ pub enum NoticeContent {
         detail: String,
     },
     /// A Delete (including a Replace's source removal) reported cleanup details,
-    /// even if the reply was timely. Also used for a late Delete or Replace that
-    /// didn't succeed, or a late plain Stop that couldn't close every tab.
+    /// even if the reply was timely. Also carries any session action's
+    /// [`LateProblem`] as a separate notice (R-068V0).
     /// The historical name is part of the stored format.
     LateDelete {
         /// The supervisor names any checkout left behind and explains other cleanup outcomes.
