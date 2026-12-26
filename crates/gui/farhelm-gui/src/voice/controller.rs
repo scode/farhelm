@@ -535,6 +535,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
             );
             return;
         };
+        recordings::dictating_again(&key, cx);
         if let Err(reason) = surface.ready(window, cx) {
             state.message(status, Phase::Error(reason), cx);
             return;

@@ -9,7 +9,8 @@ use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
 use gpui::{
     App, AppContext as _, Context, Div, EntityId, FocusHandle, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Render, RenderOnce, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, relative,
+    StatefulInteractiveElement, Styled, Window, accesskit::Live, div, prelude::FluentBuilder as _,
+    px, relative,
 };
 
 use super::controller::{self, Phase, Status};
@@ -18,7 +19,7 @@ use super::recordings::{self, Kept};
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, MenuItem, Role, ScrollBox, Tier};
 use crate::focus::{self, Mark};
-use crate::host_text::{HostSentence, HostText, Line};
+use crate::host_text::{HostSentence, HostText, Line, announced};
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::notices::{self, Notice};
 use crate::operations::{NotStarted, OpKey, Outcome};
@@ -240,23 +241,20 @@ pub(crate) fn draw(
         Phase::Error(reason) => (reason.as_str(), palette.danger, None),
         Phase::Note(note) => (note.as_str(), palette.fg_0, None),
     };
-    // Announce the instruction with readiness, independently of meter and clock updates.
-    let announcement = if controls == Controls::Hint {
-        let stop = if matches!(phase, Phase::Listening { .. }) {
-            "."
-        } else {
-            ""
-        };
-        format!("{text}{stop} {CANCEL_HINT}")
-    } else {
-        text.to_owned()
-    };
-    let readiness = div()
-        .id("voice-readiness")
-        .role(Role::Status)
-        .aria_label(announcement)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(text.to_owned());
+    // A screen reader is told of the state when it changes, and of an error or note shown in its place (R-EF4P7).
+    // macOS announces a value and Linux a name, so the words are both. The words stand alone here. The clock and the
+    // meter are elements of their own, so their updates are silent, and so is the cancel hint: it goes away when a tap
+    // is released, and as part of these words it would have every tap announce the same state twice.
+    let readiness = announced(
+        div()
+            .id("voice-readiness")
+            .role(Role::Status)
+            .aria_label(text.to_owned())
+            .aria_value(text.to_owned()),
+        Live::Polite,
+    )
+    .font_weight(FontWeight::SEMIBOLD)
+    .child(text.to_owned());
     let mut pill = shell("voice-status", terminal, compact, ink, palette);
     // A refusal can take several sentences. Keep the whole message reachable by keyboard.
     pill = if !terminal && frame.is_none() {
@@ -319,9 +317,12 @@ pub(crate) fn draw(
     if controls == Controls::Hint {
         // Take a separate flex line even in a wide terminal. The direct
         // agent's inherited monospace would wrap at the minimum pane width.
+        let hint = div()
+            .id("voice-cancel-hint")
+            .role(Role::Label)
+            .aria_label(CANCEL_HINT);
         pill = pill.child(
-            div()
-                .id("voice-cancel-hint")
+            announced(hint, Live::Polite)
                 .w_full()
                 .min_w_0()
                 .text_center()
@@ -491,6 +492,14 @@ pub(crate) fn kept_bar(
         .with_id("voice-kept-help")
         .text(format!(" {detail}"));
     let words = help.accessible_name();
+    // An error or note that ends a recording shows here instead of in the pill once audio had arrived, so it is
+    // announced here as [`readiness`] announces it there (R-EF4P7). An upload's words and an old reason are only
+    // readable, in the status's name.
+    let reason = if kept.announce {
+        reason.announced(Live::Polite)
+    } else {
+        reason.named_by_parent()
+    };
     let text = div()
         .id("voice-kept-status")
         .role(Role::Status)
@@ -498,11 +507,7 @@ pub(crate) fn kept_bar(
         .min_w_0()
         .line_height(px(HINT_LINE))
         .when(terminal, |text| text.text_center())
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(reason.named_by_parent()),
-        )
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(reason))
         .child(
             div()
                 .text_size(metrics::TEXT_SM)

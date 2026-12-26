@@ -78,6 +78,8 @@ struct Recording {
     saved: bool,
     /// The user doesn't want the window notice for this stop. In memory only, so the next start shows it again.
     dismissed: bool,
+    /// Its reason is still news, for [`Kept::announce`]. Set by every stop and cleared by [`dictating_again`].
+    news: bool,
     /// From a Send until it is delivered or kept again.
     upload: Option<Upload>,
 }
@@ -149,6 +151,9 @@ pub(crate) struct Kept {
     pub saved: bool,
     /// At ten minutes there is nothing left to add, so Continue would only fail.
     pub full: bool,
+    /// Tell a screen reader the reason when the bar appears. Not once the user has dictated again at this session: the
+    /// bar comes back after that, and "Not sent" right after a Send would sound like the new prompt's fate.
+    pub announce: bool,
 }
 
 /// Views observe this entity. It notifies when what a bar shows changes and never for audio: a meter tick is not a
@@ -225,6 +230,7 @@ pub(crate) fn begin(subject: Subject, samples: Vec<i16>, cx: &mut App) -> Option
             samples: Vec::new(),
             saved,
             dismissed: false,
+            news: true,
             upload: None,
         });
         recordings.append(id, samples);
@@ -274,6 +280,20 @@ pub(crate) fn keep(id: RecordingId, reason: Stopped, cx: &mut App) {
         recording.dismissed = false;
         recording.upload = None;
     });
+}
+
+/// The user pressed the shortcut to dictate at `session`, whatever comes of it. What still waits there is old news from
+/// now on ([`Kept::announce`]).
+pub(crate) fn dictating_again(session: &str, cx: &mut App) {
+    if let Some(recordings) = holder(cx) {
+        recordings.update(cx, |recordings, _| {
+            for recording in &mut recordings.all {
+                if recording.description.session == session {
+                    recording.news = false;
+                }
+            }
+        });
+    }
 }
 
 /// What an agent's prompt needs besides the audio.
@@ -589,6 +609,7 @@ pub(crate) fn kept(session: &str, cx: &App) -> Option<Kept> {
             .count(),
         saved: first.saved,
         full: first.samples.len() >= MAX_SAMPLES,
+        announce: first.news && first.waiting().is_some(),
     })
 }
 
@@ -664,7 +685,12 @@ impl Recordings {
     ) -> Option<R> {
         let recording = self.get_mut(id)?;
         let before = recording.description.clone();
+        let waited_for = recording.waiting().cloned();
         let result = change(recording);
+        // Every way to stop goes through here. A failed Send counts even with the same reason as before.
+        if recording.waiting().is_some() && recording.waiting() != waited_for.as_ref() {
+            recording.news = true;
+        }
         let after = recording.description.clone();
         if after != before {
             self.write(id, Change::Describe(after));
@@ -792,6 +818,7 @@ impl Recordings {
                 samples: found.samples,
                 saved: true,
                 dismissed: false,
+                news: true,
                 upload: None,
             })
             .chain(new)

@@ -919,6 +919,13 @@ retired: R-KCWCF
   shown beforehand can lag.
 - 2026-12-21 (R-1Q83D) In the same plan the maintainer chose that saving a smaller disk only saves, and that Rebuild
   snapshot is offered separately afterwards, so that Save never spends money.
+- 2026-12-24 (R-EF4P7): the maintainer decided that dictation tells a screen reader when it starts to listen, with the
+  running clock left out. Until then the state was only exposed, so nothing said when to speak. The cancel hint was part
+  of the state's words and is now announced on its own, because the hint goes away when a tap is released and the state
+  would have been announced a second time. The detail also has the reason on a kept recording's bar announced. The
+  maintainer was not asked about that: an error that ends a recording with audio shows there instead of in the pill.
+  Source: the triage outcome `trailing-voice-overlay-readiness-missing-aria-live.md` and the
+  `screen-readers-hear-changes` plan.
 
 ## Durability and upgrades
 
