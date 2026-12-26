@@ -1174,27 +1174,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
-## trailing-tunnel-open-clears-failures-before-consent.md
-
-- Outcome: `fix code`
-- Assessment: A session still shows the message that a tunnel failed, and tunnels have since been turned off in
-  Settings. You Cmd-click a localhost link, get the security warning and cancel it. The earlier message is gone although
-  you dismissed nothing and no tunnel was started. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. Tunnels::open (tunnels.rs:601-620, `self.set_failures(Vec::new(), cx)` at 608 as its first statement)
-  clears the kept failures before it asks whether consent was given and before the warning. The open itself is sent only
-  later, from the warning's follow-up. Cancel, Escape or a refused consent save therefore clears the notice with no open
-  started. Not verified: Not run. Bucket: `other`. other is right. What settles it: R-G4KWT (terminal/INTERNALS.md):
-  "The failures stay in `SessionTunnels` until they are dismissed or the next open or close starts, so a view made after
-  the state itself went still shows them (R-14Z7Z, R-97RYH)." A cancelled warning starts no open. The code has no
-  comment defending the earlier clearing.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Clear the old failures in send_open, when the open is really sent, instead of at the click. About
-  35 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
-  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
-  maintainer.
-- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
-
 ## trailing-closed-run-cutoff-retraction-maybe-sent.md
 
 - Outcome: `fix spec+code`
@@ -1343,24 +1322,6 @@
   that means `fix code`.
 - Completion criteria: Say that a digit adds a numbered template only before a word is started. Needs the user-facing
   text review. About 10 lines, tests included.
-- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
-
-## trailing-tunnel-list-offline-note-contradicts-r-psnsb.md
-
-- Outcome: `fix code`
-- Assessment: You open the list of tunnels of a session. It says that open tunnels stay active even if the host goes
-  offline. In fact nothing gets through while the host is away; only the port on your Mac stays reserved until the host
-  returns. You may look for the fault in your own server. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. tunnels.rs:1411 has the sentence. R-PSNSB: a host disconnect fails new tunnel connections until the
-  host returns, and its test covers an idle relay being ended. What stays is the listener, which can still be closed
-  (R-SGXW9, R-C5RDQ). The sentence is always shown in the list, so everyone who opens the list reads it. Bucket:
-  `other`. other is right.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Reword it, for example "Open tunnels pause while the host is offline and work again when it
-  returns". About 8 lines, tests included.
 - Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## trailing-too-new-host-hover-drops-protocol-version.md

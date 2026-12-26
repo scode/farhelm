@@ -1371,9 +1371,6 @@ consequences.
 - [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) — The
   reason a tunnel consent save was refused is readable but no longer an alert, so nothing announces it (R-R6TZG).
 
-- [`trailing-tunnel-open-clears-failures-before-consent.md`](trailing-tunnel-open-clears-failures-before-consent.md) —
-  Declining the tunnel consent warning clears an earlier undismissed tunnel failure notice.
-
 - [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
   `DirectAgentView::settle_stale` names a take-back it can't settle by ID (earlier rows trimmed, or a prompt saved
   without an ID) in the open-run note even on a closed run, rather than as dropped, and `drop_unsendable` overwrites
@@ -1414,10 +1411,6 @@ consequences.
   — The conversation-tracking hint and its switch don't say that setup helps only sessions started afterwards, and the
   hint's × says it hides the hint "for this session", though it returns once Farhelm is reopened (what is left of a
   finding fixed otherwise).
-
-- [`trailing-tunnel-list-offline-note-contradicts-r-psnsb.md`](trailing-tunnel-list-offline-note-contradicts-r-psnsb.md)
-  — `terminal/tunnels.rs:1357` tells users open tunnels "stay active even if the host goes offline", contradicting
-  `R-PSNSB` (relays end while offline; only local listeners stay open).
 
 - [`trailing-too-new-host-hover-drops-protocol-version.md`](trailing-too-new-host-hover-drops-protocol-version.md) —
   `hosts/identity/phase.rs:233-244` dropped `PROTOCOL_VERSION` from the same-protocol "Too new" hover (violating

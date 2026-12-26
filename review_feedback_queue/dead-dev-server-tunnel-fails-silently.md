@@ -43,8 +43,7 @@ instead of the server. `other` is defensible, since the browser does show an err
 Possible cover, none of it sufficient. R-ES0QW (`crates/farhelm-helm/src/client/CONTRACT.md`) accepts that the app shows
 nothing for connections past the cap of 256 and mentions a disconnected host as a comparison. R-PSNSB says that new
 connections fail while the host is away. Neither speaks of a port nobody listens on. R-14Z7Z does not list this failure,
-and R-0GZCQ asks for a concrete, actionable error. The plan `localhost-tunnel-cap.md` has the same aside. The untrue
-sentence in the tunnel list about offline hosts is `trailing-tunnel-list-offline-note-contradicts-r-psnsb.md`.
+and R-0GZCQ asks for a concrete, actionable error. The plan `localhost-tunnel-cap.md` has the same aside.
 
 This came from the whole-product user-experience review. It was checked by reading the source at the reviewed commit;
 nothing was run. The code was the same on main when this was recorded.
