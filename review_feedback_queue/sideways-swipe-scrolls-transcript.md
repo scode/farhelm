@@ -24,7 +24,7 @@ Suggested bucket: `other`. A surprise, not a loss. Confidence: the conversion is
 premise is how often a trackpad reports exactly zero vertical movement; a mouse's horizontal wheel should always do so.
 
 Possible cover: R-PW8TS says what is left of a table's pan never scrolls the transcript, and does not speak of swipes
-elsewhere. `trailing-sideways-swipe-test-cannot-scroll.md` is about a test for the table case.
+elsewhere.
 
 This came from the whole-product user-experience review of the reviewed commit. It rests on reading source and spec;
 nothing was run. The code concerned is unchanged on main at `f3cacd97a`.

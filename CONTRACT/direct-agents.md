@@ -825,6 +825,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_rep
 test:crates/gui/farhelm-gui/src/direct_agent/tests/reach.rs::a_screen_reader_that_connects_late_gets_every_row,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::vertical_turns_over_a_table_scroll_as_over_prose,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_sideways_swipe_pans_one_table,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_wheel_turned_with_shift_pans_the_table,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_new_gesture_or_a_moved_pointer_lets_go_of_a_table,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::the_keyboard_reaches_and_pans_a_wide_table,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_table_forms_when_its_delimiter_completes,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_tall_tables_scrollbar_stays_in_view,

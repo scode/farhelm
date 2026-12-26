@@ -1425,10 +1425,6 @@ consequences.
   (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,
   `R-5NHH8` may accept it).
 
-- [`trailing-sideways-swipe-test-cannot-scroll.md`](trailing-sideways-swipe-test-cannot-scroll.md) — Test gap:
-  `a_sideways_swipe_pans_one_table` (`direct_agent/tests/tables.rs:168`) asserts that the transcript stays put, but its
-  content seems to fit on screen, so the check cannot fail (sizes estimated, not measured).
-
 - [`trailing-raw-input-approval-spec-conflict.md`](trailing-raw-input-approval-spec-conflict.md) — `R-2G0T3` accepts
   approvals that don't show parameters found only in `rawInput` or `_meta`, but the governing product rule `R-N40W8`
   still promises the exact action, and the ask bar doesn't say anything was left out.
@@ -1584,10 +1580,6 @@ consequences.
 - [`narrow-heading-test-skips-unfinished-count.md`](narrow-heading-test-skips-unfinished-count.md) — Test gap:
   `a_narrow_heading_keeps_its_failures_and_copies_everything` (`direct_agent/tests/work.rs:836`) skips the trailing
   text, so dropping `N unfinished` first would pass (`R-F20D9`).
-
-- [`table-pan-wiring-untested.md`](table-pan-wiring-untested.md) — Test gap: no view-level test sends Shift, a touch
-  phase or a pointer move to table panning (`direct_agent/view.rs:7677`, `:9244`), so that wiring could break unnoticed
-  (`R-PW8TS`).
 
 - [`always-update-rule-describes-missing-save.md`](always-update-rule-describes-missing-save.md) — Spec text: `R-4NQ49`
   (`CONTRACT/hosts-ui.md:785`) says Always update uses Settings' optimistic save, newest-choice rollback and corrective
