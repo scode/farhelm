@@ -17,10 +17,6 @@ consequences.
   with a template that starts a sandbox says the template "sets a host" and to use `farhelm agent create --host`, which
   starts the session on that host without the sandbox.
 
-- [`agent-advised-to-delete-unreadable-template.md`](agent-advised-to-delete-unreadable-template.md) — An agent's edit
-  that sets a model on a command template is refused with "delete it and create it again", although agents are never
-  shown the command, so following the advice loses the user's command line.
-
 - [`always-allow-hides-fleet-reach.md`](always-allow-hides-fleet-reach.md) — 'Always allow from <host>' lets that host's
   agents stop and delete sessions on every host and rewrite launch templates. The button's help says only that it stops
   asking about commands from this host, and nothing names the setting that undoes it.

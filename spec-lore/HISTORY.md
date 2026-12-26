@@ -1229,6 +1229,9 @@ retired: R-KCWCF
   requiring a YOLO answer even when a new template supplies only a resume command. The maintainer also approved applying
   both this refusal and the stacking rules to agents taught by earlier releases. A launch they expect to run can now be
   refused for a missing answer, or count as YOLO despite a later template's "not YOLO".
+- 2026-12-26 (R-WVMVV, R-4BFBR): the maintainer chose to direct the user to edit the existing template in Templates. An
+  agent following the advice to delete and recreate it could lose both commands, since its listing omits their text.
+  Source: triage outcome `agent-advised-to-delete-unreadable-template.md`.
 
 ## Durability and upgrades
 

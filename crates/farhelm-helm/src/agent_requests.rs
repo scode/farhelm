@@ -3615,7 +3615,7 @@ async fn write_template_for_agent(
             if matches!((old.kind, fields.kind), (Some(was), Some(now)) if was != now)
                 || (adds_command && agent_choices)
             {
-                return Err(changes_launch_kind(&name));
+                return Err(changes_launch_kind());
             }
             farhelm_proto::launcher::LaunchTemplate {
                 name,
@@ -3653,7 +3653,16 @@ async fn write_template_for_agent(
                 flags.join(" ")
             )));
         }
-        return Err(changes_launch_kind(&template.name));
+        if create {
+            return Err(crate::sessions::invalid_request(
+                "Choose either an agent launch or a command launch for the new template. \
+                 For an agent launch, omit --command, --resume-command, --no-resume-command, \
+                 --yolo, and --no-yolo. Set agent permissions with --permissions. \
+                 For a command launch, omit --model, --effort, --permissions, --prompt, --prompt-file, and --wrapper."
+                    .to_string(),
+            ));
+        }
+        return Err(changes_launch_kind());
     }
     // Even --no-quick-launch writes the merged template. An agent edit
     // cannot unset a saved declaration, and changing it alone would give
@@ -4308,15 +4317,15 @@ fn no_such_template(name: &str) -> anyhow::Error {
     ))
 }
 
-/// The refusal of a template write that would switch a template between
-/// the agent and command launch kinds, or leave it holding both kinds'
-/// choices (see [`mixes_launch_kinds`]).
-fn changes_launch_kind(name: &str) -> anyhow::Error {
-    crate::sessions::invalid_request(format!(
-        "this would change template {name:?} between an agent launch and a command launch, \
-         or leave it with choices for both, which no launch can apply; an edit cannot change \
-         a template's launch kind, so delete it and create it again"
-    ))
+/// An edit that switches or mixes launch kinds needs a remedy that
+/// preserves commands the agent can't recover from the listing (R-4BFBR).
+fn changes_launch_kind() -> anyhow::Error {
+    crate::sessions::invalid_request(
+        "An agent cannot switch a template between an agent launch and a command launch, or mix settings from both. \
+         Ask the user to edit the existing template in Templates. The templates listing \
+         hides the command and resume command text."
+            .to_string(),
+    )
 }
 
 fn template_changed() -> anyhow::Error {
@@ -15728,7 +15737,8 @@ mod tests {
     /// A create must explain all incompatible choices before asking the
     /// user. A mistyped effort should get the choices for that model,
     /// since the CLI accepts free text for custom agents.
-    /// Only edits can clear fields. Partial templates and unknown
+    /// Only edits can clear fields. A new template has no saved copy
+    /// the user can edit in Templates. Partial templates and unknown
     /// model IDs remain useful for stacking and must still save.
     #[farhelm_testtrace::test]
     async fn agent_template_creates_report_all_bad_values_before_approval() {
@@ -15741,6 +15751,34 @@ mod tests {
             shortcuts: Default::default(),
             host: None,
         };
+        // Even --yolo by itself selects a command launch. An agent that
+        // meant to set permissions needs to know which flag to replace.
+        for fields in [
+            template_fields("private-start"),
+            TemplateFields {
+                yolo: Some(true),
+                ..Default::default()
+            },
+        ] {
+            let mixed = TemplateFields {
+                model: Some(Some("opus".into())),
+                ..fields
+            };
+            let refusal = refused_template_write(
+                &h,
+                origin,
+                create(mixed),
+                &[
+                    "--yolo",
+                    "agent permissions with --permissions",
+                    "For a command launch, omit --model",
+                    "--prompt-file",
+                ],
+            )
+            .await;
+            assert!(!refusal.contains("Templates"), "{refusal}");
+            assert!(!refusal.contains("private-start"), "{refusal}");
+        }
         let shell = TemplateFields {
             agent: Some(LaunchHarness::Bash),
             model: Some(None),
@@ -15906,6 +15944,48 @@ mod tests {
         .await;
     }
 
+    /// Adding a model to a command template must fail before approval.
+    /// Even with a long name, the refusal must point to an in-place edit
+    /// without disclosing either command or suggesting the user discard them.
+    #[farhelm_testtrace::test]
+    async fn a_refused_model_edit_preserves_hidden_template_commands() {
+        use farhelm_proto::launcher::{TEMPLATE_NAME_CAP, TemplateFields};
+        let (h, origin) = template_fleet().await;
+        let name = "x".repeat(TEMPLATE_NAME_CAP);
+        let saved = TemplateFields {
+            resume_command: Some(Some("private-resume {conversation}".into())),
+            ..template_fields("private-start")
+        };
+        put_template(&h, &name, saved.clone()).await;
+        assert_eq!(
+            find_template(&h.state, &name)
+                .await
+                .unwrap()
+                .unwrap()
+                .fields,
+            saved
+        );
+
+        let edit = TemplateFields {
+            model: Some(Some("opus".into())),
+            ..Default::default()
+        };
+        let refusal = refused_template_write(
+            &h,
+            origin,
+            edit_template(&name, edit, Default::default()),
+            &[
+                "cannot switch a template",
+                "Ask the user to edit the existing template in Templates",
+            ],
+        )
+        .await;
+        assert!(!refusal.contains(&name), "{refusal}");
+        for forbidden in ["private-start", "private-resume", "delete", "recreate"] {
+            assert!(!refusal.to_lowercase().contains(forbidden), "{refusal}");
+        }
+    }
+
     /// Clearing the last agent-only choice must not smuggle a command
     /// into a kindless agent template. For an existing mixed template,
     /// the refusal should name the clear that preserves its unseen command.
@@ -15930,7 +16010,7 @@ mod tests {
             &h,
             origin,
             edit_template("agent", command.clone(), clear()),
-            &["launch kind"],
+            &["cannot switch a template"],
         )
         .await;
         put_template(
@@ -16639,7 +16719,7 @@ mod tests {
                     host: None,
                 },
                 ErrorKind::InvalidRequest,
-                "launch kind",
+                "cannot switch a template",
             ),
             // An explicit kind is never replaced, even when the result
             // would hold nothing contradictory (`agent` is both kinds').
@@ -16652,7 +16732,7 @@ mod tests {
                     host: None,
                 },
                 ErrorKind::InvalidRequest,
-                "launch kind",
+                "cannot switch a template",
             ),
         ];
         for (verb, expected_kind, fragment) in refusals {

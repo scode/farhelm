@@ -243,7 +243,9 @@ fn render(agent: &Command) -> String {
          --clear-permissions (also removes custom flags) or --clear-prompt. You cannot set\n\
          and clear the same field. Passing default saves a reset and still requires support\n\
          for that setting. To remove another field or switch between agent and command\n\
-         launches, delete and recreate the template.\n\
+         launches, ask the user to edit the existing template in Templates. The templates\n\
+         listing shows whether a command or resume command is set but hides the text.\n\
+         You can't copy those commands from the listing.\n\
          On template create and edit, pair --command or a nonblank --resume-command with\n\
          --yolo or --no-yolo, even if you repeat the saved command. Use --yolo if either\n\
          command bypasses safety checks. A blank --resume-command or --no-resume-command\n\
@@ -254,8 +256,7 @@ fn render(agent: &Command) -> String {
          mark or key from another template, and the approval card names the move. On edit,\n\
          --no-quick-launch and --no-key clear this template's own assignments. Even a\n\
          shortcut-only edit must pass the template save checks. The templates listing\n\
-         shows each template's name kind, quick-launch mark and number key, but hides command text,\n\
-         so you cannot copy a template you did not write.\n\
+         shows each template's name kind, quick-launch mark and number key.\n\
          Clone requires an exact source session id and, for an ordinary source, a destination host; cwd, title, and the\n\
          source's launch inherit. Spawn creates on this host only, from --inherit-agent (this\n\
          session's own launch) or from the same launch flags as create, never both; a template\n\
@@ -713,6 +714,35 @@ mod tests {
                 manual.contains(guidance),
                 "missing {guidance:?} in {manual}"
             );
+        }
+    }
+
+    /// The listing omits both commands. When an edit exceeds the CLI's
+    /// limits, the manual must point to the user's editor so an agent
+    /// doesn't discard text it can't reconstruct.
+    #[farhelm_testtrace::test]
+    fn the_manual_directs_unsupported_template_edits_to_the_user() {
+        let manual = text().split_whitespace().collect::<Vec<_>>().join(" ");
+        // The generated verb list still needs to include template delete.
+        let (_, templates) = manual
+            .split_once("Edit keeps fields you omit.")
+            .expect("template guidance");
+        let (templates, _) = templates
+            .split_once("On template create and edit")
+            .expect("end of template guidance");
+        assert!(
+            templates.contains(
+                "To remove another field or switch between agent and command launches, \
+                 ask the user to edit the existing template in Templates"
+            ),
+            "{templates}"
+        );
+        assert!(
+            templates.contains("a command or resume command is set but hides the text"),
+            "{templates}"
+        );
+        for forbidden in ["delete", "recreate"] {
+            assert!(!templates.to_lowercase().contains(forbidden), "{templates}");
         }
     }
 
