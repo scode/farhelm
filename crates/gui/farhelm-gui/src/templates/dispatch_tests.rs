@@ -2,7 +2,7 @@
 //! real main view over the helm client's fake, what the ⚡ chord, the number keys and a sequence's Enter do with what
 //! they name.
 //!
-//! The window tests start with no sessions, so New's prefill is the helm's own host (host1, connected, install
+//! The window tests start with no sessions, and direct launches start on the helm's own host (host1, connected, install
 //! `identity1`) in `~`, and with these templates: `go` launches on its own (a command, YOLO answered no), `partial`
 //! only sets a folder, `nowhere` names a host no install has, `offline` would launch `offline-cmd` on host2, which is
 //! still connecting, `model-only` sets only the model `gpt-x`, which the catalog lists for Codex alone, and `wrong-model`
@@ -375,9 +375,9 @@ fn open_new(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
 // ---- The page ----
 
 /// The point of quick launch is a session without the launcher: the chord "starts the marked template directly when no
-/// dialog is open, without showing the launcher on success" (R-QAPWR), through New's "ordinary launch path" (R-JAC03).
+/// dialog is open, without showing the launcher on success" (R-QAPWR), through New's submission path (R-RH01T).
 /// The "never shown" mark must hold until the launch settles, since naming the session turns on it. Specified: with
-/// `go` marked, the chord sends one create of New's prefill (host1, `~`) with the template's command, opens no layer
+/// `go` marked, the chord sends one create on the default host (host1, `~`) with the template's command, opens no layer
 /// and leaves the launch marked as a quick launch never shown; a press while the create is out sends nothing more, and
 /// the sequence prefix arms nothing then (the old app refused it while a launch was pending); a create still out two
 /// seconds later shows the launcher's progress pill, as any hidden launch does (R-E733N: "Once the launch request has
@@ -577,7 +577,7 @@ fn assert_nothing_of_nowhere_applied(cx: &mut VisualTestContext) {
 
 /// R-94924 and R-12PKE: a template that does not apply "is refused with a message naming the field, and nothing from it
 /// is applied", and a quick launch's refusal reveals New with it. Specified: with `nowhere` marked, the chord sends no
-/// create and opens New on its prefill (none of the fields `nowhere` sets changed) with the refusal alert, "Not
+/// create and opens New on intrinsic defaults (none of the fields `nowhere` sets changed) with the refusal alert, "Not
 /// launched." first, naming `nowhere` and its host.
 #[gpui::test]
 fn a_refused_mark_opens_new_unchanged_with_the_refusal(cx: &mut TestAppContext) {
@@ -613,8 +613,7 @@ fn a_draft_the_launcher_refuses_is_shown_with_its_reason(cx: &mut TestAppContext
     );
 }
 
-/// Hold the shortcut's Resume open so a test can advance the host separately from the command reply. Templates
-/// with an explicit folder can create as soon as the host connects. The others need a fresh history read.
+/// Hold Resume open so the tests can move the selection or change host state independently of its reply.
 fn begin_suspended_quick_launch(
     cx: &mut TestAppContext,
     destination: Option<TemplateDestination>,
@@ -905,32 +904,8 @@ fn a_suspended_quick_launch_returns_after_its_one_create_is_refused(cx: &mut Tes
     assert!(creates(&mut helm, cx).is_empty());
 }
 
-/// The shortcut omitted a folder, so its one deferred default comes from history on the awakened installation.
-/// Keep that read unanswered to exercise the boundary before sending a create.
-fn wake_to_folder_history(
-    helm: &mut FakeHelm,
-    cx: &mut VisualTestContext,
-    host: &mut HostView,
-) -> FakeCommand {
-    push_waking_host(
-        helm,
-        cx,
-        host,
-        crate::session_list::environment_tests::connected(),
-    );
-    let sent = answer_except(helm, cx, |command| {
-        command.path == "/api/sessions" || command.path == "/api/launch-history?host=12"
-    });
-    let [history] = &sent[..] else {
-        panic!("one history read expected, got {sent:?}");
-    };
-    assert_eq!(history.path, "/api/launch-history?host=12");
-    assert!(label(cx, "launch-wake").is_some());
-    history.clone()
-}
-
-/// A successful read on the new connection names a different folder from the one in the session the user opens
-/// during Resume. The original press authorized the history default, so navigation cannot redirect it.
+/// Opening a session during Resume must not redirect the shortcut to that session's folder. The wake
+/// supplies a connection, and the launch can use home immediately without asking for that host's history.
 #[gpui::test]
 fn a_suspended_quick_launch_keeps_its_folder_default_when_selection_moves(cx: &mut TestAppContext) {
     let (mut helm, cx, mut host, resume) = begin_suspended_quick_launch(cx, None);
@@ -956,87 +931,25 @@ fn a_suspended_quick_launch_keeps_its_folder_default_when_selection_moves(cx: &m
     helm.reply(resume.id, 200, None);
     settle(cx);
     answer_except(&mut helm, cx, |_| false);
-    let history = wake_to_folder_history(&mut helm, cx, &mut host);
-    helm.reply(history.id, 200, Some(folder_history_after_wake()));
-    settle(cx);
-    let sent = creates(&mut helm, cx);
-    let [create] = &sent[..] else {
-        panic!("one create expected, got {sent:?}");
-    };
-    assert_eq!(create.body.as_ref().unwrap()["cwd"], "/srv/last-work");
-    helm.reply(create.id, 409, Some(json!("The test refused the create")));
-    settle(cx);
-}
-
-/// A host can drop out while its fresh folder history is in flight. The original quick launch comes back with
-/// its reason, and the late history cannot send a create.
-#[gpui::test]
-fn a_suspended_quick_launch_returns_if_the_host_drops_out_during_history(cx: &mut TestAppContext) {
-    let (mut helm, cx, mut host, resume) = begin_suspended_quick_launch(cx, None);
-    helm.reply(resume.id, 200, None);
-    settle(cx);
-    let history = wake_to_folder_history(&mut helm, cx, &mut host);
     push_waking_host(
         &mut helm,
         cx,
         &mut host,
-        HostStateView::Unreachable {
-            cause: "Connection lost".into(),
-            last_error: "The test disconnected the host".into(),
-        },
+        crate::session_list::environment_tests::connected(),
     );
-    assert_eq!(
-        refusal(cx).as_deref(),
-        Some("Not launched. The host became unavailable before the session could launch")
-    );
-    assert!(label(cx, "launch-wake").is_none());
-    helm.reply(history.id, 200, Some(folder_history_after_wake()));
-    settle(cx);
-    assert!(creates(&mut helm, cx).is_empty());
-}
-
-/// A connected-to-connected update invalidates the pending history without ending the wake. The hidden launch
-/// must ask again and bind its create to the new connection and that connection's folder.
-#[gpui::test]
-fn a_suspended_quick_launch_retries_history_for_the_new_connection(cx: &mut TestAppContext) {
-    let (mut helm, cx, mut host, resume) = begin_suspended_quick_launch(cx, None);
-    helm.reply(resume.id, 200, None);
-    settle(cx);
-    let stale = wake_to_folder_history(&mut helm, cx, &mut host);
-    let incarnation = host.incarnation;
-    let connected = crate::session_list::environment_tests::connected();
-    push_waking_host(&mut helm, cx, &mut host, connected);
-    assert!(host.incarnation > incarnation);
-    assert!(label(cx, "launch-wake").is_some());
-    let mut old = folder_history_after_wake();
-    old["launches"][0]["cwd"] = json!("/srv/stale");
-    old["launches"][0]["canonical_cwd"] = json!("/srv/stale");
-    helm.reply(stale.id, 200, Some(old));
-    settle(cx);
     let sent = answer_except(&mut helm, cx, |command| {
-        command.path == "/api/launch-history?host=12" || command.path == "/api/sessions"
+        command.path == "/api/sessions" || command.path.starts_with("/api/launch-history")
     });
-    let [history] = &sent[..] else {
-        panic!("one renewed history read expected, got {sent:?}");
-    };
-    assert_eq!(history.path, stale.path);
-    assert_ne!(history.id, stale.id);
-    helm.reply(history.id, 200, Some(folder_history_after_wake()));
-    settle(cx);
-    let sent = creates(&mut helm, cx);
     let [create] = &sent[..] else {
-        panic!("one create expected on the new connection, got {sent:?}");
+        panic!("expected a create without a history read, got {sent:?}");
     };
+    assert_eq!(create.path, "/api/sessions");
     let body = create.body.as_ref().unwrap();
+    assert_eq!(body["host"], 12);
     assert_eq!(body["expected_incarnation"], host.incarnation);
-    assert_eq!(body["cwd"], "/srv/last-work");
+    assert_eq!(body["cwd"], "~");
     helm.reply(create.id, 409, Some(json!("The test refused the create")));
     settle(cx);
-}
-
-/// History on the awakened installation includes a recent plain-folder launch, which New inherits.
-fn folder_history_after_wake() -> serde_json::Value {
-    last_work_history(12)
 }
 
 /// The launch history of `host` whose only launch went into `/srv/last-work`.
@@ -1194,23 +1107,17 @@ fn presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule(
 }
 
 /// A shortcut can fail on either side of applying the template. Only a valid but incomplete
-/// template calls for more choices. A rejected template, an offline host and an unread history
-/// must each send the user to the refusal on the waiting form.
+/// template calls for more choices. A rejected template and an offline host must each send the
+/// user to the refusal on the waiting form.
 #[gpui::test]
 fn a_quick_launch_refusal_never_asks_for_more_choices(cx: &mut TestAppContext) {
-    for mark in ["nowhere", "offline", "go"] {
+    for mark in ["nowhere", "offline"] {
         let mut app = cx.new_app();
         let (mut helm, cx) = window(&mut app, Some(mark));
         chord(cx);
         assert!(!any_open(cx), "still preparing {mark}");
         keys(cx, "x");
-        if mark == "go" {
-            let (sent, reads) = creates_answering_with(&mut helm, cx, &catalog(), &json!(null));
-            assert!(sent.is_empty());
-            assert_eq!(reads, 1, "go needs the host's history");
-        } else {
-            assert!(creates(&mut helm, cx).is_empty());
-        }
+        assert!(creates(&mut helm, cx).is_empty());
         assert!(!any_open(cx));
         assert_eq!(
             cx.update(|_, cx| notices::waiting_launch(cx).unwrap().reason),
@@ -1219,11 +1126,7 @@ fn a_quick_launch_refusal_never_asks_for_more_choices(cx: &mut TestAppContext) {
         );
         test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
         let shown = note(cx).or_else(|| refusal(cx)).expect("a reason");
-        let reason = match mark {
-            "nowhere" => "nowhere",
-            "offline" => "host",
-            _ => "last folder",
-        };
+        let reason = if mark == "offline" { "host" } else { mark };
         assert!(shown.contains(reason), "{shown}");
     }
 }
@@ -3138,7 +3041,7 @@ fn a_refused_yolo_quick_launch_asks(
     );
 }
 
-/// R-JAC03 and R-12PKE: a quick launch goes through "New's ordinary launch path", and a refusal "reveals New with the
+/// R-RH01T and R-12PKE: a quick launch goes through New's submission path, and a refusal "reveals New with the
 /// same draft"; the ordinary path's YOLO refusal is answered by the YOLO question, which "retries with
 /// the override only when the user confirms" (R-1QBY8). A hidden launch that swallowed the question, or retried on its
 /// own, would either never start or start YOLO without consent. Specified: with ⚡ on `yolo-go`, the chord sends one
@@ -3299,26 +3202,18 @@ fn creates_and_history_reads(
     creates_answering_with(helm, cx, &catalog(), &last_work_history(1))
 }
 
-/// R-FB2G4 and R-JAC03: with no session open on the host, New starts in "the directory of the newest recent setup on
-/// that installation that launched into a plain folder", and a quick launch uses New's "working-directory default". The
-/// launcher waits out of sight for the host's history for that (`launcher::folder_default_tests`); through a template's
-/// press it must still wait when the template leaves the folder alone, and need not when the template names one:
-/// `apply` sets a template's folder with `edit_folder`, which marks it touched, so the history cannot change it, and
-/// waiting would only hold the launch on a read it does not need. Specified: with no session open, ⚡ on `go` (no
-/// folder) reads host1's history once and sends one create in `/srv/last-work`, the folder it names.
+/// An omitted folder means home even with a previous plain-folder launch. A read would make an
+/// unrelated history failure able to hold up this launch (R-JAC03).
 #[gpui::test]
-fn a_quick_launch_without_a_folder_starts_in_the_hosts_last_folder(cx: &mut TestAppContext) {
+fn a_quick_launch_without_a_folder_starts_at_home(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
     chord(cx);
     let (sent, reads) = creates_and_history_reads(&mut helm, cx);
     let [create] = &sent[..] else {
         panic!("one create, not {}", sent.len());
     };
-    assert_eq!(reads, 1, "the quick launch read the host's history");
-    assert_eq!(
-        create.body.clone().unwrap_or_default()["cwd"],
-        json!("/srv/last-work")
-    );
+    assert_eq!(reads, 0, "home needs no history");
+    assert_eq!(create.body.as_ref().unwrap()["cwd"], "~");
     assert!(!any_open(cx), "the launcher was never shown");
 }
 
@@ -3401,30 +3296,20 @@ fn quick_launched_in(
     body["cwd"].clone()
 }
 
-/// Why this matters: a quick launch waits out of sight for the host's history, and a session opened meanwhile used to
-/// become its folder, so the agent started in a project the user had only gone to look at (R-FB2G4, R-P2NN2).
-/// Specified: with no session open, ⚡ on `go` (no folder) asks for host1's history; a session on host1 in `/srv/other`
-/// is opened before the answer; the launch starts in `/srv/last-work`, the folder the history names.
+/// Even on the helm's own host a selection made during the catalog read cannot supply the missing folder.
 #[gpui::test]
 fn a_session_opened_after_the_press_does_not_move_a_quick_launch(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
     assert_eq!(cx.update(|_, cx| local_state::selected(cx)), None);
     chord(cx);
-    let held = answer_except(&mut helm, cx, |command| {
-        command.path.starts_with("/api/launch-history")
-    });
-    let [history] = &held[..] else {
-        panic!("one history read expected, got {held:?}");
-    };
+    let held = held_catalog(&mut helm, cx);
     open_listed(&mut helm, cx, "other", (1, "identity1", "/srv/other"));
-    helm.reply(history.id, 200, Some(last_work_history(1)));
-    assert_eq!(quick_launched_in(&mut helm, cx, 1), json!("/srv/last-work"));
+    answer_from_catalog(&mut helm, held, 1);
+    assert_eq!(quick_launched_in(&mut helm, cx, 1), json!("~"));
 }
 
-/// The same promise while the model catalog is still out, when the template that chooses the host has not been applied:
-/// the folder decided for that host afterwards must not come from a session opened since the press either. Specified:
-/// with no session open, ⚡ on a template that runs `true` on host9 waits for the catalog; a session on host9 in
-/// `/srv/other` is opened; the launch starts on host9 in the last folder of its history.
+/// Changing host during application also used to pick up that host's folder. Neither a session
+/// opened there during the catalog read nor the destination's recent setups get a say.
 #[gpui::test]
 fn a_session_opened_before_the_template_applies_does_not_move_a_quick_launch(
     cx: &mut TestAppContext,
@@ -3436,16 +3321,13 @@ fn a_session_opened_before_the_template_applies_does_not_move_a_quick_launch(
     let held = held_catalog(&mut helm, cx);
     open_listed(&mut helm, cx, "other", (9, "identity9", "/srv/other"));
     answer_from_catalog(&mut helm, held, 9);
-    assert_eq!(quick_launched_in(&mut helm, cx, 9), json!("/srv/last-work"));
+    assert_eq!(quick_launched_in(&mut helm, cx, 9), json!("~"));
 }
 
-/// A template sequence can leave the open session's host and come back to it, and then that session's folder is the
-/// default again. It must be the session of the press, even when the listing no longer holds it: a session the
-/// sidebar's filter hides is listed only while it is open (R-GR6H6), so opening another one takes it away. Specified:
-/// with `first` open on host1 in `/srv/first`, a sequence of `away` (host9) and `back` (host1) waits for the catalog;
-/// `other` on host1 is opened and the helm stops listing `first`; the launch starts on host1 in `/srv/first`.
+/// Returning to the original host must not restore the folder of the session open at the press.
+/// Drop its row while the catalog is out to distinguish a captured folder from a fresh lookup.
 #[gpui::test]
-fn a_sequence_back_to_the_pressed_sessions_host_keeps_its_folder(cx: &mut TestAppContext) {
+fn a_sequence_back_to_the_pressed_sessions_host_starts_at_home(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
     list_away_and_back(&mut helm, cx);
     open_listed(&mut helm, cx, "first", (1, "identity1", "/srv/first"));
@@ -3469,7 +3351,7 @@ fn a_sequence_back_to_the_pressed_sessions_host_keeps_its_folder(cx: &mut TestAp
     });
     assert!(!listed, "the premise: the hidden session left the listing");
     answer_from_catalog(&mut helm, held, 1);
-    assert_eq!(quick_launched_in(&mut helm, cx, 1), json!("/srv/first"));
+    assert_eq!(quick_launched_in(&mut helm, cx, 1), json!("~"));
 }
 
 /// List host9 (connected) beside host1, and the templates `away` and `back`, which run `true` on host9 and on host1.
@@ -3546,11 +3428,201 @@ fn an_open_new_follows_a_session_opened_while_its_folder_waits(cx: &mut TestAppC
     assert_eq!(launcher::view_tests::draft(cx).folder.value(), "/srv/other");
 }
 
-/// R-ATHWC and R-JAC03: a template's wrapper prefix is one of the launch choices it carries, and a quick launch uses
-/// "New's ordinary launch path", so the create must carry the template's words (the old "quick launch submits the
-/// wrapper prefix saved in its agent template"; the pieces are `apply_tests::a_wrapper_prefix_field_has_three_states`
-/// and the launcher's request tests). Specified: ⚡ on a Codex template with the wrapper prefix `env A=1` sends one
-/// create whose launch carries `["env", "A=1"]`, unseen.
+/// Give ordinary New a different answer for every omitted field. The shortcut used to load the
+/// permission at draft creation and the wrapper later, when the template chose Codex.
+fn remember_codex(helm: &mut FakeHelm, cx: &mut VisualTestContext, mode: &str, wrapper: &str) {
+    push(
+        helm,
+        cx,
+        preferences_state(Preferences {
+            quick_launch_template: Some("fresh".into()),
+            template_shortcuts: [("1".into(), "fresh".into())].into(),
+            remembered_permissions: Some(mode.into()),
+            remembered_wrapper_prefixes: [(LaunchHarness::Codex, vec![wrapper.into()])].into(),
+            ..Preferences::default()
+        }),
+    );
+}
+
+/// A complete agent template that leaves placement, folder, permission and wrapper to the draft.
+fn fresh_codex() -> TemplateFields {
+    TemplateFields {
+        kind: Some(LauncherKind::Agent),
+        agent: Some(LaunchHarness::Codex),
+        ..TemplateFields::default()
+    }
+}
+
+/// R-JAC03. The same template must send the same create through every direct shortcut. In particular,
+/// an earlier explicit YOLO must not silently turn the next launch into one. Compare with a visible
+/// New in the same window so a missing preference push cannot make this test pass.
+#[gpui::test]
+fn every_direct_shortcut_ignores_previous_launch_choices(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    push(&mut helm, cx, fixture_hosts(&[0, 8]));
+    push(
+        &mut helm,
+        cx,
+        templates_with(template("fresh", fresh_codex())),
+    );
+    for (key, destination, mode, permission, wrapper) in [
+        (
+            "remote",
+            (9, "identity9", "/srv/remote"),
+            "yolo",
+            LaunchPermission::Yolo,
+            "first-wrapper",
+        ),
+        (
+            "local",
+            (1, "identity1", "/srv/local"),
+            "approve",
+            LaunchPermission::Guarded,
+            "second-wrapper",
+        ),
+    ] {
+        remember_codex(&mut helm, cx, mode, wrapper);
+        open_listed(&mut helm, cx, key, destination);
+        open_new(&mut helm, cx);
+        // Codex can keep YOLO. It replaces the other launch's unsupported Approve with Guarded.
+        assert_eq!(
+            launcher::view_tests::shown_draft(cx).agent.permissions,
+            launcher::draft::remembered_permission(Some(mode))
+        );
+        chord(cx);
+        assert!(creates(&mut helm, cx).is_empty());
+        let shown = launcher::view_tests::shown_draft(cx);
+        assert_eq!(shown.host, Some(destination.0));
+        assert_eq!(shown.folder.value(), destination.2);
+        assert_eq!(shown.agent.permissions, Some(permission));
+        assert_eq!(shown.agent.wrapper, wrapper);
+        keys(cx, "escape");
+
+        for origin in [
+            Origin::TemplateList,
+            Origin::Sequence,
+            Origin::Mark,
+            Origin::NumberKey,
+            Origin::Switcher,
+        ] {
+            assert!(!any_open(cx), "{origin:?} starts on the page");
+            assert_eq!(
+                cx.update(|_, cx| local_state::selected(cx)).as_deref(),
+                Some(key)
+            );
+            match origin {
+                Origin::TemplateList => {
+                    keys(cx, crate::actions::TEMPLATE_LIST_CHORD);
+                    test_support::click(cx, "quick-switcher-template-fresh");
+                }
+                Origin::Sequence => keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} f r e s h enter")),
+                Origin::Mark => chord(cx),
+                Origin::NumberKey => number_key(cx, 1),
+                Origin::Switcher => {
+                    keys(cx, QUICK_SWITCHER_CHORD);
+                    test_support::click(cx, crate::session_list::quick_switcher::QUICK_ROW_ID);
+                }
+            }
+            let (sent, reads) = creates_and_history_reads(&mut helm, cx);
+            let [create] = &sent[..] else {
+                panic!("{origin:?} expected one create, got {sent:?}");
+            };
+            assert_eq!(reads, 0, "{origin:?}");
+            let body = create.body.as_ref().unwrap();
+            assert_eq!(body["host"], 1, "{origin:?}");
+            assert_eq!(body["cwd"], "~", "{origin:?}");
+            assert_eq!(body["launch"]["harness"], "codex", "{origin:?}");
+            assert_eq!(body["launch"]["permissions"], "guarded", "{origin:?}");
+            assert!(
+                body["launch"]["wrapper_prefix"].is_null(),
+                "{origin:?}: {body}"
+            );
+            assert!(unseen(cx));
+
+            // Refuse the create so each shortcut sees the same last successful launch. Revealing
+            // the draft, including refreshing recent setups, must leave the attempted choices alone.
+            helm.reply(create.id, 409, Some(json!("test refusal")));
+            settle(cx);
+            assert!(creates_and_history_reads(&mut helm, cx).0.is_empty());
+            let shown = launcher::view_tests::shown_draft(cx);
+            assert_eq!(shown.host, Some(1));
+            assert_eq!(shown.folder.value(), "~");
+            assert!(shown.agent.wrapper.is_empty());
+            keys(cx, "escape");
+        }
+    }
+}
+
+/// The catalog can infer Codex before the user finishes an incomplete launch. That inference must
+/// not load Codex's remembered wrapper, and showing the draft must not import a recent folder.
+#[gpui::test]
+fn an_incomplete_shortcut_still_starts_at_home(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    remember_codex(&mut helm, cx, "yolo", "last-wrapper");
+    push(
+        &mut helm,
+        cx,
+        templates_with(template(
+            "fresh",
+            TemplateFields {
+                model: Some(Some("gpt-x".into())),
+                ..TemplateFields::default()
+            },
+        )),
+    );
+    keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 1 enter"));
+    let (sent, reads) = creates_and_history_reads(&mut helm, cx);
+    assert!(sent.is_empty());
+    assert!(reads > 0, "the revealed form refreshed recent setups");
+    assert!(banner(cx).is_some());
+    let shown = launcher::view_tests::shown_draft(cx);
+    assert_eq!(shown.agent.harness, Some(LaunchHarness::Codex));
+    assert_eq!(shown.folder.value(), "~");
+    assert_eq!(shown.agent.permissions, Some(LaunchPermission::Guarded));
+    assert!(shown.agent.wrapper.is_empty());
+}
+
+/// The second template replaces the agent and folder. Its omissions must preserve both the
+/// explicit YOLO and the first template's wrapper, even across the switch to Codex.
+#[gpui::test]
+fn an_agent_switch_in_a_sequence_keeps_the_explicit_wrapper(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    remember_codex(&mut helm, cx, "approve", "last-wrapper");
+    let first = TemplateFields {
+        agent: Some(LaunchHarness::Claude),
+        permissions: Some(Some(LaunchPermission::Yolo)),
+        wrapper_prefix: Some(Some(vec!["template-wrapper".into()])),
+        destination: Some(TemplateDestination::Folder("/srv/first".into())),
+        ..fresh_codex()
+    };
+    let second = TemplateFields {
+        destination: Some(TemplateDestination::Folder("/srv/second".into())),
+        ..fresh_codex()
+    };
+    push(
+        &mut helm,
+        cx,
+        templates_with_all(vec![template("first", first), template("second", second)]),
+    );
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} f i r s t space s e c o n d enter"),
+    );
+    let sent = creates(&mut helm, cx);
+    let [create] = &sent[..] else {
+        panic!("expected one create, got {sent:?}");
+    };
+    let body = create.body.as_ref().unwrap();
+    assert_eq!(body["cwd"], "/srv/second");
+    assert_eq!(body["launch"]["harness"], "codex");
+    assert_eq!(body["launch"]["permissions"], "yolo");
+    assert_eq!(
+        body["launch"]["wrapper_prefix"],
+        json!(["template-wrapper"])
+    );
+}
+
+/// An explicit template prefix reaches the submitted launch even though the chord skips New.
 #[gpui::test]
 fn the_chord_launches_a_templates_wrapper_prefix(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -4030,10 +4102,8 @@ pub(super) fn window_without_preferences(
 /// the helm lost them, and acting on none opens Templates to mark a template that may already be marked. Specified:
 /// with ⚡ and key 1 on `go` and then the preferences unavailable ("database is locked"), the chord and key 1 each
 /// send no create, open no Templates, and open New with "Not launched. Couldn't prepare quick launch: database is
-/// locked", on the helm's own host. The old "a quick preparation error survives New's first host binding" checked that
-/// binding New's defaults after the error did not clear it. New's host is bound as it opens, but its folder default and
-/// the installation it is bound to settle later, from the host's launch history: so, specified too, New shows the error
-/// before that default settles, and still shows it once a history read has settled it.
+/// locked", on the helm's own host. A history refresh in the revealed launcher must preserve both the refusal
+/// and the home folder chosen for this press.
 #[gpui::test]
 fn unreadable_bindings_refuse_the_chord_and_number_keys_on_the_page(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -4047,18 +4117,13 @@ fn unreadable_bindings_refuse_the_chord_and_number_keys_on_the_page(cx: &mut Tes
         assert_eq!(note(cx).as_deref(), error, "{what}");
         let shown = crate::launcher::view_tests::shown_draft(cx);
         assert_eq!(shown.host, Some(1), "{what}: on host1");
-        assert!(
-            shown.folder_install.is_none(),
-            "{what}: the premise: New's default has not settled yet"
-        );
+        assert_eq!(shown.folder.value(), "~");
         let (sent, history_reads) = creates_and_history_reads(&mut helm, cx);
         assert!(sent.is_empty(), "{what}: nothing launched");
         assert!(history_reads >= 1, "{what}: the premise: a history read");
-        assert!(
-            crate::launcher::view_tests::shown_draft(cx)
-                .folder_install
-                .is_some(),
-            "{what}: the premise: New's default settled"
+        assert_eq!(
+            crate::launcher::view_tests::shown_draft(cx).folder.value(),
+            "~"
         );
         assert_eq!(note(cx).as_deref(), error, "{what}: the error survived it");
         assert!(

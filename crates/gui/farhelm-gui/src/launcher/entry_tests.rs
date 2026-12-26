@@ -160,8 +160,8 @@ pub(super) fn destination(cx: &mut VisualTestContext) -> (Option<i64>, String) {
     (draft.host, draft.folder.value().clone())
 }
 
-/// R-8X97J and R-FB2G4: the host defaults to the open session's install, and the folder to "the selected
-/// session's directory when that session is on the target host's installation". New's whole point is to start next to
+/// R-8X97J and R-FB2G4: ordinary New's host defaults to the open session's install, and its folder to that
+/// session's directory when the session is on the target host's installation. New's whole point is to start next to
 /// what the user is looking at. Specified: with a open on host9's install, New opens on host9 in a's folder, with the
 /// remembered permission, and nothing touched.
 #[gpui::test]
@@ -194,8 +194,8 @@ fn new_opens_beside_an_open_session_the_list_hides(cx: &mut TestAppContext) {
     assert_eq!(destination(cx), (Some(9), "/home/user/src/e".to_owned()));
 }
 
-/// R-8X97J: with no open session, New uses "the helm's own host"; R-FB2G4: else "`~`, which each
-/// host expands to its own home". Specified: nothing selected, New opens on host1 (the local row) in `~`.
+/// R-8X97J: with no open session, New uses "the helm's own host"; and `~`, the
+/// host's own home (R-FB2G4). Specified: nothing selected, New opens on host1 (the local row) in `~`.
 #[gpui::test]
 fn new_without_an_open_session_starts_on_the_helms_own_host(cx: &mut TestAppContext) {
     let (_helm, cx) = window_with(cx, None);
@@ -1075,11 +1075,9 @@ fn a_clone_whose_recipe_is_gone_keeps_it_unavailable(cx: &mut TestAppContext) {
 }
 
 /// R-9Y3T0: "With a sandbox session open, New preselects its recipe for a new sandbox with that sandbox's home Folder
-/// default, never the old host or folder", the quick switcher's New row included. A quick launch keeps its template's
-/// choices and New's defaults instead, or a template naming no placement would launch into a fresh environment (decided
-/// by the launcher area on 2026-11-16). Specified: with c open on a `web` sandbox, New and New named "fix-login" each
-/// open on a new `web` sandbox in `~` with New's host1 behind it, the latter named; New's prefill, which quick launches
-/// start from, holds no target.
+/// default, never the old host or folder", the quick switcher's New row included. A direct shortcut beside that
+/// same session must start at home on the helm's machine. Otherwise a template omitting placement could create
+/// another sandbox.
 #[gpui::test]
 fn new_beside_an_open_environment_session_preselects_its_recipe_and_place(cx: &mut TestAppContext) {
     let (_helm, cx) = environment_window(cx, "c", "web");
@@ -1100,12 +1098,10 @@ fn new_beside_an_open_environment_session_preselects_its_recipe_and_place(cx: &m
         (Some(sandbox("web")), "fix-login")
     );
     test_support::keys(cx, "escape");
-    let prefill = cx.update(|_, cx| super::entry::new_prefill(cx));
-    assert_eq!(
-        prefill.map(|draft| draft.target),
-        Some(None),
-        "a quick launch's prefill keeps New's defaults"
-    );
+    let direct = cx.update(|_, cx| super::entry::direct_prefill(cx)).unwrap();
+    assert_eq!(direct.host, Some(1));
+    assert_eq!(direct.folder.value(), "~");
+    assert!(direct.target.is_none());
 }
 
 /// R-NNPK9: "Restart, Restart with, Replace and Replace with stay in the existing sandbox". The

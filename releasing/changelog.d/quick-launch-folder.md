@@ -2,5 +2,6 @@
 kind: fixed
 ---
 
-A template started from its shortcut no longer ends up in the folder of a session you click right after the press. The
-session that was open when you pressed decides the folder, or else the host's last used folder.
+Template shortcuts no longer pick up YOLO mode or a wrapper command from a previous launch. Unless a template says
+otherwise, they use the agent's default permissions and start in your home folder on the machine running the helm.
+They no longer follow the open session to a remote host or reuse the last folder.

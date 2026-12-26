@@ -43,8 +43,11 @@ terminal-core part.
 
 **What a quick launch does**
 
-- R-JAC03: A direct quick launch uses New's launch path; placement defaults to the open session's original ordinary host
-  if listed, else this machine.
+- R-JAC03: Every direct template launch (Cmd+J, a sequence outside the launcher, quick switcher, bolt or digit) uses
+  New's admission path but starts from intrinsic defaults before its first template. Omitted placement means this
+  machine and an omitted folder means the destination's home. No field comes from the open session, history or
+  remembered choices, even on agent selection or when the draft opens in New. Use the agent's own default mode and no
+  remembered prefix.
 - R-ATB8Q: A quick launch's success selects the new session only if the user pressed no key or pointer button since
   dispatch or their last launcher answer.
 - R-12PKE: A refused quick launch or YOLO question reveals New with the same draft, or a notice once moved on; nothing
@@ -93,7 +96,8 @@ terminal-core part.
 **Sequences**
 
 - R-NJ651: Cmd+X (macOS) or Ctrl+Shift+X (Linux) starts a template sequence, except in a text field outside the launcher
-  or with text selected in a launcher field (refusals in detail); a waiting New form comes back instead (R-QAPWR).
+  or with text selected in a launcher field (refusals in detail). It starts from intrinsic defaults outside the launcher
+  and edits the visible draft inside. A waiting New form comes back instead (R-QAPWR).
 - R-93XYS: In a sequence, the number and ⚡ chords queue templates, as does a bare number key unless it types into a
   word in progress; printable characters build a word that Space queues (list in detail).
 - R-NRR41: Tab queues the full template name when the advisory catalog is available and the word uniquely identifies one
@@ -131,7 +135,7 @@ terminal-core part.
   with bolt, number chip and an "opens New" tag.
 - R-2DQ0C: A template without the "opens New" tag can still need New when current launch inputs cannot be resolved.
 - R-2ECM7: Enter starts the highlighted template, and a click starts the clicked row's template, through the fresh
-  quick-launch path.
+  quick-launch path from intrinsic defaults (R-JAC03).
 - R-PZRJ5: A template name exactly equal to the trimmed query (case-sensitive) is highlighted over an earlier substring
   match, and Enter starts it.
 - R-MVFNJ: With no match and no template chosen, Enter does nothing; a chosen template deleted while the list is open
@@ -261,13 +265,18 @@ review
 
 ### R-JAC03: Where a direct quick launch goes
 
-It uses New's ordinary launch path and working-directory default for the destination host. Placement defaults to the
-open session's original host if it is still listed and that host is ordinary; otherwise to this machine, including
-beside a sandbox or container session. The template can override placement and the other fields it supplies.
+In the quick switcher this means the Quick launch row. A pick in the templates section opens ordinary New for editing
+(R-NBMCM).
+
+Even beside a remote, sandbox or container session, the draft initially targets the helm's own machine. Apply the
+templates in order (R-CM2KA, R-GGHZ4). If a template changes hosts and none supplies a folder, use the new host's home.
+If New has to open, show that same draft without applying ordinary New's defaults. The destination's usual checks,
+including YOLO confirmation, still apply.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_quick_launch_without_a_folder_starts_in_the_hosts_last_folder,
-review
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::every_direct_shortcut_ignores_previous_launch_choices,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_quick_launch_without_a_folder_starts_at_home,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::an_incomplete_shortcut_still_starts_at_home, review
 
 ### R-ATB8Q: Whether success selects the session
 
@@ -431,9 +440,10 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::shortcut_edits_obey
 
 ### R-NJ651: The sequence prefix
 
-Sequences compose templates without changing the single-chord shortcuts. Text fields outside the session launcher keep
-their normal Cut or text-direction key. In the launcher's own text fields the prefix starts a sequence only when no text
-is selected; with a selection it keeps that normal Cut or text-direction key. A focused terminal counts as the terminal,
+Sequences outside the launcher start from intrinsic defaults (R-JAC03). In the launcher they edit the visible draft
+(R-KP0KP). The single-chord shortcuts still work on their own. Text fields outside the session launcher keep their
+normal Cut or text-direction key. In the launcher's own text fields the prefix starts a sequence only when no text is
+selected; with a selection it keeps that normal Cut or text-direction key. A focused terminal counts as the terminal,
 not as a text field, and accepts the prefix; a directly integrated agent's prompt editor is a text field and keeps its
 key. The prefix arms nothing while a dialog other than the launcher holds the keyboard, on the page while a quick launch
 is being prepared, a launch the launcher sent or a host change is under way, or a New form waits for the user, which

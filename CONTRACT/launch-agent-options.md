@@ -97,13 +97,16 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 **What is remembered**
 
 - R-RMC2Y: The permission mode of the last successful agent launch is remembered helm-wide across clients, except a
-  harness default, a forced YOLO or a Custom launch clears the memory instead.
+  harness default, a forced YOLO or a Custom launch clears the memory instead. Direct template launches ignore it
+  (R-JAC03).
 - R-XTM9M: The last wrapper prefix of a successful user agent launch is remembered helm-wide per agent type and per
-  custom agent; a launch without one clears only that agent's memory.
+  custom agent. A launch without one clears only that agent's memory. Direct template launches ignore prefix memory
+  (R-JAC03).
 - R-9ADRH: Deleting a custom agent forgets its remembered prefix (re-registering the same ID starts with none); a launch
   finishing after its agent was deleted remembers nothing.
-- R-KQFHG: Switching agent types or custom agents loads the new agent's remembered prefix over the old one, typed or
-  not; reselecting the same agent keeps the prefix.
+- R-KQFHG: A fresh direct template launch starts with no prefix. Choosing agents while applying its templates keeps the
+  prefix set so far unless a template sets or clears it. In an open launcher switching agent types or custom agents
+  loads the new agent's remembered prefix over the old one, typed or not. Reselecting the same agent keeps the prefix.
 - R-TN5FC: Agent-origin launches, command launches and Replace answers that copy a listed session (plain Replace,
   Replace as guarded instead) do not change the remembered prefix.
 - R-QGM1Z: Reset choices returns permissions and the wrapper prefix to their remembered values; a recent setup's saved
@@ -513,9 +516,10 @@ test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_permission_only_temp
 
 ### R-RMC2Y: Permission memory
 
-The memory is helm-wide, across every client. A harness's default or a forced YOLO clears it instead of preselecting
-YOLO for another harness, and a Custom launch clears it because Custom is never remembered (R-P2C21); an explicit YOLO
-on a harness with a non-YOLO default is remembered.
+The memory is helm-wide, across every client. Direct template launches (R-JAC03) ignore it and use the chosen agent's
+default unless the templates set a mode. A harness's default or a forced YOLO clears it instead of preselecting YOLO for
+another harness, and a Custom launch clears it because Custom is never remembered (R-P2C21); an explicit YOLO on a
+harness with a non-YOLO default is remembered.
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_successful_structured_launch_remembers_its_permissions_choice,
@@ -523,6 +527,9 @@ test:crates/farhelm-helm/src/store.rs::only_an_explicit_selection_shapes_history
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_default_yolo_does_not_follow_to_the_next_agent
 
 ### R-XTM9M: Prefix memory
+
+Ignoring prefix memory during a direct template launch changes nothing about what a successful launch remembers or
+clears.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::custom_agent_wrappers_are_remembered_per_registration,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_custom_agent_create_remembers_its_wrapper_for_that_registration,
@@ -532,10 +539,13 @@ review
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::deleting_a_custom_agent_forgets_its_wrapper_and_fences_late_launches
 
-### R-KQFHG: A switch loads the new agent's prefix
+### R-KQFHG: The wrapper prefix on an agent switch
+
+An agent switch during a direct template launch preserves even a prefix supplied by an earlier template (R-CM2KA).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::an_agent_switch_loads_its_remembered_wrapper,
-test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::each_custom_agent_loads_its_own_remembered_wrapper
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::each_custom_agent_loads_its_own_remembered_wrapper,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::an_agent_switch_in_a_sequence_keeps_the_explicit_wrapper
 
 ### R-TN5FC: Launches that leave the prefix memory alone
 

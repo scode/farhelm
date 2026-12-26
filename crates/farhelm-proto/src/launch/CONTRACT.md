@@ -99,7 +99,7 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-EQTSB: A Guarded resume copies the Guarded flags before its conversation selector, including before Codex's resume
   subcommand.
 - R-MWNX1: The helm's remembered permission discards a permission equal to the harness's omitted mode; explicit YOLO on
-  a non-YOLO-default harness is kept.
+  a non-YOLO-default harness is kept. Ordinary New reads this memory. Direct template launches ignore it.
 - R-05AM3: Switching harnesses through a default-YOLO harness drops earlier explicit-YOLO provenance, so switching back
   selects that harness's real default.
 - R-S9TBB: Remembered-permission words written before the omitted-mode discard (R-MWNX1) keep their value until the next
@@ -318,7 +318,8 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_a
 
 Beyond R-RMC2Y (a harness default or forced YOLO clears the memory instead of setting it): the helm compares the
 permission of a successful launch against the harness's omitted mode and discards an equal one. The desktop app keeps no
-local mirror and starts New from the helm's remembered word.
+local mirror. Ordinary New starts from the helm's remembered word. Every direct template launch outside New uses
+intrinsic defaults and keeps that base if it has to open New (R-JAC03).
 
 Why: a harness's default or forced YOLO must not become another harness's preselection.
 

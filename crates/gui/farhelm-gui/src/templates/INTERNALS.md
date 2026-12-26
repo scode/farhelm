@@ -15,20 +15,19 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-QC80N: On the page a template press acts only while no dialog or menu holds the keyboard and the launcher is free
   (busy states in detail); a waiting New form comes back instead (R-G2CDR), and otherwise the press is taken without
   effect.
-- R-2TKVM: Otherwise New's prefill goes into an unseen launcher held in the launch slot while it reads its model
-  catalog; New and, on the page, the shortcuts and the sequence prefix treat it as busy; the page's pointer input is not
-  blocked yet (the known gap of R-QSX65).
+- R-2TKVM: Otherwise the prefill for that origin (R-JAC03) goes into an unseen launcher held in the launch slot while it
+  reads its model catalog; New and, on the page, the shortcuts and the sequence prefix treat it as busy; the page's
+  pointer input is not blocked yet (the known gap of R-QSX65).
 - R-2CBD0: Once the catalog read answers, the batch applies to the unseen draft through the one application path, all or
-  none, against the catalog; a refusal shows New on its prefill with it.
+  none, against the catalog. A refusal shows New with that origin's prefill and the reason.
 - R-AFV1Z: `stacked_quick_launch_eligible` decides whether the prepared draft starts unseen through the launcher's own
   submit path or is shown with the origin's banner; the launcher's own checks keep their authority.
 - R-J3WHH: A launcher started unseen is marked never shown until first drawn; if its success opens the session with that
   mark standing, the sidebar's Rename opens in naming mode unless `name_session_on_quick_launch` is false.
 - R-7T8S2: From the submit on, a quick launch's outcome is the launcher's; the dispatcher watches no reply.
-- R-P2NN2: Templates and bindings are read at the press, and so is which session counts as open for the default folder
-  of a launch out of sight; hosts, wrapper prefixes and default folders when the batch applies; a press waits for the
-  catalog, and an unseen launch with a pending folder default and no template-chosen folder or checkout also for launch
-  history.
+- R-P2NN2: Read templates and bindings at the press and hosts when the batch applies. Direct template launches (R-JAC03)
+  wait for the catalog but never use the open session, remembered wrappers or history. Only other unseen launches
+  capture the open session at the press and wait for history if needed.
 - R-680DB: A launcher prepared out of sight and shown after the user moved on waits behind the launch notice, as a
   refused launch does.
 - R-TAVZQ: The needs-more-choices hint is not stored and does not change launch admission.
@@ -107,8 +106,8 @@ in the root parts `templates` and `templates-quick-launch`.
   fold settled.
 - R-XWHTV: Before folding, the UI drops template assignments equal to the held values (Replace with's host; Restart
   with's kind, agent, host, folder, title); others refuse (exceptions in detail).
-- R-01R5P: Because a batch replays through hand edits, remembered defaults, recent setups and a pending checkout preview
-  react exactly as to the same edits by hand, with no template provenance tracking.
+- R-01R5P: Recent setups and a pending checkout preview react as to hand edits, as do remembered defaults except during
+  direct template application (R-JAC03). No template provenance is tracked.
 - R-04NHW: Switching the launch type keeps an omitted initial prompt in the draft; only a supported final launch can
   send it.
 - R-4XYRN: The permission-escalation banner is judged once per batch, comparing the draft after the batch's last agent
@@ -184,11 +183,10 @@ test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_dismissed_repl
 
 ### R-2TKVM: Quick launches are prepared in an unseen launcher
 
-Otherwise New's prefill (`launcher::entry::new_prefill`) goes into a launcher made out of sight and held in the launch
-slot as being prepared while it reads its model catalog (`launcher::view::prepare_unseen`). New and, on the page, the
-template shortcuts and the sequence prefix treat the launcher as busy meanwhile. R-QSX65 promises that hidden
-preparation blocks page input; the page's pointer input is not blocked yet, which is the known gap that rule records,
-not a second policy.
+Otherwise the prefill for that origin (R-JAC03) goes into a launcher made out of sight and held in the launch slot as
+being prepared while it reads its model catalog (`launcher::view::prepare_unseen`). New and, on the page, the template
+shortcuts and the sequence prefix treat the launcher as busy meanwhile. R-QSX65 promises that hidden preparation blocks
+page input; the page's pointer input is not blocked yet, which is the known gap that rule records, not a second policy.
 
 enforced_by: test:dispatch_tests.rs::the_chord_launches_the_marked_template_unseen,
 test:dispatch_tests.rs::presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule
@@ -198,7 +196,7 @@ test:dispatch_tests.rs::presses_during_a_preparation_wait_and_its_result_respect
 Once the read answers (a failed read leaves the catalog unread, as for a launcher opened by hand), the batch is applied
 to that draft through the one application path (R-P14BV), all or none, against the catalog: a model-only template picks
 the one agent type that offers its model, and a model the chosen agent type does not offer is refused. A refusal shows
-New on its prefill with it.
+New with that origin's prefill and the reason.
 
 enforced_by: test:dispatch_tests.rs::a_model_only_template_picks_its_agent_type_from_the_catalog,
 test:dispatch_tests.rs::a_model_the_agent_type_does_not_offer_is_refused,
@@ -233,16 +231,19 @@ enforced_by: review
 
 ### R-P2NN2: What is read at the press and what when the batch applies
 
-Templates and bindings are read from the store at the press, and the hosts, remembered wrapper prefixes and default
-folders when the batch applies. Where New's folder default looks at the open session (R-FB2G4), a launch out of sight
-uses the session that was open at the press, whatever the user opens meanwhile. A press waits for the catalog, and a
-press that launches out of sight also waits for the host's launch history while New's folder default is pending and the
-templates chose neither a folder nor a managed checkout.
+Read templates and bindings from the store at the press. Wait for the catalog and read hosts when the batch applies.
+Direct template launches already have a folder default for any host (R-FB2G4). Selecting an agent during application
+must not load its remembered wrapper, even if the catalog arrived after the press.
 
-enforced_by: test:dispatch_tests.rs::a_quick_launch_without_a_folder_starts_in_the_hosts_last_folder,
+Where ordinary New's defaults apply, read remembered wrappers and default folders when the batch applies. An unseen
+launch using those defaults counts the session open at the press, whatever the user opens meanwhile. It waits for the
+host's launch history while the folder default is pending and the templates chose neither a folder nor a managed
+checkout. The launcher tests supply such a draft directly. No current shortcut uses that wait.
+
+enforced_by: test:dispatch_tests.rs::a_quick_launch_without_a_folder_starts_at_home,
 test:dispatch_tests.rs::a_quick_launch_of_a_template_with_a_folder_reads_no_history,
 test:dispatch_tests.rs::a_session_opened_before_the_template_applies_does_not_move_a_quick_launch,
-test:dispatch_tests.rs::a_sequence_back_to_the_pressed_sessions_host_keeps_its_folder
+test:dispatch_tests.rs::a_sequence_back_to_the_pressed_sessions_host_starts_at_home
 
 ### R-680DB: A prepared launcher shown after moving on waits
 
@@ -555,8 +556,8 @@ test:apply_tests.rs::restart_with_refuses_clearing_a_commands_resume, review
 
 ### R-01R5P: Template edits are hand edits
 
-Beyond R-SAH4H: The replay through hand-edit methods is what makes remembered defaults, recent setups and a pending
-checkout preview react exactly as they do to the same edits by hand, with no provenance tracking for templates.
+Replaying a batch through the hand-edit methods preserves the usual effects on recent setups and checkout previews.
+Direct launches skip remembered choices during composition only. Acceptance still updates memory as usual (R-SAH4H).
 
 enforced_by: test:apply_tests.rs::a_templates_host_reseeds_only_an_untouched_folder,
 test:apply_tests.rs::a_templates_agent_loads_its_remembered_wrapper_prefix

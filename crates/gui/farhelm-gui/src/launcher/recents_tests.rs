@@ -759,8 +759,7 @@ fn trust_neither_splits_nor_shows() {
 
 /// The folder a host's history makes New's default is where its newest launch into a plain folder started: a newer
 /// launch into a fresh managed checkout or a disposable environment does not count, and a history with neither, or
-/// with no launches, gives `~`. Why: R-FB2G4 ("the directory of the newest recent setup on that
-/// installation that launched into a plain folder (a fresh managed checkout does not count), else `~`"); old
+/// with no launches, gives `~`. Why: ordinary New starts where the user last worked on that host (R-FB2G4); old
 /// `remembered_folder_is_the_newest_plain_folder_launch`.
 #[test]
 fn the_remembered_folder_is_the_newest_plain_folder_launch() {

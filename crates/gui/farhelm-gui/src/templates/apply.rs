@@ -4,8 +4,8 @@
 //! the launcher's mode holds fixed, then fold the templates with `farhelm_proto::launcher::apply_template` on a
 //! snapshot of the launcher (R-XWHTV). Replay the cleaned templates the fold accepted, launch kind first, then
 //! agent type, then the other fields (R-DSP39). Using the launcher's own edit methods gives a template the same
-//! side effects as a hand edit, including remembered wrapper prefixes and the folder re-seed on a host change
-//! (R-VBXRE, R-P14BV).
+//! side effects as a hand edit, except that a direct launch takes no defaults from previous launches
+//! ([`Defaults`], R-VBXRE, R-JAC03).
 //!
 //! Here's the TLDR of the shape:
 //!
@@ -45,13 +45,13 @@ use farhelm_proto::launcher::{
 };
 use farhelm_proto::ui_channel::{HostStateView, HostView, Preferences};
 use farhelm_proto::{
-    GithubRepo, LaunchHarness, LaunchPermission, Place, RepoError, parse_github_repo,
-    split_permission_flags, split_wrapper_prefix,
+    GithubRepo, LaunchPermission, Place, RepoError, parse_github_repo, split_permission_flags,
+    split_wrapper_prefix,
 };
 
 use crate::launcher::draft::{
-    Catalog, DestinationKind, Escalation, EscalationReason, Field, Install, LaunchDraft, Mode,
-    RunsOn, Tab, TemplateEdits, repo_identifier, template_batch_notice,
+    Catalog, DestinationKind, Escalation, EscalationReason, Field, FolderDefault, Install,
+    LaunchDraft, Mode, RunsOn, Tab, TemplateEdits, repo_identifier, template_batch_notice,
 };
 use crate::launcher::request::is_container_host;
 
@@ -64,18 +64,23 @@ pub struct Context<'a> {
     /// The model catalog as the launcher read it; `None` while it has not answered, which checks only what each agent
     /// type itself declares (as an unread catalog does for a hand edit).
     pub catalog: Catalog<'a>,
-    /// The helm's pushed preferences, read here only for the wrapper prefixes it remembers per built-in agent type and
-    /// per custom agent registration (`Preferences::remembered_wrapper`), which a template's agent loads exactly as
-    /// picking that agent by hand does.
-    pub remembered: &'a Preferences,
-    /// The folder New would seed for a host, which a template's host change re-seeds into a folder the user has not
-    /// typed or picked ([`LaunchDraft::choose_host`]). The launcher owns that precedence (the open session's folder,
-    /// the newest recent setup, `~`), so it is passed in rather than recomputed here.
-    pub default_folder: &'a dyn Fn(i64) -> String,
+    /// Where agent and host switches get their defaults for this batch.
+    pub defaults: Defaults<'a>,
     /// The names of the recipes the store's catalog lists, which a template's recipe must be one of. Empty while the
     /// catalog is unreadable, which refuses every placement as naming an unavailable recipe, as the old app's refusal
     /// path did once its catalog read failed.
     pub known_recipes: &'a [String],
+}
+
+/// A direct launch must stay independent of earlier launches through every template in the sequence (R-JAC03).
+/// Once the draft opens, subsequent batches use the same defaults as hand edits in that launcher.
+#[derive(Clone, Copy)]
+pub enum Defaults<'a> {
+    Direct,
+    Launcher {
+        remembered: &'a Preferences,
+        default_folder: &'a dyn Fn(i64) -> String,
+    },
 }
 
 /// The install identity a host row can be matched by, or `None` when it has no usable one.
@@ -558,7 +563,15 @@ fn replay(
     repository: Option<&GithubRepo>,
     context: &Context<'_>,
 ) {
-    let remembered = |harness: LaunchHarness| context.remembered.remembered_wrapper(harness, None);
+    let remembered = |harness, registration: Option<&str>| match context.defaults {
+        Defaults::Direct => None,
+        Defaults::Launcher { remembered, .. } => {
+            remembered.remembered_wrapper(harness, registration)
+        }
+    };
+    // The launcher's agent and model picks replace the wrapper even when there is no remembered value. In a
+    // direct sequence the fold owns the prefix across those switches, including an earlier explicit clear.
+    let carry_prefix = matches!(context.defaults, Defaults::Direct) && draft.agent.wrapper_explicit;
 
     // 1. The launch kind, before anything else: the same agent field means an agent launch's choice or a command's
     // declared agent depending on it.
@@ -575,7 +588,7 @@ fn replay(
         match kind {
             LauncherKind::Agent => {
                 let catalog = draft.template_catalog(agent, context.catalog);
-                draft.choose_harness(agent, catalog, remembered(agent));
+                draft.choose_harness(agent, catalog, remembered(agent, None));
             }
             LauncherKind::Command => draft.choose_command_agent(Some(agent)),
         }
@@ -591,14 +604,11 @@ fn replay(
                     draft.agent.model.clone_from(&applied.model);
                     draft.agent.model_owner = applied.model_owner;
                     draft.agent.custom_effort.clear();
-                    // Another registration is another agent: its own remembered prefix replaces the old one's, as
-                    // `LaunchDraft::choose_custom_agent` does for a hand pick. A wrapper the template names is applied
-                    // after this and still wins.
-                    let wrapper = draft.agent.harness.and_then(|harness| {
-                        context
-                            .remembered
-                            .remembered_wrapper(harness, applied.custom_agent.as_deref())
-                    });
+                    // In the open launcher each registration has its own prefix, as for a hand pick.
+                    let wrapper = draft
+                        .agent
+                        .harness
+                        .and_then(|harness| remembered(harness, applied.custom_agent.as_deref()));
                     draft.load_remembered_wrapper(wrapper);
                 }
                 draft.agent.custom_agent.clone_from(&applied.custom_agent);
@@ -623,7 +633,12 @@ fn replay(
                         .any(|model| model.offered_by(harness) && model.id == spelled)
                 });
                 if listed {
-                    draft.choose_catalog_model(harness, id, context.catalog, remembered(harness));
+                    draft.choose_catalog_model(
+                        harness,
+                        id,
+                        context.catalog,
+                        remembered(harness, None),
+                    );
                 } else {
                     draft.choose_custom_model(id, context.catalog);
                 }
@@ -652,7 +667,11 @@ fn replay(
             draft.edit_permission_flags(farhelm_proto::join_permission_flags(flags));
         }
     }
-    if let Some(prefix) = &fields.wrapper_prefix {
+    if let Some(prefix) = fields
+        .wrapper_prefix
+        .as_ref()
+        .or(carry_prefix.then_some(&applied.wrapper_prefix))
+    {
         // A wrapper's words keep the quotes and escapes they were typed with, so its editor text is them joined; an
         // explicit null empties the editor, overriding a remembered prefix.
         draft.edit_wrapper(
@@ -690,7 +709,17 @@ fn replay(
             .find(|host| !host.is_session_owned && install_identity(host) == Some(identity))
     });
     if let Some(host) = named_host {
-        draft.choose_registered_host(host.id, (context.default_folder)(host.id), context.hosts);
+        match context.defaults {
+            Defaults::Direct => {
+                draft.choose_registered_host(host.id, "~".to_owned(), context.hosts);
+                // A host switch normally arms a history lookup. Home is already final here, even if a checkout
+                // hides the folder until the user switches back to it in New. Keep it untouched and unbound.
+                draft.folder_default = FolderDefault::Settled;
+            }
+            Defaults::Launcher { default_folder, .. } => {
+                draft.choose_registered_host(host.id, default_folder(host.id), context.hosts);
+            }
+        }
     }
     // The placement after the host, as the fold takes them; the fold refuses both in one template, so at most one of
     // the two applies here, and a later template's host leaves this placement (`choose_host` clears the target). A

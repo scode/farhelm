@@ -567,8 +567,9 @@ fn a_clone_of_a_sandbox_session_takes_the_hosts_default_on_a_host(cx: &mut TestA
 
 // ---- A quick launch out of sight -----------------------------------------------------------------------------------
 
-/// Prepare a quick launch of a complete command launch out of sight, from New's own prefill, as a template shortcut
-/// does, and answer its catalog read; returns what it sent next, unanswered.
+/// Exercise the unseen launcher's history wait by giving it ordinary New's prefill explicitly.
+/// Direct template shortcuts start with a settled home folder and skip this wait (R-JAC03).
+/// Answer the catalog read and leave the next requests to the test.
 fn quick_launch(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, Vec<FakeCommand>) {
     let (mut helm, cx) = window_with(cx, None);
     cx.update(|window, cx| {
@@ -604,9 +605,8 @@ fn quick_launch(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, V
     (helm, cx, next)
 }
 
-/// A quick launch prepared out of sight waits, still unseen, for the host's history, then launches into the folder it
-/// names. Why: R-XH3G1: "a hidden quick launch waits for history", so a template's shortcut starts
-/// in the host's last folder rather than in `~` or opening New to say it waits.
+/// A hidden draft with a pending default waits out of sight for the host's history (R-XH3G1).
+/// Submitting it early would send the stand-in `~` instead of the host's last folder.
 #[gpui::test]
 fn a_quick_launch_waits_out_of_sight_for_the_hosts_last_folder(cx: &mut TestAppContext) {
     let (mut helm, cx, next) = quick_launch(cx);

@@ -6,7 +6,7 @@
 //!
 //! - [`draft`]: what the launcher holds, and every edit to it, with no GPUI types.
 //! - [`entry`]: the entry points other surfaces call to open New and Clone, and what they need to draw their triggers;
-//!   and a quick launch's: New's prefill as a draft (`new_prefill`), New opened with a banner or a refusal
+//!   and a quick launch's: a fresh draft (`direct_prefill`), New opened with a banner or a refusal
 //!   (`open_with`), and the open launcher a shortcut applies to (`open_launcher`).
 //! - [`launch`]: a submitted New or Clone, from the press of Launch to what its reply opens or brings back, and a quick
 //!   launch held while it is prepared out of sight (`view::prepare_unseen`), before it is started or shown.

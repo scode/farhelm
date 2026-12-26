@@ -362,12 +362,10 @@ pub enum Prepared {
     Show { note: Note, notice: Option<String> },
 }
 
-/// Prepare a quick launch out of sight, from the handler of the shortcut's press: make the launcher on `draft` (New's
-/// prefill), hold it in the launch slot while it reads its model catalog and the Tensorlake account, then let `finish`
-/// apply the templates to its draft against that catalog and say what happens next ([`Prepared`]); a launch then still
-/// waits out of sight for New's folder default or a managed checkout's preview when it needs one
-/// ([`Launcher::start_or_wait_for_folder`]). R-QAPWR: a shortcut "starts the marked template directly ... without
-/// showing the launcher on success", through what R-RH01T calls "the same snapshot and submit path as New".
+/// Prepare a quick launch out of sight. Hold `draft` in the launch slot while the launcher reads its model catalog
+/// and the Tensorlake account, then let `finish` apply the templates and say what happens next ([`Prepared`]).
+/// A direct shortcut supplies its own settled home folder (R-JAC03). It can still need a managed checkout preview
+/// before going through New's ordinary submission path (R-RH01T).
 ///
 /// The catalog read is the launcher's own, and the template rules need it (a model-only template picks the one agent
 /// type that offers its model; a model the chosen agent type does not offer is refused). While it runs, the slot holds
@@ -410,7 +408,9 @@ pub fn prepare_unseen(
     let launcher = cx.new(|cx| {
         let mut launcher = Launcher::new(draft, &store, window, cx);
         launcher.quick_launch_unseen = true;
-        launcher.pressed_beside = super::entry::open_session(cx);
+        if launcher.draft.folder_default == FolderDefault::Pending {
+            launcher.pressed_beside = super::entry::open_session(cx);
+        }
         launcher.after_reads = Some(Box::new(move |launcher: Entity<Launcher>, cx: &mut App| {
             prepared(launcher, mark, finish, handle, cx)
         }));
@@ -436,8 +436,8 @@ impl Launcher {
         self.search.clone()
     }
 
-    /// Go on with a quick launch prepared out of sight, its templates applied: wait for New's folder default first
-    /// (R-XH3G1: "a hidden quick launch waits for history"), then wait for a managed checkout's
+    /// Go on with a quick launch prepared out of sight. Only a draft supplied with New's pending default waits for
+    /// history (R-XH3G1). Direct templates skip that wait. Then wait for a managed checkout's
     /// preview, as the old app's quick launch did (`checkout`), then start. Returns `true` while it waits out of
     /// sight; `false` when it started or refused, or needs the user. A folder the history could not settle (a failed
     /// read) needs the user: New is shown with the reason instead of launching into `~` (the old app's rule).
@@ -514,7 +514,7 @@ fn prepared(
     let waiting = cx.update_window(window, |_, window, cx| {
         launcher.update(cx, |launcher, cx| {
             let next = finish(&mut launcher.draft, launcher.catalog.as_deref(), cx);
-            // The fields were made from New's bare prefill; whatever happens next, a launcher that is drawn later (now,
+            // The fields were made from the initial draft; whatever happens next, a launcher that is drawn later (now,
             // or after the helm refuses the launch) must show the draft it holds.
             launcher.sync_fields(window, cx);
             match next {
@@ -868,9 +868,8 @@ pub(crate) struct Launcher {
     /// the first time it is ([`show`]). The success path reads it to hand the new session to naming (R-PRE6K: only
     /// "When New was never shown"; `launch::settle`).
     pub(super) quick_launch_unseen: bool,
-    /// The session that was open when the quick launch was pressed, as the helm listed it then. It decides the folder
-    /// default while [`Self::quick_launch_unseen`] is set, so opening another session before the launch goes out cannot
-    /// move it (R-FB2G4). It records the press and is never drawn: the row may have changed or gone since (R-H800G).
+    /// Only a hidden draft supplied with a pending folder default captures the session at the press. Opening another
+    /// session while it waits must not move the launch. A direct template launch never takes that snapshot (R-P2NN2).
     pressed_beside: Option<SessionRow>,
     /// A quick launch prepared out of sight that waits for the chosen host's history to settle New's folder default
     /// ([`Launcher::start_or_wait_for_folder`]), with the mark it started from and its window; it goes on when the
