@@ -49,7 +49,8 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
   `--no-leader`. Grok Build 2.x requires proof from both the emitter and its immediate Grok launcher (detail). Missing
   or ambiguous proof refuses the report, including on pin replacement.
 - R-5JY58: Farhelm pins the first admitted Grok reporter and its ancestors; a recorded ancestor's next `SessionStart`
-  replaces a child-first selection with one notification per launch (known gaps in detail).
+  replaces a child-first selection with one notification per launch (unproven for Grok Build 2.x; this and the known
+  gaps in detail).
 - R-J5WYD: Only a Grok `SessionStart` with source `new` or `load` and an RFC3339 timestamp selects a UUID;
   `UserPromptSubmit` and `Stop` only enrich it, and child-marked callbacks never select.
 - R-AZTQ6: Grok ordering: a different UUID needs a strictly newer timestamp; the same UUID may advance but not lower it;
@@ -158,7 +159,9 @@ replace the pinned parent's selection. A recorded ancestor's next `SessionStart`
 records a notification once per launch.
 
 Known gaps: a nested process can report first if the parent has not yet reported, and a conversation stored before the
-upgrade that introduced the pin can have no pin.
+upgrade that introduced the pin can have no pin. The tests of the correction cover only the old Grok. For Grok Build 2.x
+it is unproven: it needs the outer Grok's backend among the nested reporter's recorded ancestors, and nobody has
+recorded a real process tree that shows whether it is there.
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::grok_parent_corrects_a_child_first_selection,
 test:crates/farhelm-supervisor/src/procs.rs::grok_attributes_the_nested_reporter_and_keeps_its_ancestors, review

@@ -593,8 +593,8 @@ systemd or SSH substrate ran.
   panic, four round-trip losses); the version 1 golden fixtures (`tests/fixtures/snapshots/v1/`: each blob restores to
   its recorded state, each script still encodes to its blob and reaches its feature); hand-built version 1 blobs and
   refusals of malformed, truncated, oversized (before allocating) and unknown-version blobs, of streams holding
-  sequences version 1 never writes or taking too much work to replay (before feeding), and of fixups no live output
-  makes; history past the restore's cell bound dropped and marked trimmed; mutated and crafted blobs never panicking;
+  sequences version 1 never writes or taking too much work to replay (before feeding), and of fixups past its
+  limits; history past the restore's cell bound dropped and marked trimmed; mutated and crafted blobs never panicking;
   extras shared by content through a restore, within the extra storage limit; the size ladder (titles before history);
   the trimmed mark across restores; an encode's cancel (nothing once it fires, the same bytes until then); the character
   width table's fingerprint; the Restart seeds, and a seed's encode stopping at whichever look its cancel fires on.
