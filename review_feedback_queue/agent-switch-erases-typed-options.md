@@ -48,8 +48,7 @@ for Claude."
 Possible cover: R-KQFHG loads the new agent's prefix "over the old one, typed or not", with no reason, and speaks of
 switching between agents. R-ZHT0B clears the conversation selector on a type change. R-P2C21 clears Custom words on an
 agent change because they "would be easy to launch by mistake" on another agent; it does not mention a click on another
-permission. None of them accepts that the user is not told. `restart-with-omits-changed-marks.md` is about the Changed
-marks only.
+permission. None of them accepts that the user is not told.
 
 Confidence: confirmed from source.
 

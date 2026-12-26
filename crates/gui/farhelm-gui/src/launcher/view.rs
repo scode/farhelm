@@ -2556,6 +2556,7 @@ impl Launcher {
         }
         if self.draft.agent.permissions == Some(LaunchPermission::Custom) {
             fields.push(self.flags_editor(harness, palette));
+            fields.extend(self.changed_marker(Changed::Flags, palette));
         }
         if let Some(notice) = &self.notice {
             fields.push(

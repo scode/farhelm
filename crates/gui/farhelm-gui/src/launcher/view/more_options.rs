@@ -8,6 +8,7 @@ use gpui::{
     ParentElement as _, Styled as _, Transformation, Window, div, px, radians, relative, svg,
 };
 
+use super::changed::Changed;
 use super::{
     Input, Launcher, choices, help_line, label_with_note, labelled_note, on_launcher, row,
     shown_text,
@@ -156,6 +157,7 @@ impl Launcher {
             )
             .into_any_element(),
         );
+        fields.extend(self.changed_marker(Changed::Wrapper, palette));
         if Input::Wrapper.present(&self.draft, &self.opened).read_only {
             fields.push(shown_text::clear_button(
                 "launcher-clear-wrapper",

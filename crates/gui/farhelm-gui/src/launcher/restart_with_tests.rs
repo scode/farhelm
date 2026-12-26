@@ -1456,6 +1456,175 @@ fn guarded_over_an_older_launch_with_no_permission_is_an_edit(cx: &mut TestAppCo
     );
 }
 
+/// What the marker under `field` of the open launcher says, if it is drawn.
+fn changed(cx: &mut VisualTestContext, field: &str) -> Option<String> {
+    name_of(cx, &format!("launcher-changed-{field}"))
+}
+
+/// A wrapper runs before the agent on every restart, so an edit to it must show like any other (R-RXD4A), and the mark
+/// must agree with the main button on what an edit is. Specified, for a, stored with the wrapper `nice -n 5`: nothing is
+/// marked as Restart with opens; another number marks the wrapper alone; more spaces between the stored words mark
+/// nothing; a wrapper that doesn't parse and a cleared one are marked; the stored text typed back takes the mark away.
+#[gpui::test]
+fn restart_with_marks_an_edited_wrapper(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_stores(
+        &mut helm,
+        cx,
+        json!({"harness": "codex", "model": "gpt-5", "effort": "high", "permissions": "yolo",
+               "wrapper_prefix": ["nice", "-n", "5"]}),
+    );
+    assert!(restart_with(cx, "a"));
+    click_in_body(cx, "launcher-more-options");
+    assert!(
+        test_support::drawn(cx, "launcher-wrapper-row"),
+        "the premise: the wrapper's editor is open"
+    );
+    assert_eq!(draft(cx).agent.wrapper, "nice -n 5");
+    assert_eq!(changed(cx, "wrapper"), None);
+    for (typed, marked) in [
+        ("nice -n 6", true),
+        ("nice  -n   5", false),
+        ("nice -n '5", true),
+        ("", true),
+        ("nice -n 5", false),
+    ] {
+        edit_draft(cx, |draft| draft.edit_wrapper(typed.into()));
+        let expected = marked.then_some("● Changed");
+        assert_eq!(changed(cx, "wrapper").as_deref(), expected, "{typed:?}");
+        for other in ["model", "effort", "permissions"] {
+            assert_eq!(changed(cx, other), None, "{typed:?}: {other}");
+        }
+    }
+}
+
+/// Custom flags decide what the agent may do unasked, and the permission mode's own mark can't show an edit to them,
+/// since the mode stays Custom. Specified, for a, stored with Custom and `--sandbox 'read only'`: nothing is marked as
+/// Restart with opens; other flags mark the flags and not the permission; flags that don't parse are marked; the stored
+/// flags in another quoting take the mark away. With another permission chosen the flags' editor goes, and its mark too.
+#[gpui::test]
+fn restart_with_marks_edited_custom_flags(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_stores(
+        &mut helm,
+        cx,
+        json!({"harness": "codex", "model": "gpt-5", "effort": "high", "permissions": "custom",
+               "permission_flags": ["--sandbox", "read only"]}),
+    );
+    assert!(restart_with(cx, "a"));
+    assert!(has_node(cx, "launcher-flags"), "the premise: Custom");
+    assert_eq!(changed(cx, "flags"), None);
+    for (typed, marked) in [
+        ("--sandbox workspace-write", true),
+        ("--sandbox 'read only", true),
+        ("--sandbox \"read only\"", false),
+    ] {
+        edit_draft(cx, |draft| draft.edit_permission_flags(typed.into()));
+        let expected = marked.then_some("● Changed");
+        assert_eq!(changed(cx, "flags").as_deref(), expected, "{typed:?}");
+        assert_eq!(changed(cx, "permissions"), None, "{typed:?}");
+    }
+    edit_draft(cx, |draft| {
+        draft.edit_permission_flags("--sandbox workspace-write".into());
+        draft.choose_permissions(Some(LaunchPermission::Guarded));
+    });
+    assert_eq!(changed(cx, "flags"), None);
+    assert!(changed(cx, "permissions").is_some());
+}
+
+/// A session keeps a wrapper stored before today's limits (R-NQHRB), and calling it changed would blame the user for an
+/// edit nobody made. Specified: with a stored wrapper of 257 words, one over the limit, Restart with shows the wrapper's
+/// error and no mark; one more word marks it.
+#[gpui::test]
+fn restart_with_leaves_an_untouched_oversized_wrapper_unmarked(cx: &mut TestAppContext) {
+    let words = vec!["w"; farhelm_proto::WRAPPER_PREFIX_MAX_WORDS + 1];
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_stores(
+        &mut helm,
+        cx,
+        json!({"harness": "codex", "model": "gpt-5", "effort": "high", "permissions": "yolo",
+               "wrapper_prefix": words}),
+    );
+    assert!(restart_with(cx, "a"));
+    assert!(
+        has_node(cx, "launcher-wrapper-error"),
+        "the premise: the stored wrapper is over the limit"
+    );
+    assert_eq!(changed(cx, "wrapper"), None);
+    edit_draft(cx, |draft| {
+        draft.edit_wrapper(format!("{} w", words.join(" ")))
+    });
+    assert_eq!(changed(cx, "wrapper").as_deref(), Some("● Changed"));
+}
+
+/// A launch stored with neither has nothing to compare unreadable text with, and such text must not pass for the missing
+/// value (R-RXD4A). Specified, for a, stored as YOLO without a wrapper: nothing is marked as Restart with opens; a
+/// wrapper with an unmatched quote is marked, and clearing it takes the mark away; choosing Custom marks the permission
+/// and not the empty flags field, and flags with an unmatched quote are marked.
+#[gpui::test]
+fn restart_with_marks_unreadable_text_where_nothing_was_stored(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_stores(
+        &mut helm,
+        cx,
+        json!({"harness": "codex", "model": "gpt-5", "effort": "high", "permissions": "yolo"}),
+    );
+    assert!(restart_with(cx, "a"));
+    click_in_body(cx, "launcher-more-options");
+    assert!(has_node(cx, "launcher-wrapper"), "the premise");
+    assert_eq!(changed(cx, "wrapper"), None);
+    edit_draft(cx, |draft| draft.edit_wrapper("nice -n '5".into()));
+    assert_eq!(changed(cx, "wrapper").as_deref(), Some("● Changed"));
+    edit_draft(cx, |draft| {
+        draft.edit_wrapper(String::new());
+        draft.choose_permissions(Some(LaunchPermission::Custom));
+    });
+    assert!(has_node(cx, "launcher-flags"), "the premise: Custom");
+    assert_eq!(changed(cx, "wrapper"), None);
+    assert!(changed(cx, "permissions").is_some());
+    assert_eq!(changed(cx, "flags"), None);
+    edit_draft(cx, |draft| {
+        draft.edit_permission_flags("--sandbox 'read only".into())
+    });
+    assert_eq!(changed(cx, "flags").as_deref(), Some("● Changed"));
+}
+
+/// A stored wrapper is shown as its words joined with spaces, so a word that holds a space reads back as two. Nobody
+/// edited it, whatever it parses to now. Specified: with `["nice -n", "5"]` stored, Restart with opens without a mark.
+#[gpui::test]
+fn restart_with_leaves_an_untouched_wrapper_word_with_a_space_unmarked(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_stores(
+        &mut helm,
+        cx,
+        json!({"harness": "codex", "model": "gpt-5", "effort": "high", "permissions": "yolo",
+               "wrapper_prefix": ["nice -n", "5"]}),
+    );
+    assert!(restart_with(cx, "a"));
+    click_in_body(cx, "launcher-more-options");
+    assert!(
+        has_node(cx, "launcher-wrapper-row"),
+        "the premise: the wrapper is shown"
+    );
+    assert_eq!(draft(cx).agent.wrapper, "nice -n 5");
+    assert_eq!(changed(cx, "wrapper"), None);
+}
+
+/// Only Restart with has a stored launch to compare with. Specified: New, with a wrapper and Custom flags typed, marks
+/// neither.
+#[gpui::test]
+fn new_marks_no_wrapper_or_flags(cx: &mut TestAppContext) {
+    let mut typed = LaunchDraft::new(Some(1), "~".into(), None);
+    typed.choose_harness(LaunchHarness::Codex, None, None);
+    typed.choose_permissions(Some(LaunchPermission::Custom));
+    typed.edit_permission_flags("--sandbox workspace-write".into());
+    typed.edit_wrapper("nice -n 6".into());
+    let (_helm, cx) = super::view_tests::launcher_with_hosts(cx, typed, fixture_hosts(&[0]));
+    click_in_body(cx, "launcher-more-options");
+    assert!(has_node(cx, "launcher-wrapper") && has_node(cx, "launcher-flags"));
+    assert_eq!((changed(cx, "wrapper"), changed(cx, "flags")), (None, None));
+}
+
 /// An omitted permission is compared by the mode it ran with, not as a mode of its own: an OMP launch stored with none
 /// ran YOLO, so YOLO chosen again after another mode is no edit (restart-with.spec's "restart with compares an older
 /// omitted permission by its effective mode"). Specified: a stores OMP with nothing chosen; it shows YOLO; Approve

@@ -1639,10 +1639,6 @@ consequences.
   drawing code reads the launch armed for a checkout preview (`launcher/view/checkout.rs`), so after "Start guarded
   session instead" the form looks as if nothing had been pressed for up to 20 seconds.
 
-- [`restart-with-omits-changed-marks.md`](restart-with-omits-changed-marks.md) — The Changed markers in Restart with
-  (launcher/view/changed.rs:25) omit the wrapper prefix and custom permission flags, although either edit alone enables
-  Restart and is sent (R-RXD4A).
-
 - [`app-switch-wipes-typed-model.md`](app-switch-wipes-typed-model.md) — The launcher's model field treats window
   deactivation as leaving it (launcher/view/model_field.rs:143), so switching apps drops half-typed text and its refusal
   line, and shows a chosen model as blank.
