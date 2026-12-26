@@ -23,7 +23,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `close-dialog-scroll.md` — Close the dialog scrolling report.
 - [complete] `close-request-length.md` — Close the long permission request report.
 - [in-flight f5f5ae] `guarded-advice.md` — Suggest safer options after a YOLO refusal.
-- [pending] `preserve-isolation.md` — Refuse conflicting host and sandbox choices.
+- [in-flight 591470] `preserve-isolation.md` — Refuse conflicting host and sandbox choices.
 - [pending] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
 - [pending] `edit-hidden-command.md` — Keep templates with hidden commands intact.
 - [pending] `mac-uninstall-list.md` — Explain which processes block uninstall.
