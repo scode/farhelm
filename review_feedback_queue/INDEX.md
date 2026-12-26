@@ -81,10 +81,6 @@ consequences.
   container's page says its processes are preserved and will continue on resume, with no warning that a reboot of the
   host machine ends them.
 
-- [`recipe-restart-advice-keeps-old-endpoint.md`](recipe-restart-advice-keeps-old-endpoint.md) — The recipe editor says
-  to restart a running session to pick up a changed endpoint, but on a connected sandbox or container the restart
-  silently keeps the old endpoint and token.
-
 - [`agent-endpoint-loses-to-host-settings.md`](agent-endpoint-loses-to-host-settings.md) — A Claude endpoint or token
   chosen for an SSH host loses to exports in the host's shell startup files, and probably to Claude's own settings,
   while Farhelm reports it saved and sent.

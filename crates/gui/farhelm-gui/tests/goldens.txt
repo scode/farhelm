@@ -656,12 +656,12 @@ linux/settings-recipe-editor-delete-anyway--dark.png 598ce7388bd110017c3488396c1
 linux/settings-recipe-editor-delete-anyway--light.png 14a3a3db37c6e5ab5a4ee138da4713b8630154c0
 linux/settings-recipe-editor-disk--dark.png c201ea4561e3868c786dbf76219ed6d18ab7a811
 linux/settings-recipe-editor-disk--light.png 3ad523009c71cbd46ef5fc994b8962fcf13e7765
-linux/settings-recipe-editor-end--dark.png ab53040c5b855978e039680a6c269e24736942ee
-linux/settings-recipe-editor-end--light.png 359144988c7078096645eafe5e55ea8075d0b131
+linux/settings-recipe-editor-end--dark.png cfc3f5591cdb49ba080e70df363ad648a65eaf3a
+linux/settings-recipe-editor-end--light.png 446b9b583a45fd089def202cbd278596c986fea7
 linux/settings-recipe-editor-in-use--dark.png c396628d3f1077648756429a31f6274cc4a19fac
 linux/settings-recipe-editor-in-use--light.png d27b483f79d3372ef6d4e84d680def2ad1ef2427
-linux/settings-recipe-editor-middle--dark.png 30f25785d201e77c91460da5c7b46f50a2255153
-linux/settings-recipe-editor-middle--light.png 2fe086fb3eae8c6a66fd9a56858f9671d432949f
+linux/settings-recipe-editor-middle--dark.png edabd25d1396a14b3e38ad782c5bb1e7c703391d
+linux/settings-recipe-editor-middle--light.png 32a9ba06a3fe41f26a8d94f091bc5d77d1fa4a3e
 linux/settings-recipes--dark.png 91f8faa5531dc4c515ee7fd67d7846cfa99d1712
 linux/settings-recipes--light.png bc0e37e794142709b1587c953ba4573156d3ac98
 linux/settings-recipes-disk--dark.png b9e77e7625ba47759a260f36be512de6c2f0c6ae

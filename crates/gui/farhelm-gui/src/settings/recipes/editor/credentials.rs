@@ -94,8 +94,9 @@ impl Agent {
                 url: "Claude Code base URL",
                 token: "Claude Code endpoint token",
                 token_id: "recipe-claude-token",
-                help: "Applied to new Claude Code sessions and terminals. Restart a running session to pick up \
-                       changes.",
+                help: "Applies to new Claude Code sessions and terminals. After you change or remove the endpoint, \
+                       reconnect each existing sandbox or container using Retry from its menu in Hosts. \
+                       Then start or restart a session, or open a new terminal.",
             },
             Agent::Codex => AgentWords {
                 label: "Codex",
@@ -106,7 +107,8 @@ impl Agent {
                 url: "Codex base URL",
                 token: "Codex endpoint token",
                 token_id: "recipe-codex-token",
-                help: "Applied when starting a Codex session. Restart a running session to pick up changes.",
+                help: "Applies to new Codex sessions. After you change or remove the endpoint, reconnect each \
+                       existing sandbox or container using Retry from its menu in Hosts. Then start or restart a session.",
             },
         }
     }
