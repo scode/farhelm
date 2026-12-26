@@ -9,6 +9,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-3WY57): The maintainer chose to show the latest reply's age while it can still grow. A background tool
+  could otherwise leave a progress report undated for minutes. More text resets the age of that block alone.
+
 - 2026-12-26 (R-MVW5B, R-FMMJV, R-YNKQ8, R-4PAGG) The maintainer chose fixed warnings above bulk Delete and Stop lists
   in sidebar order. Bulk Delete starts on Cancel for any sandbox or container session, including connected ones whose
   checkout loss can be buried in a batch. A single connected session's own Delete keeps focus on the confirming button.

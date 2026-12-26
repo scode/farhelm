@@ -11878,24 +11878,34 @@ impl Harness<'_> {
     }
 }
 
-/// A new item seals a streaming reply and gives it an age. The text the user selected still occupies
-/// the same rows, so the copy key must keep working after that transition.
+/// More text can change the first row's age without changing the selected words. Copy must
+/// keep those words and use the latest age, even when a later chunk has no timestamp.
 #[gpui::test]
 fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
+    let now = h.pin_timing();
     h.send(turn_one_started());
     h.send(DirectAgentOutput::AssistantTextDelta {
         text: "one\ntwo".into(),
-        observed_at_ms: Some(1_000),
+        observed_at_ms: Some(now - 60_000),
     });
-    let from = h.row_bounds("one").center();
-    let to = h.row_bounds("two").center();
-    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
-    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-    settle(h.cx);
+    h.drag_rows("one", "two");
+    let copied = |h: &mut Harness<'_>| {
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap()
+    };
+    assert_eq!(copied(&mut h), "one  1m\ntwo");
+    for (time, expected) in [(Some(now), "one  now\ntwo"), (None, "one\ntwo")] {
+        h.send(DirectAgentOutput::AssistantTextDelta {
+            text: "\nmore".into(),
+            observed_at_ms: time,
+        });
+        h.copy_key();
+        assert_eq!(copied(&mut h), expected);
+    }
     h.send(DirectAgentOutput::ToolCallStarted {
         started_at_ms: None,
         id: "t1".into(),
@@ -33610,6 +33620,38 @@ fn timed_read(id: &str, start: u64) -> DirectAgentOutput {
     read
 }
 
+/// A running tool can outlive a progress report by minutes. With no later item to seal the reply,
+/// its visible and accessible age must still advance and then reset when the agent adds text.
+#[gpui::test]
+fn the_latest_reply_ages_while_a_tool_keeps_the_turn_open(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 1,
+        started_at_ms: now - 90_000,
+    });
+    h.send(timed_read("a", now - 80_000));
+    let reply = |text: &str, ms| DirectAgentOutput::AssistantTextDelta {
+        text: text.into(),
+        observed_at_ms: Some(ms),
+    };
+    let label = |age: &str, ms: u64| {
+        let stamp = crate::local_time::stamp(
+            i64::try_from(ms / 1000).unwrap(),
+            crate::local_time::Zone::fixed(19_800),
+        );
+        format!("Reply age {age} · {stamp}")
+    };
+    h.send(reply("Almost done.", now - 59_000));
+    h.check_times(&[("<1m", &label("<1m", now - 59_000))]);
+    advance(h.cx, Duration::from_secs(1));
+    h.check_times(&[("1m", &label("1m", now - 59_000))]);
+    h.send(reply("\nOne more check.", now + 1_000));
+    h.check_times(&[("now", &label("now", now + 1_000))]);
+}
+
 /// The first second crosses the reply's minute boundary while a read and a permission request are open.
 /// The visible counts and their accessible names advance together. An immediate Enter still answers with the
 /// highlighted choice, since redrawing the wait must leave both the choice and its 400 ms guard alone.
@@ -33847,7 +33889,7 @@ fn an_inactive_surface_switches_between_one_clock_and_none(cx: &mut TestAppConte
 
 /// Why: R-F20D9. Without a live stream the view can't learn that a turn, a tool or a request ended. A review found all
 /// three counting up forever on a surface stopped on its red band, and the tool and the request still counting while it
-/// reconnected. A reply's age is different. The reply is over, so its age stays true.
+/// reconnected. A reply's age is different. It dates the text already received.
 ///
 /// Spec: with a turn, a tool, a request and a dated reply all counting, a detach that stops the stream and a dropped
 /// link that comes back by itself each leave no `Turn elapsed`, `Tool elapsed` or `Approval waiting`, on screen or in a
