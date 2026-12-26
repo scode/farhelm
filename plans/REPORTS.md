@@ -105,3 +105,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`new-tab-focus`](reports/new-tab-focus.report.md) landed 2026-12-26 in #6913: Direct typing to the new terminal tab immediately.
 - [`sandbox-origin`](reports/sandbox-origin.report.md) landed 2026-12-26 in #6911: Show where a sandbox came from before deletion.
 - [`linux-survivors`](reports/linux-survivors.report.md) landed 2026-12-26 in #6910: Keep sessions running after a command runs out of memory.
+- [`checkout-lifetime`](reports/checkout-lifetime.report.md) landed 2026-12-26 in #6908: Specify how long managed resources last.
