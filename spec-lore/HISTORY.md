@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-N40W8): the maintainer chose to hide the form's key hint whenever its actions are dimmed, keeping its
+  room. A waiting approval dialog gets that space, hover help and spoken names only while the form is live and isn't
+  sending. Answering the approval can't help with a lost connection or an answer already sent. Source: planning
+  questions of plan `dim-blocked-question-actions`.
 - 2026-12-25 (R-3VV6W): The maintainer approved the context gauge beside the prompt and asked to keep the segments
   visible even below amber. A compaction threshold should appear only when known. The `direct-agent-usage` plan records
   the request and the approved mockup.

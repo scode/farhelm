@@ -2354,10 +2354,6 @@ consequences.
   agent's permission request, the arrows and Enter no longer choose an answer and typing goes nowhere, while the request
   still says `↑↓ then Enter`.
 
-- [`approval-card-silences-question-form.md`](approval-card-silences-question-form.md) — While one of Farhelm's approval
-  cards waits, Submit, Decline and Cancel question in an open question form look usable but do nothing, and nothing says
-  that the approval has to be answered first.
-
 - [`form-answers-lost-when-dropped.md`](form-answers-lost-when-dropped.md) — What a user typed into an agent's question
   form is gone for good when the agent takes the question back or its turn ends, and one click on `Cancel question` or
   `Decline`, two buttons that don't say how they differ, discards it too.

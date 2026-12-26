@@ -4,6 +4,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-K1HWE): the form and permission bar share a presentation guard so the time they accept an answer and the
+  time they look ready can't drift apart. A cover before presentation also cancels the tab reveal.
 - 2026-12-11 (R-Q76YA): sending `/clear` sets following, as sending a prompt does, so the cleared conversation opens at
   its bottom; the rule's list of what sets following had left it out; source: the whole-stack spec review of the
   `acp-slash-commands` plan
