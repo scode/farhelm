@@ -17,10 +17,11 @@ after a long wait, so waking hourly just to find nothing would cost a full model
 GitHub cheaply and exits only when `plans/` on main changes in a way that can give an idle executor work: with
 `--wake-check`, only a plan becoming pickable (new, answered, followed up, given back, revised, reordered, or freed by a
 dropped dependency), a plan leaving the queue, or an in-flight plan blocking (which can end a conflict a pick skipped
-for) counts, and claims, deliveries, landings in progress and report reviews do not. The watcher has no maximum wait
-unless one is passed, so an idle executor does not wake at all. It used to stop every 110 minutes, and each of those
-wake-ups only restarted the watcher while re-reading the session's whole context: 0.4 to 1.4 million tokens per wake-up
-for the Codex executors, mostly cached input, measured on 2026-10-15. Run it like this:
+for), a hold or a change of active priority counts. Claiming the expedited plan frees other work. Ordinary claims,
+deliveries, landings in progress and report reviews do not wake the executor. The watcher has no maximum wait unless one
+is passed, so an idle executor does not wake at all. It used to stop every 110 minutes, and each of those wake-ups only
+restarted the watcher while re-reading the session's whole context: 0.4 to 1.4 million tokens per wake-up for the Codex
+executors, mostly cached input, measured on 2026-10-15. Run it like this:
 
 - Start
   `scripts/plans-watch.sh --repo <OWNER/NAME> --baseline-from <commit> --wake-check <checkout>/scripts/plans-queue.py`

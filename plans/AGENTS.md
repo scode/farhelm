@@ -174,12 +174,12 @@ An executor does not notify for anything it hands to the landing monitor through
 2026-11-10), whatever a plan's goal file says. A plan an executor blocks reaches the monitor, which answers it on the
 maintainer's behalf or, when it leaves the block for the maintainer, notifies (`plans/.agents/landing.md`, "Answering
 blocks"). So the maintainer is told about every block the monitor did not unblock, and about nothing it did. An executor
-notifies only when it stops in a way the monitor will not pick up: a claim given back because of an expired login or a
-full disk, or a drain that stops monitoring (`plans/.agents/executing.md`, "Executing one plan", and
-`plans/.agents/watching.md`, "Drain and keep monitoring"). The monitor notifies for a block it leaves for the
-maintainer, a landing it cannot finish, a problem that stops it, and what it sees in `queue status`
-(`plans/.agents/landing.md`, "Landing: "monitor for complete plans", "land the complete plans""). Each place in
-`plans/.agents/` that says to notify is such a condition.
+notifies only for a priority stall (including recovery after an interrupted `queue flag-stall`) or when it stops in a
+way the monitor will not pick up: a claim given back because of an expired login or a full disk, or a drain that stops
+monitoring (`plans/.agents/executing.md`, "Executing one plan", and `plans/.agents/watching.md`, "Drain and keep
+monitoring"). The monitor notifies for a block it leaves for the maintainer, a landing it cannot finish, a problem that
+stops it, and what it sees in `queue status` (`plans/.agents/landing.md`, "Landing: "monitor for complete plans", "land
+the complete plans""). Each place in `plans/.agents/` that says to notify is such a condition.
 
 When an executor's flow or the monitor starts, check that the file exists without reading it, with
 `test -f ~/.farhelm-ntfy-topic`. If it does not, tell the maintainer the file name and ask whether to carry on without
@@ -399,6 +399,11 @@ Fence: do its work in a checkout of its own, never in an executor's or the monit
 monitoring session included); an unselected report without a comment is left for later, never a follow-up or a
 rejection; nobody acts on the council's opinion on its own or on feedback about it (only an explicit council-following
 pick or written instruction on the plan's own picker adopts its recommendations).
+
+### Expedite a plan ("expedite plan X", "unexpedite plan X")
+
+Read `plans/.agents/queue.md` in full. Apply the clean-main boundary, run `queue expedite <slug>` or
+`queue unexpedite <slug>` and verify with `queue status`. Only on the maintainer's request.
 
 ### Hold or unhold a plan ("hold plan X", "unhold plan X", "put X on hold", "take X off hold")
 

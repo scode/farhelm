@@ -1607,6 +1607,125 @@ class StatusTest(QueueTestCase):
         self.assertIn("[in-flight 0a1b2c] a | PRs #3 | claimed 2026-10-02T10:00:00Z", rendered)
 
 
+class ExpediteTest(QueueTestCase):
+    """Exercise admission through the real command line so every retry sees the current queue."""
+
+    def setUp(self):
+        """Put the expedited plan second so the tests cannot rely on queue order."""
+        super().setUp()
+        self.h = self.harness(index(line("pending", "a"), line("pending", "b")), a=plan(), b=plan())
+        self.before = self.h.fake.refs["main"]
+        self.assertEqual(self.h.run("expedite", "b")[0], 0)
+        priority = pq.status(self.h.fake, "main")["plans"][1]
+        self.ticket = priority["ticket"]
+        self.checked = priority["independent_of"]
+
+    def test_admission_and_wake(self):
+        """Changing priority must wake idle pickers. Only an explicit independence judgment permits a pass."""
+        h = self.h
+        self.assertTrue(pq.wake_check(h.fake, self.before, "main"))
+        self.assertFalse(pq.wake_check(h.fake, self.before, "main", "lander"))
+        self.assertEqual(h.run("expedite", "a")[0], 10)
+        self.assertIn("expedited", h.run("status")[1])
+        self.assertEqual(h.run("claim", "a", "--claim", "111111")[0], 10)
+        self.assertEqual(h.run("claim", "a", "--claim", "111111", "--independent-of", self.checked)[0], 0)
+
+    def test_revision_invalidates_independence(self):
+        """A changed plan can introduce overlap after the picker reads it, even under the same slug."""
+        self.h.fake.land("main", {pq.plan_path("b"): plan("New scope")})
+        claim = ("claim", "a", "--claim", "111111", "--independent-of")
+        code, _, err = self.h.run(*claim, self.checked)
+        self.assertEqual(code, 10)
+        self.assertIn("recheck independence", err)
+        refreshed = pq.status(self.h.fake, "main")["plans"][1]["independent_of"]
+        self.assertEqual(self.h.run(*claim, refreshed)[0], 0)
+
+    def test_one_alert_per_wait(self):
+        """A parked PR can stop every executor. Only one should alert, even across promotion to reserved."""
+        h = self.h
+        before = h.fake.refs["main"]
+        self.assertEqual(h.run("flag-stall", "b", "--ticket", self.ticket)[0], 0)
+        self.assertFalse(pq.wake_check(h.fake, before, "main"))
+        baseline = h.fake.refs["main"]
+        self.assertEqual(h.run("reserve", "b", "--ticket", self.ticket)[0], 0)
+        self.assertTrue(pq.wake_check(h.fake, baseline, "main"))
+        self.assertEqual(h.run("reserve", "b", "--ticket", self.ticket)[0], 10)
+        self.assertEqual(h.run("flag-stall", "b", "--ticket", self.ticket)[0], 10)
+        self.assertIn("stall reported", h.run("status")[1])
+        self.assertEqual(h.run("hold", "b")[0], 0)
+        self.assertEqual(h.run("claim", "a", "--claim", "111111")[0], 0)
+
+    def test_stale_header_recovery(self):
+        """An old writer may have removed the expedited plan. Keep cancellation available without hand edits."""
+        h = self.h
+        raw = h.fake.files()[pq.INDEX_PATH]
+        self.assertEqual(pq.parse_index(raw)[1], [])
+        error = "INDEX.md: malformed or duplicate priority"
+        self.assertIn(error, pq.parse_index("Priority: invalid\n" + raw)[1])
+        self.assertIn(error, pq.parse_index(f"Priority: b expedited {self.ticket}\n" + raw)[1])
+        h.fake.land("main", {pq.INDEX_PATH: raw.replace(line("pending", "b") + "\n", "")})
+        self.assertEqual(h.run("unexpedite", "b")[0], 0)
+        self.assertEqual(h.run("expedite", "a")[0], 0)
+
+    def test_reservation_wins_a_racing_claim(self):
+        """A pass judged safe before round end must lose on retry. Claiming the winner frees sleepers immediately."""
+        h = self.h
+
+        def finish_round(fake, branch):
+            fake.before_update = None
+            pq.apply(fake, pq.Request("reserve", "b", ticket=self.ticket), branch, lambda t, p, c: t)
+
+        h.fake.before_update = finish_round
+        self.assertEqual(h.run("claim", "a", "--claim", "111111", "--independent-of", self.checked)[0], 10)
+        self.assertEqual(h.state("a"), "pending")
+        self.assertIn("reserved", h.run("status")[1])
+        baseline = h.fake.refs["main"]
+        self.assertEqual(h.run("claim", "b", "--claim", "222222")[0], 0)
+        self.assertTrue(pq.wake_check(h.fake, baseline, "main"))
+        self.assertEqual(h.run("claim", "a", "--claim", "111111")[0], 0)
+
+    def test_stale_round_cannot_reserve_a_new_wait(self):
+        """Even the same slug can mean a new request or a retry. Neither waited out the previous round."""
+        h = self.h
+        for start, end in [
+            (("unexpedite", "b"), ("expedite", "b")),
+            (("hold", "b"), ("unhold", "b")),
+            (("claim", "b", "--claim", "111111"), ("unclaim", "b", "--claim", "111111")),
+        ]:
+            ticket = pq.status(h.fake, "main")["plans"][1]["ticket"]
+            self.assertEqual(h.run(*start)[0], 0)
+            self.assertNotIn("ticket", pq.status(h.fake, "main")["plans"][1])
+            self.assertEqual(h.run(*end)[0], 0)
+            self.assertEqual(h.run("reserve", "b", "--ticket", ticket)[0], 10)
+        self.assertEqual(h.run("abandon", "b")[0], 0)
+        self.assertEqual(h.run("expedite", "a")[0], 0)
+
+    def test_block_and_landing(self):
+        """A block frees other work. Answering restores priority and landing frees the marker for the next plan."""
+        h = self.h
+        self.assertEqual(h.run("claim", "b", "--claim", "111111")[0], 0)
+        question = h.text_file("q.md", "Which way?\n")
+        self.assertEqual(h.run("block", "b", "--claim", "111111", "--question", question)[0], 0)
+        self.assertEqual(h.run("claim", "a", "--claim", "222222")[0], 0)
+        self.assertEqual(h.run("answer", "b", "--decision", h.text_file("d.md", "Left.\n"))[0], 0)
+        self.assertNotEqual(pq.status(h.fake, "main")["plans"][1]["ticket"], self.ticket)
+        self.assertEqual(h.run("claim", "b", "--claim", "333333")[0], 0)
+        report = h.text_file("r.md", "# Report\n\nDone.\n")
+        self.assertEqual(h.run("deliver", "b", "--claim", "333333", "--report", report)[0], 0)
+        self.assertEqual(h.run("start-landing", "b", "--claim", "444444")[0], 0)
+        h.fake.closed[5] = {"ref": "plan/b/01-thing", "merged": True}
+        notes = h.text_file("n.md", "Landed alone.\n")
+        self.assertEqual(h.run("landed", "b", "--claim", "444444", "--merged", "5", "--notes", notes)[0], 0)
+        self.assertNotIn("Priority:", h.fake.files()[pq.INDEX_PATH])
+
+    def test_planning_cannot_clear_priority(self):
+        """A stale planning branch must not erase a reservation while editing the index."""
+        files = self.h.fake.files()
+        changed = dict(files)
+        changed[pq.INDEX_PATH] = index(line("pending", "a"), line("pending", "b"))
+        self.assertIn("only the queue script may change priority", pq.base_violations(snapshot(files), snapshot(changed)))
+
+
 class PassesTest(QueueTestCase):
     """The pass count that bounds how long picking can keep skipping a plan for conflicts.
 

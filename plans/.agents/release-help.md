@@ -43,4 +43,5 @@ three lines, then stop. Change nothing. The flows: the todo planning flow; plan 
 outcomes through the planning system; pick a plan to execute (and the in-order and named variants); drain the plans;
 drain and keep monitoring; monitor for complete plans, and its one-round form, land the complete plans; review the
 plans, including show (or check for) blocked plans; release plan X; hold and unhold plan X, and planning onto hold;
-abandoning, which happens inside review; and how notifications reach the maintainer through ntfy.
+expedite and unexpedite plan X; abandoning, which happens inside review; and how notifications reach the maintainer
+through ntfy.

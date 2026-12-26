@@ -139,11 +139,11 @@ second clippy run on floating stable is needed.
   `python3 -I scripts/test-scenario-json5.py` (the scenario loader the hero publisher reads its size through)
 - `shellcheck scripts/readme-screenshot.sh scripts/docs-screenshots.sh scripts/readme-video.sh` and `bash -n` on each
   capture command
-- `bash scripts/test-plans-watch.sh` and `python3 scripts/test-plans-queue.py`, with `shellcheck` over
-  `scripts/plans-watch.sh`, `scripts/test-plans-watch.sh` and `scripts/publish-docs-shots.sh`
+- `bash scripts/test-plans-watch.sh` and `python3 scripts/test-plans-queue.py` (including expedited admission), with
+  `shellcheck` over `scripts/plans-watch.sh`, `scripts/test-plans-watch.sh` and `scripts/publish-docs-shots.sh`
 - `python3 -B scripts/plans-landing/test-landing.py`, `deno check` and `deno test -A` on
   `scripts/plans-landing/idle-watch.ts`, and `shellcheck scripts/plans-landing/notify.sh` (the landing monitor's round
-  tooling, including the Python module import, round safeguards and effort review page)
+  tooling, including the Python module import, round safeguards, priority reservations and effort review page)
 - `python3 scripts/record-test-run.py --kind development --selection 'xtask records tool' --concurrency 'cargo test default threads' -- cargo test --manifest-path xtask/Cargo.toml --target-dir target/xtask`,
   with `cargo fmt --manifest-path xtask/Cargo.toml -- --check` and
   `cargo clippy --manifest-path xtask/Cargo.toml --target-dir target/xtask --all-targets -- -D warnings` (the agent

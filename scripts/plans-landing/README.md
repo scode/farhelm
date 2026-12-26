@@ -26,7 +26,7 @@ History entries go at the end of the file. How agent records work (the repositor
 is in `.agents/agent-records.md`.
 
 Round commands take `--round <N>`, the round's number. The round's text files (`plans.txt`, `base.txt`, `prs.txt`,
-`tested_commits.txt` and `notes/`) live directly in the `round/<N>` record, the directory
+`tested_commits.txt`, optional `expedite.txt` and `notes/`) live directly in the `round/<N>` record, the directory
 `cargo xtask records path round/<N>` prints (`round-start` prints it too), so a resumed session reads them back from
 there, and a replacement monitor finds them after a fetch, with nothing to copy or restore. Bulk never goes into a
 record: `diffs` writes to `<scratch>/diffs/`, where `<scratch>` is a directory of the round's own inside the monitor's
@@ -36,9 +36,9 @@ module docstring describes each file.
 The commands push the records (`landing` and the round's `round/<N>`, or `landing` alone where no round applies) right
 before each GitHub-changing step they take, and a push that fails stops the command with exit 1 before that step:
 `claim` before `queue start-landing`, `land` at the start of each PR's turn, `record` before `queue landed`,
-`land-docs-prs` before each PR, and `round-end` once at the end. `log` and every other command only write locally. A
-GitHub change the monitor makes by hand (`queue block`, `queue answer`, `queue stop-landing`) and a notification it
-sends need their own push first (`plans/.agents/landing.md`).
+`land-docs-prs` before each PR, and `round-end` before any reservation and at the end. `log` and every other command
+only write locally. A GitHub change the monitor makes by hand (`queue block`, `queue answer`, `queue stop-landing`) and
+a notification it sends need their own push first (`plans/.agents/landing.md`).
 
 A failed records push, inside `land` or any other command, leaves any landing claim held and is handled per
 `plans/.agents/landing.md`, "Pushing the monitor's records": notify, leave the claim where it is, and stop. It is not a
@@ -87,9 +87,9 @@ directory, `<slug>` a plan, `<claim>` the id `claim` prints.
   - `landing.py record --round <n> <slug> <claim> <pr,pr,...>`: step 7. Writes `recording`, pushes the records, and runs
     `queue landed` with the final notes.
 - `landing.py round-end --round <n>`: back to a clean `main@origin`, abandons the local copies of the round's merged PR
-  heads (`--skip-unmerged` keeps a blocked plan's), appends `r<n> ended` to the log, pushes the records, and prints
-  `jj status`, the checkout's size and `queue status`. Prune if the size is over 50 GB, then start the watcher with that
-  status's head.
+  heads (`--skip-unmerged` keeps a blocked plan's), reserves the next claim if the expedited plan in `expedite.txt` is
+  still waiting on the same ticket, appends `r<n> ended` to the log, pushes the records, and prints `jj status`, the
+  checkout's size and `queue status`. Prune if the size is over 50 GB, then start the watcher with that status's head.
 
 `landing.py verify --round <n> <top-bookmark>` repeats the comparison `land` ends with.
 

@@ -106,6 +106,11 @@ If no plan is `[complete]`, the round is over: end it with `landing.py round-end
 empty one included, ends with `round-end`, whose `r<n> ended` entry is what marks it finished for a resume and for
 anyone reading the log.
 
+Only a round with at least one stack in `plans.txt` counts toward priority, even if the monitor ends up blocking that
+stack. `round-start` saves the expedited plan's ticket in `expedite.txt` alongside the round's plans. `round-end`
+reserves the next claim for that plan if the same wait is still active, before recording the end. An empty round or a
+request made during the round gives executors no full round to try independent work.
+
 NOTE: A round's plans are fixed when it starts: the plans this `queue status` shows as `[complete]`, and no others. Land
 every one of them (merged, or blocked, or given back) before claiming anything else. A plan that completes while the
 round runs belongs to the next round, which starts as soon as this one ends (`plans/.agents/landing.md`, "Waiting

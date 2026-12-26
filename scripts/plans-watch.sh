@@ -16,7 +16,7 @@
 # [complete] for the monitor to land. Merging or closing plan PRs makes nothing eligible by itself.
 #
 # Not every change under plans/ is worth a wake-up, though. With several executors, claims are the most frequent
-# commits there and never give an idle executor work, and the monitor that lands finished plans cares only about plans
+# commits there and only claiming a priority plan frees other work. The landing monitor cares only about plans
 # becoming complete or blocked. With --wake-check, a changed tree hash is only a hint: the watcher then asks the queue
 # script whether the difference from the baseline commit is something the agent's role acts on (--wake-for, executor
 # by default), and keeps waiting if not. The tree hash stays the cheap first filter, so the check runs when the tree

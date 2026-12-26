@@ -8,7 +8,7 @@ planning and triage scheduling flows, executors, drainers, the landing monitor, 
 
 ## States, and the script that moves them
 
-`INDEX.md` lines have this exact grammar:
+`INDEX.md` plan lines have this exact grammar:
 
 ```
 - [<state>] `<slug>.md` — <summary>[ (after `<other>.md`[, `<other2>.md`])]
@@ -31,6 +31,16 @@ A plan that has landed is not in `INDEX.md` at all. Landing moves its line to `R
 
 It stays there until the maintainer approves it, which ends its tracking, or asks for a follow-up, which puts it back at
 the top of `INDEX.md` as `[pending]`.
+
+On the maintainer's request, `queue expedite <slug>` gives one eligible pending plan priority. Use
+`queue unexpedite <slug>` to cancel it before picking another. The script owns the optional `Priority:` header line
+(slug, mode, ticket and optional `stalled` marker). Never edit it in a planning PR. See `plans/.agents/executing.md` for
+picking.
+
+An expedited plan still waiting after a full round gets the next claim exclusively. The monitor's `round-end` runs
+`queue reserve <slug> --ticket <ticket>` for the wait recorded by `round-start`. Exit 10 means the wait has changed.
+Claiming or holding suspends priority and resets the wait. A retry or an answered block gets a fresh chance at parallel
+execution. Landing or abandoning clears priority.
 
 A held plan is planned work parked until the maintainer wants it built. Holding decouples planning from scheduling: the
 maintainer can plan whenever they have the time, and decide later when the work runs. No executor picks it, a plan that
@@ -61,7 +71,11 @@ else's change: handle it as exit 10.
 
 | Verb                                                      | From → to                                                    | Used by                                    |
 | --------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------ |
-| `claim <slug> --claim ID`                                 | pending → in-flight                                          | an executor that picked the plan           |
+| `expedite <slug>`                                         | eligible pending → expedited                                 | only when the maintainer asks              |
+| `unexpedite <slug>`                                       | clear priority                                               | only when the maintainer asks              |
+| `reserve <slug> --ticket T`                               | expedited → reserved                                         | round-end                                  |
+| `flag-stall <slug> --ticket T`                            | mark a stall for one notification                            | an executor finding a parked conflict      |
+| `claim <slug> --claim ID [--independent-of slug@blob]`    | pending → in-flight                                          | an executor that picked the plan           |
 | `unclaim <slug> --claim ID`                               | in-flight → pending                                          | the claim holder, giving the plan back     |
 | `block <slug> --claim ID --question FILE`                 | in-flight or landing → blocked                               | the claim holder                           |
 | `deliver <slug> --claim ID --report FILE`                 | in-flight → complete                                         | the claim holder                           |
