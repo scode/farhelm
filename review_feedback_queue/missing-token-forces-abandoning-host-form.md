@@ -20,9 +20,9 @@ place (`crates/gui/farhelm-gui/src/hosts/add/tensorlake.rs:343`), which also rea
 (`crates/gui/farhelm-gui/src/settings/recipes/editor/credentials.rs:430-431`, `:448`). In Add host the other way out is
 to save the recipe without the token, and then the billed sandbox lacks it.
 
-The recipe editor inside Settings has the same one-time read. That case is `recipe-editor-misses-new-credential.md`,
-already triaged; its fix (read again when the Recipes page is shown) does not reach these two dialogs, because nothing
-there leads to Credentials and back.
+The recipe editor inside Settings had the same one-time read. That case is fixed (the triage outcome
+`recipe-editor-misses-new-credential.md`), but its fix (read again when the Recipes page is shown) does not reach these
+two dialogs, because nothing there leads to Credentials and back.
 
 Fix: put a button beside the pickers that opens Settings at Credentials over the dialog, keeps the draft, and reads the
 catalog again when Settings closes. Add host already does this for a missing Tensorlake API key

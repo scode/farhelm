@@ -444,8 +444,9 @@ Replacing tests, in `crates/gui/farhelm-gui/src/settings/credential_tests.rs` un
 - "recipe references refresh deletion guards and preserve unavailable picker choices": An open editor's refresh by a
   fresh read is `an_open_editor_follows_a_fresh_read_and_keeps_its_secret`; the recipe editor's pickers offering only
   their kind, `each_picker_offers_its_kind_and_save_sends_the_names_chosen`, and keeping a missing choice visible as
-  unavailable until None is chosen, `a_missing_choice_stays_visible_until_another_is_chosen`. Not ported: the recipe
-  editor's pickers following a credential added or deleted while it stays open (see "Recipes" under Deviations).
+  unavailable until None is chosen, `a_missing_choice_stays_visible_until_another_is_chosen`. A credential added while
+  the editor stays open is on offer once Recipes is shown again,
+  `returning_to_an_open_editor_offers_a_credential_added_meanwhile` (see "Recipes" under Deviations).
 - "saved credentials report delivery failures without retaining the secret draft":
   `a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach`.
 - "connected credential warnings remain readable in ${palette}": A sandbox's or container's details say "Credentials not
@@ -1727,13 +1728,13 @@ Where the port does not match the old app, and why. Each stays until the work na
 - **Every Software card dims while a save is out.** The old cards were disabled buttons during a save, which changed
   only their cursor; here an unavailable card is drawn at half opacity, as an unavailable segment or chip of the shared
   choice control is (its plain radio look dims only the circle), so for the length of each save all four cards dim.
-- **The recipe editor's pickers show the credential catalog as it was when the editor opened.** The old editor re-read
-  the catalog on every change the helm announced. The catalog is not pushed, so this editor reads it once per opening
-  (this app's rule for what is not pushed; the migration's orchestrator kept that rule here on 2026-11-15 rather than
-  re-reading when Recipes shows again). The common case is the editor's own help sending the user to Settings →
-  Credentials: a credential added there while the editor stays open is not offered until the editor's next opening,
-  which means Back and Edit again. A credential deleted meanwhile shows as unavailable only at the next opening too; a
-  Save that names it is refused by the helm with its own words.
+- **The recipe editor's pickers show the credential catalog as it was when Recipes was last shown.** The old editor
+  re-read the catalog on every change the helm announced. The catalog is not pushed, so this editor reads it when it
+  opens and again whenever Settings shows Recipes with the editor open. The common case, the editor's own help sending
+  the user to Settings → Credentials and back, therefore offers what was added there and shows what was deleted there as
+  unavailable. A change made by another client while the editor stays on screen is not seen until then, and one made
+  while it is open in Add host not until its next opening. A Save that names a deleted credential is refused by the helm
+  with its own words.
 - **The credential pickers show names in the interface font.** The old pickers were monospace (`font-mono`); the shared
   select has no monospace look, so the names read as the rest of the form's choices do.
 - **The leave question opens over the hosting dialog.** The old question replaced the editor's answers inline and stayed

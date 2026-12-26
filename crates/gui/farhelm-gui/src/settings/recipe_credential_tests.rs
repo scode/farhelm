@@ -12,12 +12,13 @@ use farhelm_helm_client::fake::FakeHelm;
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
+use super::Section;
 use super::named_credentials::AgentMode;
 use super::recipe_editor_tests::{
     draft, one_command, open_editor_with, show, type_into, with_credentials,
 };
 use super::recipe_tests::{entry, idle};
-use super::tests::{available, drawn, fill, label_of, painted, reach};
+use super::tests::{available, drawn, fill, label_of, painted, reach, section_button, sent};
 use crate::test_support::{click, frame, keys, settle};
 
 /// A catalog entry as `GET /api/credentials` lists it: `name` of `kind`, used by no recipe.
@@ -233,6 +234,124 @@ fn the_catalog_is_read_as_the_editor_opens_and_retry_reads_it_again(cx: &mut Tes
     settle(cx);
     assert!(!drawn(cx, "recipe-credentials-error"));
     assert_eq!(available(cx, "recipe-github"), Some(true));
+}
+
+/// Leave the open editor for Credentials, whose own reads are answered with `there`, and return to Recipes; the read
+/// that sends, for the test to answer.
+fn return_from_credentials(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    there: Value,
+) -> farhelm_helm_client::fake::FakeCommand {
+    click(cx, section_button(Section::Credentials));
+    let reads = sent(helm);
+    assert!(
+        reads.iter().any(|read| read.path == "/api/credentials"),
+        "the premise: Credentials reads its list: {reads:?}"
+    );
+    for read in reads {
+        let answer = (read.path == "/api/credentials").then(|| there.clone());
+        helm.reply(read.id, 200, answer);
+    }
+    settle(cx);
+    click(cx, section_button(Section::Recipes));
+    let read = one_command(helm);
+    assert_eq!(
+        (read.method, read.path.as_str()),
+        (Method::Get, "/api/credentials")
+    );
+    read
+}
+
+/// The editor's own help sends the user to Settings → Credentials to add a token. Coming back to a picker without it
+/// would leave closing the editor, and losing the draft, as the only way on (R-C5M7F). Specified: with a name typed and
+/// `ci-token` chosen, `new-token` is added on Credentials. Back on Recipes, the GitHub picker offers it beside
+/// `ci-token`, which stays chosen, and the whole draft is as it was.
+#[gpui::test]
+fn returning_to_an_open_editor_offers_a_credential_added_meanwhile(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, Vec::new());
+    open_editor_with(&mut helm, cx, "recipe-new", catalog());
+    fill(cx, "recipe-name", "rust-dev");
+    open_list(cx, "recipe-github");
+    click(cx, "recipe-github-option-ci-token");
+    let before = draft(cx);
+    assert_eq!(before.github_token_credential, "ci-token", "the premise");
+
+    let mut added = catalog();
+    added
+        .as_array_mut()
+        .unwrap()
+        .push(credential("new-token", "github_token"));
+    let read = return_from_credentials(&mut helm, cx, added.clone());
+    helm.reply(read.id, 200, Some(added));
+    settle(cx);
+
+    assert_eq!(draft(cx), before);
+    assert_eq!(shown(cx, "recipe-github").as_deref(), Some("ci-token"));
+    open_list(cx, "recipe-github");
+    assert_eq!(
+        options(cx),
+        [
+            "recipe-github-option-",
+            "recipe-github-option-ci-token",
+            "recipe-github-option-new-token"
+        ]
+    );
+}
+
+/// A credential deleted on the Credentials page must not look usable when the user returns, and the editor must not
+/// drop the choice on its own, since the draft is the user's (R-C5M7F). Specified: with `ci-token` chosen, it is gone
+/// on return. The GitHub picker marks it unavailable, and the draft still names it.
+#[gpui::test]
+fn returning_to_an_open_editor_marks_a_credential_removed_meanwhile(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, Vec::new());
+    open_editor_with(&mut helm, cx, "recipe-new", catalog());
+    open_list(cx, "recipe-github");
+    click(cx, "recipe-github-option-ci-token");
+    assert_eq!(
+        shown(cx, "recipe-github").as_deref(),
+        Some("ci-token"),
+        "the premise"
+    );
+    let read = return_from_credentials(&mut helm, cx, json!([]));
+    helm.reply(read.id, 200, Some(json!([])));
+    settle(cx);
+    assert_eq!(
+        shown(cx, "recipe-github").as_deref(),
+        Some("ci-token (unavailable)")
+    );
+    assert_eq!(draft(cx).github_token_credential, "ci-token");
+}
+
+/// A read that fails on return says nothing about the credentials, so it must not take away the choices the user had
+/// (R-C5M7F). Specified: back on Recipes, the helm refuses the read. Its reason shows with Retry loading credentials,
+/// the GitHub picker still offers `ci-token`, and Retry reads the catalog again.
+#[gpui::test]
+fn a_failed_read_on_return_keeps_the_offered_credentials(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, Vec::new());
+    open_editor_with(&mut helm, cx, "recipe-new", catalog());
+    let read = return_from_credentials(&mut helm, cx, catalog());
+    helm.reply(read.id, 500, Some(json!("could not read credentials")));
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "recipe-credentials-error").as_deref(),
+        Some("could not read credentials")
+    );
+    assert_eq!(available(cx, "recipe-github"), Some(true));
+    open_list(cx, "recipe-github");
+    assert_eq!(
+        options(cx),
+        ["recipe-github-option-", "recipe-github-option-ci-token"]
+    );
+    keys(cx, "escape");
+
+    reach(cx, "recipe-credentials-retry");
+    keys(cx, "space");
+    let again = one_command(&mut helm);
+    assert_eq!(again.path, "/api/credentials");
+    helm.reply(again.id, 200, Some(catalog()));
+    settle(cx);
+    assert!(!drawn(cx, "recipe-credentials-error"));
 }
 
 /// Why this matters: the pickers list only credentials already saved, so the editor must say where to add or replace

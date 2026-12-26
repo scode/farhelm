@@ -12,8 +12,9 @@
 //!   None and the names of one kind, and nothing here ever sees a secret.
 //! - **The catalog is read, not pushed.** A form reads it when it opens ([`Catalog::read`]); until the read answers
 //!   every picker is unavailable and "Loading credentials…" shows, and a failed read shows the helm's reason with a
-//!   Retry that reads again ([`Catalog::state`]). A credential added in Settings → Credentials while the form stays
-//!   open shows at its next opening.
+//!   Retry that reads again ([`Catalog::state`]), beside the last list if there is one. A recipe editor left open in
+//!   Settings reads it again whenever Recipes is shown, so a credential added in Settings → Credentials meanwhile is
+//!   on offer. The other forms show it at their next opening.
 //! - **A missing choice stays visible.** A name the catalog does not list (deleted since, or never of that kind) stays
 //!   the picker's choice, labelled "(unavailable)", with a line saying to choose another, until the user does
 //!   ([`picker`], [`missing_line`]). The helm refuses a save naming a missing or wrong-kind credential, so nothing here
@@ -131,7 +132,7 @@ pub(crate) struct CatalogIds {
 impl Catalog {
     /// Read the catalog for the view `V` that holds this catalog where `field` reaches it; the answer replaces what the
     /// pickers offer, or records why it failed, and redraws the view. A failure from an earlier read is cleared as this
-    /// one is sent, so Retry shows the loading line again.
+    /// one is sent, so Retry shows the loading line again, or, when an earlier read left a list, just that list.
     pub(crate) fn read<V: 'static>(
         view: &mut V,
         field: fn(&mut V) -> &mut Catalog,

@@ -28,7 +28,8 @@ What Settings, Add host and Host settings may rely on from the Credentials secti
 ## Summary
 
 - R-C5M7F: The metadata-only credential catalog reader also feeds the credential pickers in Settings, Add host and an
-  ordinary SSH host's Host settings, whether or not Credentials is mounted; a failed refresh keeps the last good list.
+  ordinary SSH host's Host settings, whether or not Credentials is mounted. A recipe editor open in Settings reads it
+  again whenever Recipes is shown; a failed refresh keeps the last good list.
 
 ## Rules
 
@@ -36,6 +37,12 @@ What Settings, Add host and Host settings may rely on from the Credentials secti
 
 The metadata-only credential catalog reader also populates the endpoint pickers in Settings and in Add host, and the
 GitHub token and endpoint token pickers of an ordinary SSH host's Credentials section in Host settings (R-WTKZZ),
-independently of whether the Credentials section of Settings is mounted. A failed refresh keeps the last good list.
+independently of whether the Credentials section of Settings is mounted. A recipe editor left open in Settings reads the
+catalog again whenever Recipes is shown, so a credential added or removed meanwhile shows there; the draft and its
+chosen names stay as they are. A failed refresh keeps the last good list.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::returning_to_an_open_editor_offers_a_credential_added_meanwhile,
+test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::returning_to_an_open_editor_marks_a_credential_removed_meanwhile,
+test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::a_failed_read_on_return_keeps_the_offered_credentials,
+review

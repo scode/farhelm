@@ -1100,7 +1100,8 @@ impl SettingsDialog {
     /// showing Tensorlake makes it the first time, over the same account, read then if no section has yet and not
     /// again, as the old account was read once per opening (a refused Create SSH key reads it once more right away,
     /// [`tensorlake_ssh_key`]); showing Recipes makes it the first time, over the same account, read then if no
-    /// section has yet.
+    /// section has yet, and later has a recipe editor left open read the credentials again, since they may have changed
+    /// on Credentials meanwhile.
     fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_on = None;
         self.close_scroll = None;
@@ -1166,13 +1167,16 @@ impl SettingsDialog {
             self.tensorlake_section = Some(view);
         }
         if section == Section::Recipes {
-            if self.recipes.is_none() {
-                // Whether a key is saved comes from the account Credentials and Tensorlake share ([`recipes`]).
-                let account = self
-                    .tensorlake
-                    .get_or_insert_with(|| cx.new(TensorlakeAccount::new))
-                    .clone();
-                self.recipes = Some(cx.new(|cx| recipes::Recipes::new(account, window, cx)));
+            match &self.recipes {
+                Some(recipes) => recipes.update(cx, |recipes, cx| recipes.shown_again(cx)),
+                None => {
+                    // Whether a key is saved comes from the account Credentials and Tensorlake share ([`recipes`]).
+                    let account = self
+                        .tensorlake
+                        .get_or_insert_with(|| cx.new(TensorlakeAccount::new))
+                        .clone();
+                    self.recipes = Some(cx.new(|cx| recipes::Recipes::new(account, window, cx)));
+                }
             }
         } else if let Some(recipes) = &self.recipes {
             // Undrawn from now on: it must not keep holding the running pulse ([`recipes::Recipes::hidden`]).
