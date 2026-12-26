@@ -65,7 +65,7 @@ pub(super) mod prepared;
 
 pub(in crate::settings) use build::BuildAction;
 pub(crate) use build::{
-    SnapshotBuild, Surface, building_now, recipe_work, refusal_line, settle_refusals,
+    ShownBuilds, SnapshotBuild, Surface, building_now, recipe_work, refusal_line, settle_refusals,
 };
 pub(in crate::settings) use editor::Host;
 pub(crate) use editor::{Departed, Departure, Editor};
@@ -532,8 +532,8 @@ impl Recipes {
     }
 
     /// Build, Rebuild or Retry for the recipe `name`. What the store and the account say as it is pressed can refuse it,
-    /// but whether it may replace a snapshot also follows the pressed row: `shown_missing` is whether that row was drawn
-    /// with no snapshot ([`SnapshotBuild::start`]).
+    /// but whether it may replace a snapshot also follows the pressed row: `shown_missing` is whether that row was shown
+    /// with no snapshot ([`ShownBuilds::pressed`]).
     fn build(&mut self, name: &str, shown_missing: bool, cx: &mut Context<Self>) {
         let Some(recipe) = catalog(cx)
             .and_then(|catalog| catalog.rows.into_iter().find(|recipe| recipe.name == name))
@@ -643,15 +643,13 @@ impl Recipes {
 
     /// One recipe's row (`.recipe-row`): its name, summary, per-place lines from the pushed `places`, snapshot status,
     /// prepared-snapshot line, the build it offers, and the helm's words for its last refused build or rebuild.
-    /// `pulse` is the running pulse's opacity now, `now` the viewer's time in seconds since the epoch, for the prepared
-    /// line's ages, and `zone` the viewer's, for the times it gives.
+    /// `time` is the frame's clock and pulse, and `builds` its build buttons.
     fn row(
         &self,
         view: &RecipeView,
         places: &places::Places,
-        pulse: f32,
-        now: Option<i64>,
-        zone: Zone,
+        time: places::RowTime,
+        builds: &ShownBuilds,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let palette = theme::palette(cx);
@@ -730,28 +728,21 @@ impl Recipes {
                             .text_color(theme::color(palette.fg_1))
                             .child(summary_line(view).sentence(format!("recipe-{name}-summary"))),
                     )
-                    .children(self.place_lines(
-                        view,
-                        places,
-                        in_flight,
-                        places::RowTime { pulse, now, zone },
-                        cx,
-                    ))
+                    .children(self.place_lines(view, places, in_flight, time, builds, cx))
                     .children(refused),
             )
             .child(edit)
     }
 
     /// The rows, the empty line or the loading line, whichever the pushed `catalog` calls for. A catalog the helm could
-    /// not read with no rows to keep draws none of them: its reason, drawn below, is the whole story. `zone` is the
-    /// viewer's, read once for the draw.
+    /// not read with no rows to keep draws none of them: its reason, drawn below, is the whole story. `time` and `builds`
+    /// are as for [`Recipes::row`].
     fn listing(
         &self,
         catalog: Option<&Catalog>,
         places: &places::Places,
-        pulse: f32,
-        now: Option<i64>,
-        zone: Zone,
+        time: places::RowTime,
+        builds: &ShownBuilds,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         const LOADING: &str = "Loading recipes…";
@@ -779,7 +770,7 @@ impl Recipes {
                     catalog
                         .rows
                         .iter()
-                        .map(|view| self.row(view, places, pulse, now, zone, cx)),
+                        .map(|view| self.row(view, places, time, builds, cx)),
                     cx,
                 )
                 .id("recipes-list")
@@ -884,6 +875,9 @@ impl Render for Recipes {
             self.pulse.as_ref().map_or(0, |pulse| pulse.step(cx)),
             palette.status_pulse_min,
         );
+        // Before the rows, whose buttons' handlers carry it.
+        let builds = self.shown_builds(shown, &places, zone, window, cx);
+        let time = places::RowTime { pulse, now, zone };
         let section = div()
             .id("recipes")
             .role(Role::Region)
@@ -919,7 +913,7 @@ impl Render for Recipes {
                 Some(new_recipe.into_any_element()),
                 cx,
             ))
-            .children(self.listing(catalog.as_ref(), &places, pulse, now, zone, cx))
+            .children(self.listing(catalog.as_ref(), &places, time, &builds, cx))
             .children(self.read_failure(catalog.as_ref(), &places, cx))
     }
 }

@@ -28,7 +28,10 @@ use crate::host_text::tests::{painted_words, paints_isolated};
 use crate::local_time::{self, Zone};
 use crate::operations::{OpKey, Work};
 use crate::session;
-use crate::test_support::{advance, click, frame, meta, settle};
+use crate::test_support::{
+    advance, center, click, click_before_redraw, focused_id, frame, keys, meta, settle,
+    show_next_frame,
+};
 
 // ---- A row's words, from its view alone ---------------------------------------------------------------------------
 
@@ -1209,6 +1212,7 @@ fn retry_replaces_a_snapshot_only_when_the_recipe_has_one(cx: &mut TestAppContex
 fn a_build_pressed_as_another_finishes_never_rebuilds(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
     show_recipes(&mut helm, cx, true);
+    show_next_frame(cx);
     let build = crate::test_support::center(cx, "recipe-build-rust-dev");
     let finished =
         farhelm_helm_client::collections::decode_changes(places_changes(vec![account_place(
@@ -1237,6 +1241,173 @@ fn a_build_pressed_as_another_finishes_never_rebuilds(cx: &mut TestAppContext) {
             .collect::<Vec<_>>(),
         [("/api/tensorlake/recipes/rust-dev/build", None)]
     );
+}
+
+/// A rebuild bills, and the button that asks for it can take the place of Build under a key already on its way: GPUI
+/// draws the frame with the new button before it handles the key, but the user has not seen it (R-DT3YT, R-TS3VJ).
+///
+/// Specified: with focus on Build, the finished snapshot arrives and the button is drawn as Rebuild, not shown yet. A
+/// raw Enter and Space then send nothing, and nothing is sent later on their behalf. Once the frame is shown, Enter
+/// sends the rebuild.
+#[gpui::test]
+fn a_rebuild_drawn_but_not_yet_shown_takes_no_key(cx: &mut TestAppContext) {
+    const BUTTON: &str = "recipe-build-rust-dev";
+    let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+    show_recipes(&mut helm, cx, true);
+    for _ in 0..60 {
+        if focused_id(cx).as_deref() == Some(BUTTON) {
+            break;
+        }
+        keys(cx, "tab");
+    }
+    show_next_frame(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(BUTTON),
+        "the premise: Tab reaches Build"
+    );
+
+    push(&mut helm, vec![entry("rust-dev", idle(), snapshot())]);
+    settle(cx);
+    assert_eq!(
+        label_of(cx, BUTTON).as_deref(),
+        Some("Rebuild snapshot for rust-dev"),
+        "the premise: Rebuild is drawn"
+    );
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(BUTTON),
+        "the premise: with the focus"
+    );
+    // Raw input: `keys` shows a frame first and would close the gap under test.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("space");
+    settle(cx);
+    assert_eq!(sent(&mut helm), [], "keys aimed at Build rebuilt nothing");
+    show_next_frame(cx);
+    assert_eq!(sent(&mut helm), [], "and are not repeated once it is shown");
+
+    keys(cx, "enter");
+    assert_eq!(
+        sent(&mut helm)
+            .iter()
+            .map(|command| (command.path.as_str(), command.body.clone()))
+            .collect::<Vec<_>>(),
+        [("/api/tensorlake/recipes/rust-dev/build", None)]
+    );
+}
+
+/// The button can go down on Build and come up after the finished snapshot has turned it into Rebuild, which is then on
+/// screen, so checking only at the release would start a rebuild the user never chose (R-DT3YT). Specified: with the
+/// mouse button held on Build, the snapshot arrives and Rebuild is shown under the pointer. The release sends nothing,
+/// and a new click sends the rebuild.
+#[gpui::test]
+fn a_click_held_while_build_becomes_rebuild_builds_nothing(cx: &mut TestAppContext) {
+    const BUTTON: &str = "recipe-build-rust-dev";
+    let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+    show_recipes(&mut helm, cx, true);
+    show_next_frame(cx);
+    // The finished snapshot adds a line above the button, so only the lower edge of Build is still on the button then.
+    let build = crate::test_support::bounds(cx, BUTTON);
+    let at = gpui::point(build.center().x, build.bottom() - gpui::px(2.0));
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    push(&mut helm, vec![entry("rust-dev", idle(), snapshot())]);
+    settle(cx);
+    show_next_frame(cx);
+    assert_eq!(
+        label_of(cx, BUTTON).as_deref(),
+        Some("Rebuild snapshot for rust-dev"),
+        "the premise: Rebuild is on screen"
+    );
+    let rebuild = crate::test_support::bounds(cx, BUTTON);
+    assert!(
+        rebuild.contains(&at),
+        "the premise: under the pointer: {rebuild:?}, Build was {build:?}"
+    );
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(sent(&mut helm), [], "the click began on Build");
+
+    click(cx, BUTTON);
+    let rebuild = sent(&mut helm);
+    assert_eq!(rebuild.len(), 1, "{rebuild:?}");
+    assert_eq!(rebuild[0].path, "/api/tensorlake/recipes/rust-dev/build");
+    assert_eq!(rebuild[0].body, None);
+}
+
+/// A recipe without a build button still takes room, so when another client deletes it, the build buttons below move up
+/// and a press aimed at one can land on another (R-DT3YT). Specified: "api", whose container base has no build, is
+/// deleted above rust-dev, and nothing about rust-dev changes. Enter on its focused Build sends nothing until the frame
+/// with the moved row is shown; then it builds.
+#[gpui::test]
+fn a_row_without_a_build_that_goes_holds_back_the_builds_below(cx: &mut TestAppContext) {
+    const BUTTON: &str = "recipe-build-rust-dev";
+    let mut api = entry("api", idle(), Value::Null);
+    api["base"] = json!({
+        "kind": "container_image", "reference": "example.test/dev:latest", "user": "dev",
+    });
+    let rust = entry("rust-dev", idle(), Value::Null);
+    let (mut helm, cx) = open_with(cx, vec![api, rust.clone()]);
+    show_recipes(&mut helm, cx, true);
+    assert!(
+        !drawn(cx, "recipe-build-api") && drawn(cx, "recipe-edit-api"),
+        "the premise: api is listed without a build"
+    );
+    for _ in 0..60 {
+        if focused_id(cx).as_deref() == Some(BUTTON) {
+            break;
+        }
+        keys(cx, "tab");
+    }
+    show_next_frame(cx);
+    let before = center(cx, BUTTON);
+
+    push(&mut helm, vec![rust]);
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some(BUTTON), "the premise");
+    assert!(center(cx, BUTTON).y < before.y, "the premise: it moved up");
+    // Raw input: `keys` shows a frame first and would close the gap under test.
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(sent(&mut helm), [], "the moved row was not shown yet");
+
+    keys(cx, "enter");
+    one_build(&mut helm, "rust-dev");
+}
+
+/// A list that was on screen before says nothing about what is on screen now: another page was. So what its buttons
+/// were last shown as must not outlive the page (R-DT3YT). Specified: Recipes is shown, then Sessions, then Recipes
+/// again with nothing changed. A click where Build is drawn, before that frame is shown, sends nothing; once it is
+/// shown, the same click builds.
+#[gpui::test]
+fn builds_drawn_again_after_another_page_take_no_press_until_shown(cx: &mut TestAppContext) {
+    const BUTTON: &str = "recipe-build-rust-dev";
+    let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+    show_recipes(&mut helm, cx, true);
+    show_next_frame(cx);
+    let at = center(cx, BUTTON);
+    click(cx, section_button(Section::Sessions));
+    show_next_frame(cx);
+    assert!(!drawn(cx, BUTTON), "the premise: another page is shown");
+
+    cx.update(|window, cx| {
+        let dialog =
+            crate::layers::last_opened::<super::SettingsDialog>(cx).expect("Settings is open");
+        dialog.update(cx, |dialog, cx| dialog.show(Section::Recipes, window, cx));
+        window.draw(cx).clear(cx);
+        click_before_redraw(at, window, cx);
+    });
+    settle(cx);
+    assert_eq!(sent(&mut helm), [], "the unshown Build took no press");
+    show_next_frame(cx);
+    assert_eq!(
+        center(cx, BUTTON),
+        at,
+        "the premise: the click was on Build"
+    );
+
+    click(cx, BUTTON);
+    one_build(&mut helm, "rust-dev");
 }
 
 /// A refused build must say why where the user pressed it, in the helm's words, or the press looks lost; and it must
