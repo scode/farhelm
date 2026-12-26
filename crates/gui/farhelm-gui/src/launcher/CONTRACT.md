@@ -15,6 +15,11 @@ reason = "module file beside its directory"
 file = "INTERNALS.md"
 kind = "summary"
 reason = "folder, host-picker, options, footer, search and launch rule summaries exceed the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "The focus rule for disappearing Settings buttons (R-FSGZE) and its test references take the file past 20 KB. The setup line, refusal and snapshot rows share one focus target, so the rule belongs with the launcher."
 +++
 
 # Session launcher: contract

@@ -61,9 +61,11 @@ pub(super) struct RecipeBuilds {
     /// The recipes whose rows the last frame drew and no push has taken away since, so a push can tell that one of them
     /// is about to go.
     drawn: Vec<String>,
-    /// Whether a drawn row has gone since the launcher opened. The Settings button then stays without any row, because
-    /// it is where focus goes when a row takes it along.
-    row_went: bool,
+    /// Groups the build buttons without adding a Tab stop. A push can complete a build in the same frame
+    /// that a template removes an unrelated focused control.
+    rows: FocusHandle,
+    /// Keep a safe landing even with every snapshot ready, once a build row or a Settings button goes away.
+    keep_open_settings: bool,
     /// The Settings button's focus, where closing Settings returns.
     open_settings: FocusHandle,
     _pushed: session::ObservingCurrent,
@@ -86,15 +88,18 @@ impl RecipeBuilds {
             building: settings::recipes_building_now(cx),
             followed: BTreeSet::new(),
             drawn: Vec::new(),
-            row_went: false,
+            rows: cx.focus_handle(),
+            keep_open_settings: false,
             open_settings: cx.focus_handle().tab_stop(true),
             _pushed: session::observe_current(cx, move |launcher: &mut Launcher, cx| {
                 settings::settle_recipe_refusals(&mut launcher.recipe_builds.building, cx);
                 settings::lingering::settle_refusals(cx);
                 launcher.a_build_row_went(window, cx);
+                launcher.check_settings_buttons(window, cx);
             }),
-            _settings_closed: cx
-                .observe_global::<settings::Closings>(|launcher, cx| launcher.settings_closed(cx)),
+            _settings_closed: cx.observe_global::<settings::Closings>(move |launcher, cx| {
+                launcher.settings_closed(window, cx)
+            }),
         }
     }
 }
@@ -159,16 +164,11 @@ impl Launcher {
     /// finger on the key that launches from almost everything near the row, and a build must never lead to a launch
     /// (R-X40DV).
     ///
-    /// The mark is taken now, not when the user pressed Build, minutes ago. This never takes focus from a control that
-    /// is still there, so whatever they did since cannot make it wrong, and the coordinator drops it after one frame.
-    ///
-    /// The window holds one such preference and a newer one replaces it, so this speaks up once per row and asks for it
-    /// only while this launcher is the layer in front. A covered launcher still gets every push, and must not replace
-    /// what the dialog in front asked for. It asks instead that closing the dialog or menu over it not leave focus to
-    /// chance if the row is where focus came from ([`layers::return_instead_to`]): Settings opened while a build runs is
-    /// the likely case. A launcher hidden for its launch has no open layer, and asks for nothing.
+    /// Only ask once per row. A later push unrelated to the build shouldn't replace another recovery preference.
     fn a_build_row_went(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
-        if self.recipe_builds.drawn.is_empty() {
+        // Switching away from New sandbox retires the whole section. A push before the next draw must
+        // leave the template's choice of focus intact (R-ESBSE).
+        if self.recipe_builds.drawn.is_empty() || self.build_notice().is_none() {
             return;
         }
         let offered = self.missing_builds(cx);
@@ -179,17 +179,52 @@ impl Launcher {
         if self.recipe_builds.drawn.len() == before {
             return;
         }
-        self.recipe_builds.row_went = true;
-        cx.notify();
+        self.prefer_safe_control(window, cx);
+    }
+
+    /// The same gate for drawing the snapshot section and offering its Settings button as a focus target.
+    fn build_notice(&self) -> Option<&'static str> {
+        ProviderUi(self.draft.target.as_ref()?.provider()).build_notice()
+    }
+
+    /// A template that keeps New sandbox cannot remove Build or the account setup line. If one of those
+    /// loses focus before the next draw, an update did it (R-X40DV). The update and a template waiting
+    /// for the catalog can arrive in either order, so both use the same test before naming a fallback.
+    pub(super) fn template_keeps_build_controls(&self, window: &Window, cx: &App) -> bool {
+        self.build_notice().is_some()
+            && (self.open_setup.is_focused(window)
+                || self.recipe_builds.rows.contains_focused(window, cx))
+    }
+
+    /// A build or Settings button is going away. Prefer a control whose Enter cannot start billed work, but only if
+    /// focus actually loses its control. This leaves a click that didn't focus the button alone, as well as anyone
+    /// who moved elsewhere while waiting for the helm. The mark dates the removal, which can be minutes after Build.
+    ///
+    /// While covered, name a fallback for the return instead (R-RW94D). A launcher hidden for its own launch has
+    /// no open layer and asks for nothing.
+    pub(super) fn prefer_safe_control(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
         let Some(layer) = self.layer else {
             return;
         };
-        let (settings, now) = (self.recipe_builds.open_settings.clone(), Mark::take(cx));
+        let builds = self.build_notice().is_some();
+        let target = if builds {
+            self.recipe_builds.keep_open_settings = true;
+            &self.recipe_builds.open_settings
+        } else {
+            &self.cancel_focus
+        };
+        cx.notify();
         let _ = window.update(cx, |_, window, cx| {
             if layers::top_layer(window, cx) == Some(layer) {
-                focus::recover_in_layer_to(&settings, &now, window, cx);
+                // Leave the template's preference alone for controls it could have removed (R-ESBSE).
+                if self.drawn_revision != self.template_revision
+                    && !self.template_keeps_build_controls(window, cx)
+                {
+                    return;
+                }
+                focus::recover_in_layer_to(target, &Mark::take(cx), window, cx);
             } else {
-                layers::return_instead_to(layer, &settings, window, cx);
+                layers::return_instead_to(layer, target, window, cx);
             }
         });
     }
@@ -213,7 +248,7 @@ impl Launcher {
     }
 
     /// The builds New sandbox offers, under its environment notice, and a line for each build that finished while the
-    /// launcher showed it. `None` when there is nothing to build and no row has gone. Call it in every frame, so the
+    /// launcher showed it. Keep the Settings button alone when needed for focus recovery. Call it in every frame, so the
     /// pulse goes when the rows do.
     pub(super) fn recipe_builds(
         &mut self,
@@ -239,10 +274,9 @@ impl Launcher {
                 .filter(|(_, build)| build.building())
                 .map(|(name, _)| name.clone()),
         );
-        let target = self.draft.target.as_ref()?;
-        let notice = ProviderUi(target.provider()).build_notice()?;
+        let notice = self.build_notice()?;
         let finished = self.finished_builds(cx);
-        if builds.is_empty() && finished.is_empty() && !self.recipe_builds.row_went {
+        if builds.is_empty() && finished.is_empty() && !self.recipe_builds.keep_open_settings {
             return None;
         }
         let pulse = pulse_opacity(
@@ -283,7 +317,7 @@ impl Launcher {
                     )
                 }))
                 .child(
-                    div()
+                    focus::track(div(), &self.recipe_builds.rows, focus::OnPress::Keep)
                         .id("launcher-recipe-builds")
                         .role(Role::List)
                         .aria_label("Recipes without a snapshot")

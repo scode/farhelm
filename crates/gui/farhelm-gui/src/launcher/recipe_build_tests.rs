@@ -548,7 +548,7 @@ fn a_blocked_build_leads_to_settings_and_notices_the_fix(cx: &mut TestAppContext
 /// visit to notice the fix. Specified, with no API key: the line stands above the snapshot builds. Pressed from the
 /// keyboard, its button opens Settings on Tensorlake with focus on the API key field (R-9BKQW); closing Settings
 /// returns focus to the button and reads the account again; and once that read shows both keys, the line goes (`ready`
-/// has a snapshot) and focus moves to the closest control left, still in the launcher. Clicked under the macOS rule,
+/// has a snapshot) and focus goes to Open Settings → Recipes, since the closest control would bill. Under the macOS rule,
 /// where the click leaves focus in the command field, closing Settings leaves it there too. Nothing is billed and the
 /// draft is unchanged throughout.
 #[gpui::test]
@@ -607,7 +607,7 @@ fn the_setup_button_leads_to_settings_and_gives_focus_back(cx: &mut TestAppConte
         assert!(!drawn(cx, "launcher-setup-line"));
         assert!(any_open(cx), "the launcher is still open");
         if by_keyboard {
-            assert_eq!(focused_id(cx).as_deref(), Some(BUILD));
+            assert_eq!(focused_id(cx).as_deref(), Some("launcher-open-recipes"));
         } else {
             assert!(at_start(cx), "{:?}", focused_id(cx));
         }

@@ -1035,6 +1035,9 @@ retired: R-KCWCF
   asked: the triage outcome was recorded because R-2ZY9Q already promised the announcement, which the status role never
   made. A refusal beside a direct agent's prompt was not part of the outcome and stays readable only. Source: the same
   outcome and plan.
+- 2026-12-26 (R-X40DV, R-9BKQW): in the `launcher-focus-and-custom-id` plan the maintainer chose to keep **Open Settings
+  → Recipes** in New sandbox when the Settings button that held focus goes away, and return to **Cancel** elsewhere. The
+  nearest control could start a billed build or launch on another Enter.
 
 ## Durability and upgrades
 

@@ -1541,7 +1541,8 @@ fn ready_sized(cpus: u32, disk_gb: u32) -> Value {
 /// reason would send them looking again. Specified, for each reason that names a setting: after a press, the alert's
 /// button names the page; pressing it opens Settings on that page with focus on the control; Escape returns to the
 /// launcher, on the button while it is still there, with the draft as it was and nothing billed; and once the setting is
-/// right the refusal is gone, without the launcher being reopened.
+/// right the refusal is gone, without the launcher being reopened. Whether closing Settings itself, the account read
+/// or a recipe push removes the button, another Enter must be safe.
 #[gpui::test]
 fn a_refusals_button_opens_the_setting_it_names(cx: &mut TestAppContext) {
     let ready = || sandbox_place("ready", 2, false);
@@ -1620,6 +1621,7 @@ fn a_refusals_button_opens_the_setting_it_names(cx: &mut TestAppContext) {
         if words == NO_DETAILS {
             // Nothing rechecks this one, so closing Settings drops it, button and all.
             assert_eq!(shown_refusal(cx), None, "{words}");
+            assert_eq!(focused_id(cx).as_deref(), Some("launcher-open-recipes"));
         } else {
             // Nothing is fixed yet, and the account's new read is still out.
             assert_eq!(shown_refusal(cx).as_deref(), Some(words));
@@ -1640,8 +1642,220 @@ fn a_refusals_button_opens_the_setting_it_names(cx: &mut TestAppContext) {
         settle(cx);
         assert_eq!(shown_refusal(cx), None, "{words}: fixed, and noticed");
         assert_eq!(cx.debug_bounds(FIX), None, "{words}");
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("launcher-open-recipes"),
+            "{words}"
+        );
         assert_eq!(draft(cx), before, "{words}");
     }
+}
+
+/// Apply a channel push inside the caller's update. GPUI draws dirty windows at the end of each test update.
+fn push_before_redraw(cx: &mut gpui::App, push: CollectionChanges) {
+    let store = crate::session::current_store(cx).unwrap();
+    let changes = farhelm_helm_client::collections::decode_changes(push).unwrap();
+    store.update(cx, |store, cx| store.apply(&changes, cx));
+}
+
+/// A successful save can close Settings immediately after its push. Queue the dismissal behind the store
+/// notification so observers see the covered launcher, but the launcher has no frame to draw its fallback yet.
+pub(super) fn push_and_close_settings(cx: &mut VisualTestContext, push: CollectionChanges) {
+    cx.update(|window, cx| {
+        push_before_redraw(cx, push);
+        let handle = window.window_handle();
+        cx.defer(move |cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    assert!(crate::layers::dismiss_top(window, cx))
+                })
+                .unwrap();
+        });
+    });
+    settle(cx);
+}
+
+/// A template clears the refusal while a build finishes. Search is right for a control the template took away,
+/// but losing focus on Build to Launch could bill the user on the next Enter.
+#[gpui::test]
+fn a_push_does_not_replace_a_templates_focus_choice(cx: &mut TestAppContext) {
+    // A template can also remove the entire snapshot section, including a still-unbuilt recipe.
+    const BUILD: &str = "launcher-recipe-build-plain";
+    for (change_host, focus, push_first) in [
+        (false, FIX, false),
+        (true, FIX, false),
+        (false, BUILD, false),
+        (true, BUILD, false),
+        (false, BUILD, true),
+        (true, BUILD, true),
+    ] {
+        let mut app = cx.new_app();
+        // Build needs a readable place before it accepts keyboard focus.
+        let mut places = sandbox_place("ready", 2, false);
+        let plain = super::recipe_build_tests::unbuilt_place(
+            "plain",
+            farhelm_proto::recipes::BuildView::Idle,
+        );
+        places.meta = meta(&[plain.key.as_str(), places.entries[0].key.as_str()]);
+        places.entries.insert(0, plain);
+        let (_helm, cx, _) = ready_to_press(&mut app, &usable(), ready_sized(2, 10), places);
+        assert!(test_support::drawn(cx, BUILD));
+        test_support::click(cx, "launcher-launch");
+        assert!(test_support::drawn(cx, FIX));
+        for _ in 0..60 {
+            if focused_id(cx).as_deref() == Some(focus) {
+                break;
+            }
+            test_support::keys(cx, "tab");
+        }
+        assert_eq!(focused_id(cx).as_deref(), Some(focus));
+        let apply = move |window: &mut gpui::Window, cx: &mut gpui::App| {
+            let launcher = super::entry::open_launcher(window, cx).unwrap();
+            launcher.update(cx, |launcher, cx| {
+                launcher.apply_batch(
+                    move |draft, _, _| {
+                        if change_host {
+                            draft.choose_host(0, String::new());
+                        }
+                        draft.edit_command("from-template".into());
+                        Ok(super::view::BatchApplied {
+                            notice: None,
+                            note: None,
+                            template: Some("example".into()),
+                            switched_agent: false,
+                            escalation: None,
+                            folder_set: false,
+                            model_set: false,
+                        })
+                    },
+                    window,
+                    cx,
+                );
+            });
+        };
+        cx.update(|window, cx| {
+            if !push_first {
+                apply(window, cx);
+            }
+            push_before_redraw(
+                cx,
+                CollectionChanges {
+                    collection: Collection::Recipes,
+                    meta: meta(&["plain", "ready"]),
+                    upsert: vec![KeyedEntry {
+                        key: "plain".into(),
+                        value: built_json("plain"),
+                    }],
+                    remove: Vec::new(),
+                },
+            );
+            if push_first {
+                // Model a batch released by a catalog reply after the store notification. No intervening
+                // input, so its mark is still current. Both preferences compete for the same redraw.
+                let handle = window.window_handle();
+                cx.defer(move |cx| {
+                    handle
+                        .update(cx, |_, window, cx| apply(window, cx))
+                        .unwrap();
+                });
+            }
+        });
+        settle(cx);
+        assert_eq!(draft(cx).command.command, "from-template");
+        assert!(!test_support::drawn(cx, FIX));
+        assert!(!test_support::drawn(cx, BUILD));
+        if focus == BUILD && !change_host {
+            assert_eq!(focused_id(cx).as_deref(), Some("launcher-open-recipes"));
+        } else {
+            assert!(view_tests::search_focused(cx), "{:?}", focused_id(cx));
+        }
+    }
+}
+
+/// With all snapshots built there is normally no Recipes button to return to. A size correction can arrive while
+/// Settings covers the launcher or just before a saving close, with no frame to draw that button first. Both paths
+/// must leave Enter on Recipes. A click that left focus on the command field must still return there.
+#[gpui::test]
+fn a_recipe_fix_under_settings_keeps_enter_off_launch(cx: &mut TestAppContext) {
+    for (same_tick, click_focuses) in [(false, true), (true, true), (false, false)] {
+        let mut app = cx.new_app();
+        let mut recipes = catalog();
+        recipes.entries.retain(|entry| entry.key == "ready");
+        recipes.meta = meta(&["ready"]);
+        let (mut helm, cx) = window_with_more(
+            &mut app,
+            command_draft(),
+            fixture_hosts(&[0, 1, 2]),
+            plain_preferences(),
+            vec![recipes, sandbox_place("ready", 2, false)],
+        );
+        answer_with(&mut helm, cx, Some(&usable()), |_| false);
+        pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+        assert_eq!(draft(cx).target, Some(sandbox("ready")));
+        let change = |recipe| CollectionChanges {
+            collection: Collection::Recipes,
+            meta: meta(&["ready"]),
+            upsert: vec![KeyedEntry {
+                key: "ready".into(),
+                value: recipe,
+            }],
+            remove: Vec::new(),
+        };
+        helm.push(change(ready_sized(2, 10)));
+        settle(cx);
+        test_support::click(cx, "launcher-launch");
+        assert!(shown_refusal(cx).is_some_and(|words| words.contains("Snapshot needs")));
+        if !click_focuses {
+            view_tests::click_in_body(cx, "launcher-command");
+            assert!(view_tests::command_focused(cx));
+            cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+        }
+        test_support::click(cx, FIX);
+        answer_with(&mut helm, cx, Some(&usable()), |_| false);
+        assert!(focus_in(cx, "recipe-edit-ready"));
+        assert!(test_support::drawn(cx, FIX));
+        assert!(!test_support::drawn(cx, "launcher-open-recipes"));
+
+        let corrected = change(built_json("ready"));
+        if same_tick {
+            push_and_close_settings(cx, corrected);
+        } else {
+            helm.push(corrected);
+            settle(cx);
+            assert!(!test_support::drawn(cx, FIX));
+            assert!(name_of(cx, "settings-heading").is_some());
+            test_support::keys(cx, "escape");
+        }
+        assert_eq!(name_of(cx, "settings-heading"), None);
+        assert_eq!(shown_refusal(cx), None);
+        if click_focuses {
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some("launcher-open-recipes"),
+                "same tick: {same_tick}"
+            );
+        } else {
+            assert!(view_tests::command_focused(cx));
+        }
+    }
+}
+
+/// The account can answer after the user has resumed editing. Removing the setup line must leave the caret there.
+#[gpui::test]
+fn a_late_account_fix_leaves_focus_in_the_command(cx: &mut TestAppContext) {
+    let unset = account(false, SshKeyStatus::NotCreated);
+    let (mut helm, cx) = opened(cx, &unset);
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    view_tests::click_in_body(cx, "launcher-open-setup");
+    answer_with(&mut helm, cx, Some(&unset), |_| false);
+    assert!(focus_in(cx, "tensorlake-key"));
+    test_support::keys(cx, "escape");
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-open-setup"));
+    view_tests::click_in_body(cx, "launcher-command");
+    assert!(view_tests::command_focused(cx));
+    answer_with(&mut helm, cx, Some(&usable()), |_| false);
+    assert!(!test_support::drawn(cx, "launcher-open-setup"));
+    assert!(view_tests::command_focused(cx));
 }
 
 /// R-9BKQW: a button that leads nowhere useful is worse than none, since the user spends a trip finding that out.

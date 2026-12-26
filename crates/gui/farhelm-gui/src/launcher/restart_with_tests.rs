@@ -449,7 +449,7 @@ const FIX: &str = "launcher-refusal-fix";
 /// while an edited Restart with is open; pressing Restart shows the reason, which quotes the checkbox by its name, with
 /// a button; the button opens that agent's page with focus on "Supports session resumption"; turning it on there and
 /// saving sends one update of the registration; and back in Restart with, still open with its edit, the refusal and
-/// its button are gone and Restart is ready. No restart is sent.
+/// its button are gone and Restart is ready. Focus returns to Cancel so another Enter cannot restart the session.
 #[gpui::test]
 fn turning_resumption_back_on_from_the_refusal_readies_restart_with(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with_acme(cx);
@@ -502,9 +502,15 @@ fn turning_resumption_back_on_from_the_refusal_readies_restart_with(cx: &mut Tes
     helm.reply(save, 200, Some(body));
     settle(cx);
 
+    assert!(name_of(cx, "settings-heading").is_some());
+    assert!(
+        !test_support::drawn(cx, FIX),
+        "the push took the button away under Settings"
+    );
     keys(cx, "escape");
     assert_eq!(name_of(cx, "settings-heading"), None, "Settings closed");
     assert!(any_open(cx), "Restart with is still open");
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-cancel"));
     assert_eq!(shown_refusal(cx), None, "the fix was noticed");
     assert!(!test_support::drawn(cx, FIX));
     assert_eq!(draft(cx), before);
@@ -590,6 +596,89 @@ fn a_deleted_agents_refusal_leads_to_add_custom_agent(cx: &mut TestAppContext) {
         assert_eq!(shown_refusal(cx), refused, "{words}: nothing was fixed");
         assert_eq!(draft(cx), before, "{words}");
         assert!(restarts(&mut helm, cx).is_empty(), "{words}");
+    }
+}
+
+/// The Command tab checks the registration cached on the draft. A push restoring it must redirect focus to Cancel
+/// even before the next render refreshes that cache. An import can hide the refusal for a frame first, while it
+/// holds the host registry, without changing where closing Settings would return focus.
+#[gpui::test]
+fn restoring_a_commands_agent_under_settings_returns_to_cancel(cx: &mut TestAppContext) {
+    #[derive(Debug)]
+    enum Timing {
+        BeforeRedraw,
+        AfterRedraw,
+        DuringImport,
+    }
+    for timing in [
+        Timing::BeforeRedraw,
+        Timing::AfterRedraw,
+        Timing::DuringImport,
+    ] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with_acme(&mut app);
+        let command = json!({
+            "kind": "command", "command": "acme-code {farhelm_args}", "yolo": false,
+            "agent": "custom", "custom_agent": "acme-code",
+            "resume": "acme-code --resume {conversation} {farhelm_args}",
+        });
+        helm.push(a_runs_acme(command, "resume"));
+        settle(cx);
+        assert!(restart_with(cx, "a"));
+        edit_draft(cx, |draft| {
+            draft.edit_command("acme-code --fast {farhelm_args}".into())
+        });
+        helm.push(CollectionChanges {
+            collection: Collection::CustomAgents,
+            meta: test_support::meta(&[]),
+            upsert: vec![],
+            remove: vec!["acme-code".into()],
+        });
+        settle(cx);
+        test_support::click(cx, "launcher-launch");
+        assert!(test_support::drawn(cx, FIX));
+        test_support::click(cx, FIX);
+        assert!(restarts(&mut helm, cx).is_empty());
+        assert!(focus_in(cx, "custom-agent-name"));
+        assert!(test_support::drawn(cx, FIX));
+        match timing {
+            Timing::BeforeRedraw => {
+                super::sandbox_view_tests::push_and_close_settings(cx, acme_registered(true));
+            }
+            Timing::AfterRedraw | Timing::DuringImport => {
+                let operations = cx.update(|_, cx| crate::session::current_operations(cx).unwrap());
+                let key = OpKey::config_import();
+                if matches!(timing, Timing::DuringImport) {
+                    cx.update(|_, cx| {
+                        operations
+                            .update(cx, |store, cx| store.hold(&key, Work::ImportConfig, cx))
+                            .unwrap()
+                    });
+                    settle(cx);
+                    assert!(
+                        !test_support::drawn(cx, FIX),
+                        "the import hid the link before the push"
+                    );
+                }
+                helm.push(acme_registered(true));
+                settle(cx);
+                if matches!(timing, Timing::DuringImport) {
+                    cx.update(|_, cx| operations.update(cx, |store, cx| store.release(&key, cx)));
+                    settle(cx);
+                }
+                assert!(name_of(cx, "settings-heading").is_some());
+                assert!(!test_support::drawn(cx, FIX));
+                keys(cx, "escape");
+            }
+        }
+        assert_eq!(name_of(cx, "settings-heading"), None);
+        assert!(!test_support::drawn(cx, FIX));
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("launcher-cancel"),
+            "{timing:?}"
+        );
+        assert!(restarts(&mut helm, cx).is_empty());
     }
 }
 

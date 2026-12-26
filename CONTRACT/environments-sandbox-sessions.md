@@ -31,11 +31,11 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   container-only recipe stays unavailable with its reason and no size. For a missing snapshot, a separate Build snapshot
   or Retry action warns about billing, requires the saved API key and readable SSH key, and starts or joins the Settings
   operation only on explicit activation. Show the same progress, failure and Retry, with a path to Recipes when blocked.
-  Never build on implicit submission, change the target or launch on completion. When a finished build takes its button
-  away, focus goes to the launcher's button to Settings → Recipes, never to Launch, if it was on the build's button or
-  would return there when a dialog or menu over the launcher closes. Recipe choices show the optional display label
-  alongside the immutable name. Before new creation, flag a disk smaller than the snapshot and point to Rebuild
-  snapshot.
+  Never build on implicit submission, change the target or launch on completion. When a finished build loses its button
+  or a Settings update, close or account read (R-9BKQW) removes a Settings button on the setup line or a refusal, keep
+  Open Settings → Recipes even with every snapshot ready. If focus was there or would return there, move it to Open
+  Settings → Recipes, never Build snapshot or Launch. Recipe choices show the optional display label alongside the
+  immutable name. Before new creation, flag a disk smaller than the snapshot and point to Rebuild snapshot.
 - R-DHHS2: New sandbox says in one line which Tensorlake setup is missing and links to Settings → Tensorlake, which
   holds the key-registration command. Farhelm cannot check registration, so once the API key and Farhelm's SSH key are
   there, the line says to register the SSH key until a recipe has a built snapshot.
@@ -275,7 +275,10 @@ first, refresh instead of rebuilding. Check this at admission (R-327ED).
 A finished build takes its button away. If the button had focus, focus goes to the launcher's **Open Settings →
 Recipes** button, which stays, so that pressing Enter once more cannot start a sandbox. The same holds when the build
 finishes behind Settings, or behind another dialog or menu over the launcher, and closing that would have returned focus
-to the button.
+to the button. The same rule covers a Settings button disappearing from the setup line or a refusal alert during the
+updates, close and account read in R-9BKQW. When a template shortcut itself removes the control, R-ESBSE applies. Keep
+**Open Settings → Recipes** even when every snapshot is ready, whether or not the disappearing button held focus. Only
+redirect focus if it would otherwise be lost. Neither **Build snapshot** nor **Launch** is a fallback.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::sandbox_recipes_are_listed_with_their_mark_size_and_refusal,
@@ -287,6 +290,7 @@ test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_snapshot_too_la
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_missing_snapshot_is_built_beside_its_recipe_without_touching_the_draft,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::enter_builds_only_on_the_build_button,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_build_finished_behind_settings_leaves_focus_off_launch,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_recipe_fix_under_settings_keeps_enter_off_launch,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_failed_build_offers_retry_and_a_refusal_says_why,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_blocked_build_leads_to_settings_and_notices_the_fix,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::closing_the_launcher_leaves_the_build_running,
