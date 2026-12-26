@@ -46,10 +46,11 @@ keyboard-focus part, and how a question freezes what it showed is in the prompt'
 - R-SWM7Z: One generic notice covers a reset: "Lost connection to the helm. Anything you did right before may or may not
   have gone through."
 - R-2N7QS: No action tracks its own fate across a reset, and there is no per-action report that an outcome is unknown.
-  One exception: a dictated recording is kept, and says when its upload may have arrived (R-MC1DX).
+  Two exceptions: an attachment upload is reported by file name (detail), and a dictated recording is kept, and says
+  when its upload may have arrived (R-MC1DX).
 - R-YDC47: Work the helm already accepted carries on through a reset, and the session list shows its result.
-- R-EYM56: A file transfer still in flight when the window resets is covered by the generic notice. A dictated recording
-  is kept instead (R-MC1DX).
+- R-EYM56: A file transfer still in flight when the window resets is covered by the generic notice. An attachment upload
+  is also reported by file name (R-2N7QS). A dictated recording is kept instead (R-MC1DX).
 - R-TQH4R: A reset keeps the selected session by id if it still exists, and the app remembers the last terminal chosen
   in each session. Kept dictated recordings stay too (R-3J7J9).
 - R-F15FJ: The window itself, its size included, is outside the reset; settings come back with the rest of what the helm
@@ -208,11 +209,14 @@ test:crates/gui/farhelm-gui/src/session_tests.rs::the_first_connect_posts_no_not
 
 ### R-2N7QS: No per-action fate
 
-Beyond R-SWM7Z: the generic notice is the only report of what a break did to actions in flight. The upload of a dictated
-recording is the exception. The recording is kept, and says when its upload may have arrived (R-MC1DX).
+Beyond R-SWM7Z: the generic notice is the only report of what a break did to actions in flight, with two exceptions. An
+attachment upload the break cut off is also reported after the reset, naming the file and saying whether it was sent
+(`crates/gui/farhelm-gui/src/terminal/INTERNALS.md`, R-6YTCT), because an attachment never disappears silently
+(R-EDBS2). A dictated recording is kept, and says when its upload may have arrived (R-MC1DX).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_tests.rs::a_command_lost_in_a_break_reports_nothing_and_the_notice_covers_it
+test:crates/gui/farhelm-gui/src/session_tests.rs::a_command_lost_in_a_break_reports_nothing_and_the_notice_covers_it,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal
 
 ### R-YDC47: Accepted work is the helm's
 

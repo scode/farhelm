@@ -647,26 +647,6 @@
   100 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## trailing-r-pryfd-summary-omits-warning-fields.md
-
-- Outcome: `fix spec`
-- Assessment: When you attach more files than fit, the app correctly tells you how many were refused and how many places
-  are left. Only the short written rule leaves those numbers out, so someone rebuilding that warning from it could drop
-  them. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. CONTRACT/attachments.md, R-PRYFD:
-  the summary says only `in-flight uploads` and `a visible warning`, while its detail requires the refused count and the
-  free slots and counts items being checked or queued. The app does it:
-  crates/gui/farhelm-gui/src/direct_agent/view.rs:5781,
-  `{count} {files} couldn't be attached — only {available} of 32 attachment slots left.` Corrected: the finding's point
-  about submission clearing the chips is not lost, it is in R-1S9PD's detail, which R-PRYFD points to. Bucket: `other`.
-  `other` is right: the app already behaves correctly.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-PRYFD.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Name the
-  refused count, the free slots and the checked or queued items in the summary line. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## trailing-manifests-omit-grok-and-delete-consent.md
 
 - Outcome: `fix spec`
@@ -2921,26 +2901,6 @@
   R-QKS1Y, or reword it to what R-6MZVY says. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## fault-count-forgotten-while-link-down.md
-
-- Outcome: `fix spec`
-- Assessment: A terminal keeps receiving data Farhelm cannot read, and the connection also drops. Time spent
-  disconnected can count as time working well, so Farhelm may retry a few more times before showing the error with its
-  Reconnect button. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. replay_complete
-  (crates/gui/farhelm-gui/src/terminal/attached.rs ~1201-1213) arms the 15 s timer and stream_changed (1224-1295) marks
-  the terminal not live without clearing it. The chat view does the same: went_live (direct_agent/view.rs:3615-3647)
-  arms it and stream_changed (3650-3688) leaves it. R-QN2WF says the count is forgotten after a restart that stays live
-  for 15 s, but the module docs (attached.rs:135-137) choose this on purpose: "A drop the stream recovers from meanwhile
-  does not stop that clock, but its reattach going live starts it again." The test at terminal/attached/tests.rs:2310
-  passes either way. Bucket: `other`. Other fits, at its bottom.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-QN2WF.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add a
-  sentence to R-QN2WF that a drop in between does not stop the clock. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## changed-path-click-test-draws-first.md
 
 - Outcome: `fix code`
@@ -2960,25 +2920,6 @@
 - Completion criteria: Click before the redraw using the existing helper, and check that nothing opens. About 35 lines,
   tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
-
-## reset-upload-report-rules-conflict.md
-
-- Outcome: `fix spec`
-- Assessment: When the connection to Farhelm's server breaks during an upload, the app tells you which file was cut off.
-  Two rules say it should show only a general notice, so someone following them could remove that useful message.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-2N7QS: "the generic notice is the only
-  report of what a break did to actions in flight"; R-EYM56: a file transfer in flight is "covered by the generic
-  notice". R-6YTCT, R-EDBS2 and R-DYVZK want the upload reported. The app follows the latter: hand_over and take_carried
-  in crates/gui/farhelm-gui/src/terminal/attachments.rs ~1073 and ~1108, pinned by the test
-  a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal. Bucket: `other`. Other fits: text only.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-2N7QS, R-EYM56.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
-  exception for uploads in both rules. Coordinate with keep-dictated-speech, which adds its own exception to the same
-  two rules. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## open-url-lost-answer-says-retry-free.md
 

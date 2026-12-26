@@ -33,7 +33,7 @@ reason = "the file status line precedence (R-GJ3JZ) needs a summary that names i
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "the rule on attachment messages (R-QGTVP), whose detail says why no message is hidden and which input the strip takes, and what a click on the message line does (R-GJ3JZ) bring the file past 15.0 KB, to about 19.4 KB; splitting the attachment rules out needs a submodule, left for spec maintenance"
+reason = "the rule on attachment messages (R-QGTVP), whose detail says why no message is hidden and which input the strip takes, and what a click on the message line does (R-GJ3JZ) bring the file past 15.0 KB, to about 19.4 KB, and the accepted gap in when a protocol-fault count is forgotten (R-QN2WF), with its reason, adds to it; splitting the attachment rules out needs a submodule, left for spec maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -66,7 +66,8 @@ hovers and clicks) is in `INTERNALS.md`.
   the reason.
 - R-MGAHC: Restarts after protocol faults wait the same six rungs; the seventh fault in a row stops on the red "Terminal
   stream error" band with Reconnect instead of probing.
-- R-QN2WF: A protocol-fault restart that stays live for 15 s with no fault has its fault count forgotten.
+- R-QN2WF: A protocol-fault restart that stays live for 15 s with no fault has its fault count forgotten; a connection
+  drop in between does not stop that clock (detail).
 
 **File copy and download**
 
@@ -151,9 +152,11 @@ test:attached/tests.rs::undecodable_first_messages_back_off_and_end_in_the_red_b
 ### R-QN2WF: The fault count is forgotten after 15 s live
 
 A restart that stays live for 15 s (`FAULTS_FORGOTTEN_AFTER` in `chrome.rs`) with no fault has its protocol-fault count
-forgotten.
+forgotten. A connection drop in between does not stop the clock, so time spent disconnected can count, but going live
+again starts it anew. Accepted: each retry still waits its rung (R-MGAHC), and the only cost is that the error with
+Reconnect shows later, or not at all while such drops and faults keep alternating.
 
-enforced_by: test:attached/tests.rs::the_fault_count_starts_over_only_once_a_restart_has_held
+enforced_by: test:attached/tests.rs::the_fault_count_starts_over_only_once_a_restart_has_held, review
 
 ### R-FS5ZT: Copy-contents uses the download route's plain body
 

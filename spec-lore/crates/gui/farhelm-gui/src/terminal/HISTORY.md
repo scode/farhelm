@@ -7,6 +7,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-MGAHC, R-QN2WF): the old browser app treated a terminal protocol fault as one more transport loss and kept
   probing every 30 s (`streamFailed` in its terminal.js at the reference commit); the GPUI terminal restarts locally and
   stops after a bounded number of faults instead; source: I0080.4
+- 2026-12-24 (R-QN2WF): the maintainer accepted that a connection drop doesn't stop the clock that forgets a terminal's
+  protocol faults, so time spent disconnected can count as time working well. The code had always done so on purpose,
+  but the rule didn't say it. Source: triage outcome `fault-count-forgotten-while-link-down.md`, plan
+  `rules-terminal-and-agents`.
 
 ## Closed tabs
 

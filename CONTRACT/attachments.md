@@ -18,9 +18,9 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 - R-PGWZB: Pasted or dropped files and images are uploaded to the session's host and their host-side path is inserted at
   the cursor (or shown, when the terminal can't take it: R-FSQB0), or in a directly integrated agent's session attached
   to the next prompt as a removable chip (up to 32 per prompt, R-PRYFD).
-- R-PRYFD: A directly integrated agent's prompt accepts at most 32 attachments, counting existing chips and in-flight
-  uploads; a drop or paste that exceeds the remaining slots is refused whole before uploading any file, with a visible
-  warning.
+- R-PRYFD: A directly integrated agent's prompt accepts at most 32 attachments, counting existing chips and outstanding
+  uploads (those being checked or queued included); a drop or paste that exceeds the remaining slots is refused whole
+  before uploading any file, with a visible warning that says how many files were refused and how many slots were free.
 - R-DMFXM: Pasted plain text passes through as ordinary terminal input without ASCII control characters (tabs and line
   breaks stay), or into a directly integrated agent's prompt editor (Paste via file upload intercepts it: R-E2PP7).
 - R-9A5T9: Dropped directories are rejected with a visible error in v1.
