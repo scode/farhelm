@@ -143,12 +143,13 @@ use std::time::Duration;
 use farhelm_grid_model::within_link_limit;
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
-    ActiveTurn, After, AnsweredField, DIRECT_AGENT_MAX_UNDELIVERED,
+    ActiveTurn, After, AnsweredField, CUT_DIFF_TEXT, DIRECT_AGENT_MAX_UNDELIVERED,
     DIRECT_AGENT_MAX_UNDELIVERED_BYTES, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
     NoticeKind, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
     PromptRecording, QuestionFieldKind, QuestionOption, QuestionOutcome, QuestionRequest,
-    QuestionValue, QueuedPrompt, RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind,
-    ToolLocation, ToolOutcome, Undelivered, diff_common_lines, undelivered_bytes,
+    QuestionValue, QueuedPrompt, RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody,
+    ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome, Undelivered, diff_common_lines,
+    diff_line_counts, undelivered_bytes,
 };
 
 use super::pan::TableId;
@@ -276,6 +277,10 @@ pub(crate) struct ToolCall {
     pub(crate) title: String,
     pub(crate) locations: Vec<ToolLocation>,
     pub(crate) body: Vec<ToolBody>,
+    /// The totals and omitted count describe this body only. A report without a body leaves all three alone,
+    /// even on completion.
+    diff_totals: Option<ToolDiffTotals>,
+    omitted_parts: u32,
     pub(crate) outcome: Option<ToolOutcome>,
     /// Only the newest drawer for a running call owns its start. A repeated report moves it there.
     started_at_ms: Option<u64>,
@@ -295,15 +300,24 @@ pub(crate) struct ToolCall {
 }
 
 impl ToolCall {
+    /// Old checkpoints mark the entire drawer, without identifying a file.
+    /// Only the exact closing sentence is evidence of a cut (R-F20D9).
+    fn legacy_cut(&self) -> bool {
+        matches!(self.body.last(), Some(ToolBody::Text { text }) if text == CUT_DIFF_TEXT)
+    }
+
     /// Whether the call has nothing to show that the row of the form it asked doesn't: it completed without output.
     ///
     /// Only the supervisor's own word ties the two together, never a likeness of their texts (R-K9N6P). Anything else
     /// the call came to stays on screen: output, a file it named, a failure, a cancellation, and a start that was
-    /// reported again, whose earlier drawer would be left without the one that says how it ended.
+    /// reported again, whose earlier drawer would be left without the one that says how it ended. A body left out
+    /// in its entirety still has something to show, even if it's just the number of missing parts.
     fn absorbed(&self) -> bool {
         self.asked
             && self.outcome == Some(ToolOutcome::Completed)
             && self.body.is_empty()
+            && self.omitted_parts == 0
+            && self.diff_totals.is_none()
             && self.locations.is_empty()
             && !self.refused
             && !self.repeated
@@ -1255,7 +1269,8 @@ impl Transcript {
                 locations,
                 body,
                 started_at_ms,
-                ..
+                diff_totals,
+                omitted_parts,
             } => {
                 // The supervisor leaves repeats undated. A supplied start belongs to a new call
                 // even if it shares an ID with a legacy drawer (R-5B6V2).
@@ -1277,6 +1292,8 @@ impl Transcript {
                     title,
                     locations,
                     body,
+                    diff_totals,
+                    omitted_parts,
                     started_at_ms: start,
                     elapsed: None,
                     outcome: None,
@@ -1288,7 +1305,8 @@ impl Transcript {
                 title,
                 locations,
                 body,
-                ..
+                diff_totals,
+                omitted_parts,
             } => {
                 let reported = self.event_number;
                 self.update_tool(&id, false, |call| {
@@ -1301,6 +1319,8 @@ impl Transcript {
                     }
                     if let Some(body) = body {
                         call.body = body;
+                        call.diff_totals = diff_totals;
+                        call.omitted_parts = omitted_parts;
                     }
                 });
             }
@@ -1309,7 +1329,8 @@ impl Transcript {
                 outcome,
                 body,
                 finished_at_ms,
-                ..
+                diff_totals,
+                omitted_parts,
             } => self.update_tool(&id, true, |call| {
                 // Even an undated completion settles the span. Later reports can still amend the result.
                 if call.outcome.is_none() {
@@ -1318,6 +1339,8 @@ impl Transcript {
                 call.outcome = Some(outcome);
                 if let Some(body) = body {
                     call.body = body;
+                    call.diff_totals = diff_totals;
+                    call.omitted_parts = omitted_parts;
                 }
             }),
             DirectAgentOutput::PlanUpdated { entries } => self.plan = entries,
@@ -2520,7 +2543,10 @@ impl Transcript {
                 rows.push(
                     Row::host(Mark::Fold { open }, Tone::Dim, &first)
                         .prefixed("thinking: ")
-                        .stat(stat)
+                        .stat(RowStat {
+                            counts: stat,
+                            ..RowStat::default()
+                        })
                         .drawer(key.clone(), open, occurrence),
                 );
                 if open {
@@ -2530,6 +2556,7 @@ impl Transcript {
                         occurrence,
                         &self.folds,
                         lines.into_iter().skip(1).map(BodyLine::Plain).collect(),
+                        None,
                     );
                 }
             }
@@ -2556,10 +2583,12 @@ impl Transcript {
                     None if self.closed() => None,
                     None => call.started_at_ms.map(Timing::ToolStarted),
                 };
+                let stat = tool_stat(call);
+                let cue = stat.cue;
                 rows.push(
                     Row::host(mark, tone, &title)
                         .prefixed(tool_word(call.kind))
-                        .stat(tool_stat(call))
+                        .stat(stat)
                         .timed(timing)
                         .drawer(FoldKey::Tool(call.id.clone()), open, occurrence),
                 );
@@ -2571,8 +2600,26 @@ impl Transcript {
                             None => location.path.clone(),
                         }));
                     }
+                    let legacy = call.legacy_cut();
                     for part in &call.body {
-                        body_lines(part, &mut body);
+                        body_lines(part, legacy, &mut body);
+                        // Only a transcript drawer can be shortened. The ask bar shares body_lines and shows
+                        // the request as it was made, even when this drawer already lost some of the same edit.
+                        if matches!(
+                            part,
+                            ToolBody::Diff {
+                                truncated: true,
+                                ..
+                            }
+                        ) {
+                            body.push(BodyLine::Note(
+                                "Shortened to fit: some of this file's changed text is not shown."
+                                    .into(),
+                            ));
+                        }
+                    }
+                    if call.omitted_parts > 0 {
+                        body.push(BodyLine::Note(parts_not_shown(call.omitted_parts)));
                     }
                     drawer_into(
                         rows,
@@ -2580,6 +2627,7 @@ impl Transcript {
                         occurrence,
                         &self.folds,
                         body,
+                        cue,
                     );
                 }
             }
@@ -2722,22 +2770,67 @@ pub(super) fn tool_word(kind: ToolKind) -> &'static str {
     }
 }
 
-/// A tool call's right-aligned stat: a diff's added and removed lines, otherwise its text output's line count, then
-/// how it ended, which a completed call other than a command leaves out. A narrow folded row cuts the stat from its
-/// start, so the status comes last and the line count is what gets cut (R-F20D9).
-fn tool_stat(call: &ToolCall) -> String {
-    let (mut added, mut removed, mut text) = (0, 0, 0);
-    let mut diffs = false;
-    for part in &call.body {
+/// The right side of a drawer heading, apart from its clock. Keep the pieces separate so a narrow pane
+/// can leave out the counts before it loses the word that qualifies them (R-F20D9).
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub(super) struct RowStat {
+    pub(super) counts: String,
+    pub(super) cue: Option<&'static str>,
+    pub(super) omitted_parts: u32,
+    pub(super) status: &'static str,
+}
+
+impl RowStat {
+    /// The full label goes to the clipboard and screen reader even if the view draws a shorter one.
+    pub(super) fn text(&self) -> String {
+        let omitted = (self.omitted_parts > 0).then(|| parts_not_shown(self.omitted_parts));
+        [
+            self.counts.as_str(),
+            self.cue.unwrap_or_default(),
+            omitted.as_deref().unwrap_or_default(),
+            self.status,
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+}
+
+/// Several parts can name the same file, so neither the heading nor the drawer calls this a file count.
+fn parts_not_shown(count: u32) -> String {
+    if count == 1 {
+        "1 part not shown".into()
+    } else {
+        format!("{count} parts not shown")
+    }
+}
+
+/// Count edits in preference to text output, even if all the diffs were left out. Without totals we can
+/// count only what's still here. Older checkpoints have just a closing sentence to tell us that happened.
+/// It stays in the drawer as host text, since an agent can also write those words. Only the last part
+/// can be that marker. Nothing identifies parts an older build dropped silently.
+fn tool_stat(call: &ToolCall) -> RowStat {
+    let mut totals = call.diff_totals;
+    let mut text = 0;
+    let mut cut = call.omitted_parts > 0;
+    for (i, part) in call.body.iter().enumerate() {
         match part {
             ToolBody::Diff {
-                old_text, new_text, ..
+                old_text,
+                new_text,
+                truncated,
+                ..
             } => {
-                diffs = true;
-                let (a, r) = diff_counts(old_text.as_deref(), new_text);
-                added += a;
-                removed += r;
+                cut |= *truncated;
+                if call.diff_totals.is_none() {
+                    let counts = diff_line_counts(old_text.as_deref(), new_text);
+                    let total = totals.get_or_insert_default();
+                    total.added += counts.added;
+                    total.removed += counts.removed;
+                }
             }
+            ToolBody::Text { .. } if i + 1 == call.body.len() && call.legacy_cut() => cut = true,
             ToolBody::Text { text: body } => text += layout_lines(body).len(),
         }
     }
@@ -2749,17 +2842,22 @@ fn tool_stat(call: &ToolCall) -> String {
         Some(ToolOutcome::Failed) => "failed",
         Some(ToolOutcome::Cancelled) => "cancelled",
     };
-    let counted = if diffs {
+    let counts = if let Some(ToolDiffTotals { added, removed }) = totals {
         format!("+{added} −{removed}")
     } else if text > 0 {
         count_lines(text)
     } else {
         String::new()
     };
-    match (counted.is_empty(), status.is_empty()) {
-        (true, _) => status.to_owned(),
-        (false, true) => counted,
-        (false, false) => format!("{counted} · {status}"),
+    RowStat {
+        counts,
+        cue: cut.then_some(if call.diff_totals.is_some() {
+            "shortened"
+        } else {
+            "partial"
+        }),
+        omitted_parts: call.omitted_parts,
+        status,
     }
 }
 
@@ -2801,43 +2899,42 @@ fn diff_line_shown(line: &str) -> String {
     layout_lines(line).concat()
 }
 
-/// A diff's added and removed line counts.
-fn diff_counts(old: Option<&str>, new: &str) -> (usize, usize) {
-    let old = old.map(diff_lines).unwrap_or_default();
-    let new = diff_lines(new);
-    let (removed, added) = changed_region(&old, &new);
-    (added.len(), removed.len())
-}
-
 /// One line of a drawer's body, before it becomes a row.
 enum BodyLine {
+    /// Farhelm's own words. They never participate in link detection.
+    Note(String),
     Plain(String),
-    Removed(String),
-    Added(String),
+    Removed(String, bool),
+    Added(String, bool),
 }
 
 /// The body lines of one tool body part: a diff's path and changed lines, or text output's lines.
-fn body_lines(part: &ToolBody, out: &mut Vec<BodyLine>) {
+fn body_lines(part: &ToolBody, legacy: bool, out: &mut Vec<BodyLine>) {
     match part {
         ToolBody::Diff {
             path,
             old_text,
             new_text,
-            ..
+            truncated,
         } => {
             out.push(BodyLine::Plain(path.clone()));
+            // Only link recognition needs to consider a possible older cut.
+            // The closing sentence can't justify a note under a particular file.
+            let cut = *truncated || legacy;
             let old = old_text.as_deref().map(diff_lines).unwrap_or_default();
             let new = diff_lines(new_text);
             let (removed, added) = changed_region(&old, &new);
             out.extend(
                 removed
                     .iter()
-                    .map(|line| BodyLine::Removed(diff_line_shown(line))),
+                    .enumerate()
+                    .map(|(i, line)| BodyLine::Removed(diff_line_shown(line), cut && i == 0)),
             );
             out.extend(
                 added
                     .iter()
-                    .map(|line| BodyLine::Added(diff_line_shown(line))),
+                    .enumerate()
+                    .map(|(i, line)| BodyLine::Added(diff_line_shown(line), cut && i == 0)),
             );
         }
         ToolBody::Text { text } => out.extend(layout_lines(text).into_iter().map(BodyLine::Plain)),
@@ -2874,7 +2971,7 @@ pub(crate) fn detail_rows(request: &PermissionRequest) -> Vec<Row> {
         }));
     }
     for part in &request.body {
-        body_lines(part, &mut body);
+        body_lines(part, false, &mut body);
     }
     body.into_iter().map(body_row).collect()
 }
@@ -2882,13 +2979,20 @@ pub(crate) fn detail_rows(request: &PermissionRequest) -> Vec<Row> {
 /// One body line as an indented row: plain lines dim, a diff's lines with their `-` or `+` and its color.
 fn body_row(line: BodyLine) -> Row {
     match line {
+        BodyLine::Note(text) => Row::app(Mark::None, Tone::Dim, text).indented(),
         BodyLine::Plain(text) => Row::host(Mark::None, Tone::Dim, &text).indented(),
-        BodyLine::Removed(text) => Row::host(Mark::None, Tone::Removed, &text)
-            .prefixed("- ")
-            .indented(),
-        BodyLine::Added(text) => Row::host(Mark::None, Tone::Added, &text)
-            .prefixed("+ ")
-            .indented(),
+        BodyLine::Removed(text, excerpt) => Row {
+            excerpt,
+            ..Row::host(Mark::None, Tone::Removed, &text)
+                .prefixed("- ")
+                .indented()
+        },
+        BodyLine::Added(text, excerpt) => Row {
+            excerpt,
+            ..Row::host(Mark::None, Tone::Added, &text)
+                .prefixed("+ ")
+                .indented()
+        },
     }
 }
 
@@ -2900,6 +3004,7 @@ fn drawer_into(
     occurrence: u64,
     folds: &HashMap<FoldKey, bool>,
     body: Vec<BodyLine>,
+    cue: Option<&'static str>,
 ) {
     let total = body.len();
     let key = FoldKey::Full(Box::new(key));
@@ -2910,11 +3015,15 @@ fn drawer_into(
             .map(body_row),
     );
     if total > DRAWER_LINES {
-        let label = match (full, total - DRAWER_LINES) {
+        let mut label = match (full, total - DRAWER_LINES) {
             (true, _) => format!("Show first {DRAWER_LINES} lines"),
             (false, 1) => "… 1 more line".to_owned(),
             (false, more) => format!("… {more} more lines"),
         };
+        // The toggle counts retained lines. Opening it can't recover what was cut upstream.
+        if !full && let Some(cue) = cue {
+            label.push_str(&format!(" ({cue})"));
+        }
         rows.push(
             Row::app(Mark::None, Tone::Dim, label)
                 .indented()
@@ -3900,9 +4009,12 @@ pub(crate) struct Row {
     pub(crate) tone: Tone,
     pub(crate) prefix: &'static str,
     pub(crate) text: RowText,
+    /// Only the first changed line on each side can be cut inside (R-BGGMT).
+    /// A path at either edge could point at an unrelated file (R-NFHM0).
+    pub(super) excerpt: bool,
     pub(crate) suffix: Option<(&'static str, Option<String>)>,
     /// A right-aligned stat, dim unless it reports a failure.
-    pub(crate) stat: Option<String>,
+    pub(super) stat: Option<RowStat>,
     /// A separate label, omitted when the measurement is unavailable. It never moves a selection.
     pub(super) timing: Option<Timing>,
     /// The drawer this row heads, which a press on it folds or opens.
@@ -4007,6 +4119,7 @@ impl Row {
             line: None,
             indented: false,
             nested: false,
+            excerpt: false,
             block: Block::Text,
         }
     }
@@ -4026,9 +4139,15 @@ impl Row {
         self
     }
 
-    fn stat(mut self, stat: String) -> Row {
-        self.stat = (!stat.is_empty()).then_some(stat);
+    /// A completed call without output needs no space between its title and clock.
+    fn stat(mut self, stat: RowStat) -> Row {
+        self.stat = (stat != RowStat::default()).then_some(stat);
         self
+    }
+
+    /// The clipboard gets the whole stat even where the folded row has room for only the status.
+    pub(super) fn stat_text(&self) -> Option<String> {
+        self.stat.as_ref().map(RowStat::text)
     }
 
     fn timed(mut self, timing: Option<Timing>) -> Row {
@@ -4640,7 +4759,10 @@ mod tests {
         for mut t in live_and_replayed(&[command("x"), ended("x", ToolOutcome::Completed)]) {
             let rows = inside(&mut t);
             assert_eq!(texts(&rows), ["run exit 0"]);
-            assert_eq!(rows[0].stat.as_deref(), Some("1 line · exit unknown"));
+            assert_eq!(
+                rows[0].stat_text().as_deref(),
+                Some("1 line · exit unknown")
+            );
             assert_eq!(rows[0].tone, Tone::Tool);
             assert_eq!(rows[0].mark, Mark::Fold { open: false });
             assert_eq!(timings(&mut t), [Timing::Tool(Duration::from_millis(10))]);
@@ -4652,7 +4774,10 @@ mod tests {
             ended("x", ToolOutcome::Completed),
         ];
         for mut t in live_and_replayed(&silent) {
-            assert_eq!(inside(&mut t)[0].stat.as_deref(), Some("exit unknown"));
+            assert_eq!(
+                inside(&mut t)[0].stat_text().as_deref(),
+                Some("exit unknown")
+            );
         }
         for (rest, status, open) in [
             (vec![], "running", false),
@@ -4677,7 +4802,7 @@ mod tests {
             for mut t in live_and_replayed(&events) {
                 assert_eq!(drawers(&t), [open], "{status}");
                 assert_eq!(
-                    inside(&mut t)[0].stat.as_deref(),
+                    inside(&mut t)[0].stat_text().as_deref(),
                     Some(format!("1 line · {status}").as_str())
                 );
             }
@@ -5800,7 +5925,11 @@ mod tests {
             transcript.apply(finished("e1"));
             toggle_row(&mut transcript, 0);
             let rows = inside(&mut transcript);
-            assert_eq!(rows[0].stat.as_deref(), Some(stat), "{old:?} -> {new:?}");
+            assert_eq!(
+                rows[0].stat_text().as_deref(),
+                Some(stat),
+                "{old:?} -> {new:?}"
+            );
             // The drawer's body and the ask bar's details alike: the path, then each changed line after its sign.
             let mut expected = vec!["Makefile".to_owned()];
             expected.extend(lines.iter().map(|line| (*line).to_owned()));
@@ -6056,7 +6185,7 @@ mod tests {
         toggle_row(&mut transcript, 0);
         let folds = transcript.fold_rows();
         let rows = inside(&mut transcript);
-        assert_eq!(rows[0].stat.as_deref(), Some("+20 −0"));
+        assert_eq!(rows[0].stat_text().as_deref(), Some("+20 −0"));
         assert_eq!(rows.len(), 1 + DRAWER_LINES + 1);
         assert_eq!(
             texts(&rows).last().map(String::as_str),
@@ -6870,7 +6999,7 @@ mod tests {
         assert_eq!(shown[3], "out 0");
         assert_eq!(shown[DRAWER_LINES], "out 9");
         assert_eq!(shown[DRAWER_LINES + 1], "… 2 more lines");
-        assert_eq!(rows[0].stat.as_deref(), Some("12 lines · running"));
+        assert_eq!(rows[0].stat_text().as_deref(), Some("12 lines · running"));
 
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::ToolCallStarted {

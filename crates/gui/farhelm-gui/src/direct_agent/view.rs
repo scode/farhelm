@@ -454,7 +454,7 @@ use super::slash::{self, DraftKind, Entry, Run, Shown, Slash, Target};
 use super::table::Align;
 use super::tally::{self, Stage};
 use super::transcript::{
-    Block, Layout, Mark, Operation, Row, RowText, Span, Summary, TableRows, Timing, Tone,
+    Block, Layout, Mark, Operation, Row, RowStat, RowText, Span, Summary, TableRows, Timing, Tone,
     Transcript, detail_rows, layout_lines, tool_word,
 };
 use crate::actions::{self, THIS_PLATFORM};
@@ -6243,9 +6243,9 @@ impl DirectAgentView {
             .filter(|(index, _)| selected.contains(index))
             .map(|(_, (row, sentence))| {
                 let mut line = sentence.shown_text();
-                if let Some(stat) = &row.stat {
+                if let Some(stat) = row.stat_text() {
                     line.push_str("  ");
-                    line.push_str(stat);
+                    line.push_str(&stat);
                 }
                 if let Some(text) = row.timing.and_then(|time| self.time_shown(time)) {
                     line.push_str("  ");
@@ -6646,12 +6646,11 @@ fn row_gap(row: &Row) -> Pixels {
 /// A row's stat under its own label, as the time beside it has. A folded row paints the stat in a canvas and may cut it,
 /// and an open row draws it outside the title's sentence, so without a name of its own `failed` or `exit unknown`
 /// would never reach assistive technology (R-R6TZG). The name is always the whole stat.
-fn stat_label(row: &Row, stat: &str) -> gpui::Stateful<gpui::Div> {
+fn stat_label(row: &Row, stat: &RowStat) -> gpui::Stateful<gpui::Div> {
     div()
         .id(row_id("direct-agent-stat", row))
         .role(Role::Label)
-        .aria_label(stat.to_owned())
-        .child(stat.to_owned())
+        .aria_label(stat.text())
 }
 
 /// A row tone's color in the terminal's palette: the ANSI semantic slots the design names.
@@ -6703,7 +6702,14 @@ pub(super) fn row_sentence(index: usize, row: &Row) -> RowSentence {
         let cell = HostSentence::new(ElementId::Name(format!("{id}-{column}").into()));
         let (cell, parts) = markdown_sentence(cell, spans, heading, open);
         let place = links::InCell { at, links: *links };
-        let (cell, found) = links::linked(cell, index, Some(place), Some(&parts), limit, false);
+        let (cell, found) = links::linked(
+            cell,
+            index,
+            Some(place),
+            Some(&parts),
+            limit,
+            links::Source::Ordinary,
+        );
         at += cell.shown_text().len() + 1;
         texts.push((cell, found.len()));
         targets.extend(found);
@@ -6791,7 +6797,13 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
         None,
         markdown.as_deref(),
         limit,
-        attachment,
+        if attachment {
+            links::Source::Attachment
+        } else if row.excerpt {
+            links::Source::Excerpt
+        } else {
+            links::Source::Ordinary
+        },
     )
 }
 
@@ -6965,8 +6977,8 @@ impl DirectAgentView {
     }
 
     /// Fit both fields in the space between the gutter and clock. Cutting either field
-    /// disables every link on the row, even if the link itself fits. `stat` is the text to
-    /// measure and the element that draws it, which the caller names for assistive technology
+    /// disables every link on the row, even if the link itself fits. `stat` holds the pieces to
+    /// measure and the element that draws them, which the caller names for assistive technology
     /// where the row's own name leaves it out ([`stat_label`]). A stat that ends with how the call went
     /// takes more than its usual share when those words need it, as they do beside a long duration
     /// in a narrow pane (R-F20D9).
@@ -6974,7 +6986,7 @@ impl DirectAgentView {
         &self,
         sentence: HostSentence,
         color: Hsla,
-        stat: Option<(String, gpui::Stateful<gpui::Div>)>,
+        stat: Option<(RowStat, gpui::Stateful<gpui::Div>)>,
         probe: Option<TextProbe>,
         underline: Option<usize>,
     ) -> AnyElement {
@@ -6985,23 +6997,50 @@ impl DirectAgentView {
                 let measure = |text: String| {
                     terminal_width(window, text.into(), secondary, gpui::FontWeight::NORMAL)
                 };
-                let wanted = stat
+                let mut stat = stat;
+                let mut shown = stat
                     .as_ref()
-                    .map_or(px(0.), |(text, _)| measure(text.clone()));
+                    .map(|(stat, _)| stat.text())
+                    .unwrap_or_default();
+                let wanted = if stat.is_some() {
+                    measure(shown.clone())
+                } else {
+                    px(0.)
+                };
                 // The cut comes from the start, so what must survive it is an ellipsis and the
                 // words after the count. The title gives up the difference, but enlarged text
                 // must not squeeze it out of the row.
                 let status = stat
                     .as_ref()
-                    .and_then(|(text, _)| text.rsplit_once(" · "))
-                    .map_or(px(0.), |(_, status)| measure(format!("… {status}")));
+                    .filter(|(stat, _)| {
+                        !stat.status.is_empty() && (!stat.counts.is_empty() || stat.cue.is_some())
+                    })
+                    .map_or(px(0.), |(stat, _)| measure(format!("… {}", stat.status)));
                 let gap = if stat.is_some() {
                     metrics.char_width()
                 } else {
                     px(0.)
                 };
                 let share = |part: f32| (bounds.size.width * part).floor();
-                let width = wanted.min(share(0.45).max(status.min(share(0.6))));
+                let mut width = wanted.min(share(0.45).max(status.min(share(0.6))));
+                // Never ellipsize a shortened call's counts. Drop them whole, then the number of parts,
+                // then the cue only if there's still a status to show. Only the last piece can be cut.
+                // Work on the copy for this frame so the label, selection and next resize keep everything.
+                if width < wanted
+                    && let Some((stat, _)) = &mut stat
+                    && stat.cue.is_some()
+                {
+                    stat.counts.clear();
+                    shown = stat.text();
+                    if measure(shown.clone()) > width {
+                        stat.omitted_parts = 0;
+                        shown = stat.text();
+                    }
+                    if !stat.status.is_empty() && measure(shown.clone()) > width {
+                        shown = stat.status.into();
+                    }
+                    width = width.min(measure(shown.clone()));
+                }
                 let title = (bounds.size.width - gap - width).max(px(0.));
                 let sentence = if width < wanted {
                     sentence
@@ -7025,6 +7064,7 @@ impl DirectAgentView {
                     .when_some(stat, |line, (_, label)| {
                         line.child(
                             label
+                                .child(shown)
                                 .flex_none()
                                 .ml(gap)
                                 .w(width)
@@ -7347,6 +7387,7 @@ impl DirectAgentView {
                     .when_some(open_stat, |line, stat| {
                         line.child(
                             stat_label(row, stat)
+                                .child(stat.text())
                                 .flex_none()
                                 .w(gpui::relative(0.4))
                                 .pl(self.metrics.char_width())
@@ -7381,7 +7422,7 @@ impl DirectAgentView {
                             super::transcript::DRAWER_LINES
                         )
                         .into(),
-                        super::transcript::FoldKey::Full(_) => "Show every line".into(),
+                        super::transcript::FoldKey::Full(_) => "Show all available lines".into(),
                         super::transcript::FoldKey::Group(_) => {
                             "Show or hide individual tool calls".into()
                         }
@@ -9482,7 +9523,13 @@ impl DirectAgentView {
                 title.named_by_parent(),
                 tone_color(Tone::Dim),
                 // The row's own name already ends with the status, so it gets no label here.
-                Some((status.to_owned(), div().id("status").child(status))),
+                Some((
+                    RowStat {
+                        status,
+                        ..RowStat::default()
+                    },
+                    div().id("status"),
+                )),
                 None,
                 None,
             ))

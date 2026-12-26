@@ -53,7 +53,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use farhelm_grid_model::{LinkDisclosure, LinkKind, text_links, web_target};
+use farhelm_grid_model::{LinkDisclosure, LinkKind, text_links, text_links_in_excerpt, web_target};
 use farhelm_helm_client::Transfers;
 use farhelm_input_mapping::Platform;
 use gpui::{
@@ -123,6 +123,32 @@ pub(super) struct InCell {
     pub(super) links: bool,
 }
 
+/// Which edges of a host value can be trusted as the ends of a link (R-NFHM0).
+pub(super) enum Source {
+    Ordinary,
+    Attachment,
+    Excerpt,
+}
+
+/// A cut can expose a path tail that looks absolute or a URL prefix that still parses.
+/// Pass the original text boundaries to the grid recognizer so the spaces added by
+/// the markers cannot turn fragments into links.
+/// A literal marker here can at most suppress a link, never establish one.
+fn excerpt_interior(text: &str) -> std::ops::Range<usize> {
+    let count = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let start = text
+        .strip_prefix('[')
+        .and_then(|s| s.split_once(" bytes cut] … "))
+        .filter(|(n, _)| count(n))
+        .map_or(0, |(_, rest)| text.len() - rest.len());
+    let end = text
+        .strip_suffix(" bytes cut]")
+        .and_then(|s| s.rsplit_once(" … ["))
+        .filter(|(_, n)| count(n))
+        .map_or(text.len(), |(rest, _)| rest.len());
+    start..end
+}
+
 /// Match Markdown as one displayed line, including the app's separators in the length limit. A
 /// match must belong to one host value. The other rows retain their independent host values (e.g.
 /// the two sides of an answered request), so app words can't affect their recognition.
@@ -134,7 +160,7 @@ pub(super) fn linked(
     cell: Option<InCell>,
     markdown: Option<&[MarkdownPart<'_>]>,
     limit: Option<usize>,
-    attachment: bool,
+    source: Source,
 ) -> (HostSentence, Vec<LinkTarget>) {
     let base = cell.map_or(0, |cell| cell.at);
     let mut whole = markdown.map(|_| {
@@ -187,10 +213,14 @@ pub(super) fn linked(
                     kinds.push((kind, range));
                 }
             } else {
-                kinds = text_links(text);
+                kinds = if matches!(source, Source::Excerpt) {
+                    text_links_in_excerpt(text, excerpt_interior(text))
+                } else {
+                    text_links(text)
+                };
                 // No prose surrounds an attachment. Even a trailing ":12" belongs to
                 // the name, so the exception in whole_target doesn't apply here.
-                if attachment
+                if matches!(source, Source::Attachment)
                     && !matches!(kinds.as_slice(), [(LinkKind::Path, r)] if *r == (0..text.len()))
                 {
                     kinds.clear();

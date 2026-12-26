@@ -64,11 +64,13 @@ in the crate's `README.md` and has no rules here yet.
 The recognizer is `src/paths.rs`; the order is the order in which a line's links are offered. `text_links` applies the
 same web-address and path rules to one line of plain text that has no cells (a directly integrated agent's transcript
 row): web addresses own their bytes first, and a line past the 8192 UTF-16 unit limit (R-1A6GH) is not linkified (offers
-neither web addresses nor paths).
+neither web addresses nor paths). `text_links_in_excerpt` applies them to a line cut at one or both ends and withholds
+any match that may continue past a cut. The cut markers count toward the limit.
 
 enforced_by: test:tests/paths.rs::hyperlinks_and_web_addresses_own_their_cells_and_a_path_never_opens_a_browser,
 test:tests/paths.rs::a_line_of_plain_text_offers_web_addresses_and_paths_in_order,
-test:tests/paths.rs::a_plain_text_line_past_the_unit_limit_offers_no_web_addresses_either
+test:tests/paths.rs::a_plain_text_line_past_the_unit_limit_offers_no_web_addresses_either,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_excerpt_does_not_link_fragments
 
 ### R-2F1VQ: Schemes are not paths
 
