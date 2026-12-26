@@ -58,10 +58,10 @@ The merged list and the viewer marks are the session list module's.
 
 **Waiting on the host**
 
-- R-JEEEJ: Rename, ordinary delete, Stop, Restart, Replace and ordinary create wait at most 20 s for the host, then
-  reply that the host timed out while the work continues. An ordinary create, Replace's included, whose answer is lost
-  or unusable after it was sent gets the same status, since it too may still start a session. Only a Replace's own
-  20-second reply carries the helm-only marker that it goes on.
+- R-JEEEJ: Rename, ordinary Delete, plain Stop, Restart, Replace and ordinary create wait at most 20 s for the host,
+  then reply 504 with `HelmMarker::HostReplyBound` while the helm keeps waiting. An ordinary create, Replace's included,
+  whose answer is lost or unusable after it was sent gets 504 without the marker. That request has ended, though a
+  session may still start.
 - R-06PFW: The launcher's host reads (Browse, its folder check, checkout preview) stop waiting at the same bound and
   drop the read; the host's own operation may run on.
 - R-KG1D7: Trash routes are bounded the same way: a listing drops its read; a delete replies the host timed out while
@@ -214,11 +214,24 @@ The merged list and the viewer marks are the session list module's.
 
 The bound is `HOST_REPLY_BOUND` in `crates/farhelm-helm/src/sessions.rs`. A caller watching for a reply, as the GUI's
 watchdog does, must wait longer than that. A create that was never sent does not get this status. A new environment's
-launch reports through its run instead (R-0NTQR). For Replace, only the reply at the bound carries
-`HelmMarker::ReplaceReplyBound`. A create whose answer was lost has ended the Replace and carries none, so the app can
-tell the two apart (R-WCVME).
+launch reports through its run instead (R-0NTQR).
+
+Only the helm's own deadline sets `HelmMarker::HostReplyBound`, never a supervisor's timeout. The message says the helm
+is still waiting for the host's answer and points to Notifications for late problems (R-W9SPS). A create whose answer
+was lost has ended, a Replace's included, and carries no such marker, so the app can tell the two apart (R-WCVME). An
+environment session's Delete, a whole-environment Delete, Suspend and Resume answer at the same bound without this
+marker (R-6EA17, R-BN33Z). Stop and suspend has its own (R-F4FQM).
 
 enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::lifecycle_routes_answer_504_when_the_host_never_answers,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers,
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
+test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answers_at_the_bound_and_carries_on,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_after,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows,
+test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
+test:crates/farhelm-helm/src/sessions_tests.rs::timely_session_problems_stay_in_the_reply,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::the_reply_bound_answers_a_slow_host_with_a_timeout_and_keeps_the_work,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_create_that_lost_its_answer_may_still_start,
 test:crates/farhelm-helm/src/sessions_tests.rs::only_a_create_that_was_sent_may_still_start,

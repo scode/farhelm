@@ -740,12 +740,12 @@ impl HelmStore {
             .await
     }
 
-    /// Persist why a Delete or Replace that outlasted its reply deadline failed or could not be confirmed, or which
-    /// tabs a Stop that outlasted it could not close (R-068V0), then wake the feed.
+    /// Save the problem a session action could no longer report in its reply, then wake the feed (R-068V0).
     ///
-    /// Each action on a session has one such notice, under a condition key apart from the cleanup notice's
-    /// ([`Self::record_late_delete`]), so neither can hide the other. A newer problem replaces the older as a new row:
-    /// closing a panel that showed the old one marks the old ID read, which must not acknowledge the new one.
+    /// A newer problem for the same action on the same session replaces the older as a new row. Closing a panel
+    /// that showed the old one marks the old ID read, which must not acknowledge the new one. Keep cleanup notices
+    /// separate ([`Self::record_late_delete`]). A failed create may have no session at all, so only the host in
+    /// `key` matters and each attempt gets its own notice.
     pub(crate) async fn record_late_problem(
         &self,
         key: crate::store::SessionKey,
@@ -753,10 +753,14 @@ impl HelmStore {
         problem: LateProblem,
         events: Arc<manager::FleetEvents>,
     ) -> anyhow::Result<()> {
-        let action = match problem.action {
-            LateAction::Delete => "delete",
-            LateAction::Replace => "replace",
-            LateAction::Stop => "stop",
+        let id = &key.session_id;
+        let condition = match problem.action {
+            LateAction::Delete => format!("delete-problem:{id}"),
+            LateAction::Replace => format!("replace-problem:{id}"),
+            LateAction::Stop => format!("stop-problem:{id}"),
+            LateAction::Restart => format!("restart-problem:{id}"),
+            LateAction::Rename => format!("rename-problem:{id}"),
+            LateAction::Create => format!("create-problem:{}", uuid::Uuid::new_v4()),
         };
         // A partial Stop's text is the list of the tabs left open, and the user needs every name in it. It is
         // saved whole, like the supervisor's cleanup text.
@@ -771,13 +775,8 @@ impl HelmStore {
                 ..problem
             }),
         };
-        self.replace_late_problem(
-            key.host,
-            Some(format!("{action}-problem:{}", key.session_id)),
-            content,
-            events,
-        )
-        .await
+        self.replace_late_problem(key.host, Some(condition), content, events)
+            .await
     }
 
     /// Reserve the empty condition key for whole environments (R-3575J).
@@ -1401,6 +1400,7 @@ pub(crate) mod tests {
                 LateProblem {
                     action,
                     outcome,
+                    session_id: None,
                     session_title: format!("Title of {id}"),
                 },
                 Arc::clone(harness.manager.events()),
@@ -1409,9 +1409,8 @@ pub(crate) mod tests {
             .unwrap();
     }
 
-    /// The panel marks what it showed as read when it closes. If a second Delete of the same session failed while the
-    /// panel was open, that mark must not silence the new failure, which nobody has seen (R-068V0, R-T383X). The same
-    /// holds for a second Stop that left tabs open.
+    /// The panel marks what it showed as read when it closes. If the same action on the same session failed again
+    /// while the panel was open, that mark must not silence the new failure, which nobody has seen (R-068V0, R-T383X).
     ///
     /// Specified: a second problem of the same action on the same session replaces the first as an unread notice with a
     /// new, higher ID, whether the first was read before it or is marked read afterwards. Marking the second's own ID
@@ -1421,6 +1420,8 @@ pub(crate) mod tests {
         for (problem, read_before) in [
             ((LateAction::Delete, LateOutcome::Failed), false),
             ((LateAction::Stop, LateOutcome::Partial), true),
+            ((LateAction::Rename, LateOutcome::Failed), true),
+            ((LateAction::Restart, LateOutcome::Unconfirmed), false),
         ] {
             let harness = FleetBuilder::new().await.start().await;
             let host = rest_harness::local_id(&harness.store).await;
@@ -1510,9 +1511,8 @@ pub(crate) mod tests {
     /// A Delete can fail, be sent again, and then succeed but leave a checkout behind. The notice that says where the
     /// checkout is must reach the user, even though the bell already holds one about the same session (R-068V0).
     ///
-    /// Specified: a cleanup notice, an unsuccessful Delete, an unsuccessful Replace and a Stop that left tabs open, all
-    /// of one session, are each kept, in whichever order they come, as is an unsuccessful Delete of another session on
-    /// the same host, and each problem names its own session.
+    /// Each action keeps its own problem alongside the cleanup notice in either order. A problem on a different
+    /// session of the same host still names that other session.
     #[farhelm_testtrace::test]
     async fn late_problems_and_cleanup_notices_never_hide_each_other() {
         for cleanup_first in [false, true] {
@@ -1532,6 +1532,8 @@ pub(crate) mod tests {
                 ("one", LateAction::Delete, LateOutcome::Failed),
                 ("one", LateAction::Replace, LateOutcome::Unconfirmed),
                 ("one", LateAction::Stop, LateOutcome::Partial),
+                ("one", LateAction::Rename, LateOutcome::Unconfirmed),
+                ("one", LateAction::Restart, LateOutcome::Failed),
                 ("two", LateAction::Delete, LateOutcome::Failed),
             ] {
                 record_problem(&harness, host, id, (action, outcome), "a reason").await;
@@ -1559,6 +1561,8 @@ pub(crate) mod tests {
                 titles,
                 [
                     None,
+                    Some("Title of one".to_owned()),
+                    Some("Title of one".to_owned()),
                     Some("Title of one".to_owned()),
                     Some("Title of one".to_owned()),
                     Some("Title of one".to_owned()),

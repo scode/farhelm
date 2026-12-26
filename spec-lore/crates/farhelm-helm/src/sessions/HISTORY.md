@@ -35,3 +35,9 @@ current rule.
   launch history and no remembered default ("Remember nothing from a copied session"). This replaces the earlier rule,
   under which the guarded answer recorded both as any Replace with does; source: triage outcome
   `guarded-replace-remembers-host-chosen-wrapper.md`
+- 2026-12-26 (R-JEEEJ): The app needs to know when the helm is still waiting so it can clear the waiting line when the
+  action settles. One marker for the covered routes replaced the Replace-only marker. The 2026-12-24 decision stands for
+  a create whose answer was lost. It gets 504 without the marker. See plan `late-action-bell-notifications`, the TODO
+  "Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in the Notifications
+  bell." See also the council's recommendation in
+  `product-council/decisions/2026-12-25-deletes-finish-or-say-why-review.md`, question 2.

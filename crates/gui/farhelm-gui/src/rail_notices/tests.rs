@@ -374,13 +374,9 @@ fn session_limit_notices_explain_the_two_lists_and_open_feedback(cx: &mut TestAp
     assert_eq!(focused_id(cx).as_deref(), Some(BELL_ID));
 }
 
-/// The bell is where a user who has moved on learns how a Delete or Replace ended, or that a Stop left tabs open
-/// (R-PHXYW), and it can hold several of them, so each must say what happened to which session (R-BBMQG). A notice that
-/// called an unconfirmed outcome a failure would claim that a session still exists when it may not.
-///
-/// Specified: a cleanup notice is titled "Session deleted on" its host. A failed one says "Delete failed on" or
-/// "Replace failed on", an unconfirmed one "Could not confirm Delete on" or "Could not confirm Replace on", and a
-/// Stop's "Stop could not close every tab on", each with the session's title. Every one shows its detail.
+/// Each late problem names the action, host and intended session and gives the reason.
+/// Calling an unconfirmed launch a failure could invite a duplicate. A Stop that
+/// left tabs open and a Delete cleanup notice also need their own wording (R-PHXYW, R-BBMQG).
 #[gpui::test]
 fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
     cx: &mut TestAppContext,
@@ -423,6 +419,38 @@ fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
             6,
             Some(("stop", "partial")),
             "Stop could not close every tab on build-box",
+        ),
+        (7, Some(("stop", "failed")), "Stop failed on build-box"),
+        (
+            8,
+            Some(("stop", "unconfirmed")),
+            "Could not confirm Stop on build-box",
+        ),
+        (
+            9,
+            Some(("restart", "failed")),
+            "Restart failed on build-box",
+        ),
+        (
+            10,
+            Some(("restart", "unconfirmed")),
+            "Could not confirm Restart on build-box",
+        ),
+        (11, Some(("rename", "failed")), "Rename failed on build-box"),
+        (
+            12,
+            Some(("rename", "unconfirmed")),
+            "Could not confirm Rename on build-box",
+        ),
+        (
+            13,
+            Some(("create", "failed")),
+            "Session launch failed on build-box",
+        ),
+        (
+            14,
+            Some(("create", "unconfirmed")),
+            "Could not confirm session launch on build-box",
         ),
     ] {
         // One at a time, so none is scrolled out of the panel.

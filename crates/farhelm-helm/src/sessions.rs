@@ -50,10 +50,11 @@
 //! refresh interval.
 //!
 //! The HTTP router owns these mutations through their recording, cleanup and
-//! event tails (R-S6GA7). These handlers
-//! therefore do not spawn their own copies. Tab operations remain
-//! explicitly cancellable at their registrations. Shared operation helpers
-//! also serve the agent relay, whose caller supplies its own ownership.
+//! event tails (R-S6GA7). A handler answering at the host reply bound
+//! gives the work its own task so it can outlive the reply (R-448M9).
+//! Tab operations remain explicitly cancellable at their registrations.
+//! Shared operation helpers also serve the agent relay, whose caller
+//! supplies its own ownership.
 
 use crate::approvals::LaunchWaits;
 use crate::custom_agents::missing_agent;
@@ -807,11 +808,10 @@ pub(crate) fn qualify_session_info(
 
 /// Project a successful mutation using its captured entry, even after removal.
 /// The caller has already accepted and recorded the bare supervisor reply.
-fn session_reply(entry_uuid: &str, info: farhelm_proto::SessionInfo) -> axum::response::Response {
-    match qualify_session_info(entry_uuid, info) {
-        Ok(info) => axum::Json(info).into_response(),
-        Err(error) => http_error(error),
-    }
+fn session_reply(
+    (claim, info): (manager::SessionClaim, farhelm_proto::SessionInfo),
+) -> anyhow::Result<axum::response::Response> {
+    Ok(axum::Json(qualify_session_info(&claim.entry_uuid, info)?).into_response())
 }
 
 /// Route a pair only to its own entry and capture the exact connection used.
@@ -1614,6 +1614,20 @@ pub(crate) fn host_client(
     Ok((claim, client))
 }
 
+/// A create and its notice must agree on the host even when no routing
+/// claim comes back. The only default is the reserved local row (R-FMHRZ).
+fn create_host(state: &AppState, host: Option<store::HostId>) -> anyhow::Result<store::HostId> {
+    host.or_else(|| {
+        state
+            .manager
+            .snapshots()
+            .iter()
+            .find(|snapshot| snapshot.kind.is_reserved_local())
+            .map(|snapshot| snapshot.id)
+    })
+    .context("this helm has no local host row, so a create naming no host has no default target")
+}
+
 /// The connection to create on: the body's `host`, or the reserved local
 /// row when the body named none (see [`CreateReq::host`]).
 ///
@@ -1632,19 +1646,7 @@ fn create_target(
     state: &AppState,
     host: Option<store::HostId>,
 ) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
-    let snapshots = state.manager.snapshots();
-    let host =
-        match host {
-            Some(host) => host,
-            None => snapshots
-                .iter()
-                .find(|snapshot| snapshot.kind.is_reserved_local())
-                .context(
-                    "this helm has no local host row, so a create naming no host has no default \
-                     target",
-                )?
-                .id,
-        };
+    let host = create_host(state, host)?;
     // A disposable host is not a destination for unrelated ordinary creates.
     // Its initial recipe launch and Replace use their captured host internally.
     if state
@@ -1824,32 +1826,74 @@ async fn forget_session(state: &AppState, claim: &manager::SessionClaim, session
 ///
 /// The wait for the host runs under [`HOST_REPLY_BOUND`], as Rename, Delete,
 /// Stop, Restart and Replace do, so the GUI's ordered channel never holds a
-/// later click behind a host that does not answer (R-FECK4). Past the bound the reply says the host timed out while the
-/// create carries on in its own task; if it succeeds, the pushed session list
-/// shows the new session. A fresh GitHub checkout's clone runs in the new
+/// later click behind a host that does not answer (R-FECK4). Past the bound
+/// the session list shows a successful launch. The bell reports a failure
+/// or lost answer (R-RY0KN). A fresh GitHub checkout's clone runs in the new
 /// session's terminal after the create, so it is not part of this wait.
 pub(crate) async fn create_session(
     State(state): State<Arc<AppState>>,
     axum::Json(req): axum::Json<CreateReq>,
 ) -> impl IntoResponse {
-    within_host_reply_bound(async move {
-        match create_session_request(&state, req, None).await {
-            Ok((claim, session)) => session_reply(&claim.entry_uuid, session),
-            // Said here and not for every lost answer, since that error also
-            // reaches agents and a new environment's launch. That launch
-            // removes its environment after such a failure, and says so itself
-            // when it cannot.
-            Err(error) if crate::find_cause::<CreateUnanswered>(&error).is_some() => {
-                http_error(advise_unanswered(
+    // Leave req.host as submitted. The distinction between a missing host
+    // and an explicit one is part of fresh_create_request_identity.
+    let host = match create_host(&state, req.host) {
+        Ok(host) => host,
+        Err(error) => return http_error(error),
+    };
+    await_session_action(Arc::clone(&state), LateAction::Create, false, async move {
+        let title = create_notice_title(&req);
+        match create_session_request(&state, req, None)
+            .await
+            .and_then(session_reply)
+        {
+            Ok(response) => (response, None, None),
+            Err(error) => {
+                // This advice belongs to ordinary creates. A new environment's
+                // launch handles an unanswered create by removing its environment.
+                let error = if crate::find_cause::<CreateUnanswered>(&error).is_some() {
+                    advise_unanswered(
+                        error,
+                        "The session may still start. Check the session list before launching again"
+                            .into(),
+                    )
+                } else {
+                    error
+                };
+                // No bare ID exists yet. The store gives each attempt its own key.
+                action_failure(
+                    store::SessionKey::new(host, ""),
+                    None,
+                    title,
+                    LateAction::Create,
                     error,
-                    "The session may still start. Check the session list before launching again"
-                        .into(),
-                ))
+                )
             }
-            Err(error) => http_error(error),
         }
     })
     .await
+}
+
+/// Name the intended launch even when the host never returns a session
+/// (R-RY0KN). A checkout's folder can be generated, so prefer its repository.
+fn create_notice_title(req: &CreateReq) -> String {
+    let checkout = req.github_checkout.as_ref();
+    let cwd = req.cwd.trim_end_matches('/');
+    let folder = if cwd.is_empty() && req.cwd.starts_with('/') {
+        "/"
+    } else {
+        cwd.rsplit('/').next().unwrap_or_default()
+    };
+    [
+        req.title.as_deref(),
+        checkout.and_then(|c| c.title.as_deref()),
+        checkout.map(|c| c.repo.as_str()),
+        Some(folder),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|name| !name.is_empty())
+    .unwrap_or("New session")
+    .to_owned()
 }
 
 /// Create the first session on the resource this launch just registered.
@@ -3363,11 +3407,9 @@ pub(crate) async fn do_stop_session(
 /// host with 409 naming that state. On a routable session, a host requiring
 /// Stop and suspend gets a 409 before the supervisor hears about the Stop.
 ///
-/// If the reply bound passes first, a notice about tabs that could not be
-/// closed goes to the notices bell instead (R-PHXYW). This handler saves it, so
-/// its route is owned: a caller that goes away before the bound loses only the
-/// reply (R-S6GA7). A Stop that fails after the bound still says why only in the
-/// log.
+/// A late Stop can succeed and still owe the user a notice about tabs it
+/// couldn't close (R-PHXYW). Of the Stop routes only plain Stop sends
+/// that notice or a late failure to the bell (R-068V0).
 pub(crate) async fn stop_session(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
@@ -3383,51 +3425,40 @@ pub(crate) async fn stop_session(
             }
         }
     };
-    // Bound how long the caller waits for the host. Stop continues on its
-    // own task beyond that bound or if its caller goes away.
-    let (send_report, late_report) = tokio::sync::oneshot::channel();
-    let request_state = Arc::clone(&state);
-    let work = tokio::spawn(async move {
-        let state = request_state;
-        let key = match resolve_session_ref(&state, &id).await {
-            Ok(key) => key,
-            Err(error) => return http_error(error),
-        };
+    let key = match resolve_session_ref(&state, &id).await {
+        Ok(key) => key,
+        Err(error) => return http_error(error),
+    };
+    await_session_action(Arc::clone(&state), LateAction::Stop, false, async move {
         let session_title = listed_title(&state, &key).await;
-        // Only plain UI Stop needs this check. Stop and suspend and an
-        // approved agent Stop both use do_stop_session directly.
-        let row = match crate::hosts::registry_row(&state, key.host).await {
-            Ok(row) => row,
-            Err(error) => return http_error(error),
+        let stop = async {
+            // Only plain UI Stop needs this check. Stop and suspend and an
+            // approved agent Stop both use do_stop_session directly.
+            let row = crate::hosts::registry_row(&state, key.host).await?;
+            if let Some(reason) = crate::environment::plain_stop_refusal(&row) {
+                // The policy's remedy only makes sense for a routable session.
+                // In particular, never suggest suspending an already suspended
+                // host. Routing alone sends nothing to the supervisor.
+                route_active_session(&state, &key).await?;
+                return Err(anyhow::Error::new(SupervisorError::helm(
+                    ErrorKind::Conflict,
+                    reason.into(),
+                )));
+            }
+            do_stop_session(&state, &key, request, None).await
         };
-        if let Some(reason) = crate::environment::plain_stop_refusal(&row) {
-            // The policy's remedy only makes sense for a routable session.
-            // In particular, never suggest suspending an already suspended
-            // host. Routing alone sends nothing to the supervisor.
-            if let Err(error) = route_active_session(&state, &key).await {
-                return http_error(error);
-            }
-            return http_error(anyhow::Error::new(SupervisorError::helm(
-                ErrorKind::Conflict,
-                reason.into(),
-            )));
-        }
-        match do_stop_session(&state, &key, request, None).await {
+        match stop.await {
             Ok(outcome) => {
-                if let Some(notice) = outcome.notice.clone() {
-                    let _ = send_report.send(LateReport::tabs_left(key, session_title, notice));
-                }
-                axum::Json(outcome).into_response()
+                let report = outcome
+                    .notice
+                    .clone()
+                    .map(|notice| LateReport::tabs_left(key.clone(), id, session_title, notice));
+                (axum::Json(outcome).into_response(), report, Some(key))
             }
-            Err(e) => http_error(e),
+            Err(error) => action_failure(key, Some(id), session_title, LateAction::Stop, error),
         }
-    });
-    let (response, expired) =
-        await_reply_or_expiry(work, || still_running_text(LateAction::Stop)).await;
-    if expired {
-        retain_late_report(state, late_report);
-    }
-    response
+    })
+    .await
 }
 
 /// `GET /api/sessions/{id}` — one session's current state, as a merged-list
@@ -3555,6 +3586,9 @@ pub(crate) async fn get_session(
         Err(e) => return http_error(e),
     };
 
+    // Sample before reading the session, as in the list. A concurrent
+    // Rename must not put its new number beside the previous title.
+    let late_successes = state.manager.late_successes.get(&key);
     // The client comes from the SAME status read that resolved the owner,
     // so "ask the host" and "say this row is live" cannot disagree.
     let Some(client) = status.client else {
@@ -3572,6 +3606,7 @@ pub(crate) async fn get_session(
                 };
                 axum::Json(aggregate::SessionRow {
                     info,
+                    late_successes,
                     host,
                     entry_uuid: status.entry_uuid.clone(),
                     host_identity,
@@ -3612,6 +3647,7 @@ pub(crate) async fn get_session(
                     };
                     axum::Json(aggregate::SessionRow {
                         info,
+                        late_successes,
                         host,
                         entry_uuid: status.entry_uuid.clone(),
                         host_identity,
@@ -3694,24 +3730,22 @@ pub(crate) async fn restart_session(
     AxPath(id): AxPath<String>,
     axum::Json(req): axum::Json<RestartReq>,
 ) -> impl IntoResponse {
-    // Router ownership keeps the relaunch and its new cached state together
-    // even when the caller stops waiting for the reply, and the wait is
-    // bounded like rename's and Delete's (see `HOST_REPLY_BOUND`).
-    within_host_reply_bound(async move {
-        let key = match resolve_session_ref(&state, &id).await {
-            Ok(key) => key,
-            Err(error) => return http_error(error),
-        };
-        let with = match (req.with, req.with_command) {
-            (None, None) => None,
-            (Some(selection), None) => Some(LaunchRequest::Agent { selection }),
-            (None, Some(command)) => Some(LaunchRequest::Command(command)),
-            (Some(_), Some(_)) => {
-                return http_error(invalid_request(
-                    "a restart names at most one of with or with_command".to_string(),
-                ));
-            }
-        };
+    let key = match resolve_session_ref(&state, &id).await {
+        Ok(key) => key,
+        Err(error) => return http_error(error),
+    };
+    let with = match (req.with, req.with_command) {
+        (None, None) => None,
+        (Some(selection), None) => Some(LaunchRequest::Agent { selection }),
+        (None, Some(command)) => Some(LaunchRequest::Command(command)),
+        (Some(_), Some(_)) => {
+            return http_error(invalid_request(
+                "a restart names at most one of with or with_command".to_string(),
+            ));
+        }
+    };
+    await_session_action(Arc::clone(&state), LateAction::Restart, false, async move {
+        let title = listed_title(&state, &key).await;
         match resolve_and_restart_session(
             &state,
             RestartTarget {
@@ -3726,17 +3760,19 @@ pub(crate) async fn restart_session(
             req.conversation,
         )
         .await
+        .and_then(session_reply)
         {
-            Ok((claim, session)) => session_reply(&claim.entry_uuid, session),
+            Ok(response) => (response, None, Some(key)),
             Err(e) if e.is::<RestartRegistrationMissing>() => {
-                let mut response = http_error(missing_agent());
+                let (mut response, report, success) =
+                    action_failure(key, Some(id), title, LateAction::Restart, missing_agent());
                 let (name, value) = HelmMarker::RestartRegistrationMissing.header();
                 response
                     .headers_mut()
                     .insert(name, HeaderValue::from_static(value));
-                response
+                (response, report, success)
             }
-            Err(e) => http_error(e),
+            Err(error) => action_failure(key, Some(id), title, LateAction::Restart, error),
         }
     })
     .await
@@ -4026,16 +4062,18 @@ pub(crate) async fn rename_session(
     AxPath(id): AxPath<String>,
     axum::Json(req): axum::Json<RenameReq>,
 ) -> axum::response::Response {
-    // Router ownership keeps the host's rename and its cached title together
-    // even when the caller stops waiting for the reply.
-    within_host_reply_bound(async move {
-        let key = match resolve_session_ref(&state, &id).await {
-            Ok(key) => key,
-            Err(error) => return http_error(error),
-        };
-        match do_rename_session(&state, &key, &req.title, None).await {
-            Ok((claim, session)) => session_reply(&claim.entry_uuid, session),
-            Err(e) => http_error(e),
+    let key = match resolve_session_ref(&state, &id).await {
+        Ok(key) => key,
+        Err(error) => return http_error(error),
+    };
+    await_session_action(Arc::clone(&state), LateAction::Rename, false, async move {
+        let title = listed_title(&state, &key).await;
+        match do_rename_session(&state, &key, &req.title, None)
+            .await
+            .and_then(session_reply)
+        {
+            Ok(response) => (response, None, Some(key)),
+            Err(error) => action_failure(key, Some(id), title, LateAction::Rename, error),
         }
     })
     .await
@@ -4072,12 +4110,8 @@ pub(crate) async fn rename_session(
 /// timed-out one may leave a duplicate replacement. That risk is accepted
 /// rather than guarded here. The task for a Replace or the Delete of one
 /// session saves any cleanup notice whenever it ends ([`crate::notices::persist_cleanup_notice`]).
-/// After the bound, [`retain_late_report`] also puts the reason it failed or
-/// could not be confirmed in the bell, as it does for a plain Stop's notice
-/// about tabs it could not close. Of any other reply that
-/// the work produces after the bound, at most a failure is kept, and only in
-/// the log (why a Stop or a Restart was refused, say); the pushed session list
-/// still shows what happened to the sessions.
+/// [`await_session_action`] handles the late outcomes covered by R-068V0,
+/// including failures and a plain Stop's notice about tabs it could not close.
 ///
 /// The trash routes are bounded too: a listing drops its read, and a cleanup
 /// runs on past the bound, the checkouts a late answer accepts showing in
@@ -4144,28 +4178,67 @@ pub(crate) async fn rename_session(
 /// unchanged.
 pub(crate) const HOST_REPLY_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Run `work` to completion, but answer once [`HOST_REPLY_BOUND`] passes.
+/// The reply and the two optional pieces the helm publishes only if late
+/// (R-CN3XF). A partial Stop supplies both a report and a success key. A successful removal
+/// or create supplies neither, since the list itself shows the change.
+pub(crate) type ActionReply = (
+    axum::response::Response,
+    Option<LateReport>,
+    Option<store::SessionKey>,
+);
+
+/// Answer at the helm's deadline even if the action is still pending (R-JEEEJ).
+/// Router ownership keeps this wait alive across disconnects. The task
+/// started here keeps the work alive even after the route has answered.
 ///
-/// The work runs on its own task, so answering early abandons only the wait,
-/// never the work: a host that answers late still has its result recorded,
-/// and the feed bump that recording makes reaches the GUI. A panic in the work
-/// is re-raised here, as it would have been inline.
-pub(crate) async fn within_host_reply_bound(
-    work: impl std::future::Future<Output = axum::response::Response> + Send + 'static,
+/// Only expiry commits us to publishing the late outcome. The work can't
+/// tell whether its reply won that race, even when it returned a 504.
+pub(crate) async fn await_session_action(
+    state: Arc<AppState>,
+    action: LateAction,
+    environment_delete: bool,
+    work: impl std::future::Future<Output = ActionReply> + Send + 'static,
 ) -> axum::response::Response {
-    within_host_reply_bound_saying(
-        work,
-        format!(
-            "the host did not answer within {} seconds; the request is still being carried \
-             out, and the session list will show its result",
-            HOST_REPLY_BOUND.as_secs()
-        ),
-    )
-    .await
+    let (send, late) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        let (response, report, success) = work.await;
+        let _ = send.send((report, success));
+        response
+    });
+    let (mut response, expired) = await_reply_or_expiry(task, || {
+        if environment_delete {
+            sandbox::environment_session_delete_carries_on()
+        } else {
+            still_running_text(action)
+        }
+    })
+    .await;
+    if expired {
+        // Environment Delete keeps its own waiting line (R-1CJK0).
+        if !environment_delete {
+            let (name, value) = HelmMarker::HostReplyBound.header();
+            response
+                .headers_mut()
+                .insert(name, HeaderValue::from_static(value));
+        }
+        tokio::spawn(async move {
+            if let Ok((report, success)) = late.await {
+                if let Some(report) = report {
+                    retain_late_report(&state, report).await;
+                }
+                // The operation already updated the cache (R-86HKJ). Only
+                // success advances the row, even if a failure notice was lost.
+                if let Some(key) = success {
+                    record_late_success(&state, &key, action).await;
+                }
+                state.manager.events().bump();
+            }
+        });
+    }
+    response
 }
 
-/// [`within_host_reply_bound`] for work whose late result does not show in the
-/// session list, so the timeout reply has to say where it does show instead.
+/// Bound the reply for work whose caller supplies its own timeout text.
 ///
 /// The host management routes the GUI sends (a host probe, an Update's plan,
 /// an uninstall's plan, a destination or alias change waiting for a setup or
@@ -4182,8 +4255,7 @@ pub(crate) async fn within_host_reply_bound(
 /// happened. Work that has to tell its sender why it failed records that
 /// itself before it returns, as a Resume carrying a request tag does on its
 /// host's entry in the hosts list (`crate::tensorlake::lifecycle::bounded`).
-/// A Delete, Replace or plain Stop must do so only when the reply was late, so
-/// it uses [`await_reply_or_expiry`] instead.
+/// Session actions use [`await_session_action`] to report only late problems.
 pub(crate) async fn within_host_reply_bound_saying(
     work: impl std::future::Future<Output = axum::response::Response> + Send + 'static,
     timed_out: String,
@@ -4267,8 +4339,7 @@ fn log_excerpt(text: &str) -> String {
 /// Log the eventual failure of work that outlasted the helm's reply bound.
 /// The caller already has its reply, so for most work the helm's log is the
 /// only place that gets the reason. See R-3575J for whole environments
-/// and [`retain_late_report`] for a session. Only a successful plain Stop
-/// can report open tabs to the bell.
+/// and [`await_session_action`] for session actions (R-068V0).
 async fn log_late_failure(
     task: impl std::future::Future<Output = Result<axum::response::Response, tokio::task::JoinError>>,
 ) {
@@ -4299,7 +4370,7 @@ async fn log_late_failure(
 /// Bound a read's wait on its host by [`HOST_REPLY_BOUND`], failing with a
 /// timeout (a 504 through [`http_error`]) once it passes.
 ///
-/// The read counterpart of [`within_host_reply_bound`], for the launcher's
+/// The read counterpart of [`await_session_action`], for the launcher's
 /// host lookups (browse and the folder check, and the checkout preview) and
 /// Settings → Containers' leftover listing. A read
 /// leaves nothing to finish, so it is dropped rather than moved to a task of
@@ -4473,77 +4544,53 @@ pub(crate) async fn delete_session(
     // A timely environment reply still carries its count or "unasked" marker.
     // A retained environment can also leave its removed session's checkout on disk.
     let environment = query.delete_environment_session;
-    let timed_out = if environment {
-        sandbox::environment_session_delete_carries_on()
-    } else {
-        still_running_text(LateAction::Delete)
-    };
-    let (send_report, late_report) = tokio::sync::oneshot::channel();
-    let request_state = Arc::clone(&state);
-    let session_title = listed_title(&state, &key).await;
-    let delete_key = key;
-    let (response, expired) = await_reply_or_expiry(
-        tokio::spawn(async move {
+    await_session_action(
+        Arc::clone(&state),
+        LateAction::Delete,
+        environment,
+        async move {
+            let session_title = listed_title(&state, &key).await;
             let result = if environment {
-                sandbox::delete_environment_session(&request_state, &delete_key, query.failed_run)
-                    .await
+                sandbox::delete_environment_session(&state, &key, query.failed_run).await
             } else {
-                do_delete_session(&request_state, &delete_key, guard, None).await
+                do_delete_session(&state, &key, guard, None).await
             };
             match result {
                 Ok(mut outcome) => {
                     if let Some(notice) = outcome.notice.clone() {
-                        outcome.notice_id = crate::notices::persist_cleanup_notice(
-                            &request_state,
-                            delete_key,
-                            notice,
-                        )
-                        .await;
+                        outcome.notice_id =
+                            crate::notices::persist_cleanup_notice(&state, key, notice).await;
                     }
-                    axum::Json(outcome).into_response()
+                    (axum::Json(outcome).into_response(), None, None)
                 }
                 Err(error) => {
-                    if let Some(report) =
-                        LateReport::problem(delete_key, session_title, LateAction::Delete, &error)
-                    {
-                        let _ = send_report.send(report);
-                    }
-                    http_error(error)
+                    action_failure(key, Some(id), session_title, LateAction::Delete, error)
                 }
             }
-        }),
-        || timed_out,
+        },
     )
-    .await;
-    if expired {
-        retain_late_report(state, late_report);
-    }
-    response
+    .await
 }
 
-/// The text of the 504 an ordinary Delete or Replace, or a plain Stop, answers
-/// when it is still running at the host reply bound. It names the two places
-/// where the outcome can still show, the session list and the notices bell.
-/// The bell gets cleanup details even on a timely reply. Stop's
-/// text promises only what the bell gets from it: not why it failed.
+/// At the reply bound the helm knows it's waiting. It can't know whether
+/// the host is still working or the answer was lost (R-JEEEJ).
 fn still_running_text(action: LateAction) -> String {
-    let unless_done = |action| {
-        format!(
-            "If {action} fails or can't be confirmed, Notifications will say why. If the checkout \
-             is left behind, look for its location there."
-        )
-    };
-    let (action, bell) = match action {
-        LateAction::Delete => ("Delete", unless_done("Delete")),
-        LateAction::Replace => ("Replace", unless_done("Replace")),
+    let checkout = " If the checkout is left behind, look for its location there.";
+    let (action, extra) = match action {
+        LateAction::Delete => ("Delete", checkout),
+        LateAction::Replace => ("Replace", checkout),
         LateAction::Stop => (
             "Stop",
-            "Notifications will name any terminal tab that can't be closed.".to_owned(),
+            " Check there for any terminal tabs that couldn't be closed.",
         ),
+        LateAction::Restart => ("Restart", ""),
+        LateAction::Rename => ("Rename", ""),
+        LateAction::Create => ("the launch", ""),
     };
     format!(
-        "the host did not answer within {} seconds; {action} is still running. The session list \
-         will show its result. {bell}",
+        "The host didn't answer within {} seconds. Farhelm is still waiting for a reply. \
+         The session list will show the result. If {action} fails or can't be confirmed, \
+         Notifications will say why.{extra}",
         HOST_REPLY_BOUND.as_secs()
     )
 }
@@ -4575,10 +4622,12 @@ async fn listed_title(state: &AppState, key: &store::SessionKey) -> String {
         .unwrap_or_else(|| key.session_id.clone())
 }
 
-/// A problem the bell reports only if the reply timed out. The task itself
-/// saves cleanup notices regardless of who is still waiting (R-068V0).
-struct LateReport {
+/// A problem the bell reports only if the helm's deadline passed first.
+/// The task itself saves cleanup notices regardless of who is still
+/// waiting (R-068V0).
+pub(crate) struct LateReport {
     /// The session the user acted on, which for Replace is the original.
+    /// For a create only the host is known.
     key: store::SessionKey,
     detail: String,
     problem: LateProblem,
@@ -4588,13 +4637,19 @@ impl LateReport {
     /// A finished Stop's `notice` about tabs it could not close. Unlike a
     /// removal's cleanup it is saved as a problem, because the session is still
     /// there and the notice has to say which one it is.
-    fn tabs_left(key: store::SessionKey, session_title: String, notice: String) -> Self {
+    fn tabs_left(
+        key: store::SessionKey,
+        id: String,
+        session_title: String,
+        notice: String,
+    ) -> Self {
         Self {
             key,
             detail: notice,
             problem: LateProblem {
                 action: LateAction::Stop,
                 outcome: LateOutcome::Partial,
+                session_id: Some(id),
                 session_title,
             },
         }
@@ -4609,6 +4664,7 @@ impl LateReport {
     /// Replace succeeded (R-WBB7X).
     fn problem(
         key: store::SessionKey,
+        session_id: Option<String>,
         session_title: String,
         action: LateAction,
         error: &anyhow::Error,
@@ -4627,20 +4683,37 @@ impl LateReport {
             problem: LateProblem {
                 action,
                 outcome,
+                session_id,
                 session_title,
             },
         })
     }
 }
 
-/// Whether a Delete or Replace that ended in `error` may have taken effect
+/// Keep the typed cause until the notice has distinguished a refusal from
+/// a lost answer. The HTTP status alone can't tell them apart (R-068V0).
+/// `id` is the full reference validated by [`resolve_session_ref`], which
+/// survives removal of the entry. A create has no such reference.
+fn action_failure(
+    key: store::SessionKey,
+    id: Option<String>,
+    title: String,
+    action: LateAction,
+    error: anyhow::Error,
+) -> ActionReply {
+    let report = LateReport::problem(key, id, title, action, &error);
+    (http_error(error), report, None)
+}
+
+/// Whether an action that ended in `error` may have taken effect
 /// after all: its request was sent, or may have been, and no usable answer
 /// came. A refusal, a request that never left, and a failure before any
 /// request that changes something are all known not to have completed the
 /// operation, though a refused Delete may have done part of it (R-QV14R).
 ///
 /// Where the operation itself judged that, its own type decides, because the
-/// text it carries was written for that judgment.
+/// text it carries was written for that judgment. An unanswered create
+/// retains its transport error under [`CreateUnanswered`].
 fn outcome_is_unconfirmed(error: &anyhow::Error) -> bool {
     use crate::SupervisorTransportError as Lost;
     if let Some(replacement) = crate::find_cause::<ReplacementExists>(error) {
@@ -4660,30 +4733,24 @@ fn outcome_is_unconfirmed(error: &anyhow::Error) -> bool {
     }
 }
 
-/// Save a problem only after the reply deadline (R-068V0). Successful removals
-/// drop the sender even when they left a checkout behind.
-fn retain_late_report(
-    state: Arc<AppState>,
-    late_report: tokio::sync::oneshot::Receiver<LateReport>,
+/// A late problem is best effort, independent of any cleanup notice the
+/// operation already saved before answering (R-068V0).
+async fn retain_late_report(
+    state: &AppState,
+    LateReport {
+        key,
+        detail,
+        problem,
+    }: LateReport,
 ) {
-    tokio::spawn(async move {
-        let Ok(LateReport {
-            key,
-            detail,
-            problem,
-        }) = late_report.await
-        else {
-            return;
-        };
-        let events = Arc::clone(state.manager.events());
-        let recorded = state
-            .store
-            .record_late_problem(key, detail, problem, events)
-            .await;
-        if let Err(error) = recorded {
-            warn!(%error, "could not record a late operation's notice");
-        }
-    });
+    let events = Arc::clone(state.manager.events());
+    let recorded = state
+        .store
+        .record_late_problem(key, detail, problem, events)
+        .await;
+    if let Err(error) = recorded {
+        warn!(%error, "could not record a late operation's notice");
+    }
 }
 
 /// Delete through the same approval denial, teardown and local cleanup for
@@ -4768,6 +4835,32 @@ async fn delete_session_teardown(
     Ok(outcome)
 }
 
+/// Record a late success after the cache update and before waking the feed (R-CN3XF).
+/// Advancing on failure could make the window mistake it for success.
+async fn record_late_success(state: &AppState, key: &store::SessionKey, action: LateAction) {
+    let successes = &state.manager.late_successes;
+    let number = successes.record(key, action);
+
+    // Another client can remove a session without going through our Delete.
+    // Prune against the same source the list serves. An identity-less host
+    // has no cache, and while disconnected has no listing to prune against.
+    let Some(status) = state.manager.status(key.host) else {
+        return;
+    };
+    if let Some(live) = status.live_sessions {
+        // Reconnecting publishes an empty vector before the first list.
+        // A capped list still bounds the entries we need to keep, but its
+        // cap flag can outlive the connection that set it.
+        if status.list_complete || (status.list_truncated && !live.is_empty()) {
+            successes.prune(key.host, &live, number);
+        }
+    } else if let Ok(cached) = state.store.cached_sessions(key.host).await
+        && (status.list_complete || !cached.is_empty())
+    {
+        successes.prune(key.host, &cached, number);
+    }
+}
+
 /// Finish local bookkeeping only after the supervisor confirms teardown.
 /// These tables are best effort: a stale row must not hide a real deletion
 /// from the window. Replace uses the same tail after inheriting its pin.
@@ -4812,6 +4905,7 @@ async fn forget_deleted_session(state: &AppState, claim: &manager::SessionClaim,
             "could not clear the deleted session's notification marks; a stray row may remain");
     }
     // Delete and Replace's removal of its source both end here.
+    state.manager.late_successes.forget(&key);
     crate::attention::clear_blocked(state, &key).await;
     forget_session(state, claim, id).await;
 }
@@ -5944,25 +6038,23 @@ pub(crate) async fn replace_session(
     // source. A disconnect between them must not leave the old session behind,
     // and neither may the reply bound (see `HOST_REPLY_BOUND`), which ends
     // only the wait: both halves still run, and the pushed list shows them.
-    let (send_report, late_report) = tokio::sync::oneshot::channel();
-    let request_state = Arc::clone(&state);
-    let work = tokio::spawn(async move {
-        let key = match resolve_session_ref(&request_state, &id).await {
-            Ok(key) => key,
-            Err(error) => return http_error(error),
-        };
-        let session_title = listed_title(&request_state, &key).await;
-        let guard = match delete_guard(
-            req.only_if_nothing_alive,
-            req.only_if_agent_ended,
-            req.refuse_if_tabs_open,
-            req.failed_run,
-        ) {
-            Ok(guard) => guard,
-            Err(error) => return http_error(error),
-        };
+    let key = match resolve_session_ref(&state, &id).await {
+        Ok(key) => key,
+        Err(error) => return http_error(error),
+    };
+    let guard = match delete_guard(
+        req.only_if_nothing_alive,
+        req.only_if_agent_ended,
+        req.refuse_if_tabs_open,
+        req.failed_run,
+    ) {
+        Ok(guard) => guard,
+        Err(error) => return http_error(error),
+    };
+    await_session_action(Arc::clone(&state), LateAction::Replace, false, async move {
+        let session_title = listed_title(&state, &key).await;
         match do_replace_session(
-            &request_state,
+            &state,
             &key,
             req.intent_key,
             req.with.map(|body| ReplaceWith {
@@ -5985,37 +6077,25 @@ pub(crate) async fn replace_session(
             }) => {
                 let delete_notice_id = match delete_notice.clone() {
                     Some(notice) => {
-                        crate::notices::persist_cleanup_notice(&request_state, key, notice).await
+                        crate::notices::persist_cleanup_notice(&state, key.clone(), notice).await
                     }
                     None => None,
                 };
                 match qualify_session_info(&entry_uuid, session) {
-                    Ok(session) => replace_reply(session, delete_notice, delete_notice_id),
-                    Err(error) => http_error(error),
+                    Ok(session) => (
+                        replace_reply(session, delete_notice, delete_notice_id),
+                        None,
+                        None,
+                    ),
+                    Err(error) => {
+                        action_failure(key, Some(id), session_title, LateAction::Replace, error)
+                    }
                 }
             }
-            Err(error) => {
-                if let Some(report) =
-                    LateReport::problem(key, session_title, LateAction::Replace, &error)
-                {
-                    let _ = send_report.send(report);
-                }
-                http_error(error)
-            }
+            Err(error) => action_failure(key, Some(id), session_title, LateAction::Replace, error),
         }
-    });
-    let (mut response, expired) =
-        await_reply_or_expiry(work, || still_running_text(LateAction::Replace)).await;
-    if expired {
-        // A create whose answer was lost is a 504 too, but it ended the
-        // Replace, so a client can tell the two apart only by this marker.
-        let (name, value) = HelmMarker::ReplaceReplyBound.header();
-        response
-            .headers_mut()
-            .insert(name, HeaderValue::from_static(value));
-        retain_late_report(state, late_report);
-    }
-    response
+    })
+    .await
 }
 
 /// The replace endpoint's success body ([`farhelm_proto::SessionReplaceReply`]): the new session's own JSON, plus a

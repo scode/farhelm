@@ -2067,6 +2067,13 @@ retired: R-976QA
   attachment upload by file name, because an attachment must never disappear silently (R-EDBS2). For those uploads it
   overrides the choice of 2026-11-12 that nothing tracks its own fate across a reset. Source: triage outcome
   `reset-upload-report-rules-conflict.md`, plan `rules-terminal-and-agents`.
+- 2026-12-26 (R-2N7QS, R-W9SPS, R-RY0KN): The window still tracks no session action across a reset, as decided on
+  2026-11-12. The helm saves late failures and unconfirmed outcomes in Notifications independently of the window. Late
+  Delete and Replace notices had already made the unqualified rule about per-action reports inaccurate. The maintainer
+  confirmed that only outcomes after the reply bound get these entries in plan `late-action-bell-notifications`, for the
+  TODO "Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in the
+  Notifications bell." See also the council's recommendation in
+  `product-council/decisions/2026-12-25-deletes-finish-or-say-why-review.md`, question 2.
 
 ## One GUI at a time
 

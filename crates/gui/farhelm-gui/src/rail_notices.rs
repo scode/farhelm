@@ -40,8 +40,8 @@
 //! - **An announcement notice opens the pending batch.** The action closes the panel through its normal read-mark
 //!   path. The Announcements dialog names the bell, which gets focus back when it closes only if the bell held focus
 //!   before the panel opened (R-DK175).
-//! - **Delete, Replace and Stop** share [`late_entry`] (R-BBMQG, R-PHXYW). A whole-environment Delete has no session
-//!   line, even when the request came from one session's menu.
+//! - **Late session problems and cleanup notices** share [`late_entry`] (R-068V0, R-BBMQG). A whole-environment
+//!   Delete has no session line, even when the request came from one session's menu.
 //!
 //! Host names, session titles, checkout names, repositories and reasons are host text, drawn through the host-text
 //! element.
@@ -723,8 +723,8 @@ fn late_entry(
 /// How a session operation's title begins, before its host's name. An unconfirmed outcome is never
 /// called a failure, since the operation may have completed.
 ///
-/// The helm records no late Stop that failed and no partial Delete or Replace today. Their titles are here so that
-/// every pair the type allows reads as a true sentence.
+/// Only Stop reports a partial result today (R-068V0). Give every pair a title
+/// so a new action has to account for each outcome.
 fn late_title(problem: Option<&LateProblem>) -> &'static str {
     match problem.map(|problem| (problem.action, problem.outcome)) {
         None | Some((LateAction::Delete, LateOutcome::Partial)) => "Session deleted on ",
@@ -736,6 +736,17 @@ fn late_title(problem: Option<&LateProblem>) -> &'static str {
         Some((LateAction::Stop, LateOutcome::Failed)) => "Stop failed on ",
         Some((LateAction::Stop, LateOutcome::Unconfirmed)) => "Could not confirm Stop on ",
         Some((LateAction::Stop, LateOutcome::Partial)) => "Stop could not close every tab on ",
+        Some((LateAction::Restart, LateOutcome::Failed)) => "Restart failed on ",
+        Some((LateAction::Restart, LateOutcome::Unconfirmed)) => "Could not confirm Restart on ",
+        Some((LateAction::Restart, LateOutcome::Partial)) => "Restart incomplete on ",
+        Some((LateAction::Rename, LateOutcome::Failed)) => "Rename failed on ",
+        Some((LateAction::Rename, LateOutcome::Unconfirmed)) => "Could not confirm Rename on ",
+        Some((LateAction::Rename, LateOutcome::Partial)) => "Rename incomplete on ",
+        Some((LateAction::Create, LateOutcome::Failed)) => "Session launch failed on ",
+        Some((LateAction::Create, LateOutcome::Unconfirmed)) => {
+            "Could not confirm session launch on "
+        }
+        Some((LateAction::Create, LateOutcome::Partial)) => "Session launch incomplete on ",
     }
 }
 
@@ -744,7 +755,7 @@ fn late_title(problem: Option<&LateProblem>) -> &'static str {
 /// resolved), when it last failed (to the minute, in the viewer's local time), and for an unresolved notice the promise
 /// of a retry at the host's supervisor restart with Retry now beside Open Trash. Session limits and historical login
 /// PATH notices offer Send feedback. Only a session problem passes a title for the optional session line in
-/// `late_entry` (R-BBMQG, R-PHXYW). A failed agent launch names its recipe and destination.
+/// `late_entry` (R-068V0). A failed agent environment launch names its recipe and destination.
 /// A host the registry does not list is named "Unknown host", as the old panel said;
 /// trash reports keep their original host name while the registry load is pending.
 #[allow(

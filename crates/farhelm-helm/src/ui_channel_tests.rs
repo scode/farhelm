@@ -1356,20 +1356,27 @@ async fn a_silent_gui_is_closed_after_a_minute_and_a_heartbeat_keeps_it_open() {
 // The reply bound
 // ---------------------------------------------------------------------------
 
-/// A slow host must not hold every later GUI command behind it: past
-/// `HOST_REPLY_BOUND` the route answers that the host timed out (504), and
-/// the work itself is not abandoned. The paused clock makes the bound exact.
+/// A slow host must not hold every later GUI command behind it. At the bound
+/// the helm answers with the marker the app uses to recognize ongoing work
+/// (R-JEEEJ). The held task must still run when the host finally answers.
 #[farhelm_testtrace::test(start_paused = true)]
 async fn the_reply_bound_answers_a_slow_host_with_a_timeout_and_keeps_the_work() {
+    let harness = rest_harness::idle_helm().await;
     let (release, held) = oneshot::channel::<()>();
     let (finished_tx, finished) = oneshot::channel();
-    let response = crate::sessions::within_host_reply_bound(async move {
-        let _ = held.await;
-        let _ = finished_tx.send(());
-        StatusCode::OK.into_response()
-    })
+    let response = crate::sessions::await_session_action(
+        Arc::clone(&harness.state),
+        farhelm_proto::notices::LateAction::Create,
+        false,
+        async move {
+            let _ = held.await;
+            let _ = finished_tx.send(());
+            (StatusCode::OK.into_response(), None, None)
+        },
+    )
     .await;
     assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(markers(response.headers()), [HelmMarker::HostReplyBound]);
     release
         .send(())
         .expect("the work is still running after the reply");
@@ -1433,35 +1440,42 @@ async fn stalled_tab_requests_reply_before_the_ui_watchdog() {
 async fn lifecycle_routes_answer_504_when_the_host_never_answers() {
     let harness = rest_harness::helm_listing(vec![rest_harness::session("s1", 100)]).await;
     let full = harness.local_session_ref("s1");
-    let rename = http(
+    let rename = http_response(
         &harness,
         "POST",
         &format!("/api/sessions/{full}/rename"),
         serde_json::json!({ "title": "renamed" }),
     )
     .await;
-    assert_eq!(rename, StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(rename.status(), StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(markers(rename.headers()), [HelmMarker::HostReplyBound]);
     let request = Request::builder()
         .method("DELETE")
         .uri(format!("/api/sessions/{full}"))
         .header("host", "127.0.0.1:7433")
         .body(Body::empty())
         .unwrap();
-    let delete = harness.router().oneshot(request).await.unwrap().status();
-    assert_eq!(delete, StatusCode::GATEWAY_TIMEOUT);
+    let delete = harness.router().oneshot(request).await.unwrap();
+    assert_eq!(delete.status(), StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(markers(delete.headers()), [HelmMarker::HostReplyBound]);
     for (action, body) in [
         ("stop", serde_json::json!({})),
         ("restart", serde_json::json!({ "stop_if_running": false })),
         ("replace", serde_json::json!({})),
     ] {
-        let status = http(
+        let response = http_response(
             &harness,
             "POST",
             &format!("/api/sessions/{full}/{action}"),
             body,
         )
         .await;
-        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{action}");
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT, "{action}");
+        assert_eq!(
+            markers(response.headers()),
+            [HelmMarker::HostReplyBound],
+            "{action}"
+        );
     }
 }
 
@@ -1483,7 +1497,7 @@ async fn launcher_routes_answer_within_the_bound_when_the_host_never_answers() {
         .set_checkout_root(None, "/checkouts")
         .await
         .expect("a valid checkout root");
-    let create = http(
+    let create = http_response(
         &harness,
         "POST",
         "/api/sessions",
@@ -1494,7 +1508,8 @@ async fn launcher_routes_answer_within_the_bound_when_the_host_never_answers() {
         }),
     )
     .await;
-    assert_eq!(create, StatusCode::GATEWAY_TIMEOUT, "create");
+    assert_eq!(create.status(), StatusCode::GATEWAY_TIMEOUT, "create");
+    assert_eq!(markers(create.headers()), [HelmMarker::HostReplyBound]);
     for (route, body) in [
         (
             "/api/browse-directory",
@@ -1509,8 +1524,13 @@ async fn launcher_routes_answer_within_the_bound_when_the_host_never_answers() {
             serde_json::json!({ "host": host, "repo": "owner/repo" }),
         ),
     ] {
-        let status = http(&harness, "POST", route, body.clone()).await;
-        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{route} {body}");
+        let response = http_response(&harness, "POST", route, body.clone()).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::GATEWAY_TIMEOUT,
+            "{route} {body}"
+        );
+        assert!(markers(response.headers()).is_empty(), "{route} {body}");
     }
     let request = Request::builder()
         .method("GET")
@@ -1668,6 +1688,16 @@ async fn http(
     path: &str,
     body: Value,
 ) -> StatusCode {
+    http_response(harness, method, path, body).await.status()
+}
+
+/// Keep the headers when a test distinguishes two outcomes with the same status.
+async fn http_response(
+    harness: &rest_harness::Harness,
+    method: &str,
+    path: &str,
+    body: Value,
+) -> axum::response::Response {
     let request = Request::builder()
         .method(method)
         .uri(path)
@@ -1675,7 +1705,7 @@ async fn http(
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
-    harness.router().oneshot(request).await.unwrap().status()
+    harness.router().oneshot(request).await.unwrap()
 }
 
 /// An ordinary preference write used not to bump the feed, so a connected GUI

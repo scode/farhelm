@@ -3721,7 +3721,7 @@ async fn lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction()
             let harness = Arc::new(harness);
             let request = tokio::spawn({
                 let harness = harness.clone();
-                async move { lifecycle_host(&harness, host, verb).await }
+                async move { lifecycle_host_with_headers(&harness, host, verb).await }
             });
             tokio::time::timeout(Duration::from_secs(10), gate.entered.notified())
                 .await
@@ -3734,7 +3734,7 @@ async fn lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction()
             assert_eq!(api.0.lock().unwrap().sandboxes[0].2, initial);
             if let HeldOutcome::Refused = outcome {
                 gate.release.notify_one();
-                let (status, body) = request.await.unwrap();
+                let (status, _, body) = request.await.unwrap();
                 assert_eq!(
                     status,
                     axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -3743,7 +3743,14 @@ async fn lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction()
                 assert!(body.contains("injected lifecycle failure"), "{body}");
             } else {
                 tokio::time::advance(bound).await;
-                let (status, body) = request.await.unwrap();
+                let (status, headers, body) = request.await.unwrap();
+                // The launcher recognizes a pending Resume by its unmarked 504.
+                for marker in farhelm_proto::ui_channel::HelmMarker::ALL {
+                    assert!(
+                        !headers.contains_key(marker.header().0),
+                        "{verb}: {marker:?}"
+                    );
+                }
                 assert_eq!(
                     (status, body.as_str()),
                     (

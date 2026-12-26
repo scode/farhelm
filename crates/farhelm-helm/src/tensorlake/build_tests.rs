@@ -2783,7 +2783,9 @@ impl DeleteFixture {
     ) -> tokio::task::JoinHandle<(axum::http::StatusCode, String, Duration)> {
         let call = self.send_for_headers(method, path, body);
         tokio::spawn(async move {
-            let (status, _, body, waited) = call.await.unwrap();
+            let (status, headers, body, waited) = call.await.unwrap();
+            // A slow recipe deletion reports through the recipe list (R-4PAYJ).
+            assert!(!headers.contains_key(farhelm_proto::http::HOST_REPLY_BOUND_HEADER));
             (status, body, waited)
         })
     }

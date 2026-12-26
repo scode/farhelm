@@ -732,16 +732,24 @@ fn launch_does_not_wait_for_a_host_settings_save(cx: &mut gpui::TestAppContext) 
     assert_eq!(creates.len(), 1, "Launch launched beside the save");
 }
 
-/// The words the helm's bounded create answers with when the host does not answer in time
-/// (`sessions::within_host_reply_bound`). Shared with the Restart with and Replace with tests, whose routes are bounded
-/// the same way.
-pub(super) const TIMED_OUT: &str = "the host did not answer within 20 seconds; the request is still being \
-                                   carried out, and the session list will show its result";
+/// Representative reply at the helm's own deadline (R-JEEEJ). The launcher
+/// must preserve the message verbatim, even when the user moved on.
+pub(super) const TIMED_OUT: &str = "The host didn't answer within 20 seconds. Farhelm is still waiting. \
+                                   Check the session list for the result and Notifications for any problems.";
 
-/// A Restart with's or Replace with's reply of the host's timeout, after the user moved on, settles as one that may
-/// still happen: answer request `id` with [`TIMED_OUT`] after a key press, then check that no launcher opened, that
-/// `key`'s row holds `work`'s line with those words while it waits, and that the notice brings the launcher back
-/// showing them alone, without a refusal's lead. Shared by the two modes' tests, which differ only in how they press.
+/// Only the helm's own deadline gets this marker. A supervisor can also return 504.
+fn reply_at_bound(helm: &mut FakeHelm, id: u64) {
+    helm.reply_marked(
+        id,
+        504,
+        vec![crate::operations::HelmMarker::HostReplyBound],
+        Some(json!(TIMED_OUT)),
+    );
+}
+
+/// A slow Restart with or Replace with leaves the user where they moved.
+/// Its row keeps the helm's words and the notice reopens the launcher with
+/// those words alone, since the action may yet succeed.
 pub(super) fn times_out_after_moving_on(
     helm: &mut FakeHelm,
     cx: &mut VisualTestContext,
@@ -750,7 +758,7 @@ pub(super) fn times_out_after_moving_on(
     work: crate::operations::Work,
 ) {
     keys(cx, "x");
-    helm.reply(id, 504, Some(json!(TIMED_OUT)));
+    reply_at_bound(helm, id);
     settle(cx);
     assert!(!any_open(cx), "nothing opened, since the user moved on");
     let line = cx.update(|_, cx| crate::session_list::outcome::current_line(key, cx));
@@ -761,14 +769,13 @@ pub(super) fn times_out_after_moving_on(
     assert_eq!(shown_refusal(cx).as_deref(), Some(TIMED_OUT));
 }
 
-/// R-JEEEJ: a bounded command answers "that the host timed out while the work continues", so a
-/// timed-out create may still start a session. Calling it "Not launched." would invite a second launch of the same
-/// draft; the old app waited without a deadline and never had to say this. Specified: the helm answers the create with
-/// a 504 and no marker; the launcher comes back with the helm's words alone, no "Not launched." lead, and its draft.
+/// A create still waiting at the helm's deadline may yet start a session (R-JEEEJ).
+/// Calling it "Not launched." would invite a second launch of the same draft.
+/// The launcher comes back with the helm's words alone and its draft.
 #[gpui::test]
 fn a_timed_out_create_comes_back_without_not_launched(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched(cx);
-    helm.reply(create.id, 504, Some(json!(TIMED_OUT)));
+    reply_at_bound(&mut helm, create.id);
     settle(cx);
     assert!(any_open(cx), "the launcher came back");
     assert_eq!(shown_refusal(cx).as_deref(), Some(TIMED_OUT));
@@ -805,7 +812,7 @@ fn a_create_the_host_never_accepted_is_not_launched(cx: &mut gpui::TestAppContex
 fn a_timed_out_create_the_user_moved_on_from_has_its_own_notice(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched(cx);
     keys(cx, "x");
-    helm.reply(create.id, 504, Some(json!(TIMED_OUT)));
+    reply_at_bound(&mut helm, create.id);
     settle(cx);
     let posted = cx.update(|_, cx| notices::posted(cx));
     assert!(

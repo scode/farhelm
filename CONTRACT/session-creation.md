@@ -203,6 +203,9 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   started or may still start (cases in detail); template-refused quick launches follow R-EZ7S8. The notice after the
   user moves on names the session when known, distinguishes a question or missing choices from a refusal or dropped
   launch, identifies a replacement that started, and leaves uncertain outcomes open, including a lost Restart reply.
+- R-RY0KN: If New, Clone or a quick launch on an existing host fails or can't be confirmed after the 20-second host
+  reply bound, the rail's Notifications bell names the host, intended session and reason, and tells a known failure from
+  an unconfirmed outcome (R-W9SPS).
 - R-EZ7S8: A quick launch whose templates or recent setups could not be read, or that was refused while applying a
   template, and opened New says why on one plain warning-colored line, as do errors that are not a refused launch; one
   dropped for its checkout folder gets the alert (R-Q8HQG).
@@ -853,6 +856,20 @@ test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_replacement_th
 test:crates/farhelm-helm/src/sessions_tests.rs::a_create_that_lost_its_answer_may_still_start,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::launch_without_says_what_launch_would,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_launch_that_waited_for_the_setup_setting_says_why_it_cannot_go_out
+
+### R-RY0KN: A late create
+
+Farhelm names the intended session by the first nonempty value it has before dispatch. In order, these are the session
+title, the managed checkout's title, its repository and the folder's last component (`~` or `/` for home or root). With
+none of those it uses "New session".
+
+Losing the answer after the bound counts as unconfirmed. The notice advises checking the session list before launching
+again. A create whose answer was lost within the bound says so in the launcher (R-Q8HQG) and adds no entry. A new
+environment's launch reports through its run (R-0NTQR).
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_create_notice_names_the_intended_session, review
 
 ### R-EZ7S8: The plain warning line
 

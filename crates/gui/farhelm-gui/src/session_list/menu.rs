@@ -796,6 +796,8 @@ impl Actionable {
             stale,
             // Helm-only, skipped on the wire.
             entry_uuid: _,
+            // A late success alone changes nothing the menu offers.
+            late_successes: _,
             // These affect presentation, ordering and metadata items. The menu checks item
             // changes itself. Lifecycle guards use the raw status even on a blocked row.
             seen_activity_at: _,

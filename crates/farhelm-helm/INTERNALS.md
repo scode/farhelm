@@ -16,7 +16,7 @@ path.
 **Owning accepted work**
 
 - R-448M9: Ordinary HTTP handlers rely on the router's ownership boundary and do not spawn an additional whole-handler
-  task.
+  task, except to let work outlast a reply sent at the host reply bound (R-JEEEJ).
 - R-PPPBX: Operations with non-HTTP callers or a different contract keep owning their own work, task error mappings and
   lock boundaries; router ownership does not replace them (list in detail).
 
@@ -60,9 +60,10 @@ path.
 
 ## Rules
 
-### R-448M9: No whole-handler tasks
+### R-448M9: Work that outlasts the router's task
 
-The router's boundary is R-97TAW.
+The router's task (R-97TAW) ends with the reply. A route that answers at the host reply bound while its work goes on
+runs that work on one task of its own.
 
 enforced_by: review
 

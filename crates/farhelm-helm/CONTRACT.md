@@ -90,7 +90,7 @@ reason = "24 rule summaries come to 3.9 KB, over the 2.5 KB summary cap for a mo
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "the upload outcome in R-YFS7C's list of signals and the embedding app's quit duty in R-TV26A take the file about 0.7 KB past 15.0 KB"
+reason = "the list of signals in R-YFS7C, the embedding app's quit duty in R-TV26A and the tests covering the router's ownership and deadlines"
 +++
 
 # The helm
@@ -318,11 +318,22 @@ enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_superv
 - The stale-connection precondition comes only as a header from the helm's own precondition check.
 - The definitely-unpublished upload outcome comes only from the helm knowing that it sent no commit, or from the
   supervisor's `UploadAborted` for that upload (R-69QAJ).
+- The reply-bound markers (`HostReplyBound`, `StopAndSuspendReplyBound`) come only from the helm's own reply deadline
+  expiring, never from a supervisor's timeout or message body.
 
 None of them ever comes from anything a supervisor wrote in a message body.
 
 enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_supervisor_unauthorized_to_401,
 test:crates/farhelm-helm/src/lib.rs::a_supervisor_conflict_never_carries_the_stale_create_header,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::lifecycle_routes_answer_504_when_the_host_never_answers,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers,
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
+test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answers_at_the_bound_and_carries_on,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_after,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows,
+test:crates/farhelm-helm/src/sessions_tests.rs::timely_session_problems_stay_in_the_reply,
 test:crates/farhelm-helm/src/lib.rs::supervisor_checkout_conflict_exposes_unaccepted_outcome,
 test:crates/farhelm-helm/src/uploads.rs::a_failure_is_marked_unpublished_only_when_that_is_known,
 test:crates/farhelm-helm/src/client.rs::a_commit_that_was_never_sent_published_nothing, review

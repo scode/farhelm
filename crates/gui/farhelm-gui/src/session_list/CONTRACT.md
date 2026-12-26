@@ -570,9 +570,9 @@ one-time and the permanent answer also send the launch that the question showed,
 nothing created, if the session's launch on the host differs (`crates/farhelm-helm/src/sessions/INTERNALS.md`, R-QT4W7).
 If a permanent answer saved the setting and the Replace is then refused or fails, in this check, in the app (such as for
 a host change in flight) or at the helm, the session's message also says that the host now starts YOLO sessions without
-asking. A Replace whose reply timed out (`HelmMarker::ReplaceReplyBound`) goes on: its message stays as it is, and a
-later failure in the notices bell does not mention the setting. Accepted gap: while the window neither lists the session
-nor has it open, that message is not shown, and only the host's settings show the saved change.
+asking. A Replace whose reply timed out (`HelmMarker::HostReplyBound`) goes on. Its message gets no note about the
+setting, and a later failure in the notices bell does not mention it. Accepted gap: while the window neither lists the
+session nor has it open, that message is not shown, and only the host's settings show the saved change.
 
 enforced_by: test:lifecycle_tests.rs::an_answer_leaves_a_note_if_the_source_left_the_listing,
 test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_replace_once,
