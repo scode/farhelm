@@ -433,8 +433,8 @@ fn titled<'a>(cx: &'a mut TestAppContext, title: &str) -> Files<'a> {
     ))
 }
 
-/// The harness with its session selected, as the session of a drawn terminal is in the app. A save reports on its
-/// terminal's status line only then.
+/// The harness with its session selected, as the session of a drawn terminal is in the app. A save or failed copy
+/// reports on its terminal's status line only then.
 fn selected(h: Harness<'_>) -> Files<'_> {
     h.cx.update(|_, cx| crate::local_state::select("s1", cx));
     Files {
@@ -2432,6 +2432,7 @@ fn only_the_latest_copy_reaches_the_clipboard(cx: &mut TestAppContext) {
     redraw(h.cx);
     assert_eq!(h.clipboard().as_deref(), Some("notes\n"));
     assert_eq!(h.status().as_deref(), Some("Copied to clipboard"));
+    assert!(h.posted().is_empty(), "a replacement is silent");
 }
 
 impl Files<'_> {
@@ -3523,9 +3524,20 @@ fn a_message_that_comes_up_under_the_pointer_holds_nothing_back(cx: &mut TestApp
     assert_eq!(h.admitted().len(), 2, "and a click saves the file again");
 }
 
-// ---- A save that outlives its terminal --------------------------------------------------------------------------------
+// ---- A copy ends with its terminal. A save goes on. -------------------------------------------------------------------
 
 impl Files<'_> {
+    /// Leave a copy waiting for its bytes. Keep the pointer over the file so a release test can leave with its
+    /// disclosure still open.
+    fn start_a_copy(&mut self) {
+        self.on(Platform::Mac);
+        self.show(vec![row(6, "notes.txt", false)], None);
+        let on = self.at_cell(2, 6);
+        self.start_copy(on, "notes.txt");
+        assert!(!self.copies[0].2.as_ref().unwrap().abandoned());
+        assert!(self.posted().is_empty());
+    }
+
     /// Attach the terminal, which prints `notes.txt` on row 6, and click it: one save, still unanswered. The row is clear
     /// of the message line, which would take a second click there (R-GJ3JZ).
     fn start_a_save(&mut self) {
@@ -3607,6 +3619,125 @@ impl Files<'_> {
     }
 }
 
+/// Keep the file links alive beyond their owner. A late answer must have no way to change the clipboard even then.
+fn leave_during_copy(mut files: Files<'_>, expected: &str) -> Vec<String> {
+    files.close_terminal();
+    let Files { h, mut copies, .. } = files;
+    let Harness { cx, owner, .. } = h;
+    let _held = cx.update(|_, cx| owner.read(cx).files().clone());
+    let gone = owner.downgrade();
+    drop(owner);
+    redraw(cx);
+    settle(cx);
+    assert!(gone.upgrade().is_none(), "the terminal is gone");
+    let answer = copies[0].2.take().unwrap();
+    assert!(answer.abandoned(), "the terminal abandoned the read");
+    answer.answer(Ok(b"late".to_vec()));
+    settle(cx);
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(expected)
+    );
+    cx.update(|_, cx| notices::posted(cx))
+        .iter()
+        .map(|n| n.text().to_string())
+        .collect()
+}
+
+/// An open disclosure mustn't postpone cancellation. Report the session as the user knew it at the click, even
+/// after a rename, and leave the clipboard alone (R-NY7J3).
+#[gpui::test]
+fn leaving_with_the_file_display_open_cancels_one_copy(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_copy();
+    let mut renamed = test_support::session_entry("s1");
+    renamed.value["title"] = "Something else".into();
+    h.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: test_support::meta(&["s1"]),
+        upsert: vec![renamed],
+        remove: Vec::new(),
+    });
+    settle(h.cx);
+    let away = h.at_cell(40, 5);
+    h.rest_on(away);
+    let on = h.at_cell(2, 6);
+    h.checked(on, "notes.txt", 10);
+    assert!(h.display_counts(), "the disclosure is open");
+    assert_eq!(
+        leave_during_copy(h, "before"),
+        ["Copying notes.txt from Build artifacts was cancelled. Nothing was copied."]
+    );
+}
+
+/// A newer write already decided what belongs on the clipboard. Leaving mustn't report that nothing was copied.
+#[gpui::test]
+fn leaving_after_a_newer_write_abandons_the_copy_silently(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_copy();
+    h.cx.update(|_, cx| {
+        crate::components::write_clipboard(gpui::ClipboardItem::new_string("new".into()), cx)
+    });
+    assert!(leave_during_copy(h, "new").is_empty());
+}
+
+/// The window is going away on Quit, so releasing its terminal mustn't post a notice even with voice disabled.
+#[gpui::test]
+fn quitting_abandons_the_copy_silently(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_copy();
+    h.cx.update(|_, cx| crate::voice::recordings::quit(cx));
+    assert!(leave_during_copy(h, "before").is_empty());
+}
+
+/// A hidden tab keeps its copy, but a failure needs a notice immediately. The old progress mustn't reappear.
+#[gpui::test]
+fn a_copy_that_fails_behind_another_tab_posts_its_reason(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.start_a_copy();
+    h.hide();
+    assert!(!h.copies[0].2.as_ref().unwrap().abandoned());
+    h.read_back(Err(TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    }));
+    assert_eq!(h.posted(), ["Copying notes.txt failed: the host went away"]);
+    assert_eq!(h.hidden_line(), None);
+    assert_eq!(h.clipboard().as_deref(), Some("before"));
+}
+
+/// A copy in another tab can still succeed. Its contents reach the clipboard without posting a banner.
+#[gpui::test]
+fn a_hidden_copy_can_still_succeed_silently(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.start_a_copy();
+    h.hide();
+    h.read_back(Ok(b"new".to_vec()));
+    assert_eq!(h.clipboard().as_deref(), Some("new"));
+    assert!(h.posted().is_empty());
+}
+
+/// An unreachable host obscures the line. A failure arriving after that point goes directly to a notice.
+#[gpui::test]
+fn a_copy_that_fails_in_a_dimmed_terminal_posts_its_reason(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_copy();
+    h.set_inert(true);
+    assert!(!h.copies[0].2.as_ref().unwrap().abandoned());
+    h.read_back(Err(TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    }));
+    h.set_inert(false);
+    assert_eq!(
+        h.posted(),
+        ["Copying notes.txt from Build artifacts failed: the host went away"]
+    );
+    assert_eq!(h.status(), None);
+}
+
 /// Why: a large file takes minutes, and a user who opens another session meanwhile expects to find it in Downloads. The
 /// save used to end silently with its terminal, which every session switch drops. Once the terminal has gone, a notice
 /// is the only place that can say where the file went, and it needs to say which file and session it is about.
@@ -3614,7 +3745,7 @@ impl Files<'_> {
 /// Specified (R-9XT34 and R-X7G70): a save goes on after the pointer leaves the link and after its terminal has closed.
 /// When it ends, one notice names the file, the session as it was titled at the click, and where the file was saved.
 /// Renaming the session meanwhile doesn't change that. Neither does something that still holds the terminal's file
-/// links, as an open file display can, while the session is still the selected one.
+/// links while the session is still the selected one.
 #[gpui::test]
 fn a_save_outlives_the_hover_and_the_terminal(cx: &mut TestAppContext) {
     let mut h = titled(cx, "Build artifacts");
@@ -3816,11 +3947,10 @@ fn assert_each_save_reported(posted: &[String]) {
     }
 }
 
-/// Why: only downloads promise a notice, so a copy's failure has to stay on the line. The saves whose failures it
-/// replaced must still be reported.
+/// Why: the copy and the saves share a single line. Moving it to notices must account for all the failures.
 ///
 /// Specified (R-9XT34, R-GJ3JZ): two saves fail in view, then a contents copy does, then the terminal is dimmed. Each
-/// save gets a notice, and the line goes on saying why the copy failed.
+/// save and the copy get a notice, leaving the line clear.
 #[gpui::test]
 fn failures_a_copys_failure_replaced_move_to_notices_when_the_terminal_is_dimmed(
     cx: &mut TestAppContext,
@@ -3841,9 +3971,15 @@ fn failures_a_copys_failure_replaced_move_to_notices_when_the_terminal_is_dimmed
     assert_eq!(h.posted(), [""; 0], "the premise: no notice yet");
     assert_eq!(h.status().as_deref(), Some(copy_failed), "the premise");
     h.set_inert(true);
-    assert_each_save_reported(&h.posted());
+    let posted = h.posted();
+    assert_eq!(posted.len(), 3);
+    assert_each_save_reported(&posted[..2]);
+    assert_eq!(
+        posted[2],
+        "Copying notes.txt from Build artifacts failed: the host went away"
+    );
     h.set_inert(false);
-    assert_eq!(h.status().as_deref(), Some(copy_failed));
+    assert_eq!(h.status(), None);
 }
 
 /// Why: the line of a hidden tab comes back with its tab, so a save that ends meanwhile must not take away what is
@@ -3880,6 +4016,39 @@ fn a_hidden_line_keeps_an_unread_failure(cx: &mut TestAppContext) {
     h.finish_hidden(0);
     assert_eq!(h.posted().len(), 1, "the other save's end is reported");
     assert_eq!(h.hidden_line(), Some(failed));
+}
+
+/// A reset has its own explanation. Neither a connection loss nor displacement may add a cancellation notice.
+#[gpui::test]
+fn a_reset_ends_a_copy_silently(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_copy();
+    h.helm.break_channel();
+    h.cx.run_until_parked();
+    assert!(h.copies[0].2.as_ref().unwrap().abandoned());
+    assert!(h.posted().is_empty());
+    h.helm.connect(vec![test_support::sessions(&["s1"])]);
+    h.cx.run_until_parked();
+    assert_eq!(
+        h.cx.update(|_, cx| notices::posted(cx)),
+        [Notice::ConnectionLost]
+    );
+}
+
+/// Displacement retires the UI session too, even if the window never takes the helm back.
+#[gpui::test]
+fn displacement_ends_a_copy_silently(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_copy();
+    h.helm.displace();
+    h.cx.run_until_parked();
+    assert!(h.copies[0].2.as_ref().unwrap().abandoned());
+    assert!(
+        !h.cx
+            .update(|_, cx| notices::posted(cx))
+            .iter()
+            .any(|n| matches!(n, Notice::CopyInterrupted(_)))
+    );
 }
 
 /// Why: the reset is the one event that still ends a save while the app runs. Its request must go with it, so that the
@@ -3925,6 +4094,34 @@ fn two_saves_of_one_name_give_two_notices(cx: &mut TestAppContext) {
     let line = "Downloading notes.txt from Build artifacts failed: the host went away";
     assert_eq!(h.posted(), [line, line]);
 
+    let first = h.cx.update(|_, cx| notices::posted(cx).remove(0));
+    h.cx.update(|_, cx| notices::withdraw(first, cx));
+    assert_eq!(h.posted(), [line]);
+}
+
+/// Two attempts can fail in identical words. Each report must survive a reset and have its own Dismiss.
+#[gpui::test]
+fn identical_copy_failures_survive_a_reset_and_dismiss_separately(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "");
+    h.on(Platform::Mac);
+    h.show(vec![row(6, "notes.txt", false)], None);
+    let on = h.at_cell(2, 6);
+    let away = h.at_cell(40, 5);
+    for _ in 0..2 {
+        h.start_copy(on, "notes.txt");
+        h.rest_on(away);
+        h.read_back(Err(TransferError::Refused {
+            status: 502,
+            message: "the host went away".into(),
+        }));
+        h.set_inert(true);
+        h.set_inert(false);
+    }
+    let line = "Copying notes.txt failed: the host went away";
+    assert_eq!(h.posted(), [line, line]);
+    h.helm.break_channel();
+    h.cx.run_until_parked();
+    assert_eq!(h.posted(), [line, line]);
     let first = h.cx.update(|_, cx| notices::posted(cx).remove(0));
     h.cx.update(|_, cx| notices::withdraw(first, cx));
     assert_eq!(h.posted(), [line]);

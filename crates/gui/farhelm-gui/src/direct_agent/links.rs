@@ -482,6 +482,16 @@ pub(super) struct TranscriptLinks {
 }
 
 impl TranscriptLinks {
+    /// End the read when the chat goes, even if a deferred hover update still holds the links (R-X7G70).
+    pub(super) fn owner_released(&self, cx: &mut App) {
+        self.files.update(cx, |files, cx| files.owner_released(cx));
+    }
+
+    /// A reset can leave the chat alive until the next draw. Cancel the read now, under the generic notice.
+    pub(super) fn retire_copy(&self, cx: &mut App) {
+        self.files.update(cx, |files, _| files.retire_copy());
+    }
+
     /// The links of session `session`'s transcript, checking paths through `transfers` and reading whether its host is
     /// remote from `tunnels`, the session's.
     pub(super) fn new(
@@ -923,7 +933,7 @@ impl TranscriptLinks {
     /// nothing. The hover is dropped, so the next draw closes its display ([`TranscriptLinks::place_disclosure`]) and
     /// withdraws its file check ([`TranscriptLinks::follow_hover`]) as if the pointer had left the link. A hold ends
     /// with the hover, and the raised explanation comes down with it; the explanation itself stays, undrawn while the
-    /// view is inert. A failed save's line moves to a notice ([`FileLinks::dimmed`]).
+    /// view is inert. A failed save or copy moves to a notice ([`FileLinks::dimmed`]).
     ///
     /// Whether the transcript is hovered is left as GPUI last reported it; the view stops asking for a repaint's link
     /// while inert instead (`DirectAgentView::transcript_painted`), so a still pointer cannot find the link again under
@@ -1527,6 +1537,12 @@ impl TranscriptLinks {
         self.refused_too_large = visibility == Err(Hidden::NotVisible);
         self.raise_refusal = true;
         cx.notify();
+    }
+
+    /// The parked-chat test starts at the admitted click, before switching sessions.
+    #[cfg(test)]
+    pub(super) fn start_test_copy(&self, cx: &mut App) {
+        self.files.update(cx, FileLinks::start_test_copy);
     }
 
     /// Where to point at link `link` of row `row`, for tests.

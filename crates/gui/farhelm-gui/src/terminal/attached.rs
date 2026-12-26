@@ -581,7 +581,7 @@ pub struct AttachedTerminal {
     /// Reports focus to the program when the window's activation changes, at the moment it changes (see
     /// [`AttachedTerminal::report_focus`]). Set up on the first render, which is where the owner first has its window.
     activation: Option<Subscription>,
-    _session: [Subscription; 2],
+    _session: [Subscription; 3],
     /// Whether the terminal is drawn dimmed and takes no input and no focus ([`AttachedTerminal::set_inert`]): set by
     /// the session view while a status card stands over the terminal, as the unreachable-host card does.
     inert: bool,
@@ -658,6 +658,9 @@ impl AttachedTerminal {
                 }
             }),
             cx.observe_release(session, |owner, _, cx| owner.retire(cx)),
+            cx.on_release(|owner, cx| {
+                owner.files.update(cx, |files, cx| files.owner_released(cx));
+            }),
         ];
         #[cfg(any(feature = "agent", test))]
         probe::enroll(cx.weak_entity(), cx);
@@ -792,7 +795,7 @@ impl AttachedTerminal {
     /// is sent; its pane is no Tab stop, its cursor is drawn as unfocused, the platform's text input is not handed to
     /// it, the status line's Reconnect, the tunnel notice and the reconnect card, which Tab could still reach under
     /// the veil, are not drawn, and neither is the refused-click line. Going inert ends whatever was under way: a selection drag or a press
-    /// on a link is dropped, and a paste still reading the clipboard is not sent. A failed save's line moves to a notice
+    /// on a link is dropped, and a paste still reading the clipboard is not sent. A failed save or copy moves to a notice
     /// ([`FileLinks::dimmed`]). Going inert sends no release for a
     /// press the program's mouse reporting took (the old app sent none either, and the card this serves stands over a
     /// terminal whose stream is down, where nothing could be sent); a real release while inert is dropped like other
@@ -2163,6 +2166,7 @@ impl AttachedTerminal {
         self.blink = None;
         self.paste = None;
         self.put_drag_notice_away(cx);
+        self.files.update(cx, |files, _| files.retire_copy());
         // The uploads stop with the terminal. Interruptions follow a still-open session to its next visible
         // terminal, or go to the notice center when the user leaves the session.
         self.attachments

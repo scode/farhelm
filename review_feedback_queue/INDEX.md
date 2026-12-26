@@ -961,10 +961,6 @@ consequences.
   (`provisioning/automatic.rs:412`) logs a failed update plan with the SSH or host error text in it, which R-H3RQE may
   forbid; no route for a sign-in answer was found (R-9AFPY).
 
-- [`session-switch-drops-contents-copy-silently.md`](session-switch-drops-contents-copy-silently.md) — `FileLinks::copy`
-  (`terminal/files/copy.rs:225`) keeps its read in the terminal, so a session switch drops a running contents copy with
-  no notice and the clipboard keeps its old contents (R-97RYH).
-
 - [`failed-preparation-skips-cache-cleanup.md`](failed-preparation-skips-cache-cleanup.md) — `clean_up_and_prepare`
   (`service/spare_builder.rs:443`) returns `prepare`'s error before the helper that consolidates the repository cache,
   so where preparing always fails (Linux without `openat2`) the cache keeps growing (`R-3FFNQ`).

@@ -1,5 +1,5 @@
-//! The red band across the top of a surface: the old stylesheet's `.banner`, with its `.banner-reclaim` button after
-//! its text, and at most one more before that button.
+//! The band across the top of a surface. Alerts keep the old stylesheet's red `.banner` and `.banner-reclaim`
+//! buttons. A successful background download uses the neutral look (R-M97AP).
 //!
 //! The old app had one such band, the terminal's detach banner with its Take control. Here it carries the terminal's
 //! status line and the notice center's banners, and both draw it through this one builder so the two cannot drift
@@ -14,14 +14,15 @@ use gpui::{
 use super::{Button, Tier};
 use crate::theme::{self, metrics};
 
-/// A red band holding `content` and, optionally, one button, which the band draws in [`Tier::OnBanner`], the tier
-/// made for this fill.
+/// An alert by default. The fill decides the tier of all its buttons at render time, so the order in which a caller
+/// adds buttons and picks a tone doesn't matter.
 #[derive(IntoElement)]
 pub struct Banner {
     content: AnyElement,
     leads: Vec<Button>,
     action: Option<Button>,
     flush_wrapped_actions: bool,
+    neutral: bool,
 }
 
 impl Banner {
@@ -32,21 +33,27 @@ impl Banner {
             leads: Vec::new(),
             action: None,
             flush_wrapped_actions: false,
+            neutral: false,
         }
     }
 
-    /// The band's one button, after the text rather than at the far edge, as in the old app. Whatever tier the button
-    /// had, it is drawn in [`Tier::OnBanner`]: no other tier reads on the red fill.
+    /// Use ordinary chrome and compact neutral buttons for a notice that needs no warning.
+    pub fn neutral(mut self) -> Self {
+        self.neutral = true;
+        self
+    }
+
+    /// The band's last button follows the text and any lead actions, without being pushed to the far edge.
     pub fn action(mut self, button: Button) -> Self {
-        self.action = Some(button.tier(Tier::OnBanner).help_below());
+        self.action = Some(button.help_below());
         self
     }
 
     /// A button before the band's [`Banner::action`], for a band that offers something besides its one action: a
-    /// notice whose Dismiss follows what it offers (Open launcher). Drawn in [`Tier::OnBanner`] for the same reason.
+    /// notice whose Dismiss follows what it offers (Open launcher).
     /// Several keep the order they were added in.
     pub fn lead_action(mut self, button: Button) -> Self {
-        self.leads.push(button.tier(Tier::OnBanner).help_below());
+        self.leads.push(button.help_below());
         self
     }
 
@@ -62,7 +69,17 @@ impl RenderOnce for Banner {
         let palette = theme::palette(cx);
         let (pad_y, pad_x) = metrics::BANNER_PAD;
         let flush = self.flush_wrapped_actions;
-        let action = |button| {
+        let (fill, ink) = if self.neutral {
+            (palette.bg_1, palette.fg_0)
+        } else {
+            (palette.danger_bg, palette.on_fill)
+        };
+        let action = |button: Button| {
+            let button = if self.neutral {
+                button.tier(Tier::Neutral).compact()
+            } else {
+                button.tier(Tier::OnBanner)
+            };
             div()
                 .when(!flush, |slot| slot.ml(metrics::BANNER_BUTTON_GAP))
                 .child(button)
@@ -75,8 +92,8 @@ impl RenderOnce for Banner {
             .items_center()
             .py(pad_y)
             .px(pad_x)
-            .bg(theme::color(palette.danger_bg))
-            .text_color(theme::color(palette.on_fill))
+            .bg(theme::color(fill))
+            .text_color(theme::color(ink))
             .text_size(metrics::TEXT_MD)
             .child(div().min_w_0().child(self.content))
             .children(self.leads.into_iter().map(action))

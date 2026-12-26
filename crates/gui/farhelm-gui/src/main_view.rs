@@ -59,7 +59,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
     IntoElement, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, WeakEntity, Window, WindowId,
-    accesskit::Live, div, relative,
+    accesskit::Live, div, prelude::FluentBuilder as _, relative,
 };
 
 use crate::actions::{
@@ -607,6 +607,7 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::SessionsSkipped(_)
         | Notice::InterruptedUpload(_)
         | Notice::DownloadEnded(_)
+        | Notice::CopyInterrupted(_)
         | Notice::TabCloseRefused(_) => true,
         Notice::LateAnswer { .. } => false,
     }
@@ -712,11 +713,8 @@ fn open_hosts_banner(notice: &Notice, words: HostSentence, help: &'static str) -
 
 /// One posted notice as a banner across the top of the window, with the way to dismiss it.
 ///
-/// The old app had no connection-lost notice, so this copies the nearest one it had: the red detach banner its
-/// terminal painted when the view lost its session to another client (`.banner` with its "Take control" button,
-/// `.banner-reclaim`, in the stylesheet at `24bc0580`). R-M97AP asks for an existing style.
-/// Like that banner, the text runs first and the button follows it rather than being pushed to the far edge. Visible to
-/// the crate so the goldens can pin it.
+/// Only a successful background download gets the neutral band (R-M97AP). Both tones keep the old detach banner's
+/// layout, with the button right after the text. Visible to the crate so the goldens can pin it.
 ///
 /// Every notice's words are built here, readable and announced to a screen reader when the banner appears
 /// (R-AMCX3). Their id comes from `sequence`, the post's own number ([`notices::posted_with_sequence`]): a redraw
@@ -789,7 +787,10 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
             words,
             "Reopen the session launcher to see what happened",
         ),
-        Notice::InterruptedUpload(_) | Notice::DownloadEnded(_) | Notice::TabCloseRefused(_) => {
+        Notice::DownloadEnded(download) => Banner::new(words)
+            .flush_wrapped_actions()
+            .when(download.end().neutral_banner(), Banner::neutral),
+        Notice::InterruptedUpload(_) | Notice::CopyInterrupted(_) | Notice::TabCloseRefused(_) => {
             Banner::new(words).flush_wrapped_actions()
         }
         // Not always dismissable, and its Dismiss has to be remembered with the recording.
@@ -802,6 +803,7 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
             format!("notice-dismiss-interrupted-upload-{}", upload.key())
         }
         Notice::DownloadEnded(download) => format!("notice-dismiss-download-{}", download.key()),
+        Notice::CopyInterrupted(copy) => format!("notice-dismiss-copy-{}", copy.key()),
         Notice::SessionsSkipped(skipped) => {
             format!("notice-dismiss-skipped-sessions-{}", skipped.key())
         }

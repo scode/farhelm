@@ -614,7 +614,7 @@ pub mod metrics {
     pub const GROWING_LINE_HEIGHT: Pixels = px(18.85);
     /// `.btn` padding, vertical then horizontal.
     pub const BUTTON_PAD: (Pixels, Pixels) = (px(6.), px(10.));
-    /// `.banner` padding, vertical then horizontal: the red band across the top of a surface.
+    /// Both tones of the band across the top of a surface use `.banner` padding, vertical then horizontal.
     pub const BANNER_PAD: (Pixels, Pixels) = (px(4.), px(10.));
     /// `.banner-reclaim` padding, vertical then horizontal: a button inside that band.
     pub const BANNER_BUTTON_PAD: (Pixels, Pixels) = (px(1.), px(8.));
@@ -887,6 +887,38 @@ mod tests {
         0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
     }
 
+    /// A translucent button picks up the surface behind it. Check the actual composite on the neutral banner,
+    /// including while the user hovers or presses Dismiss.
+    #[test]
+    fn neutral_banner_and_buttons_are_readable_in_both_appearances() {
+        for p in [DARK, LIGHT] {
+            assert!(!p.bg_1.alpha && !p.fg_0.alpha);
+            for fill in [p.bg_1, p.button_rest, p.button_hover, p.button_held] {
+                assert_contrast(p.bg_1, fill, p.fg_0);
+            }
+        }
+    }
+
+    /// Small text must clear 4.5:1 against the visible fill, after blending its wash into the backdrop.
+    fn assert_contrast(ground: Token, fill: Token, ink: Token) {
+        let backdrop = srgb(ground);
+        let alpha = if fill.alpha {
+            f64::from(fill.value & 0xff) / 255.
+        } else {
+            1.
+        };
+        let wash = srgb(fill);
+        let background = luminance(std::array::from_fn(|i| {
+            alpha * wash[i] + (1. - alpha) * backdrop[i]
+        }));
+        let foreground = luminance(srgb(ink));
+        let contrast = (background.max(foreground) + 0.05) / (background.min(foreground) + 0.05);
+        assert!(
+            contrast >= 4.5,
+            "{ink:?} on {fill:?} over {ground:?} has {contrast:.2}:1 contrast"
+        );
+    }
+
     /// The small readout text and warning stay above 4.5:1 over the pill as drawn on the sidebar. The stronger
     /// hover wash would reduce both below that floor with their resting inks.
     #[test]
@@ -902,7 +934,6 @@ mod tests {
         assert_eq!(DARK.update_ready_hover_warn, DARK.warn);
         assert_eq!(DARK.update_ready_pulse_warn, DARK.warn);
 
-        let backdrop = srgb(LIGHT.bg_1);
         for (fill, inks) in [
             (LIGHT.danger_wash, [LIGHT.danger_strong, LIGHT.warn]),
             (
@@ -914,23 +945,8 @@ mod tests {
                 [LIGHT.update_ready_pulse_ink, LIGHT.update_ready_pulse_warn],
             ),
         ] {
-            let alpha = if fill.alpha {
-                f64::from(fill.value & 0xff) / 255.
-            } else {
-                1.
-            };
-            let wash = srgb(fill);
-            let background = luminance(std::array::from_fn(|i| {
-                alpha * wash[i] + (1. - alpha) * backdrop[i]
-            }));
             for ink in inks {
-                let foreground = luminance(srgb(ink));
-                let contrast =
-                    (background.max(foreground) + 0.05) / (background.min(foreground) + 0.05);
-                assert!(
-                    contrast >= 4.5,
-                    "{ink:?} on {fill:?} has {contrast:.2}:1 contrast"
-                );
+                assert_contrast(LIGHT.bg_1, fill, ink);
             }
         }
     }

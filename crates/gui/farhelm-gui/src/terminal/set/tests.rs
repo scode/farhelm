@@ -104,7 +104,7 @@ fn open(cx: &mut TestAppContext, snapshot: Vec<CollectionState>) -> Window<'_> {
     open_with_transfers(cx, snapshot, None)
 }
 
-/// Set up a live view with optional fake transfers so a test can leave an upload pending across a remount.
+/// Set up a live view with optional fake transfers to hold an upload or a copy open across a remount.
 fn open_with_transfers(
     cx: &mut TestAppContext,
     snapshot: Vec<CollectionState>,
@@ -1642,6 +1642,123 @@ fn pending_upload_in_first_tab(
     let tab = window.stream_of(Some("t1"));
     window.go_live(tab, "shell");
     pending_upload_in_shown(window, transfers)
+}
+
+/// Leave one unanswered copy in the terminal or chat the pane shows. Hold no view handles across the action that
+/// should release it. Seeing the request makes cancellation distinguishable from never starting the read.
+fn pending_copy(window: &mut Window<'_>, transfers: &mut FakeTransfers) -> FakeAnswer<Vec<u8>> {
+    let set = window.set();
+    window.cx.update(|_, cx| {
+        if let Some(chat) = set.read(cx).main().direct_agent().cloned() {
+            chat.update(cx, |chat, cx| chat.start_test_copy(cx));
+        } else {
+            let files = set.read(cx).shown().unwrap().read(cx).files().clone();
+            files.update(cx, |files, cx| files.start_test_copy(cx));
+        }
+    });
+    settle(window.cx);
+    let [FakeTransfer::DownloadBytes { answer, .. }]: [FakeTransfer; 1] =
+        transfers.take().try_into().expect("one pending request")
+    else {
+        panic!("expected a contents copy");
+    };
+    assert!(!answer.abandoned());
+    assert!(notice_texts(window).is_empty());
+    answer
+}
+
+/// A cancellation has to reach the window even after the session row that supplied its title has gone.
+#[track_caller]
+fn assert_copy_cancelled(window: &mut Window<'_>, read: FakeAnswer<Vec<u8>>) {
+    assert!(read.abandoned());
+    assert_eq!(
+        notice_texts(window),
+        ["Copying notes.txt from a was cancelled. Nothing was copied."]
+    );
+}
+
+/// The real pane can release the terminal during a reset before the terminal sees its own retirement. Holding
+/// the terminal in the test would hide that ordering. Either way, only the connection notice should appear.
+#[gpui::test]
+fn a_reset_that_drops_the_terminal_reports_only_the_connection_loss(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let main = window.stream_of(None);
+    window.go_live(main, "notes.txt");
+    let read = pending_copy(&mut window, &mut transfers);
+    let terminal = {
+        let set = window.set();
+        window
+            .cx
+            .update(|_, cx| set.read(cx).shown().unwrap().downgrade())
+    };
+
+    window.helm.break_channel();
+    settle(window.cx);
+    assert!(terminal.upgrade().is_none(), "the pane let the terminal go");
+    assert!(read.abandoned(), "the reset ended the read");
+    assert!(notice_texts(&mut window).is_empty());
+
+    window.helm.connect(snapshot(&[]));
+    settle(window.cx);
+    assert_eq!(
+        window.cx.update(|_, cx| notices::posted(cx)),
+        [Notice::ConnectionLost]
+    );
+}
+
+/// Closing a shell tab ends its copy even though the containing session stays selected.
+#[gpui::test]
+fn closing_a_tab_cancels_its_copy(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
+    click(window.cx, T1_TAB);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    let tab = window.stream_of(Some("t1"));
+    window.go_live(tab, "notes.txt");
+    let read = pending_copy(&mut window, &mut transfers);
+    window.push_tabs(&[]);
+    settle(window.cx);
+    assert_copy_cancelled(&mut window, read);
+}
+
+/// Switching away from an ordinary terminal must explain why the clipboard still has its old contents.
+#[gpui::test]
+fn switching_sessions_cancels_the_terminals_copy(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let main = window.stream_of(None);
+    window.go_live(main, "notes.txt");
+    let read = pending_copy(&mut window, &mut transfers);
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert_eq!(
+        window
+            .cx
+            .update(|_, cx| crate::local_state::selected(cx))
+            .as_deref(),
+        Some("b")
+    );
+    assert_copy_cancelled(&mut window, read);
+}
+
+/// Deleting the session removes its title from the listing before the terminal can report its cancellation.
+#[gpui::test]
+fn deleting_a_session_cancels_its_copy(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let main = window.stream_of(None);
+    window.go_live(main, "notes.txt");
+    let read = pending_copy(&mut window, &mut transfers);
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["b"], 1, false),
+        upsert: Vec::new(),
+        remove: vec!["a".into()],
+    });
+    settle(window.cx);
+    assert!(!drawn(window.cx, "session-row-a"));
+    assert_copy_cancelled(&mut window, read);
 }
 
 /// [`pending_upload_in_first_tab`] in whichever terminal is shown, which must be live.
@@ -6243,8 +6360,8 @@ fn open_direct<'a>(cx: &'a mut TestAppContext, tabs: &[&str]) -> (Window<'a>, Op
     open_direct_with(cx, direct_snapshot(tabs), None)
 }
 
-/// [`open_direct`] connected with `state` instead, and uploading through `transfers` when given, for the tests that
-/// need session a listed some other way first or an upload left pending.
+/// [`open_direct`] connected with `state` instead, for tests that need session a listed some other way first
+/// or a transfer left pending.
 fn open_direct_with(
     cx: &mut TestAppContext,
     state: Vec<CollectionState>,
@@ -7078,7 +7195,20 @@ fn sent_while_starting_beside<'a>(
     OpenedAgents,
     WeakEntity<crate::direct_agent::DirectAgentView>,
 ) {
-    let (mut window, agents) = open_direct(cx, tabs);
+    sent_while_starting_with(cx, tabs, None)
+}
+
+/// As [`sent_while_starting_beside`], with optional fake transfers to distinguish parking a chat from releasing it.
+fn sent_while_starting_with<'a>(
+    cx: &'a mut TestAppContext,
+    tabs: &[&str],
+    transfers: Option<Transfers>,
+) -> (
+    Window<'a>,
+    OpenedAgents,
+    WeakEntity<crate::direct_agent::DirectAgentView>,
+) {
+    let (mut window, agents) = open_direct_with(cx, direct_snapshot(tabs), transfers);
     attach_direct_in(
         &mut window,
         &agents,
@@ -7120,6 +7250,46 @@ fn still_holds(
     window
         .cx
         .update(|_, cx| view.read(cx).holds_submitted_work())
+}
+
+/// The prompt keeps the chat alive, the copy doesn't. The copy runs until the prompt settles and is then
+/// cancelled exactly once, even though the user left this session earlier (R-CZFGC).
+#[gpui::test]
+fn a_parked_chat_cancels_its_copy_when_the_prompt_settles(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, agents, view) = sent_while_starting_with(cx, &[], Some(handle));
+    let read = pending_copy(&mut window, &mut transfers);
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert_eq!(
+        window
+            .cx
+            .update(|_, cx| crate::local_state::selected(cx))
+            .as_deref(),
+        Some("b")
+    );
+    assert!(still_holds(&mut window, &view));
+    assert!(!read.abandoned());
+    assert!(notice_texts(&mut window).is_empty());
+    // The weak handle stops upgrading when the last strong handle goes. GPUI runs the release callbacks when it
+    // flushes effects, and dropping the copy task there queues the disposal of its future on the executor.
+    let released = Rc::new(std::cell::Cell::new(false));
+    let seen = released.clone();
+    let _watch = window
+        .cx
+        .update(|_, cx| cx.observe_release(&view.upgrade().unwrap(), move |_, _| seen.set(true)));
+    agent_answers(
+        &mut window,
+        &agents,
+        0,
+        &view,
+        vec![queue_updated(&["first"], 1, None)],
+    );
+    assert!(view.upgrade().is_none());
+    window.cx.update(|_, _| {});
+    assert!(released.get(), "the chat's release callbacks ran");
+    settle(window.cx);
+    assert_copy_cancelled(&mut window, read);
 }
 
 /// The review finding behind R-CZFGC's parked surface: selecting another session dropped a surface with submitted work

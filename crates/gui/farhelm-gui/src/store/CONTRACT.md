@@ -120,11 +120,12 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
 
 - R-1ASHS: The operation stores are app-level and outlive the views that start work.
 - R-6HJWY: Task handles are stored under the operation that owns them, not held by views or detached, except that an
-  app-wide owner holds the wait for Settings → Export & import's Save or Open panel (R-YBFYG).
+  app-wide owner holds the wait for Settings → Export & import's Save or Open panel (R-YBFYG), and that a terminal's or
+  chat's file links hold the read of their contents copy, which ends with that terminal or chat (R-X7G70).
 - R-TS3PM: "Latest wins" applies only to work explicitly supersedable for the same resource; independent actions each
   keep their completion handling until they settle or the UI resets.
-- R-1ZM6T: Dropping a waiter never cancels work the helm accepted, except a save into Downloads, which ends with a reset
-  (detail).
+- R-1ZM6T: Dropping a waiter never cancels work the helm accepted, except a save into Downloads, which ends with a
+  reset, and a file-contents copy, whose read ends with its terminal or chat (detail).
 - R-51X61: A completion that would focus, open or select something first asks the focus coordinator whether the user has
   moved on; one that closes its own subject (a successful save closing its dialog) does not ask.
 - R-RY5HT: Work is filed under a typed key naming what it acts on; a key admits one request at a time, and keys of
@@ -352,7 +353,8 @@ test:crates/gui/farhelm-gui/src/operations_tests.rs::work_started_from_a_view_se
 ### R-6HJWY: Task handles belong to operations
 
 The handle sits in the operation store, under the key of what the work acts on. The wait for the Save or Open panel of
-Settings → Export & import sits with an app-wide owner instead (R-YBFYG).
+Settings → Export & import sits with an app-wide owner instead (R-YBFYG). A terminal's or chat's file links hold the
+read of their contents copy, which ends with that terminal or chat (R-X7G70).
 
 enforced_by: review
 
@@ -364,14 +366,17 @@ Delete on another is in flight.
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::independent_work_on_two_sessions_keeps_its_own_completion, review
 
-### R-1ZM6T: Dropping a waiter cancels nothing but a save
+### R-1ZM6T: Dropping a waiter cancels nothing but a save or a contents copy
 
 A waiter is a view, a completion, or a reset retiring the store; dropping one sends no cancel for work the helm
 accepted. A save into Downloads is different: its waiting task owns the HTTP transfer (R-TPNGF), so a reset that drops
-the task ends the save, and the helm removes what it staged (R-KE4A4).
+the task ends the save, and the helm removes what it staged (R-KE4A4). A file-contents copy's task owns its transfer the
+same way, but the terminal or chat holds it through its file links (R-6HJWY) and cancels the read when it goes
+(R-NY7J3).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_reset_drops_pending_completions_without_cancelling_the_helms_work,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_reset_ends_a_copy_silently,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_reset_ends_a_save_with_the_generic_notice_alone
 
 ### R-51X61: Completions ask whether the user moved on

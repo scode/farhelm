@@ -17347,6 +17347,34 @@ fn a_newer_file_status_replaces_a_link_refusal(cx: &mut TestAppContext) {
 }
 
 impl Harness<'_> {
+    /// Leave a contents copy reading so the chat can be parked or dimmed before the host answers.
+    fn start_a_copy(&mut self) -> FakeAnswer<Vec<u8>> {
+        self.on_a_mac();
+        let file = self.reply_printing(&["notes/plan.md"]).remove(0);
+        self.rest_on(file);
+        self.disclose_file("/work/notes/plan.md");
+        self.click_with(
+            file,
+            Modifiers {
+                platform: true,
+                shift: true,
+                ..Modifiers::none()
+            },
+        );
+        let mut reads = self
+            .transfers
+            .take()
+            .into_iter()
+            .filter_map(|transfer| match transfer {
+                FakeTransfer::DownloadBytes { answer, .. } => Some(answer),
+                _ => None,
+            });
+        let answer = reads.next().expect("the click started a read");
+        assert!(reads.next().is_none());
+        assert_eq!(self.file_status().as_deref(), Some("Copying…"));
+        answer
+    }
+
     /// Attach the chat, whose reply names `notes/plan.md`, and click that: one save, still unanswered.
     fn start_a_save(&mut self) -> FakeAnswer<SavedDownload> {
         self.attach(snapshot(
@@ -17386,6 +17414,52 @@ impl Harness<'_> {
             .map(|notice| notice.text().to_string())
             .collect()
     }
+}
+
+/// A hidden chat still owns a pending copy, but its line isn't visible. Report the reason once, in a banner.
+fn fail_hidden_copy(h: &mut Harness<'_>, answer: FakeAnswer<Vec<u8>>) {
+    assert!(!answer.abandoned(), "the chat kept the read");
+    answer.answer(Err(TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    }));
+    settle(h.cx);
+    assert_eq!(
+        h.posted(),
+        ["Copying plan.md from Fix the widget failed: the host went away"]
+    );
+}
+
+/// A chat kept for submitted work also keeps its copy. Its failure must reach the user in the other session.
+#[gpui::test]
+fn a_copy_that_fails_in_a_parked_chat_reports_in_a_notice(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.start_a_copy();
+    h.cx.update(|_, cx| crate::local_state::select("s2", cx));
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, DirectAgentView::tab_hidden));
+    h.show(false);
+    fail_hidden_copy(&mut h, answer);
+    h.cx.update(|_, cx| crate::local_state::select("s1", cx));
+    h.show(true);
+    assert_eq!(h.file_status(), None);
+}
+
+/// An unreachable host hides the line even in the selected chat. Don't leave stale progress for its return.
+#[gpui::test]
+fn a_copy_that_fails_in_a_dimmed_chat_reports_in_a_notice(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.start_a_copy();
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert_eq!(h.file_status(), None);
+    fail_hidden_copy(&mut h, answer);
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert_eq!(h.file_status(), None);
 }
 
 /// Why: a parked chat keeps its view, and with it the file links a save reports to, so a save that ends meanwhile
