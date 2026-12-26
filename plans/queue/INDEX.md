@@ -29,7 +29,6 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [pending] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
 - [complete] `busy-template-keys.md` — Keep shortcut typing out of chat during launch. (after `fresh-template-base.md`)
 - [pending] `invalid-template-keys.md` — Keep template entry open after an unexpected key. (after `busy-template-keys.md`)
-- [landing 10bdbc] `new-tab-focus.md` — Direct typing to the new terminal tab immediately.
 - [pending] `confirm-retry-replace.md` — Ask again when retrying would replace a session. (after `ended-drafts.md`)
 - [pending] `confirm-interrupted.md` — Ask before deleting interrupted sessions. (after `delete-jobs.md`, `ended-drafts.md`)
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
