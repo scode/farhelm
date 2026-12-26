@@ -954,16 +954,14 @@ async fn remove_tab_record(record: &Path) {
 /// What a refused close adds about getting rid of a tab whose host cannot be
 /// read: which Delete ends it, or nothing when none is known to.
 ///
-/// A tab whose handle still holds the process its runtime adopted goes with
-/// any Delete whose warning covered the tabs (R-9BG71). Without that process,
-/// as for a startup placeholder, it depends on what the host does when a
-/// Delete asks it. One that answers and only has a screen this build can't
-/// restore is identified and ended by any such Delete too. Over one that does
-/// not answer, or whose tag this build can't read, every Delete the app offers
-/// once the agent has ended refuses (R-JTD92, R-1P2ZG), so the advice names
-/// the Delete that does work, one while the agent runs, which ends the process
-/// serving the socket. Stop puts this text in its notice too, right after it
-/// ended the agent, which is why the advice says to restart it.
+/// A warning covering all tabs lets Delete end a known host process,
+/// whether the handle kept the one it adopted or Delete can verify the
+/// one at a startup placeholder's recorded socket (R-9BG71, R-JTD92).
+/// The distinction matters for a runtime that never learned the process
+/// it adopted. A peer seen later needn't be that process, and Delete
+/// leaves the socket to the runtime. Only an unconditional Delete can
+/// proceed in that case. Stop puts this advice in its notice after
+/// ending the agent, hence the qualification about restarting it.
 ///
 /// Any of these Deletes needs the process to be known and refuses over another
 /// terminal's host, a record it cannot read or a child it cannot pin
@@ -999,8 +997,12 @@ fn unreadable_tab_way_out(
         | Unavailability::ShutdownUnconfirmed
         | Unavailability::EmulatorLost
         | Unavailability::UnreadableTag(_) => {
-            ". You can try deleting the session while it's running (restart it first if it has \
-             ended)"
+            if host.is_startup_placeholder() {
+                ANY_DELETE
+            } else {
+                ". You can try deleting the session while it's running (restart it first if it has \
+                 ended)"
+            }
         }
     }
 }
@@ -1907,19 +1909,13 @@ mod tests {
         }
     }
 
-    /// Why: a refused close is all the user sees of a hung tab, and once the
-    /// agent has ended every Delete the app offers refuses over a tab this
-    /// supervisor never reached (R-1P2ZG). Advice to "delete the session"
-    /// sent them into a second refusal, and for a host that is someone
-    /// else's no Delete works at all (R-EEMBV).
-    ///
-    /// Specified: a tab whose handle holds its adopted process is ended by
-    /// any Delete. For one without, a startup placeholder or a runtime whose
-    /// process was never named, the advice names a Delete while the agent
-    /// runs when the host merely did not answer, or its tag can't be read, and
-    /// its process is known, any Delete when the host answered with a screen that can't be restored,
-    /// and nothing when the process is unknown or the reason does not say
-    /// whose host it is.
+    /// A refused close must not send the user to restart an ended agent
+    /// just to delete the session. A Delete covering tabs can now end a
+    /// known process even when only the tab record ties it to this tab
+    /// (R-JTD92). Leave the advice out where Delete lacks that evidence,
+    /// including a damaged record or another terminal's tag (R-EEMBV).
+    /// A runtime that never learned its process still needs unconditional
+    /// consent. Delete leaves its record to the runtime.
     #[farhelm_testtrace::test]
     async fn a_refused_close_advises_only_a_delete_that_would_end_the_tab() {
         let socket = Path::new("/nonexistent/hosts/abcdefgh");
@@ -1933,20 +1929,16 @@ mod tests {
         let never_adopted = HostTerminal::unavailable(socket, Unavailability::Busy, Some(this));
         let advice =
             |reason, peer_known| unreadable_tab_way_out(&never_adopted, &reason, peer_known);
-        let while_it_runs = ". You can try deleting the session while it's running (restart it \
-                             first if it has ended)";
-        assert_eq!(advice(Unavailability::Busy, true), while_it_runs);
+        let any_delete = ". Deleting the session may end it";
+        assert_eq!(advice(Unavailability::Busy, true), any_delete);
         assert_eq!(advice(Unavailability::Busy, false), "");
         let unread_tag = || Unavailability::UnreadableTag("a newer release's".into());
-        assert_eq!(advice(unread_tag(), true), while_it_runs);
+        assert_eq!(advice(unread_tag(), true), any_delete);
         assert_eq!(advice(unread_tag(), false), "");
         let unread_screen = || {
             Unavailability::Snapshot(farhelm_terminal_emulator::SnapshotError::UnknownVersion(9))
         };
-        assert_eq!(
-            advice(unread_screen(), true),
-            ". Deleting the session may end it"
-        );
+        assert_eq!(advice(unread_screen(), true), any_delete);
         assert_eq!(advice(unread_screen(), false), "");
         let never_named = HostTerminal::unnamed_for_test(Unavailability::Busy);
         assert!(
@@ -1955,7 +1947,7 @@ mod tests {
         );
         assert_eq!(
             unreadable_tab_way_out(&never_named, &Unavailability::Busy, true),
-            while_it_runs
+            ". You can try deleting the session while it's running (restart it first if it has ended)"
         );
         for reason in [
             Unavailability::Unidentified("tagged for another terminal".into()),

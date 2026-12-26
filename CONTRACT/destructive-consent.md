@@ -128,14 +128,18 @@ Exception: as for a Restart with no prompt, an idle, waiting or unknown agent is
 
 A Delete or Replace that showed no open terminal tabs must refuse before teardown if any tab is open or the supervisor
 cannot verify that none are open, even if the agent was shown as running. This includes Replace with and applies to
-individual and bulk actions and when confirmations are skipped. A warning that explicitly covers all tabs still covers
-them, including one whose terminal has stopped answering: Delete or Replace ends the process the supervisor connected to
-there, without asking again. Under such a warning, a request that requires the agent to have ended still refuses over a
-tab whose process the supervisor never connected to, such as one it could not reconnect to after its own restart, and
-over a tab that is no longer shown while its process may still run. An unconditional Delete follows R-JTD92. When the
-request may stop the agent, the session's own main terminal not answering doesn't refuse it, as long as the supervisor
-still knows which process it connected to there. That process is ended, and any other now serving the terminal is left
-alone (R-NNGTQ, R-FYA95).
+individual and bulk actions and when confirmations are skipped.
+
+A warning that explicitly covers all tabs still covers them, including one whose terminal cannot be read (stopped
+answering, or answered with a tag this build cannot read, R-JTD92): Delete or Replace (whether for an ended agent or a
+matched failed run) ends the tab without asking again whenever the supervisor holds a verified process identity for it —
+either the process it adopted before losing contact, or the verified process serving the socket named in the tab's
+launch record (such as after a supervisor restart). Under such a warning, Delete or Replace still refuses over a tab
+whose process cannot be verified, whose launch record is damaged or unreadable, whose socket serves another terminal's
+host, or that is no longer shown while its process may still run, and over any unreadable recorded agent host. An
+unconditional Delete follows R-JTD92. When the request may stop the agent, the session's own main terminal not answering
+doesn't refuse it, as long as the supervisor still knows which process it connected to there. That process is ended, and
+any other now serving the terminal is left alone (R-NNGTQ, R-FYA95).
 
 A directly integrated agent showing Error can still be running unless its listing reports that its agent has ended.
 While the agent is not shown as ended, Stop, session Delete and Replace (including Replace with) may stop that displayed
@@ -150,8 +154,8 @@ runtime) and open tabs, not verified unreachable leftover agent runs — earlier
 runtime was lost, in recorded hosts no runtime holds — which Delete and Replace verify fail-closed and stop
 automatically alongside leftover background jobs (R-A4QZ1). Foreign session tags, unreadable or corrupt launch records,
 refused socket directories, unreadable recorded hosts (except the session's own main terminal when the request may stop
-the agent, and a tab the warning covered whose process the supervisor connected to, both as above), and open terminal
-tabs the warning did not cover still refuse before teardown.
+the agent, and a tab the warning covered whose process is verified as above), and open terminal tabs the warning did not
+cover still refuse before teardown.
 
 A tab Close carries no such liveness precondition: its question says that closing kills the terminal's shell and every
 process it started, so the answer covers whatever runs in that tab at the click. What it must match is the tab
@@ -168,6 +172,10 @@ test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_
 test:crates/farhelm/tests/e2e/host_terminals.rs::a_delete_showing_no_tabs_ends_a_hung_host_after_a_failed_reconnect,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_confirmed_delete_of_an_ended_session_ends_its_hung_tab,
 test:crates/farhelm/tests/e2e/host_tabs.rs::an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_host_with_an_unreadable_tag_is_ended_by_the_delete_its_close_names,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_ends_verified_frozen_tabs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_unverified_hosts_before_sealing,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_agents,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::ended_agent_stop_consent_refuses_a_restarted_host_agent,

@@ -517,6 +517,67 @@ async fn a_covered_delete_goes_on_over_a_tab_that_stopped_answering() {
     }
 }
 
+/// A warning about a listed tab cannot authorize ending a hidden
+/// shell. Catch the moment its socket answers again but the reap
+/// hasn't restored it to the list yet (R-JTD92).
+#[farhelm_testtrace::test]
+async fn guarded_delete_spares_a_hidden_tab_that_answers_again() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let socket = socket_in_state(&state);
+    let tag = crate::hosts::HostTag {
+        session_id: "s1".into(),
+        created_ns: 1,
+        role: crate::hosts::HostRole::Tab {
+            tab_id: "t1".into(),
+            scoped: false,
+        },
+    };
+    let peer = start_test_host_at(&socket, tag.encode().unwrap(), false);
+    let entry = ended_agent_with_tab(HostTerminal::gone(&socket, None));
+    let (sibling, other) = adopt_test_host(None).await;
+    {
+        let mut tabs = entry.session.host_tabs.lock().unwrap();
+        let mut listed = tabs[0].clone();
+        listed.tab_id = "t2".into();
+        listed.host = sibling.clone();
+        tabs.push(listed);
+    }
+    let path = crate::launch::tab_host_record_path(state.path(), "s1", "t1");
+    let record = super::super::host_launch::LaunchHostRecord {
+        socket: crate::hosts::HostName::parse(socket.file_name().unwrap().to_str().unwrap())
+            .unwrap(),
+        starter: ended_starter(),
+    };
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, record.encode()).unwrap();
+    let _admission = sup.working_copy_operations.lock().await;
+    let _lifecycle = sup.lifecycle_locks.claim("s1").await;
+    let listed = sup.session_tabs(&entry);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "t2");
+    assert!(runs(peer.child_pid()) && runs(other.child_pid()));
+    let (reason, prepared) = sup
+        .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::AgentEnded)
+        .await
+        .unwrap();
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|why| why.contains("running shell")),
+        "{reason:?}"
+    );
+    assert!(prepared.is_none() && path.exists());
+    assert_eq!(peer.connections(), 1);
+    assert!(runs(peer.child_pid()) && !peer.shutdown_seen());
+    assert!(runs(other.child_pid()) && !other.shutdown_seen());
+    sibling.abort();
+    other.close().await;
+    peer.close().await;
+}
+
 /// Keep the tab as the only possible reason to refuse a guarded Delete.
 fn ended_agent_with_tab(host: HostTerminal) -> SessionEntry {
     let entry = entry_with(
@@ -2122,7 +2183,7 @@ fn record_s1(state: &StateDir, socket: &Path) {
 }
 
 /// The identity of a first stage that has already ended.
-fn ended_starter() -> crate::hosts::HostProcess {
+pub(super) fn ended_starter() -> crate::hosts::HostProcess {
     let mut ended = std::process::Command::new("true")
         .spawn()
         .expect("start a process to end");
@@ -4623,7 +4684,9 @@ fn a_runtime_dropped_with_its_tokio_runtime_cancels_its_encode() {
 /// With consent to end the agent, a no-tabs Delete can prepare teardown
 /// if the host now identifies itself as this session's agent. Even at
 /// the agent's recorded socket a live tab counts, and an unreadable tag
-/// leaves the role uncertain. Both must refuse before teardown.
+/// leaves the role uncertain. Both must refuse before teardown. Only the
+/// open tab can be covered by a fresh question. The unreadable host has
+/// to be named as a possible tab even though the record is the agent's.
 #[farhelm_testtrace::test]
 async fn no_tabs_delete_checks_the_host_at_a_main_placeholders_socket() {
     let tab_tag = crate::hosts::HostTag {
@@ -4661,18 +4724,34 @@ async fn no_tabs_delete_checks_the_host_at_a_main_placeholders_socket() {
         let _lifecycle = sup.lifecycle_locks.claim("s1").await;
         assert!(runs(test_host.child_pid()), "premise: the child runs");
 
-        let (refused, checked) = sup
+        let result = sup
             .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::NoTabs)
-            .await
-            .expect("settle the main terminal's record");
-        if let Some(reason) = reason {
-            let refused = refused.expect("uncertain or open tabs refuse Delete");
-            assert!(refused.contains(reason), "{refused}");
-            assert!(checked.is_none());
-        } else {
-            assert_eq!(refused, None);
-            assert!(checked.is_some(), "the guard kept the settled host");
-            assert!(sup.prepare_teardown(&entry, "s1", checked).await.is_ok());
+            .await;
+        match reason {
+            Some("cannot be read") => {
+                let refusal = result.err().expect("standing refusal");
+                let error = refusal
+                    .downcast_ref::<RequestError>()
+                    .expect("whole refusal");
+                assert_eq!(error.kind, ErrorKind::Conflict);
+                assert!(
+                    error.message.contains("main program or a terminal tab"),
+                    "{error:?}"
+                );
+                assert!(!error.message.contains("try again"), "{error:?}");
+            }
+            Some(open) => {
+                let (refused, checked) = result.expect("retryable refusal");
+                let refused = refused.expect("an open tab refuses Delete");
+                assert!(refused.contains(open), "{refused}");
+                assert!(checked.is_none());
+            }
+            None => {
+                let (refused, checked) = result.expect("settle the main terminal's record");
+                assert_eq!(refused, None);
+                assert!(checked.is_some(), "the guard kept the settled host");
+                assert!(sup.prepare_teardown(&entry, "s1", checked).await.is_ok());
+            }
         }
         assert_eq!(test_host.connections(), 1, "settle the socket once");
         assert!(runs(test_host.child_pid()));
