@@ -9,7 +9,7 @@ How an agent's `farhelm agent` or `farhelm spawn` request travels from the askin
 owning helm, and back, and what each of the three parties (the CLI, the supervisor, the helm) may rely on along the way:
 the one upward request shape, the two failure kinds, the time budgets, the fence that keeps a mutation and a Delete of
 its asker apart, and how far the relay matches the REST surface. What the agent commands do for the user is in the
-agent-cli parts.
+agent-cli parts, and in open-url-and-tunnels for links.
 
 ## Summary
 
@@ -93,7 +93,8 @@ agent-cli parts.
 - R-KC3RE: Agent/REST equivalence covers only the shared operation; acting agent verbs also pass user approval and, for
   create/clone/spawn, the YOLO rule.
 - R-QYJS7: The relay has its own doorway check (`validate_agent_verb`) with no REST counterpart; its refusals are
-  relay-specific.
+  relay-specific. It bounds every text field an agent's request carries upward. It refuses a link over R-VNDSJ's byte
+  limit and leaves every other link check to the helm.
 - R-MT5QX: Before relaying an agent create, the supervisor checks only bounds and shape (launch flags 64 KiB, host name,
   templates, intent key, `--conversation`, no `--host` on spawn) and refuses legacy/unflagged spawn inheritance; the
   helm decides launchability (exact bounds in detail).
@@ -497,12 +498,22 @@ enforced_by: review
 ### R-QYJS7: The relay's own doorway check
 
 The relay adds a doorway check of its own (`validate_agent_verb`) that the REST surface has no counterpart for, since
-only the relay puts an attacker-chosen target, title, directory and host name onto two byte-unbounded queues before
-anything downstream can look at them. Its refusals are relay-specific by construction.
+only the relay puts an attacker-chosen target, title, directory, host name and link onto two byte-unbounded queues
+before anything downstream can look at them. Its refusals are relay-specific by construction. A link is held only to
+R-VNDSJ's 4096 bytes here. Everything else about it is the helm's to judge.
+
+Every text field is bounded, down to a template write's number key, because the relay does not check the size of the
+frame it sends: one over the frame ceiling (R-069ZK) would end the host's connection for every session on it.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_targets_and_titles,
 test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_the_creating_verbs,
-test:crates/farhelm-supervisor/src/service/handlers.rs::dispatch_refuses_an_invalid_agent_verb_as_an_agent_response
+test:crates/farhelm-supervisor/src/service/handlers.rs::dispatch_refuses_an_invalid_agent_verb_as_an_agent_response,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_a_link,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_template_writes,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_a_named_conversation,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_the_host_verbs,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_the_notify_reason,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_the_environment_verb, review
 
 ### R-MT5QX: Checks before relaying a create
 

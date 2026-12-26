@@ -331,6 +331,16 @@ pub const SUPERVISOR_SCHEMA_VERSION: i64 = 45;
 /// the bell and the ntfy alert.
 pub const AGENT_NOTIFY_REASON_CAP: usize = 500;
 
+/// The longest link, in UTF-8 bytes, that an agent may ask the helm to open (R-VNDSJ) and that a tunnel may carry
+/// (R-EAST9). A link the user clicks in the app opens directly and is not held to it (R-47Y29). It lives here because
+/// three places hold a link to it on their own: the helm, which judges every link it is asked to open; the supervisor,
+/// which must not relay an agent's longer one; and the app, which must not offer to tunnel a link the helm would refuse.
+pub const MAX_URL_BYTES: usize = 4096;
+
+/// What an agent is told when its link is over [`MAX_URL_BYTES`]. The supervisor and the helm both refuse one, and share
+/// the words so that the answer does not depend on which of them got to it first.
+pub const URL_TOO_LONG: &str = "the URL is too long (maximum 4096 bytes)";
+
 /// The most connections one host's outbound tunnels carry at once (R-8GDN4),
 /// and separately its localhost tunnels (R-ES0QW). The supervisor and the helm
 /// each count outbound ones on their own, so a change to it is behavior the two

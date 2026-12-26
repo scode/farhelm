@@ -4,7 +4,7 @@ depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/client"]
 exports = ["crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["hosts-connection","security","agent-cli-core","agent-cli-approvals","attachments","file-links","open-url-and-tunnels","terminal-core","destructive-consent","host-operation-waits","sessions-delete","sessions-restart","session-list","durability-and-upgrades","environments-credentials","environments-sandbox-sessions","environments-containers","direct-agents","sessions-lifecycle","process-cleanup","session-creation","agent-cli-environments","terminal-tabs"]
-implements_rules = ["R-RSKP3","R-ZKTPS","R-20VZQ","R-NDD3T","R-39HEM","R-C7QWK","R-0BN45"]
+implements_rules = ["R-RSKP3","R-ZKTPS","R-20VZQ","R-NDD3T","R-39HEM","R-C7QWK","R-0BN45","R-2AB7P"]
 mixed = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/grid_stream"]
 
 [[owns]]

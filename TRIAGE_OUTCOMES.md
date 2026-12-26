@@ -611,27 +611,6 @@
   tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## agent-open-url-request-unbounded.md
-
-- Outcome: `fix code`
-- Assessment: An agent, or a program it runs, asks Farhelm to open an absurdly long link of several megabytes. Instead
-  of a refusal, the whole host briefly disconnects and every session on it has to reconnect. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. The supervisor accepts any link unchecked (handlers.rs:3943), with
-  a comment that the helm owns link validation. The relay (agent_relay.rs around 326) builds the frame without a size
-  check, and a write error ends the connection (connection.rs around 1034). The frame limit is 8 MiB
-  (farhelm-proto/src/lib.rs:622). R-VNDSJ limits links to 4096 bytes, but only the helm checks it. Not verified: The
-  disconnect was read from source, not run. Whether programs in container sessions can reach this was not established.
-  Bucket: `other`. `other` fits: a short disconnect that recovers. It would be higher if sandboxed sessions were shown
-  able to do it.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix code`.
-- Completion criteria: Refuse links over the existing 4096-byte limit in the supervisor before relaying them. Add a
-  test. About 25 lines, tests included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
 ## closed-run-carry-test-never-closes.md
 
 - Outcome: `fix code`

@@ -3846,8 +3846,8 @@ async fn with_inherited_launch(
 ///
 /// This is the first hop under this connection's own control, and the only
 /// one able to enforce a bound cheaply: an explicit `session_id` target, a
-/// `Rename` `title`, and a creating verb's host name, directory, selector
-/// and title otherwise ride two more shared, byte-unbounded queues
+/// `Rename` `title`, a link, and a creating verb's host name, directory,
+/// selector and title otherwise ride two more shared, byte-unbounded queues
 /// — this connection's writer queue, then the helm's own — before
 /// `route_session` at the far end ever gets a chance to reject an oversized
 /// or unknown one. Rejecting here, before either queue ever sees the
@@ -3896,7 +3896,7 @@ async fn with_inherited_launch(
 /// parity claimed above is limited to the field-shape rules a byte-unbounded
 /// queue makes it worth enforcing early.
 ///
-/// The public read-only verbs carry no such field and pass.
+/// The verbs that only list something carry no such field and pass.
 fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
     /// Bound one session-id field. `flag` and `remedy` name the CLI option
     /// the caller actually has and what to put there, because the lifecycle
@@ -3951,9 +3951,16 @@ fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
         Ok(())
     }
     match verb {
-        // The helm owns URL validation and link permission decisions. This relay only
-        // authenticates the session and forwards; an untrusted host cannot grant a link.
-        AgentVerb::OpenUrl { .. } => Ok(()),
+        // Only the size of a link is this hop's business (R-QYJS7). A request that arrived just under
+        // the frame limit can pass it once relayed, and a frame that can't be written ends the
+        // connection to the helm for every session on this host. What a link may be (R-VNDSJ) and
+        // whether it opens stay the helm's to decide (R-716X2): an untrusted host cannot grant a link.
+        AgentVerb::OpenUrl { url } => {
+            if url.len() > farhelm_proto::MAX_URL_BYTES {
+                return Err(farhelm_proto::URL_TOO_LONG.to_string());
+            }
+            Ok(())
+        }
         // The helm cleans the reason and caps it in characters. This hop only
         // bounds its bytes, so a runaway reason cannot ride the relay's queues:
         // four bytes for each character the helm would keep is the most UTF-8 needs.
@@ -4118,12 +4125,26 @@ fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
         // same cap the helm stores a template under, counted as the JSON they
         // travel as. Whether the write is acceptable is the helm's.
         AgentVerb::TemplateCreate {
-            name, fields, host, ..
+            name,
+            fields,
+            host,
+            shortcuts,
+            ..
         }
         | AgentVerb::TemplateEdit {
-            name, fields, host, ..
+            name,
+            fields,
+            host,
+            shortcuts,
+            ..
         } => {
             validate_template_name(name)?;
+            // A key is one digit (R-2AB7P), which is the helm's to check, so a longer one is only text to carry.
+            if let Some(farhelm_proto::TemplateKeyEdit::Set(key)) = &shortcuts.key
+                && key.len() > 1
+            {
+                return Err("--key must be one digit, 1–9 or 0".to_string());
+            }
             let fields_bytes = serde_json::to_string(fields).map_or(usize::MAX, |json| json.len());
             if fields_bytes > farhelm_proto::launcher::TEMPLATE_FIELDS_CAP {
                 return Err(format!(
@@ -7634,8 +7655,8 @@ mod tests {
     /// Spec: the template verbs are bounded at this doorway like a create:
     /// a name must be non-empty, at most `TEMPLATE_NAME_CAP` bytes and free
     /// of control characters, and a write's fields at most
-    /// `TEMPLATE_FIELDS_CAP` bytes as JSON; a delete is held to the same
-    /// name rule.
+    /// `TEMPLATE_FIELDS_CAP` bytes as JSON; a number key longer than one
+    /// byte is refused; a delete is held to the same name rule.
     ///
     /// Why: the helm stores names of that size and quotes them back in its
     /// refusals, and stores fields of that size; anything larger would only
@@ -7671,6 +7692,21 @@ mod tests {
         let oversized = validate_agent_verb(&create("t", Some("c".repeat(TEMPLATE_FIELDS_CAP))))
             .expect_err("oversized fields are refused");
         assert!(oversized.contains("byte limit"), "{oversized}");
+
+        let keyed = |key: &str| AgentVerb::TemplateEdit {
+            name: "t".to_string(),
+            fields: Default::default(),
+            host: None,
+            shortcuts: farhelm_proto::TemplateShortcutEdit {
+                key: Some(farhelm_proto::TemplateKeyEdit::Set(key.to_string())),
+                ..Default::default()
+            },
+        };
+        assert_eq!(validate_agent_verb(&keyed("1")), Ok(()));
+        assert_eq!(
+            validate_agent_verb(&keyed("11")),
+            Err("--key must be one digit, 1–9 or 0".to_string())
+        );
     }
 
     /// Spec: the host verbs hold the host they name to a creating verb's
@@ -7746,6 +7782,27 @@ mod tests {
         assert!(
             !refused.contains(&bytes.to_string()),
             "the byte bound is not presented as a notification's size: {refused}"
+        );
+    }
+
+    /// Specified: a link of exactly the 4096 bytes the helm accepts passes this hop, and one byte more is refused in the
+    /// helm's own words.
+    ///
+    /// Why: the relay sends a request as one frame, and a link that brought it just past the frame limit used to end the
+    /// host's connection to the helm, so every session there had to reconnect. The bound counts bytes, so the refused
+    /// link here is within the limit when counted in characters.
+    #[farhelm_testtrace::test]
+    fn validate_agent_verb_bounds_a_link() {
+        let open = |url: String| AgentVerb::OpenUrl { url };
+        let prefix = "https://example.test/";
+        let longest = format!("{prefix}{}", "x".repeat(4096 - prefix.len()));
+        assert_eq!(longest.len(), 4096);
+        assert_eq!(validate_agent_verb(&open(longest.clone())), Ok(()));
+        let over = format!("{}é", &longest[..4095]);
+        assert_eq!((over.len(), over.chars().count()), (4097, 4096));
+        assert_eq!(
+            validate_agent_verb(&open(over)),
+            Err("the URL is too long (maximum 4096 bytes)".to_string())
         );
     }
 

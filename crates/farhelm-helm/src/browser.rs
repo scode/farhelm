@@ -9,7 +9,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
 use farhelm_proto::approvals::ApprovalAction;
-use farhelm_proto::{AgentReply, ErrorKind};
+use farhelm_proto::{AgentReply, ErrorKind, MAX_URL_BYTES, URL_TOO_LONG};
 
 use crate::AppState;
 use crate::agent_requests::AgentOrigin;
@@ -19,17 +19,15 @@ use crate::store::BrowserPermission;
 /// system accepted the request; it cannot promise that the destination finished loading.
 pub type LinkOpener = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
-/// Bound both the data shown on a card and the string handed to the native opener.
-const MAX_URL_BYTES: usize = 4096;
-
 /// Validate the same raw-string rule as the terminal's isPlainWebUrl, preserving the URL.
 ///
 /// WHATWG parsing alone repairs missing separators and strips whitespace. Reject those inputs
 /// before parsing, so an approval describes exactly what would open. The host category is a
 /// permission decision, not evidence that a name can never resolve to a private address.
 pub(crate) fn permission_for_url(raw: &str) -> Result<BrowserPermission, &'static str> {
+    // Bounds both the data shown on a card and the string handed to the native opener.
     if raw.len() > MAX_URL_BYTES {
-        return Err("the URL is too long (maximum 4096 bytes)");
+        return Err(URL_TOO_LONG);
     }
     if !(raw
         .get(..7)
