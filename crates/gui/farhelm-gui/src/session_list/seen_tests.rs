@@ -21,6 +21,7 @@ use super::tests::{
     Fixture, acknowledge_commands, carrying, change, listing_meta, open_main, selected, session,
 };
 use crate::actions::QUICK_SWITCHER_CHORD;
+use crate::session_pane::details::STATUS_ID;
 use crate::test_support::{focused_id, meta};
 use crate::{layers, test_support};
 
@@ -355,6 +356,266 @@ fn the_dot_toggles_once_without_opening_its_row(cx: &mut TestAppContext) {
         help_after_crossing(cx, "session-row-b", "session-seen-b").as_deref(),
         Some("Idle — Mark unread")
     );
+}
+
+// ---- Automatic marks before the helm answers -----------------------------------------------------------------------
+
+/// Take exactly one write and leave it unanswered. The tests below need the interval
+/// between dispatch and reply, which the usual command helpers close immediately.
+fn take_mark(fake: &mut FakeHelm, activity: Value) -> u64 {
+    let commands = fake.commands();
+    let [mark] = &commands[..] else {
+        panic!("expected one seen write, got {commands:?}");
+    };
+    assert_eq!(
+        (mark.method, mark.path.clone(), mark.body.clone().unwrap()),
+        seen_put("a", activity)
+    );
+    mark.id
+}
+
+/// Read both the action on the dot and the status elsewhere in the window. They come
+/// from separate views and a refusal doesn't change anything in the store.
+fn assert_read_state(cx: &mut VisualTestContext, status: &str, read: bool) {
+    let (toggle, word) = if read {
+        ("Mark unread: a", "Idle")
+    } else {
+        ("Mark read: a", "Idle — new output")
+    };
+    assert_eq!(label_of(cx, "session-seen-a").as_deref(), Some(toggle));
+    assert_eq!(label_of(cx, status).as_deref(), Some(word));
+}
+
+/// New output must never change a menu item under the pointer, even for one frame.
+/// Refusing an older mark leaves the newer one in effect. Refusing that one restores
+/// the helm's reading everywhere and closes the menu whose toggle would change.
+#[gpui::test]
+fn the_open_menu_and_dot_stay_read_until_the_latest_mark_is_refused(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(idle("a"), 0)], false));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    answered(&mut fake);
+    assert_read_state(cx, STATUS_ID, true);
+    test_support::click(cx, "session-menu-a");
+    assert_eq!(
+        label_of(cx, "session-menu-seen").as_deref(),
+        Some("Mark unread")
+    );
+
+    push(&mut fake, &["a"], &[(unseen("a"), 0)], cx);
+    let first = take_mark(&mut fake, json!(250));
+    assert_read_state(cx, STATUS_ID, true);
+    assert_eq!(
+        label_of(cx, "session-menu-seen").as_deref(),
+        Some("Mark unread")
+    );
+
+    push(&mut fake, &["a"], &[(unseen("a").activity(300), 0)], cx);
+    let second = take_mark(&mut fake, json!(300));
+    fake.reply(first, 500, None);
+    test_support::settle(cx);
+    assert_read_state(cx, STATUS_ID, true);
+    assert_eq!(
+        label_of(cx, "session-menu-seen").as_deref(),
+        Some("Mark unread")
+    );
+
+    fake.reply(second, 500, None);
+    test_support::settle(cx);
+    assert_read_state(cx, STATUS_ID, false);
+    assert!(!any_layer(cx));
+    assert!(!drawn(cx, "session-outcome-a"));
+    assert!(fake.commands().is_empty());
+}
+
+/// The switcher has its own listing and the group hides this row. Both must still
+/// agree with the pane when a mark is dispatched and when it fails without a push.
+#[gpui::test]
+fn a_collapsed_group_and_the_switcher_follow_an_automatic_mark(cx: &mut TestAppContext) {
+    use super::groups_tests::{group, grouped_snapshot};
+    use super::host_rail::tests::hover_help;
+
+    let groups = || vec![group(10, "Project", 1, true)];
+    let state = grouped_snapshot(&[idle("a").grouped(10)], groups());
+    let (mut fake, cx) = open_main(cx, state);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    answered(&mut fake);
+    assert!(drawn(cx, "session-group-10-open"));
+    assert!(!drawn(cx, "session-row-a"));
+
+    // Start the switcher's read first so the ordered lane can answer it with the
+    // newly active row while the automatic write still waits behind it.
+    test_support::keys(cx, QUICK_SWITCHER_CHORD);
+    let [read] = &fake.commands()[..] else {
+        panic!("expected the switcher's read");
+    };
+    assert_eq!(read.method, Method::Get);
+    let row = unseen("a").grouped(10);
+    let mut meta = listing_meta(&["a"], 1, false);
+    meta.session_groups = groups();
+    fake.push(change(meta, std::slice::from_ref(&row), &[]));
+    test_support::settle(cx);
+    let mark = take_mark(&mut fake, json!(250));
+    fake.reply(
+        read.id,
+        200,
+        Some(json!({
+            "sessions": [row.entry().value], "total": 1, "truncated": false
+        })),
+    );
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-group-10-attention"));
+    let help = hover_help(cx, "quick-switcher-row-a").expect("switcher status");
+    assert!(
+        help.contains("Idle") && !help.contains("new output"),
+        "{help}"
+    );
+
+    // A tooltip already showing keeps its original words through a redraw (R-KYSGE).
+    // Leave the row first so the next hover reads the result after the refusal.
+    let field = hover_help(cx, "quick-switcher-field").expect("search help");
+    assert!(field.contains("Search sessions"), "{field}");
+    fake.reply(mark, 500, None);
+    test_support::settle(cx);
+    let help = hover_help(cx, "quick-switcher-row-a").expect("switcher status after refusal");
+    assert!(help.contains("Idle — new output"), "{help}");
+    test_support::keys(cx, "escape");
+    let attention = label_of(cx, "session-group-10-attention").expect("unread member");
+    assert!(attention.ends_with("Idle — new output"), "{attention}");
+}
+
+/// A stale session shows its status only in the unreachable-host band. Its automatic
+/// write goes to the helm as usual, so a refusal has to reach that band too.
+#[gpui::test]
+fn the_stale_band_follows_the_dot_through_a_refusal(cx: &mut TestAppContext) {
+    use crate::session_pane::unavailable::BAND_STATUS_ID;
+
+    let (mut fake, cx) = open_main(cx, snapshot(&[(idle("a").stale(), 0)], false));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    answered(&mut fake);
+    assert_read_state(cx, BAND_STATUS_ID, true);
+    test_support::click(cx, "session-menu-a");
+    push(&mut fake, &["a"], &[(unseen("a").stale(), 0)], cx);
+    let mark = take_mark(&mut fake, json!(250));
+    assert_read_state(cx, BAND_STATUS_ID, true);
+    assert!(!drawn(cx, STATUS_ID));
+    assert_eq!(
+        label_of(cx, "session-menu-seen").as_deref(),
+        Some("Mark unread")
+    );
+    fake.reply(mark, 500, None);
+    test_support::settle(cx);
+    assert_read_state(cx, BAND_STATUS_ID, false);
+    assert!(!any_layer(cx));
+}
+
+/// A manual unread ordered behind an automatic mark must never flash unread, read,
+/// unread. Observe the status after each push and reply, including while the dot is
+/// busy with the manual write, for both possible outcomes of the automatic one.
+#[gpui::test]
+fn a_manual_unread_during_an_automatic_mark_turns_the_row_unread_once(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(idle("a"), 0)], false));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    answered(&mut fake);
+
+    for (activity, succeeds) in [(250, true), (300, false)] {
+        let changed = || {
+            idle("a")
+                .activity(activity)
+                .seen(if succeeds { Some(100) } else { None })
+        };
+        push(&mut fake, &["a"], &[(changed(), 0)], cx);
+        let auto = take_mark(&mut fake, json!(activity));
+        assert_read_state(cx, STATUS_ID, true);
+        toggle_from_menu(cx, "session-menu-a");
+        let manual = take_mark(&mut fake, Value::Null);
+        assert_eq!(label_of(cx, STATUS_ID).as_deref(), Some("Idle"));
+        if succeeds {
+            push(
+                &mut fake,
+                &["a"],
+                &[(changed().seen(Some(activity)), 0)],
+                cx,
+            );
+            assert_eq!(label_of(cx, STATUS_ID).as_deref(), Some("Idle"));
+        }
+        fake.reply(auto, if succeeds { 200 } else { 500 }, None);
+        test_support::settle(cx);
+        assert_eq!(
+            label_of(cx, STATUS_ID).as_deref(),
+            Some(if succeeds {
+                "Idle"
+            } else {
+                "Idle — new output"
+            })
+        );
+        push(&mut fake, &["a"], &[(changed().seen(None), 0)], cx);
+        assert_eq!(
+            label_of(cx, STATUS_ID).as_deref(),
+            Some("Idle — new output")
+        );
+        fake.reply(manual, 200, None);
+        test_support::settle(cx);
+        assert_read_state(cx, STATUS_ID, false);
+        assert!(
+            fake.commands().is_empty(),
+            "no automatic write undoes the user's"
+        );
+    }
+}
+
+/// A visit shows the new selection read at once. Reconnecting to that same session
+/// with no seen record must drop the unanswered mark and honor a possible Mark unread.
+#[gpui::test]
+fn opening_marks_read_immediately_and_a_reset_forgets_the_write(cx: &mut TestAppContext) {
+    let rows = [(idle("b"), 0), (unseen("a").seen(None), 0)];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, false));
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+    answered(&mut fake);
+    assert_eq!(
+        label_of(cx, "session-seen-a").as_deref(),
+        Some("Mark read: a")
+    );
+    test_support::click(cx, "session-row-a");
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    let commands = fake.commands();
+    let mark = commands.last().unwrap();
+    assert_eq!(mark.path, "/api/sessions/a/seen");
+    assert_eq!(mark.body, Some(json!({"seen_activity_at": 250})));
+    assert_read_state(cx, STATUS_ID, true);
+
+    fake.break_channel();
+    cx.run_until_parked();
+    fake.connect(snapshot(&[(unseen("a").seen(None), 0)], false));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    assert_read_state(cx, STATUS_ID, false);
+    assert_eq!(answered(&mut fake), [named("a")]);
+}
+
+/// A refresh on leaving a running row and a write with an unencodable session id
+/// have no effect on display. Only a dispatched mark for the open row qualifies.
+#[gpui::test]
+fn a_leave_refresh_and_an_unsent_mark_create_no_pending_read(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (idle("b"), 0)], false));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    answered(&mut fake);
+    test_support::click(cx, "session-row-b");
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+    assert!(
+        fake.commands()
+            .iter()
+            .any(|write| write.path == "/api/sessions/a/seen")
+    );
+    cx.update(|_, cx| {
+        assert_eq!(super::seen::pending(&session("a").row(), cx), None);
+        // A slash gets encoded and reaches the helm. A dot segment fails locally,
+        // so no reply could ever retire a pending mark for it.
+        let invalid = "..";
+        assert!(farhelm_helm_client::ApiPath::api(&["sessions", invalid, "seen"]).is_err());
+        super::seen::mark_open(invalid, 250, cx);
+        assert_eq!(super::seen::pending(&idle(invalid).row(), cx), None);
+    });
+    assert!(fake.commands().is_empty());
 }
 
 // ---- The open session's seen memory --------------------------------------------------------------------------------

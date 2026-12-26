@@ -7,7 +7,7 @@
 //!
 //! Here's the TLDR of the rules:
 //!
-//! - **The list's own words and marks.** The status is the session row's badge ([`status::live`] and
+//! - **The list's own words and marks.** The status is the session row's badge ([`status::live_with`] and
 //!   [`status::ended_words`], the plain `Exited` form the quick switcher and the menu header use), without the row's
 //!   seen toggle: only a row's own dot is a control. The host mark is the row's ([`row_marks::HostMark::of`]): none when
 //!   the session's host cannot be placed, and a hidden `Local` or `Remote` as its name. The age is the row's
@@ -55,8 +55,8 @@
 //! - **Keyboard order.** The bar is drawn after the terminal, so its two copy fields follow the top row and the
 //!   terminal in Tab's order, as R-HD5JQ asks. On macOS the microphone picker follows both fields.
 //!
-//! What the bar shows is decided by [`Details::of`], a pure function of the session's row, the registry and the clock,
-//! so tests read it without a window; [`bar`] only lays it out. The one thing it keeps is the copy fields'
+//! What the bar shows is decided by [`Details::of`], a pure function of the row, pending read mark,
+//! registry and clock. Tests can read it without a window. The bar keeps only the copy fields'
 //! confirmations ([`Copies`]), which the pane holds for its open session and drops with it, as the old view's keyed
 //! remount dropped its own. The pane reads the row from the store by key, so the bar
 //! names the open session also while a filter or the list's cap hides it from the list: the session query names the
@@ -239,8 +239,8 @@ pub(crate) enum Status {
 impl Status {
     /// The pane's status badge for the row, including the live mark derived from its activity and seen state.
     /// An exit with no code reads `Exited`, and an unclassified row has no badge. Each surface decides when to show it.
-    pub(super) fn of(row: &SessionRow) -> Option<Self> {
-        status::live(row)
+    pub(super) fn of(row: &SessionRow, pending: Option<i64>) -> Option<Self> {
+        status::live_with(row, pending)
             .map(Self::Live)
             .or_else(|| status::ended_words(row, false).map(Self::Ended))
     }
@@ -268,13 +268,19 @@ pub(crate) struct Host {
 impl Details {
     /// What the bar shows for `row` over `collections`, with the viewer's clock at `now` (seconds since the epoch,
     /// [`age::seconds`]; `None` when it cannot be used, and no age is shown) and the age's stamp in `zone`.
+    /// The pending automatic mark affects only the status. A stale row shows it in the band instead.
     pub(crate) fn of(
         row: &SessionRow,
         collections: &Collections,
         now: Option<i64>,
         zone: Zone,
+        pending: Option<i64>,
     ) -> Details {
-        let status = if row.stale { None } else { Status::of(row) };
+        let status = if row.stale {
+            None
+        } else {
+            Status::of(row, pending)
+        };
         let environment = Environment::of(row, collections);
         let host = identity::row_host_name(row, Some(collections)).map(|name| Host {
             mark: HostMark::of(row, collections, None),

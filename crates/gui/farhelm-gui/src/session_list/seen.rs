@@ -1,5 +1,4 @@
-//! A session's manual Mark read and Mark unread: the item in its row's menu, the click on its status dot, the request
-//! both send, and what a refusal leaves on the row.
+//! The open session's pending automatic read marks and the manual toggle shared by the row menu and status dot.
 //!
 //! R-X848T and R-G6GBH. Ported from the old app's `list/row.rs` (`offers_mark_seen`, the item's label and value, the
 //! dot's click through `StatusBadgeView` in `status.rs`), `list/view.rs` (`on_mark_seen`, `seen_toggle_report`) and
@@ -10,14 +9,14 @@
 //!   state itself, with no host to ask, so nothing there can refuse it. A retired containerized session offers neither,
 //!   live or not: it supports Delete only ([`super::retired`]), and the old app fenced its seen writes the same way.
 //!   A muted row gives that space to its own Unmute control and the helm records the seen stamp when the mute ends.
-//! - **The label follows the row.** "Mark read" while the row has output nobody has looked at ([`status::unseen`]; a
+//! - **The label follows the row.** "Mark read" while the row has output nobody has looked at ([`status::unseen_with`]; a
 //!   running or waiting row can have some too), which records the row's latest activity as seen, and "Mark unread"
-//!   otherwise, which clears the stamp ([`Toggle`]). The menu and the dot read it on every draw. The dot relabels
-//!   itself when output arrives, while an open menu closes, since its item now means something else (R-2805S). A click
+//!   otherwise, which clears the stamp ([`Toggle`]). The menu and the dot read it on every draw. When the action changes,
+//!   the dot relabels itself and an open menu closes (R-2805S). A click
 //!   sends what the label it was drawn with said.
 //! - **One request, through the operation store,** under the session's key ([`Work::Seen`], which says what that
-//!   costs the session's other actions). Nothing is shown in advance: the dot changes when the helm pushes the row with
-//!   its new stamp, which it does before it replies.
+//!   costs the session's other actions). Manual toggles take effect only when the helm pushes the row.
+//!   Automatic marks for the open session take effect at dispatch ([`PendingSeen`]).
 //! - **A refusal shows on the row** under the action's name, until the session's next operation starts
 //!   ([`super::outcome`]). Unlike a failed automatic mark, which is only logged (R-M47XV), the
 //!   user asked for this one, so losing it silently would look like it worked.
@@ -26,10 +25,15 @@
 //! - **A manual Mark unread of the open session sticks** until the user opens another session and comes back, or new
 //!   output arrives. Nothing here arranges that; the automatic mark's memory does ([`super::selection`]).
 
+use std::collections::HashMap;
+
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::SessionSeenRequest;
 use farhelm_proto::ui_channel::SessionRow;
-use gpui::{AnyElement, App, IntoElement as _, SharedString};
+use gpui::{
+    AnyElement, App, BorrowAppContext as _, Context, Global, IntoElement as _, SharedString,
+    Subscription,
+};
 use serde_json::json;
 
 use super::menu;
@@ -39,8 +43,85 @@ use super::selection::Listed;
 use super::status::{self, Live};
 use crate::components::{HoverHelp, MarkToggle, Role, StatusMark};
 use crate::host_text::{HostSentence, HostText};
-use crate::operations::{Command, Work};
+use crate::operations::{self, Command, Work};
+use crate::session::PerSession;
 use crate::theme;
+
+/// The activity this window already shows as read while the helm records it (R-G6GBH).
+///
+/// Keep the mark when the user chooses Mark unread (R-17MA0, R-6XCCZ). Dropping it at the press
+/// would show unread, then read on the automatic write's push, then unread again on the user's.
+#[derive(Default)]
+struct PendingSeen(PerSession<Marks>);
+
+impl Global for PendingSeen {}
+
+/// A session can have several writes outstanding, even for the same activity if the user
+/// left it and returned. Only the latest one's reply can end its mark.
+#[derive(Default)]
+struct Marks {
+    next_seq: u64,
+    pending: HashMap<String, (u64, i64)>,
+}
+
+/// Follow changes independently of the store. A refusal has no corresponding push.
+pub(crate) fn observe<T: 'static>(
+    cx: &mut Context<T>,
+    changed: impl FnMut(&mut T, &mut Context<T>) + 'static,
+) -> Subscription {
+    cx.observe_global::<PendingSeen>(changed)
+}
+
+/// A reset invalidates all the old marks, even if the new snapshot brings back the same rows.
+pub(crate) fn pending(row: &SessionRow, cx: &App) -> Option<i64> {
+    cx.try_global::<PendingSeen>()
+        .and_then(|state| state.0.read(cx))?
+        .pending
+        .get(&row.info.id)
+        .map(|&(_, activity)| activity)
+}
+
+/// Mark the open session at dispatch, before the first redraw with the new output.
+/// The on-leave refresh remains a best-effort write with no effect on display.
+pub(super) fn mark_open(key: &str, activity: i64, cx: &mut App) {
+    let path = match ApiPath::api(&["sessions", key, "seen"]) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::warn!(%error, "could not mark the open session seen");
+            return;
+        }
+    };
+    let reply_key = key.to_owned();
+    cx.update_default_global::<PendingSeen, _>(|state, cx| {
+        let marks = state.0.current(cx);
+        let seq = marks.next_seq;
+        marks.next_seq += 1;
+        // send defers its callback. An inert window sends nothing and gets no callback.
+        if operations::send(
+            Method::Put,
+            path,
+            Some(json!(Toggle::Read(activity).request())),
+            "PUT /api/sessions/[session]/seen",
+            cx,
+            move |answer, cx| {
+                if let Err(reason) = answer {
+                    tracing::warn!(?reason, "could not mark the open session seen");
+                }
+                cx.update_default_global::<PendingSeen, _>(|state, cx| {
+                    let pending = &mut state.0.current(cx).pending;
+                    if pending
+                        .get(&reply_key)
+                        .is_some_and(|&(current, _)| current == seq)
+                    {
+                        pending.remove(&reply_key);
+                    }
+                });
+            },
+        ) {
+            marks.pending.insert(key.to_owned(), (seq, activity));
+        }
+    });
+}
 
 /// The id prefix of a row's status dot as a toggle; the rest is the session's key. Deliberately not under the row's own
 /// prefix (`session-row-`), which tests and the bridge use to find the rows' open controls.
@@ -99,11 +180,16 @@ impl Toggle {
 
 /// The toggle belongs to a live session. Mute owns the mark and its click
 /// until the helm ends it.
-pub(crate) fn offered(row: &SessionRow) -> Option<Toggle> {
+pub(super) fn offered_for(row: &SessionRow, cx: &App) -> Option<Toggle> {
+    offered(row, pending(row, cx))
+}
+
+/// Bulk metadata and the single-row controls offer the same toggle for the displayed state.
+pub(super) fn offered(row: &SessionRow, pending: Option<i64>) -> Option<Toggle> {
     if !row.info.status.is_live() || status::muted(row) || super::retired::is(row) {
         return None;
     }
-    Some(if status::unseen(row) {
+    Some(if status::unseen_with(row, pending) {
         Toggle::Read(row.info.effective_activity())
     } else {
         Toggle::Unread
@@ -152,7 +238,7 @@ pub(super) fn dot(
     let row = session.row;
     let mark = live.mark(theme::palette(cx), selected, row.stale, steps.pulse);
     let id = SharedString::from(format!("{DOT_ID_PREFIX}{}", session.key));
-    let Some(toggle) = offered(row) else {
+    let Some(toggle) = offered_for(row, cx) else {
         if let Some(muted) = super::mute::label(row, steps.now, steps.zone) {
             let words = format!("{} — {muted}", live.word());
             let help = HelpPlace::Row { selected }.place(HoverHelp::tooltip(words.clone()));
@@ -202,7 +288,7 @@ pub(super) fn send_if_offered(key: &str, toggle: Toggle, cx: &mut App) {
                 .read(cx)
                 .collections()
                 .get::<SessionRow>(key)
-                .and_then(offered)
+                .and_then(|row| offered_for(row, cx))
                 .is_some()
         })
     {
@@ -228,7 +314,7 @@ mod tests {
             serde_json::from_value(entry).unwrap()
         };
         let idle = json!({"state": "idle"});
-        let unseen = offered(&row(idle.clone(), Some(100))).unwrap();
+        let unseen = offered(&row(idle.clone(), Some(100)), None).unwrap();
         assert_eq!(unseen, Toggle::Read(250));
         assert_eq!(
             (unseen.label(), unseen.description(), unseen.help()),
@@ -242,7 +328,7 @@ mod tests {
             serde_json::to_value(unseen.request()).unwrap(),
             json!({"seen_activity_at": 250})
         );
-        let seen = offered(&row(idle, Some(250))).unwrap();
+        let seen = offered(&row(idle, Some(250)), None).unwrap();
         assert_eq!(seen, Toggle::Unread);
         assert_eq!(
             (seen.label(), seen.description(), seen.help()),
@@ -257,12 +343,12 @@ mod tests {
             json!({"seen_activity_at": null})
         );
         assert_eq!(
-            offered(&row(json!({"state": "running"}), None)),
+            offered(&row(json!({"state": "running"}), None), None),
             Some(Toggle::Read(250)),
             "a running row with output nobody looked at is unseen too"
         );
         assert_eq!(
-            offered(&row(json!({"state": "exited", "exit_code": 0}), None)),
+            offered(&row(json!({"state": "exited", "exit_code": 0}), None), None),
             None
         );
         let built = command("a", Toggle::Unread).unwrap();

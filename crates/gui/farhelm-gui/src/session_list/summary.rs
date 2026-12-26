@@ -19,8 +19,8 @@
 //!   relative age and the stamp), each stamp in the viewer's local time ([`crate::local_time`]).
 //! - **A footer**: "Click to open" and "⋯ For actions".
 //!
-//! What the card shows is decided by [`Summary::of`], a pure function of the session's row, the registry and the
-//! clock, so tests read it without a window; [`SummaryCard`] only lays it out.
+//! What the card shows is decided by [`Summary::of`], a pure function of the row, pending read mark,
+//! registry and clock. Tests can read it without a window.
 //!
 //! The card is hover help of the card form ([`HoverHelp::card`](crate::components::HoverHelp::card)), so the layer
 //! manager draws the view, only while the card shows, and the row never draws it inline. One view per row, kept as the
@@ -191,8 +191,9 @@ impl Summary {
         collections: &Collections,
         now: Option<i64>,
         zone: Zone,
+        pending: Option<i64>,
     ) -> Summary {
-        let status = status::live(row)
+        let status = status::live_with(row, pending)
             .map(CardStatus::Live)
             .or_else(|| status::ended_words(row, false).map(|ended| CardStatus::Ended(ended.kind)));
         let mut facts = Vec::new();
@@ -345,7 +346,14 @@ impl Render for SummaryCard {
         let Some(row) = collections.get::<SessionRow>(&self.key) else {
             return div().into_any_element();
         };
-        let summary = Summary::of(&self.key, row, collections, self.steps.now, self.steps.zone);
+        let summary = Summary::of(
+            &self.key,
+            row,
+            collections,
+            self.steps.now,
+            self.steps.zone,
+            super::seen::pending(row, cx),
+        );
         draw(&self.key, &summary, theme::palette(cx), self.steps.pulse)
     }
 }

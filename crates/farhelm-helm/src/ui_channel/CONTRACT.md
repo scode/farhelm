@@ -63,9 +63,8 @@ live in `crates/farhelm-proto/src/ui_channel.rs`.
   evidence of deletion.
 - R-6XCCZ: When a command completes, the channel sends any remaining collection changes before the reply, so on "done"
   the GUI's store already shows the result.
-- R-898GY: Because the store already shows a command's result at its reply, the GUI needs no optimistic updates: a
-  control may show its own pending choice until that reply, and an unsaved choice never applies outside that control,
-  except as R-51HMW says.
+- R-898GY: The store already shows a command's result when its reply arrives. A control may show its own pending choice
+  until then. An unsaved choice or in-flight write never applies outside that control, except as R-51HMW says.
 - R-TBQ1Z: The GUI makes automatic picks from the preferences as last pushed, not from a fresh reread of shared
   preferences.
 - R-7RSVJ: Data the GUI polls is not turned into a replicated collection; it stays a query the GUI issues again, except
@@ -220,8 +219,8 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::an_ordinary_preference_patch_r
 
 ### R-898GY: No optimistic updates
 
-Because the store already shows a command's result when its reply arrives, the GUI needs no optimistic updates. What
-applies before that reply is in `crates/gui/farhelm-gui/src/store/CONTRACT.md`, R-51HMW.
+Because the store already shows a command's result when its reply arrives, the GUI needs no optimistic store updates.
+What applies before that reply is in `crates/gui/farhelm-gui/src/store/CONTRACT.md`, R-51HMW.
 
 enforced_by: review
 

@@ -26,7 +26,11 @@
 //! is the app's own wording, never the host's: retry counts and the transport's error text belong to the session view's
 //! card, so a cause stays put while the helm keeps retrying.
 //!
-//! Other surfaces show the same badge ([`badge`]): the quick switcher, the menu header and the session pane's details
+//! Every status surface includes the automatic mark already sent for the open session
+//! ([`live_with`], R-G6GBH). That mark affects only the display. `selection::seen_due` still
+//! checks the helm's record and the activity remembered for this visit.
+//!
+//! Other surfaces show the same badge ([`badge_for`]): the quick switcher, the menu header and the session pane's details
 //! bar. The bar keeps an ended status on one line and cuts it short, which a wrapping sentence cannot do, so it lays out
 //! the wording's parts itself ([`ended_words`]), decided here like every other form of it.
 //!
@@ -41,8 +45,8 @@ use farhelm_proto::ui_channel::{
     Availability, Collection, ConnectionStage, HostStateView, HostView, SessionRow,
 };
 use gpui::{
-    Div, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _, px,
-    svg,
+    App, Div, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _,
+    px, svg,
 };
 
 use crate::assets::Icon;
@@ -304,6 +308,17 @@ pub(crate) fn pulses(row: &SessionRow) -> bool {
     live(row).is_some_and(|live| live.pulses(row.stale))
 }
 
+/// The helm's reading alone suffices for pulse scheduling and a muted row's label.
+/// Neither depends on whether the open session has unread output.
+pub(crate) fn live(row: &SessionRow) -> Option<Live> {
+    live_with(row, None)
+}
+
+/// The mark as drawn now, including the activity this window has just marked read.
+pub(super) fn live_for(row: &SessionRow, cx: &App) -> Option<Live> {
+    live_with(row, super::seen::pending(row, cx))
+}
+
 /// The live mark `row` draws, or `None` for a status that draws no mark (an ended one, or one nobody classified).
 /// Visible to the crate for the session pane's details bar, which draws the list's own mark.
 ///
@@ -312,7 +327,7 @@ pub(crate) fn pulses(row: &SessionRow) -> bool {
 /// ([`SessionRow::effectively_waiting`]) the helm's order and filter use too. Every surface that draws a session's
 /// status asks here (the row, the collapsed group's mark, the quick switcher, the menu header, the details bar), so a
 /// blocked session reads as waiting on all of them. The raw status stays what lifecycle guards read.
-pub(crate) fn live(row: &SessionRow) -> Option<Live> {
+pub(crate) fn live_with(row: &SessionRow, pending: Option<i64>) -> Option<Live> {
     if row.effectively_waiting() {
         return Some(Live::Waiting);
     }
@@ -320,7 +335,7 @@ pub(crate) fn live(row: &SessionRow) -> Option<Live> {
     match &row.info.status {
         SessionStatus::Running => Some(Live::Running),
         SessionStatus::Waiting => Some(Live::Waiting),
-        SessionStatus::Idle if unseen(row) => Some(Live::IdleUnseen),
+        SessionStatus::Idle if unseen_with(row, pending) => Some(Live::IdleUnseen),
         SessionStatus::Idle => Some(Live::Idle),
         SessionStatus::Unknown
         | SessionStatus::Exited { .. }
@@ -332,7 +347,12 @@ pub(crate) fn live(row: &SessionRow) -> Option<Live> {
 /// Whether the session shows as having output nobody has looked at: [`past_seen_mark`], except that muted work stays
 /// out of the unseen state on every surface (R-EYMQM).
 pub(crate) fn unseen(row: &SessionRow) -> bool {
-    !muted(row) && past_seen_mark(row)
+    unseen_with(row, None)
+}
+
+/// Mutes suppress unread output even after the pending write fails.
+pub(super) fn unseen_with(row: &SessionRow, pending: Option<i64>) -> bool {
+    !muted(row) && past_seen_mark_with(row, pending)
 }
 
 /// Whether the seen record does not cover the session's latest activity: nothing is recorded at all (never opened, or
@@ -348,9 +368,15 @@ pub(crate) fn unseen(row: &SessionRow) -> bool {
 /// record from before the helm kept one, or marked only while its host was not reachable, R-E3168) compares on its
 /// activity stamp alone.
 pub(crate) fn past_seen_mark(row: &SessionRow) -> bool {
-    row.seen_activity_at.is_none_or(|seen| {
-        row.info.effective_activity() > seen.max(row.seen_marked_at.unwrap_or(seen))
-    })
+    past_seen_mark_with(row, None)
+}
+
+/// A pending write covers only the output it names. It has no helm timestamp of its own.
+fn past_seen_mark_with(row: &SessionRow, pending: Option<i64>) -> bool {
+    pending.is_none_or(|activity| row.info.effective_activity() > activity)
+        && row.seen_activity_at.is_none_or(|seen| {
+            row.info.effective_activity() > seen.max(row.seen_marked_at.unwrap_or(seen))
+        })
 }
 
 /// The helm serves this until the mute actually ends and its seen stamp is in place.
@@ -360,21 +386,21 @@ pub(crate) fn muted(row: &SessionRow) -> bool {
 
 /// What `row`'s status shows anywhere but its sidebar row (the quick switcher's rows, the menu header): an exit with no
 /// code reads plain `Exited`. `id` names the ended line's sentence, which needs an element id when it quotes the host.
-pub(crate) fn badge(row: &SessionRow, id: SharedString) -> Option<Badge> {
-    badge_with(row, id, false)
+pub(super) fn badge_for(row: &SessionRow, id: SharedString, cx: &App) -> Option<Badge> {
+    badge_with(row, id, false, cx)
 }
 
-/// What `row`'s status shows in its sidebar row: [`badge`], except that an exit with no code says so,
+/// What `row`'s status shows in its sidebar row: [`badge_for`], except that an exit with no code says so,
 /// `Exited (code unknown)`. R-RSKP3: an exit the supervisor did not witness shows "an explicit unknown
 /// otherwise — never a guess", and the row is where the complete ended wording lives; the old app made that change on
 /// the sidebar alone (`rows::session_row_detail`) and kept plain `Exited` in its summary card and menu header.
-pub(crate) fn row_badge(row: &SessionRow, id: SharedString) -> Option<Badge> {
-    badge_with(row, id, true)
+pub(super) fn row_badge_for(row: &SessionRow, id: SharedString, cx: &App) -> Option<Badge> {
+    badge_with(row, id, true, cx)
 }
 
-/// [`badge`] and [`row_badge`]: `unknown_code` says whether an exit without a code names the code as unknown.
-fn badge_with(row: &SessionRow, id: SharedString, unknown_code: bool) -> Option<Badge> {
-    if let Some(live) = live(row) {
+/// [`badge_for`] and [`row_badge_for`]: `unknown_code` says whether an exit without a code names the code as unknown.
+fn badge_with(row: &SessionRow, id: SharedString, unknown_code: bool, cx: &App) -> Option<Badge> {
+    if let Some(live) = live_for(row, cx) {
         return Some(Badge::Live(live));
     }
     let ended = ended_words(row, unknown_code)?;
@@ -418,7 +444,7 @@ impl EndedWords {
     }
 }
 
-/// The wording of `row`'s ended status ([`badge`]'s when `unknown_code` is false, [`row_badge`]'s when true), or
+/// The wording of `row`'s ended status ([`badge_for`]'s when `unknown_code` is false, [`row_badge_for`]'s when true), or
 /// `None` for a live status or one nobody classified. The one place the ended wording is decided, so the row, the
 /// quick switcher, the menu header and the details bar cannot word an exit differently.
 pub(crate) fn ended_words(row: &SessionRow, unknown_code: bool) -> Option<EndedWords> {

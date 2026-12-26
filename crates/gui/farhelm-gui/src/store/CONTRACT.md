@@ -105,8 +105,9 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
 - R-PQZHY: The store is fed only by the UI channel.
 - R-H800G: The store holds what the helm pushed; views read it when they draw and never keep their own copy of shared
   state (exceptions in detail).
-- R-51HMW: A control may show its own pending choice until the save's reply, and an unsaved choice never applies outside
-  that control, except the layout values named in detail.
+- R-51HMW: A control may show its own pending choice until the save's reply. An unsaved choice or in-flight write never
+  applies outside that control, except the layout values and the open session's pending automatic read mark named in
+  detail.
 - R-NY4Y2: Shared GUI state changes only through store methods that notify.
 - R-KDK16: A view is cached only through the cache wrapper, which computes its inputs from the store and redraws only
   when they differ.
@@ -271,11 +272,12 @@ test:crates/gui/farhelm-gui/src/store_tests.rs::a_snapshot_fills_the_store_and_a
 ### R-H800G: No private copies of shared state
 
 The exceptions: a session terminal's grid (R-WZMRH), a directly integrated agent's transcript, which its surface builds
-from its own stream as a terminal builds its grid (R-CZFGC), and a choice the user just made. A control may show its own
-pending choice until the save's reply, and an unsaved choice never applies outside that control, apart from the layout
-values R-51HMW names. A direct agent's prompt draft is the user's, never pushed, so keeping it (`drafts::PromptDrafts`)
-copies nothing of the store's. A host's open menu keeps the name, address, build and connection state it opened with, so
-that its header cannot move its commands (R-2805S).
+from its own stream as a terminal builds its grid (R-CZFGC), a choice the user just made and the open session's pending
+automatic read mark (R-51HMW). A control may show its own pending choice until the save's reply. An unsaved choice or
+in-flight write never applies outside that control, apart from the exceptions R-51HMW names. A direct agent's prompt
+draft is the user's, never pushed, so keeping it (`drafts::PromptDrafts`) copies nothing of the store's. A host's open
+menu keeps the name, address, build and connection state it opened with, so that its header cannot move its commands
+(R-2805S).
 
 enforced_by: review
 
@@ -292,6 +294,11 @@ helm replies to the latest write (R-KG94Z). These two holds are separate code on
 group's collapse (R-KBJZH) and the host rail's expansion are saved through
 `crates/gui/farhelm-gui/src/session_list/queued_preference.rs` and show the newest choice until the reply to its save.
 The list's order is saved the same way, but only its title and menu show the pending order.
+
+One non-layout write applies across views while in flight. From dispatch of an automatic read mark for the open session
+(R-G6GBH), `crates/gui/farhelm-gui/src/session_list/seen.rs` treats that activity as seen until the reply to the latest
+such mark for the session or a UI-session reset. Otherwise new output could briefly turn the session unread and close
+its menu. Refusal restores the helm's state. Manual Mark read and Mark unread never apply ahead of the store.
 
 enforced_by: review
 

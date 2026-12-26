@@ -68,7 +68,14 @@ fn summary_of(row: &Fixture) -> Summary {
         listing(&[row.key], std::slice::from_ref(row)),
         hosts(&[local(), remote(3, "ops@host3.example.invalid")]),
     ]);
-    Summary::of(row.key, &row.row(), &collections, Some(TEST_NOW), VIEWER)
+    Summary::of(
+        row.key,
+        &row.row(),
+        &collections,
+        Some(TEST_NOW),
+        VIEWER,
+        None,
+    )
 }
 
 /// A card's facts as a reader sees them: each label, and its value's words with host values escaped.
@@ -233,13 +240,13 @@ fn a_card_leaves_out_what_the_session_does_not_say() {
         .activity(0)
         .stale();
     let collections = collections(vec![listing(&["e"], std::slice::from_ref(&row))]);
-    let summary = Summary::of("e", &row.row(), &collections, None, VIEWER);
+    let summary = Summary::of("e", &row.row(), &collections, None, VIEWER, None);
     assert_eq!(facts(&summary), [("Folder", "/home/user/src/e".to_owned())]);
     assert!(summary.stale);
     assert_eq!(summary.status, Some(CardStatus::Live(Live::Running)));
 
     let named = row.host_name("unplaced-host");
-    let summary = Summary::of("e", &named.row(), &collections, None, VIEWER);
+    let summary = Summary::of("e", &named.row(), &collections, None, VIEWER, None);
     assert_eq!(
         facts(&summary),
         [

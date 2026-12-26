@@ -24,6 +24,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-898GY): the maintainer decided that a control may show its own pending choice until the save's reply,
   and that an unsaved choice never applies outside that control. R-51HMW holds the exceptions, and its history says why;
   source: triage outcome `unsaved-setting-rules-disagree.md`.
+- 2026-12-26 (R-898GY): the rule covers in-flight writes along with pending choices. The history of R-51HMW records why
+  the maintainer made an exception to the 2026-12-24 decision for the open session's automatic read mark.
 
 ## Rejected designs
 

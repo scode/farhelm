@@ -27,7 +27,7 @@ use super::{
     menu_tests::{drawn, ended, label_of, push, snapshot},
     outcome,
     retired_tests::retired,
-    tests::{Fixture, session},
+    tests::{Fixture, selected, session},
 };
 use crate::{
     environment_ui::EARLIER_CHECK,
@@ -568,6 +568,45 @@ fn skipped_resume_keeps_the_suspend_remedy(cx: &mut TestAppContext) {
 }
 
 // The combined question and changes during an activity read.
+
+/// Suspend rebuilds its own rows after checking host activity. New output on the open session must
+/// leave its row reading Idle while the automatic mark is pending. A refusal updates the question
+/// without sending a Suspend, even though no further session listing arrives.
+#[gpui::test]
+fn only_a_refused_read_mark_rewords_the_suspend_question(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0), (session("b"), 0)],
+        &fleet()[..2],
+        false,
+        &["session-row-a"],
+    );
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    // The running bystander makes Suspend ask even though the marked session is idle.
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[idle("a"), session("b")], cx);
+    show_next_frame(cx);
+    assert_eq!(label_of(cx, "bulk-env-status-a").as_deref(), Some("Idle"));
+
+    push(&mut fake, &["a", "b"], &[(idle("a").activity(250), 0)], cx);
+    // commands() would acknowledge the very write we need to leave unanswered.
+    let sent = fake.commands();
+    let [mark] = &sent[..] else {
+        panic!("expected one automatic read, got {sent:?}");
+    };
+    assert_eq!(mark.path, "/api/sessions/a/seen");
+    assert_eq!(mark.body, Some(json!({"seen_activity_at": 250})));
+    assert_eq!(label_of(cx, "bulk-env-status-a").as_deref(), Some("Idle"));
+
+    fake.reply(mark.id, 500, None);
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "bulk-env-status-a").as_deref(),
+        Some("Idle — new output")
+    );
+    assert!(fake.commands().is_empty());
+}
 
 /// Mixed selection alone requires disclosure, even with session confirmations skipped and all
 /// bystanders idle. The listing for a quiet host must survive until the other read finishes.

@@ -1209,7 +1209,7 @@ impl Render for QuickSwitcher {
                             // rows after it.
                             let key = row.info.id.clone();
                             let selected = selected == Some(Selected::Session(index));
-                            result_row(row, term, selected, catalog, &row_context, palette)
+                            result_row(row, term, selected, catalog, &row_context, palette, cx)
                                 .on_click(move |_, window, cx| {
                                     let _ = weak
                                         .update(cx, |switcher, cx| switcher.pick(&key, window, cx));
@@ -1790,12 +1790,15 @@ fn result_row(
     collections: Option<&Collections>,
     context: &RowContext,
     palette: &Palette,
+    cx: &App,
 ) -> OptionRow {
     let key = &row.info.id;
     let id: SharedString = format!("quick-switcher-row-{key}").into();
     let title = HostText::from_host(row.info.title.as_str());
     let label = HostSentence::new(id.clone()).host(&title).accessible_name();
-    let badge = status::badge(row, format!("quick-switcher-status-{key}").into());
+    // This list is read once on opening. If it predates the helm's read mark,
+    // it can show unread again when the window's pending mark ends.
+    let badge = status::badge_for(row, format!("quick-switcher-status-{key}").into(), cx);
     let age = super::age::of(row.info.effective_activity(), context.now, context.zone);
     let help = result_help(row, collections, badge.as_ref(), age.as_ref());
 
@@ -1856,7 +1859,7 @@ fn result_row(
     let host = collections.and_then(|collections| HostMark::of(row, collections, inverse));
     let mark_id = format!("{HOST_MARK_ID_PREFIX}{key}");
     let host = host.map(|mark| row_marks::host_mark(&mark_id, mark, palette, HelpPlace::Ordinary));
-    let status = status::live(row)
+    let status = status::live_for(row, cx)
         .map(|live| {
             live.mark(palette, selected, row.stale, context.pulse)
                 .into_any_element()

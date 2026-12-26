@@ -703,9 +703,15 @@ pub(crate) struct Band {
 impl Band {
     /// The band for a session the card shows, provided it has a status or an age. The viewer's clock supplies
     /// `now` ([`crate::session_list::age::seconds`]) and the age's stamp uses `zone`.
-    pub(crate) fn of(row: &SessionRow, now: Option<i64>, zone: Zone) -> Option<Band> {
+    /// The automatic read mark still applies while the host is unreachable (R-XJBGQ).
+    pub(crate) fn of(
+        row: &SessionRow,
+        now: Option<i64>,
+        zone: Zone,
+        pending: Option<i64>,
+    ) -> Option<Band> {
         let band = Band {
-            status: Status::of(row),
+            status: Status::of(row, pending),
             age: details::activity_age(row, now, zone),
         };
         let something = band.status.is_some() || band.age.is_some();

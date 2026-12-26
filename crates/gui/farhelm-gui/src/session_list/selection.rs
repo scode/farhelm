@@ -418,9 +418,9 @@ pub(crate) fn seen_due(
 /// what keeps that late stamp seen (R-ZYMSN), and this is the last moment the user is known to have looked. Other
 /// statuses publish their activity at once (R-88N50), so the marks taken while the session was open already cover it.
 ///
-/// A row that reads unseen is left alone: the user marked the open session unread (R-91S3P), or output arrived whose
-/// automatic mark the helm has not confirmed yet, and refreshing either would mark read what the user has not seen. So
-/// is a session with a manual Mark read or Mark unread still in flight (`seen_pending`, by that key): until the helm
+/// Leave a row alone if the helm still reports it as unseen. The user may have marked it unread (R-91S3P), or the
+/// helm may still owe a reply to an automatic mark. Refreshing either could hide unread output. Also skip a session
+/// with a manual Mark read or Mark unread still in flight (`seen_pending`, by that key). Until the helm
 /// answers, the row still shows the record from before it, so a Mark unread picked just before switching away would
 /// otherwise be overwritten by this mark if the helm applied the two in that order. A muted row is not
 /// refreshed either (R-PB3GC): it shows nothing as unseen, and the end of its mute records a mark time of its own
@@ -564,9 +564,9 @@ pub(crate) fn remember(key: &str, cx: &mut App) {
     );
 }
 
-/// Record `activity` as the activity the open session `key` was seen at, with the route's own request type, which the
-/// manual toggle sends too ([`super::seen`]).
-pub(crate) fn mark_seen(key: &str, activity: i64, cx: &mut App) {
+/// Refresh the mark time on leaving a seen running session. This sends no new display
+/// state, unlike the mark for an opening or new output ([`super::seen::mark_open`]).
+pub(super) fn refresh_on_leave(key: &str, activity: i64, cx: &mut App) {
     let request = SessionSeenRequest {
         seen_activity_at: Some(activity),
     };
@@ -583,7 +583,7 @@ pub(crate) fn mark_seen(key: &str, activity: i64, cx: &mut App) {
 /// Send a `PUT` whose reply nobody waits for, as a keyless write ([`operations::send`]): nothing draws it busy and the
 /// operation store keeps no refusal for it. A failure is logged as `what`, never shown: both writes here are best
 /// effort, and the next one corrects a lost one (the module docs say what a failed seen mark costs). That covers a
-/// refusal, a command the channel lost, and a path that cannot be built (a key holding a slash, which no helm serves)
+/// refusal, a command the channel lost, and a path that cannot be built (an empty key or a dot segment)
 /// alike. `shown` names the route in a refusal the helm sent without words, the way the manual seen toggle's command
 /// names its own. Nothing is sent while the window is inert.
 fn put(

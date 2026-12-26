@@ -76,10 +76,10 @@ pub(super) struct Attention {
 
 impl Attention {
     /// Use the highest attention rank among the rows this listing serves.
-    pub(super) fn highest(rows: &[Listed]) -> Option<Self> {
+    pub(super) fn highest(rows: &[Listed], cx: &App) -> Option<Self> {
         let mut best = None;
         for member in rows {
-            let Some(live) = status::live(member.row) else {
+            let Some(live) = status::live_for(member.row, cx) else {
                 continue;
             };
             let Some(rank) = live.group_rank(member.row) else {
@@ -821,7 +821,7 @@ impl<'a> Frame<'a> {
                     .map(|_| group.members.max(matching));
                 super::complete_count(matching, denominator)
             });
-            let attention = collapsed.then(|| Attention::highest(&rows)).flatten();
+            let attention = collapsed.then(|| Attention::highest(&rows, cx)).flatten();
             let open_member = open_group
                 .filter(|(id, _)| collapsed && *id == group.id)
                 .map(|(_, title)| HostText::from_host(title));

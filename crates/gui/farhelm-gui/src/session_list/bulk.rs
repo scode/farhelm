@@ -396,9 +396,13 @@ impl Start {
 }
 
 impl Status {
-    /// Both kinds of bulk question show the status that went with the row's consent.
-    pub(super) fn of(row: &SessionRow) -> Self {
-        match (status::live(row), status::ended_words(row, false)) {
+    /// Freeze the status as drawn, including the pending read mark. Lifecycle
+    /// preconditions still come from the supervisor's raw status.
+    pub(super) fn of(row: &SessionRow, pending: Option<i64>) -> Self {
+        match (
+            status::live_with(row, pending),
+            status::ended_words(row, false),
+        ) {
             (Some(live), _) => Self::Live(live),
             (None, Some(ended)) => Self::Ended(ended),
             (None, None) => Self::Unknown,
@@ -424,12 +428,13 @@ impl Target {
         key: &str,
         row: &SessionRow,
         collections: &Collections,
+        pending: Option<i64>,
     ) -> Target {
         let environment = match action {
             Lifecycle::Stop => None,
             Lifecycle::Delete => environment_delete::asked_in(row, collections),
         };
-        Target::frozen_as(action, key, row, collections, environment)
+        Target::frozen_as(action, key, row, collections, environment, pending)
     }
 
     /// `row` as a target of `action` whose environment Delete, if any, is `environment` as already frozen: what a
@@ -441,6 +446,7 @@ impl Target {
         row: &SessionRow,
         collections: &Collections,
         environment: Option<environment_delete::Asked>,
+        pending: Option<i64>,
     ) -> Target {
         let (consequence, guard) = match (action, &environment) {
             // An environment session's Stop also says what plain Stop leaves running there, as the old bulk row added
@@ -469,7 +475,7 @@ impl Target {
                 && environment.is_none()
                 && row.info.working_copy.is_some(),
             environment,
-            ..Target::with(key, row, collections, consequence, guard)
+            ..Target::with(key, row, collections, consequence, guard, pending)
         }
     }
 
@@ -481,6 +487,7 @@ impl Target {
         how: How,
         skipped: bool,
         collections: &Collections,
+        pending: Option<i64>,
     ) -> Target {
         let consequence = match how {
             How::Restart { stop_if_running } => {
@@ -494,7 +501,14 @@ impl Target {
             failed_run: row.info.failed_run(),
             ended: stop::shows_agent_ended(row),
         };
-        Target::with(key, row, collections, consequence, Guard::Start(start))
+        Target::with(
+            key,
+            row,
+            collections,
+            consequence,
+            Guard::Start(start),
+            pending,
+        )
     }
 
     /// The part every target draws from its row, around the `consequence` and `guard` of its action: no environment
@@ -505,13 +519,14 @@ impl Target {
         collections: &Collections,
         consequence: String,
         guard: Guard,
+        pending: Option<i64>,
     ) -> Target {
         Target {
             key: key.to_owned(),
             host: row.host,
             title: HostText::from_host(row.info.title.as_str()),
             host_name: host_name(row, collections),
-            status: Status::of(row),
+            status: Status::of(row, pending),
             consequence,
             managed: false,
             guard,
@@ -526,7 +541,12 @@ impl Target {
     /// exactly like the old one.
     ///
     /// A session that only switched between Restart and Replace, or whose tabs changed, stays and is reworded.
-    fn refrozen(&self, row: &SessionRow, collections: &Collections) -> Result<Target, String> {
+    fn refrozen(
+        &self,
+        row: &SessionRow,
+        collections: &Collections,
+        pending: Option<i64>,
+    ) -> Result<Target, String> {
         let lifecycle = |action| {
             Target::frozen_as(
                 action,
@@ -534,6 +554,7 @@ impl Target {
                 row,
                 collections,
                 self.environment.clone(),
+                pending,
             )
         };
         let start = match self.guard {
@@ -556,6 +577,7 @@ impl Target {
             how,
             start.skipped,
             collections,
+            pending,
         ))
     }
 
@@ -898,7 +920,12 @@ pub(super) struct DrawnStart {
 
 impl DrawnStart {
     /// Capture what each of `shown` gets from the rows and confirmations preference in `collections`, from `store`.
-    pub(super) fn capture(shown: &[String], store: EntityId, collections: &Collections) -> Self {
+    pub(super) fn capture(
+        shown: &[String],
+        store: EntityId,
+        collections: &Collections,
+        cx: &App,
+    ) -> Self {
         let skipped = menu::skips_questions(collections);
         let targets = shown
             .iter()
@@ -908,8 +935,16 @@ impl DrawnStart {
                     let how = How::of(row, skipped);
                     StartTarget {
                         key: key.clone(),
-                        target: how
-                            .map(|how| Target::starting(key, row, how, skipped, collections)),
+                        target: how.map(|how| {
+                            Target::starting(
+                                key,
+                                row,
+                                how,
+                                skipped,
+                                collections,
+                                super::seen::pending(row, cx),
+                            )
+                        }),
                         asks: matches!(how, Ok(How::Replace(_)))
                             && delete::asks_despite_skipping(row),
                         environment_refusal: Environment::of(row, collections)
@@ -1022,20 +1057,26 @@ impl Left {
 /// can't remove one, but a change to the host registry can rule out plain Stop independently, and a
 /// Restart/Replace target leaves when its row no longer stands for what was listed ([`Target::refrozen`]).
 /// Only the actual reword reports those exclusions. The observer just checks whether to schedule one.
-fn reconciled(asked: &Asked, collections: &Collections) -> (Vec<Target>, Vec<(Target, Left)>) {
+fn reconciled(
+    asked: &Asked,
+    collections: &Collections,
+    cx: &App,
+) -> (Vec<Target>, Vec<(Target, Left)>) {
     let mut excluded = Vec::new();
     let targets = asked
         .targets
         .iter()
         .filter_map(|drawn| {
             let target = match collections.get::<SessionRow>(&drawn.key) {
-                Some(row) => match drawn.refrozen(row, collections) {
-                    Ok(target) => target,
-                    Err(line) => {
-                        excluded.push((drawn.clone(), Left::Start(line)));
-                        return None;
+                Some(row) => {
+                    match drawn.refrozen(row, collections, super::seen::pending(row, cx)) {
+                        Ok(target) => target,
+                        Err(line) => {
+                            excluded.push((drawn.clone(), Left::Start(line)));
+                            return None;
+                        }
                     }
-                },
+                }
                 None if session::listing_proves_gone(collections, &drawn.key) => return None,
                 None => drawn.clone(),
             };
@@ -1158,6 +1199,7 @@ impl DrawnAction {
         shown: &[String],
         store: EntityId,
         collections: &Collections,
+        cx: &App,
     ) -> Self {
         let skips_questions = menu::skips_questions(collections);
         let targets = shown
@@ -1166,7 +1208,8 @@ impl DrawnAction {
                 let row = collections.get::<SessionRow>(key)?;
                 // Retired sessions offer Delete only and keep their marks when a Stop finishes.
                 (action == Lifecycle::Delete || !retired::is(row)).then(|| {
-                    let target = Target::of(action, key, row, collections);
+                    let target =
+                        Target::of(action, key, row, collections, super::seen::pending(row, cx));
                     let exclusion = match action {
                         Lifecycle::Stop => target.stop_exclusion(collections),
                         Lifecycle::Delete => Environment::of(row, collections)
@@ -1383,9 +1426,11 @@ impl SessionList {
                     }
                     continue;
                 }
-                let left = collections
-                    .get::<SessionRow>(&target.key)
-                    .and_then(|row| target.refrozen(row, collections).err());
+                let left = collections.get::<SessionRow>(&target.key).and_then(|row| {
+                    target
+                        .refrozen(row, collections, super::seen::pending(row, cx))
+                        .err()
+                });
                 match left {
                     Some(line) => Left::Start(line).explain(target, cx),
                     None => admitted.push(target.clone()),
@@ -1778,9 +1823,9 @@ impl SessionList {
 
     // ---- Rewording -----------------------------------------------------------------------------------------------------
 
-    /// After a change of the store, see whether the open bulk question still reads as drawn ([`reconciled`]), and if
-    /// not, reword it once the observer has returned (a reword needs the window). Called from the list's settle, which
-    /// every change of the store reaches.
+    /// Check both store pushes and pending read marks. A refusal can change the
+    /// status without a push, and a push can precede dispatch of its automatic mark.
+    /// The deferred reword compares again after dispatch, before changing the question.
     pub(super) fn reconcile_bulk_question(&mut self, cx: &mut Context<Self>) {
         let Some(store) = session::current_store(cx) else {
             return;
@@ -1791,7 +1836,7 @@ impl SessionList {
         let collections = store.read(cx).collections();
         let window = match question {
             BulkQuestion::Lifecycle(asked) => {
-                if *asked.targets == *reconciled(asked, collections).0 {
+                if *asked.targets == *reconciled(asked, collections, cx).0 {
                     return;
                 }
                 asked.window
@@ -1835,7 +1880,7 @@ impl SessionList {
                 return;
             }
         };
-        let (targets, excluded) = reconciled(&asked, store.read(cx).collections());
+        let (targets, excluded) = reconciled(&asked, store.read(cx).collections(), cx);
         for (target, reason) in excluded {
             reason.explain(&target, cx);
         }
