@@ -349,7 +349,8 @@ test:attached/tests.rs::a_sequence_pill_over_a_link_display_refuses_the_click,
 test:disclosure/tests.rs::a_panel_first_shown_hidden_waits_for_a_clear_frame,
 test:disclosure/tests.rs::a_panel_hidden_for_one_frame_waits_again,
 test:attached/tests.rs::a_panel_shown_only_under_an_approval_card_admits_no_click_until_it_is_shown_clear,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_display_shown_only_under_an_approval_card_admits_no_click_until_it_is_shown_clear
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_display_shown_only_under_an_approval_card_admits_no_click_until_it_is_shown_clear,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_of_any_size_pushed_back_from_an_edge_ends_inside_at_every_scale
 
 ### R-5MHWF: How a cover is found
 

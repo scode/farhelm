@@ -174,6 +174,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
@@ -2977,6 +2978,45 @@ pub(crate) fn popover_origin(
     origin
 }
 
+/// The offset, along one axis, that draws a popover `size` long as near as it can to `wanted` past `base` while keeping
+/// it inside `area` on the screen's own pixels, at `scale` device pixels to a logical one. `base` is where GPUI laid the
+/// popover out (zero for one placed by its window position), and `wanted` is the offset [`popover_origin`]'s answer asks
+/// for.
+///
+/// The step after [`popover_origin`]: that answer is inside the area, but drawing it is not exact. The offset is rounded
+/// to a whole logical pixel, and GPUI then moves it to a device pixel ([`Window::layout_bounds`]). At 125% scaling, say,
+/// or for a popover an odd number of device pixels wide at 200%, that could end a popover pushed back from the right or
+/// bottom edge part of a pixel past it. R-7RPY1 and R-E8249 refuse a click on a link whose display is not wholly inside
+/// the area, so a click on a display in plain view was refused with advice to enlarge the window. The check stays strict
+/// (`terminal::disclosure`'s `fits`), and the place is made exact here.
+///
+/// A popover away from the edges gets the offset it always had: `wanted` rounded to a whole logical pixel, then to a
+/// device pixel. One longer than the area starts at the area's start, as in [`popover_origin`].
+pub(crate) fn offset_inside(
+    wanted: Pixels,
+    base: Pixels,
+    size: Pixels,
+    area: Range<Pixels>,
+    scale: f32,
+) -> Pixels {
+    // Counted in whole device pixels, which `base` and `size` already are; the content area's edges need not be.
+    let device = |length: Pixels| f32::from(length) * scale;
+    let logical = |pixels: f32| px(pixels / scale);
+    let mut lowest = device(area.start).ceil() - device(base).round();
+    let mut highest = device(area.end).floor() - (device(base) + device(size)).round();
+    // Where an edge of the area is a device pixel exactly, the sum `fits` compares can still land a hair outside it.
+    if base + logical(lowest) < area.start {
+        lowest += 1.;
+    }
+    if base + logical(highest) + size > area.end {
+        highest -= 1.;
+    }
+    // A half goes toward zero, as in `Window::pixel_snap`, which has no form that takes the scale.
+    let rounded = device(wanted.round());
+    let nearest = (rounded.abs() - 0.5).ceil().copysign(rounded);
+    logical(nearest.min(highest).max(lowest))
+}
+
 impl Element for PlacedPopover {
     /// The child's layout when it is laid out with the window; `None` when it waits for prepaint (anchor width).
     type RequestLayoutState = Option<LayoutId>;
@@ -3056,26 +3096,40 @@ impl Element for PlacedPopover {
                 self.child.layout_as_root(space, window, cx)
             }
         };
-        let origin = popover_origin(
-            self.anchor.get(),
-            &self.placement,
-            size,
-            crate::desktop::linux_title_bar::content_area(window),
+        let area = crate::desktop::linux_title_bar::content_area(window);
+        let origin = popover_origin(self.anchor.get(), &self.placement, size, area);
+        // Laid out with the window, it is at this element's own place and moves by the difference; laid out as a root of
+        // its own, it is at no place and goes to its window position.
+        let base = if child.is_some() {
+            bounds.origin
+        } else {
+            Point::default()
+        };
+        let scale = window.scale_factor();
+        let offset = point(
+            offset_inside(
+                origin.x - base.x,
+                base.x,
+                size.width,
+                area.left()..area.right(),
+                scale,
+            ),
+            offset_inside(
+                origin.y - base.y,
+                base.y,
+                size.height,
+                area.top()..area.bottom(),
+                scale,
+            ),
         );
+        self.surface.set(Some(Bounds {
+            origin: base + offset,
+            size,
+        }));
         if child.is_some() {
-            // Laid out at this element's own place: move it by the difference.
-            let offset = origin - bounds.origin;
-            let offset = point(offset.x.round(), offset.y.round());
-            self.surface.set(Some(Bounds {
-                origin: bounds.origin + offset,
-                size,
-            }));
             window.with_element_offset(offset, |window| self.child.prepaint(window, cx));
         } else {
-            // Laid out as a root of its own, at no place: put it at its window position.
-            let origin = point(origin.x.round(), origin.y.round());
-            self.surface.set(Some(Bounds { origin, size }));
-            self.child.prepaint_at(origin, window, cx);
+            self.child.prepaint_at(offset, window, cx);
         }
     }
 
