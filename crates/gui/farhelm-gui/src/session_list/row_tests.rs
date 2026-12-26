@@ -705,9 +705,14 @@ fn bounds_of(nodes: &[DriverNode], id: &str) -> gpui::Bounds<Pixels> {
 /// old `minmax(4ch, max-content)`), so a short age (`2m`) and a long one (`400d`) leave their titles the same room:
 /// without the floor, titles beside short ages would run further right than titles beside long ones. Only the real
 /// text system measures text. Specified, at the sidebar's narrowest width, over two rows with long titles aged `400d`
-/// and `2m`: every line painted in either row lies inside its row's item, horizontally; each title ends before its age
-/// track begins; the two age tracks start at the same x and end at the same x, as do the two ages; the long error's
-/// wording paints more than one line; and the long directory's line ends with the directory's last segment.
+/// and `2m`: the visible part of every line painted in either row lies inside its row's item, horizontally; each title is
+/// cut short with "…" and ends before its age track begins; each age track ends inside its row's item and inside the
+/// part of it that opens the session, so before the row's menu button; the two age tracks start at the same x and end
+/// at the same x, as do the two ages; the long error's wording paints more than one line; and the long directory's line
+/// ends with the directory's last segment.
+///
+/// The age track is measured by its own bounds because the list clips what it draws to the item's edges: the visible
+/// part of an age that was pushed partly out still ends inside the row.
 #[test]
 fn a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar() {
     let long_title =
@@ -752,6 +757,20 @@ fn a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar
             title.visible_bounds.right() <= track.left(),
             "{key}: the title {:?} ends before the age track {track:?}",
             title.visible_bounds
+        );
+        assert!(
+            title.text.ends_with('…'),
+            "{key}: the title is cut short: {:?}",
+            title.text
+        );
+        assert!(
+            edge(track.right()) <= edge(item.right()) + 0.5,
+            "{key}: the age track {track:?} ends inside the row {item:?}"
+        );
+        let control = bounds_of(&nodes, &format!("{ROW_ID_PREFIX}{key}"));
+        assert!(
+            edge(track.right()) <= edge(control.right()) + 0.5,
+            "{key}: the age track {track:?} ends before the row's menu, inside {control:?}"
         );
     }
     let track = |key: &str| {
