@@ -354,19 +354,6 @@
   report that it fell outside the approved scope.
 - Execution: planned in `plans/queue/sandbox-reconnect.md`
 
-## restart-drops-last-printed-screen.md
-
-- Outcome: `discard`
-- Assessment: The Restart test in `crates/farhelm/tests/e2e/host_relaunches.rs` uses a stand-in agent that prints 60
-  lines. It checks that lines 1 and 20 survive and that line 60 is absent from both the new screen and its history. This
-  establishes what Farhelm copies. It does not show that a real agent fails to redisplay its conversation.
-- Decision: On 2026-12-26 the maintainer discarded only the Restart finding. An agent resuming a conversation is
-  responsible for showing it again, regardless of which terminal mode it uses. Farhelm need not compensate for an agent
-  failing to do so. A transient diagnostic might disappear, but no practical problem from that was demonstrated.
-- Completion criteria: Remove this finding and its index entry during execution. Leave Restart and its specification
-  unchanged. The two resize findings remain separate.
-- Execution: planned in `plans/queue/close-restart-screen.md`
-
 ## narrowing-window-deletes-old-history.md
 
 - Outcome: `fix spec+code`

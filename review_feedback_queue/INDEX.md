@@ -101,10 +101,6 @@ consequences.
   digit, an arrow or Shift+Backspace ends the sequence without a word; that key, the rest of the typing and Enter go to
   the agent in the open terminal.
 
-- [`restart-drops-last-printed-screen.md`](restart-drops-last-printed-screen.md) — Restart keeps the older scrollback
-  but drops the lines that were on screen, such as the error the agent died with, when the agent prints into the
-  ordinary terminal. Nothing says that they are gone.
-
 - [`narrowing-window-deletes-old-history.md`](narrowing-window-deletes-old-history.md) — In a terminal with a nearly
   full history of long lines, narrowing the window or enlarging the text deletes the oldest lines for good. Going back
   does not restore them, and nothing says so.
