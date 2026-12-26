@@ -76,7 +76,7 @@
 //! `crate::ssh`), and on macOS the default temporary directory is too long
 //! for that. A test whose control directory comes from `tempfile::tempdir()`
 //! then gets the unshared approximation there. Tests that depend on sharing
-//! use [`control_root`] and assert the sharing they rely on.
+//! use `control_root` and assert the sharing they rely on.
 
 use std::{
     io,
@@ -109,6 +109,7 @@ pub(super) fn shares_connection(command: &Command) -> bool {
 /// connections from on every platform (see the module docs). It is created
 /// under `/tmp` with a random name, so concurrent tests and agents never
 /// share one.
+#[cfg(test)]
 pub(super) fn control_root() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("fh-ssh-")
@@ -144,10 +145,12 @@ pub(super) fn replacement_script(command: &Command, body: &str) -> String {
 /// Run the actual provisioning command like sshd and have the client report
 /// zero regardless of its result. Omitting the wrapper models a lost record
 /// while still letting the underlying command produce its ordinary output.
+#[cfg(test)]
 pub(super) struct LyingSsh {
     pub(super) omit_record: bool,
 }
 
+#[cfg(test)]
 impl super::backend::CommandLauncher for LyingSsh {
     fn spawn(&self, command: &mut Command) -> io::Result<Child> {
         assert_eq!(command.as_std().get_program(), "ssh");

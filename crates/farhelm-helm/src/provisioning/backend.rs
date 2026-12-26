@@ -314,7 +314,7 @@ impl UninstallInspection {
 /// Idempotent actions distinguish useful no-ops and optional degradation
 /// from ordinary completion in the progress record.
 #[derive(Debug)]
-pub(crate) enum ActionOutcome {
+pub enum ActionOutcome {
     Completed,
     Skipped(String),
     Degraded(String),
@@ -323,7 +323,7 @@ pub(crate) enum ActionOutcome {
 /// A backend failure preserves the host's stderr separately so the REST
 /// progress record can escape it before retention.
 #[derive(Debug)]
-pub(crate) struct BackendFailure {
+pub struct BackendFailure {
     pub(crate) context: String,
     /// What the host printed, or with `own_detail` Farhelm's own reason.
     stderr: String,
@@ -981,12 +981,12 @@ impl ProvisioningBackend for OfflineBackend {
 #[derive(Clone)]
 pub(super) enum LingerBehavior {
     Real,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-seams"))]
     Simulated(Result<(), String>),
 }
 
 /// Production process and file operations for both supported transports.
-pub(super) struct SystemBackend {
+pub struct SystemBackend {
     pub(super) control_dir: PathBuf,
     pub(super) linger: LingerBehavior,
     pub(super) launcher: Arc<dyn CommandLauncher>,
@@ -1005,7 +1005,7 @@ pub(super) struct SystemBackend {
 /// `ssh` go through `super::ssh_stand_in`, which gives the helm's pipes the
 /// lifetimes a real shared connection gives them; the one exception is a
 /// test that builds a deliberately unmeasured shape and says so.
-pub(crate) trait CommandLauncher: Send + Sync {
+pub trait CommandLauncher: Send + Sync {
     fn spawn(
         &self,
         command: &mut tokio::process::Command,
@@ -1153,21 +1153,25 @@ impl SystemBackend {
     /// Real transport tests replace only linger; every install and systemd
     /// action around it still reaches the host. Runtime-only unit links keep
     /// the fixture's unit file out of the user's persistent configuration.
-    #[cfg(test)]
-    pub(super) fn with_simulated_linger(
+    #[cfg(feature = "test-seams")]
+    pub fn with_simulated_linger(
         control_dir: PathBuf,
         result: Result<(), String>,
         runtime_units: bool,
     ) -> Self {
         Self {
-            control_dir,
             linger: LingerBehavior::Simulated(result),
-            launcher: Arc::new(SystemLauncher),
             runtime_units,
-            one_shot: false,
-            helm_store: None,
-            fail_before_rename: false,
+            ..Self::new(control_dir)
         }
+    }
+
+    /// Keep the real executor in charge of the command and its pipes
+    /// while a test records or redirects the actual spawn.
+    #[cfg(feature = "test-seams")]
+    pub fn with_launcher(mut self, launcher: Arc<dyn CommandLauncher>) -> Self {
+        self.launcher = launcher;
+        self
     }
 
     /// Build every remote operation through the shared route lowering.
@@ -3623,9 +3627,9 @@ impl ProvisioningBackend for SystemBackend {
                 }
                 outcome
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-seams"))]
             LingerBehavior::Simulated(Ok(())) => Ok(ActionOutcome::Completed),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-seams"))]
             LingerBehavior::Simulated(Err(message)) => Ok(ActionOutcome::Degraded(
                 linger_degraded_message(&format!("Lingering was refused ({message})"), "dev"),
             )),

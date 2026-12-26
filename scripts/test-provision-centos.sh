@@ -69,11 +69,9 @@ payload_target_dir="$repo/target/centos-provision-payload"
 # cache instead of re-running dnf.
 image=farhelm-centos-ci:stream9
 container_user=farhelm
-# The one test that dials the destination. Deliberately narrow: a broader
-# filter would pull in the localhost and direct-local cases, which correctly
-# SKIP where no local user manager exists — and this script treats a skip as a
-# failure, since a leg that skipped covered nothing.
-test_filter=provisioning::tests::provisioning_and_update_over_ssh_preserve_an_operable_session
+# Only the SSH test dials the container. The local case needs a user
+# manager on the runner, which this gate does not assume.
+test_filter=provisioning_and_update_over_ssh_preserve_an_operable_session
 
 ssh_config="$HOME/.ssh/config"
 
@@ -491,10 +489,10 @@ fi
 # --------------------------------------------------------------------------
 
 echo "== provisioning $ssh_alias from this workspace's helm"
-# The whole workspace narrowed by a filter, not `-p farhelm-helm`: it is the
-# selection the release gate's test suite step already built, and a `-p`
-# would resolve fewer features and recompile the helm and its dependencies
-# (.github/dist-build-setup.yml, "Run the test suite").
+# Match the workspace selection already built by the release gate
+# (.github/dist-build-setup.yml, "Run the test suite"). Narrow to
+# provisioning_real in nextest since selecting just -p farhelm in Cargo
+# can change feature resolution and trigger a rebuild.
 output="$run_dir/nextest.log"
 set +e
 (
@@ -506,7 +504,7 @@ set +e
         --keep-farhelm-env FARHELM_TEST_SSH_DESTINATION \
         --keep-farhelm-env FARHELM_TEST_BINARY \
         -- cargo nextest run --workspace --exclude farhelm-desktop \
-        -E "package(farhelm-helm) & kind(lib) & test(=$test_filter)"
+        -E "package(farhelm) & binary(provisioning_real) & test(=$test_filter)"
 ) 2>&1 | tee "$output"
 test_status=${PIPESTATUS[0]}
 set -e
@@ -515,9 +513,8 @@ if [ "$test_status" -ne 0 ]; then
   echo "the provisioning suite failed against $ssh_alias" >&2
   exit "$test_status"
 fi
-# A skip is a failure here. The whole point of this leg is coverage that RAN,
-# and every reason the test skips itself (no reachable destination, no
-# payload) is something this script was supposed to have provided.
+# A missing payload fails the test outright. An unreachable SSH destination
+# can still skip it, which is a failure here since this script provides one.
 if grep -q '^[[:space:]]*SKIPPED ' "$output"; then
   echo "the provisioning test SKIPPED instead of running:" >&2
   grep '^[[:space:]]*SKIPPED ' "$output" >&2

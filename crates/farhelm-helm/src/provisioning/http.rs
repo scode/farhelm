@@ -40,24 +40,24 @@ pub(super) enum ProvisioningRequestError {
 /// from the reserved direct-process transport.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ProbeRequest {
-    pub(super) target: ProbeDestination,
+pub struct ProbeRequest {
+    pub target: ProbeDestination,
     #[serde(default)]
-    pub(super) remote_farhelm: Option<String>,
+    pub remote_farhelm: Option<String>,
     #[serde(default)]
-    pub(super) remote_state_dir: Option<String>,
+    pub remote_state_dir: Option<String>,
     /// Present only on an add from the add host dialog, which asks for a NEW
     /// host entry (see `crate::store::NewHostEntry`): an existing entry for
     /// the destination is then refused instead of set up again, and the new
     /// entry gets the alias. Registered setup and legacy destination-only discovery leave it out to converge.
     #[serde(default)]
-    pub(super) new_entry: Option<NewEntryRequest>,
+    pub new_entry: Option<NewEntryRequest>,
 }
 
 /// The add host dialog's new-entry marker and its optional alias, as sent.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct NewEntryRequest {
+pub struct NewEntryRequest {
     #[serde(default)]
     pub(super) alias: Option<String>,
     /// An approved agent Add may discover a host. Its approval does not
@@ -68,7 +68,7 @@ pub(crate) struct NewEntryRequest {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub(super) enum ProbeDestination {
+pub enum ProbeDestination {
     Local,
     Ssh {
         destination: String,
@@ -93,14 +93,14 @@ pub(super) enum ProbeDestination {
 /// The opaque reference returned with a confirmed provisioning plan.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ProvisionRequest {
-    pub(super) probe_id: String,
+pub struct ProvisionRequest {
+    pub probe_id: String,
 }
 
 /// Discovery either registers an answering supervisor, offers one concrete
 /// plan, or explains why this host remains a manual install. The shape is
 /// `farhelm-proto`'s, which the GUI decodes; the plan in it is the helm's own.
-pub(super) type ProbeResponse = farhelm_proto::provisioning::ProbeReply<ProvisioningPlan>;
+pub type ProbeResponse = farhelm_proto::provisioning::ProbeReply<ProvisioningPlan>;
 
 pub(crate) use farhelm_proto::provisioning::{AddRequest, RunAccepted};
 
@@ -108,9 +108,9 @@ pub(crate) use farhelm_proto::provisioning::{AddRequest, RunAccepted};
 /// Posting its opaque id back to the same host route consumes it exactly once
 /// and starts the run; the extra steps field does not change that authority.
 #[derive(Debug, Serialize)]
-pub(crate) struct HostPlanResponse {
-    pub(super) probe_id: String,
-    pub(super) plan: ProvisioningPlan,
+pub struct HostPlanResponse {
+    pub probe_id: String,
+    pub plan: ProvisioningPlan,
     pub(super) confirmation: String,
     pub(super) steps: PlanSteps,
 }

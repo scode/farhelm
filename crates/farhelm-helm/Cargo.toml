@@ -15,7 +15,8 @@ description = "The control plane: host registry, SSH transport, aggregation, HTT
 dist = false
 
 [features]
-# Keep native Podman probes tied to disposable storage in integration tests.
+# The binary package's integration tests use disposable Podman storage
+# and the helm's provisioning fixtures.
 test-seams = []
 
 [dependencies]
@@ -63,19 +64,15 @@ uuid.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
-# Test-only, and only for tests that run the supervisor's own runtime in-process: a
-# real supervisor serving a connection (the manager and Tensorlake tunnel tests),
-# real terminal hosts started and stopped (the uninstall tests), and the session
-# markers the supervisor unit must strip. R-8F135 forbids any other link, and
+# The manager and Tensorlake tunnel tests run a supervisor in-process.
+# The unit tests also check which session markers the supervisor unit
+# must strip. R-8F135 forbids any other link, and
 # `scripts/check-crate-layering.py` refuses one through normal or build dependencies.
 farhelm-supervisor.workspace = true
 # Test-owned capture carries the wrapped test's dispatcher into its Tokio
 # runtime, including worker and blocking threads, without a subscriber shared
 # by concurrently running tests.
 farhelm-testtrace.workspace = true
-# The child spec's terminal size, for the uninstall test that starts a real
-# terminal host through the supervisor's spawn and stops it with the stop step.
-terminal-host.workspace = true
 # test-util enables tokio's virtual clock (`#[tokio::test(start_paused =
 # true)]`), used by the upload-relay stall tests so a sixty-second
 # no-progress bound is asserted exactly instead of waited out.

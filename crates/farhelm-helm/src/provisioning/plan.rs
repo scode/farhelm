@@ -102,10 +102,17 @@ impl Serialize for ProvisioningTarget {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 impl ProvisioningTarget {
+    /// Tests only need to know whether the executor uses a route.
+    #[cfg(feature = "test-seams")]
+    pub(super) fn is_remote(&self) -> bool {
+        self.route().is_some()
+    }
+
     /// An ordinary ssh host reached with the user's own ssh setup, for the
     /// tests' plan and backend fixtures.
+    #[cfg(any(test, target_os = "linux"))]
     pub(super) fn ssh(destination: impl Into<String>) -> Self {
         Self::remote(RemoteRoute::Ssh {
             destination: destination.into(),
@@ -188,7 +195,7 @@ impl std::fmt::Display for PayloadTarget {
 /// happen. If a shared directory's permissions prevent installation, the later
 /// write fails and reports it; nothing here widens them.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub(crate) struct DirectorySpec {
+pub struct DirectorySpec {
     pub(super) path: PathBuf,
     pub(super) mode: u32,
     pub(super) shared: bool,
@@ -203,7 +210,7 @@ pub(crate) struct DirectorySpec {
 /// the request authorizes; remote updates consume it sight unseen.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "step", rename_all = "kebab-case")]
-pub(crate) enum ProvisioningAction {
+pub enum ProvisioningAction {
     EnsureDirectories {
         directories: Vec<DirectorySpec>,
     },
@@ -514,12 +521,12 @@ const SESSIONS_UNCHECKED: &str =
 
 /// The frozen value both the confirmation text and the executor consume.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub(crate) struct ProvisioningPlan {
+pub struct ProvisioningPlan {
     pub(super) operation: ProvisioningOperation,
     pub(super) target: ProvisioningTarget,
     pub(super) farhelm_path: PathBuf,
-    pub(super) state_dir: PathBuf,
-    pub(super) actions: Vec<ProvisioningAction>,
+    pub state_dir: PathBuf,
+    pub actions: Vec<ProvisioningAction>,
     /// The inspected host's home directory, frozen with the actions so their
     /// path chips cannot be shortened against this client's own home.
     pub(super) host_home: PathBuf,
@@ -700,13 +707,13 @@ pub(super) struct ResolvedPath {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct PlanLayout {
-    pub(super) local_state_dir: PathBuf,
-    pub(super) override_lib_dir: Option<PathBuf>,
-    pub(super) override_farhelm_path: Option<PathBuf>,
-    pub(super) override_state_dir: Option<PathBuf>,
-    pub(super) override_unit_dir: Option<PathBuf>,
-    pub(super) unit_name: String,
+pub struct PlanLayout {
+    pub local_state_dir: PathBuf,
+    pub override_lib_dir: Option<PathBuf>,
+    pub override_farhelm_path: Option<PathBuf>,
+    pub override_state_dir: Option<PathBuf>,
+    pub override_unit_dir: Option<PathBuf>,
+    pub unit_name: String,
 }
 
 impl PlanLayout {
