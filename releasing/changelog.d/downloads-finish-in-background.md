@@ -1,9 +1,9 @@
 ---
-kind: fixed
+kind: added
 ---
 
-A file you are downloading from a session now finishes when you open another session or close the tab. A notice then says
-where it was saved, or why it failed. Before, the download was cancelled and nothing said so. You also get that notice
-when the download fails because the session's host became unreachable.
+Downloads now continue when you switch sessions or close a tab. You can check progress or cancel a download from any session with the Downloads button below the bell.
+
+A notice says where the file was saved or why it failed if you switched away or the host became unreachable. A failure in the open session names the file too.
 
 Quitting the app, or losing the connection to the helm, still ends a running download.

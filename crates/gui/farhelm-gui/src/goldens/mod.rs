@@ -1713,6 +1713,12 @@ static SCENES: &[Scene] = &[
         setup: custom_agent_switcher_setup,
     },
     Scene {
+        name: "downloads",
+        size: (820., 560.),
+        draw: session_lists_then,
+        setup: downloads_setup,
+    },
+    Scene {
         name: "notices-empty",
         size: (820., 560.),
         draw: session_lists_then,

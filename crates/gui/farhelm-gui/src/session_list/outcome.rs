@@ -122,8 +122,7 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
         | Work::EnableLingering
         | Work::DismissHostWarning
         | Work::TabClose
-        | Work::ImportConfig
-        | Work::Download => None,
+        | Work::ImportConfig => None,
     }
 }
 
@@ -358,8 +357,7 @@ fn waiting(work: Work) -> Option<(&'static str, &'static str)> {
         | Work::Resume
         | Work::StopAndSuspend
         | Work::EnvironmentDelete
-        | Work::ImportConfig
-        | Work::Download => None,
+        | Work::ImportConfig => None,
     }
 }
 

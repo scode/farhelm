@@ -1683,6 +1683,57 @@ fn metered_host(
     host
 }
 
+/// Downloads and Metered hosts can both appear at once. At the minimum window size they must take
+/// space from the scrolling hosts, leaving even the last control visible in either rail width.
+#[gpui::test]
+fn downloads_fit_above_metered_hosts_in_both_rail_widths(cx: &mut TestAppContext) {
+    const BUTTON: &str = "rail-downloads";
+    let host = metered_host(
+        4,
+        connecting(2, None),
+        super::EnvironmentRunningState::Uncertain,
+    );
+    let (_fake, cx) = status_rail(cx, &[host], &[]);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    test_support::settle(cx);
+    assert!(!drawn(cx, BUTTON));
+    let _pending = cx.update(|_, cx| {
+        crate::layers::downloads::tests::start("file", "session", 0, None, false, cx)
+    });
+    test_support::settle(cx);
+    for expanded in [false, true] {
+        if expanded {
+            test_support::click(cx, super::TOGGLE_ID);
+        }
+        let nodes = frame(cx);
+        let mut edge = test_support::bounds(cx, "host-rail").bottom();
+        assert!(edge > px(0.));
+        for id in [
+            BELL,
+            BUTTON,
+            "rail-metered-hosts",
+            HOSTS,
+            GEAR,
+            HELP,
+            super::TOGGLE_ID,
+        ] {
+            let bounds = node(&nodes, id).unwrap().bounds;
+            assert_eq!(bounds.top(), edge, "{id}");
+            assert_eq!(bounds.size.height, px(40.), "{id}");
+            edge = bounds.bottom();
+        }
+        assert!(edge <= crate::bootstrap::MIN_WINDOW_SIZE.height);
+        let words = texts_within(&nodes, BUTTON);
+        assert!(words.iter().any(|word| word.text.as_ref() == "1"));
+        assert_eq!(
+            words.iter().any(|word| word.text.as_ref() == "Downloads"),
+            expanded
+        );
+        assert_eq!(label(&nodes, BUTTON), "Downloads (1 running)");
+        assert!(hover_help(cx, BUTTON).unwrap().contains("1 running"));
+    }
+}
+
 /// The footer is the only rail reminder for a session-owned machine. Include
 /// it even with no session rows, alongside standalone hosts. When it appears
 /// the bell and the scrolling boundary must both move up by exactly one row.

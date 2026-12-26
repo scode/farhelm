@@ -188,8 +188,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 
 - R-2PSBB: Ordinary hover help sits above the control when there is room; the desktop placements of this group keep
   neighboring choices visible.
-- R-04M12: Menu, dropdown, notification-list and tunnel-list help shows just outside the panel (right, else left) with a
-  notch; else above or below.
+- R-04M12: Menu, dropdown, notification-list, downloads-list and tunnel-list help shows just outside the panel (right,
+  else left) with a notch; else above or below.
 - R-TNW54: An open submenu takes priority over its trigger's help.
 - R-WN3S5: Help for group headers, attention rows, host rows and Show all links is placed at the sidebar's right edge;
   without room there, or where it would cover an open menu, anchored question or pop-up panel, it moves above or below,
@@ -822,9 +822,9 @@ review
 
 ### R-04M12: Help beside menus and lists
 
-Menu items, dropdown choices, and actions in the notification and tunnels lists show help just outside the panel: to the
-right if it fits, otherwise to the left. A notch points back to the active control. The same placement follows keyboard
-focus.
+Menu items, dropdown choices, and actions in the notification, downloads and tunnels lists show help just outside the
+panel: to the right if it fits, otherwise to the left. A notch points back to the active control. The same placement
+follows keyboard focus.
 
 Why: hover help keeps neighboring choices visible wherever the window has room.
 

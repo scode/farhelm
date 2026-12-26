@@ -17499,6 +17499,29 @@ fn a_save_that_ends_in_a_parked_chat_reports_in_a_notice(cx: &mut TestAppContext
     );
 }
 
+/// A chat uses the same downloads list as terminals. Cancel drops the chat's transfer without leaving
+/// a progress line behind or reporting an error for the request it dropped.
+#[gpui::test]
+fn cancelling_a_chats_save_clears_its_line_without_a_notice(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.start_a_save();
+    assert!(!answer.abandoned());
+    assert_eq!(h.file_status().as_deref(), Some("Downloading…"));
+    h.cx.update(|_, cx| {
+        let downloads = crate::session::current_downloads(cx).unwrap();
+        let rows = downloads.read(cx).rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].file.raw(), "plan.md");
+        assert_eq!(rows[0].title.as_ref().unwrap().raw(), "Fix the widget");
+        downloads.update(cx, |store, cx| store.cancel(rows[0].id, cx));
+    });
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(answer.abandoned());
+    assert_eq!(h.file_status(), None);
+    assert!(h.posted().is_empty());
+}
+
 /// Why: a dimmed chat is still the one shown, but it draws no file status line, so a failure written there would be
 /// gone for good once the user opened another session. The host that dropped away is an ordinary reason to fail, and it
 /// usually fails the save just before the card goes up.
@@ -17528,7 +17551,7 @@ fn fails_around_the_card(cx: &mut TestAppContext, dimmed_first: bool) {
         test_support::redraw(h.cx);
         assert_eq!(
             test_support::label(h.cx, "terminal-file-message-line").as_deref(),
-            Some("Download failed: the host went away"),
+            Some("Download failed: the host went away, File: plan.md"),
             "the premise: the line reports it"
         );
         dim(h.cx, true);
@@ -17682,6 +17705,9 @@ fn a_click_on_the_message_line_only_puts_it_away(cx: &mut TestAppContext) {
             let mut app = cx.new_app();
             let mut h = harness(&mut app);
             let file = h.addresses_under_the_line();
+            // A failed save also shows the filename on a second line. The middle of that box can fall
+            // between addresses, so use the actual first link and check that the message covers it.
+            let over = h.link_points()[0];
             if line == STATUS_LINE {
                 let save = h.save_file_at(file);
                 h.fail(save, "connection reset");
@@ -17705,7 +17731,7 @@ fn a_click_on_the_message_line_only_puts_it_away(cx: &mut TestAppContext) {
             let after = h.cx.update(|_, cx| h.pane.read(cx).after.clone());
             assert!(test_support::focused(h.cx, &after), "the premise");
 
-            let over = test_support::center(h.cx, line);
+            assert!(test_support::bounds(h.cx, line).contains(&over), "{case}");
             h.rest_on(over);
             h.click_times(over, count);
             assert_eq!(test_support::label(h.cx, line), None, "{case}: gone");

@@ -1,9 +1,9 @@
 +++
-summary = "Client state and the helm connection: the UI session (one reset path on any channel break, what survives it, the displaced window's Take back state), the store (one copy of what the helm pushed; caching only through the cache wrapper), and operation stores and drafts for work that finishes later."
+summary = "Client state and the helm connection: the UI session (one reset path on any channel break, what survives it, the displaced window's Take back state), the store (one copy of what the helm pushed; caching only through the cache wrapper), the download store, operation stores and drafts for work that finishes later."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7"]
+implements_rules = ["R-XWERQ","R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -71,10 +71,11 @@ reason = "41 rule summaries come to 5.9 KB, over the 2.5 KB summary cap for a mo
 NOTE: "session" in this module means the UI session, the GUI's connection to a helm, not a Farhelm session.
 
 What every GUI feature may rely on and must do: the UI session (one reset path on any channel break, and what survives
-it), the store (one copy of what the helm pushed), and the operation store and drafts (work that finishes later). The
-code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/store.rs`,
-`crates/gui/farhelm-gui/src/cache.rs`, `crates/gui/farhelm-gui/src/operations.rs` and
-`crates/gui/farhelm-gui/src/drafts.rs`. The user-facing promises are the helm-connection part.
+it), the store (one copy of what the helm pushed), the download store, the operation store and drafts (work that
+finishes later). The code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/store.rs`,
+`crates/gui/farhelm-gui/src/cache.rs`, `crates/gui/farhelm-gui/src/store/downloads.rs`,
+`crates/gui/farhelm-gui/src/operations.rs` and `crates/gui/farhelm-gui/src/drafts.rs`. The user-facing promises are the
+helm-connection part.
 
 ## Summary
 
@@ -118,14 +119,17 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
 
 **Operation store**
 
-- R-1ASHS: The operation stores are app-level and outlive the views that start work.
-- R-6HJWY: Task handles are stored under the operation that owns them, not held by views or detached, except that an
-  app-wide owner holds the wait for Settings → Export & import's Save or Open panel (R-YBFYG), and that a terminal's or
-  chat's file links hold the read of their contents copy, which ends with that terminal or chat (R-X7G70).
+- R-1ASHS: The operation stores and the download store outlive the views that start work.
+- R-6HJWY: Task handles are stored under the operation or download that owns them, not held by views or detached, except
+  that an app-wide owner holds the wait for Settings → Export & import's Save or Open panel (R-YBFYG), and that a
+  terminal's or chat's file links hold the read of their contents copy, which ends with that terminal or chat (R-X7G70).
 - R-TS3PM: "Latest wins" applies only to work explicitly supersedable for the same resource; independent actions each
   keep their completion handling until they settle or the UI resets.
-- R-1ZM6T: Dropping a waiter never cancels work the helm accepted, except a save into Downloads, which ends with a
-  reset, and a file-contents copy, whose read ends with its terminal or chat (detail).
+- R-BN1BE: Running saves into Downloads belong to the UI session's download store, not to the terminal or chat that
+  started them. Cancel or a reset ends them, and neither removes a saved file.
+- R-1ZM6T: Dropping a waiter never cancels work the helm accepted, except a file-contents copy, whose read ends with its
+  terminal or chat. Saves into Downloads live in the UI session's download store, where Cancel or a reset drops the
+  transfer (detail).
 - R-51X61: A completion that would focus, open or select something first asks the focus coordinator whether the user has
   moved on; one that closes its own subject (a successful save closing its dialog) does not ask.
 - R-RY5HT: Work is filed under a typed key naming what it acts on; a key admits one request at a time, and keys of
@@ -344,17 +348,17 @@ enforced_by: review
 
 ### R-1ASHS: Operation stores outlive views
 
-The operation stores are `crates/gui/farhelm-gui/src/operations.rs`. Work started from a view settles after the view is
-gone.
+The operation stores are `crates/gui/farhelm-gui/src/operations.rs`, and the download store is
+`crates/gui/farhelm-gui/src/store/downloads.rs`. Work started from a view settles after the view is gone.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::work_started_from_a_view_settles_after_the_view_is_gone
 
 ### R-6HJWY: Task handles belong to operations
 
-The handle sits in the operation store, under the key of what the work acts on. The wait for the Save or Open panel of
-Settings → Export & import sits with an app-wide owner instead (R-YBFYG). A terminal's or chat's file links hold the
-read of their contents copy, which ends with that terminal or chat (R-X7G70).
+The handle sits in the operation store, under the key of what the work acts on, or in the download store, under its
+save. The wait for the Save or Open panel of Settings → Export & import sits with an app-wide owner instead (R-YBFYG). A
+terminal's or chat's file links hold the read of their contents copy, which ends with that terminal or chat (R-X7G70).
 
 enforced_by: review
 
@@ -366,13 +370,27 @@ Delete on another is in flight.
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::independent_work_on_two_sessions_keeps_its_own_completion, review
 
-### R-1ZM6T: Dropping a waiter cancels nothing but a save or a contents copy
+### R-BN1BE: Each download has its own entry
 
-A waiter is a view, a completion, or a reset retiring the store; dropping one sends no cancel for work the helm
-accepted. A save into Downloads is different: its waiting task owns the HTTP transfer (R-TPNGF), so a reset that drops
-the task ends the save, and the helm removes what it staged (R-KE4A4). A file-contents copy's task owns its transfer the
-same way, but the terminal or chat holds it through its file links (R-6HJWY) and cancels the read when it goes
-(R-NY7J3).
+The store is `crates/gui/farhelm-gui/src/store/downloads.rs`. Each save is its own entry, so two saves of one name are
+two entries. Ending one drops its transfer, and the helm removes what it staged (R-KE4A4). Cancel is withdrawn once the
+helm reports the whole file received, because the helm finishes putting a file in place even when its request is
+dropped.
+
+Accepted gap (R-ESSR9): once the helm starts publishing, dropping the request cannot stop the save. A Cancel pressed
+before the window hears of that can leave a saved file that nothing reports. A reset at any time after it can leave one
+that only the generic notice covers (R-97RYH).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/store/downloads.rs::cancel_rechecks_publication_before_the_next_progress_sample
+
+### R-1ZM6T: Dropping a waiter cancels nothing but a contents copy
+
+A waiter is a view, a completion, or a reset retiring the store. Dropping one sends no cancel for work the helm
+accepted. A save into Downloads is not operation-store work. Its entry in the download store owns the HTTP transfer
+(R-TPNGF), so Cancel or a reset ends the save, and the helm removes what it staged (R-KE4A4, publication exception in
+R-BN1BE). A file-contents copy's task owns its transfer too, but the terminal or chat holds it through its file links
+(R-6HJWY) and cancels the read when it goes (R-NY7J3).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_reset_drops_pending_completions_without_cancelling_the_helms_work,
@@ -393,12 +411,11 @@ review
 ### R-RY5HT: Typed keys
 
 The key kinds cover sessions, session groups (and new-group creation), hosts, templates, preferences, pending launches
-and host adds (numbered, since neither has its ID yet), saves into Downloads (numbered, since each is independent), a
-session's tunnels, individual terminal tabs, approval requests, feedback submission, a host's trash, turning on
-lingering for a container host (R-8A4M7), dismissing a host's setup or Update warning (R-NBDPZ), credentials, custom
-agents, recipes, and configuration import. Keeping independent work (tunnels, tabs, trash, lingering, warning dismissal)
-on separate key kinds prevents it from blocking session or host lifecycle actions, and keys of different kinds sharing
-an ID string stay independent.
+and host adds (numbered, since neither has its ID yet), a session's tunnels, individual terminal tabs, approval
+requests, feedback submission, a host's trash, turning on lingering for a container host (R-8A4M7), dismissing a host's
+setup or Update warning (R-NBDPZ), credentials, custom agents, recipes, and configuration import. Keeping independent
+work (tunnels, tabs, trash, lingering, warning dismissal) on separate key kinds prevents it from blocking session or
+host lifecycle actions, and keys of different kinds sharing an ID string stay independent.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::work_on_a_host_and_a_template_keeps_its_own_busy_state_and_refusal,

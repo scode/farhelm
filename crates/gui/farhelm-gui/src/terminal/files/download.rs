@@ -10,7 +10,7 @@
 //! type against the shared list of types to open, and opens it. No GUI code touches the file.
 //!
 //! The status line ports the old one message per terminal: "Downloading…" while a save runs, "Saved to …" when it is
-//! done (gone after [`SUCCESS_SHOWN`]), and "Download failed: …" until the next press in the terminal or the next
+//! done (gone after [`SUCCESS_SHOWN`]), and a failure naming the file until the next press in the terminal or the next
 //! download there. It shares its place with a refused click's explanation, and the newer of the two shows: a refusal
 //! clears the status ([`FileLinks::clear_status`]), and a new status tells the owner to put a refusal away
 //! ([`StatusShown`]), as the old message and refusal replaced each other in one element.
@@ -23,28 +23,31 @@
 //! - When a success fades or a failure is pressed away while a save or the copy still runs, the line goes back to
 //!   "Downloading…" or "Copying…" rather than to nothing.
 //! - A click on the line puts it away and does nothing else ([`FileLinks::put_away`]). A progress line put away like
-//!   that stays away until a save or copy starts or ends.
+//!   that stays away until a save or copy starts or reports an outcome.
 //! - A refused click still takes the line outright: the refusal is the newest thing the user did, and its explanation
 //!   replaces the line whatever it said, as before.
 //!
-//! A save can take minutes, and the user need not wait for it: the operation store holds it, so it goes on after its
-//! session is left or its tab closed. If its terminal isn't the one shown when it ends, or is dimmed under the
-//! unavailable card, a notice reports it instead of the line (R-9XT34). A failure that is still on the line when that
-//! card goes up moves to a notice too, with any failed save or copy it replaced there ([`FileLinks::dimmed`]).
-//! A reset still ends the save, with the generic notice alone (R-1ZM6T), and so does Quit.
+//! A save can take minutes, and the user need not wait for it: the download store holds it, so it goes on after its
+//! session is left or its tab closed. A save that finishes or fails while its terminal is hidden or dimmed under
+//! the unavailable card reports in a notice (R-9XT34). A failure still on the line when that card goes up moves
+//! to a notice too, with any failed save or copy it replaced there ([`FileLinks::dimmed`]).
+//! Cancel silently removes the save and updates any progress still showing. A reset drops the request with the
+//! generic notice alone (R-1ZM6T). Quit drops it too.
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_helm_client::{OpenOutcome, SavedDownload, TransferError};
 use farhelm_input_mapping::Platform;
-use gpui::{AnyElement, App, Context, EventEmitter, Modifiers};
+use gpui::{
+    AnyElement, App, Context, EventEmitter, Modifiers, ParentElement, SharedString, Styled, div, px,
+};
 
 use super::{FileLinks, failure};
 use crate::host_text::{HostSentence, HostText};
 use crate::notices::{self, DownloadEnd, EndedDownload, Notice, Opening};
-use crate::operations::{OpKey, Work};
 use crate::session;
+use crate::store::downloads::DownloadId;
 use crate::terminal::disclosure::message_line;
 use crate::ticker;
 
@@ -61,13 +64,29 @@ pub(super) const SENTENCE_ID: &str = "terminal-file-message";
 
 /// What the status line says about the latest save or copy in the terminal, and how long it stays.
 pub(super) struct Status {
-    pub(super) line: HostSentence,
+    line: HostSentence,
     leaves: Leaves,
     /// The failures the line replaced and the one it shows, oldest first. A host that drops away can fail all its
     /// transfers at once. The line shows only the last one, but [`FileLinks::dimmed`] reports them all.
     failures: Vec<Notice>,
     /// Takes a success away after [`SUCCESS_SHOWN`]; dropping it, with the status, cancels that.
     _fade: Option<ticker::Deadline>,
+}
+
+impl Status {
+    /// The last failure is the one on screen. Only a failed save needs a separate file line.
+    /// Keep both sentences in the status's accessible name even when either is cut short.
+    pub(super) fn words(&self) -> (SharedString, Option<HostSentence>) {
+        let name = self.line.accessible_name();
+        let Some(Notice::DownloadEnded(ended)) = self.failures.last() else {
+            return (name, None);
+        };
+        let file = ended.file_line("terminal-file-message-name");
+        (
+            HostSentence::name_for_all("", &[name, file.accessible_name()]),
+            Some(file),
+        )
+    }
 }
 
 /// How a status line leaves: a save or copy in progress when an outcome replaces it, a success after
@@ -121,7 +140,7 @@ impl FileLinks {
     /// (`can_open`): a list that grew after the hover cannot add an opening the user was not offered, though the helm
     /// may still refuse one it was.
     ///
-    /// The operation store holds the save (see the module docs), so nothing here ends it.
+    /// The download store holds the save (see the module docs), so nothing here ends it.
     pub(super) fn download(
         &mut self,
         path: String,
@@ -130,8 +149,8 @@ impl FileLinks {
         cx: &mut Context<Self>,
     ) {
         // A check succeeded, so the session has transfers; without them there is nothing to ask.
-        let (Some(transfers), Some(operations)) =
-            (self.transfers.clone(), session::current_operations(cx))
+        let (Some(transfers), Some(downloads)) =
+            (self.transfers.clone(), session::current_downloads(cx))
         else {
             return;
         };
@@ -139,30 +158,36 @@ impl FileLinks {
         // Read now: by the end the session's row can be gone, or renamed to something the user never saw here.
         let file = HostText::from_host(path.rsplit('/').next().unwrap_or(&path));
         let title = session::title(&self.session, cx);
-        let key = OpKey::new_download();
-        let (files, ending) = (cx.weak_entity(), key.clone());
-        let started = operations.update(cx, |operations, cx| {
-            operations.run(
-                &key,
-                Work::Download,
-                || transfers.download(&self.session, &path, open).0,
-                cx,
-                move |saved, cx| {
+        let files = cx.weak_entity();
+        let Some(id) = downloads.update(cx, |downloads, cx| {
+            downloads.start(
+                file,
+                title,
+                || transfers.download(&self.session, &path, open),
+                move |row, saved, cx| {
+                    // Cancel reports nothing, even when the terminal is gone (R-9XT34). A terminal that
+                    // comes back must still have the right progress line for whatever is left.
+                    let Some(saved) = saved else {
+                        let _ = files.update(cx, |files, cx| {
+                            files.downloads.remove(&row.id);
+                            files.clear_finished_progress(cx);
+                        });
+                        return;
+                    };
                     let end = ended(saved, open, requested);
-                    let ended = Rc::new(EndedDownload::new(file, title, end));
+                    let ended = Rc::new(EndedDownload::new(row.file, row.title, end));
                     let reported =
-                        files.update(cx, |files, cx| files.download_ended(&ending, &ended, cx));
+                        files.update(cx, |files, cx| files.download_ended(row.id, &ended, cx));
                     if !reported.unwrap_or(false) {
                         notices::post(Notice::DownloadEnded(ended), cx);
                     }
                 },
+                cx,
             )
-        });
-        // The key is new, so only a store that a reset has retired refuses, and the reset's own notice covers that.
-        if started.is_err() {
+        }) else {
             return;
-        }
-        self.downloads.insert(key);
+        };
+        self.downloads.insert(id);
         self.show(
             HostSentence::new(SENTENCE_ID).text("Downloading…"),
             Leaves::Replaced,
@@ -170,24 +195,26 @@ impl FileLinks {
         );
     }
 
-    /// The save under `key` ended. Say so on the status line if the user can see it, and return whether that was so.
+    /// The save under `id` ended. Say so on the status line if the user can see it, and return whether that was so.
     /// Otherwise the caller reports it.
     ///
     /// The line of a hidden tab, a parked chat or a dimmed terminal comes back with it, so a "Downloading…" that is no
     /// longer true goes even though nobody sees the line now.
     fn download_ended(
         &mut self,
-        key: &OpKey,
+        id: DownloadId,
         ended: &Rc<EndedDownload>,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.downloads.remove(key);
+        self.downloads.remove(&id);
         let shown = self.shown(cx);
         if shown {
-            let line = ended.end().sentence(SENTENCE_ID, None);
             match ended.end() {
-                DownloadEnd::Saved { .. } => self.show(line, Leaves::Fading, cx),
+                DownloadEnd::Saved { .. } => {
+                    self.show(ended.status_line(SENTENCE_ID), Leaves::Fading, cx)
+                }
                 DownloadEnd::Failed(_) => {
+                    let line = ended.status_line(SENTENCE_ID);
                     self.show_failure(line, Notice::DownloadEnded(ended.clone()), cx);
                 }
             }
@@ -197,7 +224,8 @@ impl FileLinks {
         shown
     }
 
-    /// A hidden tab can come back. Retire stale progress then and there, keeping any unread failure.
+    /// A hidden tab can come back, and a save can be cancelled from anywhere. Replace stale progress alone,
+    /// leaving any outcome in place and a dismissed line dismissed.
     pub(super) fn clear_finished_progress(&mut self, cx: &mut Context<Self>) {
         if self.status_leaves() == Some(Leaves::Replaced) {
             self.status_left(cx);
@@ -336,8 +364,23 @@ impl FileLinks {
     /// ([`crate::terminal::disclosure::MessagePresses`]).
     pub(crate) fn status_line(&self, cx: &App) -> Option<AnyElement> {
         let status = self.status.as_ref()?;
-        let label = status.line.accessible_name();
-        Some(message_line(LINE_ID, label, status.line.clone(), cx))
+        let (label, file) = status.words();
+        let line = status.line.clone();
+        let Some(file) = file else {
+            return Some(message_line(LINE_ID, label, line, cx));
+        };
+        // The message frame leaves 46 px after padding. Chat can inherit a much taller line height.
+        // Neither a long reason nor a long name may push the other out of the frame.
+        let content = div()
+            .line_height(px(15.))
+            .child(
+                div()
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(line.named_by_parent()),
+            )
+            .child(div().truncate().child(file.named_by_parent()));
+        Some(message_line(LINE_ID, label, content, cx))
     }
 }
 

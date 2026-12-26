@@ -574,6 +574,7 @@ impl Render for NotificationList {
             .child(entries_stop(
                 body,
                 "notification-entries-stop",
+                "Notification list",
                 &self.scroll,
                 window,
                 cx,
@@ -679,12 +680,11 @@ fn entry(
     )
 }
 
-// ---- Pieces the rail's notices panel shares ------------------------------------------------------------------------
+// ---- Shared by both rail lists and the session bell ----------------------------------------------------------------
 
-/// The floating panel a list of notifications is drawn on, under element id `id` and `width` wide: the row menus'
-/// surface with 4 pixels at top and bottom (`.host-row-menu-panel`), a column never taller than the window allows
-/// (`max-height: calc(100vh - 16px)`), named as a dialog, which the caller labels. The session bell's list and the
-/// rail's notices panel both draw on it, at their old widths.
+/// Floating lists use the row menus' surface with 4 pixels at top and bottom (`.host-row-menu-panel`),
+/// a column never taller than the window allows
+/// (`max-height: calc(100vh - 16px)`), named as a dialog, which the caller labels.
 ///
 /// The height cap is taken from the window's content area ([`crate::desktop::linux_title_bar::content_area`]), the
 /// old page's viewport, not from the whole window: the layer manager keeps every popover inside that area, so on
@@ -707,8 +707,8 @@ pub(crate) fn list_panel(
         .py(px(4.))
 }
 
-/// The scrolling `entries` of a list on [`list_panel`], as a keyboard stop drawn under `id` and named "Notification
-/// list": an entry need not hold a link or button, so without a stop of their own the entries below the fold of a short
+/// The scrolling `entries` of a list on [`list_panel`] share a named keyboard stop.
+/// An entry need not hold a link or button, so without a stop of their own the entries below the fold of a short
 /// window could only be scrolled to with a pointer (R-A06TZ, R-W4PPP). It is a stop whether or not they overflow, so
 /// its place in Tab order does not come and go with the window's height, and, unlike a dialog body's, also when some
 /// entries hold a control: Tab to that control does not bring the entries without one into view.
@@ -718,6 +718,7 @@ pub(crate) fn list_panel(
 pub(crate) fn entries_stop(
     entries: gpui::Stateful<gpui::Div>,
     id: &'static str,
+    name: &'static str,
     scroll: &ScrollHandle,
     window: &mut Window,
     cx: &mut App,
@@ -734,7 +735,7 @@ pub(crate) fn entries_stop(
         &id.into(),
         scroll,
         Role::Region,
-        "Notification list".into(),
+        name.into(),
         components::Ring::default(),
         window,
         cx,
@@ -743,9 +744,8 @@ pub(crate) fn entries_stop(
 
 /// The tallest a floating panel of this area may be in `window`: the height of its content area (inside a drawn Linux
 /// frame and below the title bar; the whole window elsewhere) less [`WINDOW_ROOM`]. The session bell's list, the rail's
-/// notices panel and the Help menu are capped at it and scroll what does not fit, so none of them runs past the content
-/// area's edge at the smallest window size, where the layer manager can keep a popover inside that area only once it is
-/// no taller than the area.
+/// notices and downloads panels and the Help menu are capped at it and scroll what does not fit. That lets the
+/// layer manager keep each popover inside the content area even at the smallest window size.
 pub(crate) fn window_cap(window: &Window) -> gpui::Pixels {
     crate::desktop::linux_title_bar::content_area(window)
         .size

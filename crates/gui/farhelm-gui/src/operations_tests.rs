@@ -1871,7 +1871,6 @@ const CLASSIFIED: &[(Work, bool, bool)] = &[
     (Work::Launch, true, false),
     (Work::RemoveHost, false, true),
     (Work::Answer, false, false),
-    (Work::Download, false, false),
 ];
 
 /// The host registry's side refuses a Remove while a session is being created anywhere (and is to refuse Add host and
