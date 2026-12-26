@@ -81420,3 +81420,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ztszvyym`, bookmark
   `plan/trash-counts-and-warnings/04-delete-all-skips-removing`,
   [#6674](https://github.com/scode/farhelm/pull/6674/changes).
+
+## trash-recheck-disables-buttons-and-moves-focus.md
+
+- Outcome: `fix code`
+- Assessment: You delete something large from the Trash and keep the window open. Until the host has finished removing
+  it, the other Delete buttons on every host switch off and on every few seconds, so a click can do nothing. If you work
+  by keyboard, focus jumps from the button you were on to another one each time. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. A host that is removing is read again 3 seconds after each answer
+  (trash.rs:86, 373-376). layout() includes whether each host is being read (trash/dialog.rs:395-408), so both the start
+  and the end of an unchanged read count as rows moving and restart the pause (dialog.rs:366-385), which holds every
+  entry on every host (dialog.rs:582-586). offered() draws an unavailable button disabled, except the one a closed
+  question returns focus to (dialog.rs:529-536), and release_return_focus's own comment says disabling would move focus
+  elsewhere. Sizes are measured for up to 2 seconds per read (farhelm-supervisor/src/checkout_trash.rs:31). Nothing is
+  deleted without a press. Not verified: Not run. Where focus lands in a typical layout was not worked out. Bucket:
+  `high`. `high` holds for keyboard users; for mouse users it is an annoyance, so `other` is arguable.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: Stop counting a read in progress as rows moving, and keep the focused button focusable while it
+  is unavailable, as is already done after a question. About 80 lines, tests included.
+- Execution: Fixed as decided. Change `xunrpxwq`, bookmark
+  `plan/trash-counts-and-warnings/05-rechecks-keep-buttons-and-focus`,
+  [#6681](https://github.com/scode/farhelm/pull/6681/changes). The finding stays queued, narrowed to
+  where focus goes once a deleted checkout leaves the list and to what a recheck does to the host's total, which this
+  decision doesn't cover.

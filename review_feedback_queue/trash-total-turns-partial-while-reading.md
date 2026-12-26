@@ -32,8 +32,8 @@ read.
 
 The first read after opening is different: if sizes aren't known yet, "partial" is right.
 
-The host's own section also hides its sizes during a read and shows "Measuring…" (`dialog.rs:800`, `:1081`). This item
-is only about the total.
+The host's own total also turns to "Measuring…" during a read (`trash-recheck-disables-buttons-and-moves-focus.md`).
+This item is only about the dialog's total.
 
 What the rules say: R-DNR1S has unknown sizes make totals explicitly partial. A size held from the last read is known,
 though it may be slightly old while a removal runs.

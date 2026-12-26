@@ -767,9 +767,9 @@ pub(crate) fn scroll_stop(
 /// reach, for a region that both scrolls and is a place where focus rests. The session pane's unavailable card is one:
 /// it holds nothing focusable and its remedy can run past a short pane, so it needs the scroll keys, and it is home
 /// while it shows, so the pane must be able to make it home before its first frame (focus reaches it on that frame),
-/// which a handle kept in the stop's element state cannot do ([`focus_stop`] says why). The scroll box is the other: it
-/// hands the same handle to its hover help, which shows on keyboard focus of it. For a single line that scrolls
-/// sideways, use [`scroll_stop_on_axis`].
+/// which a handle kept in the stop's element state cannot do ([`focus_stop`] says why). The scroll box is another: it
+/// hands the same handle to its hover help, which shows on keyboard focus of it. A dialog's body is the third: it needs
+/// the handle in frames that draw no stop. For a single line that scrolls sideways, use [`scroll_stop_on_axis`].
 #[allow(
     clippy::too_many_arguments,
     reason = "one stop's parts, each drawn once; a struct would only repeat them"

@@ -94,3 +94,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   maintainer's decision "Ignore stray input everywhere" and, for the cards, "Clicking a card button leaves the keyboard
   where it was" (R-EN4P4); source: the triage outcome `linux-card-answer-moves-focus-to-delete.md` and the
   `card-presses-hit-their-target` plan.
+- 2026-12-25 (R-KNSJK): a dialog's scroll stop that has focus stays until focus leaves it. Before, it went as soon as
+  the body held a tab stop again, as in the old app, and focus moved to the closest control. In Trash that could now be
+  a Delete that asks nothing, since the end of a read no longer pauses those (R-3N7MJ); source: PR 5 of the
+  `trash-counts-and-warnings` plan.

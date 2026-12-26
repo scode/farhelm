@@ -17,10 +17,14 @@
 //!   delete of this window's is in flight. A capable host's accepted row stays, marked removing, until a later listing
 //!   confirms it gone.
 //! - **Rows moving under the pointer pause the deletes.** An entry's Delete has no question, so a click aimed at one
-//!   row must not delete the row a re-read moved under the pointer. Whenever what decides where rows are drawn changes,
-//!   every entry's Delete is unavailable for [`SETTLE`] (the old app's `SETTLE_MS`, matching the approval cards'
-//!   answer pause). The end of the pause is not enough on its own: a Delete acts only once a frame showing it available
-//!   has been presented ([`entry`]).
+//!   row must not delete the row a re-read moved under the pointer. Whenever what decides where rows are drawn changes
+//!   ([`layout`]), every entry's Delete is unavailable for [`SETTLE`] (the old app's `SETTLE_MS`, matching the approval
+//!   cards' answer pause). The end of the pause is not enough on its own: a Delete acts only once a frame showing it
+//!   available has been presented ([`entry`]).
+//! - **A re-read is not a move** (R-3N7MJ). A host freeing space is read again every few seconds, and pausing for that
+//!   would leave the deletes hardly usable while a large folder goes. So everything a re-read changes is either in the
+//!   fingerprint or drawn where it cannot move a row: a checkout's size has a slot of fixed width that is there also
+//!   while the size is unknown, and a host's totals have a line of their own across its card.
 //! - **Each host's "Delete all on" and the footer's Delete all ask once, in place.** Both are inline questions of the
 //!   prompt ([`prompt::ask_inline_returning_to`]), frozen as they open: each host's IDs and connection
 //!   ([`listing::Batch`]), and the counts, size and host names they name. The question is drawn in the prompt's plain
@@ -48,8 +52,10 @@
 //!   closing moves the rows under it, so either restarts the settle pause.
 //! - **Focus.** It starts on the footer's Close, and Tab goes header close, the archive list's controls (or, while none
 //!   of them can take focus, the list's own stop, "Trashed checkouts"), then the footer's Close and Delete all
-//!   (R-D9SQ8). Close, the header's close and Escape are never unavailable, and closing never cancels a delete the helm
-//!   took.
+//!   (R-D9SQ8). While it has focus, the list's stop keeps it when a read ends and the controls come back. A button that
+//!   becomes unavailable while it has focus keeps it, a pressed Delete included, until its row goes
+//!   ([`Drawing::offered`]). Close, the header's close and Escape are never unavailable, and closing never cancels a
+//!   delete the helm took.
 //!
 //! NOTE: Deviations from the old dialog, recorded in the parity file: the old dialog stacked its footer's actions as
 //! full-width rows at phone widths, which the app's 720 by 560 minimum window never reaches, so that is not ported; the
@@ -66,7 +72,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
-use farhelm_proto::ArchivedCheckout;
+use farhelm_proto::{ArchivedCheckout, CheckoutTrashListing};
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -99,6 +105,10 @@ const HOST_GAP: f32 = 14.;
 const PAD: (f32, f32) = (10., 12.);
 /// The entry meta line's and the folder line's text, and the branch glyph's box.
 const SMALL: f32 = 11.;
+/// The width kept for a checkout's size beside its button, whether or not the size is known. It holds "1023.9 MiB", the
+/// longest size below a tebibyte, in the dialog's 12-pixel text. A longer one runs over the slot's left edge rather
+/// than taking room from the name, which could then wrap and move the rows below ([`layout`]).
+const SIZE_WIDTH: f32 = 72.;
 /// `.checkout-trash-host.unreachable`'s opacity.
 const UNREACHABLE: f32 = 0.65;
 
@@ -122,11 +132,12 @@ pub(crate) struct TrashDialog {
     /// The control the latest question returns focus to. If it is an entry's Delete or a host's "Delete all on", it is
     /// drawn busy rather than disabled while unavailable, because a disabled button cannot take focus: the move would
     /// wait for the button to become available, and then pull focus from wherever the user is onto a Delete that asks
-    /// nothing (R-SD38R, R-DK175, R-1AA63).
+    /// nothing (R-SD38R, R-DK175, R-1AA63). Once the button has focus, it stays busy for that reason alone
+    /// ([`Drawing::offered`]); this is for the time before.
     ///
     /// It outlives the question, since closing one starts the settle pause that keeps every entry's Delete
     /// unavailable. [`TrashDialog::release_return_focus`] lets it go, so that at any other time a list with no
-    /// available action has no tab stop left in it and gets its own (R-A06TZ).
+    /// available action and no focus in it has no tab stop left and gets its own (R-A06TZ).
     return_focus: Option<WeakFocusHandle>,
     /// Why the last confirmation sent nothing ([`TrashButton::delete_batches`]), shown in the frame's notices region
     /// above the footer's actions, which the frame keeps in view whatever the body's scroll. The old band said nothing
@@ -332,29 +343,10 @@ impl TrashDialog {
         })
     }
 
-    /// Let go of [`TrashDialog::return_focus`] once the question has closed and the settle pause after it has ended.
-    ///
-    /// A control that has focus and is still unavailable is kept longer. A host's re-read can outlast the pause, and
-    /// disabling the button in the middle of one would move focus somewhere else by itself. The hold ends once the
-    /// control is available again or focus leaves it. Until then the control is itself the archive list's tab stop.
-    fn release_return_focus(&mut self, snapshot: &Snapshot, allowed: Allowed, window: &Window) {
-        if self.asked.is_some() || !self.settled {
-            return;
-        }
-        let held = self
-            .return_focus
-            .as_ref()
-            .and_then(WeakFocusHandle::upgrade)
-            .filter(|target| target.is_focused(window));
-        let shown = |id: i64| snapshot.hosts.iter().find(|host| host.id == id);
-        let waiting = held.is_some_and(|held| {
-            self.host_deletes.iter().any(|(id, focus)| {
-                *focus == held && shown(*id).is_some_and(|host| !allowed.bulk(host))
-            }) || self.entry_deletes.iter().any(|((id, checkout), focus)| {
-                *focus == held && shown(*id).is_some_and(|host| !allowed.entry(host, checkout))
-            })
-        });
-        if !waiting {
+    /// Let go of [`TrashDialog::return_focus`] once the question has closed and the settle pause after it has ended: by
+    /// then focus has returned, and the button keeps it by having it ([`Drawing::offered`]).
+    fn release_return_focus(&mut self) {
+        if self.asked.is_none() && self.settled {
             self.return_focus = None;
         }
     }
@@ -390,9 +382,14 @@ impl TrashDialog {
 }
 
 /// A fingerprint of everything that decides where entries' Deletes are drawn: the open question (`question`, the host
-/// it is about, `None` inside for Delete all's), the registry's state, a delete in flight, and per host its
-/// reachability, whether it is being read, its rows (with their removing and failure details, which change a row's
-/// height), its diagnostics and its kept outcomes.
+/// it is about, `None` inside for Delete all's), the registry's state and error, a delete in flight, which hosts have a
+/// card, and the words of everything drawn in a card.
+///
+/// An entry's Delete asks nothing, so whatever can move a row has to be in here (R-3N7MJ); something new drawn above or
+/// between the rows has to be added. That includes words that only change, since a longer text can take one more line.
+/// Two things are left out on purpose. A host's read being out ([`HostSnapshot::pending`]) is not itself a move, and a
+/// host freeing space is read every few seconds. Sizes and totals change with almost every such read, so they are drawn
+/// where they can't move a row instead ([`SIZE_WIDTH`], and the totals' own line in [`host_section`]).
 ///
 /// The open question alone is enough, with no count of questions asked: a question replaced by one for another host
 /// changes it, and one replaced by a question for the same host moves nothing (the entries are held throughout).
@@ -400,33 +397,58 @@ fn layout(snapshot: &Snapshot, question: Option<Option<i64>>) -> u64 {
     let mut hasher = DefaultHasher::new();
     // A host's question opening moves the rows under it, and its closing moves them back.
     question.hash(&mut hasher);
-    (snapshot.hosts_known, snapshot.delete_in_flight).hash(&mut hasher);
-    for host in &snapshot.hosts {
+    (
+        snapshot.hosts_known,
+        &snapshot.hosts_error,
+        snapshot.delete_in_flight,
+    )
+        .hash(&mut hasher);
+    let unread = CheckoutTrashListing::default();
+    // A host without a card draws nothing. An empty host's card comes and goes with its reads, which does move rows.
+    for host in snapshot
+        .hosts
+        .iter()
+        .filter(|host| shows_host_section(host))
+    {
+        let read_error = host
+            .listing
+            .as_ref()
+            .and_then(|answer| answer.as_ref().err());
         (
             host.id,
+            &host.name,
             host.connected,
-            host.pending,
-            host.notices.len(),
-            host.notice_error.is_some(),
+            read_error,
+            &host.notice_error,
         )
             .hash(&mut hasher);
-        match &host.listing {
-            Some(Ok(listing)) => {
-                for checkout in &listing.checkouts {
-                    (
-                        &checkout.id,
-                        checkout.removing,
-                        checkout
-                            .stuck
-                            .as_ref()
-                            .map(|stuck| (&stuck.reason, stuck.at)),
-                    )
-                        .hash(&mut hasher);
-                }
-                listing.issues.len().hash(&mut hasher);
-            }
-            Some(Err(_)) => 1.hash(&mut hasher),
-            None => 2.hash(&mut hasher),
+        // Each list goes in with its length, so nothing moves from one list to the next unnoticed. No answer yet and an
+        // empty one draw the same, so they hash the same.
+        let listing = host.listed().unwrap_or(&unread);
+        (listing::selection_size(listing) > listing::MAX_SELECTION).hash(&mut hasher);
+        listing.checkouts.len().hash(&mut hasher);
+        for checkout in &listing.checkouts {
+            (
+                &checkout.id,
+                &checkout.name,
+                &checkout.repository,
+                checkout.archived_at,
+                checkout.removing,
+                checkout
+                    .stuck
+                    .as_ref()
+                    .map(|stuck| (&stuck.reason, stuck.at)),
+            )
+                .hash(&mut hasher);
+        }
+        listing.issues.len().hash(&mut hasher);
+        for issue in &listing.issues {
+            (&issue.path, &issue.message).hash(&mut hasher);
+        }
+        listing::folders(listing).hash(&mut hasher);
+        host.notices.len().hash(&mut hasher);
+        for notice in &host.notices {
+            (&notice.path, &notice.message, notice.unconfirmed).hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -528,11 +550,19 @@ struct Drawing<'a> {
 
 impl Drawing<'_> {
     /// Give `button` its `focus` and its availability. An unavailable button is disabled, so a list with nothing
-    /// available keeps its own tab stop (R-A06TZ), unless it is the one a question returns focus to: that one is busy,
-    /// which ignores presses just the same but can take focus ([`TrashDialog::return_focus`]).
-    fn offered(&self, button: Button, focus: &FocusHandle, available: bool) -> Button {
+    /// available keeps its own tab stop (R-A06TZ), with two exceptions: the button that has focus, and the one a
+    /// question returns focus to ([`TrashDialog::return_focus`]). Those are busy, which ignores presses just the same
+    /// but can hold and take focus. Disabling the focused one would move focus elsewhere by itself, though its control
+    /// is still there: at every recheck of a host freeing space, or as its own Delete is pressed (R-1AA63).
+    fn offered(
+        &self,
+        button: Button,
+        focus: &FocusHandle,
+        available: bool,
+        window: &Window,
+    ) -> Button {
         let button = button.focus(focus);
-        if self.return_target.as_ref() == Some(focus) {
+        if focus.is_focused(window) || self.return_target.as_ref() == Some(focus) {
             button.busy(!available)
         } else {
             button.disabled(!available)
@@ -582,7 +612,7 @@ impl Render for TrashDialog {
             entries: asks && self.settled && self.asked.is_none(),
             asks,
         };
-        self.release_return_focus(&snapshot, allowed, window);
+        self.release_return_focus();
         let drawing = Drawing {
             snapshot: &snapshot,
             allowed,
@@ -785,6 +815,8 @@ fn shows_host_section(host: &HostSnapshot) -> bool {
 }
 
 /// One visible host's card (`.checkout-trash-host`).
+///
+/// Something added here above or between the entries goes into [`layout`] too, or somewhere it can't move them.
 fn host_section(
     host: &HostSnapshot,
     controls: HostControls,
@@ -806,23 +838,18 @@ fn host_section(
         )
     };
     let named = div()
-        .flex()
-        .flex_col()
         .flex_1()
         .min_w_0()
-        .child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .child(HostSentence::new(format!("trash-host-name-{id}")).host(&host.name)),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("trash-host-totals-{id}")))
-                .role(Role::Label)
-                .aria_label(SharedString::from(format!("{count} · {size}")))
-                .text_color(theme::color(palette.fg_1))
-                .child(format!("{count} · {size}")),
-        );
+        .font_weight(FontWeight::BOLD)
+        .child(HostSentence::new(format!("trash-host-name-{id}")).host(&host.name));
+    // A line of its own across the card, wide enough for the longest totals, so the header's height is the same whether
+    // they read "Measuring…" or a partial size: re-reads change them all the time, and `layout` leaves them out.
+    let totals = div()
+        .id(SharedString::from(format!("trash-host-totals-{id}")))
+        .role(Role::Label)
+        .aria_label(SharedString::from(format!("{count} · {size}")))
+        .text_color(theme::color(palette.fg_1))
+        .child(format!("{count} · {size}"));
     let delete_label = HostSentence::new(format!("trash-host-delete-label-{id}"))
         .text("Delete all on ")
         .host(&host.name);
@@ -840,20 +867,26 @@ fn host_section(
     .accessible_name(delete_label.accessible_name())
     .content(delete_label.named_by_parent())
     .on_click(drawing.handles.ask(Some(id)));
-    let delete = drawing.offered(delete, &controls.delete, drawing.allowed.bulk(host));
-    // `.checkout-trash-host-header`: the name and totals, then the host's own Delete all, spread apart and wrapping.
+    let delete = drawing.offered(delete, &controls.delete, drawing.allowed.bulk(host), window);
+    // `.checkout-trash-host-header`: the name and the host's own Delete all, spread apart and wrapping; the totals.
     let header = div()
         .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(10.))
+        .flex_col()
         .py(px(PAD.0))
         .px(px(PAD.1))
         .bg(theme::color(palette.bg_1))
-        .child(named)
-        .child(div().flex_none().child(delete));
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .child(named)
+                .child(div().flex_none().child(delete)),
+        )
+        .child(totals);
     let mut card = div()
         .id(SharedString::from(format!("trash-host-{id}")))
         .debug_selector(move || format!("trash-host-{id}"))
@@ -1003,9 +1036,10 @@ fn confirmation(batches: &[Batch]) -> Question<Vec<Target>> {
 /// failure times are to the minute in the viewer's local time.
 ///
 /// Its button deletes without asking, so a press counts only once the button has been presented available (R-G9KB0).
-/// The settle pause can end while the button has focus, and GPUI draws the newly available button in order to dispatch
-/// the very key that would press it, before anyone has seen it change. The offer passed to [`ActionFrame::capture`] is
-/// the availability, so each time the button becomes available it has to be presented again.
+/// The settle pause or a re-read can end while the button has focus, and GPUI draws the newly available button in order
+/// to dispatch the very key that would press it, before anyone has seen it change. The offer passed to
+/// [`ActionFrame::capture`] is the availability, so each time the button becomes available it has to be presented
+/// again.
 fn entry(
     host: &HostSnapshot,
     checkout: &ArchivedCheckout,
@@ -1062,7 +1096,7 @@ fn entry(
     .tier(Tier::DangerOutline)
     .accessible_name(accessible)
     .on_click(drawing.handles.delete(target));
-    let action = drawing.offered(action, focus, available);
+    let action = drawing.offered(action, focus, available, window);
     let heading = div()
         .flex()
         .flex_row()
@@ -1076,11 +1110,15 @@ fn entry(
                 .font_weight(FontWeight::BOLD)
                 .child(HostSentence::new(format!("trash-entry-name-{key}")).mono(&name)),
         )
-        .children(
-            checkout
-                .bytes
-                .filter(|_| !host.pending)
-                .map(|bytes| div().child(listing::space(bytes, false))),
+        // Always there, and the last known size stays while the host is read again: no size may move a row (`layout`).
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .w(px(SIZE_WIDTH))
+                .whitespace_nowrap()
+                .children(checkout.bytes.map(|bytes| listing::space(bytes, false))),
         )
         .child(div().flex_none().child(action));
     let archived = match checkout.archived_at {

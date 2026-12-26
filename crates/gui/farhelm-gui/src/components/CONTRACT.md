@@ -82,7 +82,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-EC8PY: Launcher and quick switcher option rows keep focus on their field as the selection moves.
 - R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle` and
   `Scrollbar`).
-- R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop.
+- R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop; a
+  dialog's stop that has focus stays until focus leaves it.
 - R-2ZY9Q: Scroll stops take the region role (the status role for an upload strip, a terminal's or a direct agent's),
   the inset ring and the scroll keys, and count as text fields for macOS Tab reach. Only a reply table splits axes.
   Unmodified Left and Right pan it and the other scroll keys scroll its transcript. While an open form shows options,
@@ -325,10 +326,13 @@ The named tab stop R-A06TZ requires comes from the component layer's one scroll 
 `components::scroll_stop` directly, as the permission details in a direct agent's ask bar do. A `ScrollBox` around a
 card's bounded text gets the same stop whenever drawn. `DialogFrame::scroll_stop` gives a dialog body the stop whenever
 the body holds no tab stop (a button counts as one). The focus coordinator detects that during layout, so the stop
-follows one frame behind with one redraw, without each dialog having to declare whether its body holds a tab stop.
+follows one frame behind with one redraw, without each dialog having to declare whether its body holds a tab stop. A
+dialog's stop that has focus stays until focus leaves it, also when the body holds a tab stop again (R-1AA63).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_dialog_body_has_its_own_stop_whenever_it_holds_nothing_to_focus,
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_body_stop_keeps_focus_when_the_body_gets_a_control,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::under_the_macos_click_rule_cancelling_returns_focus_to_the_lists_own_stop,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it
 
 ### R-2ZY9Q: What a scroll stop is

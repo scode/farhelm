@@ -218,7 +218,8 @@ in that editor and the editor is empty and has been left alone for 400 ms (or at
 session whose form already waits, R-YC4WY). Even then focus stays with the editor until the user acts on the form, and
 typing puts the form away.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_focused_button_keeps_focus_through_its_hosts_recheck, review
 
 ### R-8E0C9: The moved-on test
 

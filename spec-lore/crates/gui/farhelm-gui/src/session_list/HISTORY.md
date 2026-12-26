@@ -66,6 +66,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   that the host left the folder in place and stopped tracking it; source: triage outcome
   `trash-delete-warning-never-clears.md` and the maintainer's planning answers of 2026-12-24 for the
   `trash-counts-and-warnings` plan.
+- 2026-12-24 (R-3N7MJ): a read in progress no longer starts Trash's settle pause. Before, the start and the end of every
+  read did, which covered whatever a read could move but kept every entry's Delete, on every host, off for part of each
+  recheck of a host freeing space. What a read can move now starts the pause itself, and sizes and totals are drawn
+  where they move nothing. The maintainer approved the rule's wording; source: triage outcome
+  `trash-recheck-disables-buttons-and-moves-focus.md` and the maintainer's planning answers of 2026-12-24 for the
+  `trash-counts-and-warnings` plan.
 
 ## Rule moves
 

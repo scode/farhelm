@@ -17,10 +17,11 @@
 //!   button counts whatever Tab reaches on macOS, as there (R-HHRNV: "regions holding only buttons need no extra tab
 //!   stop"). A body with a control is reached through that control, and the focus coordinator scrolls it into view.
 //!   Whether the body holds one is known only after layout, so the focus coordinator's scroll region reports it
-//!   ([`focus::ScrollRegion::report`](crate::focus::ScrollRegion::report)). A dialog's notices region gets the same
-//!   stop under the same rule ([`DialogFrame::notices_stop`](super::DialogFrame::notices_stop)), as the old Trash
-//!   dialog's global confirmation was that same `ScrollRegion`. Because that region holds a question's answers, it
-//!   also takes Page Up, Page Down, Home and End from a control inside it
+//!   ([`focus::ScrollRegion::report`](crate::focus::ScrollRegion::report)). Unlike the old one, a stop that has focus
+//!   stays until focus leaves it, also once the body holds a tab stop again (R-KNSJK). A dialog's notices region gets
+//!   the same stop under the same rule ([`DialogFrame::notices_stop`](super::DialogFrame::notices_stop)), as the old
+//!   Trash dialog's global confirmation was that same `ScrollRegion`. Because that region holds a question's answers,
+//!   it also takes Page Up, Page Down, Home and End from a control inside it
 //!   ([`scroll_from_controls`](super::scroll_from_controls)), which the stop never does; every dialog body takes those
 //!   keys from its controls the same way, stop or no stop.
 //!
