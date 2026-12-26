@@ -1330,24 +1330,19 @@ pub(crate) enum CredentialSource {
 /// GitHub token's (`github`). A NULL record stays NULL, and a record that is
 /// not valid JSON becomes NULL.
 ///
-/// For the events after which this helm can no longer trust what it recorded
-/// as delivered to that directory: identity adoption (a different install
-/// now answers) and a take-over (another helm owned the supervisor and may
-/// have written or removed the files). With those stamps unknown, the next
+/// Identity adoption clears all three because the successor install has
+/// received nothing from this helm (R-KYHFQ). With those stamps unknown, the next
 /// delivery pass sends both files again. The record's other fields describe
 /// the login's home (the legacy settings stamps, the home path, the first-run
 /// seed) and stay. So does the local row's one field, the mark that cleanup
 /// after a take-over is due (R-Q6YPE).
 ///
 /// The `json_valid` guard is there because `json_remove` raises on malformed
-/// JSON, and both callers run it inside a write that must not fail over a
-/// corrupt record: identity adoption would refuse to adopt, and a take-over
-/// would never be sent (R-VFXDK). Delivery already refuses to read
-/// such a record, so dropping it loses nothing it could have used; NULL is
+/// JSON, which would prevent adoption. Delivery already refuses to read
+/// such a record, so dropping it loses nothing it could have used. NULL is
 /// the state delivery reads as "never reconciled" and resends both files for.
 ///
-/// The key names are the serde field names of credential delivery's record;
-/// its tests pin that this expression leaves exactly those three unknown.
+/// The key names are the serde field names of credential delivery's record.
 pub(crate) const FORGET_STATE_FILE_STAMPS_SQL: &str = "CASE WHEN json_valid(tensorlake_credential_delivery) \
      THEN json_remove(tensorlake_credential_delivery, '$.claude_environment', '$.codex_environment', '$.github') \
      ELSE NULL END";

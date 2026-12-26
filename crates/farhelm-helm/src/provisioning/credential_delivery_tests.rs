@@ -2693,10 +2693,60 @@ async fn a_failed_launch_write_keeps_the_cleanup_warning() {
     assert_eq!(after.codex_environment, before.codex_environment);
 }
 
+/// Setup can only write Claude's credentials. If a take-over stalls after preparation, rerunning Setup must leave
+/// the combined file intact until a compatible supervisor connects (R-WPGZ2). That connection must still replace
+/// both agents' credentials or remove the file when neither is selected, even with unchanged choices (R-VFXDK).
+#[farhelm_testtrace::test]
+async fn setup_leaves_a_combined_launch_file_alone_after_a_failed_take_over() {
+    for both_selected in [true, false] {
+        let f = Fixture::new(both_selected).await;
+        if !both_selected {
+            f.select_claude(false).await;
+        }
+        // A known Absent stamp must protect the file during Setup just as a known endpoint does.
+        let connect_and_check = async || {
+            let _lease = f.connected_without_warning().await;
+            if both_selected {
+                assert_eq!(
+                    agent_document(Some(&f.claude().await)),
+                    both_agents("https://first.example/v1", FIRST)
+                );
+            } else {
+                assert!(!f.claude_path().try_exists().unwrap());
+            }
+            assert_eq!(f.unknown_slots().await, (false, false));
+        };
+        connect_and_check().await;
+
+        // Another helm can change both entries without this helm's stamps changing.
+        let theirs = both_agents("https://other.example/v1", SECOND).to_string();
+        tokio::fs::create_dir_all(f.claude_path().parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(f.claude_path(), &theirs).await.unwrap();
+        f.delivery.prepare_take_over(&f.row).await.unwrap();
+        assert_eq!(f.claude().await, theirs, "premise: only the note was saved");
+        let (recipe, _) = f
+            .store
+            .tensorlake_recipe_row("recipe")
+            .await
+            .unwrap()
+            .unwrap();
+        f.delivery
+            .setup(&f.row, &recipe, &f.home, &f.events)
+            .await
+            .unwrap();
+        assert_eq!(f.claude().await, theirs);
+        assert_eq!(f.unknown_slots().await, (true, false));
+
+        connect_and_check().await;
+    }
+}
+
 /// Why it matters: after a take-over the launch file may hold the other helm's credentials, which must not stay active
 /// because this helm's settings cleanups fail (R-VFXDK).
-/// Specified: with both slots forgotten and both cleanups failing, a connection removes the file and leaves both slots
-/// unknown for the retry.
+/// Specified: even with Codex's stamp retained for Setup, a connection where both cleanups fail removes the file
+/// and leaves both agents' stamps unknown for the retry.
 #[farhelm_testtrace::test]
 async fn failed_cleanups_after_a_take_over_still_remove_the_launch_file() {
     let f = Fixture::new(true).await;
@@ -2709,7 +2759,7 @@ async fn failed_cleanups_after_a_take_over_still_remove_the_launch_file() {
         .unwrap();
     f.delivery.prepare_take_over(&f.row).await.unwrap();
     assert!(f.claude_path().exists(), "premise");
-    assert_eq!(f.unknown_slots().await, (true, true), "premise");
+    assert_eq!(f.unknown_slots().await, (true, false), "premise");
 
     f.delivery.connect(&f.row, &f.events).await;
     assert!(!f.claude_path().exists());
@@ -4153,8 +4203,8 @@ async fn a_re_added_ssh_hosts_first_connect_removes_files_left_from_before() {
 ///
 /// Specified: with stamps matching unchanged choices (a reconnect sends
 /// nothing, premise), preparing a take-over of the ordinary SSH host sends
-/// nothing, clears exactly the launch credentials' two stamps and the GitHub
-/// token's, keeps the legacy settings stamps, and leaves a record that still
+/// nothing, clears only Claude's launch stamp and the GitHub token's,
+/// keeps Codex's and the legacy settings stamps, and leaves a record that still
 /// decodes. A new delivery service on the same store, standing for a helm
 /// that stopped right after the hello and started again, then sends both
 /// files with this helm's content on its first connect.
@@ -4180,11 +4230,13 @@ async fn a_prepared_take_over_resends_both_files_even_after_a_restart() {
         "premise: matching stamps alone would leave the other helm's files"
     );
 
+    let before = f.delivery.read_record(&f.row).await.unwrap();
+    assert!(before.codex_environment.is_some());
     f.delivery.prepare_take_over(&f.row).await.unwrap();
     assert_eq!(f.supervisor.take(), Vec::new());
     let record = f.delivery.read_record(&f.row).await.unwrap();
     assert_eq!(record.claude_environment, None);
-    assert_eq!(record.codex_environment, None);
+    assert_eq!(record.codex_environment, before.codex_environment);
     assert_eq!(record.github, None);
     assert_eq!(record.claude, Some(EndpointStamp::Cleared));
     assert_eq!(record.codex, Some(EndpointStamp::Cleared));
@@ -4341,13 +4393,8 @@ async fn refused_local_removals_stay_due_and_omit_supervisor_diagnostics() {
     assert!(f.delivery.local_cleanup_due(&local).await.unwrap());
 }
 
-/// Why it matters: adopting a new install's identity drops the stamps that
-/// described the old one with the same statement a take-over uses. The local
-/// host's mark is not such a stamp: whoever owned the supervisor before still
-/// left files there, so losing it would bring back the leak it exists for.
-///
-/// Specified: running that statement over the local row's record leaves the
-/// cleanup due.
+/// Identity adoption must leave the local host's cleanup mark intact. The
+/// previous owner's files can still be there even when the install changed.
 #[farhelm_testtrace::test]
 async fn forgetting_stamps_keeps_the_local_cleanup_mark() {
     let f = SshFixture::new().await;

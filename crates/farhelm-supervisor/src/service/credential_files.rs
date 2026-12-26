@@ -55,7 +55,7 @@ struct Refusal {
 ///   them all out, those already read and waiting for the lock included. A stale request whose file work started
 ///   before that first request was read lands, and is then overwritten: the next pass on the new connection sends
 ///   the slot again, because the helm made the slot's stamp unknown before sending the stale request (and a new
-///   owner drops the slots' state-file stamps before taking over, or on the local host sends removals of both files
+///   owner makes both slots unknown before taking over, or on the local host sends removals of both files
 ///   until they are confirmed, R-VFXDK), resending above the slot's order if it is answered Behind.
 ///
 ///   Fenced on use, never on admission alone: a connection that is admitted and never sends (a duplicate host

@@ -29,8 +29,8 @@
 //! The stamps are this helm's record of what it put in the supervisor's
 //! state directory, and only hold while this helm is the one writing there.
 //! So before a connection asks to take the supervisor over from another helm,
-//! the stamps are dropped durably ([`CredentialDelivery::prepare_take_over`],
-//! R-VFXDK).
+//! both slots are durably made unknown
+//! ([`CredentialDelivery::prepare_take_over`], R-VFXDK).
 //!
 //! Over a supervisor connection the supervisor takes none of these files
 //! from a connection once a helm connection it admitted later has sent one
@@ -1153,9 +1153,12 @@ impl CredentialDelivery {
     /// ([`Self::prepare_take_over`]): another helm may have written or removed
     /// the files meanwhile, so this helm's record no longer describes them.
     ///
-    /// Clears the same three stamps identity adoption does
-    /// ([`crate::store::FORGET_STATE_FILE_STAMPS_SQL`]) and keeps the rest of
-    /// the record. Runs under the host's serialization lock, held until the
+    /// Makes both slots unknown by clearing Claude's launch stamp and GitHub's.
+    /// Codex's stays, because Setup reads it (R-VFXDK, R-WPGZ2).
+    /// Malformed JSON becomes NULL so an unreadable record cannot block
+    /// take-over. The next connection treats it as never reconciled.
+    ///
+    /// Runs under the host's serialization lock, held until the
     /// write finishes as [`Self::write_record`] holds it, so a pass already
     /// running cannot write its older stamps back over the cleared ones.
     /// A missing or replaced row and any other store failure return
@@ -1168,9 +1171,11 @@ impl CredentialDelivery {
         let source = CredentialSource::of(row)?;
         let (id, identity) = (row.id, row.entry_uuid.clone());
         let sql = format!(
-            "UPDATE hosts SET tensorlake_credential_delivery = {} \
+            "UPDATE hosts SET tensorlake_credential_delivery = \
+                CASE WHEN json_valid(tensorlake_credential_delivery) \
+                     THEN json_remove(tensorlake_credential_delivery, '$.claude_environment', '$.github') \
+                     ELSE NULL END \
              WHERE id = ?1 AND entry_uuid = ?2 AND {}",
-            crate::store::FORGET_STATE_FILE_STAMPS_SQL,
             source.row_guard()
         );
         self.store

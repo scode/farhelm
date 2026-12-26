@@ -3,6 +3,7 @@ summary = "Named write-only credential catalog and per-host credential delivery:
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-supervisor","crates/farhelm-supervisor/src/service"]
 implements = ["environments-credentials","environments-recipes","environments-containers","harness-codex","harness-claude","session-creation","sessions-restart","tensorlake-hosts","hosts-connection","hosts-ui","settings-and-preferences"]
+implements_rules = ["R-2CQ24"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/credentials_tests.rs"
@@ -104,9 +105,10 @@ R-..." adds only what this module does past that product rule.
   host's first pass writes or removes both files, removing both when nothing is selected), at credential replacement and
   at an ordinary SSH host's credentials save; Update relies on reconnection to apply recipe changes; failures are
   nonfatal warnings.
-- R-VFXDK: Before a hello that carries a take-over, durably record that cleanup is due: clear a managed host's
-  state-file stamps, or mark the local host. Without that no take-over is sent. The local host gets both removals at
-  each connection until both are confirmed, best effort and logged only. A restart cannot lose the cleanup.
+- R-VFXDK: Before a hello that carries a take-over, durably record that cleanup is due: make both of a managed host's
+  credential files unknown (clear its Claude launch and GitHub stamps; Codex's stays, for Setup), or mark the local
+  host. Without that no take-over is sent. The local host gets both removals at each connection until both are
+  confirmed, best effort and logged only. A restart cannot lose the cleanup.
 - R-2VEEA: The production delivery backend and payload are chosen before manager startup; provisioning, environment
   providers and the connection manager share one delivery object, which reaches ordinary SSH hosts over their supervisor
   connection.
@@ -385,13 +387,15 @@ review
 
 ### R-VFXDK: Take over reconciles the state files
 
-Before a connection sends a hello that carries a take-over, the helm drops the state-file stamps (`claude_environment`,
-`codex_environment` and `github`, the ones identity adoption also removes, R-KYHFQ) from the host's delivery record and
-commits that, under the host's delivery lock and within the connection attempt's budget (R-D77PC). Unknown stamps are
-the record that cleanup is due, so it survives a lost reply, an edit or a restart, and the next connection's pass writes
-or removes both files. If the write fails, the attempt fails, no take-over is sent and the approval stays for the next
-attempt. If the take-over does not go through, the cost is one repeated delivery, or one needless removal on the local
-host. After a power loss the write can be lost like any other recent one (R-ZVRRD).
+Before a connection sends a hello that carries a take-over, the helm drops the `claude_environment` and `github` stamps
+from the host's delivery record and commits that, under the host's delivery lock and within the connection attempt's
+budget (R-D77PC). Both files being unknown is the record that cleanup is due, so it survives a lost reply, an edit or a
+restart, and the next connection's pass writes or removes both files. `codex_environment` stays: Setup reads it to leave
+an installed combined file alone (R-WPGZ2), and Claude's unknown stamp already makes a connection send that file for
+both agents. Identity adoption still drops all three (R-KYHFQ). If the write fails, the attempt fails, no take-over is
+sent and the approval stays for the next attempt. If the take-over does not go through, the cost is one repeated
+delivery, or one needless removal on the local host. After a power loss the write can be lost like any other recent one
+(R-ZVRRD).
 
 The local host has no managed credentials and no stamps. The same step commits a "cleanup due" mark in its row instead.
 While the mark is set, each connection sends removals of both files (R-QXX9C) before the host is shown connected, side
@@ -405,6 +409,7 @@ to the local host, so a credential file there serves none of its choices.
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settles_credential_files_whatever_the_stamps_say,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_prepared_take_over_resends_both_files_even_after_a_restart,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::setup_leaves_a_combined_launch_file_alone_after_a_failed_take_over,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_prepared_local_take_over_removes_both_files_even_after_a_restart,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::refused_local_removals_stay_due_and_omit_supervisor_diagnostics,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::unanswered_local_removals_give_up_together_and_stay_due,
