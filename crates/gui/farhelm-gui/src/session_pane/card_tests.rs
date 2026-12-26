@@ -489,8 +489,8 @@ fn a_session_opened_unreachable_takes_no_interrupted_card(cx: &mut TestAppContex
 }
 
 /// A missing agent terminal prevents the pane from dialing one, and with no shell tab listed the card stands alone,
-/// without a strip (R-S4T8H). A fresh listing can still publish a terminal with the same Exited status, which gives the
-/// pane a screen it can attach to.
+/// without a strip (R-S4T8H). Even then, jobs can outlive the exited agent and the card's Restart must warn about
+/// them. A fresh listing can still publish a terminal with the same Exited status, giving the pane a screen to attach to.
 #[gpui::test]
 fn missing_terminal_opens_on_recovery_until_the_host_reports_one(cx: &mut TestAppContext) {
     let mut main = open_main(
@@ -505,6 +505,11 @@ fn missing_terminal_opens_on_recovery_until_the_host_reports_one(cx: &mut TestAp
     );
     assert_eq!(focused_id(main.cx).as_deref(), Some(CARD));
     assert!(drawn(main.cx, "session-card-restart"));
+    let help = hover(main.cx, "session-card-restart").unwrap();
+    assert!(
+        help.ends_with(super::header_tests::RESTART_WARNING),
+        "{help}"
+    );
     assert!(drawn(main.cx, "session-card-replace"));
     assert!(!drawn(main.cx, STRIP_ID), "no shell tab, no strip");
     assert!(streams(&main).is_empty(), "there was no attach");

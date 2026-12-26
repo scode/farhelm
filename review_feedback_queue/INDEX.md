@@ -113,10 +113,6 @@ consequences.
   interrupted session does not say that the conversation, which Restart could still resume, goes too, although plain
   Replace on the same session asks and says so.
 
-- [`restart-kills-background-jobs-unannounced.md`](restart-kills-background-jobs-unannounced.md) — One click on Restart
-  for an idle or exited agent also kills the dev server or long job it left running in the background, with no question,
-  no mention beforehand and no notice afterwards.
-
 - [`delete-question-hides-other-computers-sandbox.md`](delete-question-hides-other-computers-sandbox.md) — With one
   Tensorlake project used from two computers, Settings lists the other computer's working sandboxes among leftovers, and
   the Delete question does not say that another Farhelm may be using them (`settings/tensorlake_sandboxes.rs:324`).

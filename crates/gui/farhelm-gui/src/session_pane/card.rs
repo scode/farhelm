@@ -536,7 +536,7 @@ pub(crate) fn draw(
                 "session-card-restart",
                 "Restart",
                 restart.reason().map_or_else(
-                    || HoverHelp::sentence(restart::hover_help(row, "recovery-restart-help")),
+                    || restart::with_job_warning(restart::hover_help(row, "recovery-restart-help")),
                     HoverHelp::tooltip,
                 ),
                 Role::Button,

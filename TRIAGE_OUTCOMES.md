@@ -38,24 +38,6 @@
   choice. Launching by name uses the intrinsic default for omitted settings. Keep the checkbox behavior.
 - Execution: planned in `plans/queue/template-mode-help.md`
 
-## restart-kills-background-jobs-unannounced.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. Restart cleans up remaining jobs even when an agent is idle or exited. Help
-  focuses on resuming the conversation. Separate terminal tabs survive. No live reproduction.
-- Decision: On 2026-12-26, “When Restart or Delete can stop a program you left running, should Farhelm warn you or check
-  first?” settled 6 items. The maintainer chose “Warn about all six — Explain cancellation, suspension, Restart,
-  deleting an ended session, shell exit and shared programs in help and existing questions. Keep current cleanup. Medium
-  change.” Explain the risk of ending background work when restarting. Update R-CH7N8, R-ZHVGQ. In the maintainer’s
-  words, “As long as "warning" here means spelling out the consequences and not adding a separate dialogue that gets in
-  your way, that's what. If that's what you mean by "warn about all six," we need to talk more. If "warn about all six"
-  just means clarifying in the appropriate place what's going to happen, without adding an additional dialogue in your
-  face, let's go.”
-- Completion criteria: Cover Restart, Restart with and bulk restart in existing help. Even idle or exited sessions can
-  have jobs that restart ends. Distinguish separate terminal tabs that survive. Change wording only. No additional
-  dialog, job tracking or change to cleanup.
-- Execution: planned in `plans/queue/restart-jobs.md`
-
 ## ended-session-delete-kills-background-jobs.md
 
 - Outcome: `fix code`

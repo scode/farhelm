@@ -35,7 +35,9 @@ part.
 **Asking before Restart**
 
 - R-ZHVGQ: Restart asks for confirmation only when the agent's own status reads working (a blocked mark showing waiting
-  does not count); an idle, waiting or unknown live agent is stopped and relaunched unasked (exceptions in detail).
+  does not count); an idle, waiting or unknown live agent is stopped and relaunched unasked (exceptions in detail). Help
+  for Restart, Restart with and bulk Restart explains that Restart can stop background jobs even when the agent is idle
+  or has exited, and leaves separate terminal tabs running.
 - R-2AHS7: The supervisor applies the same working rule from its own reading at the moment of the restart, so an agent
   that began working after an unconfirmed click is refused, not stopped.
 - R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped, the session shows no open terminal
@@ -249,6 +251,10 @@ lifecycle guards read: a blocked mark that makes a session read as waiting in th
 idle. With Skip session confirmations on, the Restart questions R-CR7XB lists are skipped (the destructive-consent
 part).
 
+Use the existing help for Restart, the Restart with action and Restart/Replace for marked sessions (R-CH7N8). Explain
+that Restart can stop jobs the agent started (R-6EZDQ), even jobs that outlived it (R-KSHJ6). Separate terminal tabs
+keep running (R-RS0C3). This adds no confirmation.
+
 Accepted gap: harnesses with weak activity detection may restart a busy agent unasked; that cost is accepted.
 
 Why: a prompt shown on every live agent gets clicked through unread.
@@ -256,6 +262,9 @@ Why: a prompt shown on every live agent gets clicked through unread.
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::only_a_working_agent_asks_and_a_skipped_question_consents_only_for_it,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_asks_only_while_the_agent_works_and_sends_the_consent_it_was_given,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_help_warns_about_jobs_even_for_idle_and_exited_agents,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_keeps_the_job_warning_when_the_agent_idles_or_exits,
 review
 
 ### R-2AHS7: The supervisor re-checks the working status

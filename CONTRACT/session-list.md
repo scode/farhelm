@@ -89,7 +89,8 @@ sessions-lifecycle, and the main pane in session-view.
 - R-3V5KZ: **Restart/Replace** is offered only while some marked displayed row is not a retired containerized session
   and every such row has ended or lost its terminal.
 - R-CH7N8: Restart/Replace gives each resumable session its ordinary Restart and otherwise uses ordinary Replace where
-  available (R-2RVX3). Its hover help says "Restart when possible, Replace when not".
+  available (R-2RVX3). Its hover help says "Restart when possible, Replace when not" and explains that Restart can stop
+  background jobs even when the agent is idle or has exited. Separate terminal tabs survive Restart.
 - R-4B1FS: Restart/Replace runs on the click with no question, unless a session it would replace shows an open terminal
   tab (whether or not session confirmations are skipped) or permanently lost status (when session confirmations are
   skipped, R-HEN3Y): then one question covers the whole press. Each request is the row's unasked one (Restart with an
@@ -613,10 +614,14 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replac
 
 ### R-CH7N8: Restart when possible, Replace when not
 
-A session that can resume is never started over.
+A session that can resume is never started over. The marked bar and menu give Restart's warning about background jobs
+(R-ZHVGQ) and distinguish the two actions. Both can stop background jobs (R-A4QZ1, R-6EZDQ). Restart leaves separate
+terminal tabs running. Replace closes them (R-CBH9A).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replace_is_offered_only_while_every_marked_session_has_ended,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_press_on_a_marked_row_opens_the_marked_menu_with_lifecycle_actions,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::cursor_bulk_replace_is_refused_with_confirmations,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::cursor_bulk_replace_is_refused_even_when_confirmations_are_skipped,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_batch_can_resume_a_legacy_session_but_never_copies_one

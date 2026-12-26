@@ -548,8 +548,9 @@ fn unresolved_hosts_disable_both_marked_stop_controls(cx: &mut TestAppContext) {
 /// bar's control does". A right press on one of several marked rows is a request about the marks, and
 /// the menu must offer what the bar offers, so the user need not travel to the bar. Specified: with a, b and c ended
 /// and Skip session confirmations on, a and b marked, a right press on b opens the marked menu ("2 marked") at the press
-/// with Restart/Replace (focused), Stop and Delete, and the metadata actions (Pin among them), and no row menu; the
-/// menu's Delete closes it and, asking nothing, sends a's Delete (with the guard an ended session's Delete carries).
+/// with Restart/Replace (focused), Stop and Delete, and the metadata actions (Pin among them), and no row menu.
+/// The short Restart/Replace description must leave the full warning in hover and spoken help. The menu's Delete
+/// closes it and, asking nothing, sends a's Delete (with the guard an ended session's Delete carries).
 #[gpui::test]
 fn a_right_press_on_a_marked_row_opens_the_marked_menu_with_lifecycle_actions(
     cx: &mut TestAppContext,
@@ -577,6 +578,12 @@ fn a_right_press_on_a_marked_row_opens_the_marked_menu_with_lifecycle_actions(
         assert!(drawn(cx, item), "{item}");
     }
     assert_eq!(focused_id(cx).as_deref(), Some(MENU_START_ID));
+    let help = super::host_rail::tests::hover_help(cx, MENU_START_ID);
+    assert_eq!(help.as_deref(), Some(super::bulk_start_tests::START_HELP));
+    assert_eq!(
+        test_support::spoken_description(cx, "Restart/Replace"),
+        help
+    );
     assert_eq!(requests(&mut fake), [], "opening the menu sent nothing");
 
     test_support::click(cx, MENU_DELETE_ID);
