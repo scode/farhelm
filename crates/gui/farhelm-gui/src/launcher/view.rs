@@ -661,14 +661,17 @@ impl FailedRunPin {
     }
 }
 
-/// The source permission this frame offers, with whether its action was available and which template edits it
-/// showed. Only Replace with and Restart with have one: a press there ends the source's current run and chooses
-/// what follows it. The warning alone can't tell a refused action from a ready one, or the launch before a
-/// template from the launch after it, so a change in any of the three waits to be shown again.
+/// The source permission this frame offers, with whether its action was available, whether it wakes the host first,
+/// and which template edits it showed. Only Replace with and Restart with have one: a press there ends the source's
+/// current run and chooses what follows it. The warning alone can't tell a refused action from a ready one, a launch
+/// on a connected host from one that starts a suspended host and its charges, or the launch before a template from the
+/// launch after it, so a change in any of the four waits to be shown again (R-XRNS6).
 #[derive(Clone, Copy, PartialEq)]
 struct SourceAction {
     consent: SourceConsent,
     available: bool,
+    /// [`Launcher::press_wakes`] as the frame was drawn.
+    wakes: bool,
     template_revision: u64,
 }
 
@@ -701,6 +704,9 @@ pub(crate) struct Launcher {
     template_revision: u64,
     /// The [`Self::template_revision`] each frame showed.
     template_frame: ActionFrame<u64>,
+    /// [`Self::press_wakes`] as each frame showed it. Apart from [`SourceAction::wakes`] for a click, which has to know
+    /// what was on screen when the button went down.
+    wake_frame: ActionFrame<bool>,
     /// A keyboard event can redraw the launcher and recover focus from a removed chip before the user sees the
     /// new focus. An Enter in that gap cannot authorize a launch from the unseen frame.
     custom_chips_frame: ActionFrame<Vec<String>>,
@@ -1097,6 +1103,7 @@ impl Launcher {
             source_frame: ActionFrame::default(),
             template_revision: 0,
             template_frame: ActionFrame::default(),
+            wake_frame: ActionFrame::default(),
             default_folder_frame: ActionFrame::default(),
             template_dropped_frame: ActionFrame::default(),
             launch_canceled: false,
@@ -1701,19 +1708,37 @@ impl Launcher {
         let source = self
             .source_frame
             .current()
-            .and_then(|action| self.shown_consent(action.shown()?, after_choice));
+            .and_then(|action| self.shown_consent(action.shown()?, after_choice, cx));
         self.press_at(source, Mark::take(cx), window, cx);
     }
 
-    /// Authorize Replace with or Restart with only if the presented action was available and no template has
-    /// applied since. No other mode captures a [`SourceAction`]. A click can reach the old handler before a
-    /// redraw. Without permission the press can explain a live refusal, but does nothing on a valid draft.
+    /// Authorize Replace with or Restart with only if the presented action was available, no template has applied
+    /// since, and a press still wakes the host or not as shown. No other mode captures a [`SourceAction`]. A click can
+    /// reach the old handler before a redraw. Without permission the press can explain a live refusal, but does nothing
+    /// on a valid draft.
+    ///
+    /// The host can go to sleep under a frame that showed it connected. The draft stays valid then, because a press on
+    /// a sleeping host wakes it, so nothing else about the draft keeps that press from starting a billed sandbox
+    /// unseen. A click is also held to the frame its button went down on ([`Self::wake_frame`]).
     ///
     /// A synchronous choice can itself complete a draft shown unavailable ([`Self::press_after_choice`]).
     /// A background repair instead forces a redraw before Enter and has to pass presentation first.
-    fn shown_consent(&self, action: &SourceAction, after_choice: bool) -> Option<SourceConsent> {
-        (action.template_revision == self.template_revision && (action.available || after_choice))
+    fn shown_consent(
+        &self,
+        action: &SourceAction,
+        after_choice: bool,
+        cx: &App,
+    ) -> Option<SourceConsent> {
+        (action.template_revision == self.template_revision
+            && action.wakes == self.press_wakes(cx)
+            && (action.available || after_choice))
             .then_some(action.consent)
+    }
+
+    /// Whether a launch now would first wake the chosen host ([`LaunchDraft::can_wake`]).
+    fn press_wakes(&self, cx: &App) -> bool {
+        self.chosen_host(cx)
+            .is_some_and(|host| self.draft.can_wake(host))
     }
 
     /// Whether a launch here ends the source's current run. These modes check the frame a press was made on in
@@ -2354,11 +2379,13 @@ impl Launcher {
     /// The target named by the main action: "Command" on that tab, the selected or declared agent, the host and the
     /// folder. Use the registration's name when available. Names and folders from the host are shown escaped.
     ///
-    /// Restart with names the source session's own host name, as the old footer did. Otherwise a host that is not
-    /// chosen, or that the store no longer lists, is "Unavailable host", the old footer's words.
+    /// Restart with names the source session's own host name, as the old footer did, so it has a name even after the
+    /// store stops listing the host. Otherwise a host that is not chosen, or that the store no longer lists, is
+    /// "Unavailable host", the old footer's words.
     ///
     /// A registered host that is not connected carries its phase in parentheses ("host1 (Unreachable, retrying)"), as
-    /// the old footer and host list did.
+    /// the old footer and host list did. In Restart with too: a press there can wake a sleeping host, and only this
+    /// says that it sleeps.
     fn target(&self, cx: &App) -> TargetWords {
         let collections = self.store.read(cx).collections();
         let (harness, custom_agent) = match self.draft.tab {
@@ -2371,13 +2398,20 @@ impl Launcher {
                 self.draft.command.custom_agent.as_deref(),
             ),
         };
+        let chosen = self.chosen_host(cx);
         let source = match &self.draft.mode {
-            Mode::RestartWith(restart) => collections
-                .get::<SessionRow>(&restart.source)
-                .map(|row| HostText::from_host(row.host_name.as_str())),
+            Mode::RestartWith(restart) => {
+                collections.get::<SessionRow>(&restart.source).map(|row| {
+                    let name = HostText::from_host(row.host_name.as_str());
+                    match chosen {
+                        Some(host) => with_phase(name, host),
+                        None => name,
+                    }
+                })
+            }
             Mode::New | Mode::Clone { .. } | Mode::ReplaceWith { .. } => None,
         };
-        let registered = self.chosen_host(cx).map(host_name_with_phase);
+        let registered = chosen.map(host_name_with_phase);
         // A new environment is named as the old footer named it, "new <recipe> container on <host>".
         let environment = self.draft.target.as_ref().map(|target| {
             let hosts: Vec<HostView> = collections
@@ -2927,10 +2961,12 @@ impl Render for Launcher {
         let template_action = self
             .template_frame
             .capture(self.template_revision, (), window);
+        let wake_action = self.wake_frame.capture(self.press_wakes(cx), (), window);
         let source_action = if self.ends_a_run() {
             let action = SourceAction {
                 consent: source,
                 available: refusal.is_none() && !launch_busy,
+                wakes: self.press_wakes(cx),
                 template_revision: self.template_revision,
             };
             Some(self.source_frame.capture(action, (), window))
@@ -3563,19 +3599,22 @@ impl Render for Launcher {
                 if !launcher.accepts_default_folder(folder_action.as_ref(), cx) {
                     return;
                 }
-                // A click runs when the mouse button comes up, and a template can apply under a held button, so its
-                // frame must have been on screen when the button went down. Only the template is held to that: going
-                // down on Launch can itself apply the model typed in the field, which makes the action available.
+                // A click runs when the mouse button comes up. A template can apply and the host can fall asleep under a
+                // held button, so the frame that showed either must have been on screen when the button went down.
+                // Whether the action is available is not held to that: going down on Launch can itself apply the model
+                // typed in the field, which makes it available.
                 let saw_template =
                     launcher.shows_last_template(template_action.shown_before_press(cx));
+                let saw_wake =
+                    wake_action.shown_before_press(cx) == Some(&launcher.press_wakes(cx));
                 // A click authorizes only the source warning shown with this button. Using its
                 // own snapshot lets `shown_consent` reject an unseen launch if the button was drawn
                 // as unavailable or a template has applied since.
                 if let Some(action) = &source_action {
                     if let Some(shown) = action.shown() {
                         let source = launcher
-                            .shown_consent(shown, false)
-                            .filter(|_| saw_template);
+                            .shown_consent(shown, false, cx)
+                            .filter(|_| saw_template && saw_wake);
                         launcher.press_at(source, Mark::take(cx), window, cx);
                     }
                 } else if saw_template {
@@ -3697,10 +3736,16 @@ fn refusal_alert(
         .into_any_element()
 }
 
-/// A registered host's name in the launcher (the footer, the host picker's button and list): its display name, with its phase in parentheses while it is not connected
-/// (old `HostOption::label`). The phase is the app's own words; carried in host text, escaping them changes nothing.
+/// A registered host's name in the launcher (the footer, the host picker's button and list): its display name
+/// [`with_phase`] (old `HostOption::label`).
 pub(super) fn host_name_with_phase(host: &HostView) -> HostText {
-    let name = display_name(host);
+    with_phase(display_name(host), host)
+}
+
+/// `name`, with `host`'s phase in parentheses while it is not connected. Apart from [`host_name_with_phase`] because
+/// Restart with takes the name from its session. The phase is the app's own words; carried in host text, escaping them
+/// changes nothing.
+fn with_phase(name: HostText, host: &HostView) -> HostText {
     if matches!(host.state, HostStateView::Connected { .. }) {
         name
     } else {

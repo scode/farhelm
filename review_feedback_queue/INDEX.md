@@ -1446,10 +1446,6 @@ consequences.
   (`settings/recipes/build.rs:48`) hand-writes `serde_json::json!({ "only_missing": true })` instead of serializing
   shared `farhelm_proto::recipes::BuildSnapshot` (`R-5MTN3`, `R-MV2BV`).
 
-- [`trailing-restart-with-wakes-host-shown-connected.md`](trailing-restart-with-wakes-host-shown-connected.md) —
-  `SourceAction` (`launcher/view.rs:627`) omits the wake offer, so Restart with or Replace with pressed just as a
-  sandbox is suspended starts it again, billed, although the screen still showed it as connected (`R-XRNS6`).
-
 - [`trailing-recipe-label-truncates-sandbox-size.md`](trailing-recipe-label-truncates-sandbox-size.md) — The launcher's
   closed Recipe control truncates "name (label) · size" from the end and keeps the general help, so a label of about 28
   characters can hide the billed sandbox's size (`R-X40DV`; character widths assumed, not rendered).

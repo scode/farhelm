@@ -576,7 +576,7 @@ impl CustomListState {
     }
 }
 
-/// The held address truncates this name. The tooltip needs to show its distinguishing suffix.
+/// The held address wraps this name over several lines. The tooltip shows it in one piece, suffix included.
 const HELD_HOST_NAME: &str =
     "Integration build host for the production migration and release checks";
 
@@ -853,7 +853,7 @@ pub(super) fn launcher_restart_setup(state: &SceneState, window: &mut Window, cx
     setup(state, LauncherScene::Restart, window, cx);
 }
 
-/// A held host's full name must stay legible in help even when its address segment clips it.
+/// A held host's full name must stay legible in help, in one piece, though its address segment wraps it.
 pub(super) fn launcher_held_host_help_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     setup(state, LauncherScene::HeldHostHelp, window, cx);
 }
