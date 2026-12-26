@@ -1210,6 +1210,134 @@ fn update_and_rerun_start_nothing_once_the_host_is_at_another_address(cx: &mut T
     );
 }
 
+/// A reconnect can update the host at every attempt. A click or Enter delivered after such a
+/// redraw but before presentation must still reach the shown command.
+#[gpui::test]
+fn connection_updates_keep_rerun_and_remove_actionable(cx: &mut TestAppContext) {
+    for (item, key) in [("host-menu-rerun", "down"), ("host-menu-remove", "up")] {
+        for keyboard in [false, true] {
+            let mut app = cx.new_app();
+            let mut listed = reference_hosts();
+            let failed = run(2, ProvisioningOperation::Add, RunStatus::Failed);
+            let (mut helm, _, cx) =
+                open_panel_in_column(&mut app, vec![hosts(&listed), progress(&[failed])]);
+            cx.simulate_resize(size(px(1600.), px(1000.)));
+            click(cx, "host-menu-toggle-2");
+            assert_eq!(focused_id(cx).as_deref(), Some("host-menu-retry"));
+            keys(cx, key);
+            assert_eq!(focused_id(cx).as_deref(), Some(item));
+            test_support::show_next_frame(cx);
+            let at = center(cx, item);
+            let row = listed.iter_mut().find(|host| host.id == 2).unwrap();
+            row.state = connecting(3, Some("refused"));
+            row.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
+                detail: "connection refused".into(),
+                sign_in: None,
+            });
+            row.incarnation += 1;
+            row.trash_epoch += 1;
+            let changes = decode_changes(hosts_changes(&listed)).unwrap();
+            cx.update(|window, cx| {
+                let store = session::current_store(cx).unwrap();
+                store.update(cx, |store, cx| store.apply(&changes, cx));
+                window.draw(cx).clear(cx);
+                assert_eq!(
+                    node(window.driver_nodes(), item).unwrap().bounds.center(),
+                    at
+                );
+                if keyboard {
+                    window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+                } else {
+                    test_support::click_before_redraw(at, window, cx);
+                }
+            });
+            test_support::settle(cx);
+            if item == "host-menu-rerun" {
+                let (_, body) =
+                    test_support::one_command(&mut helm, Method::Post, "/api/hosts/probe");
+                assert_eq!(body["target"]["destination"], "dev@build-box");
+                assert_eq!(body["target"]["host"], 2);
+            } else {
+                assert_eq!(label(&frame(cx), "prompt"), "Remove host · build-box");
+                assert!(helm.commands().is_empty());
+            }
+        }
+    }
+}
+
+/// A new installation behind the same entry and a change of consent both invalidate the
+/// press. Only Re-run takes the SSH route, and only Remove names the machine it destroys.
+#[gpui::test]
+fn a_changed_host_target_needs_a_new_frame(cx: &mut TestAppContext) {
+    use super::{same_remove_target, same_rerun_target};
+    use crate::hosts::offers::Rerun;
+    use crate::session_list::environment_tests::{Provider, environment_host};
+    let (mut helm, cx) = open_hosts(cx);
+    let shown = reference_hosts().remove(1);
+    assert_eq!(shown.id, 2);
+    for (field, change) in [
+        (
+            "identity",
+            (|h: &mut HostView| h.identity = Some("new".into())) as fn(&mut HostView),
+        ),
+        ("destination", |h| h.destination = Some("new".into())),
+        ("name", |h| h.name = "renamed".into()),
+        ("kind", |h| h.kind = "local".into()),
+        ("tailscale", |h| h.tailscale = true),
+        ("remote path", |h| h.remote_farhelm = Some("/other".into())),
+        ("state directory", |h| {
+            h.remote_state_dir = Some("/other".into())
+        }),
+        ("confirmation", |_| {}),
+    ] {
+        let mut next = shown.clone();
+        change(&mut next);
+        let asks = field != "confirmation";
+        let mut rerun = crate::prompt::ActionFrame::default();
+        let mut remove = crate::prompt::ActionFrame::default();
+        cx.update(|window, _| {
+            rerun.capture((shown.clone(), Rerun::Setup, true), true, window);
+            remove.capture((shown.clone(), true), true, window);
+        });
+        test_support::show_next_frame(cx);
+        cx.update(|window, _| {
+            assert!(rerun.current().unwrap().shown().is_some());
+            assert!(remove.current().unwrap().shown().is_some());
+            let run = rerun.capture_with(
+                (next.clone(), Rerun::Setup, asks),
+                true,
+                same_rerun_target,
+                window,
+            );
+            assert!(run.shown().is_none(), "{field}");
+            let forget = remove.capture_with((next, asks), true, same_remove_target, window);
+            assert_eq!(
+                forget.shown().is_some(),
+                matches!(field, "tailscale" | "remote path" | "state directory"),
+                "{field}"
+            );
+        });
+    }
+    // Even where the menu offers no ordinary Remove, its guard follows the question's fallback.
+    let env = environment_host(Provider::Sandbox, connected());
+    let mut next = env.clone();
+    next.environment.as_mut().unwrap().name = "other".into();
+    assert!(!same_remove_target(
+        &(env.clone(), true),
+        &(next.clone(), true)
+    ));
+    assert!(same_rerun_target(
+        &(env, Rerun::Setup, true),
+        &(next, Rerun::Setup, true)
+    ));
+    let mut fallback = shown;
+    fallback.destination = None;
+    let mut renamed = fallback.clone();
+    renamed.name = "another".into();
+    assert!(!same_remove_target(&(fallback, true), &(renamed, true)));
+    assert!(helm.commands().is_empty());
+}
+
 // ---- During a session launch ----------------------------------------------------------------------------------------
 
 /// The accessible name of the command `name` while a launch holds it back.

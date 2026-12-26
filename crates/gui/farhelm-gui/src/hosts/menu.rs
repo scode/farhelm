@@ -427,6 +427,115 @@ pub(crate) struct HostMenu {
     layer: Option<LayerId>,
 }
 
+/// An SSH setup probe sends the displayed destination and paths. The helm chooses the route
+/// from its stored Tailscale setting, so a change to that setting needs a new frame too.
+/// An environment probe uses the host id alone. In either case adoption can put another installation behind that id.
+fn same_rerun_target(
+    (shown, which, asks): &(HostView, Rerun, bool),
+    (next, operation, confirm): &(HostView, Rerun, bool),
+) -> bool {
+    let HostView {
+        id,
+        identity,
+        destination,
+        tailscale,
+        remote_farhelm,
+        remote_state_dir,
+        name,
+        icon,
+        color,
+        // HostKind determines the operation. Display name uses the registry name and locality.
+        kind: _,
+        alias: _,
+        is_session_owned: _,
+        environment: _,
+        // Skipped on the wire.
+        entry_uuid: _,
+        // Connection activity and diagnostics can change availability (checked by the offer).
+        state: _,
+        connection_failure: _,
+        incarnation: _,
+        trash_epoch: _,
+        container_check: _,
+        wake_outcome: _,
+        credential_warning: _,
+        provisioning_warning: _,
+        // None of these settings is an input to Re-run.
+        credentials: _,
+        outbound_tunnels: _,
+        tunnels: _,
+        yolo_without_asking: _,
+        commands_without_asking: _,
+        own_sessions_without_asking: _,
+        links_without_asking: _,
+        local_links_without_asking: _,
+    } = shown;
+    which == operation
+        && asks == confirm
+        && id == &next.id
+        && identity == &next.identity
+        && HostKind::of(shown) == HostKind::of(next)
+        && destination == &next.destination
+        && tailscale == &next.tailscale
+        && remote_farhelm == &next.remote_farhelm
+        && remote_state_dir == &next.remote_state_dir
+        && name == &next.name
+        && icon == &next.icon
+        && color == &next.color
+}
+
+/// Remove needs the installation, its displayed identity and the destination the question names.
+/// It doesn't connect to the host, so a route change alone is immaterial.
+fn same_remove_target(
+    (shown, asks): &(HostView, bool),
+    (next, confirm): &(HostView, bool),
+) -> bool {
+    let HostView {
+        id,
+        identity,
+        name,
+        icon,
+        color,
+        // Compare the resolved destination and kind. The registry name and locality give the display name.
+        kind: _,
+        alias: _,
+        is_session_owned: _,
+        environment: _,
+        destination: _,
+        tailscale: _,
+        remote_farhelm: _,
+        remote_state_dir: _,
+        // Skipped on the wire.
+        entry_uuid: _,
+        // Availability has its own check. The question reads the phase and build when it opens.
+        state: _,
+        connection_failure: _,
+        incarnation: _,
+        trash_epoch: _,
+        container_check: _,
+        wake_outcome: _,
+        credential_warning: _,
+        provisioning_warning: _,
+        // These settings don't change the question or request.
+        credentials: _,
+        outbound_tunnels: _,
+        tunnels: _,
+        yolo_without_asking: _,
+        commands_without_asking: _,
+        own_sessions_without_asking: _,
+        links_without_asking: _,
+        local_links_without_asking: _,
+    } = shown;
+    asks == confirm
+        && id == &next.id
+        && identity == &next.identity
+        && HostKind::of(shown) == HostKind::of(next)
+        && super::remove::destination(shown) == super::remove::destination(next)
+        && name == &next.name
+        && icon == &next.icon
+        && color == &next.color
+}
+
 impl HostMenu {
     /// Whether `groups`, the commands about to be drawn, are the ones this menu already shows. When they are not, this
     /// closes the menu, and the caller draws nothing, so that a press aimed at a command the user saw never lands on the
@@ -599,9 +708,12 @@ impl Render for HostMenu {
                 },
                 Rerun::Update => (false, None),
             };
-            let frame =
-                self.rerun_frame
-                    .capture((view.clone(), which, asks), hold.allows(enabled), window);
+            let frame = self.rerun_frame.capture_with(
+                (view.clone(), which, asks),
+                hold.allows(enabled),
+                same_rerun_target,
+                window,
+            );
             let help = match which {
                 Rerun::Setup => "Try setting up this host again",
                 Rerun::Update => "Re-run: try this host's failed update again",
@@ -717,9 +829,12 @@ impl Render for HostMenu {
         let remove = offered.remove.map(|enabled| {
             let menu = cx.weak_entity();
             let asks = super::remove::asks_first(cx);
-            let frame =
-                self.remove_frame
-                    .capture((view.clone(), asks), hold.allows(enabled), window);
+            let frame = self.remove_frame.capture_with(
+                (view.clone(), asks),
+                hold.allows(enabled),
+                same_remove_target,
+                window,
+            );
             hold.draw(
                 MenuItem::new(
                     "host-menu-remove",

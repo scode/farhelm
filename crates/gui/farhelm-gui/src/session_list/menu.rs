@@ -745,7 +745,6 @@ impl LifecycleCommand {
 
 /// The target and consent a session action was drawn from. Keep these together so a click can use the same row and
 /// preferences whether it sends a request immediately or opens a question.
-#[derive(PartialEq, Eq)]
 pub(crate) struct Actionable {
     store: gpui::EntityId,
     pub(crate) key: String,
@@ -760,6 +759,99 @@ pub(crate) struct Actionable {
 }
 
 impl Actionable {
+    /// The same session action can stay on screen through many activity updates. Compare the
+    /// inputs to its wording, question, launch and guards. The frame checks availability separately.
+    /// Keep both patterns exhaustive so adding a field requires deciding whether a press can reuse it.
+    pub(crate) fn same_presented(&self, next: &Self) -> bool {
+        let Self {
+            store,
+            key,
+            row,
+            skips_questions,
+            environment,
+            stop,
+            environment_delete,
+        } = self;
+        let SessionRow {
+            info,
+            host,
+            host_identity,
+            host_name,
+            stale,
+            // Helm-only, skipped on the wire.
+            entry_uuid: _,
+            // These affect presentation, ordering and metadata items. The menu checks item
+            // changes itself. Lifecycle guards use the raw status even on a blocked row.
+            seen_activity_at: _,
+            seen_marked_at: _,
+            pinned: _,
+            pin_position: _,
+            group: _,
+            mute: _,
+            activity_order_hold: _,
+            notifications_read_through: _,
+            blocked: _,
+        } = row;
+        let farhelm_proto::SessionInfo {
+            id,
+            title,
+            cwd,
+            canonical_cwd,
+            working_copy,
+            launch,
+            invocation,
+            agent_kind,
+            persistent_hook_setup,
+            github_repo,
+            status,
+            unknown_authoritative,
+            terminal_missing,
+            restart_offer,
+            annotation,
+            tabs,
+            // Ages, ordering, notices and sampled screen hints supply no consent. In particular,
+            // launch permissions come from the stored launch even if the screen says otherwise.
+            created_at: _,
+            creation_seq: _,
+            last_activity_at: _,
+            last_work_started_at: _,
+            notifications: _,
+            workspace_trust_prompt: _,
+            claude_trust_prompt: _,
+            screen_yolo: _,
+        } = info;
+        let other = &next.row;
+        let new = &other.info;
+        store == &next.store
+            && key == &next.key
+            && skips_questions == &next.skips_questions
+            && environment == &next.environment
+            && stop == &next.stop
+            && environment_delete == &next.environment_delete
+            && host == &other.host
+            && host_identity == &other.host_identity
+            && host_name == &other.host_name
+            && stale == &other.stale
+            && id == &new.id
+            && title == &new.title
+            && cwd == &new.cwd
+            && canonical_cwd == &new.canonical_cwd
+            && working_copy == &new.working_copy
+            && launch == &new.launch
+            && invocation == &new.invocation
+            && agent_kind == &new.agent_kind
+            && persistent_hook_setup == &new.persistent_hook_setup
+            && github_repo == &new.github_repo
+            // Even identical Error text can name a different failed run (R-5939G).
+            && status == &new.status
+            && unknown_authoritative == &new.unknown_authoritative
+            && terminal_missing == &new.terminal_missing
+            && restart_offer == &new.restart_offer
+            && annotation == &new.annotation
+            // These actions warn about all open tabs together (R-7KJS4).
+            && tabs.len() == new.tabs.len()
+    }
+
     /// Capture `row` along with the preferences and environment that supplied its controls' wording.
     pub(crate) fn drawn(key: &str, row: SessionRow, cx: &App) -> Option<Self> {
         let store = session::current_store(cx)?;
@@ -1162,9 +1254,12 @@ impl RowMenu {
             && delete::asks(&target, delete::Asks::WhenAlive)
                 == delete::asks(&target, delete::Asks::UnlessSkipped);
         let stop_offer = availability.stop;
-        let captured = self
-            .action_frame
-            .capture(target, availability.snapshot(), window);
+        let captured = self.action_frame.capture_with(
+            target,
+            availability.snapshot(),
+            Actionable::same_presented,
+            window,
+        );
         let environment_items = environment.map_or_else(Vec::new, |environment| {
             self.environment_items(environment, row, &availability, &captured)
         });

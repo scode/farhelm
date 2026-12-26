@@ -79,6 +79,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the refusal is on screen. The app already waited, but R-53Q3V read as if Enter worked at once, so the wait could have
   been removed as a mistake. Source: triage outcome `trailing-r-53q3v-omits-refusal-wait.md`, plan
   `rules-terminal-and-agents`.
+- 2026-12-26 (R-2TZ5M): the host removal question reads the host's phase and build as it opens. The menu stopped
+  comparing those fields so a connection attempt would no longer drop a Remove press. The snapshot that admitted the
+  press can therefore hold an old phase. Source was the maintainer's `TODO.md` entry and planning decision for
+  `sidebar-width-drag-and-read-state`.
 
 ## Earlier behavior
 

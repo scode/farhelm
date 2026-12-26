@@ -1931,6 +1931,129 @@ fn skipped_confirmations_do_not_ask_about_a_passing_unknown_or_an_error(cx: &mut
     );
 }
 
+/// Activity and presentation hints can arrive between any two frames. Keep the menu's items
+/// unchanged, including Pin versus Unpin and Mark read versus Mark unread (R-2805S).
+pub(crate) fn background_update() -> Fixture {
+    session("a")
+        .activity(200)
+        .seen(Some(200))
+        .marked(200)
+        .notifications(json!([{"seq": 1, "at": 200, "text": "Notice"}]), 1)
+        .blocked()
+        .screen_yolo()
+}
+
+/// Click after the push has installed fresh listeners but before presenting that frame.
+/// The ordinary click helper presents first and would mask a discarded action snapshot.
+pub(crate) fn click_after_background_update(
+    fake: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    control: &'static str,
+    update: Fixture,
+) {
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, control);
+    push(fake, &["a"], &[(update, 0)], cx);
+    test_support::redraw(cx);
+    assert_eq!(test_support::center(cx, control), at, "{control} moved");
+    cx.simulate_click(at, Modifiers::none());
+    test_support::settle(cx);
+}
+
+/// A pin's position can change without changing any command. Delete still acts on the
+/// original running, tabless row through that update and new output.
+#[gpui::test]
+fn background_updates_keep_the_shown_menu_delete(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a").pinned(1), 0)], true));
+    deletes(&mut fake);
+    test_support::click(cx, "session-menu-a");
+    click_after_background_update(
+        &mut fake,
+        cx,
+        "session-menu-delete",
+        background_update().pinned(2),
+    );
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        ["/api/sessions/a?refuse_if_tabs_open=true"]
+    );
+}
+
+/// Each change alone needs another presentation, even where the words are identical.
+/// Use a constant offer so a change of availability cannot hide a missing comparison.
+#[gpui::test]
+fn changed_session_consent_needs_a_new_frame(cx: &mut TestAppContext) {
+    use super::environment_delete::Lane;
+    use super::environment_tests::{
+        Provider, bash_session, environment_host, open, push_host, suspended_at,
+    };
+    use super::menu::Actionable;
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    let run = "ab".repeat(16);
+    let failed = session("a").failed_direct(&run);
+    let draw = |cx: &mut VisualTestContext, fixture: Fixture| {
+        cx.update(|_, cx| Actionable::drawn("a", fixture.row(), cx).unwrap())
+    };
+    let mut cases = Vec::new();
+    for (field, first, next) in [
+        ("title", session("a"), session("a").title("other")),
+        ("launch", session("a"), bash_session("a")),
+        ("stale", session("a"), session("a").stale()),
+        ("status", session("a"), ended("a")),
+        ("tabs", session("a"), session("a").tabs(1)),
+        (
+            "unknown",
+            session("a").status(json!({"state":"unknown"})),
+            session("a").status_lost(),
+        ),
+        (
+            "failed run",
+            failed.clone(),
+            session("a").failed_direct(&"cd".repeat(16)),
+        ),
+        (
+            "agent ended",
+            failed,
+            session("a").ended_failed_direct(&run),
+        ),
+    ] {
+        cases.push((field, draw(cx, first), draw(cx, next)));
+    }
+    let current = |cx: &mut VisualTestContext| draw(cx, session("a"));
+    let mut skip = current(cx);
+    assert!(!skip.skips_questions);
+    skip.skips_questions = true;
+    cases.push(("skip", current(cx), skip));
+    let mut delete = current(cx);
+    let lane = &mut delete.environment_delete.as_mut().unwrap().lane;
+    assert_eq!(*lane, Lane::Session);
+    *lane = Lane::Whole;
+    cases.push(("Delete lane", current(cx), delete));
+    let first = current(cx);
+    let mut next = current(cx);
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Sandbox, suspended_at(0)),
+        cx,
+    );
+    next.environment = current(cx).environment;
+    assert_ne!(first.environment, next.environment);
+    cases.push(("Suspend to Resume", first, next));
+    for (field, first, next) in cases {
+        let mut frame = crate::prompt::ActionFrame::default();
+        let before = cx
+            .update(|window, _| frame.capture_with(first, (), Actionable::same_presented, window));
+        test_support::show_next_frame(cx);
+        assert!(before.shown().is_some());
+        let after =
+            cx.update(|window, _| frame.capture_with(next, (), Actionable::same_presented, window));
+        assert!(after.shown().is_none(), "{field}");
+        test_support::show_next_frame(cx);
+        assert!(after.shown().is_some(), "{field}");
+    }
+}
+
 /// An unseen restart cannot widen a skipped Delete's consent. The request uses the guard of the ended,
 /// tabless row that was on screen when the menu's Delete was pressed.
 #[gpui::test]

@@ -222,6 +222,87 @@ fn a_header_click_cannot_stop_a_session_that_has_not_drawn(cx: &mut TestAppConte
     assert_eq!(answered(&mut fake), [stop("b", true, true)]);
 }
 
+/// Activity, pin and display changes do not withdraw a shown action. Exercise each drawing
+/// site while its fresh frame is still waiting to be presented.
+#[gpui::test]
+fn background_updates_keep_the_header_caret_and_delete_shortcut_actionable(
+    cx: &mut TestAppContext,
+) {
+    use crate::session_list::menu_tests::{background_update, click_after_background_update, push};
+    for button in [
+        "session-header-restart",
+        "session-header-restart-options-plain",
+    ] {
+        let mut app = cx.new_app();
+        let (mut fake, cx) = open_main(&mut app, snapshot_of(vec![entry(&session("a"), 0)], false));
+        pending(&mut fake);
+        if button == "session-header-restart-options-plain" {
+            test_support::click(cx, RESTART_CARET);
+        }
+        click_after_background_update(&mut fake, cx, button, background_update().pinned(1));
+        assert!(
+            drawn(cx, "prompt"),
+            "{button} still asks about the running agent"
+        );
+        assert!(pending(&mut fake).is_empty());
+    }
+
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], true));
+    pending(&mut fake);
+    test_support::show_next_frame(cx);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    assert!(focused_id(cx).is_some());
+    push(&mut fake, &["a"], &[(background_update().pinned(1), 0)], cx);
+    test_support::redraw(cx);
+    cx.simulate_keystrokes(DELETE_SESSION_CHORD);
+    test_support::settle(cx);
+    let [(_, path, _)] = &pending(&mut fake)[..] else {
+        panic!("the shortcut should send one Delete");
+    };
+    assert_eq!(path, "/api/sessions/a?refuse_if_tabs_open=true");
+}
+
+/// A post-Stop recovery and an unavailable card own separate frames from the header.
+/// A fresh listing still lets the former check activity and the latter resume the shown host.
+#[gpui::test]
+fn background_updates_keep_recovery_and_resume_actionable(cx: &mut TestAppContext) {
+    use crate::session_list::environment_tests::{
+        Provider, connected, environment_host, one, open, send_stop_and_suspend, suspended_at,
+    };
+    use crate::session_list::menu_tests::{background_update, click_after_background_update};
+    use farhelm_proto::ui_channel::HelmMarker;
+    let mut app = cx.new_app();
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, recovery) = open(&mut app, &[(session("a"), 0)], true, &host);
+    pending(&mut fake);
+    let id = send_stop_and_suspend(&mut fake, recovery);
+    fake.reply_marked(
+        id,
+        504,
+        vec![HelmMarker::StopAndSuspendSuspendFailed],
+        Some(json!("Suspend failed")),
+    );
+    test_support::settle(recovery);
+    click_after_background_update(
+        &mut fake,
+        recovery,
+        "session-header-recover-suspend-a",
+        background_update().pinned(1),
+    );
+    one(&mut fake, Method::Get, "/api/sessions?host=2");
+
+    let host = environment_host(Provider::Sandbox, suspended_at(0));
+    let (mut fake, cx) = open(cx, &[(session("a").stale(), 0)], false, &host);
+    pending(&mut fake);
+    click_after_background_update(
+        &mut fake,
+        cx,
+        "session-unavailable-resume",
+        background_update().stale().pinned(1),
+    );
+    one(&mut fake, Method::Post, "/api/hosts/2/resume");
+}
+
 /// GPUI can install a dirty frame's handlers while dispatching the key itself. The Delete shortcut waits for a
 /// presentation boundary before it can use the new frame's target and consent.
 #[gpui::test]

@@ -52,7 +52,8 @@ never on what is current when the answer arrives.
   (detail); a handler for a drawn but not yet shown frame may have to refuse the press, the tab close chord included
   while its close button is enabled (R-M0DN7).
 - R-2TZ5M: Live state may refuse a missing or unavailable target, the tab close chord's included while its close button
-  is enabled; question and request use the snapshot that admitted the press.
+  is enabled. Question and request use the snapshot that admitted the press, except that the host removal question reads
+  the host's connection phase and build as it opens.
 
 **Answers**
 
@@ -201,6 +202,8 @@ state that determine the command.
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_permission_switch_ignores_a_press_until_its_value_is_on_screen,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_tailscale_switch_ignores_a_press_until_its_value_is_on_screen,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::connection_updates_keep_rerun_and_remove_actionable,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_changed_host_target_needs_a_new_frame,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_rebuild_drawn_but_not_yet_shown_takes_no_key,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_click_held_while_build_becomes_rebuild_builds_nothing,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_row_without_a_build_that_goes_holds_back_the_builds_below,
@@ -239,9 +242,13 @@ that asks a question or sends a request. That includes the shell tab close chord
 press whose tab is gone when the press is handled is refused (R-M0DN7). A question or request that goes ahead uses the
 snapshot that admitted the press.
 
+The host removal question gets one line from the live host as it opens. The menu's press check ignores the connection
+phase and build, so the snapshot can be out of date. The question freezes that summary with the rest (R-CYFE7). Neither
+field determines the target, the consequences or what the user agrees to.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session,
-review
+test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::remove_freezes_the_current_phase_with_the_shown_target, review
 
 ### R-QBE86: Answer order
 

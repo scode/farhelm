@@ -601,7 +601,12 @@ impl SessionPane {
                     .is_some_and(|env| env.pending == Some(environment::Pending::Stopping)),
             environment,
             row: &row_now,
-            action: self.header.action.capture(target, offer, window),
+            action: self.header.action.capture_with(
+                target,
+                offer,
+                menu::Actionable::same_presented,
+                window,
+            ),
             skipped,
             step,
         };
@@ -1522,7 +1527,12 @@ impl Render for CaretMenu {
             self.action.clear();
             return panel;
         };
-        let captured = self.action.capture(target, availability.snapshot(), window);
+        let captured = self.action.capture_with(
+            target,
+            availability.snapshot(),
+            menu::Actionable::same_presented,
+            window,
+        );
         let summary = if !plain.is_available() && !edited.is_available() {
             "Unavailable for this session"
         } else {

@@ -97,6 +97,55 @@ fn remove_waits_for_its_changed_confirmation_choice_to_be_shown(cx: &mut TestApp
     assert_eq!(sent(&mut helm), [("Delete /api/hosts/2".to_owned(), None)]);
 }
 
+/// The action can outlive a connection attempt. Freeze the phase when Remove opens, keeping
+/// the displayed host and full address, and don't let the next reconnect rewrite the question.
+#[gpui::test]
+fn remove_freezes_the_current_phase_with_the_shown_target(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
+    click(cx, "host-menu-toggle-2");
+    crate::test_support::show_next_frame(cx);
+    let at = crate::test_support::center(cx, "host-menu-remove");
+    let mut listed = reference_hosts();
+    let host = listed.iter_mut().find(|host| host.id == 2).unwrap();
+    host.state = crate::hosts::tests::connecting(2, None);
+    let update = |listed: &[HostView]| {
+        let hosts = hosts(listed);
+        CollectionChanges {
+            collection: hosts.collection,
+            meta: hosts.meta,
+            upsert: hosts.entries,
+            remove: vec![],
+        }
+    };
+    let changes = decode_changes(update(&listed)).unwrap();
+    cx.update(|window, cx| {
+        let store = session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&changes, cx));
+        window.draw(cx).clear(cx);
+        crate::test_support::click_before_redraw(at, window, cx);
+    });
+    settle(cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Remove host · build-box")
+    );
+    assert_eq!(
+        label(cx, "host-remove-destination").as_deref(),
+        Some("dev@build-box")
+    );
+    assert_eq!(
+        label(cx, "host-remove-summary").as_deref(),
+        Some("Connecting")
+    );
+    helm.push(update(&reference_hosts()));
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-remove-summary").as_deref(),
+        Some("Connecting")
+    );
+    assert!(sent(&mut helm).is_empty());
+}
+
 /// The node drawn under `id`, if any.
 pub(in crate::hosts) fn node(nodes: &[DriverNode], id: &str) -> Option<DriverNode> {
     nodes
