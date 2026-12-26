@@ -73,3 +73,124 @@ live state. The digest check still precedes all locks. Reading the version can t
 Gemini 4 Neon High confirmed the Save and Discard help. I applied both wording suggestions. The failure tooltip now
 works even if the page is already open, and the message about a changed host uses the button's name, Take over. I
 verified those edits locally against the rules. They change no behavior.
+
+### Landing
+
+#### What else landed
+
+Five plans landed together in this round, this one second. The others are:
+
+- `container-host-and-lifecycle-follow-ups` (#6788, #6795, #6798 and #6808)
+- `file-transfer-errors-and-banners` (#6785, #6794, #6803 and #6806)
+- `template-validation-and-stacking` (#6801, #6807 and #6810)
+- `atomic-template-rename` (#6805 and #6809)
+
+Since this plan was started, main had also gained these, besides the bookkeeping of the plans:
+
+- `keep-typed-messages` (#6763, #6766, #6769, #6770, #6771 and #6773), the move of many review findings into the user
+  experience effort (#6796), and a note about an unreliable test (#6799).
+- `host-setup-update-and-uninstall-follow-ups` (#6778, #6779, #6789, #6790, #6791 and #6792),
+  `credential-delivery-follow-ups` (#6775, #6781, #6786 and #6787) and `tailscale-short-name-scoping` (#6782).
+- `ignore-remote-shell-startup-banners` (#6776, #6784, #6797 and #6800) and `tensorlake-snapshot-and-setup-follow-ups`
+  (#6777, #6783 and #6802).
+
+Two of those changed the same code or rules as this plan. Main now names the check for a duplicate host when that check
+stops a take-over (#6781), and makes the same check when a host that another Farhelm manages reports a changed identity
+(#6789). This plan reads the recorded identity again just before each connection. The landing joined the two by hand, as
+described below. The container plan of this round makes an import disable some container templates, and the rules on
+imports now hold both.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. One more read the five plans against each other and against what main gained. They found one bug. Nothing needs a
+decision from you.
+
+The landing did these things:
+
+- **Pressing Export configuration… could make you lose an error you hadn't seen** (#6804). If an export had failed out
+  of view and you pressed the button again but cancelled the file panel, the error and its mark were gone, and Settings
+  closed without showing it. Now the old result stays until a new export really starts. A new test covers it. It fails
+  without the fix.
+- The code that connects to this machine had conflicting changes (#6793). Before a take-over starts it checks for a
+  duplicate, as main did, and now also for a changed identity. It compares again just before every connection. If the
+  identity changed after you approved **Take over**, Farhelm refuses, says so and asks you to press **Retry**. All tests
+  of that code ran again after the rebase.
+- The rule on the identity sent to a host now also names the test that covers this side of it (#6793).
+- The review finding on export results that this plan closes had moved into the user experience effort, so it is removed
+  there (#6804). In TODO.md only this plan's own entries are gone.
+
+Three fresh reviewers then checked the fixes of all five plans together. Two found nothing to fix. The third found one
+sentence of a rule that no longer matched its details, in the file transfer plan. It was corrected after that, and
+nobody reviewed that last correction.
+
+#### What changed in the report
+
+- "Starting another export replaces it" wasn't quite true: pressing the button and cancelling did too. It is true now.
+- An import that goes ahead by mistake could now also keep container templates enabled, not only permissions. The
+  refusal covers both.
+- The commits and test results in the report are from before the landing's rebase. The results below are from after it.
+- The PRs are no longer drafts.
+- The rest still holds.
+
+#### Leftovers
+
+From the report, left by the executor:
+
+- The transfer page tells Settings directly, not through an event, when a waiting close can go on. The rules ask for an
+  event. It was so before, and changing it could change which failures Settings remembers. Nothing tracks it.
+- The docs page on export and import needs the change to **Retry**. A note for the docs writer has it.
+
+The reviewers noticed one more thing that I left alone. Pressing **Import configuration…** and cancelling the file panel
+still removes the result of the last import, a failure included, and Settings doesn't hold it for you. It was so before,
+and the plan protects only failed exports. Nothing tracks it.
+
+#### Checks
+
+Checks run now, on the five plans of this round together. What lands is the content of commit 894dab9f. Merging gives
+the commits new ids. Some of the large runs are from commits a little before it:
+
+- ce57921b is the version the reviewers read. After it, the landing changed when **Export configuration…** clears an
+  earlier result, with a new test, restored one comment in the code, and changed rules, a review finding and a list of
+  tests.
+- bad55d0a has all of that. After it, only the summary of the rule on downloads changed.
+
+On the test worker (Linux on arm64):
+
+- On bad55d0a: all unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 6472 passed, 19 are
+  ignored by design (run 332b00fd-6b63-436e-9c5e-344cc0eb43d5).
+  `cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings` passed. Both had also passed on
+  ce57921b, with 6471 tests (run 49d8d118-7256-4700-9673-928c25fe63b6).
+- On ce57921b: the two suites that drive the real app, `scripts/test-worker/test-worker.sh gui smoke lifecycle`. Of 49
+  tests in the first, 48 passed, and the one that pastes is always skipped on Linux (run
+  239b24f9-71aa-4659-92ac-4122a92894c6). Every step of the second passed (run 7fc93a52-f223-4764-9d0a-ada3dc614548).
+  Neither exports a configuration, so the later change doesn't affect them.
+
+On two rented cloud machines (Linux on x86_64):
+
+- On 894dab9f: all tests except the app's, `cargo nextest run --locked --workspace --exclude farhelm-gui`; 7928 passed,
+  180 are ignored by design (run 722e4c5f-7d41-4afa-a8fe-7f93f7578e60). One of those that passed checked nothing,
+  because it needs zsh and the machine had none. Two earlier attempts ended before any test started. One ran out of
+  memory while compiling, and the other had a wrong option.
+- On 894dab9f: the app's reference pictures, `python3 scripts/check-gui-goldens.py`; all match (run
+  a5fb3598-3590-4fa1-bce2-5a0c350b9dc8). They had also matched on ce57921b (run 5657fe06-489f-4cfd-8f4b-bbd7b169edc8).
+- The tests of the export and import page, `cargo nextest run --locked -p farhelm-gui --lib` with a filter, while the
+  landing fixed it: 67 passed with the fix (run 7f73a549-6a65-44d0-882b-0164fe7870fd), and the new test failed without
+  it, as it should (runs 2996207b-afba-4dd7-901a-1b74d0d46cc1 and e174b114-296b-4b8f-94e6-a372500ce768). In an earlier
+  run with the fix, the new test failed because the test itself scrolled too far (run
+  c2e28f8d-976e-435e-9d7b-d653741e9993).
+
+On the development machine:
+
+- On 894dab9f, `python3 -B scripts/spec-for check` passed (0 errors).
+- On bad55d0a, these passed: `python3 -B scripts/spec-for check` at each of the round's 16 commits,
+  `python3 -B scripts/test-gui-agent.py` (98 tests of the tool with which agents drive the app, run
+  f7ffd507-dc0b-4bcc-86cb-8d4c902fc162), `cargo fmt --all --check`, `python3 -B scripts/check-gui-lints.py`,
+  `python3 scripts/check-crate-layering.py`, `python3 scripts/check-agents-md.py`,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`, `dprint check` (Markdown
+  formatting) on the changed files, and `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+
+Skipped:
+
+- A Mac, a real network drive and a real remote container host. The tests use stand-ins for all of them.
+- The project's own on-demand CI. Landing does not require it.
