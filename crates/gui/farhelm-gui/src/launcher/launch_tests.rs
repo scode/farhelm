@@ -213,7 +213,7 @@ pub(super) fn selected(cx: &mut VisualTestContext) -> Option<String> {
 
 /// Whether the notice offering a refused launch is showing.
 fn notice_posted(cx: &mut VisualTestContext) -> bool {
-    cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted))
+    cx.update(|_, cx| notices::waiting_launch(cx).is_some())
 }
 
 /// R-VQ08N: one intended create "yields one session or a clear error", and R-S5F31: "A submitted launch hides the
@@ -422,13 +422,15 @@ fn after_the_host_moved(cx: &mut gpui::TestAppContext, status: u16) -> Option<St
     shown_refusal(cx)
 }
 
-/// R-1ZYR9: after a refusal the user moved on from, "a notice offers it"; R-JEQ5E: "A launch that fails after the user
-/// moved on shows a notice; clicking it brings back the launcher with its draft and error". Reopening by itself would
-/// take focus from whatever the user went on to. Specified: a key press after Launch, then a refusal: nothing opens and
-/// the notice shows; its Open launcher brings the launcher back with the refusal, and the notice goes.
+/// A refusal after the user moved on must wait behind a notice until they ask for the launcher
+/// (R-1ZYR9, R-JEQ5E). Spaces in Name ask for a generated title, so the notice should offer the
+/// draft without quoting an empty name.
 #[gpui::test]
 fn a_refusal_the_user_moved_on_from_waits_behind_a_notice(cx: &mut gpui::TestAppContext) {
-    let (mut helm, cx, create) = launched(cx);
+    let mut draft = command_draft();
+    draft.edit_name("   ".into());
+    let (mut helm, cx, create) = launched_with(cx, draft);
+    assert!(create.body.as_ref().unwrap()["title"].is_null());
     let id = create.id;
     keys(cx, "x");
     helm.reply(id, 409, Some(json!("host1 is not connected")));
@@ -438,6 +440,8 @@ fn a_refusal_the_user_moved_on_from_waits_behind_a_notice(cx: &mut gpui::TestApp
         "nothing opened over what the user went on to"
     );
     assert!(notice_posted(cx), "the notice offers the launcher");
+    let words = test_support::notice_words(cx).expect("the refusal is visible");
+    assert!(words.starts_with("Session didn't start."), "{words}");
     assert_eq!(
         name_of(cx, "notice-open-launcher-LaunchNotStarted").as_deref(),
         Some("Open launcher")
@@ -804,9 +808,14 @@ fn a_timed_out_create_the_user_moved_on_from_has_its_own_notice(cx: &mut gpui::T
     helm.reply(create.id, 504, Some(json!(TIMED_OUT)));
     settle(cx);
     let posted = cx.update(|_, cx| notices::posted(cx));
-    assert_eq!(posted, vec![Notice::LaunchMayStillStart]);
-    let words = Notice::LaunchMayStillStart.text();
-    assert!(words.contains("may still come up"), "{words}");
+    assert!(
+        matches!(posted.as_slice(), [Notice::WaitingLaunch(launch)] if launch.kind == notices::LaunchNotice::MayStillStart)
+    );
+    let words = posted[0].text();
+    assert!(
+        words.contains("Check the session list before trying again"),
+        "{words}"
+    );
     assert_eq!(
         name_of(cx, "notice-open-launcher-LaunchMayStillStart").as_deref(),
         Some("Open launcher"),

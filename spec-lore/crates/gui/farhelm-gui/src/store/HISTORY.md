@@ -47,3 +47,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-26 (R-6HJWY, R-1ZM6T): the rules now name uploads. Uploads were never in the operation store, and dropping
   their task always ended the transfer. Their queue needs an order, shared turns with recordings and a slot count, which
   a store keyed for one request at a time doesn't give. See plan `background-file-uploads`.
+- 2026-12-26 (R-H800G): a waiting form may outlive the session it names, so it keeps the title at open for that case.
+  Source: the TODO to name the original session, plan `menu-escape-focus-and-waiting-forms`.

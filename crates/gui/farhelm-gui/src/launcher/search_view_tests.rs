@@ -855,6 +855,55 @@ fn custom_from_search_moves_focus_to_its_flags(cx: &mut TestAppContext) {
     );
 }
 
+/// A long title must never push the warning that Replace deletes the old session out of the header.
+/// Check what the real text system paints in both modes, since a clipped explanation can still be
+/// present in the accessible name. Only the drawn title may be shortened.
+#[test]
+fn a_long_title_leaves_the_mode_explanation_visible() {
+    use super::view_tests::{painted_under, paints_words_whole, with_real_text_system};
+
+    for (verb, explanation, separate_line) in [
+        (
+            "Replace",
+            "start a new session, then delete the old one",
+            "Start a new session, then delete the old one",
+        ),
+        (
+            "Restart",
+            "resume this session with different settings",
+            "Resume this session with different settings",
+        ),
+    ] {
+        with_real_text_system(|cx| {
+            let mut source = super::draft_tests::session(codex(None, None, None));
+            source.restart_offer = RestartOffer::Resume;
+            source.title = "work in progress ".repeat(40) + "last";
+            let draft = if verb == "Replace" {
+                LaunchDraft::replace_with("missing", &source, Some(1))
+            } else {
+                LaunchDraft::restart_with("missing", &source, Some(1)).unwrap()
+            };
+            let (_helm, cx) = launcher_on(cx, draft);
+            cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+            settle(cx);
+            let id = "launcher-mode-summary";
+            assert_eq!(
+                name_of(cx, id),
+                Some(format!("{verb} “{}” — {explanation}", source.title))
+            );
+            let lines = painted_under(cx, id);
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("work in progress") && line.contains('…')),
+                "{lines:?}"
+            );
+            assert!(lines.iter().any(|line| line == separate_line), "{lines:?}");
+            assert!(paints_words_whole(cx, id, separate_line), "{lines:?}");
+        });
+    }
+}
+
 /// Restart with refuses a row that would change what it holds, even one naming the current value, and says why above
 /// the box in the old words; the box keeps its text and the draft is unchanged. Rows it does not hold still apply.
 /// Why: R-THAT6: "search results and recent setups that set a held field never apply, even when they name its current

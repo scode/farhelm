@@ -58,6 +58,7 @@ use farhelm_proto::{
 
 use super::custom_registration::CustomRegistration;
 use crate::drafts::Draft;
+use crate::host_text::HostText;
 
 /// The release's model catalog as the launcher read it: `None` until `GET /api/launch-catalog` answers (or when it
 /// failed), which is not the same as an empty catalog. A missing catalog never makes a choice incompatible; the old
@@ -409,6 +410,9 @@ impl Escalation {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaunchDraft {
     pub mode: Mode,
+    /// Replace with and Restart with can outlive their source's row. Keep its opening title for that case
+    /// (R-H800G), separate from the editable replacement name and from the mode used to match waiting forms.
+    pub source_title: Option<HostText>,
     pub tab: Tab,
     pub agent: AgentChoices,
     pub command: CommandChoices,
@@ -579,6 +583,7 @@ impl LaunchDraft {
     ) -> LaunchDraft {
         LaunchDraft {
             mode: Mode::New,
+            source_title: None,
             tab: Tab::Agent,
             agent: AgentChoices {
                 permissions: remembered,
@@ -689,6 +694,9 @@ impl LaunchDraft {
     /// seeded `invocation` there too). A command launch's own fields replace it.
     fn seeded(mode: Mode, session: &SessionInfo, host: Option<i64>) -> LaunchDraft {
         LaunchDraft {
+            source_title: (matches!(mode, Mode::ReplaceWith { .. } | Mode::RestartWith(_))
+                && !session.title.is_empty())
+            .then(|| HostText::from_host(session.title.as_str())),
             mode,
             tab: Tab::Agent,
             agent: AgentChoices::default(),

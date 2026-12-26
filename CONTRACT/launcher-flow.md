@@ -104,14 +104,16 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   lock.
 - R-04C7G: Required confirmations remain modal until the launch is submitted.
 - R-1ZYR9: A failed launch or follow-up question restores the same launcher and draft if the user has not moved on;
-  otherwise a notice offers it.
+  otherwise a notice offers it, distinguishing a failure from a pending question or incomplete quick launch. It names
+  the source for Replace with and Restart with, or the name shown for New and Clone, when known.
 - R-G2CDR: A failed or questioned launch waiting for the user comes back, with its draft and error, through its notice
   or, whenever that action is available, through the same action on the same session (New, Clone, Replace with, Restart
   with); any other of these four opens a fresh form and keeps the waiting one. A quick launch, template pick, sequence
   prefix or Cmd+J that a waiting New form holds back brings that form back and applies no template. While another launch
   is busy, a reopened form keeps its YOLO or billed-sandbox confirmation until cancelled or edited. Its launch answers
   are disabled with Launch's wait message. Cancel works. Once the other launch ends, the answers work again on a fresh
-  press. Nothing launches by itself.
+  press. Nothing launches by itself. The notice names the session of the newest form waiting behind it, when one is
+  known, and says how many more wait.
 - R-80E9X: Switching to a session on another host does not change a submitted launch's destination.
 - R-AVZ5E: The acted-on session's progress, actions, terminal attachment and row outcome settle as soon as the reply
   arrives.
@@ -536,9 +538,13 @@ enforced_by: review
 ### R-1ZYR9: A failure brings the launcher back
 
 A failure or follow-up question restores the same launcher with its draft if the user has not moved on since submitting
-it. Otherwise a notice offers it, and the launcher returns when the user opens that notice (R-JEQ5E).
+it. Otherwise a notice offers it. It names the original session for Replace with and Restart with, or a set session name
+for New and Clone, escaped (R-07RYQ), and tells failed starts, replaces and restarts from pending questions and
+incomplete quick launches. The launcher returns when the user opens that notice (R-JEQ5E).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_refused_checkout_clone_names_only_the_shown_title,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refused_launch_brings_the_launcher_back_with_the_helms_words,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refusal_the_user_moved_on_from_waits_behind_a_notice
 
@@ -556,6 +562,9 @@ When a waiting form reopened while another launch is busy holds a pending YOLO o
 confirmation stays visible, its launch-starting answers are disabled with Launch's wait message, and Cancel works. The
 answers are enabled again once the busy launch ends, so one click starts the session. Consent is never queued to launch
 later. An edit of the form still takes the confirmation away, since it asked about the launch as it was.
+
+A shared notice names the session of the newest waiting form behind it when one is known (R-1ZYR9), with a count when
+more wait, and updates in place as each form is opened.
 
 A template shortcut, a template or the Quick launch row picked in the quick switcher, the sequence prefix or Cmd+J used
 on the page while a New form waits brings that form back as New does, whether or not its notice still shows. No template
@@ -578,6 +587,7 @@ test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_brings_back
 test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::a_switcher_pick_brings_back_a_waiting_new_form,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::the_chord_brings_back_a_waiting_new_form,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_never_opens_another_sessions_waiting_form,
+test:crates/gui/farhelm-gui/src/main_view_tests.rs::only_a_new_waiting_form_reveals_the_notice,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::two_refused_forms_can_both_be_reached,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::open_launcher_takes_the_newest_waiting_form_first,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::two_kinds_of_launch_notice_each_open_their_own_form,

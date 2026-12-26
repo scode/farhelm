@@ -25,7 +25,9 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 **Layout of the form**
 
 - R-9JKB8: The launcher's command field is the header's first control, with mark, mode placeholder, Close, Return hint
-  and per-mode help (details in detail).
+  and per-mode help (details in detail). Replace with and Restart with name the original session in that help and in the
+  dialog's accessible title when it has a name. Use its live title while listed, otherwise its title at opening. Only
+  the visible title may be shortened.
 - R-89C82: The form is Destination card first, then underlined Agent/Command tabs; Agent chips show harness marks with a
   rule before Bash and Zsh.
 - R-GRJYD: The Destination card has a Folder/Managed checkout switch and one address field with Host, path and Browse
@@ -158,10 +160,15 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::new_opens_on_the_agent_t
 The command field starts with the launcher mark and a placeholder naming its mode, with Close alongside it. While empty,
 it shows the Return shortcut for launching. New and Clone also show examples below it for picking an agent or host,
 choosing a repository or template, and naming the session. Replace with and Restart with keep their mode explanation
-below the field.
+below the field and name the original session in it and in the dialog's accessible title. Both use its live title while
+it is listed, else the title it had when the form opened, escaped as host text (R-07RYQ, R-TRNS6). An untitled session
+is not named. A long title can be shortened on screen, but the explanation stays visible and the accessible name keeps
+the whole title.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_long_title_leaves_the_mode_explanation_visible,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::the_command_field_shows_a_searchable_short_host_example,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
 review
 
 ### R-89C82: The form's order

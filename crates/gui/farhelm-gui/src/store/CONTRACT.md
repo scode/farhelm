@@ -285,9 +285,12 @@ automatic read mark (R-51HMW). A control may show its own pending choice until t
 in-flight write never applies outside that control, apart from the exceptions R-51HMW names. A direct agent's prompt
 draft is the user's, never pushed, so keeping it (`drafts::PromptDrafts`) copies nothing of the store's. A host's open
 menu keeps the name, address, build and connection state it opened with, so that its header cannot move its commands
-(R-2805S).
+(R-2805S). A Replace with or Restart with form keeps the title its session had when the form opened. The form and its
+waiting notice show that title only while the session is not listed (R-9JKB8).
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
+review
 
 ### R-51HMW: Values held ahead of the store
 

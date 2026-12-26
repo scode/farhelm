@@ -13,7 +13,7 @@
 //! A notice can carry the host values it names. The banners for an interrupted or failed upload, an ended download,
 //! an unfinished copy and a refused tab close keep the title, file names, saved path or host's message as host text.
 //! They remain safe to draw after the session row and terminal are gone. The one for a host command keeps the host's
-//! name as its row in Hosts shows it.
+//! name as its row in Hosts shows it. A waiting launch notice follows its source's title while the session is listed.
 
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -31,30 +31,15 @@ pub enum Notice {
     /// The connection to the helm was lost and the window was rebuilt (R-SWM7Z).
     /// Stays until the user dismisses it.
     ConnectionLost,
-    /// A launch the user had moved on from was refused, and its launcher waits with the draft and the refusal
-    /// (R-1ZYR9, R-JEQ5E: otherwise a notice offers it, and the launcher returns when the user opens that notice).
-    /// The banner's Open launcher brings back the newest such launcher (`launcher::launch`), which withdraws the notice
-    /// once none is left waiting behind it, a reset included.
-    LaunchNotStarted,
+    /// Open launcher brings back the newest form of this kind. Its owner withdraws the notice once no form
+    /// waits behind it, including on a reset (R-1ZYR9, R-G2CDR).
+    WaitingLaunch(Rc<WaitingLaunch>),
     /// An answer to an agent's approval card arrived after its request had stopped waiting (answered elsewhere,
     /// expired, or its session gone), so it did not take effect. `always` is set after an Always allow, whose host
     /// setting the helm stores before it looks for the request. Drawn by the approval region above its waiting
     /// list, as the old app drew it, never as a banner; it stays until the user dismisses it, and a later late answer
     /// replaces it.
     LateAnswer { always: bool },
-    /// A launch the user had moved on from may still happen: the host did not answer in time, or its answer was lost.
-    /// Its launcher waits with the draft and the reply. Offered and withdrawn as [`Notice::LaunchNotStarted`] is,
-    /// without saying the launch did not start.
-    LaunchMayStillStart,
-    /// A Replace with the user had moved on from started its new session and then failed: the old session was not
-    /// removed, or its removal could not be confirmed. The words cover both, and the launcher that waits behind the
-    /// notice holds the exact outcome. Offered and withdrawn as [`Notice::LaunchNotStarted`] is.
-    ReplacementStarted,
-    /// A launch into a new environment (a container or a sandbox) that the user had moved on from ended in a way the
-    /// launcher cannot learn: its run says it ended without a result, or went away, or the helm never named it. The
-    /// environment may exist, so the notice says to check Hosts rather than that nothing launched; its launcher waits
-    /// with the draft, offered and withdrawn as [`Notice::LaunchNotStarted`] is.
-    EnvironmentLaunchUnknown,
     /// Files whose upload was cut off with no surface to report it (R-DYVZK). The banner outlives the
     /// session and connection that held the uploads.
     InterruptedUpload(Rc<InterruptedUploads>),
@@ -152,11 +137,7 @@ impl Notice {
                  gone through."
                     .into()
             }
-            Notice::LaunchNotStarted => {
-                "Session didn't start. Open the session launcher to see why — your settings are \
-                 still there."
-                    .into()
-            }
+            Notice::WaitingLaunch(launch) => launch.sentence().accessible_name(),
             Notice::LateAnswer { always: false } => {
                 "That approval request had already closed before your answer arrived, so nothing \
                  changed."
@@ -166,23 +147,6 @@ impl Notice {
                 "That approval request had already closed before your answer arrived, so nothing \
                  ran. Always-allow for this kind of request may still have been turned on — check \
                  the host's settings to be sure."
-                    .into()
-            }
-            Notice::LaunchMayStillStart => {
-                "The host didn't confirm that the session started, so it may still come up. Check \
-                 the session list before trying again, or open the session launcher to see the \
-                 details."
-                    .into()
-            }
-            Notice::ReplacementStarted => {
-                "The new session started, but the old one may still be there. Open the session \
-                 launcher to see the details."
-                    .into()
-            }
-            Notice::EnvironmentLaunchUnknown => {
-                "Farhelm couldn't tell whether the new sandbox or container finished starting. \
-                 Check Hosts before trying again — your settings are still in the session \
-                 launcher."
                     .into()
             }
             Notice::InterruptedUpload(upload) => upload.sentence().accessible_name(),
@@ -224,6 +188,7 @@ impl Notice {
         match self {
             Notice::InterruptedUpload(upload) => upload.sentence().with_id(id),
             Notice::UploadFailed(upload) => upload.sentence.clone().with_id(id),
+            Notice::WaitingLaunch(launch) => launch.sentence().with_id(id),
             Notice::DownloadEnded(download) => download.sentence().with_id(id),
             Notice::CopyInterrupted(copy) => copy.sentence().with_id(id),
             Notice::KeptRecording(kept) => kept.sentence().with_id(id),
@@ -233,11 +198,7 @@ impl Notice {
                 microphone_sentence(action, reason).with_id(id)
             }
             Notice::ConnectionLost
-            | Notice::LaunchNotStarted
             | Notice::LateAnswer { .. }
-            | Notice::LaunchMayStillStart
-            | Notice::ReplacementStarted
-            | Notice::EnvironmentLaunchUnknown
             | Notice::VoiceInputFailed(_)
             | Notice::TransferDropped(_)
             | Notice::UpgradeHighlightsOptOutFailed
@@ -245,6 +206,181 @@ impl Notice {
             | Notice::UpdateAllNotStarted
             | Notice::HostQuestionStays(_)
             | Notice::SessionsSkipped(_) => HostSentence::new(id).text(self.text()),
+        }
+    }
+}
+
+/// Each kind shares one Open launcher button. Keep warnings about a possible or confirmed start separate
+/// from ordinary refusals and questions, since trying again could create a second session (R-Q8HQG).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum LaunchNotice {
+    NotStarted,
+    MayStillStart,
+    ReplacementStarted,
+    EnvironmentUnknown,
+}
+
+impl LaunchNotice {
+    /// Stable across renames and across a change of which form the button opens.
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::NotStarted => "LaunchNotStarted",
+            Self::MayStillStart => "LaunchMayStillStart",
+            Self::ReplacementStarted => "ReplacementStarted",
+            Self::EnvironmentUnknown => "EnvironmentLaunchUnknown",
+        }
+    }
+}
+
+/// The outcome of starting a new session (including a Clone) says nothing about an existing
+/// session. Replace and Restart both act on one, with different risks if the reply is lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchAction {
+    Start,
+    Replace,
+    Restart,
+}
+
+/// A quick launch can need more input without anything having failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaitingReason {
+    Refused,
+    Question,
+    MoreChoices,
+}
+
+/// The newest form and how many more wait behind it. Only the kind identifies the banner for posting and
+/// dismissal. Opening that form or renaming its session can change the content without changing the identity.
+#[derive(Debug)]
+pub struct WaitingLaunch {
+    pub(crate) kind: LaunchNotice,
+    pub(crate) action: LaunchAction,
+    pub(crate) reason: WaitingReason,
+    pub(crate) name: Option<HostText>,
+    pub(crate) more: usize,
+}
+
+/// Inspect the shared notice in launcher and template tests. A question and a refusal have the same
+/// identity, so checking for membership alone wouldn't tell which one the user was shown.
+#[cfg(test)]
+pub(crate) fn waiting_launch(cx: &App) -> Option<Rc<WaitingLaunch>> {
+    posted(cx).into_iter().find_map(|notice| match notice {
+        Notice::WaitingLaunch(launch) if launch.kind == LaunchNotice::NotStarted => Some(launch),
+        _ => None,
+    })
+}
+
+impl PartialEq for WaitingLaunch {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+    }
+}
+
+impl Eq for WaitingLaunch {}
+
+impl Hash for WaitingLaunch {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.kind.hash(state);
+    }
+}
+
+impl WaitingLaunch {
+    /// Quote a known session name in its own direction isolate. The unnamed fallback depends on whether a
+    /// session already exists, and on where in the sentence it goes.
+    fn subject(&self, words: HostSentence, fallback: &'static str) -> HostSentence {
+        match &self.name {
+            Some(name) => words.text("“").host(name).text("”"),
+            None => words.text(fallback),
+        }
+    }
+
+    /// What is known of the launch, without the count (R-AMCX3). In particular a lost Restart reply can look
+    /// like a refusal, so even an ordinary error can't tell the user the session didn't restart.
+    fn sentence(&self) -> HostSentence {
+        use LaunchAction::{Replace, Restart, Start};
+        let words = HostSentence::new(self.kind.id());
+        match self.kind {
+            LaunchNotice::NotStarted => match (self.reason, self.action) {
+                (WaitingReason::Question, action) => {
+                    let (fallback, verb) = match action {
+                        Start => ("a new session", "starting"),
+                        Replace => ("the session", "replacing"),
+                        Restart => ("the session", "restarting"),
+                    };
+                    self.subject(words.text(format!("Answer a question before {verb} ")), fallback)
+                        .text(".")
+                }
+                (WaitingReason::MoreChoices, _) => self
+                    .subject(words.text("Finish choosing settings before starting "), "a new session")
+                    .text("."),
+                (WaitingReason::Refused, Start) => {
+                    let words = self.subject(words, "Session").text(" didn't start.");
+                    if self.name.is_some() {
+                        words
+                    } else {
+                        words.text(
+                            " Open the session launcher to see why — your settings are still there.",
+                        )
+                    }
+                }
+                (WaitingReason::Refused, Replace) => self
+                    .subject(words.text("Couldn't replace "), "the session")
+                    .text("."),
+                (WaitingReason::Refused, Restart) => self
+                    .subject(words.text("There was a problem restarting "), "the session")
+                    .text("."),
+            },
+            LaunchNotice::MayStillStart if self.name.is_none() && self.action == Start => {
+                words.text("The host didn't confirm that the session started, so it may still come up. Check \
+                            the session list before trying again, or open the session launcher to see the details.")
+            }
+            LaunchNotice::MayStillStart => {
+                let verb = match self.action {
+                    Start => "started",
+                    Replace => "was replaced",
+                    Restart => "restarted",
+                };
+                self.subject(words.text("The host didn't confirm that "), "the session")
+                    .text(format!(" {verb}. Check the session list before trying again."))
+            }
+            LaunchNotice::ReplacementStarted => {
+                let words = self.subject(words.text("The new session started, but "), "the old one")
+                    .text(" may still be there.");
+                if self.name.is_some() {
+                    words
+                } else {
+                    words.text(" Open the session launcher to see the details.")
+                }
+            }
+            LaunchNotice::EnvironmentUnknown => {
+                let words = words.text("Farhelm couldn't tell whether the new sandbox or container");
+                if self.name.is_some() {
+                    self.subject(words.text(" for "), "")
+                        .text(" finished starting. Check Hosts before trying again.")
+                } else {
+                    words.text(" finished starting. Check Hosts before trying again — your settings are still in \
+                                the session launcher.")
+                }
+            }
+        }
+    }
+
+    /// The button leads to a draft, but inviting a retry would be wrong if a session might already be running.
+    pub(crate) fn help(&self) -> &'static str {
+        match (self.kind, self.reason, self.action) {
+            (LaunchNotice::NotStarted, WaitingReason::Question, _) => {
+                "Reopen the session launcher to answer the question"
+            }
+            (LaunchNotice::NotStarted, WaitingReason::MoreChoices, _) => {
+                "Reopen the session launcher to finish choosing settings"
+            }
+            (LaunchNotice::NotStarted, WaitingReason::Refused, LaunchAction::Start) => {
+                "Reopen the session launcher with your settings to see why it didn't start"
+            }
+            (LaunchNotice::NotStarted, WaitingReason::Refused, LaunchAction::Replace) => {
+                "Reopen the session launcher to see why the session couldn't be replaced"
+            }
+            _ => "Reopen the session launcher to see what happened",
         }
     }
 }
@@ -723,6 +859,28 @@ pub fn post(notice: Notice, cx: &mut App) {
             notices.post_sequence += 1;
             notices.posted.push((notices.post_sequence, notice));
             cx.notify();
+        });
+    }
+}
+
+/// A rename or a change of which form waits first is no new post. Preserve the position and sequence
+/// (so the stack doesn't scroll), and never put back a notice the user dismissed.
+pub(crate) fn update_if_posted(next: WaitingLaunch, cx: &mut App) {
+    if let Some(notices) = entity(cx) {
+        notices.update(cx, |notices, cx| {
+            for (_, notice) in &mut notices.posted {
+                if let Notice::WaitingLaunch(shown) = notice
+                    && shown.kind == next.kind
+                    && (shown.name != next.name
+                        || shown.more != next.more
+                        || shown.action != next.action
+                        || shown.reason != next.reason)
+                {
+                    *shown = Rc::new(next);
+                    cx.notify();
+                    break;
+                }
+            }
         });
     }
 }

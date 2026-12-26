@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (24)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (26)
 - [Launch templates](#launch-templates) (21)
-- [Launcher](#launcher) (51)
+- [Launcher](#launcher) (50)
 - [Notifications and feedback](#notifications-and-feedback) (14)
 - [Prompts and forms](#prompts-and-forms) (29)
 - [Requests and approvals](#requests-and-approvals) (7)
@@ -1194,10 +1194,6 @@
 - [`permission-help-names-wrong-docs-section.md`](permission-help-names-wrong-docs-section.md) — `permission_help`
   (`permission/words.rs:118`) points to "About permission modes" in the docs, where the section is called "Permission
   modes".
-
-- [`restart-with-form-names-no-session.md`](restart-with-form-names-no-session.md) — The Restart with form is titled
-  only 'Restart session' and shows agent, host and folder. Opened later from a notice, it looks the same for two
-  sessions of one agent in one folder.
 
 - [`wake-pill-shows-no-elapsed-time.md`](wake-pill-shows-no-elapsed-time.md) — A launch that first resumes a suspended
   sandbox or container shows one fixed line for a wait that can pass two minutes, with no elapsed time, no session name

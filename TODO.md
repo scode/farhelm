@@ -52,16 +52,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Move keyboard focus to a harmless control when "Keep sessions running" disappears.** When a focused **Keep sessions
-  running** button vanishes after lingering turns on — and the user has not already moved focus elsewhere — move
-  keyboard focus to a safe, non-launching, non-side-effecting control instead of falling back to the nearest button:
-  **More options** on the Agent tab of New session, a harmless non-launching control on the Command tab (not Cancel,
-  since a stray Enter discards the draft), and **Refresh** in Settings → Containers (instead of falling onto a leftover
-  container's Delete button or the next host's logout-setting button). Fix both places in one small standalone change
-  following the focus rule the launcher already uses for a Settings button that disappears (R-9BKQW, R-RW94D). From
-  plans `warn-sessions-end-at-logout` and `sandbox-setup-recovers`. Plan:
-  `plans/queue/menu-escape-focus-and-waiting-forms.md`.
-
 - **Show a persistent note when a reconnect cuts off a stop, setting change, `/clear`, or queued-message take-back.**
   Plan this after `stop-first-then-clear` and `keep-typed-messages` land. Whenever any reconnect — an ordinary network
   drop or an internal reattach — interrupts an unconfirmed stop, model/effort/mode setting change, `/clear`, or Escape
@@ -80,27 +70,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   unmentioned in a refusal after consecutive failed restarts with an unreachable process. After `keep-typed-messages`
   lands (or fold into it if revised before execution). From plans `direct-history-survives-restart` and
   `failed-restart-keeps-conversation`. Plan: `plans/queue/chat-reconnect-and-reload-warnings.md`.
-
-- **Ignore unmodified Escape and Enter briefly after any menu closes by itself.** Whenever an auto-closing menu
-  (session, group, marked-session, right-click context, or host menu, on both Mac and Linux) closes on its own and
-  returns keyboard focus to a session, ignore unmodified Escape and Enter presses for half a second unless another key
-  or click happens first. From plan `menus-act-on-what-you-chose`. Plan:
-  `plans/queue/menu-escape-focus-and-waiting-forms.md`.
-
-- **Keep a reopened waiting launch form's pending confirmation visible while another launch is busy.** When reopening a
-  waiting launch form that already holds a pending confirmation (running without permission checks or creating a billed
-  sandbox) while another launch is starting, keep the confirmation visible so the user can see why the first launch
-  stopped, disable its launch-starting buttons with the same wait message as the Launch button (keeping Cancel active),
-  and re-enable them once the busy launch ends so one click starts the session — never queuing consent to run
-  automatically later. From plan `menus-act-on-what-you-chose`. Plan:
-  `plans/queue/menu-escape-focus-and-waiting-forms.md`.
-
-- **Name the original session in "Replace session" and "Restart session" forms and the shared waiting notice.** Make
-  **Replace session** and **Restart session** forms — and the shared waiting notice that reopens waiting launch forms —
-  clearly name the original session they will replace or restart so multiple waiting forms cannot be confused. Addresses
-  `review_feedback_queue/restart-with-form-names-no-session.md` and coordinates with
-  `review_feedback_queue/launch-notice-calls-question-a-failure.md`. From plan `menus-act-on-what-you-chose`. Plan:
-  `plans/queue/menu-escape-focus-and-waiting-forms.md`.
 
 - **Reword the OMP post-restore notification when the conversation reporter cannot be verified.** Whenever Farhelm has
   no verification record for the conversation reporter an OMP session started with (such as after restoring an older

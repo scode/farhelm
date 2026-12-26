@@ -163,8 +163,9 @@ LAUNCHER_CLONE = "Clone session: type an agent, host, folder, model or name…"
 # The rail notices panel's summary under its "Notifications" header, drawn only while the panel is open (step 66).
 NOTICES_SUMMARY = "About your hosts and Farhelm"
 
-# The launcher's summary in its Replace with mode, what step 69 waits on to know Replace with… opened it.
-REPLACE_WITH_SUMMARY = "Start a new session, then delete the current one"
+# The launcher's summary in its Replace with mode after the quoted title of the session it replaces, what step 69 waits
+# on to know Replace with… opened it.
+REPLACE_WITH_SUMMARY = " — start a new session, then delete the old one"
 
 # A row only the open Keyboard shortcuts overview draws: the oracle for it open and closed (step 65).
 SHORTCUTS_ROW = "Begin launch sequence"
@@ -2097,9 +2098,9 @@ class Smoke(unittest.TestCase):
         opens from the helm's live row of that session. Neither may start or replace a session by being opened.
         Specified, with this step's own session open (titled with a per-run stamp): a click on Replace's caret opens its
         menu (its "Start a fresh conversation" header), and a click on its Replace with… opens the launcher in its
-        Replace with mode ("Start a new session, then delete the current one"); Escape closes it; a click on the header's
-        Clone opens the launcher with the session's title in its Name field; Escape closes it, and the helm lists the
-        same sessions as before."""
+        Replace with mode (its summary ends with "start a new session, then delete the old one"); Escape closes it; a
+        click on the header's Clone opens the launcher with the session's title in its Name field; Escape closes it, and
+        the helm lists the same sessions as before."""
         stamp = uuid.uuid4().hex[:8]
         fixtures = json.loads((RUN / "run.json").read_text())["binaries"]["fixtures"]
         title = f"Header launcher {stamp}"

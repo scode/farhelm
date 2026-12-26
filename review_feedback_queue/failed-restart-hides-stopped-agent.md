@@ -24,8 +24,8 @@ All in `crates/farhelm-supervisor/src/service/core/`. Errors after the old agent
 Good wording is already nearby: "the agent's processes were stopped, but …; try again" (`direct_agents.rs`, about 3646)
 and "this session's agent, now stopped, was not restarted; restart it again once Farhelm is running" (`restart_seed` in
 `host_restart.rs`). The texts reach the app unchanged. Through Restart with, the launcher shows "Restart error." in
-front of them. If the user had moved on, a notice says "Session didn't start" and does not say which session, or that
-its agent was stopped (`crates/gui/farhelm-gui/src/notices.rs:71-75`).
+front of them. If the user had moved on, a notice says "There was a problem restarting" and names the session, but does
+not say that its agent was stopped.
 
 A fix starts every failure after the stop with one sentence: "The agent was stopped, but the new one could not be
 started (<cause>). Its conversation is kept. Try Restart again." Recording an outcome that names the failed restart
