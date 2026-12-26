@@ -86,7 +86,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   since a stray Enter discards the draft), and **Refresh** in Settings → Containers (instead of falling onto a leftover
   container's Delete button or the next host's logout-setting button). Fix both places in one small standalone change
   following the focus rule the launcher already uses for a Settings button that disappears (R-9BKQW, R-RW94D). From
-  plans `warn-sessions-end-at-logout` and `sandbox-setup-recovers`.
+  plans `warn-sessions-end-at-logout` and `sandbox-setup-recovers`. Plan:
+  `plans/queue/menu-escape-focus-and-waiting-forms.md`.
 
 - **Keep host setup and automatic Update warnings visible after the host row closes.** Any host setup or automatic
   Update that finishes with a warning — not only a refused logout-survival check — should leave a persistent,
@@ -94,7 +95,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   restarting Farhelm until fixed or dismissed (without nagging on every later Update once dismissed, while remaining
   inspectable in Hosts), and show the administrator's command when the row is opened. Also stop repeating the same
   setup-warning paragraph twice inside an opened host row. Addresses
-  `review_feedback_queue/host-setup-warning-hidden-after-success.md`. From plan `warn-sessions-end-at-logout`.
+  `review_feedback_queue/host-setup-warning-hidden-after-success.md`. From plan `warn-sessions-end-at-logout`. Plan:
+  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
 
 - **Preserve confirmed container-host logout warnings across unreadable checks and bind "Keep sessions running" to the
   shown machine and account.** Once Farhelm confirms a container host will end sessions at logout, an unreadable
@@ -102,13 +104,15 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   on success — and should tell the user Farhelm could not verify whether the change took effect (while hosts whose
   setting has never been readable stay quiet). Also bind **Keep sessions running** to the specific machine and user
   account whose warning was shown so an unused host entry repointed after the probe cache expires refreshes the warning
-  and asks again instead of changing the replacement account silently. From plan `warn-sessions-end-at-logout`.
+  and asks again instead of changing the replacement account silently. From plan `warn-sessions-end-at-logout`. Plan:
+  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
 
 - **Keep Codex API credentials intact during a sandbox setup rerun after a failed take-over.** When Farhelm clears its
   delivered-credential record before attempting a take-over, keep remembering that Codex credentials were delivered
   there (forgetting only Claude and GitHub delivery stamps, matching how lost replies and post-update sweeps already
   work) so a follow-up setup rerun leaves an existing shared credentials file alone while the next full connection to
-  the supervisor still updates or removes both agents' credentials. From plan `removed-credentials-stay-removed`.
+  the supervisor still updates or removes both agents' credentials. From plan `removed-credentials-stay-removed`. Plan:
+  `plans/queue/credential-delivery-follow-ups.md`.
 
 - **Decouple API credential failures from GitHub token changes, and warn and retry on failed temporary-copy cleanup
   during sandbox and container credential replacements.** Across sandboxes, containers, and ordinary SSH hosts, a
@@ -119,20 +123,21 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   replacing a credential file on a sandbox or container (including removing only Claude's or Codex's token while keeping
   the other, or rotating a GitHub token), apply the replacement, warn if an old temporary copy could not be removed, and
   retry cleanup on reconnect to match ordinary SSH hosts (keeping GitHub CLI helper setup out of retry loops if simple).
-  From plan `removed-credentials-stay-removed`.
+  From plan `removed-credentials-stay-removed`. Plan: `plans/queue/credential-delivery-follow-ups.md`.
 
 - **Reword the error shown when Farhelm cannot save its pre-take-over cleanup note.** Replace the generic
   credential-delivery storage error on this specific failure (with user-facing wording review) so it says plainly that
   this take-over attempt stopped before contacting the host because Farhelm could not save its local cleanup note, and
   that Retry (or another connection attempt) will go ahead with the take-over using the existing confirmation until
   Farhelm restarts — without claiming an earlier lost-reply attempt never reached the host. From plan
-  `removed-credentials-stay-removed`.
+  `removed-credentials-stay-removed`. Plan: `plans/queue/credential-delivery-follow-ups.md`.
 
 - **Run the one-time post-update sweep for leftover temporary credential copies on ordinary SSH hosts.** Give ordinary
   SSH hosts the same one-time check the next time they connect after updating, removing any leftover temporary
   credential copies over the existing supervisor connection without running host setup or changing personal Git or agent
   settings, and retrying on reconnect if cleanup fails. Update the draft release note to drop the SSH-host exception if
-  this ships in the same release. From plan `removed-credentials-stay-removed`.
+  this ships in the same release. From plan `removed-credentials-stay-removed`. Plan:
+  `plans/queue/credential-delivery-follow-ups.md`.
 
 - **Show a persistent note when a reconnect cuts off a stop, setting change, `/clear`, or queued-message take-back.**
   Plan this after `stop-first-then-clear` and `keep-typed-messages` land. Whenever any reconnect — an ordinary network
@@ -142,7 +147,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   setting change, or `/clear`, say the action may not have gone through (or preserve any definite refusal that arrived);
   for a queued-message take-back, say plainly whether the message is still queued or has already gone to the agent.
   Never retry automatically and never turn an interrupted take-back into a stop for another turn. From plan
-  `chat-answers-match-the-screen`.
+  `chat-answers-match-the-screen`. Plan: `plans/queue/chat-reconnect-and-reload-warnings.md`.
 
 - **Temporarily narrow the displayed sidebar in narrow windows so the whole session pane fits.** When the window is too
   narrow for the saved sidebar width plus the 320 px session pane, clamp the displayed sidebar width down to its 296 px
@@ -151,7 +156,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   keyboard resizing from the displayed width. Keep the existing permission-button visibility check as a backstop, and
   leave the planned Immediate work sharing the 0.4-second lockout pause and redraw guard between permission buttons and
   question forms unchanged. Updates the horizontal-scrolling rule in `CONTRACT/desktop-chrome-and-ui.md` and addresses
-  `review_feedback_queue/wide-sidebar-hides-terminal.md`. From plan `chat-answers-match-the-screen`.
+  `review_feedback_queue/wide-sidebar-hides-terminal.md`. From plan `chat-answers-match-the-screen`. Plan:
+  `plans/queue/sidebar-width-drag-and-read-state.md`.
 
 - **Refuse plain chat Restart and ended-launch mismatches with both conversation IDs for "Restart with…".** Whenever
   Farhelm saw an unsaved conversation ID on an ended chat agent during catch-up (such as after a failed Delete or a
@@ -161,6 +167,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   the ended-previous-launch mismatch refusal (`read_newest_settled_host`) so it honestly explains that the previous
   launch was in a different unsaved conversation and names both IDs for **Restart with…**, reserving "cannot be
   recorded, so it cannot be resumed" for genuinely unrecordable IDs. From plan `failed-restart-keeps-conversation`.
+  Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
 
 - **Reword refused chat Restart history-read errors to drop "terminal host" and mention Delete when retries keep
   failing.** Across every connection failure while reading an old chat run's history (failing to connect, timing out,
@@ -171,7 +178,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   sentence that if retrying keeps failing, the user can try deleting the session — explaining that deleting removes the
   session and the conversation history shown in Farhelm while leaving the agent's own copy on disk intact, without
   promising Delete will succeed, and omitting Delete whenever Farhelm already knows Delete is blocked. From plan
-  `failed-restart-keeps-conversation`.
+  `failed-restart-keeps-conversation`. Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
 
 - **Keep reload warnings across subsequent failed Restarts and check consecutive-failed-restart waiting-message cases.**
   Keep warnings carried into or emitted during an interrupted or failed conversation reload below the Restart divider
@@ -180,7 +187,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   without duplicating partial replay text). Also check the rare cases where a submitted prompt waiting to be sent can go
   unmentioned in a refusal after consecutive failed restarts with an unreachable process. After `keep-typed-messages`
   lands (or fold into it if revised before execution). From plans `direct-history-survives-restart` and
-  `failed-restart-keeps-conversation`.
+  `failed-restart-keeps-conversation`. Plan: `plans/queue/chat-reconnect-and-reload-warnings.md`.
 
 - **Coordinate Tensorlake sandbox snapshot deletion with recipe saves on this helm.** Across every Tensorlake sandbox
   cleanup path (deleting a sandbox host in Hosts, deleting a leftover under Sandboxes not on this helm, and automatic
@@ -188,7 +195,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   without holding locks across network calls or blocking unrelated saves: if a recipe is saved before deletion claims a
   snapshot, spare that snapshot; if deletion has already claimed it (including while a delete request is in flight or
   timed out with an uncertain outcome), refuse the save with an explanation and keep the user's edits intact. From plan
-  `deletes-spare-what-you-use`.
+  `deletes-spare-what-you-use`. Plan: `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
 
 - **Skip reading recipes when a Tensorlake sandbox has no snapshots and narrow stored-recipe reads.** Before reading
   saved recipes during Tensorlake sandbox cleanup, check Tensorlake's snapshot list and skip recipe reads whenever the
@@ -196,49 +203,49 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   operation needs — recipe names only when recognizing build sandboxes or starting sessions, and recipe settings rather
   than past build records when checking snapshot bases — while continuing to refuse deleting actual snapshots and
   keeping the host listed whenever a sandbox has snapshots and any recipe's settings cannot be read (do not guess by
-  scanning raw unreadable text for snapshot IDs). From plan `deletes-spare-what-you-use`.
+  scanning raw unreadable text for snapshot IDs). From plan `deletes-spare-what-you-use`. Plan:
+  `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
 
 - **Spare recipe-base snapshots during automatic cleanup of temporary Tensorlake build sandboxes.** Give automatic
   cleanup of temporary Tensorlake build and preparation sandboxes the same rule as deleting any other Tensorlake
   sandbox: spare any snapshot that a recipe on this helm uses as its base, while continuing to refuse recipes based
-  directly on snapshots Farhelm itself built and manages as build outputs. From plan `deletes-spare-what-you-use`.
-
-- **Run a one-off live Tensorlake check on named images and manual snapshots.** Using throwaway resources on a real
-  Tensorlake account, test (1) whether deleting a snapshot breaks creating a fresh sandbox from a named image registered
-  from that snapshot (or causes Tensorlake to refuse deleting the snapshot), and (2) whether manually taken snapshots
-  still report their source sandbox after the sandbox stops. Open a code follow-up only if the check confirms a real
-  breakage, refusal, or discrepancy. From plan `deletes-spare-what-you-use`.
+  directly on snapshots Farhelm itself built and manages as build outputs. From plan `deletes-spare-what-you-use`. Plan:
+  `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
 
 - **Say "a recipe on this helm" in every Tensorlake sandbox delete confirmation and pre-creation note.** Add "on this
   helm" to the remaining Tensorlake sandbox delete confirmations (deleting a sandbox host, deleting the last session in
   a sandbox, and bulk deletion) and to the note shown before creating a new Tensorlake sandbox, matching the phrasing
   already used under Sandboxes not on this helm. Do this directly without waiting for
   `review_feedback_queue/delete-question-hides-other-computers-sandbox.md`. From plan `deletes-spare-what-you-use`.
+  Plan: `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
 
 - **Keep the currently open session read on screen while Farhelm records its new output.** Treat new output on the
   currently open session as read locally as soon as the automatic read mark is dispatched (synchronously on the store
   push before redraw) until the helm confirms or refuses it, so the open session never briefly flips to unread and its
   sidebar menu stays open alongside a steady unread dot and header status line. Keep the helm authoritative if recording
   fails, and keep an explicit **Mark unread** sticking until the user leaves and returns or new output arrives. From
-  plan `menus-act-on-what-you-chose`.
+  plan `menus-act-on-what-you-chose`. Plan: `plans/queue/sidebar-width-drag-and-read-state.md`.
 
 - **Ignore unmodified Escape and Enter briefly after any menu closes by itself.** Whenever an auto-closing menu
   (session, group, marked-session, right-click context, or host menu, on both Mac and Linux) closes on its own and
   returns keyboard focus to a session, ignore unmodified Escape and Enter presses for half a second unless another key
-  or click happens first. From plan `menus-act-on-what-you-chose`.
+  or click happens first. From plan `menus-act-on-what-you-chose`. Plan:
+  `plans/queue/menu-escape-focus-and-waiting-forms.md`.
 
 - **Keep a reopened waiting launch form's pending confirmation visible while another launch is busy.** When reopening a
   waiting launch form that already holds a pending confirmation (running without permission checks or creating a billed
   sandbox) while another launch is starting, keep the confirmation visible so the user can see why the first launch
   stopped, disable its launch-starting buttons with the same wait message as the Launch button (keeping Cancel active),
   and re-enable them once the busy launch ends so one click starts the session — never queuing consent to run
-  automatically later. From plan `menus-act-on-what-you-chose`.
+  automatically later. From plan `menus-act-on-what-you-chose`. Plan:
+  `plans/queue/menu-escape-focus-and-waiting-forms.md`.
 
 - **Name the original session in "Replace session" and "Restart session" forms and the shared waiting notice.** Make
   **Replace session** and **Restart session** forms — and the shared waiting notice that reopens waiting launch forms —
   clearly name the original session they will replace or restart so multiple waiting forms cannot be confused. Addresses
   `review_feedback_queue/restart-with-form-names-no-session.md` and coordinates with
-  `review_feedback_queue/launch-notice-calls-question-a-failure.md`. From plan `menus-act-on-what-you-chose`.
+  `review_feedback_queue/launch-notice-calls-question-a-failure.md`. From plan `menus-act-on-what-you-chose`. Plan:
+  `plans/queue/menu-escape-focus-and-waiting-forms.md`.
 
 - **Mention disabled container templates and cleared recent container setups in Adopt warnings.** Update the shared
   Adopt warning wording used in both the Adopt menu help text and host-mismatch notices so hosts that can run containers
@@ -246,14 +253,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   disables any container templates using that host and clears its recent container setups. Note related open queue items
   `review_feedback_queue/adopt-breaks-templates-and-recents.md` and
   `review_feedback_queue/adopt-drops-sessions-without-asking.md` when planning. From plan
-  `trust-stays-with-its-machine`.
+  `trust-stays-with-its-machine`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
 - **Show "on an unavailable host" and real container host names in template summaries.** Everywhere a container
   template's destination phrase appears (the template list, quick launch picker, and new-session launcher), display an
   unavailable or removed container host plainly as "on an unavailable host" instead of "on host 0", and pass the current
   host list into template summaries so working container hosts show their actual names instead of internal host numbers.
   Addresses `review_feedback_queue/container-template-summary-shows-host-number.md`. From plan
-  `trust-stays-with-its-machine`.
+  `trust-stays-with-its-machine`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
 - **Scope short Tailscale host names to your own tailnet and guide unmatched-name fixes.** Resolve short Tailscale host
   names only to machines belonging to your own tailnet, requiring the full Tailscale name or Tailscale IP for machines
@@ -261,27 +268,27 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   short name matches only a shared machine, without adding an opt-in or confirmation prompt. Alongside this, add careful
   replacement-name guidance to unmatched Tailscale host refusals: explain where to find Tailscale's assigned name or IP
   and surface candidate machines reporting the old name for the user to verify, without ever connecting automatically.
-  From plan `trust-stays-with-its-machine`.
+  From plan `trust-stays-with-its-machine`. Plan: `plans/queue/tailscale-short-name-scoping.md`.
 
 - **Disable container templates when settings import strips a self-matching host's identity.** When importing a settings
   bundle strips a remote container host entry's recorded Farhelm installation identity because that entry matched this
   computer, disable container templates pointing at that stripped entry (matching how import already strips that entry's
   permissions, saved credentials, and tunnels). Leave container templates enabled for imported hosts that never had a
   recorded identity, such as container hosts without Farhelm installed or hosts never connected before export. From plan
-  `trust-stays-with-its-machine`.
+  `trust-stays-with-its-machine`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
 - **Disable container templates when a container host without Farhelm changes machine or user account.** On a container
   host over SSH without Farhelm installed, when Farhelm detects a different Linux machine or user account at that
   address while no containers or images remain there, disable that host's container templates and clear its recent
   container setups (written durably at FULL sync, bumping the feed), matching Adopt. From plan
-  `trust-stays-with-its-machine`.
+  `trust-stays-with-its-machine`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
 - **Reword the OMP post-restore notification when the conversation reporter cannot be verified.** Whenever Farhelm has
   no verification record for the conversation reporter an OMP session started with (such as after restoring an older
   backup or an unrecorded launch), state plainly that Farhelm cannot verify the session's conversation reporter and can
   no longer follow conversation switches instead of blaming an older version — keeping the existing Restart and
   **Replace with…** guidance and reserving the older-version wording for when Farhelm actually sees an older reporter.
-  From plan `restored-backup-keeps-newer-work`.
+  From plan `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
 
 - **Narrow unreadable past-launches folder failures, recover automatically, ask before Restart stops a working recovered
   chat agent, and tighten the two weak safety tests.** When a host's past-launches folder is unreadable at startup, keep
@@ -292,7 +299,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   same follow-up, tighten the two weak safety tests added in `#6182` (`assert_shows_unread_launch` in
   `crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs` and its refusal sibling) so they verify Stop and
   Restart refusals too (not just Delete) and confirm the intended refusal step actually ran. From plan
-  `restored-backup-keeps-newer-work`.
+  `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
 
 - **Write launch and tab records durably, clear pre-reboot damage automatically, and add a warned force-delete override
   for stuck sessions.** Ship prevention first: write terminal, direct-agent, session, and terminal-tab launch records
@@ -305,19 +312,20 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   everything Farhelm can safely identify via scopes and session/tab markers without guessing unidentified processes, and
   sharing the warn-and-confirm override mechanism with other wedged sessions that currently refuse deletion (such as
   `review_feedback_queue/hung-exited-chat-session-undeletable.md`). From plans `restored-backup-keeps-newer-work` and
-  `tab-closes-ask-and-report`.
+  `tab-closes-ask-and-report`. Plan: `plans/queue/durable-launch-records-and-force-delete.md`.
 
 - **Reuse verified post-restore chat agents at startup instead of probing twice and keeping stale status.** When startup
   discovers a newer directly integrated chat agent after a restored backup, pass that already-verified host straight
   through instead of discarding it and probing the same socket a second time, drop the backup's old status immediately,
   show the session as unknown until the newer agent reports its status, and retry the connection automatically without
-  requiring a service restart. From plan `restored-backup-keeps-newer-work`.
+  requiring a service restart. From plan `restored-backup-keeps-newer-work`. Plan:
+  `plans/queue/post-restore-recovery-follow-ups.md`.
 
 - **Advance each Restart's launch number past any surviving launch files on disk.** When Restart starts a new run of a
   session, choose a launch number higher than the highest number used by any surviving launch file left on disk for that
   session (not only `.host` files), without modifying the session's current run or status beforehand. Keep sequential
   launch numbers rather than switching to random identifiers so upgrade-compatible recovery ordering stays intact. From
-  plan `restored-backup-keeps-newer-work`.
+  plan `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
 
 - **Return keyboard focus safely to the underlying dialog when a focused approval card disappears.** Plan this after
   `screen-readers-reach-controls` lands. Whenever a focused control on an approval card disappears over an open dialog —
@@ -325,7 +333,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   request expired, or another request replaced it — return keyboard focus to the dialog's prior control (or its safe
   default answer if that control is gone or destructive) instead of falling back to whichever button sits closest on
   screen. Handle the underlying dialog closing first cleanly, and test all four cases against a real destructive
-  confirmation dialog. From plan `card-presses-hit-their-target`.
+  confirmation dialog. From plan `card-presses-hit-their-target`. Plan:
+  `plans/queue/approval-card-focus-and-shortcut.md`.
 
 - **Let a confirmed Delete of an ended session end a known-process frozen terminal tab directly.** When a confirmed
   Delete covers open tabs, the session's agent is confirmed ended, and Farhelm knows which running program holds a
@@ -337,7 +346,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   change (`product-council/decisions/2026-12-25-deletes-finish-or-say-why-review.md`, Q1), revising the 2026-12-24
   ruling to keep refusing Delete after a supervisor restart. Settle
   `review_feedback_queue/failed-chat-delete-ends-unreadable-tab.md` in the same plan so failed-chat Delete and
-  ended-session Delete share one consistent rule. From plan `deletes-finish-or-say-why`.
+  ended-session Delete share one consistent rule. From plan `deletes-finish-or-say-why`. Plan:
+  `plans/queue/close-and-delete-frozen-shell-tabs.md`.
 
 - **Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in the Notifications
   bell.** Whenever Stop, Restart, Rename, or session creation (including Clone and **Restart with…**; consider folding
@@ -346,7 +356,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   session, and reason, and distinguishing a known failure from an unconfirmed outcome. Update their 20-second timeout
   messages to point to Notifications and retire stale "still being carried out" lines on the session once settled.
   Addresses `review_feedback_queue/late-restart-launch-failure-only-logged.md` and
-  `review_feedback_queue/timed-out-action-line-never-settles.md`. From plan `deletes-finish-or-say-why`.
+  `review_feedback_queue/timed-out-action-line-never-settles.md`. From plan `deletes-finish-or-say-why`. Plan:
+  `plans/queue/late-action-bell-notifications.md`.
 
 - **Persist every left-behind checkout notice from Delete and Replace in the Notifications bell.** Save every "checkout
   was not archived" notice from Delete and Replace in the Notifications bell — whether the reply was timely, late, or
@@ -354,7 +365,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   for immediate visibility and avoiding duplicate entries for the same outcome. Dismissing the inline banner must never
   delete the saved bell copy (mark the matching bell entry read instead so it stays in history without re-alerting).
   Addresses `review_feedback_queue/delete-notice-band-drops-left-behind-paths.md`. From plan
-  `deletes-finish-or-say-why`.
+  `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
 
 - **Post a Notifications bell notice when an approved background sandbox or container launch fails with no waiting
   requester.** Whenever an approved agent-requested sandbox or container launch fails in the background, no requester is
@@ -362,27 +373,27 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   the 30-minute wait expired), and cleanup cleanly removed the environment so no failed host entry remains in Hosts,
   post a notice in the Notifications bell naming the recipe, launch destination, failure reason, and that the
   environment was removed. Keep failed-cleanup environments listed in Hosts as today. From plan
-  `deletes-finish-or-say-why`.
+  `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
 
 - **Record and display the real move error in Checkout Trash when background removal setup fails.** When Delete moves a
   discarded checkout into Checkout Trash inside a kept sandbox or container and the immediate move aside for background
   removal fails, record and display the actual failure reason in Checkout Trash and in any trash notice generated for
   the Notifications bell instead of the generic "background removal is unavailable" text, updating that reason if a
-  later Retry fails. From plan `deletes-finish-or-say-why`.
+  later Retry fails. From plan `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
 
 - **Show the 20-second "Delete is still running" notice on slow sandbox and container session Deletes.** Stop discarding
   the 20-second "still running; Notifications will say why" reply for slow sandbox and container session Deletes
   (including bulk deletion) so the session row and header keep showing a neutral in-progress notice until the session
   leaves the list, its host reads as being deleted, or another action starts, rather than snapping back to looking
   normal and usable. Addresses `review_feedback_queue/slow-environment-session-delete-goes-quiet.md`. From plan
-  `deletes-finish-or-say-why`.
+  `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
 
 - **Report late failures of deleting a whole sandbox or whole container in Notifications or Hosts.** When deleting a
   whole sandbox or container (from a session Delete or from Hosts) fails after the 20-second reply bound before the
   environment is sealed, surface the failure in the Notifications bell or on the host row in Hosts instead of returning
   the host to looking ordinary with the reason only in logs, and update the specs that currently accept that log-only
   gap. Addresses `review_feedback_queue/late-whole-environment-delete-failure-only-logged.md`. From plan
-  `deletes-finish-or-say-why`.
+  `deletes-finish-or-say-why`. Plan: `plans/queue/delete-trash-and-bell-notices.md`.
 
 - **Let Close end a verified unresponsive or frozen shell tab directly.** When a live shell tab stops answering and its
   contact loss is lasting, **Close** currently refuses even when Farhelm still holds the verified terminal-host process
@@ -390,13 +401,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   program belongs to it, using the same process-identity and cleanup safety checks **Delete** already uses so it never
   stops an unrelated process and the user does not have to delete a whole session with a working agent just to clear one
   tab. Keep refusing when the terminal cannot be verified. Pairs with the ended-session Delete frozen-tab follow-up.
-  From plans `deletes-finish-or-say-why` and `tab-closes-ask-and-report`.
+  From plans `deletes-finish-or-say-why` and `tab-closes-ask-and-report`. Plan:
+  `plans/queue/close-and-delete-frozen-shell-tabs.md`.
 
 - **Spell out hidden and direction-changing characters in New session's name field.** Match Clone, Replace with, New
   session's folder field, and the template editor so invisible and direction-changing characters are spelled out while
   editing New session's session name field while leaving an unedited name's original characters intact. Check whether
   New session's conversation ID field should do the same unless there is a deliberate reason to keep it raw. From plan
-  `folders-stay-with-their-machine`.
+  `folders-stay-with-their-machine`. Plan: `plans/queue/launcher-and-template-form-polish.md`.
 
 - **Keep Approvals ticked in Save as template across a same-default agent switch.** When the user chooses a safe
   approvals level (such as Guarded) and switches to another agent that shares that same default and keeps it selected on
@@ -404,19 +416,21 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   unticked, clear the tick when switching agents changes the displayed level, and never carry an agent's built-in YOLO
   default across agents. Decide during planning whether levels restored from Clone or Restart with should also keep the
   tick across a same-default switch or only hand-clicked choices should. From plan `folders-stay-with-their-machine`.
+  Plan: `plans/queue/launcher-and-template-form-polish.md`.
 
 - **Refuse saving a mismatched host and folder in Save as template after a machine change.** Apply the same
   machine-change check as Launch when opening Save as template from a form whose folder belongs to a previous machine
   (for example after a failed launch left the form open while the host was replaced), preventing the replacement host
   and old folder from being saved together until the user re-chooses the host or folder or unticks one of them. Keep an
   already-open Save as template panel anchored to the machine identity and folder it captured when it opened. From plan
-  `folders-stay-with-their-machine`.
+  `folders-stay-with-their-machine`. Plan: `plans/queue/launcher-and-template-form-polish.md`.
 
 - **Refuse downgrading a stopped host during Setup.** Give both Add host and rerunning a failed setup the same
   installed-version downgrade check on a stopped host that Update already performs: if a stopped host already has a
   newer Farhelm installed, change nothing, name both versions, and tell the user to update Farhelm on this computer
   first. Keep stopped-host owner checks out of Setup, matching Update and `R-QPEP8` (which already accepts that gap).
-  Closes `review_feedback_queue/setup-rerun-downgrades-silent-host.md`. From plan `host-updates-land-safely`.
+  Closes `review_feedback_queue/setup-rerun-downgrades-silent-host.md`. From plan `host-updates-land-safely`. Plan:
+  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
 
 - **Add the Mac restart step to both manual-removal error messages.** Update both Mac manual-removal refusals—when an
   installation is too old to update and when the command-line uninstaller cannot safely lock Farhelm's files—to explain
@@ -424,13 +438,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   reopening windows turned off, and without reopening Farhelm until removal is finished) before moving the app to the
   Trash. Share just that short Mac restart sentence between both messages while keeping the rest of each message
   tailored to its situation (keeping the restart step in the manual-removal fallback of the "too old" message and
-  keeping the wording `scripts/test-install-sh.sh` checks). From plan `host-updates-land-safely`.
-
-- **Keep raw SSH and remote host error text out of automatic-update local logs.** When an automatic host update fails
-  during pre-update checks, stop writing raw error text printed by SSH or the remote host into Farhelm's local log. Log
-  only safe details—which host, which step failed, and a safe failure category such as a timeout or exit status—while
-  keeping full error details visible in the app when you run Update yourself or check the host in Hosts. From plan
-  `host-updates-land-safely`.
+  keeping the wording `scripts/test-install-sh.sh` checks). From plan `host-updates-land-safely`. Plan:
+  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
 
 - **Ignore ordinary remote shell startup banners and explain remaining startup noise cleanly.** Ignore ordinary text
   printed by a remote host's shell startup files across host setup, updates, container-runtime checks, and ongoing
@@ -441,12 +450,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   ongoing session connections proves unexpectedly involved, ship the clearer errors first rather than holding everything
   back. Closes `review_feedback_queue/host-setup-probe-hides-hello-error.md`,
   `review_feedback_queue/startup-file-output-gives-protocol-error.md`, and
-  `review_feedback_queue/shell-greeting-reported-as-not-linux.md`. From plan `host-updates-land-safely`.
+  `review_feedback_queue/shell-greeting-reported-as-not-linux.md`. From plan `host-updates-land-safely`. Plan:
+  `plans/queue/ignore-remote-shell-startup-banners.md`.
 
 - **Clear the failed-uninstall automatic-update pause on Adopt.** When you choose Adopt to accept a replacement machine
   at a host's address, clear any automatic-update pause left behind by a failed uninstall on the previous machine. Keep
   the pause in place if Farhelm merely discovers the old installation is still running. From plan
-  `host-updates-land-safely`.
+  `host-updates-land-safely`. Plan: `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
 
 - **Refresh host connection state immediately when Update discovers an identity change.** When a user-started Update
   refuses because the host's machine identity changed, immediately refresh Farhelm's host connection state so Adopt
@@ -454,11 +464,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   same immediate refresh when a user-started Update or Setup discovers another Farhelm owns the host and advises Take
   over. Apply only to user-started runs so background automatic updates do not disturb a working connection, and keep
   Adopt confirming the replacement identity through the host connection itself. From plan `host-updates-land-safely`.
+  Plan: `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
 
 - **Surface failed host uninstalls outside the Hosts panel.** When an uninstall that already started fails while Hosts
   is closed, show a visible warning or notice leading back to that host's row instead of letting "Uninstalling" vanish
   silently from the sidebar. Decide at the same time what an uninstall whose outcome is unknown should show. Closes
-  `review_feedback_queue/failed-uninstall-reported-only-in-hosts.md`. From plan `host-updates-land-safely`.
+  `review_feedback_queue/failed-uninstall-reported-only-in-hosts.md`. From plan `host-updates-land-safely`. Plan:
+  `plans/queue/host-setup-update-and-uninstall-follow-ups.md`.
 
 - **Fix dangling colons and incomplete consequence wording in bulk confirmation rows and two titleless prompts.**
   Rewrite bulk Restart/Replace, Delete, and Stop confirmation rows together so every row is a complete sentence stating
@@ -469,46 +481,50 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Restart in the top bar and Replace on the interrupted session card. Closes
   `review_feedback_queue/bulk-delete-rows-end-mid-sentence.md` and resolves the dangling-colon part of
   `review_feedback_queue/restart-question-omits-what-stays.md` (close or narrow that entry depending on whether the
-  extra Restart context is included). From plan `always-ask-before-hidden-loss`.
+  extra Restart context is included). From plan `always-ask-before-hidden-loss`. Plan:
+  `plans/queue/bulk-action-prompts-and-marks.md`.
 
 - **Keep selection marks on sessions skipped while waiting their turn in bulk Restart/Replace.** When a session changes
   while waiting behind earlier sessions in a confirmed bulk Restart/Replace and Farhelm skips it with a "Try again"
   note, keep its selection mark—matching sessions that change while the confirmation dialog is open and matching bulk
   Stop's waiting skips—while preserving selection changes made while the batch runs. Align `R-Q4DVY`'s detail text with
   its summary ("Skipped rows keep their marks"). Leave failed-row mark clearing to
-  `review_feedback_queue/failed-bulk-rows-lose-their-marks.md`. From plan `always-ask-before-hidden-loss`.
+  `review_feedback_queue/failed-bulk-rows-lose-their-marks.md`. From plan `always-ask-before-hidden-loss`. Plan:
+  `plans/queue/bulk-action-prompts-and-marks.md`.
 
 - **Ask before closing a newly shown shell tab right after the previous shell tab exited on its own.** On both Mac and
   Linux, even when Skip session confirmations is turned on, ask once before closing the newly revealed shell tab when
   the previous shell tab disappeared on its own (for example after typing `exit`) and the close-tab shortcut is the very
   next input, while keeping consecutive closes fast when you closed the previous tab through Farhelm's own close
   shortcut or close button. Update Settings help to describe that distinction, and coordinate with
-  `review_feedback_queue/key-after-shell-exit-hits-next-terminal.md`. From plan `always-ask-before-hidden-loss`.
+  `review_feedback_queue/key-after-shell-exit-hits-next-terminal.md`. From plan `always-ask-before-hidden-loss`. Plan:
+  `plans/queue/shell-tab-numbers-guard-and-wording.md`.
 
 - **Isolate Grok's version check on Restart from login-shell background output.** Capture Grok's version-check output on
   its own channel after login-shell startup finishes so background programs started by the login shell cannot mix stray
   text into it and cause repeated false Grok 2.x refusals on Restart. Keep the strict version parser, size bound,
   exit-status check, and existing timeouts rather than loose regex matching or caching the shell environment. From plan
-  `restart-finds-the-conversation`.
+  `restart-finds-the-conversation`. Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
 
 - **Add a Copy conversation ID button to the dropped-Claude-conversation bell notification.** Carry the dropped
   conversation ID explicitly on the session notification and render a keyboard-accessible **Copy conversation ID**
   button in the bell list so you do not have to transcribe a 36-character ID before opening Restart with… closes the
   bell. Consider giving the bell's leftover-Podman warning the same copy control for its container IDs
-  (`review_feedback_queue/podman-warning-ids-cannot-be-copied.md`). From plan `restart-finds-the-conversation`.
+  (`review_feedback_queue/podman-warning-ids-cannot-be-copied.md`). From plan `restart-finds-the-conversation`. Plan:
+  `plans/queue/delete-trash-and-bell-notices.md`.
 
 - **Refuse an ordinary Restart while Farhelm is still retrying a failed read of a newer conversation.** When you press
   ordinary Restart (without picking a specific conversation under Restart with…), refuse before stopping the agent if
   Farhelm is still retrying a failed read of a newer conversation report for that session, instead of quietly stopping
   the new conversation and resuming an older saved one. Scope the refusal to failed-read retries within their bounded
   retry window so an un-timed waiting report cannot block Restart indefinitely. From plan
-  `restart-finds-the-conversation`.
+  `restart-finds-the-conversation`. Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
 
 - **Stop Settings and session-bar microphone menus from auto-continuing an idle kept recording.** Choosing a microphone
   in Settings or the session bar should only save your preferred microphone (and switch an already-live recording). Only
   the kept recording bar's own **Mic** button or **Continue** should start recording again on an idle kept recording.
   Update the product rule and test that currently expect Settings to restart an interrupted recording. From plan
-  `keep-dictated-speech`.
+  `keep-dictated-speech`. Plan: `plans/queue/dictation-kept-recording-follow-ups.md`.
 
 - **Ignore the second click of a double-click on kept-recording controls and distinguish Dismiss from Discard.** Ignore
   the second click of a double-click (`first_click_only(true)`) on **Discard**, **Send**, and **Continue** in the kept
@@ -516,31 +532,28 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   same spot is never deleted or sent by accident, while keeping a single deliberate Discard immediate. Also rename
   **Dismiss** on kept-recording window notices (for example to **Hide notice**) and visually separate it from
   **Discard** so hiding a notice is not confused with permanently deleting speech. From plan `keep-dictated-speech`.
+  Plan: `plans/queue/dictation-kept-recording-follow-ups.md`.
 
 - **Warn clearly when a kept dictation recording may be missing audio.** Reword the recovery message on the kept
   recording bar and window notice for recordings recovered after closing without a clean stop so it warns plainly that
   the ending may be missing (without attempting to write a new marker to a full disk). Also warn while actively
   dictating if saving audio to disk fails, and remember that save failure even if disk space frees up before a normal
   stop so an ordinary stop reason (such as switching sessions) cannot hide that part of the recording was not saved.
-  From plan `keep-dictated-speech`.
+  From plan `keep-dictated-speech`. Plan: `plans/queue/dictation-kept-recording-follow-ups.md`.
 
 - **Finish pending local dictation deletions on ordinary Quit.** Make deliberate Discard and completed dictation
   delivery survive an immediate ordinary Quit so a just-discarded or just-sent recording does not reappear as unsent on
   next start. Remove audio samples before metadata, ensure queued background writes cannot recreate a deleted recording,
   and settle pending local deletions during ordinary Quit without waiting on unfinished network uploads or noticeably
-  delaying Quit. From plan `keep-dictated-speech`.
+  delaying Quit. From plan `keep-dictated-speech`. Plan: `plans/queue/dictation-kept-recording-follow-ups.md`.
 
 - **Make Cancel and Escape while continuing a kept recording drop only newly added audio.** When you click **Continue**
   on a kept recording and then press **Cancel** or **Escape**, drop only the audio added since **Continue** and return
   to the kept recording instead of deleting the entire recording. Keep **Discard** on the kept bar deleting the whole
   recording, and keep **Cancel** and **Escape** during a first, uninterrupted recording discarding all of it. On
   2026-12-25 the maintainer adopted the council's reserved recommendation for this change, revising the earlier approved
-  plan rule (`R-2P4J5` / `keep-dictated-speech`). From plan `keep-dictated-speech`.
-
-- **Verify rewritten Mac microphone capture live on a real Mac before the next release.** Run a live dictation pass on
-  real Mac hardware covering dictating and listening to delivered audio end to end, switching sessions and returning
-  before sending, quitting and reopening with a kept recording, and disconnecting a microphone mid-sentence before
-  continuing on another, and fix anything found. From plan `keep-dictated-speech`.
+  plan rule (`R-2P4J5` / `keep-dictated-speech`). From plan `keep-dictated-speech`. Plan:
+  `plans/queue/dictation-kept-recording-follow-ups.md`.
 
 - **Fix two failed-start launch-helper cleanup gaps for chat sessions.** Handle both in one small follow-up:
   - On a failed Restart of a chat-interface agent (especially on a Mac), when the launch helper disappears before
@@ -551,10 +564,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     its unconfirmed-cleanup warning (leaving failed Restart's hung-helper handling unchanged). From plan
     `direct-history-survives-restart`.
 
+  Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
+
 - **Make Reconnect now visibly unavailable while a reconnect attempt is underway.** Keep the 60-second reconnect wait,
   and show **Reconnect now** on the reconnect card as visibly unavailable (explaining why, preserving keyboard focus,
   and avoiding awkward flicker on quick attempts) while an attempt is already underway, enabling it again during
-  scheduled retry waits, across both chat and terminal sessions. From plan `direct-history-survives-restart`.
+  scheduled retry waits, across both chat and terminal sessions. From plan `direct-history-survives-restart`. Plan:
+  `plans/queue/chat-reconnect-and-reload-warnings.md`.
 
 - **Explain unfinished suspended sandboxes in New session, include silent setup exit codes, and tighten the no-record
   retry test.** Handle three small Tensorlake sandbox setup follow-ups together:
@@ -568,23 +584,26 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     waits for the retry to finish and re-asserts that Farhelm never contacted Tensorlake with the saved API key. From
     plan `sandbox-setup-recovers`.
 
+  Plan: `plans/queue/tensorlake-snapshot-and-setup-follow-ups.md`.
+
 - **Clean up private export and import working copies on ordinary Quit.** Track active configuration export, import, and
   import-inspection working directories in Farhelm's private data folder and remove them on ordinary Quit (matching how
   partial export files in the chosen folder are cleaned up on quit, so temporary copies holding credentials are never
   left behind), and add a test verifying that the real quit handler invokes that cleanup. From plan
-  `config-transfer-is-safe`.
+  `config-transfer-is-safe`. Plan: `plans/queue/config-transfer-follow-ups.md`.
 
 - **Keep refusing configuration imports across failed Retry attempts after a local identity conflict.** Once Farhelm has
   observed this machine's local host report a changed or duplicate identity, keep refusing configuration imports across
   failed **Retry** attempts until this machine's local host connects again or the conflict is resolved, while still
   allowing imports during an ordinary offline outage with no known identity conflict. From plan
-  `config-transfer-is-safe`.
+  `config-transfer-is-safe`. Plan: `plans/queue/config-transfer-follow-ups.md`.
 
 - **Fix the error message when copying a remote file's contents to the clipboard is cut short.** When copying a file's
   contents from a remote host fails partway through after transfer begins, report that the file could not be read to the
   end, note that the host may have disconnected, and tell the user to try again—leaving the clipboard unchanged and
   keeping the helm-connection error when reaching the local helm itself fails. Closes
-  `review_feedback_queue/cut-short-copy-blames-helm.md`. From plan `config-transfer-is-safe`.
+  `review_feedback_queue/cut-short-copy-blames-helm.md`. From plan `config-transfer-is-safe`. Plan:
+  `plans/queue/file-transfer-errors-and-banners.md`.
 
 - **Keep export outcomes inside the Export card and block every Settings close route over an unseen export failure.** In
   Settings → Export & import, place export progress and results inside the Export card (and import's inside the Import
@@ -592,55 +611,52 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   failure (treating an error hidden behind the unsaved-changes prompt or scrolled out of view as unseen), and make every
   route out of Settings—Close, Discard, and Save—reveal an unseen export failure before closing while applying Save or
   Discard to other Settings edits independently. Closes `review_feedback_queue/export-result-below-fold.md`. From plan
-  `config-transfer-is-safe`.
+  `config-transfer-is-safe`. Plan: `plans/queue/config-transfer-follow-ups.md`.
 
 - **Cancel chat permission requests with blank choice labels or missing, empty, or duplicate answer IDs.** Cancel any
   permission request in the chat interface whose answer choices include a missing, empty, or whitespace-only label, or a
   missing, empty, or duplicate agent answer identifier, explaining why. Apply the same check when restoring saved
   permission requests after an update (cancelling the unusable request while leaving the rest of the conversation open).
-  From plan `direct-approvals-show-the-action`.
+  From plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-malformed-requests-and-transcript.md`.
 
 - **Recognize damaged chat permission and form requests even when their ID follows the body.** Recognize damaged
   permission requests and form questions by their request type even when their identifying number appears after the
   damaged body, giving them the uncapped unreadable-message warning and letting one press of **Interrupt** end the
   affected turn in Farhelm without waiting for the agent, while leaving ordinary damaged updates unchanged. Consider
   also treating trailing non-whitespace bytes after a complete ordinary update on the same line as a damaged message.
-  From plan `direct-approvals-show-the-action`.
+  From plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-malformed-requests-and-transcript.md`.
 
 - **Refuse chat Restart or Restart with… when the agent returns an explicit unreadable conversation ID.** Keep allowing
   an agent to omit its conversation identifier on resume/load (assuming it stayed on the requested conversation), but
   refuse the start when the agent returns an explicit non-text value instead of quietly treating it as omitted. From
-  plan `direct-approvals-show-the-action`.
-
-- **Run a two-turn live Antigravity check before the next release.** With maintainer opt-in (uses paid model quota), run
-  the existing two-turn live Antigravity check once before release—start a session, send a first turn, press Restart,
-  and send a second turn to confirm it continues the same conversation under the tightened protocol-version and
-  conversation-ID checks. From plan `direct-approvals-show-the-action`.
+  plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
 
 - **Skip automatic container startup and refuse Suspend and Resume while a container is marked for deletion.** Whenever
   a container is marked for deletion (whether deletion is in progress or failed, including after a Farhelm restart),
   skip automatic startup—rechecking right before starting under the host lock so an already-scheduled start cannot slip
   through—and refuse Suspend and Resume while marked for deletion. Keep Retry available and keep background status
-  checks running as today. From plan `containers-leave-nothing-behind`.
+  checks running as today. From plan `containers-leave-nothing-behind`. Plan:
+  `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
 - **Drop misleading "use Resume" advice when a newly created container exits on launch.** When a newly created container
   is not running on launch (and Farhelm immediately deletes it), report only its observed state (such as exiting before
   becoming ready) alongside any specific reason Podman gave, without telling the user to use Resume. Keep Resume advice
   when launching runs into an already-existing container from an earlier attempt that Farhelm keeps instead of deleting.
-  From plan `containers-leave-nothing-behind`.
+  From plan `containers-leave-nothing-behind`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
 - **Report incomplete preparation instead of "Not built" after an interrupted container recipe build.** Fix the recipe's
   host status line in both Settings → Recipes and the new-session launcher so an interrupted build whose software image
   already exists (built but preparation never finished) reports incomplete preparation instead of "Not built; builds on
   first launch", never contradicting build timestamps or edit notices, while keeping the rebuild notice when you edit
   the recipe. Closes `review_feedback_queue/interrupted-container-build-says-not-built.md`. From plan
-  `containers-leave-nothing-behind`.
+  `containers-leave-nothing-behind`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
 - **Narrow menu and header safety checks so unrelated background updates do not silently drop clicks.** Across host
   menus, host action prompts, session menus, and the buttons at the top of an open session, narrow the press-safety
   comparison from the entire host or session state to the fields that affect the control's target, wording,
   availability, confirmation, or consequences so background updates (such as connection-attempt counts or session
-  activity updates) stop silently dropping clicks. From plan `containers-leave-nothing-behind`.
+  activity updates) stop silently dropping clicks. From plan `containers-leave-nothing-behind`. Plan:
+  `plans/queue/sidebar-width-drag-and-read-state.md`.
 
 - **Point Forget this host to Host settings, tighten the late-Podman-reply test, and drop internal host numbers from
   busy errors.** Handle three small container-host follow-ups together:
@@ -652,13 +668,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   - Replace internal host-number wording ("host 2 is busy") with "This host is busy" (closing
     `review_feedback_queue/busy-host-refusals-use-internal-number.md`). From plan `containers-leave-nothing-behind`.
 
-- **Verify new and changed container-host flows against a real disposable remote container host before the next stable
-  release.** Using a real disposable remote host with real OpenSSH and Podman, check Forget this host, changing a
-  container host's address (including a real SSH sign-in and a refused attempt to point to a different machine),
-  Uninstall refusal (confirming the host installation stays intact), automatically starting a stopped container while
-  its host's Farhelm service is disconnected, and failed container starts—checking Farhelm across restarts and what
-  remains on the remote host, plus running the existing localhost-SSH real-Podman test—and file code follow-ups with
-  regression tests only for anything that fails. From plan `containers-leave-nothing-behind`.
+  Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
 - **Use the reserve-and-replace fallback for Mac downloads to drives with companion download-mark files.** When a Mac's
   Downloads folder sits on a network drive that supports hard links while storing macOS's download mark in a separate
@@ -669,13 +679,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   reserving the name and replacing it to shared network drives (only a program overwriting that exact name without
   checking can lose a file, and a crash at that instant can leave an empty file), and whether AppleDouble companion
   files keep the download mark across rename on SMB/NFS has not been verified on a real Mac; keep refusing if the mark
-  does not hold. From plan `files-arrive-whole`.
+  does not hold. From plan `files-arrive-whole`. Plan: `plans/queue/file-transfer-errors-and-banners.md`.
 
 - **Add a neutral top-banner style for successful background downloads.** Successful background downloads (including
   downloads that saved and opened cleanly) currently use the red alert top-banner style, training users to ignore real
   alerts. Add one reusable neutral (non-error) top-banner style with readable text and buttons in both themes for
   successful completion notices, while keeping failures, refusals, and downloads that saved but failed to open in the
-  existing red alert style. Leave other top banners alone. From plan `files-arrive-whole`.
+  existing red alert style. Leave other top banners alone. From plan `files-arrive-whole`. Plan:
+  `plans/queue/file-transfer-errors-and-banners.md`.
 
 - **Show a compact active-downloads list with progress, Cancel, and unseen finished results.** Downloads now continue
   after switching sessions or closing a tab, leaving no way to see whether a transfer is progressing or hung, or to
@@ -685,7 +696,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   results in the list (including final numbered filenames and which file failed) until seen
   (`review_feedback_queue/download-result-fades-unseen.md`; council majority 2–1, with the minority alternative of
   keeping the list strictly to active downloads and pausing the five-second in-session fade until the window is active).
-  From plan `files-arrive-whole`.
+  From plan `files-arrive-whole`. Plan: `plans/queue/active-downloads-list.md`.
 
 - **Deliver the host's real refusal reason when a large upload fails before or partway through transfer.** When a large
   upload is refused early or mid-stream (for example because the host's disk fills up), dropping the unread request body
@@ -693,7 +704,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   outcome into a misleading lost-connection or "couldn't confirm" message
   (`review_feedback_queue/refused-large-upload-hides-reason.md`). Fix the client/helm transfer path so early and
   mid-stream refusals reliably deliver the host's actual reason and not-uploaded outcome for uploads of any size. From
-  plan `files-arrive-whole`.
+  plan `files-arrive-whole`. Plan: `plans/queue/file-transfer-errors-and-banners.md`.
 
 - **Add a Copy button for shown-only uploaded paths and a Dismiss control for the attachment strip.** When Farhelm shows
   an uploaded file's remote path in the strip floating over a terminal instead of typing it in (such as while an agent
@@ -702,25 +713,27 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   coordinated change, add a keyboard-accessible Copy button on shown-only uploaded paths and a Dismiss control for
   messages in that strip, keep shown-only paths visible across later uploads and session switches until dismissed, and
   keep drag-to-select working on the terminal underneath (`review_feedback_queue/uploaded-path-cannot-be-copied.md`,
-  `review_feedback_queue/attachment-failure-line-cannot-be-dismissed.md`). From plan `files-arrive-whole`.
+  `review_feedback_queue/attachment-failure-line-cannot-be-dismissed.md`). From plan `files-arrive-whole`. Plan:
+  `plans/queue/file-transfer-errors-and-banners.md`.
 
 - **Fix the mixed dropped-folder message so it does not claim nothing was uploaded.** Dropping ordinary files alongside
   a folder uploads the files while skipping the folder, yet the error strip falsely says nothing was uploaded
   (`review_feedback_queue/dropped-folder-says-nothing-uploaded.md`). Reword the message when files were also dropped so
-  it speaks only of the skipped folder. From plan `files-arrive-whole`.
+  it speaks only of the skipped folder. From plan `files-arrive-whole`. Plan:
+  `plans/queue/file-transfer-errors-and-banners.md`.
 
 - **Report when switching sessions or losing a host cancels a file-contents copy.** Copying a remote file's contents to
   the clipboard is currently dropped silently if you switch sessions or the host becomes unreachable mid-read, leaving
   stale clipboard contents with no word (`review_feedback_queue/session-switch-drops-contents-copy-silently.md`). Post a
   clear notice naming the file instead of failing silently, without letting a late copy overwrite newer clipboard text.
-  From plan `files-arrive-whole`.
+  From plan `files-arrive-whole`. Plan: `plans/queue/file-transfer-errors-and-banners.md`.
 
 - **Let ordinary file uploads finish across session switches.** Downloads and dictated voice recordings now survive
   switching sessions, while ordinary file uploads are still cancelled on switch
   (`review_feedback_queue/session-switch-cancels-running-upload.md`). Let ordinary file uploads finish in the background
   across session switches, keeping the uploaded path (or the attached file in chat sessions) waiting when you return
   without typing into an unattended terminal — or fall back to a clearer cancellation notice if background uploads turn
-  out unexpectedly costly. From plan `files-arrive-whole`.
+  out unexpectedly costly. From plan `files-arrive-whole`. Plan: `plans/queue/background-file-uploads.md`.
 
 - **Apply one save-time validation standard across the desktop template editor and agent template commands.** Update
   agent template create and edit commands to refuse any setting the template's agent type does not offer (model, effort,
@@ -734,7 +747,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `review_feedback_queue/template-saves-model-with-space.md`,
   `review_feedback_queue/template-saves-relative-folder.md`). Keep partial templates without an agent type, unknown
   well-formed custom model IDs, and repair, export, import, and Delete with Undo of already-stored templates working.
-  From plan `template-editor-refuses-bad-values`.
+  From plan `template-editor-refuses-bad-values`. Plan: `plans/queue/template-validation-and-stacking.md`.
 
 - **Improve shortened file edits in the chat view: room sharing, omitted-part counts, around-difference excerpts, and
   real pre-cut totals.** Fix the remaining rough edges in how the chat view trims and summarizes large edit tool calls
@@ -755,17 +768,21 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     already-saved edits carrying the existing truncation note (or calls without full totals) as partial. Keep tool
     approval prompts separate and complete. From plan `direct-transcript-reads-right`.
 
+  Plan: `plans/queue/chat-shortened-file-edits.md`.
+
 - **Recognize tilde code fences (`~~~`) in chat replies.** Render and copy code blocks fenced with three or more tildes
   verbatim like backtick fences, requiring the matching fence character (and at least as many characters) to close and
   keeping the single-line rule so a line like `~~~cargo test~~~` stays visible as literal text
   (`review_feedback_queue/one-line-code-fence-hides-reply-text.md`). Do not add 4-space indented code blocks or run a
-  wider Markdown audit. From plan `direct-transcript-reads-right`.
+  wider Markdown audit. From plan `direct-transcript-reads-right`. Plan:
+  `plans/queue/chat-malformed-requests-and-transcript.md`.
 
 - **Report overtaken turns truthfully in the chat view instead of showing `Worked for ...`.** Have the supervisor
   preserve and report when a newer prompt overtook an open turn instead of emitting a normal finish. An overtaken turn
   keeps a neutral work summary (such as `3 reads · 1 command`) with no `Worked for ...` completion time, keeps tools
   still running from that earlier turn shown as active rather than labeled `unfinished`, and updates those tool rows in
-  place as results arrive, including across reconnects. From plan `direct-transcript-reads-right`.
+  place as results arrive, including across reconnects. From plan `direct-transcript-reads-right`. Plan:
+  `plans/queue/chat-malformed-requests-and-transcript.md`.
 
 - **Keep keyboard focus across waiting approval cards and add a global shortcut to reach them.** When working on an
   approval card from the keyboard and it closes while another waiting request opens in its place, keep keyboard focus on
@@ -778,7 +795,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   shortcuts, keep Tab and Shift+Tab navigating inside the card while focused over a dialog, let Escape return focus to
   where you came from without answering, and protect any SSH tunnel consent warning raised above the cards so the
   shortcut cannot activate controls behind it. Confirm the cross-platform key chord during planning. From plan
-  `approval-cards-tell-everything`.
+  `approval-cards-tell-everything`. Plan: `plans/queue/approval-card-focus-and-shortcut.md`.
 
 - **Require a YOLO answer on new resume-only templates and fix template stacking in both directions.** Require agents
   creating a new launch template with a nonblank resume command to state explicitly whether it bypasses safety checks
@@ -786,7 +803,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   result rather than individual template fields), CLI and agent `--template` stacking, and older partial templates: a
   partial template supplying a start or resume command without a safety answer must not inherit an earlier template's
   "not YOLO" label, and a "not YOLO" resume-only (or launch-only) template must not erase an earlier template's YOLO
-  warning for a command that remains. From plan `approval-cards-tell-everything`.
+  warning for a command that remains. From plan `approval-cards-tell-everything`. Plan:
+  `plans/queue/template-validation-and-stacking.md`.
 
 - **Fix the Restart approval heading for fresh-start sessions and auto-clear stale Add host refusal lines.** Update the
   Restart approval card heading and its label in the waiting-requests list whenever a fresh conversation is possible
@@ -794,7 +812,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   new conversation. In the same small follow-up, automatically clear stale Add host refusal lines ("close the other
   dialog first" and "wait for the host change to finish") as soon as the blocking dialog closes or the host change ends,
   matching how the tunnel warning line clears (`review_feedback_queue/add-host-refusal-line-stays-stale.md`). From plan
-  `approval-cards-tell-everything`.
+  `approval-cards-tell-everything`. Plan: `plans/queue/approval-card-focus-and-shortcut.md`.
 
 - **Make Replace ask on permanently lost status even with confirmations skipped, and name sandboxes/containers in bulk
   Delete.** Make both single-session Replace everywhere and bulk Restart/Replace (whenever any marked session would be
@@ -803,7 +821,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   the bulk Delete confirmation title, confirm button, and disabled-button hover help on the marked bar while sandboxes
   or containers are being deleted to name sandboxes, containers, or sandboxes and containers specifically based on what
   the action will destroy outright (using singular or plural as appropriate, wrapping cleanly in small windows, and
-  updating if a session drops out while the dialog is open). From plan `bulk-actions-cover-what-you-see`.
+  updating if a session drops out while the dialog is open). From plan `bulk-actions-cover-what-you-see`. Plan:
+  `plans/queue/bulk-action-prompts-and-marks.md`.
 
 - **Hold the sidebar header height steady during a Shift-drag.** Keep the header area above the session list at its
   pre-drag height throughout a Shift-drag so adding sandbox or container buttons does not wrap the bar and push rows
@@ -812,7 +831,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   it neither grows nor shrinks mid-drag. Show the full wrapping marked-sessions action bar only after releasing the
   mouse button, keep the exact selection last highlighted on screen, keep updating the highlighted range on scroll or
   list changes, and retire the anti-flicker freeze workaround and its accepted gap. From plan
-  `bulk-actions-cover-what-you-see`.
+  `bulk-actions-cover-what-you-see`. Plan: `plans/queue/sidebar-width-drag-and-read-state.md`.
 
 - **Fix unreachable-tab, recovery-card, and failed-close wording across Close, Stop, and tab tooltips.** Combine the
   tab-close wording cleanups into one pass (which can land without waiting for Close's behavioral change):
@@ -833,31 +852,36 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     retrying cleanup automatically or whether you need to close the tab again
     (`review_feedback_queue/failed-tab-close-names-internal-id.md`). From plan `tab-closes-ask-and-report`.
 
+  Plan: `plans/queue/shell-tab-numbers-guard-and-wording.md`.
+
 - **Give shell tabs stable lifetime numbers and guard open close questions against renumbering.** Assign each shell tab
   a stable number for its lifetime (surviving restarts) so closing an earlier tab never shifts later tabs' numbers and
   human tab names in sticky notices stay unambiguous (`review_feedback_queue/shell-tabs-renumber-when-one-closes.md`).
   If stable numbering lands separately, immediately withdraw any open close question whose tab's displayed number
   changes in the interim so confirming "Close Terminal 2?" can never end the shell now labeled Terminal 1
-  (`review_feedback_queue/close-question-names-renumbered-tab.md`). From plan `tab-closes-ask-and-report`.
+  (`review_feedback_queue/close-question-names-renumbered-tab.md`). From plan `tab-closes-ask-and-report`. Plan:
+  `plans/queue/shell-tab-numbers-guard-and-wording.md`.
 
 - **Show the red permission-escalation banner whenever a template resets permissions to a riskier agent default.**
   Revisit the permission-escalation rule across template application so any net move from a safer permission mode to a
   riskier one through an agent's default — including a single reset template without an agent switch — shows the red
   warning banner with **Undo** and a clear reason explaining that a template reset permissions to that agent's default.
   Suppress the red banner only when a template names the final permission mode explicitly. From plan
-  `templates-apply-what-they-show`.
+  `templates-apply-what-they-show`. Plan: `plans/queue/launcher-and-template-form-polish.md`.
 
 - **Compute the launcher's changed-settings notice from the net before-and-after form.** Instead of keeping leftover
   notices from intermediate agent switches, compute the changed-settings notice from the net difference between the form
   before templates are applied and the final form after. Explain each real net change (including cleared model or effort
   settings lost during a round trip) accurately for the final agent, and omit the permission line when the red banner
-  already explains the permission change. From plan `templates-apply-what-they-show`.
+  already explains the permission change. From plan `templates-apply-what-they-show`. Plan:
+  `plans/queue/launcher-and-template-form-polish.md`.
 
 - **Switch to auto-numbering when a template supplies a numbered base name matching an existing exact name.** Whenever a
   template changes a checkout name from a typed exact name or a fixed, non-numbered template name to an auto-numbered
   base name, include the auto-numbered state in the preview check and switch into auto-numbering so an existing
   name-taken conflict advances straight to a free numbered name (such as `docs-2`) even when the text did not change.
   Keep the current number when reapplying the same already-numbered base. From plan `templates-apply-what-they-show`.
+  Plan: `plans/queue/launcher-and-template-form-polish.md`.
 
 - **Make template renames a single atomic operation on the helm.** Replace the client's multi-step template rename
   sequence and half-saved retry state with one atomic helm rename that writes the new name, moves its quick-launch mark
@@ -867,13 +891,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   error. If the helm change has to wait, apply a one-sentence interim wording fix on the delete step telling the user
   that the new name was saved, giving the removal error, and noting that pressing **Save** again in the open editor
   retries finishing the rename (without claiming the old template is still present). From plan
-  `templates-apply-what-they-show`.
+  `templates-apply-what-they-show`. Plan: `plans/queue/atomic-template-rename.md`.
 
 - **Run existing process-tracking and cleanup unit tests in automated macOS CI checks.** Add `farhelm-supervisor`'s
   existing `procs::` and `service::sweep::` unit tests to the automated macOS checks in `.github/dist-build-setup.yml`
   and `.github/workflows/ci.yml` (`uninstall-macos`), updating `.agents/validation.md` and `.agents/run-all-tests.md` in
   the same change, so future changes to Mac process tracking are tested automatically without building privileged
-  multi-user CI infrastructure. From plan `agents-start-behind-wrappers`.
+  multi-user CI infrastructure. From plan `agents-start-behind-wrappers`. Plan:
+  `plans/queue/restart-and-teardown-follow-ups.md`.
 
 - **Check Linux `sudo` Delete order and close the terminal first only when another user's process blocks the scope.**
   Verify on a Linux systemd host whether a `sudo`-wrapped agent keeps a session's systemd scope alive until its terminal
@@ -881,58 +906,64 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   confirmed as the reason the session group stayed alive (never when the user manager cannot answer or process
   inspection failed), then re-verify that both the surviving process and the session group are gone before deciding
   whether Delete succeeded or failed — naming the surviving process and how to end it if it still remains. If Linux
-  already stops such sessions cleanly, change nothing. From plan `agents-start-behind-wrappers`.
+  already stops such sessions cleanly, change nothing. From plan `agents-start-behind-wrappers`. Plan:
+  `plans/queue/restart-and-teardown-follow-ups.md`.
 
 - **Preserve unconfirmed Podman container-stop warnings whenever Delete fails.** Whenever Delete fails after stopping a
   session's processes — whether because of a surviving `sudo` program, a terminal that would not close, or another
   teardown failure — preserve and report any unconfirmed Podman container-stop warning alongside the failure, including
   the container details and instructions for checking it (matching Stop, Restart, and tab close), since a later Delete
   retry cannot rediscover the container once the first attempt ended `conmon`. From plan `agents-start-behind-wrappers`.
+  Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
 
 - **Use each agent's own identifier field name in validation errors.** Draw each agent's identifier field name —
   "session ID" for both Goose and OpenCode, "session file path" for Pi and OMP, and "conversation ID" for the remaining
   agents — from one shared source so validation errors match the field labels across **Restart with…**, new sessions,
-  and the command line. From plan `agents-start-behind-wrappers`.
+  and the command line. From plan `agents-start-behind-wrappers`. Plan:
+  `plans/queue/restart-and-teardown-follow-ups.md`.
 
 - **End post-resize activity suppression immediately on user keyboard or paste input.** Record terminal resizes when
   `terminal.resize()` runs (on attach and resize) and clear the post-resize activity ignore window immediately whenever
   real keyboard or paste input is sent to the session (ignoring clicks, mouse movements, and focus events), so a command
   typed right after opening or resizing an idle shell or screen-watched agent counts right away even if input arrives
   before the next screen check. Keep the passive two-check settle window unchanged for resize-only redraws, and drop the
-  workaround typing loop from `scripts/gui-e2e-smoke.py`. From plan `status-follows-the-agent`.
+  workaround typing loop from `scripts/gui-e2e-smoke.py`. From plan `status-follows-the-agent`. Plan:
+  `plans/queue/session-activity-and-status-follow-ups.md`.
 
 - **Preserve age and read state and suppress turn-finished sounds when restarting ended sessions.** Fix both Antigravity
   (Farhelm) and terminal sessions together so restarting an ended session and reloading its old conversation preserves
   its previous activity age and read state and does not play a spurious turn-finished chime, while a prompt supplied at
   launch, typed right away, or genuine new work and questions still count immediately
-  (`review_feedback_queue/restart-startup-marks-session-unread.md`). From plan `status-follows-the-agent`.
+  (`review_feedback_queue/restart-startup-marks-session-unread.md`). From plan `status-follows-the-agent`. Plan:
+  `plans/queue/session-activity-and-status-follow-ups.md`.
 
 - **Keep the last recorded work timestamp when an Antigravity (Farhelm) agent dies while its host service is away.**
   When an Antigravity (Farhelm) agent dies mid-turn while its host's Farhelm service is away, stop dating its activity
   to "just now" when the service returns; keep the timestamp of its last recorded work while continuing to show the exit
   status and any explanation (unlike finished-while-away work, ended rows never show an unread dot). From plan
-  `status-follows-the-agent`.
+  `status-follows-the-agent`. Plan: `plans/queue/session-activity-and-status-follow-ups.md`.
 
 - **Replace "agent host" wording in Antigravity (Farhelm) refusals and warnings.** Across **Stop**, **Restart**,
   **Replace**, **Delete**, bulk **Restart**, and neighboring user-visible Antigravity messages
   (`review_feedback_queue/agent-host-wording-blames-machine.md`), replace "agent host" with wording about the session's
   agent process or Farhelm not being able to tell whether the agent is running, so users are not sent to check their
   machine connection. Keep clear statements of what did not happen, when to retry, and any specific recovery advice.
-  From plan `status-follows-the-agent`.
+  From plan `status-follows-the-agent`. Plan: `plans/queue/session-activity-and-status-follow-ups.md`.
 
 - **Update an Antigravity (Farhelm) session's activity time when a newly sent prompt starts a turn.** Date an
   immediately dispatched Antigravity (Farhelm) turn as soon as the prompt starts the turn (not when merely queued behind
   an active turn) so a newly running session does not sit at the top of the list showing an old age for up to a minute.
   Coordinate with `review_feedback_queue/quick-answer-never-marked-unread.md` (fixing it first or in the same change) so
   answers finishing within a minute of that turn-start timestamp do not miss their unread dot. From plan
-  `status-follows-the-agent`.
+  `status-follows-the-agent`. Plan: `plans/queue/session-activity-and-status-follow-ups.md`.
 
 - **Delete declined ready checkouts in the background right after falling back.** When a launch declines a ready
   checkout (for example because a Git hook touched a file changed by incoming commits) or fails to update it from GitHub
   before handing files to the session, hand that copy to the existing post-launch background cleanup (renaming it into
   the private trash namespace before returning) so it is deleted promptly without slowing the launch, instead of piling
   up until the host service restarts. Test concurrent launches and a failed ordinary clone, and if this lands before
-  release update `releasing/changelog.d/spare-files-in-the-way.md`. From plan `checkout-spares-never-block`.
+  release update `releasing/changelog.d/spare-files-in-the-way.md`. From plan `checkout-spares-never-block`. Plan:
+  `plans/queue/ready-checkout-and-cache-follow-ups.md`.
 
 - **Run the 30-day cached-clone cleanup periodically and disclose and manage the shared repository cache.** Run the
   30-day age sweep of unused ready checkouts and unused shared repository caches periodically on each host (roughly once
@@ -941,13 +972,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   ready for faster launches** is turned off, and let users clear a host's cached repositories from Settings
   (`review_feedback_queue/hidden-repository-cache-never-disclosed.md`). Do not let immediate switch-off propagation
   delay the daily sweep and accurate help if notifying hosts right away proves complex; update the help text in the
-  meantime if the full follow-up waits. From plan `checkout-spares-never-block`.
+  meantime if the full follow-up waits. From plan `checkout-spares-never-block`. Plan:
+  `plans/queue/ready-checkout-and-cache-follow-ups.md`.
 
 - **Keep running shared repository cache maintenance when ready-checkout preparation fails.** Whenever preparing or
   updating a ready checkout fails for any reason (including restricted Linux containers blocking filesystem checks,
   unexpected folders, or interactive GitHub credential prompts), log the failure and still run background maintenance on
   the shared repository cache (`git gc --auto`), reusing the existing cache-only maintenance pass. From plan
-  `checkout-spares-never-block`.
+  `checkout-spares-never-block`. Plan: `plans/queue/ready-checkout-and-cache-follow-ups.md`.
 
 ## Near term
 
