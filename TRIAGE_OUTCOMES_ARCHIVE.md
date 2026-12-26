@@ -80556,3 +80556,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ylzrnnnsqkln`, bookmark
   `plan/rules-terminal-and-agents/14-failed-session-delete`,
   [#6619](https://github.com/scode/farhelm/pull/6619/changes).
+
+## hung-checkout-mount-blocks-host-startup.md
+
+- Outcome: `fix spec`
+- Assessment: Your checkouts live on a network drive that has stopped responding, and Farhelm's background service on
+  that host restarts. It waits on the drive during startup cleanup, so the whole host stays unreachable, including
+  sessions that do not use the drive. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/service/core.rs:9055-9073 waits for the checkout cache cleanup, which opens the checkout
+  root (repo_cache.rs:246-254, spare_checkouts.rs:493-496), and 9096 waits for unfinished folder removals. Both run
+  before the service accepts connections, with no deadline. R-DCCV6 accepts stalls of the local filesystem ("the
+  outcomes are accepted, not defects"), while R-QQNRA lists NFS as supported for checkouts. Not verified: Whether an
+  earlier startup step already blocks on the same drive, and the exact open in checkout_trash.rs. Not run. Bucket:
+  `high`. `other` fits better: an unhealthy drive must coincide with a service restart, and it recovers once the drive
+  responds.
+- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
+  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
+  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
+  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-DCCV6.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State in the
+  rule that a stalled network drive used for checkouts is accepted too. No code change.
+- Execution: Fixed as decided. Change `polpvpuq`, bookmark
+  `plan/rules-hosts-and-app/01-stalled-network-drive`,
+  [#6624](https://github.com/scode/farhelm/pull/6624/changes).

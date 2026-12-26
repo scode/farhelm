@@ -383,10 +383,6 @@ consequences.
   `restart_direct_agent`'s `.unwrap_or(decided)` fallback when `/clear` finishes during settle drops close-time
   `old.carried_run().queued` warnings and reuses stale decision-time warnings (`R-ATSYP`/`R-ACCKR`).
 
-- [`hung-checkout-mount-blocks-host-startup.md`](hung-checkout-mount-blocks-host-startup.md) — Startup cleanup opens
-  recorded checkout roots with no time limit before the supervisor accepts connections (`service/core.rs:8906`), so a
-  hung network mount keeps the whole host offline (`R-DCCV6` may accept it).
-
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`
   (`farhelm-grid-model/src/links.rs`, `paths.rs`) don't know typographic quotes or the ellipsis character, so one
   directly after an address or path breaks the link.

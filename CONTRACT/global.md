@@ -63,8 +63,9 @@ are the qualities Farhelm is built around.
 
 - R-DCCV6: Each host's local filesystem is assumed healthy: I/O errors, hangs or a full disk may fail or halt that host,
   even losing durable state, with no recovery machinery added (one exception in detail: a directly integrated agent's
-  failed Restart whose undo cannot be saved); a remote host's broken filesystem still never freezes or breaks the helm
-  or stops it serving other hosts, except that for a malicious or arbitrarily broken host R-S4PS3 supersedes this.
+  failed Restart whose undo cannot be saved); a network drive that holds checkouts and has stopped responding may
+  likewise keep that host unreachable (in detail); a remote host's broken filesystem still never freezes or breaks the
+  helm or stops it serving other hosts, except that for a malicious or arbitrarily broken host R-S4PS3 supersedes this.
 - R-2N1JJ: No complexity is added to compensate for a slow remote host or a slow helm machine, as long as the helm never
   freezes and one slow host never stops it serving the others.
 - R-CZJE4: A remote host's failures or malicious behavior must not disrupt unrelated hosts or ordinary helm and GUI
@@ -260,17 +261,27 @@ those problems solely to keep the affected host making progress; the outcomes ar
 included, and accepted outcomes include losing durable state, such as a Resume offer whose restoration after a failed
 Restart with also fails.
 
+A network drive that holds checkouts and has stopped responding is covered too, although another machine serves it.
+Checkouts on such a drive are supported (R-QQNRA), but not while it doesn't respond. A supervisor that starts then may
+have to wait for the drive before it accepts connections, for example when the drive holds a prepared checkout or a
+folder whose removal was not finished. The whole host then stays unreachable, including sessions that don't use the
+drive, until the drive responds. On the machine the app runs on, Farhelm itself may then refuse to open, because it
+waits for its own supervisor first, so no host can be reached through it until the drive responds.
+
+Why that is accepted: it takes a drive that stops responding and a supervisor restart at the same time, and the host
+recovers once the drive responds.
+
 One case is not accepted: when a directly integrated agent's Restart fails and undoing it cannot be saved, the session
 keeps its old conversation, can still be opened while that supervisor runs, and can be stopped and restarted once the
 database accepts writes again. If the supervisor restarts first, the session can no longer be opened or stopped, only
 restarted, replaced or deleted, and that Restart still brings the conversation back
 (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
-The boundary is host isolation: requests involving the affected host may fail or remain pending, but the helm must
-otherwise continue to function. The allowance concerns filesystem errors and hangs, not ordinary cancellation or
-disconnection while the filesystem is healthy, which keep their own requirements. For a malicious or arbitrarily broken
-host, R-S4PS3 supersedes this availability guarantee; the protections against corrupting the helm's state or affecting
-other hosts' security or data still apply.
+The boundary is host isolation: requests involving the affected host may fail or remain pending, but, apart from the app
+not opening as described above, the helm must otherwise continue to function. The allowance concerns filesystem errors
+and hangs, not ordinary cancellation or disconnection while the filesystem is healthy, which keep their own
+requirements. For a malicious or arbitrarily broken host, R-S4PS3 supersedes this availability guarantee; the
+protections against corrupting the helm's state or affecting other hosts' security or data still apply.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
