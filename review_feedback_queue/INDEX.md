@@ -1386,9 +1386,6 @@ consequences.
   `SettingsDialog::configuration_replaced` leaves stale switch/radio and `idle_auto_suspend` (`#5840`) refusals and
   lacks a generation guard for in-flight spare/trust/hook reads.
 
-- [`trailing-custom-agent-discard-while-busy.md`](trailing-custom-agent-discard-while-busy.md) — Custom agent footer
-  Discard runs restore() while a save or delete is in flight.
-
 - [`trailing-launcher-reset-choices-missing-busy-guard.md`](trailing-launcher-reset-choices-missing-busy-guard.md) —
   Launcher::reset_choices lacks the busy guard for in-flight YOLO/hook writes on pre-redraw clicks.
 

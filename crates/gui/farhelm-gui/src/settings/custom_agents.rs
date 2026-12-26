@@ -762,13 +762,18 @@ impl Editor {
 
     /// Discard what the footer `action` offered: nothing once the draft has moved on from the revision it was drawn
     /// for, since the person never saw that Discard.
+    ///
+    /// Nothing either while a save or delete is out, as for Save and Delete. Starting a save does not change the
+    /// revision, and the button is only drawn unavailable in the next frame, so a press can still arrive in between
+    /// (before a delete, its question has already taken Discard's place). Restoring the old values under a save would
+    /// leave them as a new unsaved draft once it is done, or lose the typed ones if it is refused.
     fn discard_shown(
         &mut self,
         action: &FooterAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.edit_revision(cx) == action.revision {
+        if !self.busy() && self.edit_revision(cx) == action.revision {
             self.restore(window, cx);
         }
     }

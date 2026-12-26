@@ -1473,6 +1473,52 @@ fn a_custom_agent_footer_drawn_but_not_yet_shown_takes_no_press(cx: &mut TestApp
     assert_eq!(body["command"], "~/bin/alpha-v2");
 }
 
+/// Discard is offered until the frame after a custom agent's save starts, and a press in that gap used to put the old
+/// values back while the new ones were being saved: a done save then left the old values as an unsaved draft, and a
+/// refused one lost what was typed. Specified: with an edited command, Save and Discard pressed before a redraw send
+/// the edited command and keep it in the form; once the helm has pushed the saved registration and answered, as it does
+/// for a real save, the form still holds the edited command and the page has no unsaved changes.
+#[gpui::test]
+fn a_custom_agent_discard_in_the_same_frame_as_its_save_does_nothing(cx: &mut TestAppContext) {
+    const NAV: &str = "settings-section-custom-example-code";
+    let (mut helm, cx, _gear) = open_rail_with_example_code(cx);
+    open_settings(cx);
+    click_nav(cx, NAV);
+    fill(cx, "custom-agent-command", "~/bin/example-v2");
+    test_support::show_next_frame(cx);
+    assert_eq!(
+        label_of(cx, NAV).as_deref(),
+        Some("Example Code (unsaved changes)"),
+        "the premise"
+    );
+    let save = test_support::center(cx, "custom-agent-save-custom-example-code");
+    let discard = test_support::center(cx, "custom-agent-discard-custom-example-code");
+    cx.update(|window, cx| {
+        test_support::click_before_redraw(save, window, cx);
+        test_support::click_before_redraw(discard, window, cx);
+    });
+    settle(cx);
+    let (id, body) = one_command(&mut helm, Method::Put, "/api/custom-agents/example-code");
+    assert_eq!(body["command"], "~/bin/example-v2");
+    assert!(
+        painted(cx).contains("~/bin/example-v2"),
+        "the typed command stays"
+    );
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta(&["example-code"]),
+        upsert: vec![KeyedEntry {
+            key: "example-code".into(),
+            value: body.clone(),
+        }],
+        remove: Vec::new(),
+    });
+    helm.reply(id, 200, Some(body));
+    settle(cx);
+    assert_eq!(label_of(cx, NAV).as_deref(), Some("Example Code"));
+    assert!(painted(cx).contains("~/bin/example-v2"));
+}
+
 /// R-7GS15: "The gear always opens the Sessions section and focuses its first switch". A Settings that opened on
 /// another section, or with focus outside it, would leave a keyboard user hunting for where they are. Specified: the
 /// gear's click opens one dialog showing the Sessions heading, with Skip session confirmations holding focus.
