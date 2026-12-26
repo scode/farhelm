@@ -4,11 +4,10 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 ## TLDR
 
-The user chats with an agent on their own laptop. Farhelm briefly loses contact with a helper process, and the chat
-says: 'A prompt may not have been delivered. The connection to the agent's host was lost.' Or they press Stop just after
-Farhelm's service restarted and read 'this session's agent host cannot be read right now'. Everywhere else a host is a
-computer in the Hosts list, and that computer is connected. The user checks SSH and the network for a fault that is not
-there. Some refusals add process numbers, file paths and sockets.
+The user chats with an agent on their own laptop. They press Stop just after Farhelm's service restarted and read 'this
+session's agent host cannot be read right now'. Everywhere else a host is a computer in the Hosts list, and that
+computer is connected. The user checks SSH and the network for a fault that is not there. Some refusals add process
+numbers, file paths and sockets.
 
 ## Details
 
@@ -17,9 +16,9 @@ Bucket: `other`. The advice is mostly right; the harm is a wrong lead.
 From the whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9`. Source analysis only:
 nothing was run.
 
-In the chat: the lost-input warnings (`crates/farhelm-supervisor/src/direct_agent/runtime.rs:1640-1680`), 'Farhelm could
-not send it to the agent's host' (`:1773`) and the refusals of a prompt (`:3301-3312`). They are drawn word for word
-(`crates/gui/farhelm-gui/src/direct_agent/transcript.rs:1324-1328`).
+In the chat (`crates/farhelm-supervisor/src/direct_agent/runtime.rs`; the lost-input warnings no longer say it):
+'Farhelm could not send it to the agent's host' (`:1773`) and the refusals of a prompt (`:3301-3312`). They are drawn
+word for word (`crates/gui/farhelm-gui/src/direct_agent/transcript.rs:1324-1328`).
 
 For Stop, Restart and Delete: `stopped_direct_refusal` and `retrying_host_refusal_for`
 (`crates/farhelm-supervisor/src/service/core/direct_agents.rs:682-742`, `:1158-1182`) and the refusals about an earlier

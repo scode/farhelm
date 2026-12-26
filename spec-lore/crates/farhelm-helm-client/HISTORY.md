@@ -9,9 +9,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
-- 2026-12-24 (R-GTBE3): a stop can now take back a message by its prompt ID even before the app learns that it
-  queued. The ID survives a reconnect, so the stop still belongs only to the attachment the user acted on.
-  Source is the `keep-typed-messages` plan.
+- 2026-12-24 (R-GTBE3): a stop can now take back a message by its prompt ID even before the app learns that it queued.
+  The ID survives a reconnect, so the stop still belongs only to the attachment the user acted on. Source is the
+  `keep-typed-messages` plan.
 
 - 2026-12-24 (R-FCWQN, R-GTBE3): the maintainer decided that one slow thing must not block what is around it ("Fix
   all"). A directly integrated agent's first message got a terminal's 5 s, so a long conversation could never open over

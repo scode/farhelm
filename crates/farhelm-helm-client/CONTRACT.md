@@ -119,8 +119,8 @@ agent's surface has one too, on the same attach route (R-HJEGZ): one state machi
 the codec that decodes, encodes and names the stream in the attach and says how long its first message may take
 (R-FCWQN; `terminal.rs`, "Two codecs, one state machine"). A stream's input messages are written in the order they are
 given, each only on the attachment it was given for: input given for an attachment that has since ended is dropped,
-never written on the next, so the desktop app's prompts and stops reach only the attachment whose state the user
-acted on (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF).
+never written on the next, so the desktop app's prompts and stops reach only the attachment whose state the user acted
+on (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF).
 
 Why: the supervisor and host behind each terminal can fail independently of the helm.
 

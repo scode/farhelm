@@ -43,7 +43,7 @@ use farhelm_proto::direct_agent::{
     DirectAgentInput, DirectAgentOutput, DirectAgentSnapshot, IfWaiting, NoticeKind,
     PermissionOutcome, PromptEntry, PromptRecording, PromptState, QuestionAction, QuestionAnswer,
     QuestionFieldKind, QuestionOutcome, QuestionRequest, QuestionValue, QueuedPrompt, StopReason,
-    StopTarget, ToolKind, ToolOutcome,
+    StopTarget, ToolKind, ToolOutcome, Undelivered,
 };
 use farhelm_proto::{
     AgentKind, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer,
@@ -322,9 +322,9 @@ impl DirectViewer {
         }
     }
 
-    /// This fixture's small record fits in one message. It must follow the
+    /// The small records and lists here fit in one message. It must follow the
     /// snapshot before ReplayComplete, even if there are no live events.
-    fn record_at_attach(&self, channel: u32) -> (String, u64, Vec<PromptEntry>) {
+    fn record_at_attach(&self, channel: u32) -> (String, u64, Vec<PromptEntry>, Vec<Undelivered>) {
         let replay = &self.on(channel)[..self.replayed[&channel]];
         match replay {
             [
@@ -333,10 +333,15 @@ impl DirectViewer {
                     ledger,
                     accepted,
                     record,
+                    undelivered,
                     last: true,
-                    ..
                 },
-            ] => (ledger.clone(), *accepted, record.clone()),
+            ] => (
+                ledger.clone(),
+                *accepted,
+                record.clone(),
+                undelivered.clone(),
+            ),
             other => panic!("expected a snapshot and a complete prompt record, got {other:?}"),
         }
     }
@@ -950,8 +955,8 @@ async fn restart_and_clear_forget_an_unavailable_effort_after_warning_once() {
             .await;
         assert_settings(&fresh, 5, "pro", None);
         if clear {
-            // A warning can arrive while the clear still holds prompts.
-            // Delivery proves the new conversation is ready for Restart.
+            // The warning can arrive before setup finishes. Exercise the
+            // chosen model in the new conversation before restarting it.
             fresh.input(5, &prompt_input("text after-clear", &[])).await;
             fresh
                 .until("delivery after the clear", |v| v.turns_finished(5) == 1)
@@ -1730,7 +1735,8 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
         saved,
         "a viewer attaching after the sender left gets the same queue"
     );
-    let (ledger, accepted, record) = again.record_at_attach(3);
+    let (ledger, accepted, record, undelivered) = again.record_at_attach(3);
+    assert!(undelivered.is_empty(), "a take-back is not a lost prompt");
     assert_eq!(accepted, 5, "the launch and four queued prompts");
     assert_eq!(record.len(), 5, "{record:?}");
     assert_eq!(record[0].state, PromptState::Sent);
@@ -1753,7 +1759,7 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
     let after_restart = restored.queue_at_attach(4);
     assert_eq!(
         restored.record_at_attach(4),
-        (ledger, accepted, record),
+        (ledger, accepted, record, undelivered),
         "a reconnect settles the same prompt IDs after a supervisor restart"
     );
     assert_eq!(
@@ -2832,7 +2838,7 @@ async fn an_output_gap_while_no_supervisor_reads_is_recovered() {
 
 // ---- Restart ---------------------------------------------------------------------
 
-/// Restart session `session` and wait for its new run to answer a prompt.
+/// Restart session `session` and wait for its new run to list as Idle.
 /// Returns the viewer attached to the new run on channel 5.
 async fn restart_and_attach(h: &Harness, session: &SessionInfo) -> DirectViewer {
     let restarted = h
@@ -2845,6 +2851,99 @@ async fn restart_and_attach(h: &Harness, session: &SessionInfo) -> DirectViewer 
     let mut viewer = DirectViewer::connect(&h.sup).await;
     viewer.attach(&session.id, 5).await;
     viewer
+}
+
+/// A fresh viewer after Restart can recover every prompt that was waiting
+/// when the agent died (R-ACCKR, R-TK73X). A warning quotes only the start.
+/// The host must keep the full text by ID even after the sender goes away,
+/// without sending it to the replacement agent.
+#[farhelm_testtrace::test]
+async fn restart_after_a_killed_agent_keeps_waiting_prompts_for_a_new_viewer() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let (session, mut viewer) = session_held_by_a_question(&h, &fake, "hold-for-exit", 2).await;
+    let run = viewer.run_at_attach(2);
+    let (ledger, ..) = viewer.record_at_attach(2);
+    let notes = fake.work.path().join("notes.txt");
+    std::fs::write(&notes, b"attached notes").unwrap();
+    let held = queue(
+        &mut viewer,
+        2,
+        &[
+            (
+                "text waiting-one\ntext enough detail to run past the warning's excerpt\ntext final line",
+                &[],
+            ),
+            ("text waiting-two\ntext second detail", &[notes.as_path()]),
+        ],
+    )
+    .await;
+    let before = fake.prompts();
+    assert_eq!(
+        before.len(),
+        1,
+        "only the launch prompt reached the agent: {before:?}"
+    );
+
+    // Leave the agent host and supervisor running to observe the exit.
+    let agents = processes_naming(&fake.marker);
+    assert_eq!(agents.len(), 1, "{agents:?}");
+    let pid = i32::try_from(agents[0]).unwrap();
+    assert!(pid > 0);
+    // SAFETY: the unique session marker identifies the fake agent still
+    // blocked on its permission request. Signal only that positive PID.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    viewer
+        .until("the killed agent's exit", |v| {
+            v.on(2)
+                .iter()
+                .any(|event| matches!(event, DirectAgentOutput::Exited { .. }))
+        })
+        .await;
+    drop(viewer);
+
+    let mut fresh = restart_and_attach(&h, &session).await;
+    assert_ne!(fresh.run_at_attach(5), run);
+    assert!(fresh.queue_at_attach(5).is_empty());
+    let (carried, accepted, record, undelivered) = fresh.record_at_attach(5);
+    assert_eq!(carried, ledger);
+    assert_eq!(accepted, 3, "the launch and both waiting prompts");
+    // The launch prompt already went out. Only the two queued prompts
+    // here are certain never to have reached the agent.
+    let waiting: Vec<_> = undelivered.iter().filter(|p| !p.uncertain).collect();
+    assert_eq!(waiting.len(), held.len(), "{undelivered:?}");
+    let notices = warnings(fresh.on(5));
+    for (entry, prompt) in waiting.iter().zip(&held) {
+        assert_eq!(entry.prompt_id, prompt.prompt_id);
+        assert_eq!(entry.text.as_deref(), Some(prompt.text.as_str()));
+        assert_eq!(entry.attachments, prompt.attachments);
+        assert!(
+            record
+                .iter()
+                .any(|p| p.prompt_id == entry.prompt_id && p.state == PromptState::Undelivered),
+            "{record:?}"
+        );
+        let start = prompt.text.lines().next().unwrap();
+        assert_eq!(
+            notices.iter().filter(|text| text.contains(start)).count(),
+            1,
+            "{notices:?}"
+        );
+    }
+
+    // An empty queue could also mean the prompts already went out. Once
+    // the agent answers a later prompt its log includes every earlier one.
+    fresh
+        .input(5, &prompt_input("text after-restart", &[]))
+        .await;
+    fresh
+        .until("the replacement agent's answer", |v| {
+            said(v.on(5)).contains("after-restart")
+        })
+        .await;
+    let mut expected = before;
+    expected.push(("text after-restart".into(), Vec::new()));
+    assert_eq!(fake.prompts(), expected);
 }
 
 /// Spec (R-TK73X, R-VYRDE, R-H4XZZ): Restart of a direct agent whose

@@ -646,8 +646,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-650Q4: Prompts, permission answers, question responses, cancels and conversation clears are checkpointed with their
   input position before sending, replaying only what the host never accepted. Handing input over and closing the runtime
   exclude each other (late output and local refusals in detail). A retraction is shown to viewers only once an accepted
-  checkpoint holds it. Announce the first checkpoint holding a prompt as waiting or sent. Warn on broken-stdin loss
-  (which fails a start whose agent outlives it by five seconds) and uncheckpointed loss after reconnect (detail).
+  checkpoint holds it. Announce the first checkpoint holding a prompt as waiting or sent and the first holding its
+  undelivered entry. Warn on broken-stdin loss (which fails a start whose agent outlives it by five seconds) and
+  uncheckpointed loss after reconnect (detail).
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated
   requests, and requests about a call that counts as ended by Farhelm, with a notice (an output gap retires pre-gap
@@ -692,24 +693,23 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   and changes nothing. Until the agent names the new conversation, refuse a viewer's prompt by ID. The app holds
   messages typed then and gives them back if no new conversation opens (R-A70GF). The switch is published only once a
   reconnect can recover it even if the host's journal lost the agent's answer; after that, prompts and Restart never
-  revert to the prior conversation, except a Restart that chose its conversation before it (R-BPTZ2). While the clear's
-  setup holds prompts for the new conversation and the agent runs, Restart and Restart with refuse before detaching
-  viewers, to retry after delivery. The fresh snapshot also reports each input lost during recovery (R-650Q4) (in-flight
-  prompts and permission requests in detail).
+  revert to the prior conversation, except a Restart that chose its conversation before it (R-BPTZ2). Keep the prompt
+  record and clear the old conversation's undelivered list (R-ACCKR). The fresh snapshot also reports each input lost
+  during recovery (R-650Q4) (in-flight prompts and permission requests in detail).
 
 **Viewers and other agents**
 
-- R-ZE9PQ: Take the snapshot and prompt record under the attachments lock that replaces the old viewer. Attach serves
-  one snapshot, the record in `Prompts` messages, `ReplayComplete`, then live events, only while connected to the host
-  (refused before takeover otherwise, with the link's reason, or as not found with the way out once the host is gone,
-  and refused to retry while a cleared conversation or a queue removal awaits its checkpoint); detach viewers on
-  re-adoption, a host refused for good or gone, Restart, transcript replacement or a refusal that won't fit the backlog.
-  `PromptsSaved` is live only. Phase, queue, pending-change and turn uncertainty changes are live only. The snapshot
-  supplies all four, including lost continuity even without a retained gap. Keep the uncertain turn's start for identity
-  and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the protocol stream closed or
-  was given up on with an Error (ordering in detail). In snapshots and live metadata, drop context before it costs any
-  other data. Omit it from both and skip usage-only updates unless the full metadata fits a live update with the largest
-  pair (detail).
+- R-ZE9PQ: Take the snapshot, prompt record and undelivered list under the attachments lock that replaces the old
+  viewer. Attach serves one snapshot, the record and list in `Prompts` messages, `ReplayComplete`, then live events,
+  only while connected to the host (refused before takeover otherwise, with the link's reason, or as not found with the
+  way out once the host is gone, and refused to retry while a cleared conversation or a queue removal awaits its
+  checkpoint); detach viewers on re-adoption, a host refused for good or gone, Restart, transcript replacement or a
+  refusal that won't fit the backlog. `PromptsSaved` is live only. Phase, queue, pending-change and turn uncertainty
+  changes are live only. The snapshot supplies all four, including lost continuity even without a retained gap. Keep the
+  uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit,
+  or once the protocol stream closed or was given up on with an Error (ordering in detail). In snapshots and live
+  metadata, drop context before it costs any other data. Omit it from both and skip usage-only updates unless the full
+  metadata fits a live update with the largest pair (detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint or a clear last opened a conversation (a stop aimed at a
   queued prompt from one does nothing, silently). Runtime refusals go to that viewer alone, naming the prompt, the
@@ -727,10 +727,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   (carrying over running tool calls), except while a permission request or a form is pending or after a cancel (detail).
 - R-ACCKR: Prompts the agent cannot take yet wait in one first-in, first-out queue in the runtime (up to 16 prompts and
   128 KiB, refusing past either). Each keeps one ID across queue updates, release and adoption. Every change reaches
-  live viewers as one whole-queue update. Drop unsendable queued prompts with a warning each. Record every open prompt
-  and the 64 most recently accepted settled ones by prompt ID in acceptance order, tracking which an accepted checkpoint
-  holds. Refuse repeated IDs still in the record and new prompts while 64 or more sent prompts lack evidence of a read
-  (evidence, accepted gap and settlement in detail).
+  live viewers as one whole-queue update. Record every open prompt and the 64 most recently accepted settled ones by
+  prompt ID in acceptance order, tracking which an accepted checkpoint holds. Refuse repeated IDs still in the record or
+  undelivered list and new prompts while 64 or more sent prompts lack evidence of a read (evidence and settlement in
+  detail). Keep prompts the agent did not get or may not have got, with their text and file paths, in a separate list
+  across Restart. Warn for each and give the counts together (bounds and accepted gaps in detail).
 
 ## Rules
 
@@ -907,9 +908,9 @@ Format 5 is still read and adopted. Its only addition to format 4's frozen state
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Formats 5–10 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. Even an
-orderly stop takes no final checkpoint (R-4TAK1), so observations since the last checkpoint can disappear on adoption.
-Never date them again from the replay.
+reconnect. Formats 5–10 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
+stop saves again only for outstanding input or changes to the undelivered list (R-4TAK1), so observations since the last
+checkpoint can disappear on adoption. Never date them again from the replay.
 
 Format 4 is still read and adopted. It extends format 3 with `LaunchPlan`'s flag distinguishing exact model and effort
 IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the category of a pending explicit switch
@@ -1122,18 +1123,25 @@ before sending undoes the handoff and counts the prompt as undelivered if the ru
 the close wins, the handoff stays uncertain. After the close no new handoff starts and no late event can release a
 waiting prompt. Output or a gap passed over because of the close still counts as unread for marked Replace (R-M429Y).
 
-A message lost to a broken stdin is shown as a notice. Nothing is resent on a guess (the R-PXT0D spirit). Each recorded
-message carries where its bytes start in the host's input stream. A new runtime settles the record against the positions
-the host reports: a message wholly written leaves the write-ahead record (a prompt can still be unread, R-ACCKR). One
-the host never accepted is sent again. One the host accepted but has not yet written is waited on, not sent again,
-unless the agent's stdin has closed, which loses it with a notice. An orderly supervisor stop leaves the host running
-with its unwritten input (R-4TAK1); a host's own shutdown, at Delete or Restart, drops it. A runtime replaced after a
-lost connection is rebuilt from the stored checkpoint, so what the user did that no accepted checkpoint holds yet (a
-message, a question response included, or a prompt queued behind a turn) may be gone: each lost message or queued prompt
-gets a warning, one each. If a conversation clear was in flight at the rebuild, the new conversation's transcript
-carries those warnings too (R-BWGME), and a `session/load` replay that takes the transcript's place gives them again
-after it, as it does every warning the run gave before the replay began (R-ACCKR). Like any notice, they are lost if the
-connection is lost again, or the supervisor restarts, before a checkpoint holding them is accepted.
+A message lost to a broken stdin is shown as a notice. A prompt also goes on the undelivered list (R-ACCKR). Nothing is
+resent on a guess (the R-PXT0D spirit). Each recorded message carries where its bytes start in the host's input stream.
+A new runtime settles the record against the positions the host reports: a message wholly written leaves the write-ahead
+record (a prompt can still be unread, R-ACCKR). One the host never accepted is sent again. One the host accepted but has
+not yet written is waited on, not sent again, unless the agent's stdin has closed, which loses it with a notice. An
+orderly supervisor stop leaves the host running with its unwritten input (R-4TAK1); a host's own shutdown, at Delete or
+Restart, drops it.
+
+A runtime replaced after a lost connection is rebuilt from the stored checkpoint. For outbound user messages other than
+prompts, including question responses and setting changes, give one warning for each the replaced runtime had no
+confirmation of saving. Compare unsaved prompts by ID with what the checkpoint actually holds. The host may have saved
+one even if its reply was lost. A newly accepted prompt missing there could never have gone out. List it as undelivered,
+whoever sent it (R-ACCKR). Use the same evidence from the closed runtime when reopening after a failed Delete or
+Restart.
+
+If a conversation clear was in flight at the rebuild, the new conversation's transcript carries those warnings too
+(R-BWGME), and a `session/load` replay that takes the transcript's place gives them again after it, as it does every
+warning the run gave before the replay began (R-ACCKR). Like any notice, these warnings can be lost if the connection is
+lost again, or the supervisor restarts, before a checkpoint holding them is accepted.
 
 A removal from the queue at the user's request, a retraction (R-HCKBW), sends the agent nothing, so only an accepted
 checkpoint makes it stick: a runtime rebuilt from an older one still holds that prompt and sends it in turn. So the step
@@ -1144,7 +1152,8 @@ the replacement shows it waiting again and the user can take it back again. Afte
 checkpoint and journal remain. Never repeat a retraction on replay.
 
 When a checkpoint first holds a prompt as waiting or sent, announce its ID with that checkpoint's acceptance count
-(`PromptsSaved`, R-ZE9PQ). The saved queue update alone confirms a take-back. Saving a loss without its text does not
+(`PromptsSaved`, R-ZE9PQ). Also announce an ID when a checkpoint first holds its entry on the undelivered list, even if
+it has since left the record. The saved queue update alone confirms a take-back. Saving a loss without its text does not
 release the viewer's copy. A prompt accepted after the checkpoint was taken is still unsaved, even if its queue update
 or echo has reached the viewer.
 
@@ -1175,6 +1184,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_live_agent_t
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_lost_clear_is_not_offered_for_a_blind_retry,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_saved_notice_covers_only_its_checkpoint,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_reopened_runtime_recovers_unsaved_input,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unsaved_take_back_can_be_tried_again,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::replay_can_release_a_prompt_before_a_take_back_is_saved,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retraction_reaches_viewers_once_a_checkpoint_holds_it,
@@ -1432,18 +1442,20 @@ Restart always preserves it (R-75ND8, R-3XDE5). The run ends as a failed start (
 conversation, says why it could not be continued and that Replace starts the session over (a named start's, also that
 its initial prompt was not sent, when it had one); the session list keeps showing that error after the agent's process
 ends. A carried transcript stays, a failed load's included, and so does one whose load never finishes because the agent
-ends, its output is lost or a Restart interrupts it. That Restart carries it on, followed by the interrupted run's
-warnings (`CONTRACT/sessions-restart.md`, R-TK73X). A load's replay takes the carried transcript's place only after the
-current run's checkout-preparation notices, which stay (R-20EX4). A permission request still waiting when the load is
-sent, one the agent made while a resume that then failed was out, is answered cancelled before it, with a warning: the
-agent could not resume the conversation the request was made in, so what it asks about cannot be established. The replay
-is the earlier run's history, and the tool calls in it run nowhere now: a permission request the agent makes while it
-replays is answered cancelled, with a warning, and once the load finishes the run forgets the replayed calls, reporting
-any left running as cancelled. A form (R-FW5K0) is answered cancelled during setup, a resume that then fails included,
-and during a load's replay. A later start or permission request under one of their agent IDs names a new call, an update
-reaches only a call this run started under that ID (otherwise it is dropped), and none shows a replayed call's command,
-paths or diff (R-2G0T3, R-5B6V2). A resume or load that fails may pass on another try, so the session's captured
-conversation is untouched and Restart stays offered, as after R-816JY's read failure.
+ends, its output is lost or a Restart interrupts it. When restoring the transcript set aside for a load, append the
+warnings given during the replay, including warnings about input lost on recovery. A Restart that interrupts a load
+carries the original transcript on, followed by the interrupted run's warnings (`CONTRACT/sessions-restart.md`,
+R-TK73X). A load's replay takes the carried transcript's place only after the current run's checkout-preparation
+notices, which stay (R-20EX4). A permission request still waiting when the load is sent, one the agent made while a
+resume that then failed was out, is answered cancelled before it, with a warning: the agent could not resume the
+conversation the request was made in, so what it asks about cannot be established. The replay is the earlier run's
+history, and the tool calls in it run nowhere now: a permission request the agent makes while it replays is answered
+cancelled, with a warning, and once the load finishes the run forgets the replayed calls, reporting any left running as
+cancelled. A form (R-FW5K0) is answered cancelled during setup, a resume that then fails included, and during a load's
+replay. A later start or permission request under one of their agent IDs names a new call, an update reaches only a call
+this run started under that ID (otherwise it is dropped), and none shows a replayed call's command, paths or diff
+(R-2G0T3, R-5B6V2). A resume or load that fails may pass on another try, so the session's captured conversation is
+untouched and Restart stays offered, as after R-816JY's read failure.
 
 The runtime reports the conversation it opened for capture (R-K32D7) only when the agent's `initialize` advertised
 resume or load, so an agent that can continue no conversation is never captured (R-3XDE5). A capture an earlier run made
@@ -1516,18 +1528,18 @@ can settle it. An agent that names no version is taken to speak version 1. An ag
 (`session/new`, `session/resume` or `session/load`) with a longer ID, an empty one or one holding a control character,
 or whose `session/new` answer names no conversation, fails the start (R-N0Z5E) before anything else is sent: the error
 gives the cause (for a longer ID, its size and the bound) and says no prompt was sent, a load's carried transcript
-stays, and each prompt held while the session started is dropped with a warning that quotes its start, escaped and cut
-short, and counts its attachments, as every warning about a dropped held prompt does. A launch whose own named
+stays, and each prompt held while the session started is listed as undelivered (R-ACCKR). A launch whose own named
 conversation is longer fails before opening, as one that cannot be continued. A run saved by a build without this bound,
-holding a longer ID, stays readable with its transcript: if its session is open, each prompt it holds is dropped with
-such a warning when it is restored, and a prompt, a stop aimed at a turn, a mode or a setting is refused afterwards,
-saying why, while a permission answer, a stop aimed at a permission request or a pending change (R-HCKBW) and a
-conversation clear, which do not name the conversation, still work; a clear is the way on within the run, and Replace
-starts over. Such a run saved while starting fails at its next setup step. A run an earlier build saved with an empty or
+holding a longer ID, stays readable with its transcript: if its session is open, each prompt it holds is listed as
+undelivered when it is restored, and a prompt, a stop aimed at a turn, a mode or a setting is refused afterwards, saying
+why, while a permission answer, a stop aimed at a permission request or a pending change (R-HCKBW) and a conversation
+clear, which do not name the conversation, still work; a clear is the way on within the run, and Replace starts over.
+Such a run saved while starting fails at its next setup step. A run an earlier build saved with an empty or
 control-character ID is handled the same way.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::stops_that_name_no_conversation_work_past_the_id_bound,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_load_keeps_warnings_from_the_replay,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reopened_runtime_offers_the_closed_ones_choice_until_it_adopts_the_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_plain_restart_uses_a_switch_whose_host_died_before_it_was_saved,
@@ -1828,34 +1840,38 @@ While the clear waits for the agent to name the new conversation, the runtime re
 app holds messages typed then and gives them back if the clear ends without a new conversation (R-A70GF). The snapshot
 counts the conversations clears have opened in this run, so a viewer can tell whether it is looking at a new one. Once
 the agent names the new conversation, a viewer's prompt waits for its settings. Another agent's prompt waits at the host
-throughout the clear and goes to whichever conversation the clear leaves, unless the run fails. Viewers are shown a
-prompt the host holds as waiting at the agent, while the session's Idle status asks no consent to stop it, so Restart
-and Restart with refuse, before detaching any viewer and whatever consent they carry, while the clear holds any such
-prompt and the agent runs: the user retries once it has gone through, or stops the agent to give it up (`INTERNALS.md`,
-R-BQ832).
+throughout the clear and goes to whichever conversation the clear leaves, unless the run fails. Restart keeps any prompt
+the clear still holds as undelivered (`INTERNALS.md`, R-BQ832).
 
 Once the agent names the new conversation, the transcript starts with no old conversation events or omission marker.
-Report each input missing on recovery (R-650Q4) as a separate warning in the fresh snapshot. A runtime rebuilt after a
-lost connection writes those warnings into the transcript it restored. A clear that was in flight then, whose answer the
+Keep the prompt record. The first checkpoint of the new conversation omits the old conversation's undelivered list. Keep
+a copy until the host accepts that checkpoint, then discard it before viewers can reattach. If the host goes away first,
+Restart still has the old conversation's list. Losses in the new conversation belong on its own list (R-ACCKR). Report
+each input missing on recovery (R-650Q4) as a separate warning in the fresh snapshot. A runtime rebuilt after a lost
+connection writes those warnings into the transcript it restored. A clear that was in flight then, whose answer the
 rebuilt runtime replays or still awaits, would otherwise start the new conversation without them, and no viewer would
-learn that a message or a queued prompt may have been lost. Nothing lost is sent again on their account. The plan, open
-tool calls and advertised commands are dropped, every viewer is detached to attach again (R-ZE9PQ), and the new
-conversation is the run's: the one prompts go to and the one reported for capture (R-A6JEC). A Guarded launch's asking
-mode, then the model and effort, are applied to it (R-A6JEC); Guarded failing fails the run (R-3CZP5), and a model or
-effort the new conversation does not offer or take is a warning, leaving the agent's own. The saved pair survives
-`Phase::Clearing` into `Phase::Ready`. Only a fallback followed by normal completion updates it (R-A6JEC). A clear never
-creates a pair where there was none. The YOLO latch stays as it was (R-3CZP5). A permission request that arrives while a
-clear runs, or names a conversation other than the run's, is answered cancelled at once with a warning, never shown: the
-user has left that conversation, or does not have the new one yet.
+learn that a message or a queued prompt may have been lost. A prompt recovered as undelivered before the clear opens
+belongs to the old list. The new conversation keeps its warning, but Up no longer recalls its text. Nothing lost is sent
+again on their account. The plan, open tool calls and advertised commands are dropped, every viewer is detached to
+attach again (R-ZE9PQ), and the new conversation is the run's: the one prompts go to and the one reported for capture
+(R-A6JEC). A Guarded launch's asking mode, then the model and effort, are applied to it (R-A6JEC); Guarded failing fails
+the run (R-3CZP5), and a model or effort the new conversation does not offer or take is a warning, leaving the agent's
+own. The saved pair survives `Phase::Clearing` into `Phase::Ready`. Only a fallback followed by normal completion
+updates it (R-A6JEC). A clear never creates a pair where there was none. The YOLO latch stays as it was (R-3CZP5). A
+permission request that arrives while a clear runs, or names a conversation other than the run's, is answered cancelled
+at once with a warning, never shown: the user has left that conversation, or does not have the new one yet.
 
 When the agent refuses, or answers without naming a conversation, naming the one it already had, or naming one Farhelm
 cannot record as the captured conversation (R-K32D7), a warning says the conversation was not cleared. Its transcript,
 settings and captured conversation remain, apart from notices. A stop that names the clear ends it the same way while
-the agent has not named the new conversation. Prompts held by the host go to the old conversation. A late answer is
-ignored. The agent may keep a conversation Farhelm never addresses. After that point it ends in the new conversation,
-with a warning about model and effort, unless the run is Guarded. Then the stop does nothing, and the user is told to
-use Restart if the setup doesn't finish, or Stop where Restart isn't offered (R-3XDE5), after taking back any waiting
-message. There is no further viewer replacement for a clear that was refused or given up.
+the agent has not named the new conversation. Prompts held by the host go to the old conversation, with one exception. A
+prompt restored from an older checkpoint while the clear was opening may have been intended only for the new
+conversation. List it as undelivered if the clear opens nothing, including on a stop or lost output. A late answer is
+ignored. The agent may keep a conversation Farhelm never addresses. Once the agent has named the new conversation, a
+stop ends the clear in that conversation, with a warning about model and effort, unless the run is Guarded. Then the
+stop does nothing, and the user is told to use Restart if the setup doesn't finish, or Stop where Restart isn't offered
+(R-3XDE5), after taking back any waiting message. There is no further viewer replacement for a clear that was refused or
+given up.
 
 Output lost while a clear runs (R-2G0T3) ends it where it stood: before the agent named a conversation, the old one goes
 on, with a warning; after, a Guarded launch fails the run unconditionally (R-3CZP5) and sends no held prompt, while a
@@ -1864,8 +1880,8 @@ waits for had not yet been handed to the agent, the lost output cannot have held
 for it. A Guarded launch whose new conversation has opened fails even then, since the lost output may have said that the
 agent left its asking mode. When the clear keeps waiting, the answer it waits for is still read as the first whole line
 after lost output (R-2G0T3). A clear request or setup step lost to a broken stdin (R-650Q4) ends the clear the same way,
-without failing the run, since nothing can reach the agent any more, and drops the prompts held for it, each with a
-warning.
+without failing the run, since nothing can reach the agent any more, and lists the prompts held for it as undelivered
+(R-ACCKR).
 
 The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the checkpoint (from format 2
 on, R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
@@ -1894,8 +1910,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_waitin
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_clear_changes_nothing_and_asks_for_no_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replayed_opening_keeps_each_lost_prompt_warning,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_opens_a_fresh_conversation_without_a_second_startup,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reports_the_prompts_it_holds_until_they_go_out,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_while_a_clear_holds_prompts_and_keeps_the_viewer,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_failed_opening_keeps_legacy_prompts_out_of_the_old_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_opening_clears_the_list_only_when_saved,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_keeps_a_prompt_a_clear_still_holds,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_the_agent_does_not_complete_keeps_the_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_lost_while_clearing_never_leaves_it_half_done,
@@ -1926,12 +1943,13 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_
 
 ### R-ZE9PQ: Serving viewers
 
-The snapshot, the prompt record and the receiver for live events are taken under one lock, so nothing falls between
-them. The record (R-ACCKR) lets the viewer settle each prompt it sent. It follows the snapshot in one or more `Prompts`
-messages, through the one marked `last`, before `ReplayComplete` and any live event. `PromptsSaved` (R-650Q4) is live
-only. Neither belongs in the transcript. The snapshot is taken in the same hold of the attachments lock that ends the
-attachment it replaces (R-HCKBW), so input on the old attachment either reaches the runtime before the snapshot or never
-reaches it.
+The snapshot, prompt record, undelivered list and receiver for live events are taken under one lock, so nothing falls
+between them. The record (R-ACCKR) lets the viewer settle each prompt it sent. The record and list follow the snapshot
+in one or more `Prompts` messages, through the one marked `last`, before `ReplayComplete` and any live event. Further
+`Prompts` messages carry additions to the list in order, so viewers can apply the same bounds and drop the same entries
+as the host. `PromptsSaved` (R-650Q4) is live only. Neither belongs in the transcript. The snapshot is taken in the same
+hold of the attachments lock that ends the attachment it replaces (R-HCKBW), so input on the old attachment either
+reaches the runtime before the snapshot or never reaches it.
 
 Detach a viewer if a refusal won't fit its backlog (R-HCKBW) or the viewer falls more than the runtime's backlog behind.
 Detach all viewers when the runtime re-adopts its host, the host goes away or becomes unusable for good, or a
@@ -2203,13 +2221,14 @@ lists it whole (R-6A50T) within the stream's bound (R-7KWMV); a prompt past eith
 one to a run that failed. The queue is saved in every checkpoint, so it outlives viewers, the desktop app and the
 supervisor (R-AE47K).
 
-The runtime records prompts by their own IDs (R-QEZRK), refusing a send whose ID it still holds. The record has an ID of
-its own and counts all prompts accepted. In acceptance order it keeps every open prompt and the 64 settled ones accepted
-most recently, even when an older prompt settles last. It tracks whether an accepted checkpoint holds the prompt. A
-prompt is open while waiting (including a launch's first prompt before it goes out), or sent (in the write-ahead record
-or written) without evidence of a read. With 64 or more sent and unread, refuse a new prompt saying the agent is not
-reading. A prompt taken back is settled. When a run ends, fails or loses its session, an open prompt never handed over
-is undelivered, and one handed over is uncertain. A prompt the host discards is undelivered even on a continuing run.
+The runtime records prompts by their own IDs (R-QEZRK). Refuse a send whose ID is still in the record or undelivered
+list, including a list kept until a clear is saved. The record has an ID of its own and counts all prompts accepted. In
+acceptance order it keeps every open prompt and the 64 settled ones accepted most recently, even when an older prompt
+settles last. It tracks whether an accepted checkpoint holds the prompt. A prompt is open while waiting (including a
+launch's first prompt before it goes out), or sent (in the write-ahead record or written) without evidence of a read.
+With 64 or more sent and unread, refuse a new prompt saying the agent is not reading. A prompt taken back is settled.
+When a run ends, fails or loses its session, an open prompt never handed over is undelivered, and one handed over is
+uncertain. A prompt the host discards is undelivered even on a continuing run.
 
 The driver decides what shows a read. For ACP an answer to the prompt's own request counts, whatever the result. Once
 the host reports the write, an answer to the request of the turn the prompt split counts too. Ending that turn locally
@@ -2232,17 +2251,37 @@ listing the whole queue, emitted in the step that made the change. A prompt leav
 of its `UserPrompt`, which its `TurnStarted` follows directly (R-6A50T). The update is live only (R-ZE9PQ). A removal at
 the user's request reaches viewers only once a checkpoint holds it (R-650Q4).
 
-Prompts the run can never send are dropped, each with a warning naming it, and then one queue update: when the start
-fails, or a clear's Guarded setup fails the run (R-3CZP5); when the agent or its protocol stream ends (an exit, a stdout
-that closed, a lost session, or a start whose input broke, R-650Q4); when a clear's request or setup step is lost to a
-broken stdin (R-BWGME); and when the run's conversation ID is one it may not send (R-A6JEC). Restart drops what the run
-still holds too, a run whose core went with its host (gone, or refused for good) included, and names each in a warning
-that opens the new run, after the Restart separator in the transcript it carries, or alone when the run left no
-transcript (R-TK73X in `CONTRACT/sessions-restart.md`; `INTERNALS.md`, R-BQ832). A `session/load` replay takes that
-transcript's place, so once it is done the new run gives each warning it gave before the replay again, right after it
-and ahead of anything the step ending the load sends, a prompt held while the agent started included. A ready run whose
-stdin breaks outside a clear keeps its queue; each prompt it sends from it afterwards is lost with the warning R-650Q4
-gives.
+When the run ends or Restart closes it, list every undelivered or uncertain prompt, including the launch's first prompt
+and any a clear still holds. Never list a prompt the user took back. This applies on a failed start, a clear's Guarded
+setup failing the run (R-3CZP5), an exit, stdout closing, a lost session or a start whose input broke (R-650Q4). Also
+list individual losses on a continuing run, including a local refusal or host discard, an unsaved prompt lost on
+reconnect (R-650Q4), prompts held for a clear whose request or setup step is lost to a broken stdin, older prompts held
+for a clear that opens nothing (R-BWGME), and prompts the run's conversation ID prevents it sending (R-A6JEC). A ready
+run whose stdin breaks outside a clear keeps its queue. Each prompt lost as it leaves that queue is listed as
+undelivered, with a warning.
+
+Keep the whole text and attachment paths, whether the agent might have read it, and its place under Up. Place it after
+the last prompt row at settlement, identified by ID or as the last row without one, or first when there was no such row.
+A recording comes back as its file only (R-Q6JN1). If the text no longer fits in one entry or its row was already
+trimmed, keep the entry without text. File paths from a trimmed row can be lost too. Warn once per prompt,
+distinguishing certain from possible loss, quoting its escaped start when available and saying how many files to add
+again. For several together give one more warning with the prompt and file counts. Removing waiting prompts this way
+gives one queue update after the warnings.
+
+The list has room for 128 prompts and 1 MiB encoded (R-PS4ZX). Drop the oldest beyond either bound, with a warning.
+Transcript trimming and a `session/load` replay leave the list alone. A successful clear empties it (R-BWGME). Each
+checkpoint keeps it across viewer, app and supervisor restarts. Restart carries the record, its ID and acceptance count,
+and the list, including when the host is gone (`INTERNALS.md`, R-BQ832). Warnings for prompts settled by Restart open
+the new run after the separator, or alone when there is no carried transcript (`CONTRACT/sessions-restart.md`, R-TK73X).
+When the list is nonempty, carry the run's warnings below the separator so replay cannot erase a warning about a listed
+prompt. Without a transcript, rebuild only the prompt warnings from the list. After a `session/load` replay replaces
+that transcript, repeat every warning given before the replay, ahead of anything the step ending the load sends,
+including a prompt held during startup.
+
+Accepted gaps: a prompt already written by an older version counts as read. A crash before the next checkpoint can lose
+a new prompt unless its sender still holds a copy (orderly stop, R-4TAK1). A host that ends while no supervisor is
+following it takes its list with it (R-8D35C). Once the host is gone the supervisor alone keeps it until Restart or its
+own exit (R-VVYHG).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unanswered_prompt_stays_open_across_turn_splits,
@@ -2255,6 +2294,12 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_late_tool_up
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::work_after_a_split_proves_only_the_first_prompt_read,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_is_refused_after_64_unread_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::exit_and_session_loss_settle_prompts_by_handoff,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_exit_keeps_the_unwritten_prompt_and_the_whole_waiting_queue,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::every_loss_in_a_full_run_gets_its_own_saved_id,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_live_discard_lists_a_prompt_once_and_saves_it_again,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::undelivered_prompts_age_out_in_order_with_a_warning,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_idless_echo_survives_the_write_of_a_migrated_prompt,
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_a_killed_agent_keeps_waiting_prompts_for_a_new_viewer,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_adopted_guarded_clear_fails_on_a_gap_before_its_setup_is_written,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,

@@ -55,11 +55,12 @@
 //! its final close of the terminal hosts (`stop_in_order`, R-4TAK1):
 //! closing ends the runtime's connection and leaves the host running for the
 //! next supervisor.
-//! Nothing needs checkpointing first. Every message the runtime sends is in
-//! an accepted checkpoint before its bytes go out (R-650Q4), and the host
-//! keeps the output after the stored checkpoint, so the next runtime rebuilds
-//! the same state by replaying it; a final checkpoint would only shorten that
-//! replay. A runtime a create or Restart publishes after the stop has begun
+//! Every message the runtime sends is in an accepted checkpoint before
+//! its bytes go out (R-650Q4). A prompt the viewer has already seen can
+//! still be waiting for that checkpoint. The runtime saves outstanding
+//! input before it lets go, within the same deadline as the close, and
+//! leaves delivery and any later output to the next supervisor.
+//! A runtime a create or Restart publishes after the stop has begun
 //! is closed at publication instead ([`Supervisor::publishable_direct`]), as
 //! `publishable` does for a terminal host's, and marked as closed for the
 //! stop, so the hold wait still waits for its window (R-PZH2F).
@@ -81,7 +82,7 @@ use super::{
     FarhelmArgsMode, LaunchesClosed, PreparedLaunch, SessionEntry, ShellSource, Supervisor,
 };
 use crate::agent_kind::IntegrationSnapshot;
-use crate::direct_agent::driver::{LaunchPlan, held_prompt_label};
+use crate::direct_agent::driver::LaunchPlan;
 use crate::direct_agent::runtime::{
     CarriedRun, ClosingReading, HostRunUnread, KnownRun, Link, RuntimeConfig, Stopped,
     read_host_run,
@@ -947,16 +948,9 @@ pub(super) fn direct_restart_may_stop(
 /// previous run's events and the new run's (R-TK73X), unless the run left
 /// no transcript: a separator with nothing above it would divide nothing.
 ///
-/// Warnings follow it, or make up the whole carried transcript when there is
-/// no separator. First come the run's own, if the Restart interrupted its
-/// `session/load` ([`CarriedRun::warnings`]).
-///
-/// Then come the prompts the run still held for its agent, which end with
-/// it: the new run starts with an empty queue, and the old agent is stopped
-/// after its runtime closed, so no driver drops them with its own warning.
-/// One warning per prompt names it as a driver's drop does
-/// ([`held_prompt_label`]), so the user knows which to send again (R-BQ832).
-///
+/// Warnings stay separate until we build the new checkpoint. They
+/// belong below the separator, including when a clear makes us fall
+/// back to a transcript chosen before the runtime closed.
 /// All of them are the new run's first events, not the old run's last,
 /// because a `session/load` replay takes the carried transcript's place
 /// (`CONTRACT.md`, R-ACCKR): the runtime issues the new run's warnings
@@ -967,10 +961,10 @@ pub(super) fn restart_carry(
     named: bool,
     conversation: &str,
     recordable: impl Fn(&str) -> bool,
-) -> Result<Vec<DirectAgentOutput>, super::RequestError> {
+) -> Result<CarriedRun, super::RequestError> {
     use super::{ErrorKind, RequestError};
     let Some(run) = run else {
-        return Ok(Vec::new());
+        return Ok(CarriedRun::default());
     };
     if !named
         && let Some(current) = &run.conversation
@@ -993,6 +987,13 @@ pub(super) fn restart_carry(
             )
         });
     }
+    Ok(separated(run))
+}
+
+/// Restart chooses its transcript twice if the agent is still live.
+/// Only the chosen copy gets a separator, and only when there's
+/// history above it.
+fn separated(mut run: CarriedRun) -> CarriedRun {
     let mut carried = tidy_carried(run.transcript);
     if !carried.is_empty() {
         carried.push(DirectAgentOutput::Notice {
@@ -1000,15 +1001,31 @@ pub(super) fn restart_carry(
             text: RESTART_SEPARATOR.to_string(),
         });
     }
-    carried.extend(run.warnings);
-    carried.extend(run.queued.iter().map(|prompt| DirectAgentOutput::Notice {
-        kind: NoticeKind::Warning,
-        text: format!(
-            "A queued prompt was not delivered ({}): the agent was restarted",
-            held_prompt_label(&prompt.text, prompt.attachments.len())
-        ),
-    }));
-    Ok(carried)
+    run.transcript = carried;
+    run
+}
+
+/// The decision fixed the conversation. If a clear won the race with
+/// the close, keep that conversation's transcript. A prompt accepted
+/// or taken back during the race must still have its fate at the close.
+pub(super) fn carry_at_close(
+    mut closed: CarriedRun,
+    decided: CarriedRun,
+    named: bool,
+    conversation: &str,
+) -> CarriedRun {
+    if !named
+        && closed
+            .conversation
+            .as_deref()
+            .is_some_and(|id| id != conversation)
+    {
+        closed.transcript = decided.transcript;
+        closed.conversation = decided.conversation;
+        closed
+    } else {
+        separated(closed)
+    }
 }
 
 /// The reply to a Restart whose new agent did not start and whose undo the
@@ -1069,58 +1086,17 @@ fn tidy_carried(mut transcript: Vec<DirectAgentOutput>) -> Vec<DirectAgentOutput
 /// the close (R-2AHS7, R-BB0YW): a runtime that cannot tell whether its
 /// agent runs ([`DirectStatus::agent_running`]; [`direct_restart_may_stop`] words
 /// the refusal; this covers a runtime still catching up with its host's
-/// tail, which reads connecting, R-K32D7), a running agent whose `/clear` holds
-/// prompts ([`clear_holds_restart`]), and a working agent the request has
-/// no consent to stop (`refuse_unconsented_stop`'s rule) all keep the run.
+/// tail, which reads connecting, R-K32D7) and a working agent the request
+/// has no consent to stop (`refuse_unconsented_stop`'s rule) keep the run.
 /// Called under the runtime's state lock, so it reads nothing beyond
 /// `reading`; [`restart_close_refusal`] words the refusal afterwards.
 pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool) -> bool {
     match reading.status.agent_running() {
         None => false,
         Some(running) => {
-            !clear_holds_restart(reading.clear_holds_prompts, running)
-                && !super::stop_needs_consent(
-                    running,
-                    stop_if_running,
-                    &reading.status.session_status(),
-                )
+            !super::stop_needs_consent(running, stop_if_running, &reading.status.session_status())
         }
     }
-}
-
-/// Whether prompts a `/clear` holds for the conversation it is setting up
-/// (`holds`, `DirectAgentHandle::clear_holds_prompts` or the close's
-/// reading) refuse a Restart of a run whose agent is `running` (R-BQ832,
-/// R-BWGME).
-///
-/// The session reads Idle through the clear, so no stop consent guards
-/// those prompts, and the Restart would only name them as not delivered:
-/// going on would give up prompts no consent covered, after the viewer
-/// was shown them waiting at the agent. Consent does not change that, so a Restart with
-/// `stop_if_running` refuses too. Only a running agent's hold counts:
-/// refusing over one nothing can deliver would block every Restart of the
-/// session for good. Both kinds of ended run read as no hold already. An
-/// agent that ended has dropped what its clear held, each with a warning
-/// (R-D4659), and a host that is gone has no core left to hold anything:
-/// its prompts went with the run (R-BWGME: "or the run fails") and the
-/// Restart names them from what the runtime kept (R-ACCKR). So `running`
-/// guards the rule itself, not a state the runtime produces today.
-fn clear_holds_restart(holds: bool, running: bool) -> bool {
-    holds && running
-}
-
-/// The refusal of a Restart while a `/clear` holds prompts
-/// ([`clear_holds_restart`]). It names the retry the decision promises and
-/// Stop as the way out of a clear whose setup never finishes: a stopped
-/// agent's held prompts are each warned about as lost, and a Restart after
-/// that goes ahead.
-fn clear_holds_refusal() -> super::RequestError {
-    super::RequestError::new(
-        super::ErrorKind::Conflict,
-        "this session's agent is still setting up the conversation a clear started, and \
-         prompts are waiting to go to it, so nothing was restarted; try again once they have \
-         been sent, or stop the agent to give them up",
-    )
 }
 
 /// The refusal for a run [`restart_may_close`] kept, from the same
@@ -1137,9 +1113,6 @@ pub(super) fn restart_close_refusal(
         Ok(running) => running,
         Err(refusal) => return refusal,
     };
-    if clear_holds_restart(reading.clear_holds_prompts, running) {
-        return clear_holds_refusal();
-    }
     match super::refuse_unconsented_stop_reading(
         running,
         stop_if_running,
@@ -1671,7 +1644,7 @@ pub(super) struct DirectStart {
     pub(super) conversation: Option<String>,
     pub(super) initial_prompt: Option<String>,
     pub(super) extra_instructions: Option<String>,
-    pub(super) carried: Vec<DirectAgentOutput>,
+    pub(super) carried: CarriedRun,
     /// The start is a Restart (`LaunchPlan::restart`). It only words the
     /// error when the agent cannot continue the conversation: a named create
     /// fails the same way (R-A6JEC), but its error does not speak of Restart.
@@ -1692,7 +1665,7 @@ pub(super) struct DirectStart {
 pub(super) fn run_initial_checkpoint(
     kind: AgentKind,
     plan: LaunchPlan,
-    carried: Vec<DirectAgentOutput>,
+    carried: impl Into<CarriedRun>,
 ) -> Option<Vec<u8>> {
     crate::direct_agent::initial_checkpoint(
         kind,
@@ -2170,7 +2143,7 @@ impl Supervisor {
     pub(crate) fn publishable_direct(&self, host: Option<DirectHost>) -> Option<DirectHost> {
         match host {
             Some(host) if self.hosts_stopping() => {
-                host.handle.close_for_stop();
+                host.handle.close_for_stop(None);
                 info!(socket = %host.socket.display(),
                     "the supervisor is stopping; leaving a new agent host to the next one");
                 None
@@ -2771,8 +2744,10 @@ impl Supervisor {
         // never shows (its metadata, say) counts as one without history.
         run.transcript = tidy_carried(run.transcript);
         let has_history = run.has_history();
+        // The old runtime may have accepted something this host never
+        // saw. Count a prompt only once even if both copies have it.
         if let Some(old) = old {
-            run.queued.extend(old.carried_run().queued);
+            run.include_missing(old.known_run());
         }
         info!(session = %id, generation, socket = %socket.display(),
             "carrying the transcript of an earlier launch's agent host into a restart");
@@ -3095,7 +3070,7 @@ impl Supervisor {
             }
         };
         for handle in &handles {
-            handle.close();
+            handle.close_for_stop(Some(deadline));
         }
         // A runtime whose host has gone ended its task already and stays
         // `Gone`: it holds no host, so it counts as let go.
@@ -3669,9 +3644,8 @@ impl Supervisor {
     /// requires it), so the agent runs that either way; the conversation
     /// reaches it only over its protocol. Refusals come before anything
     /// stops: among them a runtime that cannot tell whether its agent runs
-    /// ([`direct_restart_may_stop`]), a running agent whose `/clear` still
-    /// holds prompts for its new conversation ([`clear_holds_restart`]),
-    /// and an agent host the session's launch records name, other than the
+    /// ([`direct_restart_may_stop`]) and an agent host the session's
+    /// launch records name, other than the
     /// one the runtime holds, that may still run
     /// ([`Self::settle_earlier_agent_hosts`]; with no runtime, the row's own
     /// launch's included). After an unconfirmed launch with nothing following
@@ -3681,7 +3655,7 @@ impl Supervisor {
     /// still takes input and its viewer stays attached, so the last of these
     /// refusals is made where the old runtime closes, under the lock its input
     /// takes ([`restart_may_close`]): an agent that started working during the
-    /// settle, a `/clear` that began holding prompts, or a runtime that lost
+    /// settle, or a runtime that lost
     /// its link (a reconnect catching up with its host's tail included),
     /// refuses the Restart then, with the runtime and its viewer left as they
     /// were (R-2AHS7, R-BB0YW). Shell
@@ -3773,16 +3747,6 @@ impl Supervisor {
                 .zip(old.as_ref().map(DirectAgentHandle::socket)),
         )?;
         super::refuse_unconsented_stop(running, stop_if_running, entry)?;
-        // Prompts a `/clear` holds would be lost with the run, consent or
-        // not ([`clear_holds_restart`]). Refused here, before anything is
-        // touched, and again at the close, where a prompt sent during the
-        // settle can have started such a hold.
-        if old
-            .as_ref()
-            .is_some_and(|old| clear_holds_restart(old.clear_holds_prompts(), running))
-        {
-            return Err(clear_holds_refusal().into());
-        }
         self.check_restart_scope(&id, entry.generation).await?;
         super::ensure_cwd_usable(&entry.info.cwd).await?;
         let launch_cwd =
@@ -3922,23 +3886,13 @@ impl Supervisor {
             Self::take_restart_viewer(&mut attachments, &id)
         };
         Self::tell_restart_viewer(&id, viewer).await;
-        // What the new host carries: the run's transcript as the close left
-        // it (empty when the old host is gone or never adopted, leaving only
-        // a warning for each prompt the old run still held), when it is
-        // still the conversation decided on; otherwise the decision-time
-        // one. Read after the close, so it holds
-        // what the run said up to the close: a closed runtime's task stops at
-        // its next turn, so what the agent writes between the close and the
-        // stop is not carried. A transcript read from a settled host stands:
-        // the runtime then had none, and its prompts are in it already.
+        // Only the transcript can fall back to the decision. A host
+        // read without a runtime already includes the closed run's
+        // missing prompts. No one could take new input there.
         let carried = match &old {
-            Some(old) if earlier.carried.is_none() => restart_carry(
-                Some(old.carried_run()),
-                named_given,
-                &conversation,
-                recordable,
-            )
-            .unwrap_or(decided),
+            Some(old) if earlier.carried.is_none() => {
+                carry_at_close(old.carried_run(), decided, named_given, &conversation)
+            }
             Some(_) | None => decided,
         };
         // The running agent's root, read once the runtime is closed, after

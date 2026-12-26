@@ -143,11 +143,12 @@ use std::time::Duration;
 use farhelm_grid_model::within_link_limit;
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
-    ActiveTurn, AnsweredField, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
+    ActiveTurn, After, AnsweredField, DIRECT_AGENT_MAX_UNDELIVERED,
+    DIRECT_AGENT_MAX_UNDELIVERED_BYTES, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
     NoticeKind, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
     PromptRecording, QuestionFieldKind, QuestionOption, QuestionOutcome, QuestionRequest,
     QuestionValue, QueuedPrompt, RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind,
-    ToolLocation, ToolOutcome, diff_common_lines,
+    ToolLocation, ToolOutcome, Undelivered, diff_common_lines, undelivered_bytes,
 };
 
 use super::pan::TableId;
@@ -466,6 +467,8 @@ pub(crate) struct Transcript {
     /// one leaves the held one alone. The agent ending, or its run failing or losing its session, also empties it
     /// here, since nothing held can reach the agent then; the supervisor's own update says so in the same step.
     held: Vec<QueuedPrompt>,
+    /// Lives outside the row budget. Trimming a warning must never trim the message it names.
+    undelivered: Vec<Undelivered>,
     meta: SessionMeta,
     /// Where the agent's protocol session stands: the last snapshot's, then each live change. `None` before the
     /// first snapshot.
@@ -1702,6 +1705,7 @@ impl Transcript {
     /// A local copy of this ID would duplicate an entry in Up. Absence says nothing about delivery.
     pub(crate) fn has_prompt(&self, id: &str) -> bool {
         self.held.iter().any(|p| p.prompt_id == id)
+            || self.undelivered.iter().any(|p| p.prompt_id == id)
             || self.items.iter().any(
                 |item| matches!(item, Item::Prompt { prompt_id: Some(sent), .. } if sent == id),
             )
@@ -1771,12 +1775,95 @@ impl Transcript {
         })
     }
 
-    /// Every prompt the transcript holds, oldest first: the start of the composer's prompt history.
+    /// Apply one batch from R-6A50T to this attachment's history. Evict
+    /// from the front by the same encoded size as the host. In particular an escaped
+    /// byte can cost more than one byte and files count even when the text didn't fit.
+    /// A duplicate would make placement and the viewer's local fallback ambiguous.
+    pub(super) fn remember(&mut self, additions: Vec<Undelivered>) -> bool {
+        let mut ids = HashSet::new();
+        if self
+            .undelivered
+            .iter()
+            .chain(&additions)
+            .any(|item| !ids.insert(item.prompt_id.as_str()))
+        {
+            return false;
+        }
+        self.undelivered.extend(additions);
+        let mut start = self
+            .undelivered
+            .len()
+            .saturating_sub(DIRECT_AGENT_MAX_UNDELIVERED);
+        let mut bytes = undelivered_bytes(&self.undelivered[start..]);
+        while bytes > DIRECT_AGENT_MAX_UNDELIVERED_BYTES {
+            // One entry always fits (the wire checked). Removing the first of
+            // several drops its JSON object and a comma, leaving both brackets.
+            bytes -= undelivered_bytes(&self.undelivered[start..=start]) - 1;
+            start += 1;
+        }
+        self.undelivered.drain(..start);
+        true
+    }
+
+    /// Borrow the list so an outbox copy can fill in text the host couldn't keep.
+    pub(super) fn undelivered(&self) -> &[Undelivered] {
+        &self.undelivered
+    }
+
+    /// Recall order in a fresh view, with no local copy available.
+    #[cfg(test)]
     pub(crate) fn prompts(&self) -> impl Iterator<Item = &str> {
-        self.items.iter().filter_map(|item| match item {
-            Item::Prompt { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
+        self.prompts_with_local(|_| None)
+    }
+
+    /// Merge the list into the surviving conversation at recall time. A reattach
+    /// or trim can remove any anchor. Replayed rows have no ID, so all of them
+    /// together provide a single anchor, the last such row.
+    pub(super) fn prompts_with_local<'a>(
+        &'a self,
+        local: impl Fn(&str) -> Option<&'a str>,
+    ) -> impl Iterator<Item = &'a str> {
+        let mut rows = Vec::new();
+        let mut after = HashMap::new();
+        let mut last_without_id = 0;
+        for item in &self.items {
+            if let Item::Prompt {
+                text, prompt_id, ..
+            } = item
+            {
+                rows.push(text.as_str());
+                if let Some(id) = prompt_id {
+                    after.insert(id.as_str(), rows.len());
+                } else {
+                    last_without_id = rows.len();
+                }
+            }
+        }
+        // Group by slot before inserting so messages sharing an anchor keep
+        // their order. An echoed message already has a place of its own.
+        let mut slots: HashMap<usize, Vec<&str>> = HashMap::new();
+        for item in &self.undelivered {
+            if after.contains_key(item.prompt_id.as_str()) {
+                continue;
+            }
+            let Some(text) = item.text.as_deref().or_else(|| local(&item.prompt_id)) else {
+                continue;
+            };
+            let slot = match &item.after {
+                After::First => 0,
+                After::LastWithoutId => last_without_id,
+                After::Prompt(id) => after.get(id.as_str()).copied().unwrap_or(0),
+            };
+            slots.entry(slot).or_default().push(text);
+        }
+        let mut history = slots.remove(&0).unwrap_or_default();
+        for (index, text) in rows.into_iter().enumerate() {
+            history.push(text);
+            if let Some(group) = slots.remove(&(index + 1)) {
+                history.extend(group);
+            }
+        }
+        history.into_iter()
     }
 
     /// The session's advertised modes, configuration options and commands: the prompt strip's settings.
@@ -4007,6 +4094,57 @@ mod tests {
             Item::Thought { key, .. } => Some(key.clone()),
             _ => None,
         }
+    }
+
+    /// A list entry with its own ID even when two neighboring texts happen to match.
+    fn lost_prompt(index: usize, text: String) -> Undelivered {
+        Undelivered {
+            prompt_id: index.to_string(),
+            text: Some(text),
+            attachments: Vec::new(),
+            missing_files: 0,
+            uncertain: false,
+            after: After::First,
+        }
+    }
+
+    /// Live updates can spill the list without a new snapshot. Count the oldest
+    /// entries out by ID, including when every one of them has the same text.
+    #[test]
+    fn the_129th_undelivered_prompt_evicts_only_the_oldest() {
+        let mut transcript = Transcript::default();
+        let full = (0..128).map(|i| lost_prompt(i, "repeat".into())).collect();
+        assert!(transcript.remember(full));
+        assert_eq!(transcript.undelivered().len(), 128);
+        assert!(transcript.remember(vec![lost_prompt(128, "repeat".into())]));
+        let ids = transcript
+            .undelivered()
+            .iter()
+            .map(|entry| entry.prompt_id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, (1..=128).map(|id| id.to_string()).collect::<Vec<_>>());
+        assert!(!transcript.remember(vec![lost_prompt(1, "other".into())]));
+        assert_eq!(transcript.undelivered().len(), 128);
+    }
+
+    /// Nineteen ordinary submissions consume less than a MiB as raw text.
+    /// Their escaped JSON crosses the limit on the last addition. The GUI
+    /// must evict exactly the oldest, matching the host's byte accounting.
+    #[test]
+    fn recall_eviction_counts_encoded_bytes() {
+        let mut entries = (0..19)
+            .map(|i| lost_prompt(i, "\n".repeat(29_000)))
+            .collect::<Vec<_>>();
+        assert!(undelivered_bytes(&entries[..18]) <= DIRECT_AGENT_MAX_UNDELIVERED_BYTES);
+        assert!(undelivered_bytes(&entries[1..]) <= DIRECT_AGENT_MAX_UNDELIVERED_BYTES);
+        assert!(undelivered_bytes(&entries) > DIRECT_AGENT_MAX_UNDELIVERED_BYTES);
+        let last = entries.pop().unwrap();
+        let mut transcript = Transcript::default();
+        assert!(transcript.remember(entries));
+        assert!(transcript.remember(vec![last]));
+        assert_eq!(transcript.undelivered().len(), 18);
+        assert_eq!(transcript.undelivered()[0].prompt_id, "1");
+        assert_eq!(transcript.undelivered()[17].prompt_id, "18");
     }
 
     /// Every snapshot shows the same run, so applying one after another is an ordinary reattach.

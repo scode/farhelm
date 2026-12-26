@@ -43,20 +43,22 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   the set while the attachment can settle submitted work or a note names or counts returned prompts outside the editor
   (a closed run's note until the user returns). An answer to a form (R-YC4WY) counts until its outcome is known.
 - R-A70GF: Beyond R-PXT0D, nothing is resent. The app keeps a copy of each prompt until the supervisor says it is saved,
-  refused or taken back. A take-back waits for its own answer. During a `/clear`, hold prompts for the new conversation.
-  Send only when live and able to send to that conversation, otherwise give them back as detailed below. On reattach,
-  settle by ID from the whole prompt record (table in detail). A prompt that never arrived goes back into an empty
-  editor of an open surface, otherwise to history. One that may have arrived goes to history as possibly delivered. One
-  note names the first and counts the others and the files to add again. A put-back note retires when the editor empties
-  (no text or chips), when the closed status line replaces the editor, on `/clear`, or when an edit or paste ends a walk
-  without chips (keep the count of the others). Refused setting changes and ones leaving chips keep it. Setting changes
-  leave every other note intact. Give any count of others before the quote. While closed offer neither Up nor
-  re-attaching. No note says a prompt with only files is in history or Up recalls it. Unsaved copies go with the UI
-  session (replay and editing gaps in detail).
-- R-48NJ4: An undecodable binary frame or a catch-up shape breach (one snapshot, then the complete prompt record before
-  any live event or replay marker) is a protocol fault the surface restarts on the terminal's fault ladder, ending on a
-  red "Agent stream error" band. If no snapshot arrives within 60 s the attempt fails and the stream reconnects. Quiet
-  after the snapshot is no fault, but the surface never goes live without the whole record.
+  refused or taken back. A take-back waits for its own answer. For a saved prompt listed as undelivered or uncertain,
+  use the host's text under Up, keeping local text if the host omitted it and only while listed. During a `/clear`, hold
+  prompts for the new conversation. Send only when live and able to send to that conversation, otherwise give them back
+  as detailed below. On reattach, settle by ID from the whole prompt record and undelivered list (table in detail). A
+  prompt that never arrived goes back into an empty editor of an open surface, otherwise to history. One that may have
+  arrived goes to history as possibly delivered. One note names the first and counts the others and the files to add
+  again. A put-back note retires when the editor empties (no text or chips), when the closed status line replaces the
+  editor, on `/clear`, or when an edit or paste ends a walk without chips (keep the count of the others). Refused
+  setting changes and ones leaving chips keep it. Setting changes leave every other note intact. Give any count of
+  others before the quote. While closed offer neither Up nor re-attaching. No note says a prompt with only files is in
+  history or Up recalls it. Unsaved copies go with the UI session (replay and editing gaps in detail).
+- R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
+  then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
+  restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
+  the attempt fails and the stream reconnects. Quiet after the snapshot is no fault, but the surface never goes live
+  without the whole record and list.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element; completions and restored command names
   enter the editor escaped. Table content escapes tabs too.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
@@ -95,7 +97,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   dropping its gauge first, then the whole reading (R-3VV6W). Shrink permission details before scrolling options to keep
   the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at
   a time and expose values on demand (detail). A waiting form (R-YC4WY) comes right after a waiting request, on the
-  activity line and above the draft.
+  activity line and above the draft. Each undelivered prompt's warning quotes its start where available, says whether it
+  might have reached the agent and counts files to add again.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -157,31 +160,34 @@ test:tests.rs::a_save_that_ends_in_a_parked_chat_reports_in_a_notice, review
 ### R-A70GF: A prompt is never resent
 
 Beyond R-PXT0D, a prompt goes out once, stamped for the live attachment. Several can be on their way at once. The outbox
-keeps each by ID (R-QEZRK), with its text, attachments, chip names and recordings. An echo or a queue listing changes
-how the prompt is drawn (R-F20D9). Neither proves that the host saved it. A saved notice for that ID lets the app drop
-its copy unless it asked for the prompt back. A refusal naming it gives it back at once. No answer to a later prompt
-settles an earlier one. A full refusal backlog ends the attachment (R-1RGP7).
+keeps each by ID (R-QEZRK), with its text, attachments, chip names and recordings. An echo, queue listing or entry in
+the undelivered list changes how it is drawn (R-F20D9). None proves that the host saved it. A saved notice for that ID
+lets the app drop its copy unless it asked for the prompt back or needs to supply missing text (below). A refusal naming
+it gives it back at once. No answer to a later prompt settles an earlier one. A full refusal backlog ends the attachment
+(R-1RGP7).
 
 A take-back keeps its own copy until confirmed, even if the original send was saved. Use the queue listing if the outbox
 no longer has the prompt. A queue update confirming the take-back gives it back only to a viewer that asked. An echo
 ends the request. If the connection breaks, the next attachment settles it by ID too (R-DBDAA).
 
-For a take-back from a queue listing the original acceptance count is unknown, so a missing ID means possible delivery.
-On each send remember the record's ID and how many prompts the supervisor had accepted at last report. At reattach wait
-for the entire record (R-48NJ4), even on a new run. A lower count after a rebuild counts as no new acceptances. All open
-prompts and the 64 most recently accepted settled ones are in the record (R-ACCKR), so only within that window of the
-same record does a missing ID rule out delivery.
+On each send remember the record's ID and how many prompts the supervisor had accepted at last report. A take-back made
+from a queue listing lacks the count at send. At reattach wait for the entire record and undelivered list (R-48NJ4),
+even on a new run. A lower count after a rebuild counts as no new acceptances. All open prompts and the 64 most recently
+accepted settled ones are in the record (R-ACCKR), so only within that window of the same record does a missing ID rule
+out delivery. An ID still on the list can outlive the record's entry. Treat it as listed even then. Missing below means
+absent from both.
 
-| What the record says about this ID              | What the app does                                                                 |
-| ----------------------------------------------- | --------------------------------------------------------------------------------- |
-| Waiting or sent, saved                          | Drop the copy. Show the prompt as it is, even if the user asked for it back.      |
-| Any state, unsaved                              | Keep the copy and wait. Show the text once under Up, by ID.                       |
-| Taken back, saved                               | Give it back if this app asked for it, otherwise drop the copy.                   |
-| Undelivered, saved                              | Give it back. On a closed surface keep its text in history.                       |
-| Uncertain, saved                                | Keep its text in history and say it may have been delivered.                      |
-| Missing, same record, at most 64 accepted since | Give it back.                                                                     |
-| Missing otherwise                               | Keep its text in history and say it may have been delivered.                      |
-| No further answer because the run closed        | Keep its text in history as possibly delivered and settle it by ID after Restart. |
+| What the record says about this ID                       | What the app does                                                                   |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Waiting or sent, saved                                   | Drop the copy. Show the prompt as it is, even if the user asked for it back.        |
+| Any state, unsaved                                       | Keep the copy and wait. Show the text once under Up, by ID.                         |
+| Taken back, saved                                        | Give it back if this app asked for it, otherwise drop the copy.                     |
+| Undelivered or uncertain, saved, listed with text        | Drop the copy. Up uses the host's text.                                             |
+| Same, listed without text                                | Keep the local text under Up for as long as the ID stays on the list.               |
+| Same, no longer listed                                   | Drop the copy. A clear removed the entry or the list filled up and the host warned. |
+| Missing, same record, at most 64 accepted since the send | Give it back.                                                                       |
+| Missing otherwise, including an unknown count at send    | Keep its text in history and say it may have been delivered.                        |
+| No further answer because the run closed                 | Keep its text in history as possibly delivered and settle it by ID after Restart.   |
 
 The app holds prompts from the moment it asks for a `/clear` and while the supervisor reports a clear waiting for the
 agent to name the new conversation. They show as `sending…`. Escape can take one back locally. A snapshot with a higher
@@ -230,6 +236,11 @@ paste (such as Select All followed by typing or pasting) never empties the edito
 editor empties, a prompt or command clears the note, or the closed status line replaces the editor.
 
 enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
+test:outbox.rs::a_snapshot_accounts_for_each_id_even_after_close,
+test:outbox.rs::saved_list_needs_text_to_replace_the_local_copy,
+test:outbox.rs::the_window_starts_at_the_individual_send, test:outbox.rs::saving_the_send_cannot_swallow_a_take_back,
+test:outbox.rs::an_old_queue_listing_has_no_send_count, test:outbox.rs::a_saved_queue_entry_can_be_taken_back_again,
+test:tests/undelivered.rs::a_live_list_uses_local_text_only_while_its_id_survives,
 test:tests/clear_hold.rs::a_clear_releases_messages_only_into_the_new_conversation,
 test:tests/clear_hold.rs::a_clear_without_a_new_conversation_on_this_run_returns_the_message,
 test:tests/clear_hold.rs::a_refused_or_failed_clear_returns_the_message_and_allows_another_send,
@@ -311,15 +322,16 @@ test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_rea
 
 ### R-48NJ4: The catch-up's shape is enforced
 
-Beyond R-6A50T, each attachment starts with one snapshot followed by the prompt record, through the message marked
-`last`. An undecodable binary frame, a second snapshot, any message before the snapshot, or a live event or
-end-of-replay marker before the complete record is a protocol fault (R-13JEK, R-MGAHC). The surface restarts on
-R-MGAHC's six rungs, forgets the count after R-QN2WF's 15 s live, and stops on the red "Agent stream error" band with
-Reconnect at the seventh fault in a row. A snapshot that does not come is not a fault. The stream waits up to 60 s for
-an attach's first message, longer than a terminal's 30 s, because that message is the whole snapshot: up to about 1 MiB,
-which takes about 10 s at the 110 KB/s R-1ARWD gives for a slow ssh link. With none by then the attempt failed, and the
-stream reconnects (`crates/farhelm-helm-client/CONTRACT.md`, R-FCWQN). After the snapshot and record, 5 s of quiet
-(`ReplayIdle`) lets the surface go live without the end marker. The record itself can take longer than that on the same
+Beyond R-6A50T, each attachment starts with one snapshot followed by the prompt record and undelivered list, through the
+message marked `last`. An undecodable binary frame, a second snapshot, any message before the snapshot, a live event or
+end-of-replay marker before the complete record and list, or a repeated ID in the list (even in a live update) is a
+protocol fault (R-13JEK, R-MGAHC). The surface restarts on R-MGAHC's six rungs, forgets the count after R-QN2WF's 15 s
+live, and stops on the red "Agent stream error" band with Reconnect at the seventh fault in a row. A snapshot that does
+not come is not a fault. The stream waits up to 60 s for an attach's first message, longer than a terminal's 30 s,
+because that message is the whole snapshot: up to about 1 MiB, which takes about 10 s at the 110 KB/s R-1ARWD gives for
+a slow ssh link. With none by then the attempt failed, and the stream reconnects
+(`crates/farhelm-helm-client/CONTRACT.md`, R-FCWQN). After the snapshot, record and list, 5 s of quiet (`ReplayIdle`)
+lets the surface go live without the end marker. Receiving the record and list can take longer than that on the same
 slow link. Quiet before its last message is no fault either. The surface then goes live when that message arrives.
 
 enforced_by: test:tests.rs::an_event_before_the_snapshot_restarts_the_stream,
@@ -598,6 +610,10 @@ Once the user answers a permission request, the ask bar goes and the transcript 
 prompt the host holds shows as queued, apart from the prompts already sent, until it goes or is taken back, and one on
 its way shows `sending…` while the outbox holds it for a clear or still awaits its echo, queue listing, refusal or
 settlement on reattach (R-A70GF). The prompt strip counts the queued ones.
+
+The warning for an undelivered prompt quotes its start where available, says whether the agent may have got it and
+counts any files to add again. If several prompts come back together the conversation also shows their total and the
+total number of files (R-ACCKR).
 
 Startup (R-0STE1): the activity line reads `Connecting…` while an attachment catches up, then `Ended` once the agent
 exits, and otherwise says what became of a stop (below), or follows the phase: `◐ Starting…` (even while a launch

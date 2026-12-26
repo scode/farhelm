@@ -142,7 +142,8 @@ create is unwound, and how the next start converges after a crash are in this mo
 - R-KTME5: Beyond R-8Y3CF, only a running runtime gives a terminal's seed: a terminal session whose host ended while the
   supervisor ran, or with no old runtime, restarts with an empty terminal. A directly integrated agent's transcript can
   also come, after an unconfirmed launch no runtime caught up with, from the newest recorded host still running
-  (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
+  (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). Its prompt record and undelivered list survive
+  the loss of its host while the supervisor still holds them.
 - R-J75PP: A viewer of the old host is detached before the relaunch ("session restarted"; a Restart refused before then
   keeps it attached) and reattaches to the new host's stream (grid, or a directly integrated agent's direct-agent
   stream); nothing streams from the old host afterwards.
@@ -512,9 +513,10 @@ was never confirmed (or its session stands for a later launch the start could no
 `crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX) and no runtime of the running
 supervisor ever caught up with that launch's host, from the newest recorded host still running, which it reads before
 ending it (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With neither, the new agent host starts
-with no carried transcript and no separator, only a warning for each prompt a runtime here still held when the host went
-(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). Prompts held only by a host that is gone and that
-this supervisor never adopted (after a reboot, say) go with that host, unnamed.
+with no carried transcript and no separator. It still carries the prompt record and undelivered list a runtime here kept
+when the host went, with a warning for each undelivered or possibly undelivered prompt, including those settled before
+the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). Prompts held only by a host that is
+gone and that this supervisor never adopted (after a reboot, say) go with that host, unnamed.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,

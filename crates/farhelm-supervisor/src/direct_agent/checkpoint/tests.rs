@@ -1499,6 +1499,77 @@ fn format_one_refuses_a_clears_driver_state_without_its_message() {
 
 // ---- Prompt state across upgrades ---------------------------------------------
 
+/// A viewer on an older build could get a prompt into the queue
+/// before the new conversation had a name. Even across another
+/// adoption only the later relay may reach the old conversation.
+#[test]
+fn a_failed_opening_keeps_legacy_prompts_out_of_the_old_conversation() {
+    let mut body = body_of(&encode(clearing_core(false).checkpoint_body()));
+    remove_prompt_record(&mut body);
+    body["driver"]["queued"] = json!([
+        {"text":"keep this","attachments":[],"prompt_id":"old"},
+        {"text":"take this back","attachments":[],"prompt_id":"back"}
+    ]);
+    let mut core = adopted(&blob_in(FORMAT_V9, &body));
+    assert_eq!(snapshot_of(&core).queued_prompts.len(), 2);
+    core.on_input(take_back("back"), 1011).unwrap();
+    core.on_input(crate::direct_agent::acp::tests::prompt("relay"), 1012)
+        .unwrap();
+    let mut core = adopted(&encode(core.checkpoint_body()));
+    assert_eq!(snapshot_of(&core).queued_prompts.len(), 2);
+    stdout(
+        &mut core,
+        &line(json!({"id":5,"error":{"code":-1,"message":"no"}})),
+        1013,
+    );
+    assert!(snapshot_of(&core).queued_prompts.is_empty());
+    let state = core.checkpoint_body().runtime;
+    assert_eq!(state.undelivered.0.len(), 1);
+    assert_eq!(state.undelivered.0[0].text.as_deref(), Some("keep this"));
+    assert!(!state.undelivered.0[0].uncertain);
+    let prompts: Vec<_> = state
+        .intents
+        .iter()
+        .filter(|i| i.kind == OutboundKind::Prompt)
+        .collect();
+    assert_eq!(prompts.len(), 1);
+    let message: Value =
+        serde_json::from_slice(&BASE64.decode(&prompts[0].bytes).unwrap()).unwrap();
+    assert_eq!(message["params"]["prompt"][0]["text"], "relay");
+    assert_eq!(message["params"]["sessionId"], "conv-1");
+}
+
+/// An older echo has no ID. A write and a second checkpoint remove
+/// the intent, so the adjacent turn is the last link to its text.
+#[test]
+fn an_idless_echo_survives_the_write_of_a_migrated_prompt() {
+    let mut core = turn_core();
+    core.assign(0);
+    let mut body = body_of(&encode(core.checkpoint_body()));
+    remove_prompt_record(&mut body);
+    for event in body["runtime"]["transcript"].as_array_mut().unwrap() {
+        event.as_object_mut().unwrap().remove("prompt_id");
+    }
+    let mut core = adopted(&blob_in(FORMAT_V9, &body));
+    core.reconcile(&info(0, 0, StdinState::Open));
+    assert!(core.assign(0));
+    while let Some((start, bytes)) = core.next_unsent() {
+        core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+    }
+    assert!(core.delivered());
+    let mut core = adopted(&encode(core.checkpoint_body()));
+    assert_eq!(core.checkpoint_body().runtime.record.unread(), 1);
+    core.on_exited(agent_host::protocol::ChildExit::Code(1), 9);
+    let list = core.checkpoint_body().runtime.undelivered;
+    assert_eq!(list.0.len(), 1);
+    assert_eq!(list.0[0].text.as_deref(), Some("go"));
+    assert!(list.0[0].uncertain);
+    assert_eq!(
+        list.0[0].after,
+        crate::direct_agent::prompts::After::LastWithoutId
+    );
+}
+
 /// Formats through 6 could fill every byte of the queue before IDs
 /// existed. An upgrade must preserve its measure and give a prompt the
 /// same ID each time the same checkpoint is read.

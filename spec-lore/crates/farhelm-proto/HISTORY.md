@@ -8,6 +8,15 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Protocol changelog
 
+- 2026-12-24 (R-MG4R6, R-6A50T, R-QEZRK, R-7KWMV, R-77XBE, R-BHMV9): the maintainer chose to keep messages the agent did
+  not get or may not have got on the host, across restarts. Protocol 119 carries their list beside the prompt record and
+  reports additions live. The viewer and the host both keep the newest 128 within 1 MiB, so the same messages are under
+  Up before and after a reconnect. This replaces losing the messages when the run ends. Source is the
+  `keep-typed-messages` plan and the triage of `trailing-closed-run-discards-later-in-flight-prompts.md`,
+  `restart-unwritten-prompt-unnamed.md`, `echoed-prompt-lost-at-supervisor-stop.md`,
+  `trailing-rehydrate-failed-discards-recovery-warnings.md`, `trailing-restart-fallback-stale-queued-warnings.md`,
+  `trailing-reopened-runtime-lost-prompt-unwarned.md` and `closed-run-carry-test-never-closes.md`.
+
 - 2026-12-24 (R-MG4R6, R-6A50T, R-QEZRK, R-7KWMV, R-77XBE, R-1RGP7, R-BHMV9): the maintainer chose to keep the app's
   copy until the host can account for the message. Protocol 119 gained the prompt record and live save notices before
   release. A full refusal backlog now ends the attachment so the viewer can settle its prompts on reconnect. This
@@ -330,9 +339,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   an older viewer cannot read. `new_conversation` keeps its shape and no longer discards held prompts, as it had since
   protocol 100. Source: plan `stop-first-then-clear`.
 
-- 2026-12-24 (R-QEZRK): the maintainer chose one record on the host for every message. A launch's first prompt now
-  has an ID too, and a send cannot reuse one the record still holds. The launch uses the existing optional ID on
-  the echo, so a viewer need not change to read it. Source is the `keep-typed-messages` plan.
+- 2026-12-24 (R-QEZRK): the maintainer chose one record on the host for every message. A launch's first prompt now has
+  an ID too, and a send cannot reuse one the record still holds. The launch uses the existing optional ID on the echo,
+  so a viewer need not change to read it. Source is the `keep-typed-messages` plan.
 
 retired: R-8R7K7
 

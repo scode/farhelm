@@ -86,8 +86,8 @@ pub const DIRECT_AGENT_MAX_ID_BYTES: usize = 256;
 /// The longest short label: a tool call's title, an option's or mode's name, a command's description.
 pub const DIRECT_AGENT_MAX_LABEL_BYTES: usize = 4 * 1024;
 
-/// The most entries in any one list an output message carries other than a snapshot's transcript (plan entries,
-/// options, modes, configuration options and their choices, commands, tool locations and bodies).
+/// The ordinary list bound for plan entries, options, modes, commands, tool locations and bodies.
+/// Transcript events, prompt records, save notices and undelivered prompts have their own bounds.
 pub const DIRECT_AGENT_MAX_LIST: usize = 512;
 
 /// The most transcript events one [`DirectAgentSnapshot`] carries.
@@ -292,7 +292,7 @@ pub enum DirectAgentOutput {
     Snapshot(DirectAgentSnapshot),
     /// The prompt record taken with the snapshot. Wait for `last` before deciding a prompt is missing.
     /// All parts carry the same ledger ID and acceptance count. A later update carries only new undelivered
-    /// prompts. Neither kind belongs in the transcript.
+    /// prompts, each update complete in itself (`last` set). Neither kind belongs in the transcript.
     Prompts {
         ledger: String,
         accepted: u64,
@@ -512,19 +512,22 @@ pub enum PromptState {
     Uncertain,
 }
 
-/// A prompt the host kept outside the transcript for recall. Missing text means it didn't fit.
-/// An empty string means the prompt had only files.
+/// A prompt the host kept outside the transcript for recall. Missing text means the host couldn't keep
+/// the whole text. An empty string means the prompt had only files. A recording counts as one file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Undelivered {
     pub prompt_id: String,
     pub text: Option<String>,
     pub attachments: Vec<String>,
+    /// When even the paths didn't fit, the viewer still needs to say how many files to add again.
+    /// Keep the field order and omission of zero in sync with the checkpoint for `undelivered_bytes`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub missing_files: u8,
     pub uncertain: bool,
     pub after: After,
 }
 
+/// Charging the list for a zero count would evict prompts the host still has.
 fn is_zero(count: &u8) -> bool {
     *count == 0
 }
@@ -536,6 +539,35 @@ pub enum After {
     First,
     LastWithoutId,
     Prompt(String),
+}
+
+/// Measure the list as the host stores it, including JSON escapes, commas and brackets. When a live
+/// update pushes the list over its bound the viewer must evict exactly the same entries as the host.
+pub fn undelivered_bytes(entries: &[Undelivered]) -> usize {
+    serde_json::to_vec(entries).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+impl Undelivered {
+    /// The recall anchor names a prompt just as the entry itself does. A missing text doesn't
+    /// exempt either ID or any path from the usual bounds.
+    fn validate(&self) -> Result<(), DirectAgentError> {
+        check_id("undelivered prompt id", &self.prompt_id)?;
+        if let After::Prompt(id) = &self.after {
+            check_id("preceding prompt id", id)?;
+        }
+        if self.missing_files != 0
+            && (self.text.is_some()
+                || !self.attachments.is_empty()
+                || usize::from(self.missing_files) > DIRECT_AGENT_MAX_ATTACHMENTS)
+        {
+            return Err(bound!("invalid missing file count for undelivered prompt"));
+        }
+        validate_prompt(
+            self.text.as_deref().unwrap_or_default(),
+            &self.attachments,
+            &[],
+        )
+    }
 }
 
 /// Apply the same bounds to a single message and to the assembled record. A viewer must bound the
@@ -553,19 +585,11 @@ pub fn check_prompt_record(
         check_id("recorded prompt id", &entry.prompt_id)?;
     }
     for entry in undelivered {
-        check_id("undelivered prompt id", &entry.prompt_id)?;
-        if let After::Prompt(id) = &entry.after {
-            check_id("preceding prompt id", id)?;
-        }
-        validate_prompt(
-            entry.text.as_deref().unwrap_or_default(),
-            &entry.attachments,
-            &[],
-        )?;
+        entry.validate()?;
     }
     if !undelivered.is_empty() {
         check_len(
-            serde_json::to_vec(undelivered)?.len(),
+            undelivered_bytes(undelivered),
             DIRECT_AGENT_MAX_UNDELIVERED_BYTES,
         )?;
     }
@@ -582,8 +606,34 @@ pub fn prompt_messages(
     record: Vec<PromptEntry>,
     undelivered: Vec<Undelivered>,
 ) -> Result<Vec<DirectAgentOutput>, DirectAgentError> {
-    check_id("prompt ledger", ledger)?;
     check_prompt_record(&record, &undelivered)?;
+    prompt_frames(ledger, accepted, Some(record), undelivered)
+}
+
+/// Append in the host's order. A single exit can add more than the list will retain. Send even
+/// entries evicted later in the same batch, since adding a large entry can evict an older one that
+/// would fit beside the final survivors. Each frame stands alone once catch-up has finished.
+pub fn prompt_additions(
+    ledger: &str,
+    accepted: u64,
+    additions: Vec<Undelivered>,
+) -> Result<Vec<DirectAgentOutput>, DirectAgentError> {
+    if additions.is_empty() {
+        return Ok(Vec::new());
+    }
+    prompt_frames(ledger, accepted, None, additions)
+}
+
+/// Share the frame budget and packing order. A record, even an empty one, means this is catch-up,
+/// where only the final frame permits the viewer to act on the record.
+fn prompt_frames(
+    ledger: &str,
+    accepted: u64,
+    record: Option<Vec<PromptEntry>>,
+    undelivered: Vec<Undelivered>,
+) -> Result<Vec<DirectAgentOutput>, DirectAgentError> {
+    check_id("prompt ledger", ledger)?;
+    let live = record.is_none();
     let message = |record, undelivered, last| DirectAgentOutput::Prompts {
         ledger: ledger.into(),
         accepted,
@@ -599,7 +649,7 @@ pub fn prompt_messages(
     let mut kept = Vec::new();
     // Each record entry is only an ID, a state and two flags. An undelivered entry can be much
     // bigger, so check it fits on its own before starting a fresh frame for it.
-    for entry in record {
+    for entry in record.unwrap_or_default() {
         let size = serde_json::to_vec(&entry)?.len();
         if used + size + usize::from(!entries.is_empty()) > DIRECT_AGENT_MAX_OUTPUT_MESSAGE {
             messages.push(message(std::mem::take(&mut entries), vec![], false));
@@ -609,13 +659,18 @@ pub fn prompt_messages(
         entries.push(entry);
     }
     for entry in undelivered {
+        if live {
+            entry.validate()?;
+        }
         let size = serde_json::to_vec(&entry)?.len();
         check_len(envelope + size, DIRECT_AGENT_MAX_OUTPUT_MESSAGE)?;
-        if used + size + usize::from(!kept.is_empty()) > DIRECT_AGENT_MAX_OUTPUT_MESSAGE {
+        if kept.len() == DIRECT_AGENT_MAX_UNDELIVERED
+            || used + size + usize::from(!kept.is_empty()) > DIRECT_AGENT_MAX_OUTPUT_MESSAGE
+        {
             messages.push(message(
                 std::mem::take(&mut entries),
                 std::mem::take(&mut kept),
-                false,
+                live,
             ));
             used = envelope;
         }

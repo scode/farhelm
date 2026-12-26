@@ -67,18 +67,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep prompts an Antigravity (Farhelm) agent never got, on the host.** When the agent ends, fails or loses its
-  session, the prompts it had not received are lost: those waiting in the host's queue get a warning that quotes only
-  their start, and those the app was still sending are at most counted. Have the host keep the full text with the
-  session, so that Up brings all of them back after a Restart, also after switching sessions or closing the app. Never
-  resend them on their own, don't bring back prompts that were delivered or taken back, and say how many files to attach
-  again. Don't keep the text in the chat view instead: the maintainer rejected that on 2026-12-23
-  (`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`). Settle in planning what happens to a
-  prompt that never reached the host because the connection was down. Also queued in
-  `review_feedback_queue/trailing-closed-run-discards-later-in-flight-prompts.md`. From plan
-  `returned-prompt-count-first`. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan:
-  `plans/queue/keep-typed-messages.md`.
-
 - **Move keyboard focus to a harmless control when "Keep sessions running" disappears.** When a focused **Keep sessions
   running** button vanishes after lingering turns on — and the user has not already moved focus elsewhere — move
   keyboard focus to a safe, non-launching, non-side-effecting control instead of falling back to the nearest button:

@@ -48,7 +48,8 @@ part.
 - R-TK73X: Restart's new terminal starts with the old one's scrollback above a blank screen in default modes, trimmed
   oldest-first to the new terminal's limits (accepted gap in detail); a directly integrated agent's Restart keeps the
   old transcript above a separator (tool calls it left unfinished shown cancelled), or replaces it with the agent's own
-  replay of the conversation followed by the new run's own warnings.
+  replay of the conversation followed by the new run's own warnings. Even without a transcript, Restart carries messages
+  the agent didn't get or may not have got and warns about them (R-ACCKR).
 - R-KZ016: If the new terminal does not start, a failed start Farhelm confirms has ended keeps the previous terminal for
   another Restart; an unconfirmed one leaves the session with no terminal; a directly integrated agent's next Restart
   still brings the old conversation back while the process holding it runs (exceptions in detail).
@@ -76,7 +77,8 @@ part.
   window, and Farhelm may then keep following it (accepted). A change recorded while Restart runs can also make it
   refuse after the agent was stopped, sometimes with no Restart on offer afterwards (accepted, detail). For a directly
   integrated agent, Restart can keep the matching conversation and transcript it selected if a clear completes after
-  that decision. It still refuses a mismatch already visible at the decision.
+  that decision. It still refuses a mismatch already visible at the decision. Prompts the clear still holds when the old
+  run closes are kept as undelivered. Stopping a working agent still needs consent (R-2AHS7).
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
   accepted gap names it (R-WB6GW, R-T7RS3, R-6HGQG's reports that can't be tied to their launch, R-6BT3F's OMP agents,
   R-AZTQ6's clock set back, R-ESR6G's visible or hidden Claude `--settings` and older launches with a bare `--` in
@@ -288,10 +290,12 @@ unfinished shows as cancelled above it, since the process that ran it is gone. W
 the agent replays the conversation itself, and that replay replaces the carried transcript, separator included, so
 nothing shows twice. A Restart that interrupts such a replay carries the transcript the replay was replacing, not the
 partial replay, and then shows the interrupted run's own warnings, below the new separator when there is a transcript to
-separate. The new run's own warnings from before the replay, such as those naming the prompts the previous run still had
-waiting, those carried from an interrupted replay, or input lost while Farhelm recovered the run, show again after the
-replay, ahead of anything the new run then sends. A previous run that left no transcript but had prompts waiting carries
-only those warnings, with no separator above them.
+separate. A run with undelivered messages also carries its warnings below the separator. The new run's own warnings from
+before the replay, such as those naming messages the previous agent didn't get or may not have got, those carried from
+an interrupted replay, or input lost while Farhelm recovered the run, show again after the replay, ahead of anything the
+new run then sends. A failed replay restores the old transcript with the warnings issued during the replay. A previous
+run that left no transcript but had undelivered or possibly undelivered messages carries only those and their warnings,
+with no separator above them. The messages remain available under Up independently of the transcript (R-ATSYP).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen,
@@ -403,15 +407,17 @@ conversation Farhelm has not recorded yet, that is a mismatch, and an unnamed Re
 refusal names the saved conversation instead, since nothing will record the other one. A clear that completes later,
 while Restart settles the session's earlier launches or as it closes and stops the old run, does not undo the decision:
 an unnamed Restart resumes the conversation it selected with that conversation's own transcript, a consistent pair,
-never one conversation under another's transcript. The checks Restart makes after the decision still apply: while the
-agent runs and the clear still holds a prompt for its new conversation as the old run closes, Restart refuses, to try
-again once it has been sent (the supervisor's direct-agent rules); a prompt the clear held that sets the agent working
-before the old run closes needs consent to stop it (R-2AHS7); and if the switch was recorded for the session before
-Restart relaunches, Restart's last comparison with the recorded conversation stops the relaunch, after the old agent has
-been stopped; otherwise the brief window above applies.
+never one conversation under another's transcript. A prompt the clear still holds as the old run closes is kept as one
+the agent did not get (R-ACCKR). A prompt the clear held that sets the agent working before the old run closes needs
+consent to stop it (R-2AHS7). If the switch was recorded for the session before Restart relaunches, Restart's last
+comparison with the recorded conversation stops the relaunch after the old agent has been stopped. Otherwise the brief
+window above applies.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_in_another_conversation_refuses_only_an_unnamed_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_clear_racing_restart_changes_only_the_transcript_choice,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_keeps_a_prompt_a_clear_still_holds,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agent_working,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_turn_finished_while_the_old_agent_stops_is_resumed,
 review
 

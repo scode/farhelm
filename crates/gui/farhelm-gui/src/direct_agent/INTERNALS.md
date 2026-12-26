@@ -104,7 +104,8 @@ links are found and followed.
   walk leaves out entries without text (blank text counts as none) and keeps the draft it set aside, never the entry it
   shows, and leaving a walk without restoring it saves a non-empty set-aside draft to the session's prompt history, kept
   alongside the outbox (R-A70GF) for the UI session. What the user filled into a waiting form (R-YC4WY) is kept beside
-  it, for that form only.
+  it, for that form only. Merge undelivered prompts into history by ID after the prompt last seen when settled. Up
+  collapses adjacent identical recall choices (missing rows, replay and list limits in detail).
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. The view alone decides when a key or click may send.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
@@ -1282,6 +1283,14 @@ non-empty shown entry, the shown entry is appended first and the set-aside draft
 draft before that entry. Prompts the host holds or that are still on their way come first under Up because the history
 lists them after kept drafts.
 
+In the conversation's part of the history, put each undelivered prompt after the prompt that was last when it was
+settled, keeping list order for ties. If there was none, or its row is gone, put it first. When the last prompt had no
+ID, use the last row of that kind still present. Use a surviving row with the undelivered prompt's own ID in place of
+the list entry so Up reaches the text once. After merging, Up shows adjacent entries with the same text and command
+record once. A replay without IDs can show the same prompt twice (R-A70GF). Where only the list has the ID, use its text
+or the outbox's if the host left it out. The host's list survives trimming the transcript. Add live entries in order and
+drop the oldest to the host's limits of 128 entries and 1 MiB encoded (R-ACCKR).
+
 What the user entered in a waiting form (R-YC4WY) is kept in the same place and for as long, with whether the form was
 open and what became of the last answer to it. It holds the whole form it belongs to and comes back only for a form that
 asks exactly the same, since a request ID can come back for another question (R-FW5K0). It goes as soon as the form is
@@ -1291,6 +1300,10 @@ enforced_by: test:tests/questions.rs::a_reopened_session_keeps_the_answers_of_th
 test:tests/questions.rs::a_form_put_away_keeps_what_was_being_composed_and_stays_away,
 test:tests/questions.rs::what_became_of_an_answer_outlives_the_view,
 test:tests/questions.rs::a_form_goes_with_its_agent,
+test:tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,
+test:tests/undelivered.rs::a_live_list_uses_local_text_only_while_its_id_survives,
+test:transcript.rs::the_129th_undelivered_prompt_evicts_only_the_oldest,
+test:transcript.rs::recall_eviction_counts_encoded_bytes,
 test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
 test:tests.rs::a_cut_off_recording_survives_handback_and_remount,
 test:tests.rs::voice_preserves_the_draft_set_aside_during_a_walk,

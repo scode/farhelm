@@ -86,9 +86,7 @@ const HELD_PROMPT_EXCERPT_CHARS: usize = 60;
 /// character at worst) so a notice per prompt stays short whatever the
 /// prompts held.
 ///
-/// Shared by every driver and the runtime, so a prompt dropped because the
-/// agent ended and one dropped because Restart replaced the agent read the
-/// same way (`super::runtime::CarriedRun::queued`).
+/// Use the same label at a live exit and when Restart reads a stopped run.
 pub(crate) fn held_prompt_label(text: &str, attachments: usize) -> String {
     let mut excerpt: String = text
         .chars()
@@ -226,7 +224,9 @@ pub(crate) struct Effects {
     /// older prompts can be proved read by a single reply.
     pub(crate) read_prompts: Vec<String>,
     pub(crate) taken_back: Option<String>,
-    pub(crate) dropped_prompts: Vec<String>,
+    /// Once dropped, a waiting prompt has no transcript row. Give the
+    /// runtime its whole contents along with the reason for the warning.
+    pub(crate) dropped_prompts: Vec<(QueuedPrompt, String)>,
     /// The agent broke the protocol so that nothing more can safely be said
     /// to it, and why, for the run's error. The runtime treats its output
     /// as closed from here on: it writes nothing more, reads nothing more,
@@ -527,6 +527,9 @@ pub(crate) trait DirectAgentDriver: Send {
     /// checkpoints need the host's identity instead.
     fn prompt_ledger(&self) -> String;
 
+    /// Restart keeps the ledger, but each new launch prompt has a fresh ID.
+    fn set_initial_id(&mut self, id: String);
+
     /// The host confirmed the whole message was written. Output up to
     /// `ignore_through` may predate the write (e.g. on adoption). While
     /// output is deferred the boundary stays unknown until replay starts.
@@ -594,20 +597,6 @@ pub(crate) trait DirectAgentDriver: Send {
     /// The runtime checks under the same lock as delivery so it can
     /// accept a take-back even when a cancel could overflow the journal.
     fn queued(&self, prompt_id: &str) -> bool;
-    /// Whether a conversation clear (`/clear`) is still setting up the
-    /// conversation it opens while prompts wait to go to it (`CONTRACT.md`,
-    /// R-BWGME). The session reads Idle meanwhile, and viewers were shown
-    /// those prompts as waiting at the agent. A Restart carries only the
-    /// transcript, so it refuses such a run until they have gone through
-    /// (`INTERNALS.md`, R-BQ832) rather than lose them without a word.
-    ///
-    /// Only a clear's hold counts. Prompts held for another reason (behind
-    /// a turn's permission request or form, or a cancel, `CONTRACT.md`,
-    /// R-S4ME6) are
-    /// left out on purpose: Restart treats their run by its status alone,
-    /// which stops a Waiting agent unasked (`CONTRACT/sessions-restart.md`,
-    /// R-ZHVGQ), so this does not protect them.
-    fn clear_holds_prompts(&self) -> bool;
     fn view(&self) -> DriverView;
     /// This driver was just restored, by the runtime of a supervisor that
     /// started since the checkpoint was written, from a checkpoint an

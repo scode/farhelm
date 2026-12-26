@@ -650,3 +650,21 @@ cited rule; nothing here is a current rule.
   switch. Another agent's prompt still goes to whichever conversation remains. Source: plan `keep-typed-messages`,
   triage outcomes `trailing-multiple-before-clear-in-flight-dropped.md` and
   `trailing-retracting-missing-before-clear.md`.
+
+## Prompts the agent might never have read
+
+- 2026-12-24 (R-ACCKR, R-650Q4, R-A6JEC, R-ZE9PQ, R-05KGH): the maintainer chose recall under Up after the app closes
+  and across Restart, including messages that might have arrived. The warning alone, chosen on 2026-12-14, could name
+  the prompt but could not return its text. A separate list survives transcript trimming and a load's replay. The
+  maintainer chose 128 messages and 1 MiB, dropping the oldest with a warning. Source: plan `keep-typed-messages`,
+  triage outcomes `restart-unwritten-prompt-unnamed.md`, `trailing-reopened-runtime-lost-prompt-unwarned.md` and
+  `trailing-rehydrate-failed-discards-recovery-warnings.md`.
+- 2026-12-24 (R-BWGME, R-BQ832): the maintainer chose to empty that list on a successful clear and to keep any prompt a
+  clear still holds when Restart closes the run. This replaces the refusal of 2026-12-13. A clear completed during
+  Restart can still decide which transcript matches the chosen conversation. Taking the earlier prompt record too would
+  lose later sends and undo later take-backs. Source: plan `keep-typed-messages`, triage outcomes
+  `trailing-restart-fallback-stale-queued-warnings.md` and `closed-run-carry-test-never-closes.md`.
+- 2026-12-24 (R-4TAK1, R-AE47K): a supervisor could stop after showing a prompt but before its first checkpoint. A
+  viewer still holding a copy could recover it, but another agent had no such copy. The last save on orderly stop covers
+  both, within the existing deadline. Source: plan `keep-typed-messages`, triage outcome
+  `echoed-prompt-lost-at-supervisor-stop.md`.

@@ -745,4 +745,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `trailing-multiple-before-clear-in-flight-dropped.md`, `trailing-cutoff-prompt-note-claims-not-received.md`,
   `trailing-retracting-missing-before-clear.md` and `trailing-closed-run-cutoff-retraction-maybe-sent.md`.
 
+- 2026-12-24 (R-A70GF, R-F8PMQ, R-F20D9, R-48NJ4): The maintainer chose on 2026-12-23 to make messages the agent never
+  got available under Up even after closing the app. A warning alone didn't give the user the text to send again. The
+  next day the maintainer included messages that might have arrived and chose to clear them with the conversation. Up
+  takes them from the host, so it works even in a new view without the old transcript. The app can supply missing text
+  only while the host still lists that ID. The host's warning counts even a message with only files, which still has no
+  entry under Up. See plan `keep-typed-messages` and triage outcome
+  `trailing-closed-run-discards-later-in-flight-prompts.md`.
+
 retired: R-89Q4W

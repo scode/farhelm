@@ -41,6 +41,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   which gives none; source: triage outcome `trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md`, plan
   `rules-reach-their-code`.
 
+- 2026-12-24 (R-KTME5): a supervisor that saw a directly integrated agent's host end keeps the prompt record and
+  undelivered list for Restart. Losing the transcript with the host no longer costs the user the text of prompts the
+  agent might never have read. Source: the maintainer's recall decision in plan `keep-typed-messages`.
+
 ## Earlier behavior
 
 - undated (R-C1KZ2, R-0QARV, R-DJRXS): until 2026-11 a host's child got `TERM_PROGRAM=tmux`, the private tmux server's

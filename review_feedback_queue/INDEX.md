@@ -13,14 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-closed-run-discards-later-in-flight-prompts.md`](trailing-closed-run-discards-later-in-flight-prompts.md) —
-  When a direct agent ends with prompts unanswered, `DirectAgentView::drop_unsendable` names the first and counts the
-  others, but keeps the text of none of them (`direct_agent/view.rs:3092`).
-
-- [`restart-unwritten-prompt-unnamed.md`](restart-unwritten-prompt-unnamed.md) — `Core::carried_run`
-  (`direct_agent/runtime.rs:2321`) reports only queued prompts, not ones released but not yet written, so Restart shows
-  such a prompt as sent although the agent never got it, and gives no warning.
-
 - [`agent-waiting-on-you-not-announced.md`](agent-waiting-on-you-not-announced.md) — When the agent in the open session
   asks a question or for permission, a screen reader user hears nothing. The agent waits, and the next key they press in
   the prompt can answer something they never heard.
@@ -274,18 +266,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-reopened-runtime-lost-prompt-unwarned.md`](trailing-reopened-runtime-lost-prompt-unwarned.md) — A runtime
-  reopened after a failed Delete or Restart never compares the closed run's queue with the checkpoint it adopts
-  (`direct_agent/runtime.rs:4110`), so a prompt the host had not saved vanishes without the warning `R-650Q4` requires.
-
-- [`trailing-rehydrate-failed-discards-recovery-warnings.md`](trailing-rehydrate-failed-discards-recovery-warnings.md) —
-  `Rehydrate::Failed` in `Core::apply` restores `set_aside` over `transcript` without re-emitting
-  `repeat_recovery_warnings`, wiping lost-input warnings added during a mid-`session/load` reconnect (`R-650Q4`).
-
-- [`trailing-restart-fallback-stale-queued-warnings.md`](trailing-restart-fallback-stale-queued-warnings.md) —
-  `restart_direct_agent`'s `.unwrap_or(decided)` fallback when `/clear` finishes during settle drops close-time
-  `old.carried_run().queued` warnings and reuses stale decision-time warnings (`R-ATSYP`/`R-ACCKR`).
-
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`
   (`farhelm-grid-model/src/links.rs`, `paths.rs`) don't know typographic quotes or the ellipsis character, so one
   directly after an address or path breaks the link.
@@ -309,10 +289,6 @@ consequences.
 - [`cut-diff-shows-untouched-lines-changed.md`](cut-diff-shows-untouched-lines-changed.md) — `fit_body`
   (`direct_agent/transcript.rs`) drops a tool call's parts past the 64th without saying so, and gives every diff the
   same share, so in a call with many files a long diff is cut although the others leave room.
-
-- [`echoed-prompt-lost-at-supervisor-stop.md`](echoed-prompt-lost-at-supervisor-stop.md) — `DirectAgentHandle::input`
-  (`direct_agent/runtime.rs:3218`) shows a prompt as sent or queued before any checkpoint holds it, so one sent just
-  before the supervisor stops vanishes unnamed (`R-4TAK1` may accept it).
 
 - [`late-whole-environment-delete-failure-only-logged.md`](late-whole-environment-delete-failure-only-logged.md) — a
   whole sandbox or container Delete that fails after the 20-second bound, before the environment is sealed, goes only to
@@ -989,10 +965,6 @@ consequences.
   are being copied, `read_capped` (`farhelm-helm-client/src/transfers.rs`) reports a lost connection to the helm, which
   is fine, instead of the host (`R-0GZCQ`).
 
-- [`closed-run-carry-test-never-closes.md`](closed-run-carry-test-never-closes.md) — Test gap:
-  `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
-  covers an event after the close or a clear that changes conversation during a Restart.
-
 - [`failed-chat-delete-ends-unreadable-tab.md`](failed-chat-delete-ends-unreadable-tab.md) — `still_alive_for_delete`
   (`service/core.rs:15018`) lets a failed chat's Delete or Replace go ahead over an unreadable shell tab when the row
   listed tabs, where R-9BG71 says unreadable recorded hosts still refuse.
@@ -1547,10 +1519,6 @@ consequences.
 - [`restart-erases-waiting-question-unrecorded.md`](restart-erases-waiting-question-unrecorded.md) — Restarting a chat
   agent that is waiting on a question or approval removes the card and leaves no record of what was asked, and the agent
   then sits idle although the chat says the conversation continues.
-
-- [`clear-hold-refusal-advises-discarding-prompts.md`](clear-hold-refusal-advises-discarding-prompts.md) — When Restart
-  is refused because prompts wait for a /clear to finish, it says to 'stop the agent to give them up' and doesn't
-  mention that Escape puts each prompt back in the editor, after which Restart works.
 
 - [`returned-prompt-loses-its-files.md`](returned-prompt-loses-its-files.md) — When a prompt is taken back or refused
   after you have started typing, only its words are kept: you are told how many files to attach again but not which,

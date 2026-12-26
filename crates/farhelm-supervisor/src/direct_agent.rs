@@ -42,7 +42,6 @@ pub(crate) mod runtime;
 pub(crate) mod transcript;
 
 use farhelm_proto::AgentKind;
-use farhelm_proto::direct_agent::DirectAgentOutput;
 
 use crate::agent_kind::{DirectDriver, direct_driver};
 use checkpoint::Unreadable;
@@ -200,17 +199,22 @@ pub(crate) fn driver_state_fits_format(
 }
 
 /// The initial checkpoint a direct agent's host is spawned with: the
-/// launch plan, and for a Restart the transcript it carries. Every agent
+/// launch plan, and for a Restart the transcript and prompt record. Every agent
 /// host starts with one (`runtime`'s module docs, "Adoption"). `None` for a
 /// kind that runs in a terminal. `run_tag` is the run's ([`new_driver`]).
 pub(crate) fn initial_checkpoint(
     kind: AgentKind,
     plan: LaunchPlan,
-    carried: Vec<DirectAgentOutput>,
+    carried: impl Into<runtime::CarriedRun>,
     run_tag: u64,
 ) -> Option<Vec<u8>> {
     let (driver, protocol) = new_driver(kind, run_tag)?;
-    let mut core = runtime::Core::fresh(plan, protocol, driver, carried);
+    let mut run = carried.into();
+    run.transcript.extend(run.warnings);
+    let mut core = runtime::Core::fresh(plan, protocol, driver, run.transcript);
+    if let Some((record, list)) = run.prompts {
+        core.carry_prompts(record, list);
+    }
     Some(checkpoint::encode(core.checkpoint_body()))
 }
 
