@@ -2374,10 +2374,10 @@ fn loading_core(carried: &[DirectAgentOutput]) -> Core {
 /// an empty session.
 ///
 /// Specified: a Restart's core carrying a transcript, whose `session/load`
-/// is still out when its output gaps, or when its agent exits, has the
-/// carried events back at the start of its transcript and reads as a
-/// failed start; while the load is out they are set aside, as the replay
-/// requires.
+/// is still out when its output gaps or its agent exits, gets the carried
+/// events back ahead of the failure. The same holds when the load answers
+/// successfully but gives an unreadable conversation ID. The replay cannot
+/// replace the transcript until the driver accepts the answer.
 #[test]
 fn a_load_cut_short_keeps_the_carried_transcript() {
     let carried = vec![DirectAgentOutput::UserPrompt {
@@ -2391,7 +2391,17 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
     gapped.on_gap(at, at + 10, 3);
     let mut exited = loading_core(&carried);
     exited.on_exited(ChildExit::Code(1), 3);
-    for (name, core) in [("gap", gapped), ("exit", exited)] {
+    let mut unreadable = loading_core(&carried);
+    stdout(
+        &mut unreadable,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":42}}\n",
+        3,
+    );
+    assert!(matches!(
+        unreadable.status().phase,
+        DriverPhase::Failed(detail) if detail.contains("unreadable conversation ID")
+    ));
+    for (name, core) in [("gap", gapped), ("exit", exited), ("bad ID", unreadable)] {
         assert!(
             core.transcript_events().starts_with(&carried),
             "{name}: {:?}",

@@ -1313,10 +1313,18 @@ struct SessionCapabilities {
     resume: Option<Value>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+/// Only an omitted or null ID lets a resume or load assume the agent
+/// continued the conversation Farhelm asked for (R-A6JEC).
+enum OpeningId {
+    Omitted,
+    Text(String),
+    Unreadable,
+}
+
+/// Read the two fields independently. An unusable menu must never hide
+/// which conversation the agent opened.
 struct SessionResult {
-    session_id: Option<String>,
+    session_id: OpeningId,
     config_options: Option<Vec<Value>>,
 }
 
@@ -2185,26 +2193,34 @@ impl AcpDriver {
     /// launch's settings and initial prompt. `now_ms` dates the initial
     /// prompt's turn when nothing needs applying before it.
     ///
-    /// A conversation it cannot send back ([`sendable_conversation`]: past
-    /// [`MAX_SENT_CONVERSATION_ID`], empty or holding control characters),
-    /// or none named by a `session/new` answer, fails the start instead
-    /// ([`Self::fail`]), before any setting or prompt carries it, whether
-    /// the agent named it in its answer to `session/new`, `session/resume`
-    /// or `session/load`: every later request would echo it, malformed or
-    /// unbounded, and Farhelm could not record it for Restart either. Prompts held while the session started are
-    /// dropped, each named in a warning, and a load's replay gives the
-    /// carried transcript back, as for any failed load.
+    /// Only a resume or load that omits the ID or gives null can use the
+    /// requested ID. A new session needs its own. An unreadable ID or one
+    /// the driver cannot send back ([`sendable_conversation`]) fails the
+    /// start before any setting or prompt goes out. Held prompts become
+    /// undelivered and a load gives the carried transcript back.
     ///
     /// An answer naming another conversation than the one the launch asked
     /// for fails the start too ([`Self::cannot_continue`]). It is refused
     /// before the run takes that conversation as its own, so nothing is sent
     /// there and nothing is reported for capture: an earlier capture stays,
-    /// and Restart can still continue it (R-A6JEC, R-H4XZZ). An answer that
-    /// names none continues the one asked for.
+    /// and Restart can still continue it (R-A6JEC, R-H4XZZ).
     fn opened(&mut self, result: SessionResult, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
         let conversation = match result.session_id {
-            Some(id) => Some(id),
-            None => self
+            OpeningId::Text(id) => Some(id),
+            OpeningId::Unreadable => {
+                take_back_load(out);
+                let action = plan.conversation.as_deref().map_or_else(String::new, |id| {
+                    format!("Could not continue conversation {}. ", clamp_label(id))
+                });
+                return self.fail(
+                    format!(
+                        "{action}The agent returned an unreadable conversation ID, so the session did not start. \
+                         No prompt was sent. Replace starts the session over."
+                    ),
+                    out,
+                );
+            }
+            OpeningId::Omitted => self
                 .state
                 .session_id
                 .clone()
@@ -3179,7 +3195,7 @@ impl AcpDriver {
     /// The agent answered the fresh conversation's `session/new`.
     ///
     /// Only an answer naming a new conversation the session can capture
-    /// opens it; one that names none, an empty one, the current one, or one
+    /// opens it. A missing, unreadable or empty ID, the current one, or one
     /// the capture would refuse ([`AcpAdapter::accepts_conversation`])
     /// keeps the current conversation ([`Self::keep_conversation`]): this
     /// driver would have no ID to address the new one by, or Restart would
@@ -3219,9 +3235,18 @@ impl AcpDriver {
         now_ms: u64,
         out: &mut Effects,
     ) {
-        let Some(session_id) = result.session_id.filter(|id| !id.is_empty()) else {
-            self.keep_conversation("the agent named no new conversation", now_ms, out);
-            return;
+        let session_id = match result.session_id {
+            OpeningId::Text(id) if !id.is_empty() => id,
+            OpeningId::Omitted | OpeningId::Text(_) => {
+                return self.keep_conversation("the agent named no new conversation", now_ms, out);
+            }
+            OpeningId::Unreadable => {
+                return self.keep_conversation(
+                    "the agent returned an unreadable conversation ID",
+                    now_ms,
+                    out,
+                );
+            }
         };
         // The conversation being left, named again: prompts would still go
         // to it, so clearing the transcript would only hide what the agent
@@ -4043,8 +4068,9 @@ impl AcpDriver {
                 let requested_mode = requested_mode.filter(|_| accepted);
                 match result {
                     Ok(result) => {
-                        let result: SessionResult = parse(result);
-                        match result.config_options {
+                        // A setting reply cannot switch conversations. An
+                        // unrelated ID must not hide the reported choices.
+                        match session_result(result).config_options {
                             Some(mut options) => {
                                 let label = self.setting_label(&option_id);
                                 if accepted && !is_mode {
@@ -6492,21 +6518,23 @@ fn other_protocol_version(answer: &Value) -> Option<String> {
     (version.as_u64() != Some(ACP_PROTOCOL_VERSION)).then(|| version.to_string())
 }
 
-/// An opening's answer ([`parse`]d), keeping the conversation it names even
-/// when another field cannot be read. A malformed configuration must
-/// not read as an opening that named no conversation: that fails a
-/// `session/new` for the wrong reason, and lets a resume or load that opened
-/// another conversation pass as the one asked for (`opened`).
-fn session_result(value: Value) -> SessionResult {
-    let session_id = value
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let mut result: SessionResult = parse(value);
-    if result.session_id.is_none() {
-        result.session_id = session_id;
+/// A resume or load can leave out the ID. Treating a bad ID as an
+/// omission would let prompts go to a conversation Farhelm could not
+/// identify. Only the menu can be ignored when unreadable.
+fn session_result(mut value: Value) -> SessionResult {
+    let session_id = match given(&mut value, "sessionId") {
+        None => OpeningId::Omitted,
+        Some(Value::String(id)) => OpeningId::Text(id),
+        Some(_) => OpeningId::Unreadable,
+    };
+    let config_options = match given(&mut value, "configOptions") {
+        Some(Value::Array(options)) => Some(options),
+        _ => None,
+    };
+    SessionResult {
+        session_id,
+        config_options,
     }
-    result
 }
 
 /// Whether an identifier the agent chose may be kept and echoed back as it
