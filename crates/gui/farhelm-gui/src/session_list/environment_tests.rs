@@ -619,6 +619,34 @@ fn plain_stop_rechecks_the_host_after_confirmation(cx: &mut TestAppContext) {
     );
 }
 
+/// A failed registry read can prevent a confirmed Stop, but says nothing about an earlier
+/// Delete. Keep the neutral warning alongside the reason Stop never started.
+#[gpui::test]
+fn an_unsent_plain_stop_keeps_the_slow_delete_notice(cx: &mut TestAppContext) {
+    use super::environment_delete_tests::{SLOW_DELETE, push_failed_hosts_read, slow_delete};
+    use crate::environment_ui::STOP_UNRESOLVED;
+    use crate::operations::Tone;
+
+    let host = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 1)], false, &host);
+    slow_delete(&mut fake, cx);
+    choose(cx, "session-menu-a", "session-menu-stop");
+    assert!(drawn(cx, "prompt-confirm"));
+    push_failed_hosts_read(&mut fake, cx);
+    test_support::click(cx, "prompt-confirm");
+    assert!(pending(&mut fake).is_empty());
+    assert!(!drawn(cx, "prompt"));
+    let line = cx
+        .update(|_, cx| super::outcome::current_line("a", cx))
+        .unwrap();
+    assert_eq!(line.work, Work::EnvironmentDelete);
+    assert_eq!(line.tone, Tone::Notice { host: 2 });
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("{SLOW_DELETE} · Stop: {STOP_UNRESOLVED}"))
+    );
+}
+
 /// The sessions listed above `z` in [`centered_stop`]: enough that `z` starts below the list's view.
 const ABOVE: usize = 60;
 

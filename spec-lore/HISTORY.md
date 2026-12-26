@@ -2371,6 +2371,11 @@ retired: R-ZP6WB
   so dismissing the window's copy, or a reset, lost the leftover path. Dismissing that copy marks the saved one read.
   This extends the confirmations of 2026-09-28 and 2026-12-24. Source: the TODO entry on persisting left-behind checkout
   notices, plan `delete-trash-and-bell-notices`.
+- 2026-12-26 (R-V1F7P, R-19PR4, R-1CJK0) The maintainer asked to keep the 20-second notice on a session whose Delete
+  carries on in a sandbox or container. Otherwise a session that may still disappear looks untouched. This overrides the
+  2026-12-13 decision to settle the slow row quietly in a bulk Delete and extends the 2026-09-07 confirmation of
+  R-19PR4. Source is the TODO entry on slow sandbox and container session Deletes and plan
+  `delete-trash-and-bell-notices`.
 
 ## Restart and resume
 

@@ -618,13 +618,16 @@ review
 
 ### R-19PR4: Container Deletes answer within 20 seconds
 
-These Deletes and Retry answer within 20 seconds, as the sandbox sessions' do (R-9DAVH). So a late answer loses the
-count of other sessions and the immediate offer of the whole-container Delete, and a late failure of the whole-container
-Delete reaches only the helm's log, unless the container was already known to be sealed when that Delete began, in which
-case it shows as being deleted with the reason and Retry.
+These Deletes and Retry answer within 20 seconds, as the sandbox sessions' do (R-9DAVH). The answer to a session's slow
+Delete stays on that session as a neutral notice, as for a sandbox (R-1CJK0). So a late answer loses the count of other
+sessions and the immediate offer of the whole-container Delete, and a late failure of the whole-container Delete reaches
+only the helm's log, unless the container was already known to be sealed when that Delete began, in which case it shows
+as being deleted with the reason and Retry.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_slow_delete_waits_for_proof_the_session_is_gone,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_slow_delete_yields_to_host_deletion_in_either_order,
 review
 
 ### R-0RC7R: Host-level Delete container

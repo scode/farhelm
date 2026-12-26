@@ -691,17 +691,47 @@ fn a_question_narrows_and_closes_without_regaining_hosts(cx: &mut TestAppContext
     assert!(stored(&list, "a", cx) && stored(&list, "b", cx));
 }
 
-/// The second row becomes busy after the press. Leaving the first row held, or silently
-/// suspending the host underneath the second, would both prevent independent work.
+/// A grouped Suspend sends only on b's key, but starts for a too. A's held key should lose
+/// its old Delete notice as soon as the request goes out, before the reply.
+#[gpui::test]
+fn a_grouped_request_supersedes_a_held_siblings_notice(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(cx, &[(idle("b"), 0), (idle("a"), 0)], &fleet(), false, &[]);
+    super::environment_delete_tests::slow_delete(&mut fake, cx);
+    for selector in ["session-row-b", "session-row-a"] {
+        click_with(cx, selector, ctrl());
+    }
+    show_next_frame(cx);
+    assert_eq!(cx.update(|_, cx| list.read(cx).marking.shown().len()), 2);
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[idle("b"), idle("a")], cx);
+    let [post] = wave(&mut fake, Method::Post, ["/api/hosts/2/suspend"]);
+    assert_eq!(work("a", cx), Some(Work::Suspend));
+    assert_eq!(cx.update(|_, cx| outcome::current_line("a", cx)), None);
+    fake.reply(post.id, 200, None);
+    settle(cx);
+    assert_eq!(work("a", cx), None);
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+}
+
+/// The second row becomes busy after the press. No Suspend starts on that host, so its first
+/// row must keep the earlier Delete's notice alongside the skip. The other host still suspends.
 #[gpui::test]
 fn a_busy_sibling_withholds_only_its_host(cx: &mut TestAppContext) {
+    use super::environment_delete_tests::{SLOW_DELETE, slow_delete};
     let (mut fake, list, cx) = open(
         cx,
         &[(idle("a"), 0), (idle("b"), 0), (idle("c").host(3), 0)],
         &fleet(),
         false,
-        &["session-row-a", "session-row-b", "session-row-c"],
+        &[],
     );
+    slow_delete(&mut fake, cx);
+    for selector in ["session-row-a", "session-row-b", "session-row-c"] {
+        click_with(cx, selector, ctrl());
+    }
+    show_next_frame(cx);
+    assert_eq!(cx.update(|_, cx| list.read(cx).marking.shown().len()), 3);
     begin(&list, Verb::Suspend, cx);
     let [a, b] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
     cx.update(|_, cx| {
@@ -718,6 +748,12 @@ fn a_busy_sibling_withholds_only_its_host(cx: &mut TestAppContext) {
     assert_eq!(work("a", cx), None);
     assert_eq!(work("b", cx), Some(Work::Rename));
     assert_eq!(work("c", cx), Some(Work::Suspend));
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!(
+            "{SLOW_DELETE} · Suspend: not started, another operation was in progress. Try again."
+        ))
+    );
     for key in ["a", "b"] {
         assert!(
             label_of(cx, &format!("session-outcome-{key}"))

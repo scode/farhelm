@@ -172,8 +172,10 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 - R-9DAVH: A session's sandbox Delete, the whole-sandbox Delete and Retry each answer within 20 seconds and carry on
   past that.
-- R-1CJK0: A session Delete still running at 20 s answers that it may still delete the session (and sandbox); the list
-  later shows the outcome, and the notices bell the reason if it failed or could not be confirmed.
+- R-1CJK0: A session Delete still running at 20 s answers that it may still delete the session (and sandbox). The
+  desktop keeps that answer on the session as a neutral notice until the session leaves the list, its sandbox is being
+  deleted or is gone, another action starts on the session, or the window resets. The list later shows the outcome, and
+  the notices bell the reason if it failed or could not be confirmed.
 - R-6T8VQ: A late "nothing decided" does not offer the whole-sandbox Delete at once; the next Delete offers it once the
   sandbox shows not connected.
 - R-AJ1SR: A late whole-sandbox Delete shows the sandbox as being deleted; a later failure shows Retry only if the seal
@@ -187,9 +189,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   one at a time and the last one seals if nothing else remains.
 - R-F6ZZ7: Marked sessions of a sandbox the helm could not ask when the bulk modal opened get the whole-sandbox Delete
   once per sandbox, and the modal says which rows are which.
-- R-V1F7P: Partway through a bulk Delete, a refusal leaves that row with its reason, while a 20-second bound reply
-  settles that row quietly and holds back later rows for that environment with a carries-on notice; neither ever becomes
-  a whole-sandbox Delete without the warned confirmation.
+- R-V1F7P: Partway through a bulk Delete, a refusal leaves that row with its reason, while a 20-second bound reply to a
+  session Delete leaves that row with the neutral notice of R-1CJK0 and holds back later rows for that environment with
+  a carries-on notice. Neither ever becomes a whole-sandbox Delete without the warned confirmation.
 - R-0KDNY: Whole-sandbox deletion moves nothing to the checkout trash and shows no archive cue or not-archived notice;
   checkout tooltip and Delete text explain sandbox destruction.
 
@@ -835,12 +837,25 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answe
 
 ### R-1CJK0: A slow session Delete
 
-The list then shows how it ended, without the count of other sessions the sandbox holds. A Delete that decided nothing
-leaves the session listed to delete again, with the reason in the notices bell (R-CP3RF).
+The notice shows in the row, menu and header, after a bulk Delete too. A bulk action that skips the session starts
+nothing on it and keeps the notice. A filter, a truncated listing or a failed read cannot establish absence.
+
+The list then shows how the Delete ended, without the count of other sessions the sandbox holds. A Delete that decided
+nothing leaves the session listed to delete again, with the reason in the notices bell (R-CP3RF). The notice stays on
+the session then too, until one of the endings above.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
-test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_slow_delete_waits_for_proof_the_session_is_gone,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_slow_delete_yields_to_host_deletion_in_either_order,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_reset_forgets_a_slow_delete,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_replace_blocked_by_a_host_change_keeps_the_slow_delete,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::an_unsent_plain_stop_keeps_the_slow_delete_notice,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_queued_delete_that_never_starts_keeps_only_a_still_current_notice,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_grouped_request_supersedes_a_held_siblings_notice,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_keeps_a_slow_delete_on_an_excluded_session,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_busy_sibling_withholds_only_its_host
 
 ### R-6T8VQ: A late "nothing decided"
 
@@ -880,12 +895,12 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_envir
 ### R-V1F7P: A bulk Delete never escalates by itself
 
 A refusal leaves the refused row with its reason. When a per-session Delete reaches the 20-second reply bound without an
-answer, that row settles quietly as carrying on and any remaining marked rows for that same environment are held back
-with a notice that the earlier Delete carries on. Neither outcome ever escalates to a whole-sandbox Delete without the
-warned confirmation.
+answer, that row keeps the neutral notice of R-1CJK0, and any remaining marked rows for that same environment are held
+back with a notice that the earlier Delete carries on. Neither outcome ever escalates to a whole-sandbox Delete without
+the warned confirmation.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_504_settles_its_row_quietly_and_stops_its_environments_queue,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_504_identifies_the_slow_delete_and_stops_its_environments_queue,
 review
 
 ### R-0KDNY: No archive for a destroyed sandbox

@@ -137,10 +137,9 @@
 //! - **Settled as the single Delete settles**, with no way to ask again: a 404 counts as deleted, an "unasked" answer
 //!   leaves the helm's words on the row and opens nothing, and each success hands its "stays" count or its retirement
 //!   to the Delete notice band in the order the replies arrive ([`super::delete_notice::publish_environment`]).
-//! - **A 504 stops the environment's queue.** The helm's 504 at its bound settles that row quietly, its Delete still
-//!   running, and every row still queued for that host is not sent but left [`AFTER_CARRIES_ON`]'s line, so nothing
-//!   goes into an environment whose Farhelm is still busy (decided by the GPUI migration's orchestrator on 2026-11-16;
-//!   the old app waited up to nine minutes for each reply instead). R-V1F7P states this outcome.
+//! - **A 504 stops the environment's queue.** The session whose Delete carries on gets the same notice
+//!   as in a single Delete. Leave [`AFTER_CARRIES_ON`]'s line on the queued siblings so the user can tell
+//!   which requests never went out (R-V1F7P).
 //! - **Being deleted.** A session whose environment is being deleted is left out of the question and the batch, with
 //!   the reason on its row ([`not_started`]), and the bar's Stop and Delete are drawn unavailable while every mark each
 //!   would act on is such a session ([`DrawnAction::unavailable`]).
@@ -223,7 +222,8 @@ pub(super) fn not_sent(key: &str, work: Work, label: &str, refused: NotStarted, 
 pub(super) const AFTER_CARRIES_ON: &str = "Not started — an earlier delete is still running here. Wait for it to \
                                            finish, then try again.";
 
-/// Leave `key`'s row `reason` after the name of `work` ([`not_started`] has the rules), recorded as `work`.
+/// A skipped action explains itself beside a notice already on the row (R-1CJK0).
+/// Use the action's own label there since the notice has no operation prefix.
 pub(super) fn leave_line(key: &str, work: Work, label: &str, reason: &str, cx: &mut App) {
     let Some(operations) = session::current_operations(cx) else {
         return;
@@ -240,7 +240,7 @@ pub(super) fn leave_line(key: &str, work: Work, label: &str, reason: &str, cx: &
             Work::Suspend => Verb::Suspend.name(),
             Work::Resume => Verb::Resume.name(),
             Work::StopAndSuspend => Verb::StopAndSuspend.name(),
-            _ => return operations.note(&key, work, words, cx),
+            _ => label,
         };
         operations.skipped(&key, work, words, format!("{verb}: {reason}"), cx)
     });
@@ -1099,8 +1099,8 @@ enum Exclusion {
 }
 
 impl Exclusion {
-    /// A previous Stop and suspend might still be running or have stopped the agent already. Beside
-    /// that outcome explain the exclusion without suggesting a second Stop.
+    /// A previous Delete or Stop and suspend might still be running. Beside that outcome
+    /// explain the exclusion without suggesting a second Stop.
     fn explain(self, target: &Target, cx: &mut App) {
         let (reason, beside_outcome) = match self {
             Self::Deleting(why) => {
@@ -1608,7 +1608,7 @@ impl SessionList {
     }
 
     /// `sender`'s whole-environment Delete is about to go out for batch `id` on `host`: clear the last line of every
-    /// other session it stands for, as the operation store clears the sender's when the row is held. Nothing is held
+    /// other session it stands for, as the operation store clears the sender's when the request starts. Nothing is held
     /// for the others, so the refusal of an earlier attempt would stand on their rows while this Delete runs, and stay
     /// after a timeout, where the Delete carries on and no row may invite another (R-P529B). So would the not-started
     /// line of a busy session listed before `sender`, whose Delete goes out after all.

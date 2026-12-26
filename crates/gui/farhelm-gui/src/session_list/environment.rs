@@ -894,13 +894,19 @@ fn settle(asked: &Asked, settled: &Settled, cx: &mut App) {
     // (`forget_settled_notices`) would clear one recorded here too; checking first keeps it from ever being recorded.
     let show_notice = stop_and_suspend
         && !session::current_store(cx)
-            .is_some_and(|store| notice_settled(store.read(cx).collections(), asked.host));
+            .is_some_and(|store| suspend_settled(store.read(cx).collections(), asked.host));
     if let Some(operations) = session::current_operations(cx) {
         operations.update(cx, |operations, cx| {
             if show_notice && recover {
                 operations.recover_suspend(&key, asked.host, refusal.words.clone(), cx);
             } else if show_notice {
-                operations.notice(&key, asked.host, refusal.words.clone(), cx);
+                operations.notice(
+                    &key,
+                    Work::StopAndSuspend,
+                    asked.host,
+                    refusal.words.clone(),
+                    cx,
+                );
             } else {
                 operations.forget(&key, cx);
             }
@@ -908,9 +914,9 @@ fn settle(asked: &Asked, settled: &Settled, cx: &mut App) {
     }
 }
 
-/// A suspended or deleting host supersedes both the deadline notice and the recovery offer. A missing entry is
-/// inconclusive.
-pub(super) fn notice_settled(collections: &Collections, host: i64) -> bool {
+/// A suspended or deleting host supersedes both the Stop and suspend notice and the recovery offer.
+/// A missing entry is inconclusive for these.
+pub(super) fn suspend_settled(collections: &Collections, host: i64) -> bool {
     collections
         .get::<HostView>(&HostView::key(host))
         .is_some_and(|host| {
@@ -921,8 +927,24 @@ pub(super) fn notice_settled(collections: &Collections, host: i64) -> bool {
         })
 }
 
-/// Clear the record on pushed host updates so Resume from Hosts cannot reveal an old notice again. The host id
-/// kept in the record lets this work even when the list's current query omits the affected session.
+/// Host evidence shared by the slow Delete notice and the band's remaining-session count.
+/// A failed registry read proves nothing about the host.
+pub(super) fn deleting_or_gone(collections: &Collections, host: i64) -> bool {
+    match HostLookup::of(collections, host) {
+        HostLookup::Absent => true,
+        HostLookup::Known(host) => matches!(host.state, HostStateView::Deleting { .. }),
+        HostLookup::Pending | HostLookup::Failed => false,
+    }
+}
+
+/// Suspension alone says nothing about a slow Delete. Check the session and host independently
+/// so deletion of the environment can retire the notice even under a filter.
+pub(super) fn delete_settled(collections: &Collections, key: &str, host: i64) -> bool {
+    session::listing_proves_gone(collections, key) || deleting_or_gone(collections, host)
+}
+
+/// Retire lines on pushes even while their session is hidden. Otherwise removing a filter
+/// or resuming from Hosts could bring back an obsolete notice.
 pub(super) fn forget_settled_notices(cx: &mut App) {
     let (Some(store), Some(operations)) =
         (session::current_store(cx), session::current_operations(cx))
@@ -933,8 +955,13 @@ pub(super) fn forget_settled_notices(cx: &mut App) {
     let settled: Vec<_> = operations
         .read(cx)
         .host_notices()
-        .filter(|(_, host)| notice_settled(collections, *host))
-        .map(|(key, _)| key.clone())
+        .filter(|&(key, work, host)| match work {
+            Work::EnvironmentDelete => delete_settled(collections, key, host),
+            Work::StopAndSuspend => suspend_settled(collections, host),
+            // Other work has no push-driven ending. Leave its line for the next start or reset.
+            _ => false,
+        })
+        .map(|(key, _, _)| OpKey::session(key))
         .collect();
     if !settled.is_empty() {
         operations.update(cx, |operations, cx| {

@@ -58,7 +58,6 @@
 //! rest of the column, and it shows again when Sessions comes back, with the newest notice of any that arrived
 //! meanwhile in view.
 
-use farhelm_proto::ui_channel::HostStateView;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, BorrowAppContext as _, Context, Global, InteractiveElement, IntoElement,
@@ -67,7 +66,6 @@ use gpui::{
 };
 
 use super::SessionList;
-use super::status::HostLookup;
 use crate::components::{Button, HoverHelp, Ring, overflow_cue, scroll_stop};
 use crate::host_text::{HostSentence, HostText};
 use crate::session::{self, PerSession};
@@ -210,11 +208,7 @@ pub(super) fn follow_hosts(cx: &mut App) {
         return;
     };
     let gone = session::current_store(cx).is_some_and(|store| {
-        match HostLookup::of(store.read(cx).collections(), host) {
-            HostLookup::Absent => true,
-            HostLookup::Known(host) => matches!(host.state, HostStateView::Deleting { .. }),
-            HostLookup::Pending | HostLookup::Failed => false,
-        }
+        super::environment::deleting_or_gone(store.read(cx).collections(), host)
     });
     if gone {
         cx.update_default_global::<Band, _>(|band, cx| band.0.current(cx).kept = None);

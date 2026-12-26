@@ -784,10 +784,6 @@ consequences.
   list, Hosts or the bell. The sandbox keeps running and billing while the user believes it is suspended. Resume is just
   as silent.
 
-- [`slow-environment-session-delete-goes-quiet.md`](slow-environment-session-delete-goes-quiet.md) — After 20 seconds,
-  the Delete of one session in a sandbox or container loses its progress mark and the session looks untouched. The user
-  presses Delete again or goes back to work in a session that may then disappear.
-
 - [`late-stop-suspend-failure-keeps-notice.md`](late-stop-suspend-failure-keeps-notice.md) — If Stop and suspend takes
   over 20 seconds and the suspension then fails, the session keeps saying it "may or may not still be running". The
   reason and the Suspend button a quick failure offers never appear, and the sandbox stays on.

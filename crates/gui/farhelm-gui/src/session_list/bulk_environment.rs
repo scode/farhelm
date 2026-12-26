@@ -367,8 +367,8 @@ impl Group<'_> {
 
     /// Acquire all sibling holds in one GPUI update. No request can escape a partial reservation.
     fn reserve(&self, work: Work, cx: &mut App) -> bool {
-        // A hold clears the session's previous outcome. Check every sibling before taking
-        // the first hold so a busy sibling can't erase an unrelated recovery offer.
+        // Check every sibling before taking the first hold. A partial reservation would
+        // clear ordinary failures even though the host's request won't go out.
         if self.rows.iter().any(|row| menu::refused(&row.key, cx)) {
             for row in &self.rows {
                 bulk::not_started(&row.key, work, "", cx);
