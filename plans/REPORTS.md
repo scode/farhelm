@@ -55,3 +55,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`stop-first-then-clear`](reports/stop-first-then-clear.report.md) landed 2026-12-26 in #6721, #6722, #6723: Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages.
 - [`direct-agent-reply-spacing`](reports/direct-agent-reply-spacing.report.md) landed 2026-12-26 in #6742: Keep each reply’s bullet and age beside its first line in the Farhelm interface.
 - [`direct-agent-usage`](reports/direct-agent-usage.report.md) landed 2026-12-26 in #6749: Show reported context usage beside the prompt in Antigravity (Farhelm).
+- [`form-multiline-defaults`](reports/form-multiline-defaults.report.md) landed 2026-12-26 in #6745: Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms while keeping unsafe characters and formatted-field line breaks rejected.
