@@ -646,8 +646,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-650Q4: Prompts, permission answers, question responses, cancels and conversation clears are checkpointed with their
   input position before sending, replaying only what the host never accepted. Handing input over and closing the runtime
   exclude each other (late output and local refusals in detail). A retraction is shown to viewers only once an accepted
-  checkpoint holds it; warn on broken-stdin loss (which fails a start whose agent outlives it by five seconds),
-  uncheckpointed loss after reconnect, and uncheckpointed live-core retractions (detail).
+  checkpoint holds it. Announce the first checkpoint holding a prompt as waiting or sent. Warn on broken-stdin loss
+  (which fails a start whose agent outlives it by five seconds) and uncheckpointed loss after reconnect (detail).
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated
   requests, and requests about a call that counts as ended by Farhelm, with a notice (an output gap retires pre-gap
@@ -689,33 +689,37 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   finished, fails before the first turn or cleared conversation's first (detail).
 - R-BWGME: `/clear` opens a fresh conversation (resetting the transcript and detaching viewers to attach again) only on
   a ready, idle run that holds no prompt, never resending the initial prompt. Otherwise it is refused with the reason
-  and changes nothing. The switch is published only once a reconnect can recover it even if the host's journal lost the
-  agent's answer; after that, prompts and Restart never revert to the prior conversation, except a Restart that chose
-  its conversation before it (R-BPTZ2). While the clear's setup holds prompts for the new conversation and the agent
-  runs, Restart and Restart with refuse before detaching viewers, to retry after delivery. The fresh snapshot also
-  reports each input lost during recovery (R-650Q4) (in-flight prompts and permission requests in detail).
+  and changes nothing. Until the agent names the new conversation, refuse a viewer's prompt by ID. The app holds
+  messages typed then and gives them back if no new conversation opens (R-A70GF). The switch is published only once a
+  reconnect can recover it even if the host's journal lost the agent's answer; after that, prompts and Restart never
+  revert to the prior conversation, except a Restart that chose its conversation before it (R-BPTZ2). While the clear's
+  setup holds prompts for the new conversation and the agent runs, Restart and Restart with refuse before detaching
+  viewers, to retry after delivery. The fresh snapshot also reports each input lost during recovery (R-650Q4) (in-flight
+  prompts and permission requests in detail).
 
 **Viewers and other agents**
 
-- R-ZE9PQ: Take the snapshot under the attachments lock that replaces the old viewer. Attach serves one snapshot,
-  `ReplayComplete`, then live events, only while connected to the host (refused before takeover otherwise, with the
-  link's reason, or as not found with the way out once the host is gone, and refused to retry while a cleared
-  conversation or a queue removal awaits its checkpoint); detach viewers on re-adoption, a host refused for good or
-  gone, Restart, or transcript replacement. Phase, queue, pending-change and turn uncertainty changes are live only. The
-  snapshot supplies all four, including lost continuity even without a retained gap. Keep the uncertain turn's start for
-  identity and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the protocol stream
-  closed or was given up on with an Error (ordering in detail). In snapshots and live metadata, drop context before it
-  costs any other data. Omit it from both and skip usage-only updates unless the full metadata fits a live update with
-  the largest pair (detail).
+- R-ZE9PQ: Take the snapshot and prompt record under the attachments lock that replaces the old viewer. Attach serves
+  one snapshot, the record in `Prompts` messages, `ReplayComplete`, then live events, only while connected to the host
+  (refused before takeover otherwise, with the link's reason, or as not found with the way out once the host is gone,
+  and refused to retry while a cleared conversation or a queue removal awaits its checkpoint); detach viewers on
+  re-adoption, a host refused for good or gone, Restart, transcript replacement or a refusal that won't fit the backlog.
+  `PromptsSaved` is live only. Phase, queue, pending-change and turn uncertainty changes are live only. The snapshot
+  supplies all four, including lost continuity even without a retained gap. Keep the uncertain turn's start for identity
+  and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the protocol stream closed or
+  was given up on with an Error (ordering in detail). In snapshots and live metadata, drop context before it costs any
+  other data. Omit it from both and skip usage-only updates unless the full metadata fits a live update with the largest
+  pair (detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
-  before the runtime last rebuilt its state from a checkpoint (a stop aimed at a queued prompt from one does nothing,
-  silently). Runtime refusals go to that viewer alone without closing, naming the prompt, the question and attempt, or
-  the clear when it was one (bounded backlog, R-1RGP7), non-direct input closes the attachment, and a stop acts only on
-  the turn, prompt, queued prompt, permission request or pending change it names, at most once (detail); once the open
-  turn is cancelled its pending and later permission requests and forms are answered cancelled, and a turn that finishes
-  withdraws those still pending; a question takes one response and refuses any other, and while a form waits mode and
-  setting changes are refused. One attachment's inputs are handled, and the events they cause reach viewers, in the
-  order they arrive (refusals excepted, detail).
+  before the runtime last rebuilt its state from a checkpoint or a clear last opened a conversation (a stop aimed at a
+  queued prompt from one does nothing, silently). Runtime refusals go to that viewer alone, naming the prompt, the
+  question and attempt, or the clear when it was one. A refusal that won't fit the backlog detaches the viewer to attach
+  again (R-1RGP7). Non-direct input closes the attachment, and a stop acts only on the turn, prompt, queued prompt,
+  permission request or pending change it names, at most once (detail); once the open turn is cancelled its pending and
+  later permission requests and forms are answered cancelled, and a turn that finishes withdraws those still pending; a
+  question takes one response and refuses any other, and while a form waits mode and setting changes are refused. One
+  attachment's inputs are handled, and the events they cause reach viewers, in the order they arrive (refusals excepted,
+  detail).
 - R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless retracted, and refuse past its bounds or while
   waiting, ended, backpressured, or unreadable (detail).
@@ -1135,9 +1139,14 @@ A removal from the queue at the user's request, a retraction (R-HCKBW), sends th
 checkpoint makes it stick: a runtime rebuilt from an older one still holds that prompt and sends it in turn. So the step
 that removes it asks for a checkpoint at once, and until the host accepts one holding it, the runtime shows viewers
 nothing of that step or any later one and refuses a new attach, to retry (R-ZE9PQ). A connection lost first takes the
-unshown events with the replaced runtime, so nobody was shown a removal that did not hold. Its replacement warns that
-prompts taken back may still go and to check the current queue, since nothing else would tell the user. After process
-restart only the accepted checkpoint and journal remain. Never repeat a retraction on replay.
+unshown events with the replaced runtime, so nobody was shown a removal that did not hold. If the prompt still waits,
+the replacement shows it waiting again and the user can take it back again. After process restart only the accepted
+checkpoint and journal remain. Never repeat a retraction on replay.
+
+When a checkpoint first holds a prompt as waiting or sent, announce its ID with that checkpoint's acceptance count
+(`PromptsSaved`, R-ZE9PQ). The saved queue update alone confirms a take-back. Saving a loss without its text does not
+release the viewer's copy. A prompt accepted after the checkpoint was taken is still unsaved, even if its queue update
+or echo has reached the viewer.
 
 A conversation clear's request (R-BWGME) is one of these messages: it asks for a checkpoint at once, and lost (to a
 broken stdin, an agent that ended, or a replacement that never held it) it is a warning like a lost prompt's. A clear
@@ -1165,9 +1174,11 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_start_whose_
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_live_agent_that_stops_reading_its_input_fails_its_start,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_lost_clear_is_not_offered_for_a_blind_retry,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_warns_about_an_unsaved_retraction,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_saved_notice_covers_only_its_checkpoint,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unsaved_take_back_can_be_tried_again,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::replay_can_release_a_prompt_before_a_take_back_is_saved,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retraction_reaches_viewers_once_a_checkpoint_holds_it,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replayed_opening_keeps_the_lost_retraction_warning,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::two_retractions_survive_only_as_far_as_the_accepted_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replayed_opening_keeps_each_lost_prompt_warning,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_agent_ending_while_clearing_is_an_ordinary_exit,
@@ -1811,11 +1822,17 @@ run whose conversation ID is too long to send (R-A6JEC), and an agent that does 
 
 When no such condition holds, the runtime asks the agent for a new conversation (Antigravity (Farhelm): `session/new`)
 within the same process and protocol session, carrying the Farhelm instructions the launch carried (R-A6JEC). It never
-sends the launch's initial prompt again (R-JE2Q9). The session stays Idle meanwhile (R-N0Z5E); a prompt sent meanwhile
-waits and goes to whichever conversation the clear leaves, unless the run fails. Viewers are shown such a prompt as
-waiting at the agent, while the session's Idle status asks no consent to stop it, so Restart and Restart with refuse,
-before detaching any viewer and whatever consent they carry, while the clear holds any such prompt and the agent runs:
-the user retries once it has gone through, or stops the agent to give it up (`INTERNALS.md`, R-BQ832).
+sends the launch's initial prompt again (R-JE2Q9). The session stays Idle meanwhile (R-N0Z5E).
+
+While the clear waits for the agent to name the new conversation, the runtime refuses a viewer's prompt by its ID. The
+app holds messages typed then and gives them back if the clear ends without a new conversation (R-A70GF). The snapshot
+counts the conversations clears have opened in this run, so a viewer can tell whether it is looking at a new one. Once
+the agent names the new conversation, a viewer's prompt waits for its settings. Another agent's prompt waits at the host
+throughout the clear and goes to whichever conversation the clear leaves, unless the run fails. Viewers are shown a
+prompt the host holds as waiting at the agent, while the session's Idle status asks no consent to stop it, so Restart
+and Restart with refuse, before detaching any viewer and whatever consent they carry, while the clear holds any such
+prompt and the agent runs: the user retries once it has gone through, or stops the agent to give it up (`INTERNALS.md`,
+R-BQ832).
 
 Once the agent names the new conversation, the transcript starts with no old conversation events or omission marker.
 Report each input missing on recovery (R-650Q4) as a separate warning in the fresh snapshot. A runtime rebuilt after a
@@ -1834,7 +1851,7 @@ user has left that conversation, or does not have the new one yet.
 When the agent refuses, or answers without naming a conversation, naming the one it already had, or naming one Farhelm
 cannot record as the captured conversation (R-K32D7), a warning says the conversation was not cleared. Its transcript,
 settings and captured conversation remain, apart from notices. A stop that names the clear ends it the same way while
-the agent has not named the new conversation. Prompts held for it go to the old conversation, and a late answer is
+the agent has not named the new conversation. Prompts held by the host go to the old conversation. A late answer is
 ignored. The agent may keep a conversation Farhelm never addresses. After that point it ends in the new conversation,
 with a warning about model and effort, unless the run is Guarded. Then the stop does nothing, and the user is told to
 use Restart if the setup doesn't finish, or Stop where Restart isn't offered (R-3XDE5), after taking back any waiting
@@ -1909,20 +1926,24 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_
 
 ### R-ZE9PQ: Serving viewers
 
-The snapshot and the live events after it are taken together, so nothing falls between them. The snapshot is taken in
-the same hold of the attachments lock that ends the attachment it replaces (R-HCKBW), so input on the old attachment
-either reaches the runtime before the snapshot or never reaches it.
+The snapshot, the prompt record and the receiver for live events are taken under one lock, so nothing falls between
+them. The record (R-ACCKR) lets the viewer settle each prompt it sent. It follows the snapshot in one or more `Prompts`
+messages, through the one marked `last`, before `ReplayComplete` and any live event. `PromptsSaved` (R-650Q4) is live
+only. Neither belongs in the transcript. The snapshot is taken in the same hold of the attachments lock that ends the
+attachment it replaces (R-HCKBW), so input on the old attachment either reaches the runtime before the snapshot or never
+reaches it.
 
-A viewer that falls more than the runtime's backlog behind, whose runtime re-adopts its host, whose host goes away or
-becomes unusable for good, whose transcript a `session/load` replay or a conversation clear (R-BWGME) replaces, is
-detached (and attaches again when the host can still serve). A Restart detaches the viewers before it closes the runtime
-they watch, so no attachment outlives the run its snapshot named (R-6A50T). An attach to a session whose agent host has
-ended, or that no runtime here drives, is refused as not found, with the way out, like an attach to a missing terminal;
-one whose host is disconnected, reconnecting, still being caught up with or unusable is refused as unavailable, with the
-link's reason. So is one while the runtime withholds events until a checkpoint holds a cleared conversation (R-BWGME) or
-a removal from the queue (R-650Q4): the snapshot would already show what a reconnect could still undo, and the attach
-succeeds once the host accepts that checkpoint, one round trip later. The agent exiting ends no attachment. Takeover,
-pause and stall work as for a terminal's attachment (R-CQ5K5).
+Detach a viewer if a refusal won't fit its backlog (R-HCKBW) or the viewer falls more than the runtime's backlog behind.
+Detach all viewers when the runtime re-adopts its host, the host goes away or becomes unusable for good, or a
+`session/load` replay or a conversation clear (R-BWGME) replaces the transcript. Viewers attach again when the host can
+still serve. A Restart detaches the viewers before it closes the runtime they watch, so no attachment outlives the run
+its snapshot named (R-6A50T). An attach to a session whose agent host has ended, or that no runtime here drives, is
+refused as not found, with the way out, like an attach to a missing terminal; one whose host is disconnected,
+reconnecting, still being caught up with or unusable is refused as unavailable, with the link's reason. So is one while
+the runtime withholds events until a checkpoint holds a cleared conversation (R-BWGME) or a removal from the queue
+(R-650Q4): the snapshot would already show what a reconnect could still undo, and the attach succeeds once the host
+accepts that checkpoint, one round trip later. The agent exiting ends no attachment. Takeover, pause and stall work as
+for a terminal's attachment (R-CQ5K5).
 
 When lost output makes the open turn uncertain (R-2G0T3), send `TurnUncertain` live and set `ActiveTurn.uncertain` on
 attach (R-6A50T). Mark the warning as `OutputLost` so a snapshot preserves where continuity broke, even for a dropped
@@ -1932,9 +1953,9 @@ remembers uncertainty independently of the gap notice, so even a snapshot too sh
 original start for identity but supplies no elapsed time. Its finish stays undated however the turn ends.
 
 The prompts waiting in the runtime's queue (R-ACCKR) are snapshot state: a viewer starts from the snapshot's list, with
-each prompt's id, and follows the live queue updates, each of which replaces the whole list. Like a phase change, a
+each prompt's ID, and follows the live queue updates, each of which replaces the whole list. Like a phase change, a
 queue update is live only: it never enters the transcript, so no checkpoint, Restart carry or later snapshot holds one.
-A retraction reaches viewers as a queue update on the same attachment; only a replaced transcript detaches them.
+A retraction reaches viewers as a queue update without itself detaching them.
 
 What the runtime waits for with no turn open is snapshot state in the same way: the user's unanswered mode and setting
 changes, or a conversation clear that is still opening or setting up its new conversation, and then whether a stop can
@@ -1942,7 +1963,10 @@ still end it (R-HCKBW). It is shown under the highest ID among the requests it s
 runtime keeps its state. One rebuilt from a checkpoint can use an ID again that the checkpoint did not hold yet, but
 input from an attachment made before the rebuild is refused (R-HCKBW), so a stop never reaches a later change than the
 one shown. A `PendingChanged` tells each change of it live, after the events of the step that made it. A change sent
-during a turn shows once the turn is over.
+during a turn shows once the turn is over. A pending clear says whether the agent has named the new conversation. The
+opening itself reaches viewers only in a fresh snapshot (R-BWGME). If setup continues after that snapshot, each later
+setup step reports its own request ID with `named` still true, so a stop aimed at the previous step cannot give up the
+new one.
 
 The questions waiting for the user are snapshot state in the same way. `QuestionRequested` and `QuestionResponseRefused`
 are live only and never enter the transcript. `QuestionResolved` does, and is what later snapshots show of a question.
@@ -1989,6 +2013,8 @@ when restoring a run saved by an earlier build, so the current mode is a single 
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unanswered_change_reaches_viewers_through_snapshots_and_live_changes_alone,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_prompt_record_follows_a_full_snapshot,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_named_clear_keeps_its_name_through_setup,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_change_sent_during_a_turn_is_pending_once_the_turn_is_over,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reattach_sees_input_accepted_while_waiting_to_take_over,
@@ -2024,8 +2050,9 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_stays_
 The ownership check and the delivery happen under one hold of the attachments lock, so a viewer displaced by a takeover
 cannot answer the winner's permission request. Input from an attachment made before the runtime last rebuilt its state
 from a checkpoint is refused under that same hold, even when the run is the same, since the viewer acted on what the
-earlier state showed. A stop aimed at a queued prompt from such an attachment does nothing, silently. Any other stop
-from one is refused.
+earlier state showed. A clear that opens a conversation makes an attachment old in the same way, in the step that takes
+the agent's answer, even before the checkpoint that allows viewers to see the new conversation (R-BWGME). A stop aimed
+at a queued prompt from such an attachment does nothing, silently. Any other stop from one is refused.
 
 A viewer's inputs on one attachment are handled one at a time in the order they arrive, and the events an input the
 runtime takes causes reach viewers in that order: a prompt's `UserPrompt` or the queue update listing it comes ahead of
@@ -2034,9 +2061,8 @@ refused input causes no event; its refusal, which names the prompt when it was o
 it was a response to one (`QuestionResponseRefused`), the clear when it was one (`ClearRefused`), and is an
 `InputRefused` notice otherwise, goes to that viewer alone on its own path
 (`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one step's events, but in any order relative to
-the events of other inputs on that attachment, earlier ones included. The desktop app reads a prompt still unanswered
-when a later one of its own is echoed or queued as refused (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`,
-R-A70GF), so changing this order changes that rule too.
+the events of other inputs on that attachment, earlier ones included. When a refusal finds the backlog full, the viewer
+is detached with `other`, to attach again and settle from the snapshot and prompt record (R-1RGP7, R-A70GF).
 
 A stop names what the viewer saw, and does nothing once that is gone: a turn by its number, a prompt by its ID, one
 permission request with no turn open, which is answered cancelled; or a pending change by the ID it was shown under,
@@ -2083,6 +2109,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refuse
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::input_over_an_earlier_core_is_refused_and_a_take_back_is_silent,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_from_before_a_readoption_is_refused_and_changes_nothing,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_fences_the_old_view_before_its_checkpoint,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_full_refusal_backlog_detaches_for_a_new_snapshot,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_question_response_names_its_form_and_its_attempt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::declining_and_cancelling_answer_once_without_contents,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_waiting_form_keeps_its_conversation_and_settings,
@@ -2101,11 +2129,12 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retraction_i
 
 ### R-D4659: Prompts from other agents
 
-Such a prompt is a `PromptDelivery::Direct`, and goes the way a viewer's prompt does: one the agent cannot take yet
-waits in the runtime's prompt queue (R-ACCKR), with its bounds, its refusals and its drops, and goes in order as the
-agent becomes able to take it unless a viewer takes it back (R-HCKBW). This queue is the one exception to R-E4NJS's "no
-queue", which covers prompts typed into a terminal. Delivery holds the session's lifecycle claim (R-5AZYG) and, as
-R-E4NJS says, has no receipt store or idempotency key, so a retry is a new prompt.
+Such a prompt is a `PromptDelivery::Direct`. It waits through a clear even before the new conversation is named
+(R-BWGME). Otherwise it goes the way a viewer's prompt does: one the agent cannot take yet waits in the runtime's prompt
+queue (R-ACCKR), with its bounds, its refusals and its drops, and goes in order as the agent becomes able to take it
+unless a viewer takes it back (R-HCKBW). This queue is the one exception to R-E4NJS's "no queue", which covers prompts
+typed into a terminal. Delivery holds the session's lifecycle claim (R-5AZYG) and, as R-E4NJS says, has no receipt store
+or idempotency key, so a retry is a new prompt.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
@@ -2136,8 +2165,9 @@ same way until it is answered (`CONTRACT/harness-antigravity.md`, R-7SXR6). Noth
 turn either: the turn must end as cancelled when the agent says so, not as finished under a newer prompt; held prompts
 go when it has. An uncertain turn (R-2G0T3) takes a prompt like any other: ending it locally is what a cancel already
 does to one, and either way its late answer can count only as evidence of a read (R-ACCKR). Prompts that arrive while
-the session starts are held and go, oldest first, right after the initial prompt or as soon as the session is ready, and
-those that arrive while a conversation clear runs wait for the conversation it leaves, then go the same way (R-BWGME).
+the session starts are held and go, oldest first, right after the initial prompt or as soon as the session is ready. A
+viewer's prompt is refused while a clear waits for its new conversation. One that arrives after that waits until the new
+conversation is ready. Another agent's waits and goes to whichever conversation the clear leaves (R-BWGME).
 
 Whether a request is pending is decided on what the runtime has read when it takes the prompt. The agent may ask in the
 moment before the prompt reaches it (the request is on its way, or arrives while the prompt waits for its checkpoint to
@@ -2164,13 +2194,14 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 ### R-ACCKR: The prompt queue
 
 A prompt the agent cannot take yet, a viewer's (R-HCKBW) or another agent's (R-D4659), waits in the runtime's one queue:
-one sent while the session starts, while a conversation clear runs (R-BWGME), while a permission request waits on the
-user, with or without a turn open (R-S4ME6, `CONTRACT/harness-antigravity.md`, R-7SXR6), while a form does (R-FW5K0),
-during a turn the agent cannot take a prompt in, or while other prompts already wait, since the queue keeps the order
-prompts came in. They go to the agent oldest first as it becomes able to take each (R-S4ME6). The queue holds up to 16
-prompts and 128 KiB, so a snapshot always lists it whole (R-6A50T) within the stream's bound (R-7KWMV); a prompt past
-either is refused with the reason, and so is one to a run that failed. The queue is saved in every checkpoint, so it
-outlives viewers, the desktop app and the supervisor (R-AE47K).
+one sent while the session starts, while a conversation clear runs (a viewer's only once the new conversation is named,
+R-BWGME), while a permission request waits on the user, with or without a turn open (R-S4ME6,
+`CONTRACT/harness-antigravity.md`, R-7SXR6), while a form does (R-FW5K0), during a turn the agent cannot take a prompt
+in, or while other prompts already wait, since the queue keeps the order prompts came in. They go to the agent oldest
+first as it becomes able to take each (R-S4ME6). The queue holds up to 16 prompts and 128 KiB, so a snapshot always
+lists it whole (R-6A50T) within the stream's bound (R-7KWMV); a prompt past either is refused with the reason, and so is
+one to a run that failed. The queue is saved in every checkpoint, so it outlives viewers, the desktop app and the
+supervisor (R-AE47K).
 
 The runtime records prompts by their own IDs (R-QEZRK), refusing a send whose ID it still holds. The record has an ID of
 its own and counts all prompts accepted. In acceptance order it keeps every open prompt and the 64 settled ones accepted

@@ -633,3 +633,20 @@ cited rule; nothing here is a current rule.
   turn. One stop decided against both the queue and the open turn avoids a second race at release. The prompt record
   supplies the ID across adoption, replacing the process counter. The attachment check keeps a late press from acting on
   a rebuilt queue. Source: plan `keep-typed-messages`.
+
+## What a reconnect tells the sender
+
+- 2026-12-24 (R-650Q4, R-ZE9PQ, R-HCKBW): a viewer gets the prompt record with its snapshot and learns which prompts
+  each checkpoint first holds as waiting or sent. The record can tell two sends of the same words apart. It also lets a
+  viewer recover from a missed refusal, so a refusal that finds the backlog full now ends the attachment, replacing the
+  choice of 2026-12-22 to drop the refusal. A retraction missing from the checkpoint leaves the prompt waiting again,
+  where the user can take it back. This replaces the warning to check the queue. Source: plan `keep-typed-messages`,
+  triage outcomes `trailing-bind-run-clears-retracting-on-replacement.md`,
+  `trailing-cutoff-prompt-note-claims-not-received.md` and `trailing-closed-run-cutoff-retraction-maybe-sent.md`.
+- 2026-12-24 (R-BWGME, R-HCKBW, R-ZE9PQ, R-S4ME6, R-ACCKR, R-D4659): a message typed during a clear must never reach the
+  old conversation. This replaces the choice of 2026-12-13 to send it to the host at once. The app holds it until a
+  snapshot shows the new conversation. The supervisor refuses a viewer's prompt while the agent has yet to name that
+  conversation, then refuses input from the old attachment even before the checkpoint that lets the viewer see the
+  switch. Another agent's prompt still goes to whichever conversation remains. Source: plan `keep-typed-messages`,
+  triage outcomes `trailing-multiple-before-clear-in-flight-dropped.md` and
+  `trailing-retracting-missing-before-clear.md`.

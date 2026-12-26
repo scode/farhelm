@@ -17,8 +17,9 @@
 //! The two differ in two ways. A direct-agent stream has no size, so its handle has no `resize` and its attach asks for
 //! none (the helm defaults one the supervisor ignores). And its replay starts with a
 //! [`farhelm_proto::direct_agent::DirectAgentOutput::Snapshot`] instead of a screen, one message holding the whole
-//! transcript, so an attach waits longer for it than for a terminal's first message ("The catch-up's idle bound"). In
-//! what follows, "grid message" reads "direct-agent message" for that stream.
+//! retained transcript, so an attach waits longer for it than for a terminal's first message ("The catch-up's idle
+//! bound"). Keep forwarding record parts after `ReplayIdle` (R-48NJ4). In what follows, "grid message" reads
+//! "direct-agent message" for that stream.
 //!
 //! Each stream reconnects on its own, independently of the UI channel and of other streams. The rules come from how
 //! the helm and supervisor decide who holds a terminal (R-CQ5K5, R-A2QJ0):
@@ -110,8 +111,8 @@
 //! - **Some grid messages, then silence.** The stream ends the catch-up itself with [`TerminalEvent::ReplayIdle`], as
 //!   the old app ended its catch-up as "idle" and revealed what had arrived, live. It is a separate event because it
 //!   vouches for nothing: what arrived may be less than a whole screen, and a caller that checked it as it checks the
-//!   supervisor's marker would blame the peer's format for a stall. The supervisor's own marker, if it comes later, is
-//!   dropped, so each attachment still reports one end of replay.
+//!   supervisor's marker would blame the peer's format for a stall. Drop a late marker on the grid. Forward it on
+//!   the direct-agent stream so the viewer can check its order against the prompt record (R-48NJ4).
 //!
 //! The bound lives here rather than in the GUI because only the stream sees a socket open: an attachment is announced
 //! with its first output, so the GUI cannot tell an attach that sent nothing from one still connecting, and it has no
@@ -263,13 +264,13 @@ pub enum StreamState {
 pub enum StreamEvent<O> {
     State(StreamState),
     Output(O),
-    /// The attachment's replay is done; what follows is live. At most once per attachment, and never after
-    /// [`StreamEvent::ReplayIdle`].
+    /// The supervisor marked the replay complete. At most once per attachment. Only a direct-agent stream can
+    /// deliver this after [`StreamEvent::ReplayIdle`], since the marker still needs checking against the record.
     ReplayComplete,
     /// The attachment's replay went quiet before its end, past the catch-up's idle bound (see the module docs): the
-    /// catch-up is over on what arrived, which may be less than a whole screen, and what follows is live. Not the
-    /// supervisor's word that the replay is complete, so a caller must not hold it to that marker's checks. At most
-    /// once per attachment, and never after [`StreamEvent::ReplayComplete`].
+    /// grid goes live on what arrived, which may be less than a whole screen. A direct-agent record may still be
+    /// on its way. Only the supervisor's marker warrants checking that the replay is complete. At most once per
+    /// attachment, and never after [`StreamEvent::ReplayComplete`].
     ReplayIdle,
     /// The peer sent a binary message this stream's codec cannot decode (R-6TMK4). Last but for the `Closed` that
     /// follows it: the stream does not reconnect, and the caller decides whether to open another and when, counting
@@ -359,6 +360,28 @@ impl StreamHandle<GridInput> {
     /// asked for the old size); at any other time kept for the next attach's query.
     pub fn resize(&self, cols: u16, rows: u16) {
         let _ = self.requests.send(Request::Resize { cols, rows });
+    }
+}
+
+/// One attachment's replay. Only the real stream needs a deadline. The fake uses `()` and drives idle explicitly.
+#[derive(Debug)]
+pub(crate) enum Replay<T> {
+    Waiting(T),
+    Idle,
+    Complete,
+}
+
+impl<T> Replay<T> {
+    /// Forward the first marker even after idle on a direct-agent stream. Otherwise the viewer can't tell a slow
+    /// prompt record from one that the supervisor wrongly declared complete (R-48NJ4).
+    pub(crate) fn take_marker(&mut self, stream: StreamKind) -> bool {
+        let forward = match self {
+            Self::Waiting(_) => true,
+            Self::Idle => stream == StreamKind::DirectAgent,
+            Self::Complete => false,
+        };
+        *self = Self::Complete;
+        forward
     }
 }
 
@@ -850,12 +873,9 @@ impl<C: Codec> Stream<C> {
         // Events read from the socket and not yet accepted by the caller's bounded queue. While this is non-empty the
         // socket is not read, so a slow caller slows the stream instead of growing this.
         let mut pending: VecDeque<StreamEvent<C::Output>> = VecDeque::new();
-        // When the catch-up's idle bound runs out ("The catch-up's idle bound" in the module docs); `None` once this
-        // attachment's replay has ended, by the supervisor's marker or by the bound itself. The codec sets the wait for
-        // the first message; every later one gets `replay_idle`.
+        // The codec sets the wait for the first message. Each later message gets `replay_idle` until idle or a marker.
         let replay_idle = self.config.replay_idle;
-        let mut catch_up: Option<Instant> =
-            Some(Instant::now() + C::first_message_wait(&self.config));
+        let mut catch_up = Replay::Waiting(Instant::now() + C::first_message_wait(&self.config));
         let ended = loop {
             let waiting_on_caller = !pending.is_empty();
             let watchdog = async {
@@ -866,7 +886,7 @@ impl<C: Codec> Stream<C> {
             };
             let catch_up_idle = async {
                 match catch_up {
-                    Some(at) if !waiting_on_caller => sleep_until(at).await,
+                    Replay::Waiting(at) if !waiting_on_caller => sleep_until(at).await,
                     _ => std::future::pending().await,
                 }
             };
@@ -890,7 +910,7 @@ impl<C: Codec> Stream<C> {
                         // It counts from the caller taking the message rather than from its read, because while the
                         // caller is behind this stream reads nothing, and what the peer held back meanwhile may still
                         // be on its way.
-                        if pending.is_empty() && let Some(at) = &mut catch_up {
+                        if pending.is_empty() && let Replay::Waiting(at) = &mut catch_up {
                             *at = Instant::now() + replay_idle;
                         }
                     }
@@ -915,8 +935,7 @@ impl<C: Codec> Stream<C> {
                             answered |= attached && ping_sent.is_some();
                             ping_sent = None;
                         }
-                        // After the bound has ended the catch-up, the supervisor's marker is late and says nothing new.
-                        Ok(TerminalServerMessage::ReplayComplete) => if catch_up.take().is_some() {
+                        Ok(TerminalServerMessage::ReplayComplete) => if catch_up.take_marker(C::STREAM) {
                             Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
                             pending.push_back(StreamEvent::ReplayComplete);
                         },
@@ -978,7 +997,7 @@ impl<C: Codec> Stream<C> {
                     break Ended::Dropped { attached, skip_wait: answered, reason: None };
                 }
                 _ = catch_up_idle => {
-                    catch_up = None;
+                    catch_up = Replay::Idle;
                     // Nothing arrived: a failed attempt, which climbs the ladder (`attached` is false, so it does not
                     // start over) and earns no immediate retry. Otherwise the catch-up ends on what did arrive.
                     if !attached {

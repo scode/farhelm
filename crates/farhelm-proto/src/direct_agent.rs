@@ -100,10 +100,25 @@ pub const DIRECT_AGENT_MAX_SNAPSHOT_EVENTS: usize = 4096;
 /// (`crates/gui/farhelm-gui/src/direct_agent`); the supervisor's refusal stays the authority.
 pub const DIRECT_AGENT_MAX_QUEUED_PROMPTS: usize = 16;
 
+/// A missing prompt never reached the host if the same ledger has advanced at most this far since
+/// the send. The supervisor keeps settled entries by acceptance order, however late one settles (R-ACCKR).
+pub const DIRECT_AGENT_SETTLED_PROMPTS: usize = 64;
+
+/// Older checkpoints can have 4,096 unwritten prompts in addition to the queue. They all have to fit
+/// until the agent reads them, even though a new send is refused at 64 unread ones.
+pub const DIRECT_AGENT_MAX_PROMPT_RECORD: usize =
+    4096 + DIRECT_AGENT_MAX_QUEUED_PROMPTS + DIRECT_AGENT_SETTLED_PROMPTS;
+
+/// A viewer can retain this many undelivered prompts across live updates, oldest first.
+pub const DIRECT_AGENT_MAX_UNDELIVERED: usize = 128;
+
+/// Measure the whole list as JSON, including escaped text and attachment paths.
+pub const DIRECT_AGENT_MAX_UNDELIVERED_BYTES: usize = 1024 * 1024;
+
 /// The most bytes the prompts the supervisor holds take together, each measured by [`queued_prompt_bytes`].
 ///
-/// Every viewer's catch-up snapshot lists them whole (R-6A50T), and a snapshot never drops one, since a viewer would
-/// then take a held prompt for an unsent one: an eighth of the stream's output bound leaves room for the pending
+/// Every viewer's catch-up snapshot lists them whole so it can take any one back (R-6A50T).
+/// An eighth of the stream's output bound leaves room for the pending
 /// permission requests and the trimmed session state beside them. Sixteen prompts at the prompt bound would not fit.
 /// The wire reports each slot's cost because an older checkpoint can hold a different ID or none at all.
 pub const DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
@@ -255,8 +270,9 @@ pub fn clear_refused(reason: &str) -> String {
 
 /// One supervisor-to-viewer message on a direct-agent stream.
 ///
-/// An attach's catch-up is one [`DirectAgentOutput::Snapshot`], then the ordinary `ReplayComplete` marker, then live
-/// events. The snapshot carries the current phase, queue, pending change and turn, so its transcript excludes snapshots
+/// An attach's catch-up is one [`DirectAgentOutput::Snapshot`], one or more [`DirectAgentOutput::Prompts`]
+/// messages, then the ordinary `ReplayComplete` marker, then live events. Neither prompt records nor
+/// acknowledgements belong in the transcript. It also excludes snapshots
 /// and the live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`],
 /// [`DirectAgentOutput::PendingChanged`], [`DirectAgentOutput::TurnUncertain`] and
 /// [`DirectAgentOutput::QuestionRequested`]. It excludes [`DirectAgentOutput::PromptRefused`],
@@ -274,6 +290,22 @@ pub fn clear_refused(reason: &str) -> String {
 pub enum DirectAgentOutput {
     /// The session's current state and the most recent transcript that fits, sent first on every attach.
     Snapshot(DirectAgentSnapshot),
+    /// The prompt record taken with the snapshot. Wait for `last` before deciding a prompt is missing.
+    /// All parts carry the same ledger ID and acceptance count. A later update carries only new undelivered
+    /// prompts. Neither kind belongs in the transcript.
+    Prompts {
+        ledger: String,
+        accepted: u64,
+        record: Vec<PromptEntry>,
+        undelivered: Vec<Undelivered>,
+        last: bool,
+    },
+    /// A checkpoint first holds these prompts or their undelivered entries. An echo by itself is no
+    /// reason to forget an unsaved prompt. This acknowledgement is live only.
+    PromptsSaved {
+        prompt_ids: Vec<String>,
+        accepted: u64,
+    },
     /// A prompt as sent to the agent, including a launch's initial prompt. The supervisor echoes the prompt when
     /// it goes to the agent, immediately followed by its `TurnStarted`. A load can also replay past prompts
     /// without starting turns (R-6A50T).
@@ -296,14 +328,13 @@ pub enum DirectAgentOutput {
     ///
     /// Live only, and sent only to the viewer whose prompt it was: [`DirectAgentOutput::validate`] refuses it inside
     /// a snapshot's transcript. It says nothing about any other prompt, since it can overtake the answers to earlier
-    /// ones (R-HCKBW), and one can go missing when a viewer sends faster than its refusals go out (R-1RGP7).
+    /// ones (R-HCKBW). A full refusal backlog ends the attachment so the viewer gets a fresh record (R-1RGP7).
     PromptRefused { prompt_id: String, text: String },
     /// The [`DirectAgentInput::NewConversation`] this viewer sent did nothing: the conversation and every waiting
     /// prompt stay as they are. `text` is the whole sentence for the user ([`clear_refused`]).
     ///
     /// It is an event of its own because the app emptied its editor when it sent the command, and gives the command
-    /// back on this. Live only and sent only to the viewer that asked, with the limits
-    /// [`DirectAgentOutput::PromptRefused`] describes; when one goes missing the command is not given back (R-1RGP7).
+    /// back on this. Live only and sent only to the viewer that asked (R-1RGP7).
     ClearRefused { text: String },
     /// More of the agent's visible reply.
     AssistantTextDelta {
@@ -386,9 +417,7 @@ pub enum DirectAgentOutput {
     /// the user.
     ///
     /// It names both the form and the attempt so a viewer unlocks exactly the submission it was waiting on, whatever
-    /// order warnings and other answers arrive in. Live only and sent only to the viewer that responded, with the
-    /// limits [`DirectAgentOutput::PromptRefused`] describes; one that goes missing settles when the question resolves
-    /// or the viewer reconnects (R-1RGP7).
+    /// order warnings and other answers arrive in. Live only and sent only to the viewer that responded (R-1RGP7).
     QuestionResponseRefused {
         request_id: String,
         submission_id: String,
@@ -459,6 +488,144 @@ pub enum DirectAgentOutput {
     },
 }
 
+// ---- Prompt settlement -------------------------------------------------------------------------------------------
+
+/// One accepted prompt. A turn ending locally does not prove the agent read it. Likewise a new state
+/// can reach a viewer before a checkpoint holds it, so neither fact follows from `state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptEntry {
+    pub prompt_id: String,
+    pub state: PromptState,
+    pub read: bool,
+    pub saved: bool,
+}
+
+/// A prompt moves out of `Waiting` on release or take-back. A run can end with no evidence either
+/// way about a prompt it handed off. Only `Undelivered` rules out delivery at that point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptState {
+    Waiting,
+    Sent,
+    TakenBack,
+    Undelivered,
+    Uncertain,
+}
+
+/// A prompt the host kept outside the transcript for recall. Missing text means it didn't fit.
+/// An empty string means the prompt had only files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undelivered {
+    pub prompt_id: String,
+    pub text: Option<String>,
+    pub attachments: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub missing_files: u8,
+    pub uncertain: bool,
+    pub after: After,
+}
+
+fn is_zero(count: &u8) -> bool {
+    *count == 0
+}
+
+/// Where the prompt belongs in recall order. Replayed history and old transcripts can lack prompt IDs.
+/// Keep the checkpoint's spelling so its byte bound also holds here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum After {
+    First,
+    LastWithoutId,
+    Prompt(String),
+}
+
+/// Apply the same bounds to a single message and to the assembled record. A viewer must bound the
+/// whole catch-up even if each individual frame would fit.
+pub fn check_prompt_record(
+    record: &[PromptEntry],
+    undelivered: &[Undelivered],
+) -> Result<(), DirectAgentError> {
+    if record.len() > DIRECT_AGENT_MAX_PROMPT_RECORD
+        || undelivered.len() > DIRECT_AGENT_MAX_UNDELIVERED
+    {
+        return Err(bound!("too many prompt entries"));
+    }
+    for entry in record {
+        check_id("recorded prompt id", &entry.prompt_id)?;
+    }
+    for entry in undelivered {
+        check_id("undelivered prompt id", &entry.prompt_id)?;
+        if let After::Prompt(id) = &entry.after {
+            check_id("preceding prompt id", id)?;
+        }
+        validate_prompt(
+            entry.text.as_deref().unwrap_or_default(),
+            &entry.attachments,
+            &[],
+        )?;
+    }
+    if !undelivered.is_empty() {
+        check_len(
+            serde_json::to_vec(undelivered)?.len(),
+            DIRECT_AGENT_MAX_UNDELIVERED_BYTES,
+        )?;
+    }
+    Ok(())
+}
+
+/// Split catch-up at entry boundaries. Even an empty record needs a final message so a viewer can
+/// distinguish a new session from a link that broke after the snapshot. Preserve both lists' order
+/// and repeat the same ledger and count in each part. An individual undelivered entry has to fit
+/// with the envelope. An oversized entry fails here (R-7KWMV).
+pub fn prompt_messages(
+    ledger: &str,
+    accepted: u64,
+    record: Vec<PromptEntry>,
+    undelivered: Vec<Undelivered>,
+) -> Result<Vec<DirectAgentOutput>, DirectAgentError> {
+    check_id("prompt ledger", ledger)?;
+    check_prompt_record(&record, &undelivered)?;
+    let message = |record, undelivered, last| DirectAgentOutput::Prompts {
+        ledger: ledger.into(),
+        accepted,
+        record,
+        undelivered,
+        last,
+    };
+    // Measure escaped JSON, including the envelope. `false` takes one byte more than `true`.
+    let envelope = serde_json::to_vec(&message(vec![], vec![], false))?.len();
+    let mut used = envelope;
+    let mut messages = Vec::new();
+    let mut entries = Vec::new();
+    let mut kept = Vec::new();
+    // Each record entry is only an ID, a state and two flags. An undelivered entry can be much
+    // bigger, so check it fits on its own before starting a fresh frame for it.
+    for entry in record {
+        let size = serde_json::to_vec(&entry)?.len();
+        if used + size + usize::from(!entries.is_empty()) > DIRECT_AGENT_MAX_OUTPUT_MESSAGE {
+            messages.push(message(std::mem::take(&mut entries), vec![], false));
+            used = envelope;
+        }
+        used += size + usize::from(!entries.is_empty());
+        entries.push(entry);
+    }
+    for entry in undelivered {
+        let size = serde_json::to_vec(&entry)?.len();
+        check_len(envelope + size, DIRECT_AGENT_MAX_OUTPUT_MESSAGE)?;
+        if used + size + usize::from(!kept.is_empty()) > DIRECT_AGENT_MAX_OUTPUT_MESSAGE {
+            messages.push(message(
+                std::mem::take(&mut entries),
+                std::mem::take(&mut kept),
+                false,
+            ));
+            used = envelope;
+        }
+        used += size + usize::from(!kept.is_empty());
+        kept.push(entry);
+    }
+    messages.push(message(entries, kept, true));
+    Ok(messages)
+}
+
 /// A request of the user's that the agent has not answered, while no turn is open (R-ZE9PQ).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingChange {
@@ -479,6 +646,8 @@ pub enum PendingKind {
         /// Whether a stop can end it. False once a Guarded run's new conversation is being set up: going on there
         /// without the agent's confirmation could leave it acting without asking (R-3CZP5).
         can_give_up: bool,
+        /// Once the agent names the new conversation, a prompt can safely wait for its settings there.
+        named: bool,
     },
 }
 
@@ -517,6 +686,9 @@ pub struct DirectAgentSnapshot {
     /// the supervisor cannot say, and a viewer never takes it for the same run as anything. Required, like the phase:
     /// a peer that ignored it would deliver those prompts to whichever run answered.
     pub run: FailedRun,
+    /// How many clears opened a new conversation in this run. A reattach can miss the whole clear,
+    /// so the pending change alone cannot tell a viewer where a held draft would go.
+    pub conversation: u64,
     /// Current session metadata. No reading from transcript history carries over to this snapshot.
     pub meta: SessionMeta,
     /// The agent's current plan, empty when it has none.
@@ -532,9 +704,8 @@ pub struct DirectAgentSnapshot {
     /// that is not here is over, whatever the transcript shows (R-6A50T).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_questions: Vec<QuestionRequest>,
-    /// Prompts the supervisor still holds, oldest first, each with the id it has for as long as it waits. Every later
-    /// change to this list reaches a live viewer as a [`DirectAgentOutput::QueueUpdated`] (R-6A50T). See R-A70GF for
-    /// how the editor handles a send missing from both this list and the transcript.
+    /// Prompts the supervisor still holds, oldest first. Every later change reaches a live viewer as a
+    /// [`DirectAgentOutput::QueueUpdated`]. Settle a send from the record that follows this snapshot (R-6A50T).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_prompts: Vec<QueuedPrompt>,
     /// What the supervisor waits for between turns, if anything. Later changes reach a live viewer as a
@@ -916,6 +1087,12 @@ impl DirectAgentOutput {
                         DirectAgentOutput::Snapshot(_) => {
                             return Err(bound!("a snapshot's transcript holds another snapshot"));
                         }
+                        DirectAgentOutput::Prompts { .. }
+                        | DirectAgentOutput::PromptsSaved { .. } => {
+                            return Err(bound!(
+                                "a snapshot's transcript holds a prompt record or save"
+                            ));
+                        }
                         // A phase change is live-only state, not conversation: in a transcript it would replay a
                         // stale phase over the snapshot's own.
                         DirectAgentOutput::PhaseChanged { .. } => {
@@ -1058,6 +1235,23 @@ impl DirectAgentOutput {
                 text,
             } => question::validate_refusal(request_id, submission_id, text)?,
             DirectAgentOutput::SessionMetaUpdated(meta) => meta.validate()?,
+            DirectAgentOutput::Prompts {
+                ledger,
+                record,
+                undelivered,
+                ..
+            } => {
+                check_id("prompt ledger", ledger)?;
+                check_prompt_record(record, undelivered)?;
+            }
+            DirectAgentOutput::PromptsSaved { prompt_ids, .. } => {
+                if prompt_ids.len() > DIRECT_AGENT_MAX_PROMPT_RECORD {
+                    return Err(bound!("too many saved prompts"));
+                }
+                for id in prompt_ids {
+                    check_id("saved prompt id", id)?;
+                }
+            }
             DirectAgentOutput::QueueUpdated { prompts, retracted } => {
                 check_prompt_id(retracted.as_deref())?;
                 check_list("queued prompts", prompts.len())?;

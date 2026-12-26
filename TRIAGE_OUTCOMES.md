@@ -15,41 +15,6 @@
   the host keeping undelivered prompts is the same work: schedule them as one plan and remove both.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## trailing-bind-run-clears-retracting-on-replacement.md
-
-- Outcome: `fix spec+code`
-- Assessment: You press Escape to take back a waiting message and the agent restarts at that moment. The message is
-  nowhere: not in the queue, the box, or the history. Confirmed. Unlikely. Checked on main (`c755f4a1f`) by source
-  inspection, not reproduced.
-- Decision: One question settled 8 findings: "In Farhelm's chat view, should typed messages and past conversations
-  survive restarts and reconnects?" The maintainer chose "Nothing typed or shown is lost silently" on 2026-12-24: Every
-  message whose fate is unclear can be recalled with Up and is counted in the notice. Your unfinished draft survives
-  switching sessions. A failed restart keeps the old conversation. Roughly 900 lines, best planned with the work you
-  approved on 2026-12-23. On the council's opinion they wrote: "rare circumstances that are very high complexity burden
-  to actually fix and that don't matter too much would be acceptable as exceptions." Not chosen: keeping unfinished
-  drafts after the app closes, which the council also suggested. Rules to change: R-A70GF.
-- Completion criteria: Put it in the history and mention it; about 40–70 lines. Covered by a test. The rule states the
-  behavior. If this turns out to need a lot of complexity for something rare that matters little, block and bring it
-  back.
-- Execution: planned in `plans/queue/keep-typed-messages.md`
-
-## trailing-multiple-before-clear-in-flight-dropped.md
-
-- Outcome: `fix spec+code`
-- Assessment: You send messages, run /clear, and the connection drops. Farhelm names only the first, and Up brings back
-  none. Confirmed. Unlikely, more so on a fast link. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 8 findings: "In Farhelm's chat view, should typed messages and past conversations
-  survive restarts and reconnects?" The maintainer chose "Nothing typed or shown is lost silently" on 2026-12-24: Every
-  message whose fate is unclear can be recalled with Up and is counted in the notice. Your unfinished draft survives
-  switching sessions. A failed restart keeps the old conversation. Roughly 900 lines, best planned with the work you
-  approved on 2026-12-23. On the council's opinion they wrote: "rare circumstances that are very high complexity burden
-  to actually fix and that don't matter too much would be acceptable as exceptions." Not chosen: keeping unfinished
-  drafts after the app closes, which the council also suggested. Rules to change: R-A70GF.
-- Completion criteria: Keep and count every one; about 60–100 lines, done with the previous one. Covered by a test. The
-  rule states the behavior. If this turns out to need a lot of complexity for something rare that matters little, block
-  and bring it back. Related fix: see `trailing-bind-run-clears-retracting-on-replacement.md` (here or in the archive).
-- Execution: planned in `plans/queue/keep-typed-messages.md`
-
 ## restart-unwritten-prompt-unnamed.md
 
 - Outcome: `fix spec+code`
@@ -107,58 +72,6 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Hand the unsaved messages and unsaved removals over along with the queued prompts, and at the
   first adoption give the same warnings as after a lost connection. About 130 lines, tests included.
-- Execution: planned in `plans/queue/keep-typed-messages.md`
-
-## trailing-cutoff-prompt-note-claims-not-received.md
-
-- Outcome: `fix code`
-- Assessment: In Farhelm's own chat view you send a message and the connection drops at once. The agent got it and
-  worked for so long that the reconnected view no longer shows that far back. Farhelm puts the message back in the box
-  and says it was dropped "before this prompt was received", so pressing Enter makes the agent do the work a second
-  time. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Current main.
-  direct_agent/view.rs:920 UNSENT_TEXT is "Connection dropped before this prompt was received. It's back in the
-  editor.", drawn for HandedBack::CutOff at 9131. settle_cut_off (3467-3491) returns every cut-off prompt whose ID is
-  absent and never reads transcript.earlier_omitted(), while the retraction arm beside it does (3414).
-  transcript.rs:1569 says has_prompt false "proves nothing by itself". The sibling words are already uncertain (983-985,
-  UNSENT_NAMED_TEXT). R-6A50T says such a prompt "may still have been delivered". R-A70GF accepts the hand-back and
-  elsewhere calls this very note "the unconfirmed note", which its words are not. The second record's stronger claim
-  also holds: bind_run marks a waiting cut-off prompt as waiting, which selects REPLACED_UNSENT_TEXT, "so this prompt
-  wasn't sent" (1050, 1112). The wording dates from 6add9ae0f. Not verified: Read from source, not run. How often a
-  cut-off send meets a trimmed or cleared transcript is not known. Bucket: `high`. `high` fits, at its low end. A
-  duplicate run needs the user's own Enter, so it is not `highest`.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Word the note as unconfirmed ("Connection dropped before this prompt was confirmed. It's back in
-  the editor.") and keep the "wasn't sent" words for prompts that surely never went. Optional second step: when earlier
-  rows are missing, keep the message under Up instead of in the box, as for a take-back. About 40 lines, tests included.
-- Execution: planned in `plans/queue/keep-typed-messages.md`
-
-## trailing-retracting-missing-before-clear.md
-
-- Outcome: `fix spec+code`
-- Assessment: In Farhelm's chat view you take back a waiting message with Escape, run /clear right away, and the
-  connection drops before either is confirmed. The message then returns to the box of the new conversation as if the
-  agent never got it. If the agent had in fact already run it, Enter runs it again. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. Current main. Retracting (direct_agent/view.rs:1384-1397) has no
-  mark for a /clear. run_slash marks only in_flight (5343-5349). settle_stale (3409-3419) takes the never_sent arm when
-  the new snapshot is whole and lacks the ID, which a fresh conversation always is. The later correction in the file
-  also holds: the usual outcome of this sequence is that the take-back succeeded and putting the message back is right,
-  and the app cannot tell the two apart. Not verified: Whether the bad case can happen in practice: it needs the agent's
-  output delayed for that message's whole turn while the user's input still arrives. Bucket: `high`. `other` fits better
-  on what is established: the double-run route is likely but not shown. The file raised it to `high` for having the same
-  consequence as the cut-off note.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-A70GF, R-DBDAA.
-  Replaced later on 2026-12-24, when the maintainer approved the redesign in `efforts/direct-agent-slash-and-clear.md`:
-  the host now records what became of each message, which covers this case without extra work, so it is fixed instead of
-  accepted.
-- Completion criteria: After the reconnect the app settles the message by the host's record: it comes back if it was
-  taken back or never arrived, and is otherwise dropped or called possibly delivered. Covered by a test. The rule states
-  the behavior.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## trailing-rehydrate-failed-discards-recovery-warnings.md
@@ -252,27 +165,6 @@
 - Completion criteria: (a) Save accepted input one last time on an orderly stop, and state the remaining crash case in
   the rule. (b) Show a message only once it is saved, which also covers crashes but delays every message slightly. About
   100 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/keep-typed-messages.md`
-
-## trailing-closed-run-cutoff-retraction-maybe-sent.md
-
-- Outcome: `fix spec+code`
-- Assessment: You press Escape to take back a waiting message, the connection drops, and the agent has ended by the time
-  it returns. Farhelm puts the text under Up but does not say the message was dropped, and if another message was also
-  on its way, the notice speaks only of that one. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. crates/gui/farhelm-gui/src/direct_agent/view.rs:3406-3445: on a closed run a maybe-sent take-back is put
-  in the history and named with the ordinary wording, or only counted when a note is already up. drop_unsendable
-  (view.rs:3571-3593) then replaces that note when another prompt was on its way. The text itself stays under Up, so
-  what is missing is the notice. Bucket: `other`.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
-  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-A70GF, R-DBDAA.
-- Completion criteria: Let the held plan do it: its closed-run note counts these too. Alternative without the plan: send
-  maybe-sent take-backs through the closed run's existing drop path. About 45 lines, tests included. The rule states the
-  behavior.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## trailing-status-line-hints-highlighted-row-when-none.md

@@ -579,6 +579,14 @@ retired: R-KCWCF
   draft. Escape shows each step, so nobody withdraws a question by one reflex. Its stop may refuse a permission request
   without the 400 ms pause, since refusing is the safe answer. A stop that doesn't work now says so and names Restart,
   where before the turn just ran on. Source: `efforts/direct-agent-slash-and-clear.md`, plan `stop-first-then-clear`.
+- 2026-12-24 (R-ATSYP, R-QHC43, R-P2FZ3): The maintainer chose to hold messages in the app while `/clear` opens a
+  conversation. This replaces the 2026-12-13 decision to send them to the host at once for that interval only. If
+  opening fails, they come back. Sending them to the old conversation would give the agent a message in the wrong
+  context. Closing the app or resetting its window's connection to the helm loses messages the host hasn't saved. The
+  maintainer accepted that limit. A gap in agent output says nothing about a send. When the host can't settle it after a
+  reconnect, the app keeps the text under Up and says it may have arrived. See plan `keep-typed-messages` and triage
+  outcomes `trailing-multiple-before-clear-in-flight-dropped.md` and
+  `trailing-cutoff-prompt-note-claims-not-received.md`.
 - 2026-12-24 (R-ATSYP): One press of Escape takes back a message even if the app hasn't heard that it is waiting yet.
   This supersedes the `stop-first-then-clear` choice to require a second press in that case. The supervisor knows
   whether the message is waiting or running when it gets the stop, so the user needn't wait for a round trip to find out

@@ -17,14 +17,6 @@ consequences.
   When a direct agent ends with prompts unanswered, `DirectAgentView::drop_unsendable` names the first and counts the
   others, but keeps the text of none of them (`direct_agent/view.rs:3092`).
 
-- [`trailing-bind-run-clears-retracting-on-replacement.md`](trailing-bind-run-clears-retracting-on-replacement.md) —
-  `DirectAgentView::bind_run` unconditionally clears `self.retracting = None` on replacement runs, silently losing a
-  prompt if the host retracted it before Restart (so Restart emits no dropped-prompt warning).
-
-- [`trailing-multiple-before-clear-in-flight-dropped.md`](trailing-multiple-before-clear-in-flight-dropped.md) —
-  Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
-  `direct_agent/tests.rs:9441` enshrines that omission.
-
 - [`restart-unwritten-prompt-unnamed.md`](restart-unwritten-prompt-unnamed.md) — `Core::carried_run`
   (`direct_agent/runtime.rs:2321`) reports only queued prompts, not ones released but not yet written, so Restart shows
   such a prompt as sent although the agent never got it, and gives no warning.
@@ -285,14 +277,6 @@ consequences.
 - [`trailing-reopened-runtime-lost-prompt-unwarned.md`](trailing-reopened-runtime-lost-prompt-unwarned.md) — A runtime
   reopened after a failed Delete or Restart never compares the closed run's queue with the checkpoint it adopts
   (`direct_agent/runtime.rs:4110`), so a prompt the host had not saved vanishes without the warning `R-650Q4` requires.
-
-- [`trailing-cutoff-prompt-note-claims-not-received.md`](trailing-cutoff-prompt-note-claims-not-received.md) — After a
-  reconnect whose snapshot omits earlier rows, a prompt the agent may have run returns to the editor as "not received"
-  (`direct_agent/view.rs:596`, `:2997`), inviting a second run; `R-A70GF` and `R-6A50T` disagree about it.
-
-- [`trailing-retracting-missing-before-clear.md`](trailing-retracting-missing-before-clear.md) — `Retracting` lacks
-  `before_clear` tracking in `run_slash`, so this viewer's own `/clear` after Escape retraction followed by reconnect
-  can put a pre-`/clear` prompt back into the empty editor with `UNSENT_TEXT`.
 
 - [`trailing-rehydrate-failed-discards-recovery-warnings.md`](trailing-rehydrate-failed-discards-recovery-warnings.md) —
   `Rehydrate::Failed` in `Core::apply` restores `set_aside` over `transcript` without re-emitting
@@ -930,12 +914,6 @@ consequences.
   a debug log.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
-
-- [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
-  `DirectAgentView::settle_stale` names a take-back it can't settle by ID (earlier rows trimmed, or a prompt saved
-  without an ID) in the open-run note even on a closed run, rather than as dropped, and `drop_unsendable` overwrites
-  that note when another prompt was cut off. With an earlier note up, the prompt is only counted and its text never
-  shown.
 
 - [`trailing-status-line-hints-highlighted-row-when-none.md`](trailing-status-line-hints-highlighted-row-when-none.md) —
   `status_line_element` displays `"Enter runs the highlighted row · Tab completes it · Esc closes the menu"` whenever

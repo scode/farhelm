@@ -342,8 +342,9 @@ pub(crate) enum Item {
         text: String,
         attachments: Vec<String>,
         recordings: Vec<PromptRecording>,
-        /// The ID the app that sent it gave it, which tells that app the prompt arrived ([`Transcript::has_prompt`]).
-        /// `None` for replayed history and rows saved before prompts had IDs.
+        /// Only a live echo with a target ID can arm a stop. Replay and older idless rows can't.
+        live: bool,
+        /// Replayed history and rows from older checkpoints can lack an ID.
         prompt_id: Option<String>,
     },
     /// The agent's visible reply, consecutive deltas joined.
@@ -1143,6 +1144,8 @@ impl Transcript {
             DirectAgentOutput::PhaseChanged { .. }
             | DirectAgentOutput::PendingChanged { .. }
             | DirectAgentOutput::QueueUpdated { .. }
+            | DirectAgentOutput::Prompts { .. }
+            | DirectAgentOutput::PromptsSaved { .. }
             | DirectAgentOutput::PromptRefused { .. }
             | DirectAgentOutput::ClearRefused { .. }
             | DirectAgentOutput::QuestionResponseRefused { .. }
@@ -1166,7 +1169,9 @@ impl Transcript {
             | DirectAgentOutput::Exited { .. } => false,
         };
         match event {
-            DirectAgentOutput::Snapshot(_) => {}
+            DirectAgentOutput::Snapshot(_)
+            | DirectAgentOutput::Prompts { .. }
+            | DirectAgentOutput::PromptsSaved { .. } => {}
             // No row of the transcript: the activity line shows it, from the view's own copy (`view`).
             DirectAgentOutput::PendingChanged { .. } => {}
             DirectAgentOutput::PhaseChanged { phase } => {
@@ -1200,6 +1205,7 @@ impl Transcript {
                     text,
                     attachments,
                     recordings,
+                    live: !self.replaying && prompt_id.is_some(),
                     prompt_id,
                 });
             }
@@ -1680,9 +1686,20 @@ impl Transcript {
         &self.held
     }
 
-    /// Whether the supervisor has the prompt sent as `id`, held or gone to the agent: what a prompt cut off by a
-    /// reattach is settled by (R-A70GF). `false` proves nothing by itself, since a trim, a `/clear` or a Restart can
-    /// take the row away.
+    /// A stop between drawing a live echo and drawing TurnStarted still needs the prompt ID (R-6A50T).
+    pub(super) fn starting(&self) -> Option<&str> {
+        let Item::Prompt {
+            live: true,
+            prompt_id,
+            ..
+        } = &self.items[self.newest()?]
+        else {
+            return None;
+        };
+        prompt_id.as_deref()
+    }
+
+    /// A local copy of this ID would duplicate an entry in Up. Absence says nothing about delivery.
     pub(crate) fn has_prompt(&self, id: &str) -> bool {
         self.held.iter().any(|p| p.prompt_id == id)
             || self.items.iter().any(
@@ -3997,6 +4014,7 @@ mod tests {
         DirectAgentOutput::Snapshot(DirectAgentSnapshot {
             phase: DirectAgentPhase::Ready,
             run: FailedRun::Id([7; 16]),
+            conversation: 0,
             meta: SessionMeta::default(),
             plan: Vec::new(),
             turn: None,

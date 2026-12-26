@@ -239,8 +239,8 @@ impl DirectPeer {
 ///
 /// An attach naming the direct-agent stream gets `Attached`, then a
 /// snapshot with the launch prompt, its supervisor-assigned ID and the
-/// reply (`echo 2`), then `ReplayComplete`. A prompt sent on the channel
-/// arrives back live with its sender's ID and the agent's reply. A
+/// reply (`echo 2`), then the prompt record and `ReplayComplete`. A
+/// second prompt gets its own live save notice and reply. A
 /// permission request arrives live, and answering it with one of its
 /// options reaches the agent, whose reply names the option chosen.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
@@ -263,8 +263,8 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
     peer.until("the catch-up", |peer| peer.replayed.contains_key(&2))
         .await;
     assert_eq!(
-        peer.replayed[&2], 1,
-        "only the snapshot precedes ReplayComplete"
+        peer.replayed[&2], 2,
+        "the snapshot and its prompt record precede ReplayComplete"
     );
     let transcript = transcript_of(&peer.on(2)[0]);
     assert!(transcript.iter().any(|event| matches!(
@@ -273,6 +273,12 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
             if text == "hello" && !id.is_empty()
     )));
     assert!(said(&transcript).contains("echo 2"));
+    assert!(matches!(&peer.on(2)[1],
+        DirectAgentOutput::Prompts { record, accepted: 1, last: true, .. }
+        if record.len() == 1 && record[0].saved && record[0].read
+            && transcript.iter().any(|event| matches!(event,
+                DirectAgentOutput::UserPrompt { prompt_id: Some(id), .. }
+                    if id == &record[0].prompt_id))));
 
     peer.input(
         2,
@@ -286,6 +292,11 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
     .await;
     peer.until("the prompt's reply", |peer| {
         said(peer.on(2)).contains("echo 3")
+            && peer.on(2).iter().any(|event| {
+                matches!(event,
+                DirectAgentOutput::PromptsSaved { prompt_ids, accepted: 2 }
+                    if prompt_ids.as_slice() == ["prompt-1"])
+            })
     })
     .await;
     assert!(peer.on(2).iter().any(|event| matches!(
@@ -547,6 +558,87 @@ async fn an_answer_from_a_viewer_that_lost_a_takeover_never_reaches_the_agent() 
         );
         assert!(!winner.detached.contains_key(&channel), "{case:?}");
     }
+}
+
+/// An attachment that loses one refusal could leave the viewer waiting
+/// for its prompt forever. Block the sender on the snapshot by leaving
+/// Attached in the only writer slot. Exactly 16 refusals fit before a
+/// routine detach forces a new snapshot (R-1RGP7).
+#[farhelm_testtrace::test]
+async fn a_full_refusal_backlog_detaches_for_a_new_snapshot() {
+    let (_state, sup, handle, _host) = direct_fixture().await;
+    let (tx, mut rx) = mpsc::channel(1);
+    let mut channels = ConnectionChannels::default();
+    let mut tasks = tokio::task::JoinSet::new();
+    let panics = mpsc::channel(1).0;
+    handle_control(
+        &sup,
+        ControlMsg::Attach {
+            req_id: 1,
+            session_id: "s1".into(),
+            channel: 2,
+            cols: 80,
+            rows: 24,
+            terminal: TerminalSelector::default(),
+            lease: "viewer".into(),
+            if_unowned: false,
+            stream: farhelm_proto::StreamKind::DirectAgent,
+        },
+        ConnectionCtx {
+            panics: &panics,
+            tx: &tx,
+            priority: &tx,
+            channels: &mut channels,
+            tasks: &mut tasks,
+        },
+    )
+    .await;
+    let route = channels.input(2).expect("the viewer is attached");
+    assert_eq!(
+        rx.len(),
+        1,
+        "Attached keeps the sender from reading refusals"
+    );
+    // Reusing the launch prompt ID is a valid frame but always refused
+    // on this idle run. A malformed frame would detach on the first one.
+    let (_, _, _, prompts) = handle.attach().unwrap();
+    let DirectAgentOutput::Prompts { record, .. } = &prompts[0] else {
+        panic!("missing record")
+    };
+    assert_eq!(record.len(), 1);
+    let input = DirectAgentInput::SendPrompt {
+        prompt_id: record[0].prompt_id.clone(),
+        text: "duplicate".into(),
+        attachments: vec![],
+        recordings: vec![],
+    }
+    .encode()
+    .unwrap();
+    tokio::time::timeout(WAIT, async {
+        for n in 1..=17 {
+            let detached =
+                crate::service::direct_stream::route_input(&sup, &tx, route, 2, &input).await;
+            assert_eq!(detached, n == 17, "refusal {n}");
+        }
+        assert!(matches!(
+            parse_control(&rx.recv().await.unwrap()).unwrap(),
+            ControlMsg::Attached { channel: 2, .. }
+        ));
+        assert!(matches!(
+            parse_control(&rx.recv().await.unwrap()).unwrap(),
+            ControlMsg::Detached {
+                channel: 2,
+                code: DetachCode::Other,
+                ..
+            }
+        ));
+    })
+    .await
+    .expect("the sender can shut down even with a full writer");
+    let peer = attached_viewer(&sup, "s1").await;
+    assert!(
+        matches!(&peer.on(2)[1], DirectAgentOutput::Prompts { record: restored, accepted: 1, last: true, .. } if record == restored)
+    );
 }
 
 /// Why: a refusal from the runtime is about the session's state right
@@ -3557,7 +3649,7 @@ async fn switch_before_restart(sup: &Supervisor, id: &str, runtime: &DirectAgent
 #[cfg(target_os = "linux")]
 async fn select_pro(runtime: &DirectAgentHandle) {
     let before = runtime.settled_config_overrides();
-    let (_, mut events, _) = runtime.attach().unwrap();
+    let (_, mut events, _, _) = runtime.attach().unwrap();
     runtime
         .input(DirectAgentInput::SetConfigOption {
             option_id: "model".into(),

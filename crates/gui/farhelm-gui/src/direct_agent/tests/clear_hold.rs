@@ -1,0 +1,353 @@
+//! Messages typed during `/clear` belong to the new conversation. Until the agent names it, even the host
+//! doesn't know whether there will be one. Exercise that interval at the editor and the wire (R-ATSYP, R-A70GF).
+
+use super::*;
+
+/// The first step still waits for the agent to name a conversation. The second waits for its settings.
+/// Both can be given up on this run, so that bit alone can't tell the two apart.
+fn clear(named: bool) -> PendingChange {
+    PendingChange {
+        id: if named { 6 } else { 5 },
+        kind: PendingKind::Clear {
+            can_give_up: true,
+            named,
+        },
+    }
+}
+
+/// A nonzero count lets a test distinguish the same conversation from a return to an older checkpoint.
+const OLD: u64 = 3;
+
+/// A snapshot with no rows to infer a clear from. Only the run, conversation number and pending step count.
+fn conversation(number: u64, pending: Option<PendingChange>) -> DirectAgentOutput {
+    let DirectAgentOutput::Snapshot(mut state) = snapshot(Vec::new(), None, Vec::new()) else {
+        unreachable!()
+    };
+    state.conversation = number;
+    state.pending = pending;
+    DirectAgentOutput::Snapshot(state)
+}
+
+/// Drop the attachment without giving it a last event. The next snapshot is the first word on the clear.
+fn reconnect(h: &mut Harness<'_>, next: DirectAgentOutput) {
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(next);
+}
+
+/// Stop just after dispatch. Until the first pending change comes back only this viewer knows to hold a send.
+fn start_clear(h: &mut Harness<'_>) {
+    h.attach(conversation(OLD, None));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert_eq!(h.draft_text(), "");
+}
+
+/// A missing wire input could also mean the editor refused the send. Check that the app took it and showed it.
+fn submit_held(h: &mut Harness<'_>, text: &str) {
+    assert!(h.editor_focused());
+    h.submit(text);
+    assert!(h.sent().is_empty(), "sent {text} to the old conversation");
+    assert_eq!(h.draft_text(), "");
+    assert!(h.painted().1.contains(&format!("{text}  sending…")));
+}
+
+/// The last setting's start and finish can reach the viewer after it asked to clear.
+/// Neither answers the clear. Releasing the hold on either would send the next
+/// message to the old conversation if the host refused the clear.
+#[gpui::test]
+fn a_late_setting_cannot_release_the_hold_for_clear(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    start_clear(&mut h);
+    submit_held(&mut h, "first");
+    h.send(DirectAgentOutput::PendingChanged {
+        pending: Some(PendingChange {
+            id: 4,
+            kind: PendingKind::Settings,
+        }),
+    });
+    submit_held(&mut h, "second");
+    h.send(DirectAgentOutput::PendingChanged { pending: None });
+    submit_held(&mut h, "third");
+    assert_eq!(h.in_flight(), ["first", "second", "third"]);
+    h.send(DirectAgentOutput::PendingChanged {
+        pending: Some(clear(false)),
+    });
+    reconnect(&mut h, conversation(OLD + 1, None));
+    assert_eq!(
+        h.sent(),
+        [
+            send_prompt("first"),
+            send_prompt("second"),
+            send_prompt("third")
+        ]
+    );
+}
+
+/// The user can press Enter before the app hears that the host is opening a conversation. Neither that
+/// news nor another look at the same conversation releases a message. The complete catch-up for a higher
+/// count on this run releases both once, in order. New input then goes straight through even while the
+/// host is still applying the new conversation's settings.
+#[gpui::test]
+fn a_clear_releases_messages_only_into_the_new_conversation(cx: &mut TestAppContext) {
+    for pending in [None, Some(clear(true))] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        start_clear(&mut h);
+        submit_held(&mut h, "first");
+        let first = h.id_of("first");
+        h.send(DirectAgentOutput::PendingChanged {
+            pending: Some(clear(false)),
+        });
+        submit_held(&mut h, "second");
+        let second = h.id_of("second");
+
+        reconnect(&mut h, conversation(OLD, Some(clear(false))));
+        assert!(h.sent().is_empty());
+        assert_eq!(h.in_flight(), ["first", "second"]);
+        assert_eq!(h.draft_text(), "");
+
+        // The snapshot names the right conversation, but a send still needs the record's ledger and count.
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        let next = conversation(OLD + 1, pending);
+        let DirectAgentOutput::Snapshot(state) = &next else {
+            unreachable!()
+        };
+        let record = saved_record(state);
+        h.fake().attach();
+        h.fake().output(next);
+        settle(h.cx);
+        assert!(h.sent().is_empty());
+        h.fake().output(record);
+        settle(h.cx);
+        assert!(!h.read(|view, _| view.is_live()));
+        assert!(h.sent().is_empty(), "replay has not ended");
+        h.fake().replay_complete();
+        h.present();
+        assert_eq!(h.sent(), [send_prompt("first"), send_prompt("second")]);
+        assert_eq!(h.sent_ids, [first, second]);
+        assert!(h.editor_focused());
+        h.submit("third");
+        assert_eq!(h.sent(), [send_prompt("third")]);
+        app.quit();
+    }
+}
+
+/// The sending row tells the user the app took their message. Until it actually goes out,
+/// the activity line must still explain why that message is waiting.
+#[gpui::test]
+fn a_held_message_leaves_the_unanswered_clear_on_the_activity_line(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(conversation(OLD, Some(clear(false))));
+    h.choose();
+    submit_held(&mut h, "mine");
+    advance(h.cx, Duration::from_secs(2));
+    h.present();
+    assert_eq!(
+        h.exposed(ACTIVITY_LINE_ID),
+        Some((
+            Some(gpui::Role::Label),
+            Some("Starting a new conversation".into())
+        ))
+    );
+    assert!(!h.animates());
+    assert!(h.painted().1.iter().any(|row| row == "mine  sending…"));
+    reconnect(&mut h, conversation(OLD + 1, None));
+    assert_eq!(h.sent(), [send_prompt("mine")]);
+    assert_eq!(
+        h.exposed(ACTIVITY_LINE_ID),
+        Some((Some(gpui::Role::Label), Some("Sending".into())))
+    );
+}
+
+/// A complete replay under the unreachable card identifies the destination but cannot send.
+/// A second attachment must still see that exact conversation before the veil lifts. After
+/// the first write, even another attachment to that conversation must never repeat it.
+#[gpui::test]
+fn a_clear_under_the_veil_waits_for_the_same_conversation_to_be_live(cx: &mut TestAppContext) {
+    for number in [OLD + 1, OLD + 2] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        start_clear(&mut h);
+        submit_held(&mut h, "mine");
+        let id = h.id_of("mine");
+        let view = h.view.clone();
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+        reconnect(&mut h, conversation(OLD + 1, Some(clear(true))));
+        assert!(h.read(|view, _| view.is_live() && view.is_inert()));
+        assert!(h.sent().is_empty());
+        h.send(DirectAgentOutput::PendingChanged { pending: None });
+        assert_eq!(h.in_flight(), ["mine"]);
+        reconnect(&mut h, conversation(number, None));
+        assert!(h.read(|view, _| view.is_live() && view.is_inert()));
+        assert!(h.sent().is_empty());
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+        h.present();
+        if number == OLD + 1 {
+            assert_eq!(h.sent(), [send_prompt("mine")]);
+            assert_eq!(h.sent_ids, [id]);
+            reconnect(&mut h, conversation(number, None));
+        }
+        assert!(h.sent().is_empty());
+        assert_eq!(h.draft_text(), "mine");
+        app.quit();
+    }
+}
+
+/// A snapshot can be the first news of another viewer's clear. A failed clear, an older checkpoint or a
+/// different run can't authorize delivery. Even a higher number in the new run means nothing about this send.
+#[gpui::test]
+fn a_clear_without_a_new_conversation_on_this_run_returns_the_message(cx: &mut TestAppContext) {
+    for next in [
+        conversation(OLD, None),
+        conversation(OLD - 1, Some(clear(false))),
+        of_run(FailedRun::Id([8; 16]), conversation(OLD + 1, None)),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(conversation(OLD, Some(clear(false))));
+        h.choose();
+        submit_held(&mut h, "mine");
+        reconnect(&mut h, next);
+        assert!(h.sent().is_empty());
+        assert!(h.in_flight().is_empty());
+        assert_eq!(h.draft_text(), "mine");
+        app.quit();
+    }
+}
+
+/// A clear can end on the live attachment without ever replacing the conversation. A refusal before the
+/// first pending change and a failure after it both give the message back. Neither holds up the next send.
+#[gpui::test]
+fn a_refused_or_failed_clear_returns_the_message_and_allows_another_send(cx: &mut TestAppContext) {
+    for refused in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        start_clear(&mut h);
+        submit_held(&mut h, "mine");
+        if refused {
+            h.send(DirectAgentOutput::ClearRefused {
+                text: clear_refused(ClearObstacle::Working.reason()),
+            });
+        } else {
+            h.send(DirectAgentOutput::PendingChanged {
+                pending: Some(clear(false)),
+            });
+            h.send(DirectAgentOutput::PendingChanged { pending: None });
+        }
+        h.present();
+        assert!(h.sent().is_empty());
+        assert!(h.in_flight().is_empty());
+        assert_eq!(h.draft_text(), "mine", "refused: {refused}");
+        if refused {
+            assert_eq!(h.history(), ["/clear"]);
+        }
+        assert!(h.editor_focused());
+        keys(h.cx, "ctrl-c");
+        h.submit("for the old conversation");
+        assert_eq!(h.sent(), [send_prompt("for the old conversation")]);
+        app.quit();
+    }
+}
+
+/// The host never saw this prompt. Escape must take it back locally with its files and leave the clear
+/// alone. Opening the conversation afterwards must release just the older prompt.
+#[gpui::test]
+fn escape_takes_back_only_the_newest_message_held_for_clear(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(conversation(OLD, Some(clear(false))));
+    h.choose();
+    submit_held(&mut h, "first");
+    h.attach_file(real_file(), "/srv/notes");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/notes"]);
+    submit_held(&mut h, "second");
+    assert!(h.read(|view, _| view.chips()).is_empty());
+    h.present();
+    keys(h.cx, "escape");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "second");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/notes"]);
+    reconnect(&mut h, conversation(OLD + 1, None));
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    assert_eq!(h.draft_text(), "second");
+}
+
+/// Escape asks to give up on the clear. A message typed before the answer still belongs to the new
+/// conversation. Losing the agent's answer has the same effect as a stop once the pending change goes.
+/// In either case, another viewer of the old conversation must be able to send normally.
+#[gpui::test]
+fn giving_up_or_losing_the_clear_returns_even_a_late_message(cx: &mut TestAppContext) {
+    for stop in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(conversation(OLD, Some(clear(false))));
+        h.choose();
+        if stop {
+            advance(h.cx, Duration::from_secs(2));
+            h.present();
+            assert_eq!(
+                h.exposed(ACTIVITY_LINE_ID),
+                Some((
+                    Some(gpui::Role::Label),
+                    Some("Starting a new conversation".into())
+                ))
+            );
+            assert!(h.editor_focused());
+            keys(h.cx, "escape");
+            assert_eq!(
+                h.sent(),
+                [(
+                    DirectAgentInput::Stop {
+                        target: StopTarget::Pending {
+                            id: clear(false).id
+                        },
+                    },
+                    true
+                )]
+            );
+        }
+        submit_held(&mut h, "late");
+        if !stop {
+            h.notice(NoticeKind::OutputLost);
+        }
+        h.send(DirectAgentOutput::PendingChanged { pending: None });
+        h.present();
+        assert!(h.sent().is_empty());
+        assert_eq!(h.draft_text(), "late");
+        h.remount();
+        h.attach(conversation(OLD, None));
+        h.choose();
+        assert!(h.editor_focused());
+        assert_eq!(h.draft_text(), "late");
+        keys(h.cx, "ctrl-c");
+        h.submit("next");
+        assert_eq!(h.sent(), [send_prompt("next")]);
+        app.quit();
+    }
+}
+
+/// Another sender can fill the host queue while this viewer waits for the new conversation. Check the
+/// bound again on release. With one slot left, only the first message goes out, and the second comes back.
+#[gpui::test]
+fn messages_held_for_clear_use_only_the_room_left_in_the_new_queue(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::DIRECT_AGENT_MAX_QUEUED_PROMPTS;
+
+    let mut h = harness(cx);
+    start_clear(&mut h);
+    submit_held(&mut h, "fits");
+    submit_held(&mut h, "too many");
+    let queued: Vec<_> = (1..DIRECT_AGENT_MAX_QUEUED_PROMPTS)
+        .map(|n| format!("other {n}"))
+        .collect();
+    let texts: Vec<_> = queued.iter().map(String::as_str).collect();
+    reconnect(
+        &mut h,
+        holding(conversation(OLD + 1, Some(clear(true))), &texts),
+    );
+    assert_eq!(h.held(), queued);
+    assert_eq!(h.sent(), [send_prompt("fits")]);
+    assert_eq!(h.draft_text(), "too many");
+}

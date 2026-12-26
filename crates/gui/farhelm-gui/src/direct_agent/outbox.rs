@@ -1,0 +1,630 @@
+//! The prompts this UI session still has a responsibility for, across views and runs.
+//!
+//! A row in the transcript or queue can disappear on a host rollback. Only an accepted checkpoint
+//! lets us forget the text. Conversely, missing text in the transcript proves nothing. Use the
+//! host's bounded record of IDs, including when the user asked to take one of those prompts back.
+//!
+//! The payload belongs to the caller. This keeps the rules here usable without a window or GPUI.
+
+use farhelm_proto::FailedRun;
+use farhelm_proto::direct_agent::{
+    DIRECT_AGENT_SETTLED_PROMPTS, PromptEntry, PromptState, Undelivered,
+};
+
+/// Why the app kept a prompt for the user. Only a known non-delivery may go back into an empty editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HandedBack {
+    Retracted,
+    Refused,
+    CutOff,
+    Possible,
+}
+
+/// What we know of one ID. Closure is provisional. A Restart can still tell us what happened to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Held,
+    /// The clear opened this conversation. The attachment may still be catching up or inert.
+    Ready,
+    Sending,
+    Seen(PromptState),
+    Returned(HandedBack),
+    /// The host saved the ID but had no room for the text in its undelivered list.
+    History,
+}
+
+/// One submission, in the order it left the editor. A take-back of another viewer's submission
+/// takes responsibility for its text too, starting with the queue listing.
+pub(crate) struct Entry<T> {
+    pub(crate) id: String,
+    pub(crate) payload: T,
+    state: State,
+    ledger: String,
+    /// A take-back reconstructed from a queue listing lacks the original send count.
+    accepted: Option<u64>,
+    take_back: bool,
+    text_missing: bool,
+    /// A save can arrive while a take-back is pending. The echo ends the wait
+    /// in that case, even when there will be no further save for the ID.
+    saved: bool,
+    /// Closure is a provisional answer. Keep the evidence for a late save
+    /// or the next snapshot after Restart.
+    closed: bool,
+}
+
+impl<T> Entry<T> {
+    pub(crate) fn returned(&self) -> Option<HandedBack> {
+        match self.state {
+            State::Returned(why) => Some(why),
+            _ if self.closed => Some(HandedBack::Possible),
+            _ => None,
+        }
+    }
+
+    /// Which prompts get a sending row. An unsaved echo needs its copy but already has a row.
+    pub(crate) fn sending(&self) -> bool {
+        !self.closed && (self.held() || self.state == State::Sending)
+    }
+
+    /// A parked attachment can still settle an unsaved echo or queue entry.
+    pub(crate) fn unsettled(&self) -> bool {
+        !self.closed && !matches!(self.state, State::Returned(_) | State::History)
+    }
+
+    /// The closed surface can name this message but only a later attachment can settle it.
+    pub(crate) fn provisional(&self) -> bool {
+        self.closed
+    }
+
+    /// While the prompt is still local, Escape needs no round trip and the agent sees no activity.
+    pub(crate) fn held(&self) -> bool {
+        matches!(self.state, State::Held | State::Ready)
+    }
+
+    pub(crate) fn requested(&self) -> bool {
+        self.take_back && self.unsettled()
+    }
+
+    /// Keep the copy until the host saves the take-back, even if the original send is already safe.
+    /// A snapshot ends the request either way. Escape can ask again on the new attachment.
+    fn keep_after_save(&mut self, snapshot: bool) -> bool {
+        self.saved = true;
+        match self.state {
+            State::Seen(PromptState::TakenBack) if self.take_back => {
+                self.state = State::Returned(HandedBack::Retracted);
+                true
+            }
+            State::Seen(PromptState::Undelivered | PromptState::Uncertain) if self.text_missing => {
+                self.state = State::History;
+                true
+            }
+            State::Seen(PromptState::Waiting) | State::Sending if self.take_back && !snapshot => {
+                true
+            }
+            State::Returned(_) | State::History | State::Held | State::Ready => true,
+            _ => false,
+        }
+    }
+}
+
+/// All held messages share a run and conversation. Before the clear opens, that's the
+/// conversation they're leaving. Once ready, it's the only one they may go to.
+pub(crate) struct Outbox<T> {
+    pub(crate) entries: Vec<Entry<T>>,
+    opening: bool,
+    run: Option<FailedRun>,
+    conversation: u64,
+    ledger: String,
+    accepted: u64,
+}
+
+impl<T> Default for Outbox<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            opening: false,
+            run: None,
+            conversation: 0,
+            ledger: String::new(),
+            accepted: 0,
+        }
+    }
+}
+
+impl<T> Outbox<T> {
+    /// Register before writing to the link. A false return means no write until a later snapshot
+    /// proves the new conversation opened.
+    pub(crate) fn send(&mut self, id: String, payload: T) -> bool {
+        self.entries.push(Entry {
+            id,
+            payload,
+            ledger: self.ledger.clone(),
+            accepted: Some(self.accepted),
+            state: if self.opening {
+                State::Held
+            } else {
+                State::Sending
+            },
+            take_back: false,
+            text_missing: false,
+            saved: false,
+            closed: false,
+        });
+        !self.opening
+    }
+
+    /// True asks the caller to send one stop. Escape can undo a local hold without a round trip.
+    pub(crate) fn take_back(&mut self, id: &str, fallback: impl FnOnce() -> T) -> bool {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            if entry.held() {
+                entry.state = State::Returned(HandedBack::Retracted);
+                return false;
+            }
+            if entry.take_back || entry.returned().is_some() {
+                return false;
+            }
+            entry.take_back = true;
+        } else {
+            self.entries.push(Entry {
+                id: id.to_owned(),
+                payload: fallback(),
+                ledger: self.ledger.clone(),
+                accepted: None,
+                state: State::Seen(PromptState::Waiting),
+                take_back: true,
+                text_missing: false,
+                saved: true,
+                closed: false,
+            });
+        }
+        true
+    }
+
+    pub(crate) fn opening(&self) -> bool {
+        self.opening
+    }
+
+    /// A clear that ends without a snapshot never got as far as a new conversation.
+    pub(crate) fn clearing(&mut self, opening: bool) {
+        self.opening = opening;
+        for entry in &mut self.entries {
+            // A new clear overtakes a prompt still waiting for the veil to lift. Finishing
+            // setup of the intended conversation, on the other hand, leaves it ready.
+            if matches!(
+                (entry.state, opening),
+                (State::Held, false) | (State::Ready, true)
+            ) {
+                entry.state = State::Returned(HandedBack::CutOff);
+            }
+        }
+    }
+
+    /// A closed run cannot take a local prompt. Only actual sends need a later answer.
+    pub(crate) fn close(&mut self) {
+        self.opening = false;
+        for entry in &mut self.entries {
+            if entry.held() {
+                entry.state = State::Returned(HandedBack::CutOff);
+            } else if !matches!(entry.state, State::Returned(_) | State::History) {
+                entry.closed = true;
+            }
+        }
+    }
+
+    /// The new conversation opened but the app couldn't send this held prompt. Only a refusal
+    /// from the host warrants telling the user the host rejected it.
+    pub(crate) fn not_sent(&mut self, id: &str) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.state = State::Returned(HandedBack::CutOff);
+        }
+    }
+
+    /// Live answers affect only the named ID. A refusal of an earlier send can still be on its way.
+    pub(crate) fn refused(&mut self, id: &str) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.state = State::Returned(HandedBack::Refused);
+        }
+    }
+
+    /// Only the viewer asking for the take-back restores the message to its editor.
+    pub(crate) fn retracted(&mut self, id: &str) {
+        self.entries.retain_mut(|entry| {
+            if entry.id != id {
+                return true;
+            }
+            entry.state = State::Returned(HandedBack::Retracted);
+            entry.take_back
+        });
+    }
+
+    /// The sending row gives way to the queue. Keep the local copy until the checkpoint.
+    pub(crate) fn queued(&mut self, id: &str) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.state = State::Seen(PromptState::Waiting);
+        }
+    }
+
+    /// An echo answers a pending take-back. Only forget it if the send is also safe.
+    pub(crate) fn echo(&mut self, id: &str) {
+        self.entries.retain_mut(|entry| {
+            if entry.id != id {
+                return true;
+            }
+            entry.state = State::Seen(PromptState::Sent);
+            entry.take_back = false;
+            !entry.saved
+        });
+    }
+
+    /// The list can arrive before its checkpoint. A missing text needs the local copy even after save.
+    pub(crate) fn listed(&mut self, additions: &[Undelivered], accepted: u64) {
+        self.accepted = accepted;
+        for item in additions {
+            if let Some(entry) = self
+                .entries
+                .iter_mut()
+                .find(|entry| entry.id == item.prompt_id)
+            {
+                entry.state = State::Seen(if item.uncertain {
+                    PromptState::Uncertain
+                } else {
+                    PromptState::Undelivered
+                });
+                entry.text_missing = item.text.is_none();
+            }
+        }
+    }
+
+    /// Only these IDs have made it across the checkpoint boundary. The count tells later sends
+    /// how much of the record the host could have forgotten by the next attachment.
+    pub(crate) fn saved(&mut self, ids: &[String], accepted: u64) {
+        self.accepted = accepted;
+        self.entries
+            .retain_mut(|entry| !ids.contains(&entry.id) || entry.keep_after_save(false));
+    }
+
+    /// A complete record identifies the destination. Only the live, non-inert view can
+    /// release the prompts, possibly after another attachment to that same conversation.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn snapshot(
+        &mut self,
+        run: FailedRun,
+        conversation: u64,
+        clearing: bool,
+        ledger: &str,
+        accepted: u64,
+        record: &[PromptEntry],
+        undelivered: &[Undelivered],
+    ) {
+        let same = run.check(self.run).is_ok();
+        self.entries.retain_mut(|entry| {
+            entry.closed = false;
+            match entry.state {
+                State::Returned(_) | State::History => return true,
+                State::Held => {
+                    if same && conversation > self.conversation && !clearing {
+                        entry.state = State::Ready;
+                    } else if !same || conversation != self.conversation || !clearing {
+                        entry.state = State::Returned(HandedBack::CutOff);
+                    }
+                    return true;
+                }
+                State::Ready => {
+                    if !same || conversation != self.conversation || clearing {
+                        entry.state = State::Returned(HandedBack::CutOff);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+            let listed = undelivered.iter().find(|item| item.prompt_id == entry.id);
+            entry.text_missing = listed.is_some_and(|item| item.text.is_none());
+            if let Some(found) = record.iter().find(|item| item.prompt_id == entry.id) {
+                // The host saves the outcome on exit but doesn't yet keep the text in its
+                // undelivered list. A waiting prompt never even had a transcript row.
+                entry.state = match (found.state, found.saved, listed) {
+                    (PromptState::Undelivered, true, None) => State::Returned(HandedBack::CutOff),
+                    (PromptState::Uncertain, true, None) => State::Returned(HandedBack::Possible),
+                    _ => State::Seen(found.state),
+                };
+                entry.saved = found.saved;
+                let keep = !found.saved || entry.keep_after_save(true);
+                // A take-back that already happened but isn't saved yet still matters on rollback.
+                if found.state != PromptState::TakenBack {
+                    entry.take_back = false;
+                }
+                return keep;
+            }
+            // A list entry can outlive the bounded record.
+            if listed.is_some() {
+                entry.state = State::History;
+                return entry.text_missing;
+            }
+            // A rollback can reduce the count. Within the window, even the oldest accepted
+            // prompt would still be in the record, so the missing one couldn't have arrived.
+            entry.state = State::Returned(
+                if entry.ledger == ledger
+                    && entry.accepted.is_some_and(|sent| {
+                        accepted.saturating_sub(sent) <= DIRECT_AGENT_SETTLED_PROMPTS as u64
+                    })
+                {
+                    HandedBack::CutOff
+                } else {
+                    HandedBack::Possible
+                },
+            );
+            true
+        });
+        self.run = Some(run);
+        self.conversation = conversation;
+        self.opening = clearing;
+        ledger.clone_into(&mut self.ledger);
+        self.accepted = accepted;
+    }
+
+    /// Claim the batch once, in typing order, with the ledger and count current at the write.
+    /// The caller must either hand each prompt to this attachment or call `not_sent` synchronously.
+    pub(crate) fn release(&mut self) -> Vec<String> {
+        let mut dispatch = Vec::new();
+        for entry in &mut self.entries {
+            if entry.state == State::Ready {
+                entry.state = State::Sending;
+                self.ledger.clone_into(&mut entry.ledger);
+                entry.accepted = Some(self.accepted);
+                dispatch.push(entry.id.clone());
+            }
+        }
+        dispatch
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use farhelm_proto::direct_agent::After;
+
+    const RUN: FailedRun = FailedRun::Id([1; 16]);
+
+    /// Both messages read alike. Only their IDs say which file the user gets back.
+    fn pair() -> Outbox<(&'static str, &'static str)> {
+        let mut outbox = Outbox::default();
+        outbox.snapshot(RUN, 0, false, "host", 100, &[], &[]);
+        assert!(outbox.send("a".into(), ("same", "left.txt")));
+        assert!(outbox.send("b".into(), ("same", "right.txt")));
+        outbox
+    }
+
+    fn entry(state: PromptState, saved: bool) -> PromptEntry {
+        PromptEntry {
+            prompt_id: "a".into(),
+            state,
+            saved,
+            read: false,
+        }
+    }
+
+    /// Other viewers can send while this one is inert. A missing ID is conclusive for 64
+    /// acceptances after the write, even if many more have passed since the clear opened.
+    #[test]
+    fn release_uses_the_record_at_the_first_write() {
+        let mut outbox = Outbox::default();
+        outbox.snapshot(RUN, 1, true, "host", 1, &[], &[]);
+        assert!(!outbox.send("mine".into(), "message"));
+        outbox.snapshot(RUN, 2, false, "host", 2, &[], &[]);
+        assert!(outbox.entries[0].held());
+        outbox.saved(&["other".into()], 100);
+        assert_eq!(outbox.release(), ["mine"]);
+        assert!(!outbox.entries[0].held());
+        assert!(outbox.release().is_empty());
+        outbox.snapshot(RUN, 2, false, "host", 164, &[], &[]);
+        assert_eq!(outbox.entries[0].returned(), Some(HandedBack::CutOff));
+    }
+
+    /// While the app waits to send, the run can end or another clear can take over.
+    /// Neither leaves any doubt about delivery, even if the host has lost its record.
+    #[test]
+    fn a_local_prompt_never_follows_a_second_clear_or_a_restart() {
+        for close in [true, false] {
+            let mut outbox = Outbox::default();
+            outbox.snapshot(RUN, 1, true, "host", 1, &[], &[]);
+            assert!(!outbox.send("mine".into(), "message"));
+            outbox.snapshot(RUN, 2, false, "host", 2, &[], &[]);
+            assert!(outbox.entries[0].held());
+            if close {
+                outbox.close();
+            } else {
+                outbox.clearing(true);
+            }
+            assert_eq!(outbox.entries[0].returned(), Some(HandedBack::CutOff));
+            let run = if close { FailedRun::Id([2; 16]) } else { RUN };
+            outbox.snapshot(run, 3, false, "rebuilt", 0, &[], &[]);
+            assert!(outbox.release().is_empty());
+            assert_eq!(outbox.entries[0].returned(), Some(HandedBack::CutOff));
+        }
+    }
+
+    /// Every row of the settlement table must still hold after a closure. In particular,
+    /// seeing a queue entry or an echo cannot by itself justify forgetting the local copy.
+    /// Neither can a saved outcome when the host has no text to give back.
+    #[test]
+    fn a_snapshot_accounts_for_each_id_even_after_close() {
+        use PromptState::*;
+        for closed in [false, true] {
+            for state in [Waiting, Sent, TakenBack, Undelivered, Uncertain] {
+                for saved in [false, true] {
+                    for requested in [false, true] {
+                        let mut outbox = pair();
+                        if requested {
+                            assert!(outbox.take_back("a", || unreachable!()));
+                        }
+                        if closed {
+                            outbox.close();
+                        }
+                        outbox.snapshot(RUN, 0, false, "host", 101, &[entry(state, saved)], &[]);
+                        assert!(outbox.release().is_empty());
+                        let right = outbox.entries.last().unwrap();
+                        assert_eq!(
+                            (right.id.as_str(), right.payload, right.returned()),
+                            ("b", ("same", "right.txt"), Some(HandedBack::CutOff))
+                        );
+                        let left = outbox.entries.iter().find(|e| e.id == "a");
+                        if !saved {
+                            let left = left.unwrap();
+                            assert_eq!(left.payload, ("same", "left.txt"));
+                            assert_eq!(left.returned(), None);
+                        } else if requested && state == TakenBack {
+                            assert_eq!(left.unwrap().returned(), Some(HandedBack::Retracted));
+                        } else if matches!(state, Undelivered | Uncertain) {
+                            let left = left.unwrap();
+                            assert_eq!(left.payload, ("same", "left.txt"));
+                            let why = if state == Undelivered {
+                                HandedBack::CutOff
+                            } else {
+                                HandedBack::Possible
+                            };
+                            assert_eq!(left.returned(), Some(why));
+                        } else {
+                            assert!(
+                                left.is_none(),
+                                "{state:?} after request={requested}, closed={closed}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// An undelivered ID alone cannot replace the only copy of the user's text.
+    #[test]
+    fn saved_list_needs_text_to_replace_the_local_copy() {
+        for closed in [false, true] {
+            for state in [PromptState::Undelivered, PromptState::Uncertain] {
+                for text in [None, Some(String::from("same"))] {
+                    let mut outbox = pair();
+                    if closed {
+                        outbox.close();
+                    }
+                    let missing = text.is_none();
+                    let listed = Undelivered {
+                        prompt_id: "a".into(),
+                        text,
+                        attachments: vec![],
+                        missing_files: 0,
+                        uncertain: state == PromptState::Uncertain,
+                        after: After::First,
+                    };
+                    outbox.snapshot(RUN, 0, false, "host", 101, &[entry(state, true)], &[listed]);
+                    let local = outbox.entries.iter().find(|e| e.id == "a");
+                    assert_eq!(local.is_some(), missing);
+                    if let Some(local) = local {
+                        assert_eq!(local.payload, ("same", "left.txt"));
+                        assert_eq!(local.returned(), None);
+                        assert!(!local.unsettled());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Absence proves non-delivery only within the same ledger's settled window.
+    /// A rollback can leave fewer prompts than the viewer saw when it sent.
+    #[test]
+    fn the_window_starts_at_the_individual_send() {
+        for closed in [false, true] {
+            for (ledger, count, why) in [
+                ("host", 99, HandedBack::CutOff),
+                ("host", 164, HandedBack::CutOff),
+                ("host", 165, HandedBack::Possible),
+                ("other", 100, HandedBack::Possible),
+            ] {
+                let mut outbox = pair();
+                outbox.echo("b");
+                assert_eq!(outbox.entries[0].returned(), None);
+                if closed {
+                    outbox.close();
+                    assert!(
+                        outbox
+                            .entries
+                            .iter()
+                            .all(|e| e.returned() == Some(HandedBack::Possible))
+                    );
+                }
+                outbox.snapshot(FailedRun::Id([2; 16]), 0, false, ledger, count, &[], &[]);
+                assert_eq!(outbox.entries.len(), 2);
+                for e in &outbox.entries {
+                    assert_eq!(e.returned(), Some(why));
+                }
+            }
+        }
+    }
+
+    /// The two possible replies race the checkpoint. Seeing the send saved must
+    /// leave the original files available until the host says which outcome won.
+    #[test]
+    fn saving_the_send_cannot_swallow_a_take_back() {
+        for sent in [false, true] {
+            let mut outbox = pair();
+            assert!(outbox.take_back("a", || unreachable!()));
+            outbox.queued("a");
+            outbox.saved(&["a".into()], 101);
+            assert!(outbox.entries[0].requested());
+            if sent {
+                outbox.echo("a");
+                assert_eq!(outbox.entries.len(), 1);
+                assert_eq!(outbox.entries[0].id, "b");
+            } else {
+                outbox.retracted("a");
+                assert_eq!(outbox.entries[0].payload, ("same", "left.txt"));
+                assert_eq!(outbox.entries[0].returned(), Some(HandedBack::Retracted));
+            }
+        }
+    }
+
+    /// A queue listing may be much older than its take-back. The current count
+    /// cannot rule out eviction even if it hasn't changed since Escape.
+    #[test]
+    fn an_old_queue_listing_has_no_send_count() {
+        let mut outbox = pair();
+        assert!(outbox.take_back("old", || ("same", "third.txt")));
+        outbox.snapshot(RUN, 0, false, "host", 100, &[], &[]);
+        let returned = outbox.entries.last().unwrap();
+        assert_eq!(returned.id, "old");
+        assert_eq!(returned.returned(), Some(HandedBack::Possible));
+    }
+
+    /// Losing the live acknowledgement can cost neither the saved send nor
+    /// an independent take-back of it. A reattach lets Escape ask again.
+    #[test]
+    fn a_saved_queue_entry_can_be_taken_back_again() {
+        let mut outbox = pair();
+        outbox.queued("a");
+        assert!(outbox.entries[0].unsettled());
+        outbox.snapshot(
+            RUN,
+            0,
+            false,
+            "host",
+            101,
+            &[entry(PromptState::Waiting, true)],
+            &[],
+        );
+        assert_eq!(outbox.entries.len(), 1);
+        assert!(outbox.take_back("a", || ("same", "from queue")));
+        assert!(!outbox.take_back("a", || unreachable!()));
+        outbox.snapshot(
+            RUN,
+            0,
+            false,
+            "host",
+            101,
+            &[entry(PromptState::Waiting, true)],
+            &[],
+        );
+        assert!(outbox.take_back("a", || ("same", "from new queue")));
+        outbox.retracted("a");
+        let returned = outbox.entries.last().unwrap();
+        assert_eq!(returned.payload, ("same", "from new queue"));
+        assert_eq!(returned.returned(), Some(HandedBack::Retracted));
+    }
+}

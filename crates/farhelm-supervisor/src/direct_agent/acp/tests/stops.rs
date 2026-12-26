@@ -542,7 +542,13 @@ fn giving_up_on_a_clear_before_it_opens_keeps_the_conversation() {
         let new = agent.expect_request("session/new");
         agent.input(prompt("held")).expect("held");
         assert!(prompts_sent(&agent).is_empty(), "premise: it is held");
-        let id = pending_id(&agent, PendingKind::Clear { can_give_up: true });
+        let id = pending_id(
+            &agent,
+            PendingKind::Clear {
+                can_give_up: true,
+                named: false,
+            },
+        );
         agent.events.clear();
 
         agent.input(stop_pending(id)).expect("stop");
@@ -587,14 +593,26 @@ fn giving_up_on_a_clear_being_set_up_goes_on_in_the_new_conversation() {
     agent
         .input(DirectAgentInput::NewConversation)
         .expect("an idle session clears");
-    let opening = pending_id(&agent, PendingKind::Clear { can_give_up: true });
+    let opening = pending_id(
+        &agent,
+        PendingKind::Clear {
+            can_give_up: true,
+            named: false,
+        },
+    );
     agent.answer(
         "session/new",
         json!({ "sessionId": "s2", "configOptions": config() }),
     );
     let late = agent.expect_request("session/set_config_option");
     agent.input(prompt("held")).expect("held");
-    let setup = pending_id(&agent, PendingKind::Clear { can_give_up: true });
+    let setup = pending_id(
+        &agent,
+        PendingKind::Clear {
+            can_give_up: true,
+            named: true,
+        },
+    );
     assert_ignored(&mut agent, stop_pending(opening), "it has opened");
     agent.events.clear();
 
@@ -664,7 +682,13 @@ fn refuses_to_give_up(agent: &mut Agent, setting: &str) {
         setting,
         "premise: the step under way"
     );
-    let id = pending_id(agent, PendingKind::Clear { can_give_up: false });
+    let id = pending_id(
+        agent,
+        PendingKind::Clear {
+            can_give_up: false,
+            named: true,
+        },
+    );
     assert_ignored(agent, stop_pending(id), setting);
     assert!(prompts_sent(agent).is_empty(), "{setting}: still held");
 }

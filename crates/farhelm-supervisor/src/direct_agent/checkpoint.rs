@@ -752,7 +752,10 @@ fn restore_events(format: u16, values: Vec<Value>) -> Vec<DirectAgentOutput> {
             .filter(|event| {
                 !matches!(
                     event,
-                    DirectAgentOutput::Snapshot(_) | DirectAgentOutput::TurnUncertain { .. }
+                    DirectAgentOutput::Snapshot(_)
+                        | DirectAgentOutput::TurnUncertain { .. }
+                        | DirectAgentOutput::Prompts { .. }
+                        | DirectAgentOutput::PromptsSaved { .. }
                 )
             })
             .filter(|event| event.validate().is_ok())

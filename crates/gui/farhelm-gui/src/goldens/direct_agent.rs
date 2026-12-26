@@ -221,7 +221,7 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
         let mut slot = opened.fake.borrow_mut();
         let fake = slot.as_mut().unwrap();
         fake.attach();
-        fake.output(conversation(frame, cx));
+        deliver(fake, conversation(frame, cx));
         fake.replay_complete();
         *view.borrow_mut() = Some(agent);
     });
@@ -365,7 +365,7 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
             let fake = slot.as_mut().unwrap();
             fake.drop_proven_link();
             fake.attach();
-            fake.output(conversation(frame, cx));
+            deliver(fake, conversation(frame, cx));
             fake.replay_complete();
         }
         _ => {}

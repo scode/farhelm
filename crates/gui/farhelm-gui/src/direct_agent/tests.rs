@@ -27,8 +27,9 @@ use farhelm_proto::direct_agent::{
     ActiveTurn, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption,
     DirectAgentInput, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, IfWaiting,
     ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption, PermissionOptionKind,
-    PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, RESTART_SEPARATOR, SessionMeta,
-    StopReason, StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, clear_refused,
+    PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, PromptEntry, PromptState,
+    RESTART_SEPARATOR, SessionMeta, StopReason, StopTarget, ToolBody, ToolKind, ToolLocation,
+    ToolOutcome, clear_refused,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -44,11 +45,10 @@ use super::view::{
     ACTIVITY_CONNECTING, ACTIVITY_ENDED, ACTIVITY_FAILED, ACTIVITY_LINE_ID, ACTIVITY_LOST,
     ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_BLOCKED_ID,
     ASK_BLOCKED_TEXT, ASK_DETAILS_ID, ASK_GUARD, ASK_KEYS_ID, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID,
-    CLEAR_REFUSAL_ID, CLOSED_UNSENT_TEXT, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID,
-    ENDED_TEXT, EXP_ID, FAILED_TEXT, HandedBack, LATE_PASTE_ID, LATE_PASTE_TEXT, LOST_TEXT, More,
-    NOT_READY_TEXT, NOT_SHOWN_TEXT, NOTE_ID, REFUSAL_ID, REPLACED_UNCONFIRMED_TEXT,
-    REPLACED_UNSENT_TEXT, STATUS_ID, TRANSCRIPT_STOP_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID,
-    elapsed,
+    CLEAR_REFUSAL_ID, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, Counts, ENDED_ID, ENDED_TEXT,
+    EXP_ID, FAILED_TEXT, HandedBack, LATE_PASTE_ID, LATE_PASTE_TEXT, LOST_TEXT, NOT_READY_TEXT,
+    NOT_SHOWN_TEXT, NOTE_ID, POSSIBLE_TEXT, REFUSAL_ID, RETRACTED_TEXT, STATUS_ID,
+    TRANSCRIPT_STOP_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -60,6 +60,7 @@ use crate::voice::recordings;
 use crate::{focus, root};
 
 mod bottom;
+mod clear_hold;
 mod geometry;
 mod pinned_time;
 pub(crate) mod questions;
@@ -149,10 +150,15 @@ pub(crate) fn opener(slot: Opened) -> OpenDirectAgent {
 /// The words a note adds for `count` more prompts that came back for `why` with text and no files, after a note that says
 /// the prompt back in the editor came back for `lead`.
 fn more_text(lead: HandedBack, count: usize, why: HandedBack) -> String {
-    let more = More {
+    let more = Counts {
         count,
         with_text: count,
         why: Some(why),
+        possible: if why == HandedBack::Possible {
+            count
+        } else {
+            0
+        },
         files: 0,
     };
     super::view::more_unsent_text(lead, more, false)
@@ -266,6 +272,7 @@ pub(crate) fn snapshot(
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         phase: DirectAgentPhase::Ready,
         run: RUN,
+        conversation: 0,
         meta: SessionMeta::default(),
         plan: Vec::new(),
         turn,
@@ -278,6 +285,74 @@ pub(crate) fn snapshot(
     })
 }
 
+/// Ordinary fake hosts checkpoint what they show. Keep the protocol boundary explicit, so a test
+/// can also use raw output() to pause after a snapshot, split a record or withhold a save notice.
+pub(crate) fn deliver(fake: &mut FakeDirectAgent, output: DirectAgentOutput) {
+    let next = match &output {
+        DirectAgentOutput::Snapshot(snapshot) => Some(saved_record(snapshot)),
+        DirectAgentOutput::UserPrompt {
+            prompt_id: Some(id),
+            ..
+        } => Some(saved(vec![id.clone()])),
+        DirectAgentOutput::QueueUpdated { prompts, .. } if !prompts.is_empty() => {
+            Some(saved(prompts.iter().map(|p| p.prompt_id.clone()).collect()))
+        }
+        _ => None,
+    };
+    fake.output(output);
+    if let Some(next) = next {
+        fake.output(next);
+    }
+}
+
+/// The absolute counter matters only in tests that model eviction. A small fixture can always
+/// account for a missing ID on the same ledger, even when a reattach rolls the counter back.
+fn saved(prompt_ids: Vec<String>) -> DirectAgentOutput {
+    DirectAgentOutput::PromptsSaved {
+        accepted: prompt_ids.len() as u64,
+        prompt_ids,
+    }
+}
+
+/// This fixture represents a host whose recent sends and waiting messages all survived. Only IDs
+/// matter. Older tests can replay the same historical row many times, so record each ID just once.
+pub(crate) fn saved_record(snapshot: &DirectAgentSnapshot) -> DirectAgentOutput {
+    let mut record = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |id: &String, state| {
+        if seen.insert(id.clone()) {
+            record.push(PromptEntry {
+                prompt_id: id.clone(),
+                state,
+                read: state == PromptState::Sent,
+                saved: true,
+            });
+        }
+    };
+    for held in &snapshot.queued_prompts {
+        add(&held.prompt_id, PromptState::Waiting);
+    }
+    for id in snapshot
+        .transcript
+        .iter()
+        .rev()
+        .filter_map(|event| match event {
+            DirectAgentOutput::UserPrompt { prompt_id, .. } => prompt_id.as_ref(),
+            _ => None,
+        })
+        .take(64)
+    {
+        add(id, PromptState::Sent);
+    }
+    DirectAgentOutput::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: record.len() as u64,
+        record,
+        undelivered: Vec::new(),
+        last: true,
+    }
+}
+
 /// Turn 1, started at the epoch.
 pub(crate) fn turn_one() -> Option<ActiveTurn> {
     Some(ActiveTurn {
@@ -285,6 +360,21 @@ pub(crate) fn turn_one() -> Option<ActiveTurn> {
         turn: 1,
         started_at_ms: 0,
     })
+}
+
+/// Simulate enough newer prompts for the record to have forgotten ours. Tests of parked views
+/// need the same ambiguity as tests that keep the editor visible throughout a reconnect.
+pub(crate) fn deliver_after_eviction(fake: &mut FakeDirectAgent, output: DirectAgentOutput) {
+    let DirectAgentOutput::Snapshot(snapshot) = &output else {
+        panic!("expected snapshot")
+    };
+    let mut prompts = saved_record(snapshot);
+    let DirectAgentOutput::Prompts { accepted, .. } = &mut prompts else {
+        unreachable!()
+    };
+    *accepted = 100;
+    fake.output(output);
+    fake.output(prompts);
 }
 
 impl Harness<'_> {
@@ -295,10 +385,45 @@ impl Harness<'_> {
         })
     }
 
+    /// Reconnect after losing the queue update that acknowledged Escape. Only the record
+    /// can distinguish the confirmed take-back from a prompt the host released to the agent.
+    fn attach_taken_back(&mut self, output: DirectAgentOutput, id: &str) {
+        let DirectAgentOutput::Snapshot(snapshot) = &output else {
+            panic!("expected snapshot")
+        };
+        let mut prompts = saved_record(snapshot);
+        let DirectAgentOutput::Prompts {
+            accepted, record, ..
+        } = &mut prompts
+        else {
+            unreachable!()
+        };
+        *accepted += 1;
+        record.push(PromptEntry {
+            prompt_id: id.into(),
+            state: PromptState::TakenBack,
+            read: false,
+            saved: true,
+        });
+        self.fake().attach();
+        self.fake().output(output);
+        self.fake().output(prompts);
+        self.fake().replay_complete();
+        self.present();
+    }
+
+    /// A record that may have evicted our send. The empty transcript cannot resolve that ambiguity.
+    fn attach_after_eviction(&mut self, output: DirectAgentOutput) {
+        self.fake().attach();
+        deliver_after_eviction(&mut self.fake(), output);
+        self.fake().replay_complete();
+        self.present();
+    }
+
     /// The attach opens, its catch-up is `snapshot`, and it goes live, shown on screen ([`Self::present`]).
     fn attach(&mut self, snapshot: DirectAgentOutput) {
         self.fake().attach();
-        self.fake().output(snapshot);
+        deliver(&mut self.fake(), snapshot);
         self.fake().replay_complete();
         // A frame, so what the catch-up changed in the editor (a prompt put back) is applied before the test reads it.
         self.present();
@@ -314,7 +439,7 @@ impl Harness<'_> {
 
     /// One live event from the supervisor.
     fn send(&mut self, output: DirectAgentOutput) {
-        self.fake().output(output);
+        deliver(&mut self.fake(), output);
         settle(self.cx);
     }
 
@@ -327,7 +452,7 @@ impl Harness<'_> {
     /// Queue output that answers what this view sent on the stream, without letting the view take it yet.
     fn output_ours(&mut self, output: DirectAgentOutput) {
         let output = self.read(|view, _| answering(view, output));
-        self.fake().output(output);
+        deliver(&mut self.fake(), output);
     }
 
     /// [`Self::attach`] with a snapshot that holds or shows prompts this view sent ([`answering`]).
@@ -525,7 +650,12 @@ pub(crate) fn answering(
 
 /// A live echo from another window. Tests of a queue release use the ID from the queue instead.
 fn their_id(text: &str) -> Option<String> {
-    Some(format!("theirs: {text}"))
+    // Some tests deliberately fill the transcript with very long prompts. Their IDs still have
+    // to fit the supervisor's limit, including in the record beside the snapshot.
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    text.hash(&mut hash);
+    Some(format!("theirs-{}", hash.finish()))
 }
 
 /// The host's refusal of the prompt sent as `id`.
@@ -1453,7 +1583,7 @@ fn escape_forgets_what_it_was_shown_when_the_conversation_is_covered(cx: &mut Te
                 h.present();
                 assert_eq!(shown(&mut h), None, "nothing to stop while cut off");
                 h.fake().attach();
-                h.fake().output(turn_holding("another"));
+                deliver(&mut h.fake(), turn_holding("another"));
                 h.fake().replay_complete();
                 settle(h.cx);
             } else {
@@ -2180,14 +2310,11 @@ fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppCon
     app.quit();
 }
 
-/// Why: R-DBDAA. A retraction waits for the host's answer, and the queue on screen still shows the prompt until then.
-/// A second fresh press would otherwise find the same prompt newest and ask again, or, read as nothing to take back,
-/// cancel the turn.
-///
-/// Spec: with the host holding `a` and `b` during a turn, Escape asks for `b` back; two more fresh presses before the
-/// answer send nothing; the confirmation puts `b` in the editor.
+/// A slow answer mustn't keep Escape stuck on the same prompt. Three fresh presses
+/// ask for both messages, newest first, then stop the turn. Only confirmations put
+/// the messages back, and the second one leaves the first in the editor.
 #[gpui::test]
-fn a_repeat_escape_while_a_retraction_is_pending_sends_nothing_more(cx: &mut TestAppContext) {
+fn fresh_presses_skip_prompts_already_asked_for_on_this_attachment(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(holding(
         snapshot(Vec::new(), turn_one(), Vec::new()),
@@ -2198,11 +2325,17 @@ fn a_repeat_escape_while_a_retraction_is_pending_sends_nothing_more(cx: &mut Tes
     assert_eq!(h.sent(), [retract(2)]);
     assert_eq!(h.read(|view, _| view.retracting()), Some("2".into()));
     keys(h.cx, "escape");
+    assert_eq!(h.sent(), [retract(1)]);
     keys(h.cx, "escape");
-    assert!(h.sent().is_empty(), "no second take-back and no cancel");
+    assert_eq!(h.sent(), [stop(1)]);
+    assert_eq!(h.draft_text(), "");
     h.send(retracted(&["a"], 1, 2));
     h.present();
+    assert_eq!(h.read(|view, _| view.retracting()), Some("1".into()));
+    h.send(retracted(&[], 1, 1));
+    h.present();
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("b"));
+    assert!(h.history().iter().any(|text| text == "a"));
     assert_eq!(h.read(|view, _| view.retracting()), None);
 }
 
@@ -2232,11 +2365,11 @@ fn another_viewers_retraction_only_updates_the_list(cx: &mut TestAppContext) {
 }
 
 /// A reattach can cut off the answer to a take-back. The same ID still held means the user can
-/// ask again. A complete snapshot missing the ID lets the editor put the prompt back (R-A70GF).
+/// ask again. A saved take-back in the record puts the prompt back (R-A70GF).
 ///
 /// Spec: with the host holding `a` during a turn, Escape asks for it back and the link drops; a reattach still holding
 /// `a` restores nothing and leaves no retraction waiting, and Escape asks again on the new attachment. The link drops
-/// again, and a reattach holding nothing puts `a` in the editor.
+/// again, and a reattach confirming the take-back puts `a` in the editor.
 #[gpui::test]
 fn a_retraction_cut_off_by_a_reconnect_settles_against_the_snapshot(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -2259,40 +2392,20 @@ fn a_retraction_cut_off_by_a_reconnect_settles_against_the_snapshot(cx: &mut Tes
     assert_eq!(h.sent(), [retract(1)]);
     h.fake().drop_proven_link();
     settle(h.cx);
-    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.attach_taken_back(snapshot(Vec::new(), turn_one(), Vec::new()), "1");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("a"));
+    assert!(
+        !h.has_element(NOTE_ID),
+        "a confirmed take-back needs no warning"
+    );
     assert!(h.sent().is_empty());
 }
 
-/// Why: R-A70GF, R-PXT0D. A retraction whose answer a reconnect cut off may never have reached the host, and the prompt
-/// may have gone to the agent meanwhile. When the snapshot leaves out earlier rows, a missing one proves nothing: put
-/// back in the editor, Enter could run the prompt twice; it is named and kept in the prompt history instead. A closed
-/// run takes nothing more, and the prompt must still not vanish unnamed.
-///
-/// Spec: with the host holding `a` during a turn, Escape asks for it back and the link drops; a reattach whose cut
-/// transcript shows only `b`, holding nothing, leaves the editor empty with a note naming `a` as unconfirmed, and Up
-/// brings `a` back. Done again with a reattach showing the agent exited, holding nothing and with no prompt in its
-/// whole transcript, the note names `a` as left unsent by the agent's end.
+/// After enough newer sends, the record may no longer say whether a retracted prompt went to the agent.
+/// Keep its text for recall without offering Enter to send it again, even if that run closed.
 #[gpui::test]
 fn a_cut_off_retraction_that_may_have_gone_is_named_not_put_back(cx: &mut TestAppContext) {
-    use super::view::{ENDED_UNSENT_TEXT, UNSENT_NAMED_TEXT};
-    // Each case: the reattach's transcript, the note it leaves, and whether the agent exited, in which case the prompt
-    // is named as dropped rather than kept in the prompt history for Up.
-    for (transcript, note, exited) in [
-        (
-            vec![user_prompt("b")],
-            format!("{UNSENT_NAMED_TEXT}: a"),
-            false,
-        ),
-        (
-            vec![DirectAgentOutput::Exited {
-                code: Some(0),
-                signal: None,
-            }],
-            format!("{ENDED_UNSENT_TEXT}a"),
-            true,
-        ),
-    ] {
+    for exited in [false, true] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         h.attach(holding(
@@ -2304,33 +2417,39 @@ fn a_cut_off_retraction_that_may_have_gone_is_named_not_put_back(cx: &mut TestAp
         assert_eq!(h.sent(), [retract(1)]);
         h.fake().drop_proven_link();
         settle(h.cx);
-        let reattach = snapshot(transcript, None, Vec::new());
-        h.attach(if exited { reattach } else { cut(reattach) });
-        h.present();
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-        assert_eq!(h.read(|view, _| view.retracting()), None);
-        assert_eq!(test_support::label(h.cx, NOTE_ID), Some(note));
-        if !exited {
+        let events = if exited {
+            vec![DirectAgentOutput::Exited {
+                code: Some(0),
+                signal: None,
+            }]
+        } else {
+            vec![]
+        };
+        h.attach_after_eviction(cut(snapshot(events, None, Vec::new())));
+        assert_eq!(h.read(|v, _| v.retracting()), None);
+        let note = test_support::label(h.cx, NOTE_ID).unwrap();
+        assert!(
+            note.starts_with(POSSIBLE_TEXT) && note.ends_with(": a"),
+            "{note:?}"
+        );
+        assert!(h.history().iter().any(|text| text == "a"));
+        if exited {
+            assert!(!note.contains("Up"));
+        } else {
+            assert_eq!(h.draft_text(), "");
             keys(h.cx, "up");
-            assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("a"));
+            assert_eq!(h.draft_text(), "a");
         }
         assert!(h.sent().is_empty());
         app.quit();
     }
 }
 
-/// Why: a reconnect can cut off a retraction and a later prompt together. Both come back, under one note that says
-/// what happened to both: the connection dropped before either was confirmed. Labelling the second as taken back from
-/// the queue would claim the user took back a prompt whose fate is unknown, and would hide the count of the others. A
-/// taken-back prompt that may have gone stays out of the editor (R-PXT0D), and only that count speaks for it.
-///
-/// Spec: with the host holding `a` during a turn, Escape asks for it back, `b` is sent, and the link drops. A reattach
-/// holding nothing with no prompt in its transcript puts one of them in the editor with the unconfirmed note saying 1
-/// more is in the prompt history, and Up brings back the other. With the whole transcript shown, the one in the editor
-/// is `a`, the older. With earlier rows cut, `a` may have gone, so it is `b`.
+/// If the record confirms a take-back and excludes a later prompt, the oldest goes back to the editor and the
+/// other to history. Cutting earlier transcript rows makes no difference.
 #[gpui::test]
 fn a_cut_off_retraction_and_prompt_come_back_under_one_note(cx: &mut TestAppContext) {
-    for (earlier_cut, in_editor, in_history) in [(false, "a", "b"), (true, "b", "a")] {
+    for (earlier_cut, in_editor, in_history) in [(false, "a", "b"), (true, "a", "b")] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         h.attach(holding(
@@ -2345,7 +2464,7 @@ fn a_cut_off_retraction_and_prompt_come_back_under_one_note(cx: &mut TestAppCont
         h.fake().drop_proven_link();
         settle(h.cx);
         let reattach = snapshot(Vec::new(), turn_one(), Vec::new());
-        h.attach(if earlier_cut { cut(reattach) } else { reattach });
+        h.attach_taken_back(if earlier_cut { cut(reattach) } else { reattach }, "1");
         h.present();
         assert_eq!(
             h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -2354,8 +2473,8 @@ fn a_cut_off_retraction_and_prompt_come_back_under_one_note(cx: &mut TestAppCont
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
             Some(format!(
-                "{UNSENT_TEXT}{}",
-                more_text(HandedBack::CutOff, 1, HandedBack::CutOff)
+                "{RETRACTED_TEXT}{}",
+                more_text(HandedBack::Retracted, 1, HandedBack::CutOff)
             )),
             "earlier rows cut: {earlier_cut}"
         );
@@ -2369,16 +2488,10 @@ fn a_cut_off_retraction_and_prompt_come_back_under_one_note(cx: &mut TestAppCont
     }
 }
 
-/// Why: R-A70GF, R-1RGP7. A flood of refusals can drop one, and its prompt would show as sending until the next
-/// reconnect, and while it did, Escape would neither take back a queued prompt nor stop the turn. Input on one
-/// attachment is handled in order, so once the host queues a later prompt, the earlier one was refused: it comes back
-/// to the editor, and Escape works again.
-///
-/// Spec: during a turn, `first` goes out bound for the queue and the host answers nothing; `second` goes out and the
-/// host's update lists it. `first` is then in the editor with the refused note and no longer on its way; with the draft
-/// cleared, Escape asks for `second` back.
+/// Only the answer naming the earlier prompt can refuse it. Even a save notice for the later
+/// prompt leaves the earlier send alone until that refusal reaches the view.
 #[gpui::test]
-fn a_refused_prompt_comes_back_once_a_later_one_settles(cx: &mut TestAppContext) {
+fn a_later_queue_listing_does_not_refuse_an_earlier_prompt(cx: &mut TestAppContext) {
     use super::view::REFUSED_TEXT;
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
@@ -2390,6 +2503,10 @@ fn a_refused_prompt_comes_back_once_a_later_one_settles(cx: &mut TestAppContext)
     assert_eq!(h.read(|view, _| view.bound_for_queue()), [true, true]);
     h.send_ours(queue_updated(&["second"], 1));
     h.present();
+    assert_eq!(h.in_flight(), ["first"]);
+    assert_eq!(h.draft_text(), "");
+    assert!(!h.has_element(NOTE_ID));
+    h.refuse("first");
     assert!(h.in_flight().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("first"));
     assert_eq!(
@@ -2412,16 +2529,10 @@ fn a_refused_prompt_comes_back_once_a_later_one_settles(cx: &mut TestAppContext)
     );
 }
 
-/// Why: R-A70GF's accepted gap. With nothing sent after it, a prompt whose refusal was dropped cannot be told from one
-/// still on its way, so it shows as sending until the next reconnect. The host never had the prompt the first press
-/// names, so the next press has to go on to what else is shown, or neither key could stop the agent until then.
-///
-/// Spec: with the host holding `held` during a turn, `mine` goes out bound for the queue and the host answers nothing;
-/// an unrelated warning changes nothing. `mine` still shows as sending. One Escape stops `mine` or takes it back, the next
-/// takes back `held`, and with that one gone another stops turn 1. One Ctrl+C stops the turn of `mine`, or turn 1 if
-/// `mine` waits, and another stops turn 1. A reattach still holding `held` puts `mine` back in the editor.
+/// A second fresh press must reach what else is shown even when the first prompt has no answer yet.
+/// Exercise both keys before any answer and settle the send from a new attachment.
 #[gpui::test]
-fn a_dropped_refusal_holds_no_stop_back(cx: &mut TestAppContext) {
+fn a_prompt_still_on_its_way_holds_no_second_stop_back(cx: &mut TestAppContext) {
     {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
@@ -2538,7 +2649,7 @@ fn a_refused_prompt_comes_back_at_once(cx: &mut TestAppContext) {
 /// The prompt history has every one that is not in the editor.
 #[gpui::test]
 fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
-    use super::view::{REFUSED_NAMED_TEXT, REFUSED_TEXT, RETRACTED_TEXT, more_unsent_text};
+    use super::view::{REFUSED_NAMED_TEXT, REFUSED_TEXT, more_unsent_text};
     let during_a_turn = || holding(snapshot(Vec::new(), turn_one(), Vec::new()), &["held"]);
     let refused = HandedBack::Refused;
     {
@@ -2591,10 +2702,11 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
         h.present();
         h.refuse("c");
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("c"));
-        let both = More {
+        let both = Counts {
             count: 2,
             with_text: 2,
             why: Some(refused),
+            possible: 0,
             files: 1,
         };
         assert_eq!(
@@ -2662,10 +2774,11 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
     h.send(retracted(&[], 1, 1));
     h.present();
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("held"));
-    let both = More {
+    let both = Counts {
         count: 2,
         with_text: 2,
         why: None,
+        possible: 0,
         files: 0,
     };
     assert_eq!(
@@ -2834,25 +2947,17 @@ fn a_lost_prompt_matching_earlier_history_comes_back(cx: &mut TestAppContext) {
     }
 }
 
-/// Why: R-A70GF, R-DBDAA, R-PXT0D. A reconnect can cut off the answer to a take-back, and what the user should do next
-/// hangs on whether the prompt went. Its ID says so where the snapshot shows it, and nothing does where rows are
-/// missing. A prompt missing from a cut transcript is named, since Enter could run it twice.
-///
-/// Spec: with the host holding `a`, Escape asks for it back and the link drops. Then by what the reattach shows:
-/// - `a` still queued: the editor stays empty with no note.
-/// - `a` in the transcript: the editor stays empty with no note.
-/// - neither, the whole transcript shown, another prompt `a` in it: `a` is in the editor under the unconfirmed note.
-/// - neither, earlier rows cut: the note names `a`, and the prompt history has it.
-/// - The same holds for an older queue whose ID is stored separately in the prompt record.
+/// A reconnect settles a take-back by ID even if the transcript was trimmed, the text appears twice,
+/// or the queue came from a checkpoint without IDs. A matching ID in the queue or among the sends
+/// leaves the editor alone. A queued prompt could have been accepted long before this
+/// view attached, so even a recent record missing that ID leaves its fate unknown.
 #[gpui::test]
 fn a_cut_off_retraction_settles_by_id(cx: &mut TestAppContext) {
-    use super::view::UNSENT_NAMED_TEXT;
     /// What the user is left with.
     #[derive(Debug, PartialEq)]
     enum Left {
         Nothing,
-        InTheEditor,
-        Named,
+        InHistory,
     }
     let empty = || snapshot(Vec::new(), turn_one(), Vec::new());
     let same_id = echo("a", Some("1".into()));
@@ -2866,11 +2971,11 @@ fn a_cut_off_retraction_settles_by_id(cx: &mut TestAppContext) {
         (
             false,
             snapshot(vec![user_prompt("a")], turn_one(), Vec::new()),
-            Left::InTheEditor,
+            Left::InHistory,
         ),
-        (false, cut(empty()), Left::Named),
+        (false, cut(empty()), Left::InHistory),
         (true, holding_legacy(empty(), "a"), Left::Nothing),
-        (true, empty(), Left::InTheEditor),
+        (true, empty(), Left::InHistory),
     ];
     for (at, (legacy, reattach, left)) in cases.into_iter().enumerate() {
         let mut app = cx.new_app();
@@ -2891,89 +2996,27 @@ fn a_cut_off_retraction_settles_by_id(cx: &mut TestAppContext) {
         let note = test_support::label(h.cx, NOTE_ID);
         let (in_editor, words) = match left {
             Left::Nothing => ("", None),
-            Left::InTheEditor => ("a", Some(UNSENT_TEXT.to_owned())),
-            Left::Named => ("", Some(format!("{UNSENT_NAMED_TEXT}: a"))),
+            Left::InHistory => {
+                assert!(h.history().iter().any(|text| text == "a"));
+                ("", Some(format!("{POSSIBLE_TEXT} (Up recalls it): a")))
+            }
         };
         assert_eq!(
             (draft.as_str(), note),
             (in_editor, words),
             "case {at}: {left:?}"
         );
-        if left == Left::Named {
-            assert!(h.history().iter().any(|entry| entry == "a"), "case {at}");
-        }
+
         assert!(h.sent().is_empty(), "case {at}: nothing is resent");
         app.quit();
     }
 }
 
-/// Why: R-A70GF. A Restart can meet several prompts on their way. Each is the user's to decide about, so none may
-/// vanish from the note or the prompt history, and one the old run got must not be called unconfirmed. The words differ
-/// by what is known: a prompt still waiting to go back in the editor surely never went.
-///
-/// Spec: prompts go out, the link drops, and the reattach's snapshot names another run.
-/// - `first` and `second`, `first` in the transcript by its ID: the note names `second` as unconfirmed, with no count.
-/// - `first`, `second` and `third`, with no transcript, as when the old host was gone, or with a replay of all three
-///   that carries no IDs: the note names `first` and counts 2 more, and the prompt history has all three.
-/// - `first` and another behind it, refused but not drawn back into the editor yet, and `second` cut off: the note names
-///   `first` as not sent and counts the other two.
-/// - `first` refused beside a draft, so already named, and `second` cut off: the note names `second` and counts
-///   `first`.
-/// - `first` refused into the editor, `second` refused behind it and `third` cut off, the last two with a file each:
-///   the note names `third`, counts `second` and asks for the 2 files again. With the editor cleared, a prompt the new
-///   run held is taken back while the user types `draft`, and joins that count. With `draft` cleared too, another taken
-///   back goes into the editor, and its note counts all three and the 2 files.
-///
-/// Nothing the old run left goes into the editor, and nothing is resent.
+/// A Restart may replay the same text without the original IDs. Give back only the prompts the
+/// host's record rules out, preserving their order and leaving newer work alone.
 #[gpui::test]
 fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppContext) {
-    use super::view::{RETRACTED_TEXT, more_unsent_text};
-    let replaced = |transcript| {
-        of_run(
-            FailedRun::Id([8; 16]),
-            snapshot(transcript, None, Vec::new()),
-        )
-    };
-    let replay = || {
-        ["first", "second", "third"]
-            .map(|text| DirectAgentOutput::UserPrompt {
-                text: text.into(),
-                attachments: Vec::new(),
-                recordings: Vec::new(),
-                prompt_id: None,
-            })
-            .to_vec()
-    };
-    let has = |h: &mut Harness<'_>, texts: &[&str]| {
-        let history = h.history();
-        for text in texts {
-            assert!(
-                history.iter().any(|entry| entry == text),
-                "{text}: {history:?}"
-            );
-        }
-    };
-    {
-        let mut app = cx.new_app();
-        let mut h = harness(&mut app);
-        h.attach(snapshot(Vec::new(), None, Vec::new()));
-        h.choose();
-        h.submit("first");
-        h.submit("second");
-        h.sent();
-        h.fake().drop_proven_link();
-        settle(h.cx);
-        h.attach_ours(replaced(vec![user_prompt("first")]));
-        assert_eq!(
-            test_support::label(h.cx, NOTE_ID),
-            Some(format!("{REPLACED_UNCONFIRMED_TEXT}: second"))
-        );
-        has(&mut h, &["second"]);
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-        assert!(h.sent().is_empty());
-        app.quit();
-    }
-    for transcript in [Vec::new(), replay()] {
+    for replay in [false, true] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         h.attach(snapshot(Vec::new(), None, Vec::new()));
@@ -2981,168 +3024,47 @@ fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppCont
         for text in ["first", "second", "third"] {
             h.submit(text);
         }
-        h.sent();
+        assert_eq!(
+            h.sent(),
+            [
+                send_prompt("first"),
+                send_prompt("second"),
+                send_prompt("third")
+            ]
+        );
+        let id = h.id_of("first");
         h.fake().drop_proven_link();
         settle(h.cx);
-        let replayed = transcript.len();
-        h.attach(replaced(transcript));
-        assert_eq!(
-            test_support::label(h.cx, NOTE_ID),
-            Some(
-                "The agent restarted before confirming this prompt, and 2 more came back (Up recalls them): first"
-                    .to_owned()
-            ),
-            "{replayed} replayed"
-        );
-        has(&mut h, &["first", "second", "third"]);
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-        assert!(h.sent().is_empty());
-        app.quit();
-    }
-    {
-        let mut app = cx.new_app();
-        let mut h = harness(&mut app);
-        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
-        h.choose();
-        h.submit("first");
-        h.submit("behind it");
-        h.submit("second");
-        h.sent();
-        h.show(false);
-        for refused in ["first", "behind it"] {
-            let id = h.id_of(refused);
-            h.send(prompt_refused(&id));
+        let mut rows = vec![echo("first", Some(id))];
+        if replay {
+            rows.push(echo("second", None));
         }
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some(""),
-            "the premise: no draw has put it back"
-        );
-        h.fake().drop_proven_link();
-        settle(h.cx);
-        h.fake().attach();
-        h.fake().output(replaced(Vec::new()));
-        h.fake().replay_complete();
-        settle(h.cx);
-        h.show(true);
-        h.present();
-        assert_eq!(
-            test_support::label(h.cx, NOTE_ID),
-            Some(
-                "The agent restarted, so this prompt wasn't sent, and 2 more came back (Up recalls them): first"
-                    .to_owned()
-            )
-        );
-        has(&mut h, &["first", "behind it", "second"]);
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-        app.quit();
-    }
-    {
-        let mut app = cx.new_app();
-        let mut h = harness(&mut app);
-        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
-        h.choose();
-        h.submit("first");
-        h.attach_file(real_file(), "/srv/up/second");
-        h.submit("second");
-        h.attach_file(real_file(), "/srv/up/third");
-        h.submit("third");
-        h.refuse("first");
-        h.refuse("second");
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("first"));
-        h.fake().drop_proven_link();
-        settle(h.cx);
         h.attach(of_run(
             FailedRun::Id([8; 16]),
-            holding(
-                snapshot(Vec::new(), turn_one(), Vec::new()),
-                &["held one", "held two"],
-            ),
+            snapshot(rows, None, Vec::new()),
         ));
-        h.present();
-        assert_eq!(
-            test_support::label(h.cx, NOTE_ID),
-            Some(
-                "The agent restarted before confirming this prompt, and 1 more came back \
-                 (press Up to recall, then re-attach 2 files): third"
-                    .to_owned()
-            )
-        );
-        h.sent();
-        keys(h.cx, "ctrl-c");
-        h.present();
-        keys(h.cx, "escape");
-        assert_eq!(h.sent(), [retract(2)]);
-        h.cx.simulate_input("draft");
-        settle(h.cx);
-        h.send(retracted(&["held one"], 1, 2));
-        h.present();
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
-        assert_eq!(
-            test_support::label(h.cx, NOTE_ID),
-            Some(
-                "The agent restarted before confirming this prompt, and 2 more came back \
-                 (press Up to recall, then re-attach 2 files): third"
-                    .to_owned()
-            )
-        );
-        keys(h.cx, "ctrl-c");
-        h.present();
-        keys(h.cx, "escape");
-        assert_eq!(h.sent(), [retract(1)]);
-        h.send(retracted(&[], 1, 1));
-        h.present();
-        assert_eq!(
-            h.read(|view, cx| view.draft(cx)).as_deref(),
-            Some("held one")
-        );
-        let all = More {
-            count: 3,
-            with_text: 3,
-            why: None,
-            files: 2,
-        };
+        assert_eq!(h.draft_text(), "second");
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
             Some(format!(
-                "{RETRACTED_TEXT}{}",
-                more_unsent_text(HandedBack::Retracted, all, false)
+                "{UNSENT_TEXT}{}",
+                more_text(HandedBack::CutOff, 1, HandedBack::CutOff)
             ))
         );
-        has(&mut h, &["second", "third", "held two"]);
+        let history = h.history();
+        assert_eq!(
+            history.iter().filter(|text| *text == "first").count(),
+            1,
+            "{history:?}"
+        );
+        assert!(history.iter().any(|text| text == "third"));
+        assert!(h.sent().is_empty());
         app.quit();
     }
-    let mut h = harness(cx);
-    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
-    h.choose();
-    h.submit("first");
-    h.submit("second");
-    h.sent();
-    h.cx.simulate_input("draft");
-    settle(h.cx);
-    h.refuse("first");
-    h.fake().drop_proven_link();
-    settle(h.cx);
-    h.attach(replaced(Vec::new()));
-    assert_eq!(
-        test_support::label(h.cx, NOTE_ID),
-        Some(
-            "The agent restarted before confirming this prompt, and 1 more came back (Up recalls them): second"
-                .to_owned()
-        )
-    );
-    has(&mut h, &["first", "second"]);
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
-    assert!(h.sent().is_empty());
 }
 
-/// Why: R-A70GF, R-RBT5F. A refused prompt handed back while the user has started a new draft must neither overwrite
-/// nor join it; it goes to the prompt history, and the note says the host did not take it, so the user does not read
-/// it as sent or as taken back.
-///
-/// Spec: during a turn, `first` goes out and its refusal is dropped; `second` goes out and `draft` is typed; the host's
-/// update listing `second` leaves `draft` in the editor, names `first` with the refused words, and walking Up reaches
-/// `first`.
+/// A prompt explicitly refused after the user started a draft goes to recall with a note.
+/// The later queued prompt and the draft both stay where they were.
 #[gpui::test]
 fn a_refused_prompt_meeting_a_draft_is_named_not_put_back(cx: &mut TestAppContext) {
     use super::view::REFUSED_NAMED_TEXT;
@@ -3154,6 +3076,7 @@ fn a_refused_prompt_meeting_a_draft_is_named_not_put_back(cx: &mut TestAppContex
     assert_eq!(h.sent(), [send_prompt("first"), send_prompt("second")]);
     h.cx.simulate_input("draft");
     settle(h.cx);
+    h.refuse("first");
     h.send_ours(queue_updated(&["second"], 1));
     h.present();
     assert!(h.in_flight().is_empty());
@@ -3171,15 +3094,10 @@ fn a_refused_prompt_meeting_a_draft_is_named_not_put_back(cx: &mut TestAppContex
     assert!(walked.iter().any(|draft| draft == "first"), "{walked:?}");
 }
 
-/// Why: R-A70GF. On an agent that takes prompts mid-turn, a prompt goes to the agent rather than the queue, so what
-/// settles a later prompt is its `UserPrompt` echo, not a queue update. The refusal inference must hold on that path
-/// too, or the refused prompt would show as sending until the next reconnect.
-///
-/// Spec: with an agent that takes prompts mid-turn running a turn, `first` goes out bound for the agent and its refusal
-/// is dropped; `second` goes out and its echo comes. `first` is then in the editor with the refused
-/// note, and nothing is on its way.
+/// Only the answer naming the earlier prompt can refuse it. Even a save notice for the later
+/// prompt leaves the earlier send alone until that refusal reaches the view.
 #[gpui::test]
-fn a_refusal_is_inferred_from_a_later_prompts_echo(cx: &mut TestAppContext) {
+fn a_later_echo_does_not_refuse_an_earlier_prompt(cx: &mut TestAppContext) {
     use super::view::REFUSED_TEXT;
     let mut h = harness(cx);
     h.attach(taking_prompts_mid_turn(snapshot(
@@ -3198,6 +3116,10 @@ fn a_refusal_is_inferred_from_a_later_prompts_echo(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [send_prompt("first"), send_prompt("second")]);
     h.send_ours(user_prompt("second"));
     h.present();
+    assert_eq!(h.in_flight(), ["first"]);
+    assert_eq!(h.draft_text(), "");
+    assert!(!h.has_element(NOTE_ID));
+    h.refuse("first");
     assert!(h.in_flight().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("first"));
     assert_eq!(
@@ -3206,13 +3128,8 @@ fn a_refusal_is_inferred_from_a_later_prompts_echo(cx: &mut TestAppContext) {
     );
 }
 
-/// Why: R-A70GF, R-1S9PD. When several prompts with files are refused at once, only the oldest comes back whole; the
-/// prompt history keeps the others' text alone, so the note must say how many of their files the user has to attach
-/// again, or they would go out without them unremarked.
-///
-/// Spec: during a turn, `a` goes out with one file and `b` with one file, both refusals dropped; `c` goes
-/// out and the host's update lists it. `a` is in the editor with its chip, and the note gives the refused words and
-/// says 1 more is in the prompt history without its 1 file; walking Up from the draft reaches `b`.
+/// Several explicit refusals can arrive in the same batch. Only the first fits in the editor,
+/// so the note must say which files the user will need to attach again for the others.
 #[gpui::test]
 fn several_refused_prompts_with_files_say_which_files_to_attach_again(cx: &mut TestAppContext) {
     use super::view::REFUSED_TEXT;
@@ -3232,6 +3149,10 @@ fn several_refused_prompts_with_files_say_which_files_to_attach_again(cx: &mut T
             send_prompt("c"),
         ]
     );
+    for text in ["a", "b"] {
+        let id = h.id_of(text);
+        h.fake().output(prompt_refused(&id));
+    }
     h.send_ours(queue_updated(&["c"], 1));
     h.present();
     assert!(h.in_flight().is_empty());
@@ -3239,10 +3160,11 @@ fn several_refused_prompts_with_files_say_which_files_to_attach_again(cx: &mut T
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/a"]);
     let more = super::view::more_unsent_text(
         HandedBack::Refused,
-        More {
+        Counts {
             count: 1,
             with_text: 1,
             why: Some(HandedBack::Refused),
+            possible: 0,
             files: 1,
         },
         false,
@@ -3261,17 +3183,59 @@ fn several_refused_prompts_with_files_say_which_files_to_attach_again(cx: &mut T
     assert!(walked.iter().any(|draft| draft == "b"), "{walked:?}");
 }
 
+/// Simulate refusal overflow (R-1RGP7) by reconnecting with seventeen sends still unanswered. The first prompt stays in the
+/// editor and each of the other seventeen must come back under Up exactly once.
+#[gpui::test]
+fn a_full_refusal_backlog_settles_every_send_on_reattach(cx: &mut TestAppContext) {
+    use super::view::REFUSED_TEXT;
+
+    let mut h = harness(cx);
+    // A prompt expected to wait counts against the queue limit before it even leaves the app.
+    let ready = || taking_prompts_mid_turn(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.attach(ready());
+    h.choose();
+    assert_mid_turn_premise(&mut h, Some(1), false);
+    let prompts: Vec<_> = (1..=18).map(|n| format!("message {n}")).collect();
+    for text in &prompts {
+        h.submit(text);
+        assert_eq!(h.sent(), [send_prompt(text)]);
+    }
+    h.refuse(&prompts[0]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(prompts[0].clone()));
+    assert_eq!(h.in_flight(), prompts[1..]);
+
+    h.fake().detach(
+        Some(farhelm_proto::DetachCode::Other),
+        "refusal backlog full",
+    );
+    settle(h.cx);
+    assert_eq!(h.fake().phase(), FakePhase::Reconnecting);
+    assert!(!h.read(|view, _| view.is_live()));
+    h.attach(ready());
+    assert!(h.read(|view, _| view.is_live()));
+    assert!(h.in_flight().is_empty());
+    assert!(h.sent().is_empty(), "nothing is resent");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(prompts[0].clone()));
+    assert_eq!(h.history(), prompts[1..]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!(
+            "{REFUSED_TEXT}{}",
+            more_text(HandedBack::Refused, 17, HandedBack::CutOff)
+        ))
+    );
+}
+
 /// Why: a note has room for one handed-back prompt's words, and the others go to the prompt history under a count.
 /// When those others came back for another reason, the count must say so: a refused prompt counted as "taken back"
 /// reads as one the user asked for, and the user would not send it again.
 ///
-/// Spec: with the host holding `held` during a turn, Escape asks for it back; `first` goes out and its
-/// refusal is dropped, and `second` goes out. One update confirms the retraction and lists `second`: `held` is in the
+/// Spec: Escape asks for `held` back during a turn, then `first` and `second` go out. In one frame the host
+/// confirms the retraction, lists `second` and explicitly refuses `first`. Now `held` is in the
 /// editor, and the note gives the taken-back words and says 1 more, not taken by the agent's host, is in the prompt
 /// history.
 #[gpui::test]
 fn a_prompt_handed_back_for_another_reason_keeps_it_in_the_note(cx: &mut TestAppContext) {
-    use super::view::RETRACTED_TEXT;
     let mut h = harness(cx);
     h.attach(holding(
         snapshot(Vec::new(), turn_one(), Vec::new()),
@@ -3283,7 +3247,9 @@ fn a_prompt_handed_back_for_another_reason_keeps_it_in_the_note(cx: &mut TestApp
     h.submit("first");
     h.submit("second");
     assert_eq!(h.sent(), [send_prompt("first"), send_prompt("second")]);
-    h.send_ours(retracted(&["second"], 2, 1));
+    let first = h.id_of("first");
+    h.output_ours(retracted(&["second"], 2, 1));
+    h.send(prompt_refused(&first));
     h.present();
     assert!(h.in_flight().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("held"));
@@ -3511,8 +3477,7 @@ fn both_keys_cancel_before_and_after_the_prompt_echo(cx: &mut TestAppContext) {
                 "the premise: the prompt was guessed bound for the agent, so it starts a turn"
             );
             assert_eq!(
-                h.read(|view, _| view.sending().map(str::to_owned))
-                    .as_deref(),
+                h.read(|view, _| view.sending()).as_deref(),
                 (!echoed).then_some("work")
             );
             keys(h.cx, key);
@@ -3587,10 +3552,10 @@ fn a_warning_does_not_settle_or_prevent_interrupting_a_send(cx: &mut TestAppCont
     assert_eq!(h.sent(), [send_prompt("work")]);
     h.notice(NoticeKind::Warning);
     h.assert_interrupt_gap(DirectAgentPhase::Ready);
-    assert!(h.read(|view, _| view.sending() == Some("work")));
+    assert!(h.read(|view, _| view.sending().as_deref() == Some("work")));
     keys(h.cx, "ctrl-c");
     assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)]);
-    assert!(h.read(|view, _| view.sending() == Some("work")));
+    assert!(h.read(|view, _| view.sending().as_deref() == Some("work")));
     h.fake().drop_proven_link();
     settle(h.cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
@@ -3980,7 +3945,7 @@ fn a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent(
         Some("deploy it".into()),
         "the put-back prompt is kept as the draft, so a remount still has it"
     );
-    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert_eq!(h.read(|view, _| view.sending()), None);
     let (_, labels) = h.painted();
     assert!(
         labels.iter().any(|label| label == UNSENT_TEXT),
@@ -4004,7 +3969,7 @@ fn a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent(
         Vec::new(),
     ));
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
-    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert_eq!(h.read(|view, _| view.sending()), None);
     assert!(!h.has_element(NOTE_ID));
     assert!(h.sent().is_empty());
 }
@@ -4030,7 +3995,7 @@ fn a_prompt_delivered_while_away_is_not_put_back(cx: &mut TestAppContext) {
         Vec::new(),
     ));
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
-    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert_eq!(h.read(|view, _| view.sending()), None);
     assert!(!h.has_element(NOTE_ID), "no unsent note");
     h.send(turn_one_done());
     assert!(h.sent().is_empty(), "nothing is resent");
@@ -4230,11 +4195,14 @@ fn a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends(
         "losing the link alone leaves the note"
     );
     h.fake().attach();
-    h.fake().output(in_phase(
-        DirectAgentPhase::SessionLost,
-        snapshot(Vec::new(), None, Vec::new()),
-    ));
-    let count = "1 prompt, unconfirmed when the connection dropped, is in the prompt history without its 1 file.";
+    deliver(
+        &mut h.fake(),
+        in_phase(
+            DirectAgentPhase::SessionLost,
+            snapshot(Vec::new(), None, Vec::new()),
+        ),
+    );
+    let count = "1 prompt, never sent, is in the prompt history without its 1 file.";
     for live in [false, true] {
         if live {
             h.fake().replay_complete();
@@ -4262,9 +4230,7 @@ fn a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends(
     assert!(h.has_element(COMPOSER_ID));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(
-            "1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up) without its 1 file."
-        )
+        Some("1 prompt, never sent, is in the prompt history (Up) without its 1 file.")
     );
     h.choose();
     keys(h.cx, "up");
@@ -4272,12 +4238,11 @@ fn a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends(
     assert!(h.sent().is_empty());
 }
 
-/// The host's answer can return earlier refused prompts while a later send is still outstanding. If the agent exits
-/// then, the warning naming that send takes precedence over the count left by retiring the put-back note.
-/// The counted prompt is still in history. The warning is the only place to see the dropped one.
+/// The agent can exit while the editor holds a refused prompt and another is in history.
+/// A third, still unconfirmed, must be counted alongside the one already in history.
 #[gpui::test]
-fn a_new_dropped_prompt_warning_takes_precedence_over_the_history_count(cx: &mut TestAppContext) {
-    use super::view::{ENDED_UNSENT_TEXT, REFUSED_TEXT};
+fn an_exit_counts_unconfirmed_and_refused_prompts_together(cx: &mut TestAppContext) {
+    use super::view::REFUSED_TEXT;
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
     h.choose();
@@ -4294,6 +4259,8 @@ fn a_new_dropped_prompt_warning_takes_precedence_over_the_history_count(cx: &mut
             send_prompt("last")
         ]
     );
+    h.refuse("first");
+    h.refuse("second");
     h.send_ours(queue_updated(&["held"], 1));
     h.present();
     assert_eq!(h.in_flight(), ["last"]);
@@ -4308,11 +4275,16 @@ fn a_new_dropped_prompt_warning_takes_precedence_over_the_history_count(cx: &mut
         code: Some(0),
         signal: None,
     });
-    assert_eq!(
-        test_support::label(h.cx, NOTE_ID),
-        Some(format!("{ENDED_UNSENT_TEXT}last"))
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert!(
+        note.contains("1 other prompt") && !note.contains("Up"),
+        "{note:?}"
     );
-    assert!(h.history().iter().any(|prompt| prompt == "second"));
+    let history = h.history();
+    for expected in ["second", "last"] {
+        assert!(history.iter().any(|text| text == expected), "{history:?}");
+    }
+
     assert_eq!(h.kept_draft(), Some(("first".into(), Vec::new())));
     assert!(h.sent().is_empty());
 }
@@ -4425,58 +4397,41 @@ fn clear_retires_the_note_that_a_prompt_is_back_in_the_editor(cx: &mut TestAppCo
     assert!(!h.has_element(NOTE_ID), "the clear retired the note");
 }
 
-/// Why: R-A70GF. The note naming a prompt beside a draft and the note that a send before `/clear` may not have gone
-/// can each be the only trace of their prompt, and neither prompt is in the editor, so emptying the editor or clearing
-/// the conversation says nothing about it. Retiring the put-back note on those actions must leave both alone.
-///
-/// Spec: `same` is sent and stopped, `/clear` dispatched and `check` sent, then `draft` typed; a reattach to a snapshot
-/// holding none of them names `same` as uncertain and `check` beside the draft. Ctrl+C, then `/clear` and Enter, empty
-/// the editor and leave both notes as they were. Losing the agent session then leaves both in place too.
+/// A draft can keep a returned prompt out of the editor. Clearing that draft, asking for a clear
+/// or losing the session must leave the note and the text in history.
 #[gpui::test]
 fn clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back(cx: &mut TestAppContext) {
-    use super::view::UNSENT_NAMED_TEXT;
-
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
     h.submit("same");
     assert_eq!(h.sent(), [send_prompt("same")]);
-    h.stop_newest();
-    h.submit("/clear");
-    h.submit("check");
-    assert_eq!(
-        h.sent(),
-        [
-            (DirectAgentInput::NewConversation, true),
-            send_prompt("check")
-        ]
-    );
     h.type_in("draft");
     h.fake().drop_proven_link();
     settle(h.cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
-    let uncertain = "Not sure if this prompt went through before /clear: same";
-    let named = format!("{UNSENT_NAMED_TEXT}: check");
-    let notes = |h: &mut Harness<'_>| {
-        (
-            test_support::label(h.cx, UNCERTAIN_ID),
-            test_support::label(h.cx, NOTE_ID),
-        )
-    };
-    let both = (Some(uncertain.to_owned()), Some(named.clone()));
-    assert_eq!(notes(&mut h), both, "the premise: both prompts are named");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
-
+    assert_eq!(h.draft_text(), "draft");
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert!(note.ends_with(": same"), "{note:?}");
     keys(h.cx, "ctrl-c");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-    assert_eq!(notes(&mut h), both, "Ctrl+C's clear left both notes");
+    assert_eq!(h.draft_text(), "");
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(note.as_str())
+    );
     h.submit("/clear");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-    assert_eq!(notes(&mut h), both, "the clear left both notes");
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(note.as_str())
+    );
     h.send(phase_changed(DirectAgentPhase::SessionLost));
-    assert!(h.paints(LOST_TEXT));
-    assert_eq!(notes(&mut h), both, "closure left both notes");
+    assert!(
+        test_support::label(h.cx, NOTE_ID)
+            .unwrap()
+            .ends_with(": same")
+    );
+    assert!(h.history().iter().any(|text| text == "same"));
 }
 
 /// Why: the note over a prompt put back can also count others handed back with it, which went to the prompt history
@@ -4485,7 +4440,7 @@ fn clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back(cx: &mut T
 /// editor the note must stop saying it is there, and keep the count.
 ///
 /// Spec: `a` and `b` sent while idle and cut off by a reconnect whose snapshot holds neither put `a` back under the
-/// unconfirmed note counting 1 more. Ctrl+C leaves the note `1 prompt, unconfirmed when the connection dropped, is in
+/// unconfirmed note counting 1 more. Ctrl+C leaves the note `1 prompt, never sent, is in
 /// the prompt history (Up).`, still naming unsent work, and so does `/clear` after it; Up then reaches `b`.
 #[gpui::test]
 fn emptying_the_editor_keeps_the_count_of_prompts_left_in_the_history(cx: &mut TestAppContext) {
@@ -4508,8 +4463,7 @@ fn emptying_the_editor_keeps_the_count_of_prompts_left_in_the_history(cx: &mut T
         "the premise: the note puts one back and counts the other"
     );
 
-    let others =
-        "1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).";
+    let others = "1 prompt, never sent, is in the prompt history (Up).";
     keys(h.cx, "ctrl-c");
     assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(others));
     assert!(h.read(|view, _| view.names_unsent_work()));
@@ -4793,7 +4747,7 @@ fn a_dispatched_setting_change_retires_the_note_over_a_put_back_prompt(cx: &mut 
 ///
 /// Spec: on an agent advertising settings, `a` and `b` sent while idle and cut off by a reconnect whose snapshot holds
 /// neither put `a` back under the unconfirmed note counting 1 more. `/model carbon` over it and Enter leave the note
-/// `1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).`, still naming unsent work;
+/// `1 prompt, never sent, is in the prompt history (Up).`, still naming unsent work;
 /// `/effort high` and Enter leave that note as it was.
 #[gpui::test]
 fn a_setting_change_that_empties_the_editor_keeps_the_count_of_prompts_left_in_the_history(
@@ -4824,8 +4778,7 @@ fn a_setting_change_that_empties_the_editor_keeps_the_count_of_prompts_left_in_t
         "the premise: the note puts one back and counts the other"
     );
 
-    let others =
-        "1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).";
+    let others = "1 prompt, never sent, is in the prompt history (Up).";
     h.replace_and_enter("/model carbon");
     assert_eq!(h.sent(), [set_config("model", "carbon")]);
     assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(others));
@@ -5122,8 +5075,7 @@ fn a_paste_over_a_walked_command_name_keeps_the_count(cx: &mut TestAppContext, p
         Some(pasted),
         "the premise: the paste replaced the entry with {pasted:?}"
     );
-    let others =
-        "1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).";
+    let others = "1 prompt, never sent, is in the prompt history (Up).";
     assert_eq!(
         h.label_in_the_next_frame(NOTE_ID).as_deref(),
         Some(others),
@@ -5140,7 +5092,7 @@ fn a_paste_over_a_walked_command_name_keeps_the_count(cx: &mut TestAppContext, p
 /// Spec: with the escaped command advertised and a prompt running it in the transcript, `a` and `b` sent while idle and
 /// cut off by a reconnect put `a` back under the unconfirmed note counting 1 more. Up reaches the transcript's entry;
 /// select all and a paste of that same text leave it as it was, and the next frame's note reads
-/// `1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).`, still naming unsent work.
+/// `1 prompt, never sent, is in the prompt history (Up).`, still naming unsent work.
 #[gpui::test]
 fn an_unchanged_paste_over_a_walked_command_name_keeps_the_count_of_prompts_left_in_the_history(
     cx: &mut TestAppContext,
@@ -5253,7 +5205,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one(cx: &mut 
         Vec::new(),
     ));
     assert!(h.read(|view, _| view.chips().is_empty()));
-    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert_eq!(h.read(|view, _| view.sending()), None);
     assert!(!h.has_element(NOTE_ID), "a delivered prompt gets no note");
     assert!(h.sent().is_empty(), "nothing is resent");
 }
@@ -5300,22 +5252,10 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one(cx: &mut Test
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
-/// Why: a reattach to another run (a Restart) drops a cut-off prompt the new run's snapshot does not account for and
-/// names it, rather than handing it back under a note that would not say a different run would take it (R-A70GF). It
-/// first asks whether the snapshot shows the prompt delivered or held; asked by text alone, an empty earlier prompt of
-/// other files in the new run's transcript made a prompt of files alone look accounted for, and it was settled as
-/// delivered instead of named. The note named such a prompt by its empty first line, so it ended blank and named
-/// nothing; it names the prompt by its file now (`with_prompt`).
-///
-/// Spec: with `Cargo.toml` uploaded to host path `/srv/up/Cargo-2.toml` and no text, Enter sends a prompt of the file
-/// alone. A reattach to another run, starting, whose transcript ends with an empty prompt carrying
-/// `/srv/up/Cargo.toml`, drops it: the note says the agent restarted before confirming it and names it by its chip's
-/// name, `Cargo.toml` (not the host's `Cargo-2.toml`), and asks for the file again, since the prompt history keeps only
-/// text. The editor holds no chip, and nothing is resent.
+/// A historical attachment without an ID cannot stand in for a newer upload with the same name.
+/// When the recent record rules the newer prompt out, restore the chip with its own path.
 #[gpui::test]
-fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlier_one(
-    cx: &mut TestAppContext,
-) {
+fn a_restart_hands_back_the_matching_file_by_prompt_id(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
@@ -5342,14 +5282,10 @@ fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlie
     ));
 
     assert_eq!(
-        test_support::label(h.cx, NOTE_ID),
-        Some(
-            "The agent restarted before confirming this prompt (re-attach its 1 file): Cargo.toml"
-                .to_owned()
-        ),
-        "the note names the cut-off prompt by its file"
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT)
     );
-    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/Cargo-2.toml"]);
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
@@ -5380,7 +5316,7 @@ fn a_prompt_the_supervisor_holds_shows_as_queued(cx: &mut TestAppContext) {
         ),
         &["deploy it"],
     ));
-    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert_eq!(h.read(|view, _| view.sending()), None);
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
     assert!(!h.has_element(NOTE_ID), "no unsent note");
     let (texts, labels) = h.painted();
@@ -5414,14 +5350,8 @@ fn a_prompt_the_supervisor_holds_shows_as_queued(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
 }
 
-/// Why: R-A70GF settles a prompt cut off by a reattach against the next snapshot, once the attachment is live. A
-/// catch-up's snapshot and its end can reach the view in different deliveries; if the agent has exited, the queue is
-/// dropped and the first unsent prompt named, and doing that before the snapshot settled the prompt would name one the
-/// snapshot shows delivered as never sent.
-///
-/// Spec: a prompt sent while idle, then a reattach whose snapshot ends with its `UserPrompt` and the agent's exit,
-/// delivered alone, and the end of the catch-up in a later delivery, leaves no unsent note, no `sending…` slot and an
-/// empty editor.
+/// The snapshot can show the agent's exit before replay is over. A saved send
+/// must leave no warning even if the end marker arrives in a later delivery.
 #[gpui::test]
 fn a_delivered_prompt_is_not_named_unsent_when_the_catch_up_ends_late(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -5452,29 +5382,85 @@ fn a_delivered_prompt_is_not_named_unsent_when_the_catch_up_ends_late(cx: &mut T
     settle(h.cx);
     test_support::redraw(h.cx);
     assert!(!h.has_element(NOTE_ID), "no unsent note");
-    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert_eq!(h.read(|view, _| view.sending()), None);
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
 }
 
-/// Why: R-A70GF. Once an agent has ended, or can take no more prompts, nothing can reach it, so prompts still on their
-/// way would show `sending…` forever. They go, and no copy of their text is kept, so the note is all that is left of
-/// them. Naming only the first let the user believe that it was the only one lost. The host names those it held itself.
-///
-/// Spec: with `first` and `second` sent during a turn and unanswered, the agent's exit, its failure and the loss of its
-/// session each drop both and send nothing more. The note says, in the words for its cause, that one more was lost with
-/// `first`, before it names `first`. Neither prompt is in the prompt history.
+/// Repeating a possibly delivered prompt can run it twice. Even when the first two prompts were
+/// refused, the note must warn about the third beside a new draft and beside a restored prompt.
 #[gpui::test]
-fn the_agent_ending_drops_the_queue_and_counts_the_lost_prompts(cx: &mut TestAppContext) {
+fn a_refusal_cannot_hide_possible_delivery_after_reconnect(cx: &mut TestAppContext) {
+    for draft in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.submit("first");
+        h.submit("second");
+        h.submit("last");
+        if draft {
+            h.type_in("draft");
+        }
+        h.refuse("first");
+        h.refuse("second");
+        assert_eq!(h.in_flight(), ["last"]);
+        let editor = if draft { "draft" } else { "first" };
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(editor));
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach_after_eviction(snapshot(Vec::new(), turn_one(), Vec::new()));
+        let note = test_support::label(h.cx, NOTE_ID).unwrap();
+        if draft {
+            assert_eq!(
+                note,
+                "1 of 2 other prompts may have been delivered. Rejected by the host (Up recalls them): first"
+            );
+        } else {
+            assert_eq!(
+                note,
+                "The host rejected this prompt. It's back in the editor. 2 more (1 possibly delivered) came back to the prompt history (Up)."
+            );
+        }
+        app.quit();
+    }
+}
+
+/// A file-only prompt has no words to recall. If it follows a refusal and the run closes,
+/// the note must still count its file and flag possible delivery without offering either action.
+#[gpui::test]
+fn a_closed_note_counts_a_later_file_only_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.submit("first");
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    keys(h.cx, "enter");
+    h.type_in("draft");
+    h.refuse("first");
+    assert_eq!(h.in_flight(), [""]);
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    assert!(!h.has_element(COMPOSER_ID));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("1 other prompt may have been delivered. Rejected by the host (1 file total): first")
+    );
+}
+
+/// After an exit or setup failure the host might never answer. Preserve both unconfirmed prompts
+/// for recall and name the first with a count, without offering Up on a closed surface.
+#[gpui::test]
+fn the_agent_ending_keeps_unconfirmed_prompts_and_counts_them(cx: &mut TestAppContext) {
     let exited = DirectAgentOutput::Exited {
         code: Some(0),
         signal: None,
     };
-    let ended = "The agent ended, so this prompt and 1 more were lost: first";
-    let closed = "The agent cannot take prompts, so this one and 1 more were lost: first";
-    for (cause, words) in [
-        (exited, ended),
-        (phase_changed(DirectAgentPhase::Failed), closed),
-        (phase_changed(DirectAgentPhase::SessionLost), closed),
+    for cause in [
+        exited,
+        phase_changed(DirectAgentPhase::Failed),
+        phase_changed(DirectAgentPhase::SessionLost),
     ] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
@@ -5487,27 +5473,30 @@ fn the_agent_ending_drops_the_queue_and_counts_the_lost_prompts(cx: &mut TestApp
         h.send(cause);
         assert!(h.in_flight().is_empty());
         assert!(h.sent().is_empty());
-        let (_, labels) = h.painted();
-        assert!(labels.iter().any(|label| label == words), "{labels:?}");
+        let note = test_support::label(h.cx, NOTE_ID).unwrap();
+        assert!(
+            note.starts_with(POSSIBLE_TEXT)
+                && note.contains("1 other prompt")
+                && note.ends_with(": first")
+                && !note.contains("Up"),
+            "{note:?}"
+        );
+
         // The other tests' "no unsent note" checks look for the note's element; this is where that check is seen to
         // find a note that is drawn, so a renamed id cannot leave them passing while they test nothing.
         assert!(
             h.has_element(NOTE_ID),
             "the note is found by its element id"
         );
-        assert_eq!(h.history(), Vec::<String>::new());
+        assert_eq!(h.history(), ["first", "second"]);
         app.quit();
     }
 }
 
-/// Why: R-A70GF. The count says how many prompts are gone for good. One that came back earlier is in the prompt
-/// history, so counting it as lost would tell the user to write again what they still have.
-///
-/// Spec: with the pane hidden, so that nothing can go back in the editor, `first` and `second` are refused while
-/// `third` is on its way, and the agent then exits. The note names `first`, which was waiting to go back in the editor,
-/// and counts one lost, not two. The prompt history has `second` alone.
+/// When two refusals and the agent's exit precede a draw there is no editor to receive the
+/// oldest prompt. Its text, the later refusal and the unanswered send all survive under one note.
 #[gpui::test]
-fn the_count_of_lost_prompts_leaves_out_one_in_the_prompt_history(cx: &mut TestAppContext) {
+fn the_count_on_exit_includes_prompts_already_in_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
     h.choose();
@@ -5532,11 +5521,16 @@ fn the_count_of_lost_prompts_leaves_out_one_in_the_prompt_history(cx: &mut TestA
     });
     h.show(true);
     h.present();
-    assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some("The agent ended, so this prompt and 1 more were lost: first")
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert!(
+        note.contains("2 other prompts") && !note.contains("Up"),
+        "{note:?}"
     );
-    assert_eq!(h.history(), ["second"]);
+    let history = h.history();
+    for expected in ["first", "second", "third"] {
+        assert!(history.iter().any(|text| text == expected), "{history:?}");
+    }
+
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
@@ -5545,7 +5539,7 @@ fn the_count_of_lost_prompts_leaves_out_one_in_the_prompt_history(cx: &mut TestA
 /// brings the editor back, and the offer is true again then.
 ///
 /// Spec: `review these`, sent with a file, is refused beside the draft `draft`; the note offers Up and asks for the
-/// file again. The agent's exit leaves the note with neither. A Restart that draws the editor again brings both back.
+/// file again. The agent's exit keeps the file count without either offer. A Restart brings both offers back.
 /// Separately, `first` with a file and `second` are cut off by a Restart whose own session is lost: the note names
 /// `first` and counts one more, with neither offer.
 #[gpui::test]
@@ -5575,7 +5569,7 @@ fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut Test
         assert!(!h.has_element(COMPOSER_ID), "the premise: no editor");
         assert_eq!(
             test_support::label(h.cx, NOTE_ID).as_deref(),
-            Some("Rejected by the host: review these")
+            Some("Rejected by the host (1 file): review these")
         );
         h.fake().drop_proven_link();
         settle(h.cx);
@@ -5597,9 +5591,13 @@ fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut Test
     settle(h.cx);
     h.attach(another_run(DirectAgentPhase::SessionLost));
     assert!(!h.has_element(COMPOSER_ID), "the premise: no editor");
-    assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some("The agent restarted before confirming this prompt, and 1 more came back: first")
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert!(
+        note.ends_with(": first")
+            && note.contains("1 other prompt")
+            && !note.contains("Up")
+            && !note.contains("re-attach"),
+        "{note:?}"
     );
 }
 
@@ -5912,6 +5910,80 @@ fn a_second_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
     assert!(shows(&mut h, "the first"), "the first one's text stays");
     assert!(!shows(&mut h, "the second"), "nothing of the second");
     h.restart_after(1, RUNGS[0]);
+}
+
+/// ReplayIdle is a local timeout. A slow host can still be sending the record that proves a
+/// prompt arrived. Until its final part, neither going live nor putting the prompt back is safe.
+#[gpui::test]
+fn replay_idle_still_waits_for_the_whole_prompt_record(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("mine");
+    assert_eq!(h.sent(), [send_prompt("mine")]);
+    let id = h.id_of("mine");
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().output(cut(snapshot(Vec::new(), None, Vec::new())));
+    let batch = |last, record| DirectAgentOutput::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: 2,
+        record,
+        undelivered: Vec::new(),
+        last,
+    };
+    let sent = |prompt_id| PromptEntry {
+        prompt_id,
+        state: PromptState::Sent,
+        read: true,
+        saved: true,
+    };
+    h.fake().output(batch(false, vec![sent("another".into())]));
+    h.fake().replay_idle();
+    h.present();
+    assert!(!h.read(|v, _| v.is_live()));
+    assert_eq!(h.fake().phase(), FakePhase::Attached);
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|v, cx| v.draft(cx)).unwrap_or_default(), "");
+    h.fake().output(batch(true, vec![sent(id)]));
+    h.present();
+    assert!(h.read(|v, _| v.is_live()));
+    assert_eq!(h.draft_text(), "");
+    assert!(h.in_flight().is_empty());
+    assert!(!h.has_element(NOTE_ID));
+    assert!(h.sent().is_empty());
+}
+
+/// A live event or explicit end marker promises no more catch-up data. Before the record ends
+/// that's a protocol failure. An idle timeout can precede the marker on a slow connection.
+/// The timeout alone must leave the attachment open, and the marker must still restart it.
+#[gpui::test]
+fn neither_live_events_nor_replay_complete_can_overtake_the_prompt_record(cx: &mut TestAppContext) {
+    for (marker, idle) in [(false, false), (true, false), (true, true)] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.fake().attach();
+        h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+        settle(h.cx);
+        assert_eq!(h.fake().phase(), FakePhase::Attached);
+        assert!(!h.read(|v, _| v.is_live()));
+        if idle {
+            h.fake().replay_idle();
+            settle(h.cx);
+            assert_eq!(h.fake().phase(), FakePhase::Attached);
+            assert!(!h.read(|v, _| v.is_live()));
+        }
+        if marker {
+            h.fake().replay_complete();
+        } else {
+            h.fake().output(user_prompt("too early"));
+        }
+        settle(h.cx);
+        assert!(h.fake().received().contains(&FakeDirectAgentRequest::Close));
+        h.restart_after(1, RUNGS[0]);
+        app.quit();
+    }
 }
 
 /// Why: the marker says that the catch-up is complete, which it can't be before its snapshot. Taken at its word, the view
@@ -7089,7 +7161,7 @@ fn reattach_undrawn(h: &mut Harness<'_>, snapshot: DirectAgentOutput) {
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
-    h.fake().output(snapshot);
+    deliver(&mut h.fake(), snapshot);
     h.fake().replay_complete();
     settle(h.cx);
     assert!(
@@ -7643,8 +7715,11 @@ fn the_guard_starts_over_when_the_reconnect_card_goes(cx: &mut TestAppContext) {
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
-    h.fake()
-        .output(snapshot(Vec::new(), turn_one(), vec![ask.clone()]));
+
+    deliver(
+        &mut h.fake(),
+        snapshot(Vec::new(), turn_one(), vec![ask.clone()]),
+    );
     h.present();
     assert!(
         h.read(|view, _| view.reconnecting() && view.rendered_request() == Some(&ask)),
@@ -8748,11 +8823,10 @@ impl CutOff<'_> {
                 .as_mut()
                 .expect("the pane opened the session's stream");
             agent.attach();
-            agent.output(snapshot(
-                Vec::new(),
-                turn_one(),
-                vec![three_way_ask("r1", None)],
-            ));
+            deliver(
+                agent,
+                snapshot(Vec::new(), turn_one(), vec![three_way_ask("r1", None)]),
+            );
             agent.replay_complete();
         }
         settle(window.cx);
@@ -10325,10 +10399,11 @@ fn a_note_offers_up_only_for_the_messages_that_had_text(cx: &mut TestAppContext)
     assert_eq!(
         super::view::more_unsent_text(
             HandedBack::Retracted,
-            More {
+            Counts {
                 count: 2,
                 with_text: 0,
                 why: None,
+                possible: 0,
                 files: 2
             },
             false
@@ -10338,10 +10413,11 @@ fn a_note_offers_up_only_for_the_messages_that_had_text(cx: &mut TestAppContext)
     assert_eq!(
         super::view::more_unsent_text(
             HandedBack::Refused,
-            More {
+            Counts {
                 count: 3,
                 with_text: 2,
                 why: None,
+                possible: 0,
                 files: 4
             },
             true
@@ -11643,14 +11719,22 @@ fn a_clear_during_a_voice_upload_leaves_the_prompt_in_the_draft(cx: &mut TestApp
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
-    for reattached in [false, true] {
+    for (conversation, reattached) in [(1, false), (2, true)] {
         let upload = h.voice_upload("Listen");
         h.submit("/clear");
         assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
-        if reattached {
+        let opened = |h: &mut Harness<'_>| {
+            let DirectAgentOutput::Snapshot(mut next) = snapshot(Vec::new(), None, Vec::new())
+            else {
+                unreachable!()
+            };
+            next.conversation = conversation;
             h.fake().drop_proven_link();
             settle(h.cx);
-            h.attach(snapshot(Vec::new(), None, Vec::new()));
+            h.attach(DirectAgentOutput::Snapshot(next));
+        };
+        if reattached {
+            opened(&mut h);
         }
         upload.answer(Ok("/srv/one.wav".into()));
         h.present();
@@ -11658,12 +11742,19 @@ fn a_clear_during_a_voice_upload_leaves_the_prompt_in_the_draft(cx: &mut TestApp
         assert_eq!(h.kept_recording(), None);
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Listen"));
         assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+        // Enter is explicit consent to send the recording. Wait for the new conversation so
+        // the send reaches the host immediately in both cases.
+        if !reattached {
+            opened(&mut h);
+        }
         keys(h.cx, "enter");
         assert_eq!(
             h.sent(),
             [recorded_prompt("Listen", "/srv/one.wav", Some(0..6))]
         );
-        h.stop_newest();
+        h.send_ours(user_prompt("Listen"));
+        h.send(turn_one_started());
+        h.send(turn_one_done());
     }
 
     let upload = h.voice_upload("Listen");
@@ -14050,11 +14141,10 @@ fn output_just_before_a_reattachs_snapshot_is_still_counted(cx: &mut TestAppCont
         fake.output(three_line_notice());
         fake.drop_proven_link();
         fake.attach();
-        fake.output(snapshot(
-            vec![long_reply(100), three_line_notice()],
-            None,
-            Vec::new(),
-        ));
+        deliver(
+            &mut fake,
+            snapshot(vec![long_reply(100), three_line_notice()], None, Vec::new()),
+        );
         fake.replay_complete();
     }
     settle(h.cx);
@@ -20045,7 +20135,10 @@ fn a_clear_with_something_in_the_way_keeps_the_draft(cx: &mut TestAppContext) {
         snapshot.pending = Some(PendingChange { id: 5, kind });
         DirectAgentOutput::Snapshot(snapshot)
     };
-    let setting_up = PendingKind::Clear { can_give_up: false };
+    let setting_up = PendingKind::Clear {
+        can_give_up: false,
+        named: true,
+    };
     let asking = |turn| snapshot(Vec::new(), turn, vec![three_way_ask("r1", None)]);
     let ends = |restart, waiting| ClearObstacle::SettingUp { restart, waiting };
     let cases = [
@@ -20069,7 +20162,13 @@ fn a_clear_with_something_in_the_way_keeps_the_draft(cx: &mut TestAppContext) {
         ),
         (
             "a clear",
-            changing(PendingKind::Clear { can_give_up: true }, idle()),
+            changing(
+                PendingKind::Clear {
+                    can_give_up: true,
+                    named: false,
+                },
+                idle(),
+            ),
             ClearObstacle::Clearing,
         ),
         (
@@ -20124,8 +20223,76 @@ fn a_clear_with_something_in_the_way_keeps_the_draft(cx: &mut TestAppContext) {
     }
 }
 
-/// Why: R-QHC43, R-1RGP7. The host's refusal of a prompt can be lost, and the prompt then reads as on its way until the
-/// next reattach. If the app went by that alone, `/clear` would be refused for a prompt no key can settle.
+/// A second clear must stay in the editor even before the host reports the first one pending.
+/// Otherwise the second one's refusal would end the first one's hold on subsequent prompts.
+#[gpui::test]
+fn a_second_clear_is_refused_before_the_host_answers_the_first(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert_eq!(h.draft_text(), "");
+
+    h.submit("/clear");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "/clear");
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID),
+        Some(clear_refused(ClearObstacle::Clearing.reason()))
+    );
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.draft_text(), "");
+    h.submit("for the new conversation");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.in_flight(), ["for the new conversation"]);
+}
+
+/// Another sender can fill the queue during a clear. The app must explain why it gave a held prompt back
+/// without claiming the host rejected a prompt that never went over the wire.
+#[gpui::test]
+fn a_full_queue_after_clear_explains_why_the_app_never_sent_the_prompt(cx: &mut TestAppContext) {
+    use super::view::QUEUE_FULL_TEXT;
+    use farhelm_proto::direct_agent::DIRECT_AGENT_MAX_QUEUED_PROMPTS;
+
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.submit("mine");
+    assert_eq!(h.in_flight(), ["mine"]);
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "");
+
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    let DirectAgentOutput::Snapshot(mut next) = snapshot(Vec::new(), turn_one(), Vec::new()) else {
+        unreachable!()
+    };
+    next.conversation = 1;
+    let queued: Vec<_> = (0..DIRECT_AGENT_MAX_QUEUED_PROMPTS)
+        .map(|n| format!("other {n}"))
+        .collect();
+    let texts: Vec<_> = queued.iter().map(String::as_str).collect();
+    h.attach(holding(DirectAgentOutput::Snapshot(next), &texts));
+    assert_eq!(h.held(), queued);
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "mine");
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT)
+    );
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(QUEUE_FULL_TEXT)
+    );
+}
+
+/// Why: R-QHC43. A stop can still be on its way when the user asks to clear.
+/// The host decides whether the work has stopped by the time it gets the command.
 ///
 /// Spec: right after `mine` goes to an idle agent, `/clear` is refused as busy. Escape asks to stop `mine`, and with
 /// nothing heard of it `/clear` goes out.
@@ -20299,17 +20466,17 @@ fn a_send_before_clear_that_a_reconnect_finds_held_is_settled(cx: &mut TestAppCo
     settle(h.cx);
     h.attach_ours(holding(snapshot(Vec::new(), None, Vec::new()), &["same"]));
     assert!(h.in_flight().is_empty());
-    assert!(!h.has_element(UNCERTAIN_ID));
+    assert!(!h.has_element(NOTE_ID));
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
     let held = format!("same{}", super::view::HELD_SUFFIX);
     assert!(h.painted().1.contains(&held));
     assert!(h.sent().is_empty());
 }
 
-/// A clear can account for a missing send. Restoring it to an empty editor would invite sending it again.
-/// The exception belongs to that one send, so the next send of the same text still gets ordinary recovery.
+/// A clear can remove a transcript row but cannot hide a recent acceptance from the record.
+/// The absent send comes back once, even though the conversation changed.
 #[gpui::test]
-fn clear_leaves_a_missing_send_out_of_an_empty_editor(cx: &mut TestAppContext) {
+fn a_missing_send_before_clear_comes_back_from_a_recent_record(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
@@ -20321,21 +20488,13 @@ fn clear_leaves_a_missing_send_out_of_an_empty_editor(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     h.fake().drop_proven_link();
     settle(h.cx);
-    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    let DirectAgentOutput::Snapshot(mut next) = snapshot(Vec::new(), None, Vec::new()) else {
+        unreachable!()
+    };
+    next.conversation = 1;
+    h.attach(DirectAgentOutput::Snapshot(next));
     assert!(h.read(|view, _| view.sending().is_none()));
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-    assert_eq!(
-        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-        Some("Not sure if this prompt went through before /clear: same")
-    );
-    assert!(h.sent().is_empty());
-    assert!(h.editor_focused());
-    h.submit("same");
-    assert_eq!(h.sent(), [send_prompt("same")]);
-    h.fake().drop_proven_link();
-    settle(h.cx);
-    h.attach(snapshot(Vec::new(), None, Vec::new()));
-    assert!(!h.has_element(UNCERTAIN_ID));
+
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("same"));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
@@ -20344,15 +20503,8 @@ fn clear_leaves_a_missing_send_out_of_an_empty_editor(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
 }
 
-/// Why: the uncertainty note is the only trace of a send before `/clear` that a reconnect cannot account for, since the
-/// clear keeps it out of the editor (R-ATSYP, R-A70GF), so it must say which prompt it means. A review found it naming
-/// the prompt by its first line alone: a prompt of attachments alone, or one starting with a blank line, left the note
-/// ending in a bare dash. This test and the next pin the two shapes.
-///
-/// Spec: with `Cargo.toml` uploaded to host path `/srv/up/Cargo-2.toml` and no text, Enter sends a prompt of the file
-/// alone; `/clear` is dispatched and the link drops before either is answered. A reattach to a snapshot without the
-/// prompt names it as uncertain by the file's name as its chip showed it, `Delivery uncertain for the prompt before
-/// /clear — Cargo.toml`, leaves the editor empty and sends nothing.
+/// Once enough messages have gone by to evict the send, an absent ID proves nothing.
+/// The warning must name the original chip even if the upload changed the file name.
 #[gpui::test]
 fn an_uncertain_send_of_attachments_alone_is_named_by_its_file(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -20366,22 +20518,22 @@ fn an_uncertain_send_of_attachments_alone_is_named_by_its_file(cx: &mut TestAppC
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     h.fake().drop_proven_link();
     settle(h.cx);
-    h.attach(snapshot(Vec::new(), None, Vec::new()));
-    assert_eq!(
-        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-        Some("Not sure if this prompt went through before /clear: Cargo.toml")
+    h.attach_after_eviction(snapshot(Vec::new(), None, Vec::new()));
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert!(
+        note.starts_with(POSSIBLE_TEXT)
+            && note.ends_with(": Cargo.toml")
+            && note.contains("1 file"),
+        "{note:?}"
     );
+
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
     assert!(h.read(|view, _| view.chips().is_empty()));
     assert!(h.sent().is_empty());
 }
 
-/// Why: the companion of the test above for a prompt whose text starts with a blank line (Shift+Enter first): its first
-/// line is empty, so the note named nothing though the prompt has words.
-///
-/// Spec: Shift+Enter, then `deploy it` and Enter, sends `\ndeploy it`; `/clear` is dispatched and the link drops before
-/// either is answered. A reattach to a snapshot without the prompt names it as uncertain by its first line that is not
-/// blank, `Delivery uncertain for the prompt before /clear — deploy it`, and sends nothing.
+/// If the record cannot decide and the first line is blank, the warning still needs to
+/// identify the message by its words. Leave it under Up for the user to decide.
 #[gpui::test]
 fn an_uncertain_send_starting_with_a_blank_line_is_named_by_its_words(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -20395,20 +20547,20 @@ fn an_uncertain_send_starting_with_a_blank_line_is_named_by_its_words(cx: &mut T
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     h.fake().drop_proven_link();
     settle(h.cx);
-    h.attach(snapshot(Vec::new(), None, Vec::new()));
-    assert_eq!(
-        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-        Some("Not sure if this prompt went through before /clear: deploy it")
+    h.attach_after_eviction(snapshot(Vec::new(), None, Vec::new()));
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert!(
+        note.starts_with(POSSIBLE_TEXT) && note.ends_with(": deploy it"),
+        "{note:?}"
     );
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "\ndeploy it");
+
     assert!(h.sent().is_empty());
 }
 
-/// Why: the note that a prompt sent before `/clear` may not have gone is the only trace of that prompt, since the clear
-/// keeps it out of the editor. A setting change sends no prompt and settles none, so it must leave the note (R-A70GF);
-/// a successful `/model` used to clear it along with the last refusal.
-///
-/// Spec: with "same" sent, `/clear` dispatched and the link dropping before either echo, a reattach to an empty snapshot
-/// names "same" as uncertain. `/model carbon` and Enter then send the setting, and the uncertainty note still names it.
+/// Changing a setting settles no prompt. A warning about a message outside the record's
+/// window must still name it after the setting change.
 #[gpui::test]
 fn a_setting_change_keeps_the_note_about_a_send_before_clear(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -20425,23 +20577,22 @@ fn a_setting_change_keeps_the_note_about_a_send_before_clear(cx: &mut TestAppCon
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     h.fake().drop_proven_link();
     settle(h.cx);
-    h.attach(advertising(
+    h.attach_after_eviction(advertising(
         snapshot(Vec::new(), None, Vec::new()),
         settings(),
     ));
-    let uncertain = "Not sure if this prompt went through before /clear: same";
-    assert_eq!(
-        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-        Some(uncertain),
-        "the premise: the reattach names the send as uncertain"
+    let uncertain = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert!(
+        uncertain.starts_with(POSSIBLE_TEXT) && uncertain.ends_with(": same"),
+        "{uncertain:?}"
     );
 
     h.type_in("/model carbon");
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [set_config("model", "carbon")]);
     assert_eq!(
-        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-        Some(uncertain),
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(uncertain.as_str()),
         "the setting change left the note"
     );
 }
@@ -20694,6 +20845,9 @@ fn an_uncertain_send_stays_visible_beside_an_upload_failure() {
         h.submit("second");
         assert_eq!(h.sent(), [send_prompt("second")]);
         h.stop_newest();
+        let first = h.sent_ids[0].clone();
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [stop_prompt(&first, Some(IfWaiting::TakeBack))]);
         h.attach_file(real_file(), "/srv/keep");
         h.fail_upload();
         assert!(h.editor_focused());
@@ -20702,16 +20856,20 @@ fn an_uncertain_send_stays_visible_beside_an_upload_failure() {
         h.type_in("next");
         h.fake().drop_proven_link();
         settle(h.cx);
-        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.attach_after_eviction(snapshot(Vec::new(), None, Vec::new()));
         h.resize(230.);
         assert!(h.editor_focused());
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("next"));
         assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
         assert!(h.sent().is_empty());
-        assert_eq!(
-            test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-            Some("Not sure if this prompt went through before /clear: /evil<U+202E>cmd")
+        let note = test_support::label(h.cx, NOTE_ID).unwrap();
+        assert!(
+            note.starts_with(POSSIBLE_TEXT)
+                && note.contains("1 other prompt")
+                && note.ends_with(": /evil<U+202E>cmd"),
+            "{note:?}"
         );
+
         assert!(
             test_support::label(h.cx, STRIP_ID)
                 .unwrap()
@@ -20719,7 +20877,7 @@ fn an_uncertain_send_stays_visible_beside_an_upload_failure() {
         );
         let nodes = test_support::frame(h.cx);
         let mut end = px(0.);
-        for id in [STRIP_ID, UNCERTAIN_ID, "direct-agent-chip-0", COMPOSER_ID] {
+        for id in [STRIP_ID, NOTE_ID, "direct-agent-chip-0", COMPOSER_ID] {
             let bounds = nodes
                 .iter()
                 .find(|node| node.element_id.as_deref() == Some(id))
@@ -21994,7 +22152,7 @@ fn going_live_retires_a_clear_refused_during_the_first_catch_up(cx: &mut TestApp
         Some(NOT_CONNECTED_TEXT),
         "the premise: refused while connecting"
     );
-    h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+    deliver(&mut h.fake(), snapshot(Vec::new(), None, Vec::new()));
     h.fake().replay_complete();
     h.present();
     assert!(
@@ -24791,7 +24949,7 @@ fn a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it(cx: &mut
 /// Spec: with the agent advertising its own `clear`, `/cl` lists the built-in `/clear` row (highlighted) and the
 /// agent's `clear` row, both with their own row ids. Down, Tab leaves `/clear` in the editor with the menu still open on
 /// the agent's row, and Enter sends the prompt `/clear`. Typing `/clear` highlights the built-in, and Enter sends
-/// `NewConversation`; so does `/clear` with the menu closed by Escape.
+/// `NewConversation`. Once that clear fails, Enter with the menu closed by Escape sends another `NewConversation`.
 #[gpui::test]
 fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24832,6 +24990,7 @@ fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut
     );
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.fail_clear(1);
     h.type_in("/clear");
     keys(h.cx, "escape");
     assert!(!h.menu_open(), "the premise: Escape closed the menu");
@@ -24927,6 +25086,12 @@ fn tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does(cx: &mut Test
 
     // Editing the name ends the completion for good: the same text typed back is the user's own.
     h.stop_newest();
+    // Each fresh press gets one older command. The very first send, "keep", was stopped at setup.
+    for index in (1..h.sent_ids.len() - 1).rev() {
+        let id = h.sent_ids[index].clone();
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [stop_prompt(&id, Some(IfWaiting::TakeBack))]);
+    }
     h.type_in("/cl");
     keys(h.cx, "down tab backspace backspace");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
@@ -25383,6 +25548,21 @@ fn a_view_made_again_forgets_a_completion_the_user_replaced(cx: &mut TestAppCont
 const CLEAR_DESCRIPTION: &str = "Start a new conversation";
 
 impl Harness<'_> {
+    /// Let the next gesture exercise command selection. Until this clear ends, another built-in
+    /// clear is refused and the agent's command would be held for the new conversation.
+    fn fail_clear(&mut self, id: u64) {
+        self.send(DirectAgentOutput::PendingChanged {
+            pending: Some(PendingChange {
+                id,
+                kind: PendingKind::Clear {
+                    can_give_up: true,
+                    named: false,
+                },
+            }),
+        });
+        self.send(DirectAgentOutput::PendingChanged { pending: None });
+    }
+
     /// Escape stops the prompt just sent, as a user has to before `/clear`: the app lets `/clear` go past a prompt on
     /// its way only then (`clear_obstacle` in the view). The host's answer stays out, so the prompt still reads as on
     /// its way.
@@ -25509,7 +25689,7 @@ fn an_agent_clear_described_as_farhelms_is_told_apart_by_its_origin(cx: &mut Tes
 /// Spec: with the agent advertising its own `clear` first among its commands, described as Farhelm's, and `keep` sent,
 /// `/clear` highlights Farhelm's row, the first, and Enter with the menu open sends `NewConversation`. `/clear` typed
 /// again, the menu closed with Escape, and Enter sends `NewConversation` again. `/clear` typed once more, Down to the
-/// agent's row, and Enter sends the prompt `/clear` and no other input.
+/// agent's row, and Enter sends the prompt `/clear` and no other input. Each built-in clear fails before the next try.
 #[gpui::test]
 fn a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises(cx: &mut TestAppContext) {
     use super::slash::{Builtin, Entry};
@@ -25525,6 +25705,7 @@ fn a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises(cx: &mut Test
     );
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.fail_clear(1);
 
     h.type_in("/clear");
     keys(h.cx, "escape");
@@ -25535,6 +25716,7 @@ fn a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises(cx: &mut Test
         [(DirectAgentInput::NewConversation, true)],
         "with the menu closed the typed name is Farhelm's too"
     );
+    h.fail_clear(2);
 
     h.type_in("/clear");
     keys(h.cx, "down");
@@ -28602,7 +28784,7 @@ fn a_click_on_a_row_drawn_before_a_reattach_runs_nothing(cx: &mut TestAppContext
     let at = h.row_center("direct-agent-slash-clear");
     let (clicked, watch) = h.click_once_live(at);
     h.fake().attach();
-    h.fake().output(idle());
+    deliver(&mut h.fake(), idle());
     h.fake().replay_complete();
     settle(h.cx);
     drop(watch);
@@ -28643,7 +28825,7 @@ fn a_click_on_a_row_drawn_before_the_new_snapshot_runs_nothing(cx: &mut TestAppC
     );
     let at = h.row_center("direct-agent-slash-clear");
     let (clicked, watch) = h.click_once_live(at);
-    h.fake().output(idle());
+    deliver(&mut h.fake(), idle());
     h.fake().replay_complete();
     settle(h.cx);
     drop(watch);
@@ -28676,7 +28858,7 @@ fn a_press_held_through_a_reattach_runs_nothing(cx: &mut TestAppContext) {
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
-    h.fake().output(idle());
+    deliver(&mut h.fake(), idle());
     h.fake().replay_complete();
     test_support::show_next_frame(h.cx);
     assert!(
@@ -28729,7 +28911,7 @@ fn a_click_on_a_row_drawn_before_a_fault_restart_runs_nothing(cx: &mut TestAppCo
     assert!(ASK_GUARD < Duration::from_millis(RUNGS[0]));
     h.restart_after(1, RUNGS[0]);
     h.fake().attach();
-    h.fake().output(idle());
+    deliver(&mut h.fake(), idle());
     h.fake().replay_complete();
     settle(h.cx);
     drop(watch);
@@ -28998,7 +29180,7 @@ fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
     test_support::show_next_frame(h.cx);
     let before = h.read(|view, _| view.connection());
     h.fake().attach();
-    h.fake().output(working());
+    deliver(&mut h.fake(), working());
     h.fake().replay_complete();
     settle(h.cx);
     // The harness has drawn by now; the key is what makes GPUI draw early in the app.
@@ -29039,7 +29221,7 @@ fn a_click_begun_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContext
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
-    h.fake().output(working());
+    deliver(&mut h.fake(), working());
     h.present();
     assert!(
         h.read(|view, _| view.reconnecting() && view.connection() != before),
@@ -29179,7 +29361,7 @@ fn enter_on_clear_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut Tes
         test_support::show_next_frame(h.cx);
         let before = h.read(|view, _| view.connection());
         h.fake().attach();
-        h.fake().output(idle());
+        deliver(&mut h.fake(), idle());
         h.fake().replay_complete();
         settle(h.cx);
         assert!(
@@ -29205,7 +29387,7 @@ fn the_note_about_an_unseen_conversation_goes_when_the_agent_exits(cx: &mut Test
     h.fake().drop_proven_link();
     test_support::show_next_frame(h.cx);
     h.fake().attach();
-    h.fake().output(working());
+    deliver(&mut h.fake(), working());
     h.fake().replay_complete();
     settle(h.cx);
     h.assert_enter_clears_nothing(ready);
@@ -29234,7 +29416,7 @@ fn enter_on_clear_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContex
         h.fake().drop_proven_link();
         settle(h.cx);
         h.fake().attach();
-        h.fake().output(idle());
+        deliver(&mut h.fake(), idle());
         h.present();
         assert!(
             h.read(|view, _| view.reconnecting() && view.connection() != before),
@@ -29267,7 +29449,7 @@ fn a_frame_covered_before_it_went_up_does_not_let_clear_run(cx: &mut TestAppCont
         h.fake().drop_proven_link();
         test_support::show_next_frame(h.cx);
         h.fake().attach();
-        h.fake().output(idle());
+        deliver(&mut h.fake(), idle());
         h.fake().replay_complete();
         settle(h.cx);
         assert!(h.read(|view, _| view.is_live()), "the premise: drawn live");
@@ -29352,6 +29534,10 @@ fn a_click_after_a_reconnect_replaced_an_unshown_frame_runs_nothing(cx: &mut Tes
         None,
         "the callback for the frame the reconnect replaced admitted nothing"
     );
+    let DirectAgentOutput::Snapshot(snapshot) = idle() else {
+        unreachable!()
+    };
+    h.fake().output(saved_record(&snapshot));
     h.fake().replay_complete();
     settle(h.cx);
     assert!(
@@ -30952,24 +31138,17 @@ fn another_viewers_prompt_reads_sending_from_its_echo(cx: &mut TestAppContext) {
     assert!(h.activity_painted().starts_with(&moving("Working")));
 }
 
-/// Why: R-A70GF and R-F20D9. A warning used to end `Sending` because it could be a refusal. A refusal names its prompt
-/// now, so an ordinary notice says nothing about it, and the line must not stop over a prompt still on its way. After
-/// lost output the line claims only what new evidence shows. The loss proves nothing about the prompt, though, so
-/// everything else that waits for its fate has to stay as it was.
-///
-/// Spec: with a prompt on its way to an idle agent, a lost-output notice takes the line away with no animation
-/// held, and every other kind leaves it saying `Sending`. The `sending…` row stays either way, and Escape and Ctrl+C
-/// each still interrupt the turn the prompt may be about to start, as they do before the notice.
+/// Output loss concerns the agent's replies. No notice answers the send, so its activity line,
+/// row and ability to stop survive until the supervisor actually answers.
 #[gpui::test]
-fn only_lost_output_ends_sending_for_an_unsettled_prompt(cx: &mut TestAppContext) {
-    let ends = [
-        (NoticeKind::OutputLost, true),
-        (NoticeKind::Warning, false),
-        (NoticeKind::Error, false),
-        (NoticeKind::Info, false),
-        (NoticeKind::CheckoutPrep, false),
-    ];
-    for (kind, ended) in ends {
+fn no_notice_ends_sending_for_an_unsettled_prompt(cx: &mut TestAppContext) {
+    for kind in [
+        NoticeKind::OutputLost,
+        NoticeKind::Warning,
+        NoticeKind::Error,
+        NoticeKind::Info,
+        NoticeKind::CheckoutPrep,
+    ] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         h.attach(snapshot(Vec::new(), None, Vec::new()));
@@ -30978,43 +31157,25 @@ fn only_lost_output_ends_sending_for_an_unsettled_prompt(cx: &mut TestAppContext
         assert_eq!(h.sent(), [send_prompt("work")]);
         assert_eq!(h.activity_painted(), moving("Sending"), "the premise");
         h.notice(kind);
-        if ended {
-            assert!(h.idles(), "{kind:?}");
-        } else {
-            assert_eq!(h.activity_painted(), moving("Sending"), "{kind:?}");
-        }
-        assert_eq!(h.animates(), !ended, "{kind:?}");
+        assert_eq!(h.activity_painted(), moving("Sending"), "{kind:?}");
+        assert!(h.animates());
+
         assert_eq!(h.in_flight(), ["work"], "{kind:?}");
         assert!(
             h.painted().1.iter().any(|row| row == "work  sending…"),
             "{kind:?}"
         );
-        for key in ["escape", "ctrl-c"] {
-            keys(h.cx, key);
-            assert_eq!(
-                h.sent(),
-                [if key == "escape" {
-                    take_back_if_waiting()
-                } else {
-                    stop_prompt(SENT_ID, None)
-                }],
-                "{kind:?}, {key}"
-            );
-            assert_eq!(h.in_flight(), ["work"], "{kind:?}, {key}");
-        }
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [take_back_if_waiting()], "{kind:?}");
+        assert_eq!(h.in_flight(), ["work"], "{kind:?}");
         app.quit();
     }
 }
 
-/// Why: R-F20D9. The turn a prompt was sent for still comes after a gap in the agent's output, and the line must pick
-/// it up again. The prompt stays unsettled until then, and that must not silence the next prompt: for an agent that
-/// takes none mid-turn, the unsettled one makes the view guess that the next is bound for the queue.
-///
-/// Spec: for an agent that takes prompts mid-turn and one that doesn't, after lost output ended `Sending` a second
-/// prompt reads `Sending` again, whatever the view guessed about the queue, and lost output ends that too. The first
-/// prompt's echo then brings `Sending` back, and the turn's start keeps the motion.
+/// A gap in the agent's replies must not interrupt the sending indication or change which
+/// submissions the view expects to queue. Once the turn starts, show its work.
 #[gpui::test]
-fn motion_returns_after_lost_output(cx: &mut TestAppContext) {
+fn motion_continues_after_lost_output(cx: &mut TestAppContext) {
     for mid_turn in [true, false] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
@@ -31027,7 +31188,7 @@ fn motion_returns_after_lost_output(cx: &mut TestAppContext) {
         h.choose();
         h.submit("first");
         h.notice(NoticeKind::OutputLost);
-        assert!(h.idles());
+        assert_eq!(h.activity_painted(), moving("Sending"));
         h.submit("second");
         assert_eq!(
             h.read(|view, _| view.bound_for_queue()),
@@ -31037,7 +31198,7 @@ fn motion_returns_after_lost_output(cx: &mut TestAppContext) {
         assert_eq!(h.activity_painted(), moving("Sending"), "{mid_turn}");
         assert!(h.animates(), "{mid_turn}");
         h.notice(NoticeKind::OutputLost);
-        assert!(h.idles());
+        assert_eq!(h.activity_painted(), moving("Sending"));
         assert_eq!(h.in_flight(), ["first", "second"]);
 
         h.send_ours(user_prompt("first"));
@@ -31049,18 +31210,14 @@ fn motion_returns_after_lost_output(cx: &mut TestAppContext) {
     }
 }
 
-/// Why: R-ACCKR. The host decides whether a prompt queues, whatever the app guessed when it sent it. Right after
-/// `/clear` the agent still reads as idle here while the host is already opening the new conversation.
-///
-/// Spec: with an idle agent, `/clear` and then a prompt go out, the prompt guessed bound for the agent, so the line
-/// reads `Sending`. The host's update listing the prompt as queued takes it away with no animation held.
+/// The host may have become busy since the frame on screen. Its queue listing settles the
+/// sending indication even when the view expected the prompt to start a turn immediately.
 #[gpui::test]
-fn a_prompt_the_host_queues_after_clear_stops_reading_sending(cx: &mut TestAppContext) {
+fn a_prompt_the_host_queues_stops_reading_sending(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
-    h.submit("/clear");
-    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+
     h.submit("next");
     assert_eq!(h.sent(), [send_prompt("next")]);
     assert_eq!(h.read(|view, _| view.bound_for_queue()), [false]);
@@ -31548,17 +31705,10 @@ fn a_failed_setup_clears_the_not_ready_note_and_the_editor_hints(cx: &mut TestAp
     );
 }
 
-/// Why: the note naming a prompt the agent's exit left unsent outlives a same-pane Restart, since it can be the only
-/// trace of that prompt. A review found it hiding the not-ready note there: `/model` typed while the new run started
-/// did nothing visible, though R-51AQN has that note ask the user to try again once the agent is ready (R-0GZCQ).
-///
-/// Spec: with `first` sent during a turn, the agent's exit names it in the dropped-prompt note. A Restart (a reattach to
-/// another run, starting) keeps that note; `/model carbon` and Enter there send nothing, keep the draft and show the
-/// not-ready note, with the dropped-prompt note still naming `first`.
+/// After a Restart the warning about an unresolved prompt must coexist with a refusal to
+/// change settings while the new agent starts.
 #[gpui::test]
-fn the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart(cx: &mut TestAppContext) {
-    use super::view::ENDED_UNSENT_TEXT;
-
+fn the_not_ready_note_shows_beside_a_recovered_prompt_after_a_restart(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
     h.choose();
@@ -31568,16 +31718,15 @@ fn the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart(cx: &mut Tes
         code: Some(0),
         signal: None,
     });
-    let dropped = format!("{ENDED_UNSENT_TEXT}first");
-    assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(dropped.as_str()),
-        "the premise: the exit named the prompt it left unsent"
+    let closed = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert!(
+        closed.starts_with(POSSIBLE_TEXT) && closed.ends_with(": first"),
+        "{closed:?}"
     );
 
     h.fake().drop_proven_link();
     settle(h.cx);
-    h.attach(of_run(
+    h.attach_after_eviction(of_run(
         FailedRun::Id([8; 16]),
         in_phase(
             DirectAgentPhase::Starting,
@@ -31589,11 +31738,12 @@ fn the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart(cx: &mut Tes
         h.has_element(COMPOSER_ID),
         "the premise: the new run's editor is drawn"
     );
-    assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(dropped.as_str()),
-        "the premise: the Restart kept the note"
+    let recovered = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert!(
+        recovered.starts_with(POSSIBLE_TEXT) && recovered.ends_with(": first"),
+        "{recovered:?}"
     );
+
     h.type_in("/model carbon");
     // Escape closes the slash menu the typing opened, so Enter runs the typed command rather than a menu row.
     keys(h.cx, "escape");
@@ -31609,7 +31759,7 @@ fn the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart(cx: &mut Tes
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(dropped.as_str()),
+        Some(recovered.as_str()),
         "the refusal left the note"
     );
 }
@@ -31686,19 +31836,10 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
     assert!(h.idles());
 }
 
-/// Why: R-0HQSX and R-A70GF. An agent whose protocol session could not be set up takes no prompts. Before this, a
-/// prompt typed then went to the supervisor, came back as a warning and stayed `sending…` for good. The editor gives
-/// way to a calm line, prompts still on their way are dropped, the first named and the rest counted (the host names
-/// those it held), and focus, which was in the editor, must not stay on an editor that is no longer drawn (R-8GH0R; the
-/// harness checks that after every step). It goes to the transcript's scroll stop, the one stop left (R-A06TZ), so the
-/// scroll keys read the transcript at once rather than reaching nothing.
-///
-/// Spec: with the agent starting, the editor focused and `first` and `second` sent and unanswered, the agent failing
-/// draws the failed line where the editor was, the activity line `✕ Setup failed`, drops both, sends nothing more, and
-/// the note names `first` and counts one more; focus is then on the transcript's stop, and stays there when the session
-/// is chosen again; with a 100-line transcript, Home there scrolls it to the top.
+/// An agent that failed to start can take no new input. Keep both unconfirmed prompts for
+/// recall, name and count them and move focus to the scrollable transcript.
 #[gpui::test]
-fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut TestAppContext) {
+fn a_failed_setup_replaces_the_editor_and_keeps_the_waiting_prompts(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(in_phase(
         DirectAgentPhase::Starting,
@@ -31723,10 +31864,13 @@ fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut Tes
         "{texts:?}"
     );
     assert!(
-        labels.iter().any(|label| label
-            == "The agent cannot take prompts, so this one and 1 more were lost: first"),
+        labels.iter().any(|label| label.starts_with(POSSIBLE_TEXT)
+            && label.ends_with(": first")
+            && label.contains("1 other prompt")),
         "{labels:?}"
     );
+    assert_eq!(h.history(), ["first", "second"]);
+
     assert!(h.read(|view, _| view.in_flight().is_empty()));
     assert!(h.sent().is_empty());
     assert_eq!(
@@ -31748,16 +31892,10 @@ fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut Tes
     assert_eq!(h.scroll().0, px(0.), "Home scrolled the transcript");
 }
 
-/// Why: a failed setup drops the prompts still on its way and its note is the only place that says which one never went
-/// (R-A70GF). A review found the note naming the prompt by its first line alone, so a prompt of attachments alone left
-/// it ending in a bare colon. The `sending…` row before the failure names the prompt the same way, so it is checked
-/// too. The next test covers a prompt starting with a blank line.
-///
-/// Spec: with the agent starting, `Cargo.toml` uploaded to host path `/srv/up/Cargo-2.toml` and no text, Enter sends a
-/// prompt of the file alone, drawn as `Cargo.toml  sending…`. The agent failing drops it, sends nothing and names it
-/// in the note by the file's name as its chip showed it.
+/// If setup fails before the host confirms a file-only prompt, the warning must still
+/// identify the file by the name the user saw on its chip.
 #[gpui::test]
-fn a_failed_setup_names_a_dropped_prompt_of_attachments_alone_by_its_file(cx: &mut TestAppContext) {
+fn a_failed_setup_names_an_unconfirmed_prompt_by_its_file(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(in_phase(
         DirectAgentPhase::Starting,
@@ -31777,17 +31915,13 @@ fn a_failed_setup_names_a_dropped_prompt_of_attachments_alone_by_its_file(cx: &m
     assert!(h.sent().is_empty());
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!("{CLOSED_UNSENT_TEXT}Cargo.toml"))
+        Some(format!("{POSSIBLE_TEXT} (1 file): Cargo.toml"))
     );
 }
 
-/// Why: the companion of the test above for a prompt whose text starts with a blank line: its first line is empty, so
-/// the note named nothing though the prompt has words.
-///
-/// Spec: with the agent starting, Shift+Enter, then `deploy it` and Enter, sends `\ndeploy it`, drawn as
-/// `deploy it  sending…`. The agent failing drops it, sends nothing and names `deploy it` in the note.
+/// A leading blank line must not hide an unconfirmed prompt's name when setup fails.
 #[gpui::test]
-fn a_failed_setup_names_a_dropped_prompt_starting_with_a_blank_line_by_its_words(
+fn a_failed_setup_names_an_unconfirmed_prompt_starting_with_a_blank_line_by_its_words(
     cx: &mut TestAppContext,
 ) {
     let mut h = harness(cx);
@@ -31809,7 +31943,7 @@ fn a_failed_setup_names_a_dropped_prompt_starting_with_a_blank_line_by_its_words
     assert!(h.sent().is_empty());
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!("{CLOSED_UNSENT_TEXT}deploy it"))
+        Some(format!("{POSSIBLE_TEXT}: deploy it"))
     );
 }
 
@@ -31881,15 +32015,10 @@ fn a_prompt_is_named_by_its_first_words_or_else_its_attachments() {
     assert_eq!(named("\nrm \u{202e}x", &[]), "Lead: rm <U+202E>x");
 }
 
-/// Why: R-A70GF. A prompt cut off by a reattach is normally handed back to the editor for the user to send again; when
-/// the reattach finds that Farhelm lost its connection to the agent, there is no editor to hand it to and nothing could
-/// take it, so it is dropped and named instead, and never resent (R-PXT0D).
-///
-/// Spec: a prompt sent to a ready agent, then a reattach whose snapshot lacks it and says the connection was lost,
-/// leaves no `sending…` slot and no draft, names the prompt in the note, draws the lost line and the activity line
-/// `✕ Agent connection lost` with no editor, and sends nothing.
+/// A closed session offers no editor. Name a send absent from the recent record and
+/// keep its text for recall without offering to submit it on that surface.
 #[gpui::test]
-fn a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back(cx: &mut TestAppContext) {
+fn a_closed_reattach_keeps_a_prompt_on_its_way_in_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
@@ -31901,7 +32030,7 @@ fn a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back(cx: &m
         DirectAgentPhase::SessionLost,
         snapshot(Vec::new(), None, Vec::new()),
     ));
-    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert_eq!(h.read(|view, _| view.sending()), None);
     assert!(!h.has_element(COMPOSER_ID));
     let (texts, labels) = h.painted();
     assert!(texts.iter().any(|text| text == LOST_TEXT), "{texts:?}");
@@ -31912,9 +32041,11 @@ fn a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back(cx: &m
     assert!(
         labels
             .iter()
-            .any(|label| label == &format!("{CLOSED_UNSENT_TEXT}deploy it")),
+            .any(|label| label.ends_with(": deploy it") && !label.contains("Up")),
         "{labels:?}"
     );
+    assert_eq!(h.history(), ["deploy it"]);
+
     assert!(
         !labels.iter().any(|label| label == UNSENT_TEXT),
         "not put back"
@@ -31924,20 +32055,10 @@ fn a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back(cx: &m
 
 // ---- The run prompts on their way belong to ------------------------------------------------------------------------
 
-/// Why: R-ATSYP and R-A70GF. Prompts on their way were typed for one run of the agent. A Restart (or a Restart with
-/// another conversation, possibly under other permissions) replaces that run while the view reattaches, and the
-/// replacement's snapshot need not show a Restart separator: a carried transcript, a load's replay or a trim can each
-/// hide it. Handing a cut-off prompt back as though the same run would take it invites sending instructions and file
-/// paths to a run the user never addressed. The run the snapshot names is the evidence; the transcript is not.
-///
-/// Spec: with the agent starting, `first` and `second` sent and unanswered and `keep me` typed in the editor, the link
-/// drops and the reattach's ready snapshot names another run, holds neither prompt and no Restart separator. Nothing is
-/// sent, now or after a further frame; nothing is on its way; the note names `first` as unconfirmed by the restart and
-/// counts one more; the draft stays.
+/// A Restart with no separator in the transcript still settles each send. If a newer
+/// draft occupies the editor, both missing messages go under Up with one warning.
 #[gpui::test]
-fn a_replacement_run_drops_prompts_on_their_way_with_a_note_even_without_a_separator(
-    cx: &mut TestAppContext,
-) {
+fn a_replacement_run_keeps_unconfirmed_prompts_beside_a_draft(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(in_phase(
         DirectAgentPhase::Starting,
@@ -31966,29 +32087,22 @@ fn a_replacement_run_drops_prompts_on_their_way_with_a_note_even_without_a_separ
     );
     assert!(h.sent().is_empty(), "nothing goes to the replacement");
     assert!(h.in_flight().is_empty());
-    let (_, labels) = h.painted();
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
     assert!(
-        labels.iter().any(|label| label
-            == &format!(
-                "{REPLACED_UNCONFIRMED_TEXT}, and 1 more came back (Up recalls them): first"
-            )),
-        "{labels:?}"
+        note.contains("1 other prompt") && note.ends_with(": first") && note.contains("Up"),
+        "{note:?}"
     );
+    assert_eq!(h.history(), ["first", "second"]);
+
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("keep me".into()));
     test_support::redraw(h.cx);
     assert!(h.sent().is_empty(), "nor after a further frame");
 }
 
-/// Why: R-A70GF. A prompt on its way when the link dropped is normally settled against the next snapshot and, when
-/// neither delivered nor held, put back in the editor with a note saying the connection dropped. When the next
-/// snapshot is another run's, that note would invite the user to send it again without saying it would reach a
-/// different run.
-///
-/// Spec: with a ready agent, `deploy it` and `then test` sent and unanswered, the link drops; the reattach's snapshot
-/// names another run, has a turn running and holds neither prompt. Nothing is sent, the editor stays empty, nothing is
-/// on its way, and the note names `deploy it` as unconfirmed by the restart and counts one more, with no put-back note.
+/// The same ledger can rule out delivery even across a Restart. The oldest unresolved
+/// send returns to an empty editor, the other goes under Up, and neither is sent.
 #[gpui::test]
-fn a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back(cx: &mut TestAppContext) {
+fn a_replacement_run_puts_back_a_prompt_its_record_rules_out(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
@@ -32009,32 +32123,22 @@ fn a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back(cx: &mut
         "the premise: the reattach went live"
     );
     assert!(h.sent().is_empty(), "nothing goes to the replacement");
-    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert_eq!(h.draft_text(), "deploy it");
     assert!(h.in_flight().is_empty());
-    let (_, labels) = h.painted();
-    assert!(
-        labels.iter().any(|label| label
-            == &format!(
-                "{REPLACED_UNCONFIRMED_TEXT}, and 1 more came back (Up recalls them): deploy it"
-            )),
-        "{labels:?}"
-    );
-    assert!(
-        !labels.iter().any(|label| label == UNSENT_TEXT),
-        "{labels:?}"
+    assert_eq!(h.history(), ["then test"]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!(
+            "{UNSENT_TEXT}{}",
+            more_text(HandedBack::CutOff, 1, HandedBack::CutOff)
+        ))
     );
 }
 
-/// Why: R-A70GF. A prompt an ordinary reattach settled as unknown waits for the next draw to be put back in the
-/// editor, and no draw comes while the pane is not shown. A replacement in that window must not let the put-back
-/// note, which invites sending it again, stand in for the note that the agent restarted.
-///
-/// Spec: with a ready agent and the pane not shown, `deploy it` is sent and the link drops; a reattach to the same run
-/// lacks it (so it waits to be put back), the link drops again, and the next reattach names another run. Shown again:
-/// the editor is empty, nothing was sent, and the note names `deploy it` after the replacement's words, with no
-/// put-back note.
+/// A prompt can be due back in the editor while its pane is hidden. A Restart before the
+/// next draw must preserve it for that draw and never send it on its own.
 #[gpui::test]
-fn a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back(cx: &mut TestAppContext) {
+fn a_replacement_run_keeps_a_prompt_still_waiting_to_be_put_back(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
@@ -32044,7 +32148,7 @@ fn a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back(cx: &mut TestAp
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
-    h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+    deliver(&mut h.fake(), snapshot(Vec::new(), None, Vec::new()));
     h.fake().replay_complete();
     settle(h.cx);
     assert!(
@@ -32059,39 +32163,27 @@ fn a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back(cx: &mut TestAp
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
-    h.fake().output(of_run(
-        FailedRun::Id([8; 16]),
-        snapshot(Vec::new(), None, Vec::new()),
-    ));
+    deliver(
+        &mut h.fake(),
+        of_run(
+            FailedRun::Id([8; 16]),
+            snapshot(Vec::new(), None, Vec::new()),
+        ),
+    );
     h.fake().replay_complete();
     settle(h.cx);
     h.show(true);
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).unwrap_or_default(),
-        "",
-        "nothing put back"
-    );
+    h.present();
+    assert_eq!(h.draft_text(), "deploy it");
     assert!(h.sent().is_empty(), "nothing goes to the replacement");
-    let (_, labels) = h.painted();
-    assert!(
-        labels
-            .iter()
-            .any(|label| label == &format!("{REPLACED_UNSENT_TEXT}: deploy it")),
-        "{labels:?}"
-    );
-    assert!(
-        !labels.iter().any(|label| label == UNSENT_TEXT),
-        "{labels:?}"
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT)
     );
 }
 
-/// Why: R-A70GF. A replacement that has already lost its session takes no prompt either, and the closed run's own
-/// note would say the agent "cannot take prompts", hiding that the prompts were typed for the run before it. The
-/// replacement is what lost them.
-///
-/// Spec: with the agent starting and `first` sent and unanswered, the link drops and the reattach's snapshot names
-/// another run whose session was lost. Nothing more is sent, nothing is on its way and the note names `first` after the
-/// replacement's words.
+/// A closed replacement has no editor. It must preserve a missing send for recall and
+/// name it without offering Up until the editor returns.
 #[gpui::test]
 fn a_closed_replacement_names_the_prompt_the_restart_left_unsent(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -32118,20 +32210,16 @@ fn a_closed_replacement_names_the_prompt_the_restart_left_unsent(cx: &mut TestAp
     );
     assert!(h.sent().is_empty());
     assert!(h.in_flight().is_empty());
-    let (_, labels) = h.painted();
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
     assert!(
-        labels
-            .iter()
-            .any(|label| label == &format!("{REPLACED_UNCONFIRMED_TEXT}: first")),
-        "{labels:?}"
+        note.ends_with(": first") && !note.contains("Up"),
+        "{note:?}"
     );
+    assert_eq!(h.history(), ["first"]);
 }
 
-/// Why: R-A70GF. Only a positive match shows a prompt cut off on its way would reach the run it was typed for. A
-/// snapshot that cannot name its run gives no such evidence, so it must not count as the same run.
-///
-/// Spec: with the agent starting and `first` sent and unanswered, the link drops and the reattach's ready snapshot
-/// names its run as unknown. Nothing more is sent, nothing is on its way and the note names `first`.
+/// An unknown run cannot be trusted to receive the previous run's prompt. The recent
+/// record still lets the user recover it when the host never accepted it.
 #[gpui::test]
 fn an_unknown_run_is_never_taken_for_the_queues_run(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -32155,18 +32243,15 @@ fn an_unknown_run_is_never_taken_for_the_queues_run(cx: &mut TestAppContext) {
     );
     assert!(h.sent().is_empty());
     assert!(h.in_flight().is_empty());
-    let (_, labels) = h.painted();
-    assert!(
-        labels
-            .iter()
-            .any(|label| label == &format!("{REPLACED_UNCONFIRMED_TEXT}: first")),
-        "{labels:?}"
+    assert_eq!(h.draft_text(), "first");
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT)
     );
 }
 
-/// Why: R-ATSYP. Binding prompts on their way to their run must not cost an ordinary reconnect anything: the link
-/// drops for many reasons (a network blip, a supervisor or helm restart) while the run goes on, and prompts the host
-/// queued meanwhile are the host's to send, never the app's to send again.
+/// A reconnect can find the prompts already queued at the host. Resending either
+/// would give the agent the same prompt twice.
 ///
 /// Spec: with the agent starting and `first` and `second` sent and unanswered, the link drops and the reattach's ready
 /// snapshot names the same run and holds both. Nothing is sent, now or after a further frame; nothing is on its way;
@@ -32199,17 +32284,10 @@ fn a_reattach_to_the_same_run_settles_prompts_the_host_holds(cx: &mut TestAppCon
     assert!(h.sent().is_empty(), "nor after a further frame");
 }
 
-/// Why: R-A70GF. A reattach that finds the agent ready settles a prompt cut off on its way as unknown, and the next
-/// draw puts it back into the editor. When Farhelm loses its connection to the agent before that draw, there is no
-/// editor any more: the prompt was put back into an editor nobody could see (and kept as its draft), while the note
-/// named a newer prompt. The oldest prompt the user typed is the one named, and nothing is put back.
-///
-/// Spec: with a ready agent, `deploy it` and `then test` sent and unanswered, the link drops; the reattach's ready
-/// snapshot holds neither and has turn 1 running, and the connection is lost before the view draws a frame (it is not
-/// shown meanwhile, as when another session is in front). Shown again: no editor, no draft, nothing on its way, the
-/// note naming `deploy it`, no put-back note, and nothing sent.
+/// A session can close after settlement and before the next draw can put a message back.
+/// Keep both messages in history in that case, with neither a resend nor an offer of Up.
 #[gpui::test]
-fn a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_back(
+fn a_connection_lost_before_the_next_draw_keeps_the_prompt_waiting_to_be_put_back(
     cx: &mut TestAppContext,
 ) {
     let mut h = harness(cx);
@@ -32226,8 +32304,8 @@ fn a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_bac
     settle(h.cx);
     h.cx.update(|_, cx| crate::render_count::reset(cx));
     h.fake().attach();
-    h.fake()
-        .output(snapshot(Vec::new(), turn_one(), Vec::new()));
+
+    deliver(&mut h.fake(), snapshot(Vec::new(), turn_one(), Vec::new()));
     h.fake().replay_complete();
     h.fake()
         .output(phase_changed(DirectAgentPhase::SessionLost));
@@ -32249,17 +32327,16 @@ fn a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_bac
         "nothing put back"
     );
     assert!(h.in_flight().is_empty());
-    let (_, labels) = h.painted();
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
     assert!(
-        labels
-            .iter()
-            .any(|label| label == &format!("{CLOSED_UNSENT_TEXT}deploy it")),
-        "{labels:?}"
+        note.contains("1 other prompt") && !note.contains("Up"),
+        "{note:?}"
     );
-    assert!(
-        !labels.iter().any(|label| label == UNSENT_TEXT),
-        "{labels:?}"
-    );
+    let history = h.history();
+    for expected in ["deploy it", "then test"] {
+        assert!(history.iter().any(|text| text == expected), "{history:?}");
+    }
+
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
@@ -33094,14 +33171,9 @@ fn hiding_startup_notices_above_a_reader_keeps_their_place(cx: &mut TestAppConte
     assert_eq!(h.pill(), None);
 }
 
-/// Why: R-A70GF. Prompts cut off by a reconnect are settled against the new attachment's snapshot, but only once its
-/// catch-up is over: a reattach can deliver a snapshot in one delivery and the end of its replay in another, and
-/// settling in between would act on an attachment that is not live yet, where a prompt handed back could be sent under
-/// it and lost or sent twice.
-///
-/// Spec: with `first` and `second` sent while the agent starts, the link drops; the reattach's ready snapshot holding
-/// both, applied alone (its replay not ended), leaves both on their way and sends nothing; the end of its replay
-/// settles both, with nothing sent then or after a further frame.
+/// The snapshot and its record can arrive in separate frames. Seeing a prompt in the
+/// queue alone says nothing about whether the host saved it. Wait for the record to
+/// settle both sends, without sending either again.
 #[gpui::test]
 fn a_ready_reattach_settles_prompts_on_their_way_once_its_replay_ends(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -33116,10 +33188,17 @@ fn a_ready_reattach_settles_prompts_on_their_way_once_its_replay_ends(cx: &mut T
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
-    h.output_ours(holding(
-        snapshot(Vec::new(), None, Vec::new()),
-        &["first", "second"],
-    ));
+    let output = h.read(|view, _| {
+        answering(
+            view,
+            holding(snapshot(Vec::new(), None, Vec::new()), &["first", "second"]),
+        )
+    });
+    let DirectAgentOutput::Snapshot(s) = &output else {
+        unreachable!()
+    };
+    let prompts = saved_record(s);
+    h.fake().output(output);
     settle(h.cx);
     assert_eq!(
         h.read(|view, _| view.transcript().phase()),
@@ -33132,6 +33211,7 @@ fn a_ready_reattach_settles_prompts_on_their_way_once_its_replay_ends(cx: &mut T
     );
     assert!(h.sent().is_empty());
     assert_eq!(h.in_flight(), ["first", "second"]);
+    h.fake().output(prompts);
     h.fake().replay_complete();
     settle(h.cx);
     assert!(h.in_flight().is_empty());
@@ -33542,10 +33622,10 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
     });
 }
 
-/// The closed line already uses the refusal's words. Finding them somewhere in the frame could pass even when
-/// the dropped prompt masked the refusal. A closed reattach must show all three separately and upload nothing.
+/// A closed surface has to fit both the note naming a recovered prompt and the refusal of
+/// a later file drop. Check positions as well as the escaped text.
 #[test]
-fn a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refusal() {
+fn a_closed_surface_shows_both_the_recovered_prompt_and_the_file_refusal() {
     use super::view::{ATTACHMENT_NOTE_ROW_ID, NOTE_ROW_ID};
 
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -33564,11 +33644,12 @@ fn a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refusal() {
         assert!(h.read(|view, _| view.is_live()));
         assert!(!h.has_element(COMPOSER_ID));
         assert!(!h.has_element(ATTACHMENT_NOTE_ID));
-        let label = format!("{CLOSED_UNSENT_TEXT}read <U+202E>this");
-        assert_eq!(
-            test_support::label(h.cx, NOTE_ID).as_deref(),
-            Some(label.as_str())
+        let label = test_support::label(h.cx, NOTE_ID).unwrap();
+        assert!(
+            label.ends_with(": read <U+202E>this") && !label.contains("Up"),
+            "{label:?}"
         );
+
         h.drop_file(&real_file());
         assert!(h.transfers.take().is_empty());
         let nodes = test_support::frame(h.cx);
@@ -33600,8 +33681,6 @@ enum Unsettled {
     TakenBack,
     /// A reconnect to the same run finds none of them, beside another draft.
     CutOff,
-    /// The first is refused but not back in the editor yet when a Restart cuts the others off.
-    RestartedWaiting,
     /// A Restart cuts all of them off.
     Restarted,
     /// The agent exits.
@@ -33638,17 +33717,13 @@ impl Unsettled {
         for text in others {
             h.submit(text);
         }
-        if matches!(self, Self::Refused | Self::TakenBack | Self::CutOff) {
+        if !matches!(self, Self::Ended | Self::Failed) {
             h.type_in("draft");
         }
+
         match self {
             Self::Refused => h.refuse(long),
             Self::TakenBack => h.send(retracted(&[], 1, 1)),
-            Self::RestartedWaiting => {
-                h.show(false);
-                let id = h.id_of(long);
-                h.send(prompt_refused(&id));
-            }
             Self::Ended => h.send(DirectAgentOutput::Exited {
                 code: Some(0),
                 signal: None,
@@ -33668,11 +33743,11 @@ impl Unsettled {
                 settle(h.cx);
                 h.attach(next);
             }
-            Self::RestartedWaiting | Self::Restarted => {
+            Self::Restarted => {
                 h.fake().drop_proven_link();
                 settle(h.cx);
                 h.fake().attach();
-                h.fake().output(of_run(FailedRun::Id([8; 16]), next));
+                deliver(&mut h.fake(), of_run(FailedRun::Id([8; 16]), next));
                 h.fake().replay_complete();
                 settle(h.cx);
                 h.show(true);
@@ -33687,7 +33762,7 @@ impl Unsettled {
 /// used to be cut off with it, so the user never learned that other prompts had come back or were lost. The room before
 /// the cut depends on where each note's own words break, so every one of them is laid out with the real fonts.
 ///
-/// Spec: in each case a prompt far longer than two lines, sent with a file, and two short ones come back or are lost.
+/// Spec: in each case a prompt far longer than two lines, sent with a file, and two short ones come back.
 /// In a pane 320 px wide, at the default and the largest terminal text size, the two lines show the note's words up to
 /// and including the number, unclipped, and end before the quote does. The accessible name is the whole note, quote
 /// included.
@@ -33697,9 +33772,9 @@ fn every_note_shows_its_count_however_long_the_quoted_prompt_is() {
 
     // Every key typed is a step with a frame of its own, so this is no longer than it has to be.
     let long = format!("check{}", " review this change".repeat(8));
-    let more = "more came back (press Up to recall, then re-attach 1 file): ";
+
     let prompts = "other prompts came back (press Up to recall, then re-attach 1 file): ";
-    let lost = "more were lost: ";
+    let closed = "other prompts may have too (1 file total): ";
     // Each case: how the prompts are settled, the words that must show, and the rest of the words before the quote. The
     // first end after the number and its space: the longest lead leaves no room for all of "more" at the largest size.
     for (how, shown, rest) in [
@@ -33711,28 +33786,23 @@ fn every_note_shows_its_count_however_long_the_quoted_prompt_is() {
         ),
         (
             Unsettled::CutOff,
-            "Connection dropped before confirmation, and 2 ",
+            "This prompt wasn't sent, and 2 ",
             prompts,
         ),
         (
-            Unsettled::RestartedWaiting,
-            "The agent restarted, so this prompt wasn't sent, and 2 ",
-            more,
-        ),
-        (
             Unsettled::Restarted,
-            "The agent restarted before confirming this prompt, and 2 ",
-            more,
+            "This prompt wasn't sent, and 2 ",
+            prompts,
         ),
         (
             Unsettled::Ended,
-            "The agent ended, so this prompt and 2 ",
-            lost,
+            "This prompt may have reached the agent, and 2 ",
+            closed,
         ),
         (
             Unsettled::Failed,
-            "The agent cannot take prompts, so this one and 2 ",
-            lost,
+            "This prompt may have reached the agent, and 2 ",
+            closed,
         ),
     ] {
         crate::launcher::view_tests::with_real_text_system(|cx| {

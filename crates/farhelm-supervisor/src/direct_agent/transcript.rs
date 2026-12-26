@@ -501,6 +501,8 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::OutputGap { .. }
         | DirectAgentOutput::Exited { .. }
         | DirectAgentOutput::Snapshot(_)
+        | DirectAgentOutput::Prompts { .. }
+        | DirectAgentOutput::PromptsSaved { .. }
         | DirectAgentOutput::PhaseChanged { .. }
         | DirectAgentOutput::QueueUpdated { .. }
         | DirectAgentOutput::PendingChanged { .. }
@@ -973,6 +975,8 @@ impl Transcript {
         if matches!(
             event,
             DirectAgentOutput::Snapshot(_)
+                | DirectAgentOutput::Prompts { .. }
+                | DirectAgentOutput::PromptsSaved { .. }
                 | DirectAgentOutput::PhaseChanged { .. }
                 | DirectAgentOutput::TurnUncertain { .. }
                 | DirectAgentOutput::QueueUpdated { .. }
@@ -1678,6 +1682,7 @@ mod tests {
 
     fn snapshot_state() -> DirectAgentSnapshot {
         DirectAgentSnapshot {
+            conversation: 0,
             phase: DirectAgentPhase::Ready,
             run: farhelm_proto::FailedRun::Id([0xff; 16]),
             meta: SessionMeta::default(),
@@ -2837,6 +2842,7 @@ mod tests {
             .collect();
         for (modes, kind) in [(modes, "distinct"), (repeated, "repeated")] {
             let state = DirectAgentSnapshot {
+                conversation: u64::MAX,
                 phase: DirectAgentPhase::Ready,
                 run: farhelm_proto::FailedRun::Id([0xff; 16]),
                 meta: SessionMeta {

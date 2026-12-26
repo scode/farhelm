@@ -7446,7 +7446,10 @@ mod tests {
     /// viewer cannot decode. Before release, it also made stops and queue
     /// updates name a waiting prompt by its permanent prompt ID. A stop
     /// sent before the viewer learns whether a prompt queued can take it
-    /// back if it did.
+    /// back if it did. The same version gained the prompt record and
+    /// save acknowledgements, a conversation count and whether a pending
+    /// clear has opened its conversation. A viewer needs all four to
+    /// decide what to do with drafts across a reconnect.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.

@@ -559,7 +559,8 @@ impl DirectAgentView {
             .as_ref()
             .map(|composer| composer.state.clone());
         self.has_draft(cx)
-            || self.restore.is_some()
+            // A returned prompt can fill the editor on this same frame. Leave it the keys.
+            || self.outbox.borrow().entries.iter().any(|entry| entry.returned().is_some() && entry.payload.place.is_none())
             || self.history.is_some()
             || self.attachments.read(cx).outstanding() > 0
             || self.paste.as_ref().is_some_and(|paste| !paste.is_ready())

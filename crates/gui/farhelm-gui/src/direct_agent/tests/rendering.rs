@@ -636,8 +636,7 @@ fn benchmark(fixture: Fixture) {
         };
         let attach = |h: &mut Harness, transcript| {
             h.fake().attach();
-            h.fake()
-                .output(snapshot(transcript, turn_one(), Vec::new()));
+            deliver(&mut h.fake(), snapshot(transcript, turn_one(), Vec::new()));
             h.fake().replay_complete();
         };
         bench.h.rest_pointer();

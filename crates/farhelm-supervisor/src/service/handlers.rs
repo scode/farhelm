@@ -1769,6 +1769,7 @@ enum AttachTarget {
         // Boxed: a snapshot is a large value, and the grid variant is a
         // handle; the target lives for one attach.
         snapshot: Box<farhelm_proto::direct_agent::DirectAgentOutput>,
+        prompts: Vec<farhelm_proto::direct_agent::DirectAgentOutput>,
         events: tokio::sync::broadcast::Receiver<crate::direct_agent::DirectEventBatch>,
         core: crate::direct_agent::CoreInstall,
     },
@@ -2082,7 +2083,8 @@ async fn handle_attach(
             .clone()
             .expect("direct runtime revalidated above");
         match handle.attach() {
-            Ok((snapshot, events, core)) => AttachTarget::Direct {
+            Ok((snapshot, events, core, prompts)) => AttachTarget::Direct {
+                prompts,
                 handle,
                 snapshot: Box::new(snapshot),
                 events,
@@ -2220,6 +2222,7 @@ async fn handle_attach(
         AttachTarget::Direct {
             handle,
             snapshot,
+            prompts,
             events,
             core,
         } => {
@@ -2230,6 +2233,7 @@ async fn handle_attach(
                 channel,
                 tx: tx.clone(),
                 snapshot: *snapshot,
+                prompts,
                 events,
                 refusals,
                 pause_rx,
