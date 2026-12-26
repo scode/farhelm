@@ -45,10 +45,11 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   never rewrites an open draft's folder.
 - R-YE8RH: A remembered folder that does not exist is still prefilled, and the create is refused as for any missing
   folder.
-- R-EJQPF: A folder taken from a host's history, or set by a template that also names its host, stays bound to that
-  installation; if the host row now names another installation, Launch refuses it with a fixed message until the host or
-  folder is chosen again. A Clone's own folder and one picked with Browse or typed are bound to nothing (accepted, in
-  detail).
+- R-EJQPF: A folder taken from history or set by a template naming its host stays bound to that installation. If the
+  host row changes installation, Launch refuses it with a fixed message until the host or folder is chosen again. New
+  decides an untouched default again (detail). Save as template checks at opening, including while that default waits.
+  It warns and refuses a mismatched pair until one field is unchecked or the user picks the host or folder again and
+  reopens the panel. A Clone's own folder and one picked with Browse or typed are unbound (accepted, in detail).
 - R-YX48Z: The helm itself refuses only a missing folder; a path existing on two installations may hold different work,
   which is why the launcher binds some folders to installations (R-EJQPF).
 - R-YAFBF: The create form provides a directory picker and completer against the target host's filesystem.
@@ -301,8 +302,11 @@ names an ordinary host (R-N5PTQ), and New's folder from the open session or the 
 they came from. Switching to a managed checkout and back does not end that. Once that host row names another
 installation, a folder the user took, or a template set this way, is refused at Launch with "This host now connects to a
 different machine or Farhelm setup than the one that folder came from. Choose the host or folder again before
-launching.", said under the host too, until the user chooses the host or a folder again. New's folder, while untouched,
-is instead decided again for the new installation.
+launching.", said under the host too, until the user chooses the host or a folder again. Save as template makes the same
+check when it opens, and refuses to save the replacement host and the old folder together until the user unchecks one of
+them, or chooses the host or a folder again and reopens it. While open, it keeps the host identity and folder it
+captured. New's folder, while untouched, is not refused at Launch but decided again for the new installation; until that
+is done, Save as template treats it like any other folder from the old one.
 
 Accepted: some folders in New and Clone are bound to nothing: a Clone's own folder, one picked with Browse or typed, and
 one from a template that names no host. Replace with and Restart with keep their session's folder and act only on that
@@ -315,6 +319,12 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_recent_setups_folder_refuses_launch_on_a_retargeted_host,
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_saved_folder_from_search_refuses_launch_on_a_retargeted_host,
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_default_is_decided_again_on_a_retargeted_host,
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_default_from_a_retargeted_installation_is_decided_again,
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::picking_a_retargeted_host_releases_a_hidden_default,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::picking_the_host_again_allows_saving_a_pending_default,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_moved_folder_saves_only_apart_from_its_host,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::an_open_panel_keeps_the_installation_and_folder_it_offered,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::reopening_after_a_host_or_folder_pick_allows_both_fields,
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_history_folder_stays_on_its_installation,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_history_folder_keeps_its_installation_through_an_environment,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_templates_folder_is_bound_to_the_host_it_names

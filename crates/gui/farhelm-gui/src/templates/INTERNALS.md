@@ -122,7 +122,8 @@ in the root parts `templates` and `templates-quick-launch`.
 **Save as template**
 
 - R-PQZPJ: Save as template reads the launcher through the same snapshot reader as template application, including raw
-  relayed text, destination and name.
+  relayed text, destination, name, and any host/folder installation mismatch at open time, keeping the captured
+  candidate fixed while open.
 - R-GESSP: Save as template offers only the active tab's values and tells explicit choices apart from remembered
   defaults and Clone's inherited placement, using the draft's own touched marks.
 - R-DRAAD: The launcher holds Cancel, Close and Escape while a template save is in flight, and Launch while the Save as
@@ -596,9 +597,13 @@ enforced_by: review
 ### R-PQZPJ: One snapshot reader
 
 The launcher's "Save as template" panel shares the snapshot reader used for template application (`snapshot` in
-`apply.rs`), including raw relayed text, destination and name.
+`apply.rs`), including raw relayed text, destination and name. When opened, `Candidate::from_draft` also records whether
+an offered host and folder destination belong to different installations (R-EJQPF); while open, `SavePanel` never
+re-reads live hosts or draft state, staying anchored to what it captured.
 
-enforced_by: review
+enforced_by: test:save_tests.rs::a_moved_folder_saves_only_apart_from_its_host,
+test:save_tests.rs::an_open_panel_keeps_the_installation_and_folder_it_offered,
+test:save_tests.rs::reopening_after_a_host_or_folder_pick_allows_both_fields, review
 
 ### R-GESSP: What Save as template offers checked
 
@@ -607,9 +612,13 @@ defaults and Clone's inherited placement. The marks are the launcher draft's own
 applying a template goes through too) and, for the permission and the wrapper prefix, by restoring a stored launch as
 R-VB8K5 says: the folder's and the name's touched marks (typing a folder and picking one both touch it), whether the
 host was picked by hand, whether the new environment was, and whether the permission and the wrapper prefix were chosen
-rather than remembered.
+rather than remembered. On an agent switch in `LaunchDraft::reconcile`, the permission mark stays set when the kept
+permission is non-default or a safe default shared by the new agent, clears when the switch changes the displayed level,
+and never survives a built-in YOLO default (R-VB8K5).
 
 enforced_by: test:save_tests.rs::hand_edits_check_permissions_wrapper_host_folder_and_name,
+test:save_tests.rs::an_agent_switch_keeps_the_check_only_with_the_permission,
+test:save_tests.rs::a_shared_safe_default_keeps_only_a_chosen_or_restored_check,
 test:save_tests.rs::clone_checks_its_launch_choices_and_offers_its_placement_unchecked,
 test:save_tests.rs::a_launch_that_recorded_no_permission_checks_none,
 test:save_tests.rs::a_remembered_wrapper_prefix_is_offered_unchecked_until_edited,

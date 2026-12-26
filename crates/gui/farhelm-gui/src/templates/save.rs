@@ -45,6 +45,9 @@ pub struct Candidate {
     /// Why the Host row is missing, for the panel to say in its place: the host cannot be identified, or the new
     /// environment has no recipe to make it from (R-0ZDVS). `None` when the row is offered.
     pub host_omitted: Option<String>,
+    /// The offered host and folder belonged to different installations when the panel opened. Either is still
+    /// useful on its own, so this constrains which fields can be saved together, not which ones are offered.
+    pub folder_host_mismatch: bool,
 }
 
 /// Why an ordinary host is not offered: a template names one by its install identity, and this one has no usable one.
@@ -162,6 +165,9 @@ impl Candidate {
             None => HOST_UNIDENTIFIED.to_owned(),
         });
         Candidate {
+            folder_host_mismatch: fields.host.is_some()
+                && matches!(fields.destination, Some(TemplateDestination::Folder(_)))
+                && draft.folder_installation_mismatched(hosts),
             fields,
             checked,
             host_omitted,

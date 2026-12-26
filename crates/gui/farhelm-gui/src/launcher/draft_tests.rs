@@ -1274,8 +1274,8 @@ fn a_history_folder_stays_on_its_installation() {
 
 /// New's default decided for installation `a` is decided again once the row names `b`, while the folder is still that
 /// untouched default, even after the same host was chosen again; a folder the user typed meanwhile is kept and not
-/// re-decided. Why: the default came from the old
-/// installation's history and says nothing about the new one (old `folder_default_step`'s target change).
+/// re-decided. The folder still on screen stays bound until the new installation answers or the user picks a host.
+/// Otherwise Save as template could pair it with the wrong machine while Launch waits for history.
 #[test]
 fn a_default_from_a_retargeted_installation_is_decided_again() {
     let mut draft = pending_new();
@@ -1296,7 +1296,7 @@ fn a_default_from_a_retargeted_installation_is_decided_again() {
     );
     // Choosing the same host again, or putting the folder aside behind a managed checkout and back, keeps an untouched
     // default's installation, so a later retarget still decides it.
-    draft.choose_host(1, "~".into());
+    draft.choose_registered_host(1, "~".into(), &[host_one("a")]);
     draft.choose_destination(DestinationKind::Checkout);
     draft.choose_repository(farhelm_proto::GithubRepo {
         owner: "acme".into(),
@@ -1306,6 +1306,52 @@ fn a_default_from_a_retargeted_installation_is_decided_again() {
     assert!(draft.redecide_moved_default(&[host_one("b")]));
     assert_eq!(draft.folder_default, FolderDefault::Pending);
     assert!(draft.folder_default_waiting());
+    assert!(
+        !draft.redecide_moved_default(&[host_one("b")]),
+        "already waiting"
+    );
+    assert!(draft.folder_installation_mismatched(&[host_one("b")]));
+    let mut picked = draft.clone();
+    picked.choose_host(1, "~".into());
+    assert!(!picked.folder_installation_mismatched(&[host_one("b")]));
+    assert!(picked.folder_default_waiting());
+    assert_eq!(picked.folder.value(), "/srv/work");
+    draft.settle_folder_default(Some("/srv/new".into()), Install::of(&host_one("b")));
+    assert_eq!(draft.folder.value(), "/srv/new");
+    assert!(!draft.folder_installation_mismatched(&[host_one("b")]));
+    assert!(draft.folder_installation_mismatched(&[host_one("a")]));
+    draft.choose_host(2, "~".into());
+    assert_eq!(draft.folder.value(), "~");
+    assert!(draft.folder_default_waiting());
+    let mut other = host_one("other");
+    other.id = 2;
+    assert!(!draft.folder_installation_mismatched(&[other]));
+}
+
+/// While the folder is hidden a host change leaves its default settled. One pick of the retargeted host must
+/// let Save include the folder when it reappears, even though Launch still waits for the new host's history.
+#[test]
+fn picking_a_retargeted_host_releases_a_hidden_default() {
+    for checkout in [false, true] {
+        let mut draft = pending_new();
+        draft.settle_folder_default(Some("/srv/work".into()), Install::of(&host_one("a")));
+        assert!(draft.folder_installation_mismatched(&[host_one("b")]));
+        if checkout {
+            draft.choose_destination(DestinationKind::Checkout);
+        } else {
+            draft.choose_placement(Some(super::environment_tests::container("web", 1)));
+        }
+        let hosts = [host_one("b")];
+        assert!(!draft.redecide_moved_default(&hosts));
+        assert_eq!(draft.folder_default, FolderDefault::Settled);
+        draft.choose_registered_host(1, "~".into(), &hosts);
+        draft.choose_destination(DestinationKind::Folder);
+        assert_eq!(draft.folder.value(), "/srv/work");
+        assert!(!draft.folder_installation_mismatched(&hosts));
+        assert!(draft.folder_default_waiting());
+        draft.settle_folder_default(Some("/srv/new".into()), Install::of(&hosts[0]));
+        assert_eq!(draft.folder.value(), "/srv/new");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

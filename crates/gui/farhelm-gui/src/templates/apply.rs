@@ -694,7 +694,7 @@ fn replay(
             .find(|host| !host.is_session_owned && install_identity(host) == Some(identity))
     });
     if let Some(host) = named_host {
-        draft.choose_host(host.id, (context.default_folder)(host.id));
+        draft.choose_registered_host(host.id, (context.default_folder)(host.id), context.hosts);
     }
     // The placement after the host, as the fold takes them; the fold refuses both in one template, so at most one of
     // the two applies here, and a later template's host leaves this placement (`choose_host` clears the target). A

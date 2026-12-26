@@ -17,7 +17,7 @@ use farhelm_proto::{
     CommandLaunch, LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, LaunchTarget,
     Place, RestartOffer, SessionInfo, SessionLaunch,
 };
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Styled as _, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::dialog_tests::{painted, push, template, templates_state};
@@ -27,9 +27,10 @@ use crate::approvals::answers::ARM_DELAY;
 use crate::approvals::region_tests as approvals;
 use crate::components::EditCommand;
 use crate::focus::Mark;
-use crate::launcher::draft::{LaunchDraft, RunsOn, Tab};
+use crate::launcher::draft::{Install, LaunchDraft, RunsOn, Tab};
 use crate::launcher::environment_launch_tests::container_draft;
-use crate::launcher::view_tests::search_focused;
+use crate::launcher::folder_default_tests::edit_draft;
+use crate::launcher::view_tests::{retarget_history_host, search_focused};
 use crate::layers;
 use crate::main_view::MainView;
 use crate::session_list::host_rail::tests::texts_within;
@@ -388,12 +389,9 @@ fn a_launch_that_recorded_no_permission_checks_none() {
     }
 }
 
-/// An agent switch keeps the user's choice only with the permission itself. Why: the switch drops the previous agent's
-/// default and fills in the new one's (R-8RFZD), which nobody chose, and it can be the same level, so equality alone
-/// would not tell. Specified: a cloned Guarded Claude and a cloned YOLO Pi, each at its agent's default, are unchecked
-/// once switched to Goose, and so is Claude's permission after a template reset it; a cloned YOLO Claude switched to
-/// Codex stays checked, as YOLO; choosing the same agent again changes nothing. Guarded chosen before any agent is
-/// checked for a first agent that offers it and unchecked for one that replaces it with its default.
+/// Switching agents loses the check on a changed level and on a built-in YOLO default, even between agents that
+/// both default to YOLO. A YOLO choice on Claude survives a switch to Codex. Otherwise a default could become a
+/// template edit, or an explicit permission chosen even before the first agent could disappear (R-VB8K5).
 #[test]
 fn an_agent_switch_keeps_the_check_only_with_the_permission() {
     let clone = |harness, permission| {
@@ -434,6 +432,70 @@ fn an_agent_switch_keeps_the_check_only_with_the_permission() {
         draft.choose_permissions(Some(LaunchPermission::Guarded));
         draft.choose_harness(first, None, None);
         assert_eq!(permission_checked(&draft), checked, "{first:?} first");
+    }
+}
+
+/// Codex and Claude both default to Guarded. A choice of that level survives the switch, even a template's reset
+/// (stored as None), but the same level supplied passively must never turn into an edit in a saved template.
+#[test]
+fn a_shared_safe_default_keeps_only_a_chosen_or_restored_check() {
+    let guarded = Some(LaunchPermission::Guarded);
+    let mut passive = LaunchDraft::new(Some(1), "~".into(), None);
+    passive.choose_harness(LaunchHarness::Codex, None, None);
+    assert_eq!(passive.agent.permissions, guarded);
+    let mut clicked = passive.clone();
+    clicked.choose_permissions(guarded);
+    passive.choose_harness(LaunchHarness::Claude, None, None);
+    assert_eq!(passive.agent.permissions, guarded);
+    assert!(!permission_checked(&passive));
+
+    let mut remembered = codex_draft();
+    assert_eq!(remembered.agent.permissions, Some(LaunchPermission::Yolo));
+    remembered.choose_permissions(guarded);
+    let mut recent = new_draft();
+    recent.restore_recent(&stored(LaunchHarness::Codex, guarded), None);
+    let templated = |mut draft: LaunchDraft, permissions| {
+        apply_template(
+            &mut draft,
+            template_of(
+                "choice",
+                TemplateFields {
+                    permissions: Some(permissions),
+                    ..TemplateFields::default()
+                },
+            ),
+        );
+        assert_eq!(draft.agent.permissions, permissions);
+        draft
+    };
+    for draft in [
+        clicked,
+        remembered,
+        recent,
+        clone_draft(),
+        templated(codex_draft(), guarded),
+        templated(codex_draft(), None),
+    ] {
+        assert_eq!(draft.agent.harness, Some(LaunchHarness::Codex));
+        assert!(permission_checked(&draft));
+        let mut same = draft.clone();
+        same.choose_harness(LaunchHarness::Claude, None, None);
+        assert_eq!(same.agent.permissions, guarded);
+        assert!(permission_checked(&same));
+        let mut changed = draft;
+        changed.choose_harness(LaunchHarness::Goose, None, None);
+        assert_eq!(changed.agent.permissions, Some(LaunchPermission::Yolo));
+        assert!(!permission_checked(&changed));
+    }
+    let mut goose = new_draft();
+    goose.choose_harness(LaunchHarness::Goose, None, None);
+    goose.choose_permissions(Some(LaunchPermission::Yolo));
+    for mut draft in [goose.clone(), templated(goose, None)] {
+        assert!(permission_checked(&draft));
+        draft.choose_harness(LaunchHarness::Pi, None, None);
+        assert_eq!(draft.agent.permissions, Some(LaunchPermission::Yolo));
+        // Pi doesn't offer a checkbox. Check the mark itself, or a leak would go unnoticed.
+        assert!(!draft.agent.permissions_chosen);
     }
 }
 
@@ -950,7 +1012,7 @@ fn save_as_template_refuses_model_whitespace_even_without_an_agent(cx: &mut Test
 
 /// R-THAAP: "Save as template refuses a taken name without overwriting", and it always applies the new-name
 /// rule (R-Y9CTY). Specified: a name with whitespace, one with a slash, and then a taken name are each refused in the
-/// panel with nothing sent.
+/// panel with nothing sent. Editing the taken name clears its refusal so the new name doesn't look taken too.
 #[gpui::test]
 fn a_spaced_or_taken_name_is_refused_without_a_write(cx: &mut TestAppContext) {
     let taken = template("taken", TemplateFields::default());
@@ -976,7 +1038,166 @@ fn a_spaced_or_taken_name_is_refused_without_a_write(cx: &mut TestAppContext) {
     cx.simulate_input("taken");
     click(cx, "save-template-save");
     assert!(painted(cx).contains("already exists"), "{}", painted(cx));
+    click(cx, "save-template-name");
+    assert!(panel_name_focused(cx));
+    cx.update(|window, cx| window.dispatch_action(EditCommand::SelectAll.action(), cx));
+    cx.simulate_input("taken-2");
+    test_support::show_next_frame(cx);
+    assert!(!drawn(cx, "save-template-error"));
     assert!(helm.commands().is_empty());
+}
+
+/// Both ways of taking a bound folder, with the host explicitly chosen so both boxes start checked. The registry
+/// still names the original machine when this returns. Tests choose which side of opening the panel it changes on.
+fn bound_folder(from_template: bool) -> LaunchDraft {
+    let mut draft = codex_draft();
+    if from_template {
+        apply_template(
+            &mut draft,
+            template_of(
+                "work",
+                TemplateFields {
+                    host: Some("identity1".into()),
+                    destination: Some(TemplateDestination::Folder("/work".into())),
+                    ..TemplateFields::default()
+                },
+            ),
+        );
+    } else {
+        draft.choose_host(1, "~".into());
+        draft.take_history_folder("/work".into(), Install::of(&hosts()[0]));
+    }
+    let candidate = Candidate::from_draft(&draft, &hosts());
+    assert!(candidate.checked.contains(&Field::Host));
+    assert!(candidate.checked.contains(&Field::Destination));
+    assert_eq!(draft.folder_install, Some(Install::of(&hosts()[0])));
+    assert!(!candidate.folder_host_mismatch);
+    draft
+}
+
+/// Complete the launcher's refresh commands before measuring whether Save sent a write. The refresh itself
+/// can include POSTs, so check for a template write by its path.
+fn replace_installation(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    retarget_history_host(helm, cx);
+    for command in helm.commands() {
+        assert!(!command.path.starts_with("/api/templates"), "{command:?}");
+        let body = (command.path == "/api/launch-catalog").then(|| json!([]));
+        helm.reply(command.id, 200, body);
+    }
+    settle(cx);
+}
+
+/// A folder taken from history or a template could mean different work on the replacement machine. Warn before
+/// Save, refuse without a write, and remove both messages as soon as either field is unchecked. Verify the PUT
+/// still includes the other field so the guard can't silently drop both.
+#[gpui::test]
+fn a_moved_folder_saves_only_apart_from_its_host(cx: &mut TestAppContext) {
+    for (from_template, uncheck, remaining) in [
+        (
+            false,
+            "save-template-field-host",
+            json!({"kind":"agent","agent":"codex","destination":{"folder":"/work"}}),
+        ),
+        (
+            true,
+            "save-template-field-destination",
+            json!({"kind":"agent","agent":"codex","host":"replacement-installation"}),
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = launcher_on(&mut app, bound_folder(from_template), &[]);
+        replace_installation(&mut helm, cx);
+        click(cx, "launcher-save-template");
+        assert!(panel_name_focused(cx));
+        assert!(drawn(cx, "save-template-folder-warning"));
+        assert!(test_support::frame(cx).into_iter().any(|node| {
+            node.element_id.as_deref() == Some("save-template-folder-warning")
+                && node.role == Some(gpui::Role::Status)
+        }));
+        assert!(painted(cx).contains("different machine or Farhelm setup"));
+        assert!(!drawn(cx, "save-template-error"));
+        cx.update(|_, cx| {
+            let palette = crate::theme::palette(cx);
+            assert_eq!(
+                super::save_panel::folder_warning(palette)
+                    .text_style()
+                    .color,
+                Some(crate::theme::color(palette.warn))
+            );
+        });
+        cx.simulate_input("keep");
+        keys(cx, "enter");
+        assert!(drawn(cx, "save-template-error"));
+        assert!(painted(cx).contains("Can't save this host and folder together"));
+        assert!(helm.commands().is_empty());
+        click(cx, uncheck);
+        test_support::show_next_frame(cx);
+        assert!(!drawn(cx, "save-template-folder-warning"));
+        assert!(!drawn(cx, "save-template-error"));
+        click(cx, "save-template-save");
+        let (_, method, path, body) = one(&mut helm);
+        assert_eq!(
+            (method, path.as_str()),
+            (Method::Put, "/api/templates/keep")
+        );
+        assert_eq!(body, remaining);
+    }
+}
+
+/// A retarget or a new folder in the launcher must not rewrite an open panel's offer. The PUT still pairs the
+/// original identity with its own folder, even though a new panel would offer different values.
+#[gpui::test]
+fn an_open_panel_keeps_the_installation_and_folder_it_offered(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, bound_folder(true), &[]);
+    click(cx, "launcher-save-template");
+    assert!(panel_name_focused(cx));
+    replace_installation(&mut helm, cx);
+    edit_draft(cx, |draft| draft.edit_folder("/new".into()));
+    assert!(!drawn(cx, "save-template-folder-warning"));
+    let (_, body) = save_as(&mut helm, "keep", cx);
+    assert_eq!(body["host"], "identity1");
+    assert_eq!(body["destination"], json!({"folder":"/work"}));
+}
+
+/// Reopening is what captures a new host or folder pick. Even a same-host pick counts, but editing the launcher
+/// under the old panel must not make that panel's captured mismatch disappear.
+#[gpui::test]
+fn reopening_after_a_host_or_folder_pick_allows_both_fields(cx: &mut TestAppContext) {
+    for pick_host in [true, false] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = launcher_on(&mut app, bound_folder(false), &[]);
+        replace_installation(&mut helm, cx);
+        click(cx, "launcher-save-template");
+        assert!(drawn(cx, "save-template-folder-warning"));
+        edit_draft(cx, |draft| {
+            if pick_host {
+                draft.choose_host(1, "~".into());
+            } else {
+                draft.edit_folder("/new".into());
+            }
+        });
+        let folder = if pick_host { "/work" } else { "/new" };
+        let edited = crate::launcher::view_tests::draft(cx);
+        assert_eq!(edited.folder.value(), folder);
+        assert!(edited.folder_install.is_none());
+        test_support::show_next_frame(cx);
+        assert!(drawn(cx, "save-template-folder-warning"));
+
+        // The warning can push Cancel below the fold. Escape from the name field closes the panel without
+        // depending on scroll position. Check focus on both sides so we know the next save uses a new panel.
+        assert!(panel_name_focused(cx));
+        keys(cx, "escape");
+        test_support::show_next_frame(cx);
+        assert!(!drawn(cx, "save-template-panel"));
+        assert!(search_focused(cx));
+        click(cx, "launcher-save-template");
+        test_support::show_next_frame(cx);
+        assert!(panel_name_focused(cx));
+        assert!(!drawn(cx, "save-template-folder-warning"));
+        let (_, body) = save_as(&mut helm, "both", cx);
+        assert_eq!(body["host"], "replacement-installation");
+        assert_eq!(body["destination"], json!({"folder":folder}));
+    }
 }
 
 /// Why this matters: Save as template opens its panel on the key press and puts focus in the name field, so an Enter
@@ -1483,7 +1704,8 @@ fn a_new_environments_launch_saves_its_recipe_and_place(cx: &mut TestAppContext)
 /// R-0ZDVS: a place that can't be saved is left out with an explanation, or the user would save a template that goes
 /// nowhere in particular and learn of it only when using it. Specified: with New sandbox chosen and no recipe, the
 /// panel has no Host row and says to choose one; on a host whose identity no longer matches it has no Host row either, says
-/// that the host isn't set up or verified, and saves a template without a host.
+/// that the host isn't set up or verified, and saves a template without a host. No host to save means no warning
+/// about saving it with a folder, even one from a different installation.
 #[gpui::test]
 fn the_panel_says_why_a_place_is_left_out(cx: &mut TestAppContext) {
     const UNVERIFIED: &str =
@@ -1505,6 +1727,13 @@ fn the_panel_says_why_a_place_is_left_out(cx: &mut TestAppContext) {
     // The host fixture's fifth host, host5, reported another identity than the one recorded for it.
     let mut draft = codex_draft();
     draft.choose_host(5, "~".into());
+    draft.take_history_folder(
+        "/work".into(),
+        Install {
+            host: 5,
+            identity: Some("previous-installation".into()),
+        },
+    );
     let (mut helm, cx) = launcher_with_hosts(cx, draft, &[], &[0, 4], json!([]));
     assert_eq!(
         crate::launcher::view_tests::shown_draft(cx).host,
@@ -1515,6 +1744,7 @@ fn the_panel_says_why_a_place_is_left_out(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "save-template-choice-host"));
     assert!(drawn(cx, "save-template-host-omitted"));
     assert!(painted(cx).contains(UNVERIFIED));
+    assert!(!drawn(cx, "save-template-folder-warning"));
     let (_, body) = save_as(&mut helm, "kept", cx);
     assert_eq!((body.get("host"), body.get("target")), (None, None));
 }

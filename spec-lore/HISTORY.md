@@ -318,6 +318,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   launch until the user confirms it, was the plan's choice between the two the outcome allows. R-QR5S8 and R-0S9JG were
   reworded to match; the maintainer was not asked about them separately. Source: triage outcome
   `typed-model-dropped-by-launch-press.md`, plan `launch-answers-tell-the-truth`.
+- 2026-12-26 (R-VB8K5): the maintainer decided that Save as template keeps Permissions checked across an agent switch
+  that keeps the same safe default, including when Clone or a recent setup restored that choice. Restricting this to
+  choices made by hand or through a template would lose a restored choice even though the level on screen stayed the
+  same. Source: planning of `launcher-and-template-form-polish`.
 - 2026-12-24 (R-VB8K5): the maintainer decided that Save as template starts with Permissions checked for the Clone of an
   agent session, because that session's level counts as the user's choice. The alternative was to check it only after a
   change in the form. A launch that recorded no level chooses none. Source: planning question `clone-permissions-ticked`
