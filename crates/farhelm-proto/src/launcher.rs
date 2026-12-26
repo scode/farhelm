@@ -536,13 +536,18 @@ pub const TEMPLATE_NAME_CAP: usize = 128;
 /// into exactly those fields.
 pub const TEMPLATE_FIELDS_CAP: usize = 64 * 1024;
 
+/// Why [`check_initial_prompt`] refuses a prompt of more than [`TEMPLATE_FIELDS_CAP`] bytes. Shared because a reader of
+/// a prompt file has to refuse one before it can decode it: the read stops at the cap, perhaps inside a character.
+pub const INITIAL_PROMPT_TOO_LONG: &str =
+    "an initial prompt must fit within the 64 KiB launch budget";
+
 /// Validate literal first-message text without treating it as shell syntax.
 /// Newlines and tabs are useful in a message; other controls can manipulate
 /// terminal output and are refused. The complete launch has the same byte
 /// budget, checked again with the other create fields at admission.
 pub fn check_initial_prompt(prompt: &str) -> Result<(), String> {
     if prompt.len() > TEMPLATE_FIELDS_CAP {
-        return Err("an initial prompt must fit within the 64 KiB launch budget".into());
+        return Err(INITIAL_PROMPT_TOO_LONG.into());
     }
     if prompt
         .chars()

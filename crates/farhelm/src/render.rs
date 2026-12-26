@@ -1,6 +1,6 @@
 //! How `farhelm agent` shows a reply to a person: the aligned listing
-//! tables, and the escaping every piece of peer-supplied text goes through
-//! before it reaches a terminal.
+//! tables, the `--json` listings, and the escaping every piece of
+//! peer-supplied text goes through before it reaches a terminal.
 //!
 //! Everything printed here arrived from somewhere this process does not
 //! control: session titles and working directories typed on other hosts,
@@ -8,9 +8,12 @@
 //! That is why the table cells, the confirmation lines `main` prints, and
 //! the error messages [`crate::agent_client`] raises all share one escaping
 //! floor ([`safe_cell`]) and one size bound, rather than each output path
-//! deciding for itself what is safe to print.
+//! deciding for itself what is safe to print. The `--json` listings escape
+//! the same characters in JSON's own notation ([`listing_json`]), because a
+//! program has to read the exact values back.
 
 use farhelm_proto::{AgentListingKind, AgentReply};
+use std::io::Write;
 
 /// The one-line warning a cut listing owes its reader, or `None` for a
 /// complete one.
@@ -523,6 +526,52 @@ pub(crate) fn safe_cell(cell: &str) -> String {
     out
 }
 
+/// A `--json` listing's envelope as one line of JSON, with every character a table cell spells out written as a JSON
+/// escape (R-RMDS0).
+///
+/// A program decodes exactly the values it was sent. Somebody reading the raw output, a person or a model, sees the
+/// escape instead of a character that hides itself or turns the text around it.
+pub(crate) fn listing_json(envelope: &serde_json::Value) -> anyhow::Result<String> {
+    use serde::Serialize as _;
+    let mut out = Vec::new();
+    envelope.serialize(&mut serde_json::Serializer::with_formatter(
+        &mut out,
+        HiddenAsEscapes,
+    ))?;
+    Ok(String::from_utf8(out)?)
+}
+
+/// `serde_json`'s compact format, except that the characters [`farhelm_proto::text::shown_chars`] marks become `\uXXXX`.
+///
+/// `serde_json` writes only what JSON requires as escapes: the quote, the backslash and the controls below U+0020. DEL,
+/// the C1 controls and the invisible or direction-changing characters are legal inside a JSON string, so it passes them
+/// through.
+///
+/// This works on the pieces of a string between `serde_json`'s own escapes, not on the finished text. There, the end of
+/// an escape would stand beside the next character, and an emoji selector is judged by the character before it. A piece
+/// loses nothing by being judged alone, since no character that `serde_json` escapes can be part of an emoji.
+struct HiddenAsEscapes;
+
+impl serde_json::ser::Formatter for HiddenAsEscapes {
+    fn write_string_fragment<W: ?Sized + Write>(
+        &mut self,
+        writer: &mut W,
+        fragment: &str,
+    ) -> std::io::Result<()> {
+        for (ch, spelled_out) in farhelm_proto::text::shown_chars(fragment) {
+            if spelled_out {
+                // JSON has no notation for a code point above U+FFFF other than its surrogate pair.
+                for unit in ch.encode_utf16(&mut [0; 2]) {
+                    write!(writer, "\\u{unit:04x}")?;
+                }
+            } else {
+                writer.write_all(ch.encode_utf8(&mut [0; 4]).as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Cut `cell` to [`MAX_CELL_WIDTH`] characters, marking the cut with `…`.
 ///
 /// The ellipsis replaces the last kept character rather than being appended
@@ -577,6 +626,32 @@ fn clamp_to(cell: String, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec: listing JSON writes hidden, direction-changing and control characters as JSON escapes, leaves an emoji with
+    /// its selector alone, and parses back to an equal value (R-RMDS0).
+    ///
+    /// Why: titles and folders come from other hosts, and raw JSON is often read as text. The characters must not hide
+    /// there, and a program must still get the exact folder or title it was sent.
+    #[farhelm_testtrace::test]
+    fn listing_json_escapes_hidden_characters() {
+        let hidden = ['\u{9b}', '\u{7f}', '\u{202e}', '\u{200b}', '\u{e0041}'];
+        let mut title = String::from("❤️ line\nbreak and \"quote\"");
+        title.extend(hidden);
+        let value = serde_json::json!({ "title": title });
+        let json = listing_json(&value).unwrap();
+        for ch in hidden {
+            assert!(!json.contains(ch), "raw {ch:?} in {json:?}");
+        }
+        assert_eq!(
+            json,
+            "{\"title\":\"❤️ line\\nbreak and \\\"quote\\\"\
+             \\u009b\\u007f\\u202e\\u200b\\udb40\\udc41\"}"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+            value
+        );
+    }
 
     /// Spec: a template's SETS cell lists what it sets in application
     /// order with the values the flags take, `default` for a reset, the

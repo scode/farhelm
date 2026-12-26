@@ -367,6 +367,9 @@ fn hosts_json_has_the_exact_discovery_envelope() {
 /// Session discovery must expose full row and caller IDs while retaining the bare
 /// authenticated request. Comparing the whole envelope catches a schema bump that
 /// only fixes hosts or templates, or accidentally reuses an unrelated row as caller.
+///
+/// A title holding a direction override is printed as a JSON escape: whoever reads
+/// the terminal sees nothing reordered, and a program decodes the exact title (R-RMDS0).
 #[farhelm_testtrace::test]
 fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
     let temp = farhelm_teststate::tempdir().unwrap();
@@ -391,7 +394,7 @@ fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
                         id: format!("{OTHER_ENTRY}:other:session"),
                         host_id: OTHER_ENTRY.to_string(),
                         host: Some("builder".to_string()),
-                        title: "review".to_string(),
+                        title: "re\u{202e}view".to_string(),
                         cwd: "/w".to_string(),
                         agent: "codex".to_string(),
                         status: "idle".to_string(),
@@ -408,6 +411,8 @@ fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
     finish_server(done, owner);
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(printed.contains(r"re\u202eview"), "{printed:?}");
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("JSON envelope"),
         serde_json::json!({
@@ -420,7 +425,7 @@ fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
                     "id": format!("{OTHER_ENTRY}:other:session"),
                     "host_id": OTHER_ENTRY,
                     "host": "builder",
-                    "title": "review",
+                    "title": "re\u{202e}view",
                     "cwd": "/w",
                     "agent": "codex",
                     "status": "idle",
@@ -2469,7 +2474,10 @@ fn prompt_requires_target_and_one_source_and_refuses_launch_flags() {
 
 /// The running-agent command must keep the launch parser's byte and control
 /// limits. File cases cover NUL (which cannot occur in argv), invalid UTF-8,
-/// and cap-plus-one reads without relying on a live relay for validation.
+/// and cap-plus-one reads without relying on a live relay for validation. A
+/// message that is only too long must say so even when the read stops inside a
+/// character: naming the encoding would send somebody after a fault their file
+/// does not have.
 /// A literal `--prompt` is refused by clap, as a usage error (exit status 2);
 /// a file's contents are judged once the command line has parsed, so they
 /// are refused with exit status 1, still before any dial.
@@ -2494,6 +2502,7 @@ fn prompt_refuses_invalid_literal_and_file_contents_before_dialing() {
         (b"contains\0nul".to_vec(), "control characters"),
         (vec![0xff], "UTF-8"),
         (vec![b'x'; 64 * 1024 + 1], "64 KiB"),
+        ("あ".repeat(21_846).into_bytes(), "64 KiB"),
     ] {
         std::fs::write(&file, contents).unwrap();
         let output = output_with_timeout(agent_command_with_args(

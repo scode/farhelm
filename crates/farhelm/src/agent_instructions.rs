@@ -255,8 +255,8 @@ fn render(agent: &Command) -> String {
          shares the 64 KiB launch budget. A create's approval card shows the full message.\n\
          \n\
          The user approves acting verbs by default. spawn, create, clone, rename, stop,\n\
-         restart, delete and the template writes each wait while Farhelm shows the user\n\
-         a card, for up to 9 minutes. The host's \"Manage sessions on this host without asking\"\n\
+         restart, delete, open-url and the template writes each wait while Farhelm shows the\n\
+         user a card, for up to 9 minutes. The host's \"Manage sessions on this host without asking\"\n\
          permission skips the card for create (including an initial prompt), spawn, clone,\n\
          rename, stop, restart and delete only when the target is on this same host.\n\
          Clone also requires its source session to be on this host. The permission starts\n\
@@ -782,6 +782,7 @@ mod tests {
             "Always allow from <host>",
             "The helm must be reachable even when either permission skips the card",
             "up to 9 minutes",
+            "delete, open-url and the template writes each wait",
             "--idempotency-key",
             "A create with a key also needs --host",
             "the user declined",

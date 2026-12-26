@@ -3,7 +3,7 @@ summary = "The CLI agents are taught: farhelm spawn and farhelm agent verbs, lis
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-supervisor/src/service"]
 implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","harness-custom","harness-grok","session-creation","session-view","launch-agent-options","harness-codex","harness-antigravity"]
-implements_rules = ["R-X7A0R"]
+implements_rules = ["R-X7A0R","R-06X43"]
 
 [[owns]]
 path = "crates/farhelm/src/agent_client.rs"
@@ -88,8 +88,9 @@ here add the command-line surface on top of them. Agents are taught this surface
   credential `farhelm spawn` uses.
 - R-8REE2: A listing prints an aligned table on stdout with `*` marking the asking session and its host; a refusal goes
   to stderr with a non-zero exit, as for spawn.
-- R-RMDS0: Listing JSON uses schema version 8 with exact IDs, caller identity and completeness fields, and omits
-  invocation arguments, credentials, resume templates and provider configuration.
+- R-RMDS0: Listing JSON uses schema version 8 with exact IDs, caller identity and completeness fields, writes the
+  characters a table spells out as JSON escapes, and omits invocation arguments, credentials, resume templates and
+  provider configuration.
 - R-P932B: In listing JSON, session IDs and `caller.session_id` are full entry-bound references, and host IDs and
   `caller_host_id` are canonical entry UUIDs.
 - R-4WHFW: Beyond R-W5QJT, the templates listing shows command and resume command only as `sets_command` and
@@ -265,8 +266,15 @@ test:crates/farhelm/tests/agent_cli.rs::a_refusal_is_the_supervisors_own_sentenc
 Beyond R-K8HYX (discovery JSON is schema version 8 with a full `caller.session_id`): what the envelope includes and what
 it leaves out.
 
+Hidden, direction-changing and control characters, the ones R-GAA80's cells spell out, are written as JSON escapes:
+JSON's own short form where it has one (`\n`, `\t`), otherwise `\uXXXX`, as a surrogate pair above U+FFFF. The decoded
+value is unchanged, so this needs no new schema version.
+
+Why: names and folders come from other hosts, and a person or a model often reads this output as text.
+
 enforced_by: test:crates/farhelm/tests/agent_cli.rs::hosts_json_has_the_exact_discovery_envelope,
-test:crates/farhelm/tests/agent_cli.rs::sessions_json_has_the_exact_entry_bound_discovery_envelope
+test:crates/farhelm/tests/agent_cli.rs::sessions_json_has_the_exact_entry_bound_discovery_envelope,
+test:crates/farhelm/src/render.rs::listing_json_escapes_hidden_characters
 
 ### R-P932B: IDs in listing JSON
 

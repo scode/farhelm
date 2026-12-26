@@ -118,6 +118,12 @@ paths = ["crates/farhelm-common/src/terminal_hosts.rs"]
 open = ["crates/farhelm-supervisor/src/hosts"]
 
 [[trigger]]
+name = "shared-escape-table"
+question = "Does this change which characters shown text spells out or a check refuses, which the GUI's components module specifies but the protocol crate's table decides for the desktop app and the command line?"
+paths = ["crates/farhelm-proto/src/text.rs","crates/farhelm-proto/src/custom_agents.rs","crates/farhelm-proto/src/launcher.rs","crates/farhelm/src/render.rs"]
+open = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/components/INTERNALS.md"]
+
+[[trigger]]
 name = "updater-readout"
 question = "Does this change what the version readout's hover says, its warning mark, or how long an update outcome shows, which the GUI's desktop module specifies but the updater decides?"
 paths = ["crates/farhelm-desktop/src/updater.rs"]
