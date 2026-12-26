@@ -203,7 +203,8 @@ fn a_suspend_question_waiting_on_activity_does_not_follow_the_selection(cx: &mut
     assert_eq!(label_of(cx, "session-outcome-b"), None);
 }
 
-/// The header's Suspend is the row menu's: the same activity read and question, here under its own button. Specified:
+/// The header warns about a container host reboot before the user presses Suspend. It shares the row menu's
+/// activity read and question, here under its own button. Specified:
 /// with running a open on a connected container, the header's Suspend reads `GET /api/sessions?host=2`, whose answer
 /// lists running a, so it asks "Suspend container?" with Cancel's help "Keep the container running"; the
 /// answer sends `POST /api/hosts/2/suspend`; with the host pushed suspending, the control is named "Suspending…" and is
@@ -213,6 +214,14 @@ fn the_headers_suspend_asks_after_its_read(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Container, connected());
     let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
     pending(&mut fake);
+    // An idle container can pause without a question. The reboot warning must be on the control itself.
+    assert_eq!(
+        hover_help(cx, "session-header-environment").as_deref(),
+        Some(
+            "Pausing frees CPU but keeps memory in use. Paused processes continue on Resume. \
+             If the container host reboots, they stop, but saved files survive."
+        )
+    );
     test_support::click(cx, "session-header-environment");
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
     fake.reply(read, 200, Some(listing(&[session("a")], false)));
@@ -460,7 +469,7 @@ fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
 /// unavailable — starting environment" with "Starting the container again. Running sessions will come back exited (or
 /// interrupted if the host rebooted), and you can use Restart to resume their conversations." (R-XNR62's two cases, not
 /// the old card's "return as interrupted") and offers none; a suspended sandbox's Tensorlake failure leads its
-/// diagnostics.
+/// diagnostics. A paused container warns that a reboot ends programs but preserves saved files.
 #[test]
 fn the_cards_words_and_resume_follow_the_host() {
     let words = |host| {
@@ -488,6 +497,16 @@ fn the_cards_words_and_resume_follow_the_host() {
     assert_eq!(heading, "Session unavailable — host suspended");
     let resumes = "Resume this host and continue its running processes";
     assert_eq!(resume, Some((2, false, resumes)), "Resume host");
+
+    // The warning belongs on the paused card while the user can still avoid losing work to a reboot.
+    let (heading, explanation, _, _) =
+        words(environment_host(Provider::Container, suspended_at(0)));
+    assert_eq!(heading, "Session suspended");
+    assert_eq!(
+        explanation,
+        "This container is suspended and still uses memory. Its processes continue when you resume it. \
+         If the container host reboots, they stop, but saved files survive."
+    );
 
     let stopped = HostStateView::Stopped { start_failed: None };
     let ordinary = crate::hosts::tests::host(2, "podman", stopped.clone());

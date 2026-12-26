@@ -1911,15 +1911,25 @@ impl ProviderUi {
             .text(", session ")
     }
 
-    /// Suspend's hover help, and the second half of its question: what freezing keeps and what it still costs.
+    /// The menu shows this line before the user hovers. Keep the reboot exception visible there too.
+    pub(crate) fn suspend_description(self) -> &'static str {
+        match self.0 {
+            ProviderKind::Tensorlake => "Freeze every process; everything continues on Resume",
+            ProviderKind::Podman => {
+                "Pause processes until Resume. A container host reboot stops them."
+            }
+        }
+    }
+
+    /// The menu reads this instead of its shorter line. It also completes the Suspend question.
     pub(crate) fn suspend_help(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
                 "Freeze the sandbox; its processes continue on Resume. Only snapshot storage bills while suspended."
             }
             ProviderKind::Podman => {
-                "Freeze the container; its processes continue on Resume. Its memory stays in use on the container \
-                 host."
+                "Pausing frees CPU but keeps memory in use. Paused processes continue on Resume. \
+                 If the container host reboots, they stop, but saved files survive."
             }
         }
     }
@@ -1941,8 +1951,8 @@ impl ProviderUi {
                  Only snapshot storage bills while suspended."
             }
             ProviderKind::Podman => {
-                "This session's container is suspended. Its processes are preserved and continue when you resume it. \
-                 Its memory stays in use on the container host."
+                "This container is suspended and still uses memory. Its processes continue when you resume it. \
+                 If the container host reboots, they stop, but saved files survive."
             }
         }
     }

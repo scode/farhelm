@@ -934,6 +934,34 @@ fn clone_describes_a_new_environment_for_an_environment_session(cx: &mut TestApp
     assert!(describes("session-menu-b", cx).contains(&"New session, keep this one".to_owned()));
 }
 
+/// A container host reboot ends paused processes. The warning must reach both a reader who never hovers and
+/// one who hears only the menu's longer help. A sandbox has a different guarantee.
+#[gpui::test]
+fn suspend_warns_about_reboots_only_for_containers(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    pending(&mut fake);
+    test_support::click(cx, "session-menu-a");
+    assert!(texts_within(&frame(cx), "session-menu-suspend").iter().any(
+        |line| line.text == "Pause processes until Resume. A container host reboot stops them."
+    ));
+    let spoken = test_support::spoken_description(cx, "Suspend").unwrap();
+    assert!(spoken.contains("container host reboots"), "{spoken}");
+    assert!(spoken.contains("continue on Resume"), "{spoken}");
+    test_support::keys(cx, "escape");
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Sandbox, connected()),
+        cx,
+    );
+    test_support::click(cx, "session-menu-a");
+    assert!(
+        texts_within(&frame(cx), "session-menu-suspend")
+            .iter()
+            .any(|line| line.text == "Freeze every process; everything continues on Resume")
+    );
+}
+
 /// Why this matters: most commands' help says their visible line over again, so a screen reader gets the help alone
 /// (`MenuItem::help_covers_line`). An item marked that way whose line holds something of its own takes it from a screen
 /// reader user without any sign on screen.

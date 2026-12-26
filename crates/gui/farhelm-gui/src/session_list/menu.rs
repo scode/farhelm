@@ -1795,7 +1795,7 @@ impl RowMenu {
                 ),
                 Role::MenuItem,
             )
-            .description(reason.unwrap_or("Freeze every process; everything continues on Resume"))
+            .description(reason.unwrap_or_else(|| environment.ui.suspend_description()))
             .help_covers_line()
             .on_click(item(false))
         };

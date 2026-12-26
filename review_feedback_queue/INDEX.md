@@ -45,10 +45,6 @@ consequences.
   permanently erases the groups, pins, mutes and read marks of all remote sessions, plus those hosts' recent folders,
   though the same hosts return. The question never mentions it (borderline `highest`/`high`).
 
-- [`suspended-container-promise-ignores-reboot.md`](suspended-container-promise-ignores-reboot.md) — A suspended
-  container's page says its processes are preserved and will continue on resume, with no warning that a reboot of the
-  host machine ends them.
-
 - [`agent-endpoint-loses-to-host-settings.md`](agent-endpoint-loses-to-host-settings.md) — A Claude endpoint or token
   chosen for an SSH host loses to exports in the host's shell startup files, and probably to Claude's own settings,
   while Farhelm reports it saved and sent.
