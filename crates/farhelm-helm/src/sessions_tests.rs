@@ -1125,6 +1125,7 @@ async fn create_session_request_with_omitted_dimensions_uses_80x24_defaults() {
                 session: SessionInfo {
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
+                    unsaved_conversation: None,
                     screen_yolo: false,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
@@ -1242,6 +1243,7 @@ async fn a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed() {
                     session: SessionInfo {
                         persistent_hook_setup: Default::default(),
                         terminal_missing: false,
+                        unsaved_conversation: None,
                         screen_yolo: false,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
@@ -1460,6 +1462,7 @@ async fn structured_tilde_create_replay_keeps_all_three_path_facts_distinct() {
                     session: SessionInfo {
                         persistent_hook_setup: Default::default(),
                         terminal_missing: false,
+                        unsaved_conversation: None,
                         screen_yolo: false,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
@@ -1599,6 +1602,7 @@ async fn a_custom_agent_create_remembers_its_wrapper_for_that_registration() {
                     session: SessionInfo {
                         persistent_hook_setup: Default::default(),
                         terminal_missing: false,
+                        unsaved_conversation: None,
                         screen_yolo: false,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
@@ -1779,6 +1783,7 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
                     session: SessionInfo {
                         persistent_hook_setup: Default::default(),
                         terminal_missing: false,
+                        unsaved_conversation: None,
                         screen_yolo: false,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
@@ -2038,6 +2043,7 @@ async fn create_session_forwards_the_bodys_extras_to_the_supervisor() {
                 session: SessionInfo {
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
+                    unsaved_conversation: None,
                     screen_yolo: false,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
@@ -6174,6 +6180,7 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
         let created = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -6461,6 +6468,7 @@ async fn a_create_reply_that_replays_the_source_id_is_refused_before_any_delete(
                 session: SessionInfo {
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
+                    unsaved_conversation: None,
                     screen_yolo: false,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
@@ -7217,6 +7225,7 @@ async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_
         let created = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -7740,6 +7749,7 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
         let created = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -8176,6 +8186,7 @@ async fn a_replace_retried_with_the_same_intent_key_after_a_delete_failure_creat
         let created = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -8406,6 +8417,7 @@ async fn a_replace_with_override_keeps_the_source_folder_and_removes_the_source(
         let created = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -8538,6 +8550,7 @@ async fn a_replace_with_body_forwards_its_initial_prompt_to_the_create() {
         let created = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -8899,6 +8912,7 @@ async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_re
         let created = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -9138,6 +9152,7 @@ async fn a_replace_with_create_reply_that_replays_the_source_id_is_refused_befor
                 session: SessionInfo {
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
+                    unsaved_conversation: None,
                     screen_yolo: false,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
@@ -9676,6 +9691,7 @@ async fn restart_session_passes_consent_through_and_returns_the_session() {
                 session: farhelm_proto::SessionInfo {
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
+                    unsaved_conversation: None,
                     screen_yolo: false,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
@@ -10553,6 +10569,7 @@ async fn rename_session_forwards_the_title_verbatim() {
         let mut expected_session = SessionInfo {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
+            unsaved_conversation: None,
             screen_yolo: false,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -10736,6 +10753,7 @@ async fn rename_session_missing_title_is_422_but_an_explicit_empty_title_is_acce
                     session: farhelm_proto::SessionInfo {
                         persistent_hook_setup: Default::default(),
                         terminal_missing: false,
+                        unsaved_conversation: None,
                         screen_yolo: false,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
@@ -11169,6 +11187,7 @@ async fn a_create_prepared_against_a_replaced_connection_reaches_no_supervisor()
                 session: SessionInfo {
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
+                    unsaved_conversation: None,
                     screen_yolo: false,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,

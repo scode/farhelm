@@ -245,7 +245,8 @@ pub(crate) fn offer_clause(
 ///
 /// A directly integrated agent's reason is different (R-1DHJ0): running or ended, it says Farhelm has no conversation
 /// it can resume for the session, naming the agent, then [`restart_with_pointer`], then `start_over`, so the way back
-/// to a conversation comes before the way to start over. It states no timing and no capture, because its
+/// to a conversation comes before the way to start over. An ended run can supply an unsaved ID for that choice.
+/// Without one the reason states no timing and no capture, because its
 /// `not_captured` offer can also stand for a run whose agent can continue no conversation, where "Restart becomes
 /// available as soon as it starts" never comes true, and for a session that kept an earlier run's capture, where
 /// "never captured" is false. The hook blocker's wording stays first; no directly integrated agent has one.
@@ -268,8 +269,18 @@ fn not_captured_clause(
             || "this session".to_owned(),
             |name| format!("this {name} session"),
         );
+        let lead = format!("Farhelm doesn't have a conversation to resume for {session}.");
+        if let Some(id) = info.unsaved_conversation.as_deref() {
+            return sentence
+                .text(format!("{lead} The last conversation Farhelm saw was “"))
+                .host(&HostText::from_host(id))
+                .text(format!(
+                    "”. {pointer} that ID with an agent that can continue it. {start_over}"
+                ));
+        }
         format!(
-            "Farhelm doesn't have a conversation to resume for {session}. {pointer}, or {start_over}"
+            "{lead} {pointer} a conversation ID with an agent that can continue it (if an earlier start or restart \
+             failed, its error message includes the ID), or {start_over}"
         )
     } else {
         let readiness = kind
@@ -305,8 +316,8 @@ fn not_captured_clause(
     })
 }
 
-/// The words that send a directly integrated agent's user to Restart with when plain Restart is not offered, or `None`
-/// for a terminal agent, whose explanation is unchanged.
+/// The start of the directions to Restart with for a directly integrated agent, or `None` for a terminal agent.
+/// The caller finishes the sentence according to whether it just showed a specific ID.
 ///
 /// Why only a directly integrated agent: its `not_captured` offer can also mean the session keeps a conversation its
 /// current run cannot continue (the supervisor's `direct_agent` R-A6JEC). A Restart that could not continue it fails
@@ -322,9 +333,9 @@ fn not_captured_clause(
 ///   Restart and a Restart with the same launch, named or not (R-A6JEC, and `service/core`'s R-8J5JV), so the words
 ///   ask for a launch whose agent can continue the conversation. That is required in every state, so it stays true
 ///   whichever one the offer stands for.
-/// - **No claim about the capture.** They claim neither that a conversation exists nor that none does, since the
-///   listing cannot tell those apart. Nor that the session has an error: the words also show for a running session
-///   and one that exited cleanly, so where the ID comes from is said conditionally.
+/// - **No claim about the capture.** The caller names the last conversation the supervisor saw when the listing
+///   gives its unsaved ID (R-1DHJ0). Otherwise it points to a possible earlier error conditionally, since the
+///   same offer also shows on a running session and one that exited cleanly.
 /// - **Where Restart with is.** It is a choice in the session's Restart menu (the caret beside the header's Restart),
 ///   not on every surface that shows these words: the recovery card has no Restart with, and the header row with that
 ///   menu is drawn above it. "In the Restart menu" is true from the card, from Restart's hover help, and from the
@@ -339,10 +350,7 @@ fn not_captured_clause(
 fn restart_with_pointer(kind: AgentKind) -> Option<&'static str> {
     match kind.stream_kind() {
         StreamKind::Grid => None,
-        StreamKind::DirectAgent => Some(
-            "Open the Restart menu and choose Restart with… to enter a conversation ID with an agent that can continue \
-             it (if an earlier start or restart failed, its error message includes the ID)",
-        ),
+        StreamKind::DirectAgent => Some("Open the Restart menu and choose Restart with… to enter"),
     }
 }
 
@@ -686,7 +694,7 @@ mod tests {
         assert_eq!(says(exited, "claude", false), ended);
     }
 
-    /// The words [`restart_with_pointer`] puts before Replace, as they read inside the explanation.
+    /// With no ID in the listing, point to the earlier error that may have named one.
     const POINTER: &str = "Open the Restart menu and choose Restart with… to enter a conversation ID with an agent \
                            that can continue it (if an earlier start or restart failed, its error message includes \
                            the ID), or Replace starts the session over";
@@ -755,6 +763,52 @@ mod tests {
                 .to_string(),
             ended_words
         );
+    }
+
+    /// With nothing saved, the user needs the last ID to try Restart with… again. All three explanations must show
+    /// the whole ID with hidden characters spelled out and keep plain Restart unavailable. An older listing
+    /// without the ID keeps the original advice about where to find it.
+    #[test]
+    fn restart_help_names_the_unsaved_conversation_as_host_text() {
+        let mut direct = row(
+            json!({"state": "exited", "exit_code": 0}),
+            "not_captured",
+            "antigravity-acp",
+        );
+        let lead =
+            "Farhelm doesn't have a conversation to resume for this Antigravity (Farhelm) session.";
+        for (id, shown) in [
+            (None, None),
+            (Some("chat-123"), Some("chat-123")),
+            (Some("a\u{200b}b\u{202e}c"), Some("a<U+200B>b<U+202E>c")),
+        ] {
+            direct.info.unsaved_conversation = id.map(str::to_owned);
+            assert!(!offered(&direct));
+            let clause = match shown {
+                Some(id) => format!(
+                    "{lead} The last conversation Farhelm saw was “{id}”. Open the Restart menu and choose Restart \
+                     with… to enter that ID with an agent that can continue it. Replace starts the session over"
+                ),
+                None => format!("{lead} {POINTER}"),
+            };
+            assert_eq!(
+                offer_clause(HostSentence::new("test"), &direct, true, false)
+                    .accessible_name()
+                    .to_string(),
+                clause
+            );
+            let reason = format!(
+                "{clause}. (If you expected Restart here, please send feedback from the Help (?) menu.)"
+            );
+            assert_eq!(
+                hover_help(&direct),
+                format!("Restart unavailable — {reason}")
+            );
+            assert_eq!(
+                menu_description(&direct).accessible_name().to_string(),
+                reason
+            );
+        }
     }
 
     /// Even a stale offer to resume a captured conversation can't establish compatibility. The refusal must

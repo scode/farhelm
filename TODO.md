@@ -97,27 +97,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `review_feedback_queue/wide-sidebar-hides-terminal.md`. From plan `chat-answers-match-the-screen`. Plan:
   `plans/queue/sidebar-width-drag-and-read-state.md`.
 
-- **Refuse plain chat Restart and ended-launch mismatches with both conversation IDs for "Restart with…".** Whenever
-  Farhelm saw an unsaved conversation ID on an ended chat agent during catch-up (such as after a failed Delete or a
-  disconnect), make plain Restart refuse instead of silently resuming an older saved conversation, naming both the
-  unsaved conversation ID and the saved one (if any) so the user can pick in **Restart with…** — and include the unsaved
-  ID in the explanation when no conversation was saved and plain Restart is already unavailable. In the same pass, fix
-  the ended-previous-launch mismatch refusal (`read_newest_settled_host`) so it honestly explains that the previous
-  launch was in a different unsaved conversation and names both IDs for **Restart with…**, reserving "cannot be
-  recorded, so it cannot be resumed" for genuinely unrecordable IDs. From plan `failed-restart-keeps-conversation`.
-  Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
-
-- **Reword refused chat Restart history-read errors to drop "terminal host" and mention Delete when retries keep
-  failing.** Across every connection failure while reading an old chat run's history (failing to connect, timing out,
-  hitting a read error, or dropping the connection), say plainly that Farhelm lost its connection to (or could not read
-  from) the process holding the conversation — never calling it a "terminal host" and never claiming the process ended
-  unless Farhelm knows it did (leaving unrelated terminal-session errors to
-  `review_feedback_queue/terminal-process-errors-look-like-host.md`). Keep "Try again" first, and add a conditional
-  sentence that if retrying keeps failing, the user can try deleting the session — explaining that deleting removes the
-  session and the conversation history shown in Farhelm while leaving the agent's own copy on disk intact, without
-  promising Delete will succeed, and omitting Delete whenever Farhelm already knows Delete is blocked. From plan
-  `failed-restart-keeps-conversation`. Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
-
 - **Keep reload warnings across subsequent failed Restarts and check consecutive-failed-restart waiting-message cases.**
   Keep warnings carried into or emitted during an interrupted or failed conversation reload below the Restart divider
   across subsequent Restarts until a Restart actually succeeds and opens the conversation, and explicitly preserve and
@@ -408,17 +387,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   plan rule (`R-2P4J5` / `keep-dictated-speech`). From plan `keep-dictated-speech`. Plan:
   `plans/queue/dictation-kept-recording-follow-ups.md`.
 
-- **Fix two failed-start launch-helper cleanup gaps for chat sessions.** Handle both in one small follow-up:
-  - On a failed Restart of a chat-interface agent (especially on a Mac), when the launch helper disappears before
-    reporting which agent process it started, warn and treat cleanup as unconfirmed instead of reporting cleanup
-    finished, matching failed new-session launches and reconciling `R-KQHJK`.
-  - On a failed new-session launch, once Farhelm has verified a launch helper belongs to that failed launch, keep its
-    verified identity and still signal it to stop if the follow-up check freezes, while keeping the session listed with
-    its unconfirmed-cleanup warning (leaving failed Restart's hung-helper handling unchanged). From plan
-    `direct-history-survives-restart`.
-
-  Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
-
 - **Make Reconnect now visibly unavailable while a reconnect attempt is underway.** Keep the 60-second reconnect wait,
   and show **Reconnect now** on the reconnect card as visibly unavailable (explaining why, preserving keyboard focus,
   and avoiding awkward flicker on quick attempts) while an attempt is already underway, enabling it again during
@@ -464,11 +432,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   affected turn in Farhelm without waiting for the agent, while leaving ordinary damaged updates unchanged. Consider
   also treating trailing non-whitespace bytes after a complete ordinary update on the same line as a damaged message.
   From plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-malformed-requests-and-transcript.md`.
-
-- **Refuse chat Restart or Restart with… when the agent returns an explicit unreadable conversation ID.** Keep allowing
-  an agent to omit its conversation identifier on resume/load (assuming it stayed on the requested conversation), but
-  refuse the start when the agent returns an explicit non-text value instead of quietly treating it as omitted. From
-  plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
 
 - **Skip automatic container startup and refuse Suspend and Resume while a container is marked for deletion.** Whenever
   a container is marked for deletion (whether deletion is in progress or failed, including after a Farhelm restart),

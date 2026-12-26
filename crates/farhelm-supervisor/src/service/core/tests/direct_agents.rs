@@ -2187,7 +2187,7 @@ async fn a_restart_never_carries_one_conversation_into_another() {
     assert!(
         refused.message.contains("cannot record")
             && refused.message.contains("cannot be resumed")
-            && refused.message.contains("naming c-1"),
+            && refused.message.contains("Restart with… and enter “c-1”."),
         "{}",
         refused.message
     );
@@ -2216,14 +2216,15 @@ async fn a_restart_never_carries_one_conversation_into_another() {
 /// R-K32D7.)
 ///
 /// Specified: given no run, `restart_carry` carries nothing. An unnamed
-/// Restart of a run in another conversation than `c-1` is refused: for one the capture would record, with "try again shortly";
-/// for one it refuses, saying it cannot be resumed and naming `c-1`. A
+/// Restart of a run in a different conversation from `c-1` is refused.
+/// If the capture would record it, the refusal says "Try again shortly."
+/// Otherwise it says it cannot be resumed and names `c-1`. A
 /// named Restart, or a run in `c-1`, carries the run's transcript, ending
 /// with the Restart separator.
 #[farhelm_testtrace::test]
 fn a_restarts_carried_transcript_matches_what_it_resumes() {
     use crate::direct_agent::runtime::CarriedRun;
-    use crate::service::core::direct_agents::restart_carry;
+    use crate::service::core::direct_agents::{RunSource, restart_carry};
 
     let transcript = vec![DirectAgentOutput::Notice {
         kind: NoticeKind::Info,
@@ -2238,7 +2239,7 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
     };
     let recordable = |id: &str| id.len() <= 8;
     let carry = |run: Option<CarriedRun>, named: bool| {
-        restart_carry(run, named, "c-1", recordable).map(|run| run.transcript)
+        restart_carry(run, named, "c-1", recordable, RunSource::Live).map(|run| run.transcript)
     };
 
     assert_eq!(carry(None, false).expect("no runtime"), Vec::new());
@@ -2246,15 +2247,16 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
     let moved = carry(Some(run(Some("s2"))), false).expect_err("moved");
     assert_eq!(moved.kind, ErrorKind::Conflict);
     assert!(
-        moved.message.contains("not recorded yet") && moved.message.contains("try again"),
+        moved.message.contains("hasn't recorded yet")
+            && moved.message.ends_with("Try again shortly."),
         "{}",
         moved.message
     );
     let refused = carry(Some(run(Some("far-too-long"))), false).expect_err("unrecordable");
     assert!(
         refused.message.contains("cannot be resumed")
-            && refused.message.contains("naming c-1")
-            && !refused.message.contains("try again"),
+            && refused.message.contains("Restart with… and enter “c-1”.")
+            && !refused.message.to_ascii_lowercase().contains("try again"),
         "{}",
         refused.message
     );
@@ -2294,7 +2296,7 @@ fn separator() -> DirectAgentOutput {
 #[farhelm_testtrace::test]
 fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates() {
     use crate::direct_agent::runtime::CarriedRun;
-    use crate::service::core::direct_agents::restart_carry;
+    use crate::service::core::direct_agents::{RunSource, restart_carry};
     use farhelm_proto::direct_agent::{SessionMeta, ToolKind, ToolOutcome};
 
     let started = |id: &str| DirectAgentOutput::ToolCallStarted {
@@ -2334,7 +2336,8 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
         ..Default::default()
     };
 
-    let carried = restart_carry(Some(run), false, "c-1", |_| true).expect("carried");
+    let carried =
+        restart_carry(Some(run), false, "c-1", |_| true, RunSource::Live).expect("carried");
     assert_eq!(
         carried.transcript,
         vec![
@@ -2357,7 +2360,7 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
 #[farhelm_testtrace::test]
 fn a_restart_names_each_prompt_its_run_still_held() {
     use crate::direct_agent::runtime::tests::recovery_with_prompt;
-    use crate::service::core::direct_agents::restart_carry;
+    use crate::service::core::direct_agents::{RunSource, restart_carry};
     let mut run = recovery_with_prompt("alone", "first").run;
     assert!(run.transcript.is_empty());
     assert_eq!(run.warnings.len(), 1);
@@ -2371,14 +2374,14 @@ fn a_restart_names_each_prompt_its_run_still_held() {
     list.0.clear();
     record.accept("new".into(), 1);
     assert!(only_list.has_history(), "an open prompt alone is enough");
-    let empty = restart_carry(Some(run.clone()), false, "c-1", |_| true).unwrap();
+    let empty = restart_carry(Some(run.clone()), false, "c-1", |_| true, RunSource::Live).unwrap();
     assert!(empty.transcript.is_empty(), "no stray separator");
     let before = DirectAgentOutput::Notice {
         kind: NoticeKind::Info,
         text: "earlier".into(),
     };
     run.transcript.push(before.clone());
-    let carried = restart_carry(Some(run), false, "c-1", |_| true).unwrap();
+    let carried = restart_carry(Some(run), false, "c-1", |_| true, RunSource::Live).unwrap();
     assert_eq!(carried.transcript, [before, separator()]);
     assert_eq!(carried.warnings, empty.warnings);
     assert_eq!(carried.prompts, empty.prompts);
@@ -2391,14 +2394,14 @@ fn a_restart_names_each_prompt_its_run_still_held() {
 #[farhelm_testtrace::test]
 fn a_clear_racing_restart_changes_only_the_transcript_choice() {
     use crate::direct_agent::runtime::tests::{closed_after_exit, recovery_with_prompt};
-    use crate::service::core::direct_agents::{carry_at_close, restart_carry};
+    use crate::service::core::direct_agents::{RunSource, carry_at_close, restart_carry};
     let mut first = recovery_with_prompt("old", "before").run;
     first.conversation = Some("one".into());
     first.transcript.push(DirectAgentOutput::Notice {
         kind: NoticeKind::Info,
         text: "first conversation".into(),
     });
-    let decided = restart_carry(Some(first), false, "one", |_| true).unwrap();
+    let decided = restart_carry(Some(first), false, "one", |_| true, RunSource::Live).unwrap();
     for mut closed in [
         recovery_with_prompt("new", "after").run,
         closed_after_exit("new", "after"),
@@ -6618,6 +6621,30 @@ async fn bulk_replace_refuses_a_run_whose_output_was_never_all_read() {
     );
 }
 
+/// Fail even the decision-time capture a Restart makes. The agent can
+/// then name a conversation the session's row does not have.
+#[cfg(target_os = "linux")]
+fn refuse_captures(state: &StateDir) {
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_capture
+             BEFORE UPDATE OF captured_conversation ON sessions
+             WHEN NEW.captured_conversation IS NOT NULL
+             BEGIN SELECT RAISE(ABORT, 'injected capture failure'); END;",
+        )
+        .unwrap();
+}
+
+/// Let a later tick or the next launch record its conversation again.
+#[cfg(target_os = "linux")]
+fn allow_captures(state: &StateDir) {
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch("DROP TRIGGER refuse_capture")
+        .unwrap();
+}
+
 /// Why: a Delete that ends the agent's host and then fails puts a fresh
 /// runtime in place that never reads that host. The conversation the agent
 /// had named was then known to nobody, and a bulk Replace started the
@@ -6636,17 +6663,6 @@ async fn bulk_replace_refuses_an_unsaved_conversation_after_a_failed_delete() {
     assert_ne!(nameless, SH_AGENT, "premise: the capability was removed");
     for (agent, named) in [(SH_AGENT, Some("s1")), (nameless.as_str(), None)] {
         let state = StateDir::new();
-        let refuse_captures = || {
-            rusqlite::Connection::open(state.path().join("supervisor.db"))
-                .unwrap()
-                .execute_batch(
-                    "CREATE TRIGGER refuse_capture
-                     BEFORE UPDATE OF captured_conversation ON sessions
-                     WHEN NEW.captured_conversation IS NOT NULL
-                     BEGIN SELECT RAISE(ABORT, 'injected capture failure'); END;",
-                )
-                .unwrap();
-        };
         let stored = stored_direct_session_shaped(
             &state,
             agent,
@@ -6655,7 +6671,7 @@ async fn bulk_replace_refuses_an_unsaved_conversation_after_a_failed_delete() {
             FaultHooks::default(),
             true,
             None,
-            refuse_captures,
+            || refuse_captures(&state),
         )
         .await;
         let runtime = published_runtime(&stored.sup, &stored.id).await;
@@ -10732,6 +10748,475 @@ async fn a_restart_refuses_an_earlier_launch_record_this_build_cannot_read() {
         .expect("end the session's host");
 }
 
+// ---- The last conversation seen before a host went away --------------------------
+
+/// A failed Delete left only the runtime's memory of `seen`. Even once
+/// writes work again, there's no published conversation to save.
+#[cfg(target_os = "linux")]
+async fn lost_conversation(state: &StateDir, saved: Option<&str>, seen: &str) -> StoredDirect {
+    lost_conversation_with_restarts(
+        state,
+        saved,
+        seen,
+        FaultHooks::default(),
+        RestartPrograms::running(state, &resuming_agent()),
+    )
+    .await
+}
+
+/// The same loss with control over whether the next host starts and
+/// how far its agent gets through opening a conversation.
+#[cfg(target_os = "linux")]
+async fn lost_conversation_with_restarts(
+    state: &StateDir,
+    saved: Option<&str>,
+    seen: &str,
+    faults: FaultHooks,
+    programs: RestartPrograms,
+) -> StoredDirect {
+    let script = SH_AGENT.replace("session=s1", &format!("session={seen}"));
+    let stored = stored_direct_session_shaped(
+        state,
+        &script,
+        launch(None),
+        saved,
+        faults,
+        true,
+        Some(programs),
+        || refuse_captures(state),
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the agent to name its conversation").await;
+    assert_eq!(runtime.reading().conversation.as_deref(), Some(seen));
+    let reopened = lose_the_host_to_a_failed_delete(state, &stored, &runtime).await;
+    assert_eq!(reopened.reading().conversation.as_deref(), Some(seen));
+    allow_captures(state);
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.captured_conversation.as_deref(), saved);
+    stored.scope_ops.lock().unwrap().clear();
+    stored
+}
+
+/// A refusal must precede the scope sweep and leave the session and
+/// runtime available for the user's next attempt.
+#[cfg(target_os = "linux")]
+async fn unnamed_refusal(stored: &StoredDirect, bulk: bool, with: bool) -> String {
+    let StoredDirect { sup, id, .. } = stored;
+    let before = Arc::clone(&sup.sessions.lock().await[id]);
+    let error = sup
+        .restart_session_named(
+            id,
+            bulk,
+            false,
+            with.then(|| direct_row(id, 1).launch),
+            None,
+            None,
+            Default::default(),
+            None,
+        )
+        .await
+        .expect_err("unnamed Restart");
+    let refusal = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("{error:#}"));
+    assert_eq!(refusal.kind, ErrorKind::Conflict);
+    assert!(!any_kill(&stored.scope_ops));
+    assert_eq!(
+        sup.store.session(id).await.unwrap().unwrap().generation,
+        before.generation
+    );
+    assert!(Arc::ptr_eq(&sup.sessions.lock().await[id], &before));
+    refusal.message.clone()
+}
+
+/// Check what the new agent actually opened, since the row alone says
+/// nothing about what Restart passed to it.
+#[cfg(target_os = "linux")]
+async fn assert_resumed(sup: &Supervisor, id: &str, expected: &str) {
+    let runtime = published_runtime(sup, id).await;
+    until_caught_up(&runtime, "the resumed conversation").await;
+    assert_eq!(runtime.reading().conversation.as_deref(), Some(expected));
+    runtime.close();
+    sup.end_agent_host(runtime.socket(), id).await.unwrap();
+}
+
+/// Use the original launch so the only choice under test is the ID.
+#[cfg(target_os = "linux")]
+async fn choose_conversation(stored: &StoredDirect, selected: &str) -> anyhow::Result<SessionInfo> {
+    let launch = direct_row(&stored.id, 1).launch;
+    let named = farhelm_proto::NamedConversationStart {
+        conversation: selected.to_string(),
+        argv: launch.start_argv().unwrap(),
+    };
+    stored
+        .sup
+        .restart_session_named(
+            &stored.id,
+            false,
+            false,
+            Some(launch),
+            None,
+            Some(named),
+            Default::default(),
+            None,
+        )
+        .await
+}
+
+/// Losing the host doesn't settle which conversation the user wants.
+/// All three unnamed forms must leave the choice open. Both IDs in the
+/// refusal must actually work in Restart with… (R-BPTZ2).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_gone_host_leaves_both_conversations_for_restart_with() {
+    for selected in ["s1", "c-1"] {
+        let state = StateDir::new();
+        let stored = lost_conversation(&state, Some("c-1"), "s1").await;
+        for (bulk, with) in [(false, false), (true, false), (false, true)] {
+            let reason = unnamed_refusal(&stored, bulk, with).await;
+            assert!(
+                reason.contains("last conversation Farhelm saw was “s1”")
+                    && reason.contains("c-1")
+                    && reason.contains("Restart with…")
+                    && !reason.contains("cannot record"),
+                "{reason}"
+            );
+        }
+        let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+        assert_eq!(row.captured_conversation.as_deref(), Some("c-1"));
+        choose_conversation(&stored, selected).await.unwrap();
+        assert_resumed(&stored.sup, &stored.id, selected).await;
+    }
+}
+
+/// A failed choice is no evidence the agent ever opened it. An
+/// unconfirmed sweep leaves no runtime at all. Both a second such
+/// failure and a definitive rollback to that state must keep the same
+/// warning, including on the listing when there was no capture.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn failed_named_restarts_keep_the_last_observed_conversation() {
+    use crate::service::status::entry_info;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for saved in [Some("c-1"), None] {
+        let state = StateDir::new();
+        let broken = state.path().join("hosts-broken");
+        let ambiguous = Arc::new(AtomicBool::new(true));
+        let inject = Arc::clone(&ambiguous);
+        let faults = FaultHooks {
+            failed_direct_restart_sweep_fault: Some(Arc::new(move || {
+                if inject.load(Ordering::SeqCst) {
+                    return Err("injected sweep failure".to_owned());
+                }
+                Ok(())
+            })),
+            ..FaultHooks::default()
+        };
+        let stored = lost_conversation_with_restarts(
+            &state,
+            saved,
+            "s1",
+            faults,
+            breakable_programs(&state, &broken),
+        )
+        .await;
+        std::fs::write(&broken, "").unwrap();
+        for (generation, selected, fail_sweep) in [
+            (2, "s1", true),
+            (3, "never-opened", true),
+            (4, "never-opened", false),
+        ] {
+            ambiguous.store(fail_sweep, Ordering::SeqCst);
+            let error = choose_conversation(&stored, selected).await.unwrap_err();
+            let chain = format!("{error:#}");
+            assert_eq!(
+                chain.contains("injected sweep failure"),
+                fail_sweep,
+                "{chain}"
+            );
+            let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+            assert_eq!(row.generation, generation, "{chain}");
+            assert_eq!(row.captured_conversation.as_deref(), saved);
+            let entry = Arc::clone(&stored.sup.sessions.lock().await[&stored.id]);
+            assert!(entry.direct.is_none(), "no runtime left: {chain}");
+            assert_eq!(
+                entry_info(&entry).unsaved_conversation.as_deref(),
+                saved.is_none().then_some("s1")
+            );
+            stored.scope_ops.lock().unwrap().clear();
+            let refused = unnamed_refusal(&stored, false, false).await;
+            assert!(
+                refused.contains("“s1”") && !refused.contains("never-opened"),
+                "{refused}"
+            );
+            assert_eq!(refused.contains("“c-1”"), saved.is_some(), "{refused}");
+        }
+    }
+}
+
+/// Starting a host doesn't mean its agent opened anything. Until it
+/// reports a conversation, even an exit must leave the previous warning
+/// intact. A real opening of the saved conversation then makes plain
+/// Restart safe again.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_new_hosts_report_supersedes_the_previous_conversation() {
+    use crate::direct_agent::runtime::Link;
+    let state = StateDir::new();
+    let broken = state.path().join("fail-before-opening");
+    let script = format!(
+        "[ -e '{}' ] && exit 1\n{}",
+        broken.display(),
+        resuming_agent()
+    );
+    let stored = lost_conversation_with_restarts(
+        &state,
+        Some("c-1"),
+        "s1",
+        FaultHooks::default(),
+        RestartPrograms::running(&state, &script),
+    )
+    .await;
+    std::fs::write(&broken, "").unwrap();
+    choose_conversation(&stored, "never-opened").await.unwrap();
+    let failed = published_runtime(&stored.sup, &stored.id).await;
+    until(&failed, "the replacement agent to exit", |status| {
+        status.link == Link::Connected && status.agent_running() == Some(false)
+    })
+    .await;
+    assert_eq!(failed.reading().conversation, None);
+    stored.scope_ops.lock().unwrap().clear();
+    let reason = unnamed_refusal(&stored, false, false).await;
+    assert!(
+        reason.contains("“s1”") && reason.contains("“c-1”") && !reason.contains("never-opened"),
+        "{reason}"
+    );
+
+    std::fs::remove_file(broken).unwrap();
+    choose_conversation(&stored, "c-1").await.unwrap();
+    let opened = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&opened, "the saved conversation to open").await;
+    assert_eq!(opened.reading().conversation.as_deref(), Some("c-1"));
+    stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .unwrap();
+    assert_resumed(&stored.sup, &stored.id, "c-1").await;
+}
+
+/// The exit survives the disconnect. The previous ID becoming visible
+/// on reconnect can be the only change a listing needs a hint for.
+#[farhelm_testtrace::test]
+async fn a_failed_opening_hints_when_the_previous_conversation_becomes_visible() {
+    use crate::direct_agent::{DirectStatus, runtime::Link};
+    use crate::service::status::entry_info;
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let mut status = DirectStatus {
+        link: Link::Unavailable {
+            reason: "lost connection".into(),
+            stopped: None,
+            run_id: None,
+        },
+        core: Some(crate::direct_agent::runtime::CoreStatus {
+            conversation: None,
+            exit: Some(crate::direct_agent::checkpoint::ExitV1 {
+                code: Some(1),
+                signal: None,
+            }),
+            ended_before_opening: true,
+            error: Some("failed before opening".into()),
+            ..idle_core_status()
+        }),
+        refused_before: false,
+    };
+    let runtime = DirectAgentHandle::reporting(status.clone());
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.direct = Some(runtime.clone());
+    entry.info.agent_kind = AgentKind::AntigravityAcp;
+    entry.snapshot.kind = entry.info.agent_kind;
+    entry.run.previous_gone_conversation = Some("s1".into());
+    let before = entry_info(&entry);
+    assert_eq!(before.unsaved_conversation, None);
+    let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+    sup.watch_direct_status(&runtime);
+    status.link = Link::Connected;
+    runtime.report(status);
+    hints
+        .expect_hint("previous conversation visible again")
+        .await;
+    let after = entry_info(&entry);
+    assert_eq!(before.status, after.status);
+    assert_eq!(after.unsaved_conversation.as_deref(), Some("s1"));
+}
+
+/// With nothing saved the app can't ask for a plain Restart. Its listing
+/// must give it the same ID as the refusal. Neither should suggest a
+/// conversation the capture would refuse, even beside a saved one.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_gone_host_names_an_unsaved_conversation_only_when_recordable() {
+    use crate::service::status::entry_info;
+    for (saved, seen, shown) in [
+        (None, "s1.", Some("s1.")),
+        (None, "bad-é", None),
+        (Some("c-1"), "bad-é", None),
+    ] {
+        let state = StateDir::new();
+        let stored = lost_conversation(&state, saved, seen).await;
+        let info = entry_info(&stored.sup.sessions.lock().await[&stored.id]);
+        assert_eq!(info.unsaved_conversation.as_deref(), shown);
+        assert_eq!(
+            info.restart_offer == RestartOffer::NotCaptured,
+            saved.is_none()
+        );
+        for with in [false, true] {
+            let reason = unnamed_refusal(&stored, false, with).await;
+            assert_eq!(reason.contains(seen), shown.is_some(), "{reason}");
+            if shown.is_some() {
+                assert!(
+                    reason.contains("last conversation Farhelm saw was “s1.”")
+                        && reason.contains("Restart with…"),
+                    "{reason}"
+                );
+            }
+            if let Some(saved) = saved {
+                assert!(
+                    reason.contains("cannot record") && reason.contains(saved),
+                    "{reason}"
+                );
+            }
+        }
+    }
+}
+
+/// A runtime may have read an ID without publishing a run. While it can
+/// still catch up, the listing must say nothing about that ID. Losing
+/// the host changes the listing even though it publishes no core.
+#[farhelm_testtrace::test]
+async fn a_lost_conversation_appears_only_once_the_host_is_gone() {
+    use crate::direct_agent::runtime::{Link, Stopped, tests::interrupted_catchup};
+    use crate::service::core::direct_agents::direct_restart_may_stop;
+    use crate::service::status::entry_info;
+    let state = StateDir::new();
+    let socket = socket_passing_the_check(&state);
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.snapshot.kind = AgentKind::AntigravityAcp;
+    entry.info.agent_kind = entry.snapshot.kind;
+    for link in [
+        Link::Connecting,
+        Link::Unavailable {
+            reason: "lost connection".into(),
+            stopped: None,
+            run_id: None,
+        },
+        Link::Unavailable {
+            reason: "unknown checkpoint".into(),
+            stopped: Some(Stopped::NewerCheckpoint),
+            run_id: None,
+        },
+    ] {
+        let (runtime, gone) = interrupted_catchup(link);
+        entry.direct = Some(runtime.clone());
+        assert!(runtime.status().core.is_none());
+        assert_eq!(runtime.reading().conversation.as_deref(), Some("s1"));
+        assert_eq!(entry_info(&entry).unsaved_conversation, None);
+        let status = runtime.status();
+        let refused = direct_restart_may_stop(Some((&status, &socket))).unwrap_err();
+        if status.stopped_for_good().is_some() {
+            assert!(
+                refused.message.contains("newer Farhelm"),
+                "{}",
+                refused.message
+            );
+            continue;
+        }
+        assert!(
+            refused.message.contains("try again shortly"),
+            "{}",
+            refused.message
+        );
+        let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+        sup.watch_direct_status(&runtime);
+        gone();
+        hints.expect_hint("host gone").await;
+        assert_eq!(
+            entry_info(&entry).unsaved_conversation.as_deref(),
+            Some("s1")
+        );
+    }
+}
+
+/// An agent's exit still leaves its published conversation available
+/// for capture. After the host dies, Restart must name both until a tick
+/// succeeds, then resume the conversation that tick saved.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_later_capture_after_exit_makes_restart_safe() {
+    use crate::direct_agent::runtime::Link;
+    let state = StateDir::new();
+    // Let the agent exit as soon as it has named s1. Its host still
+    // serves the conversation until we end that process separately.
+    let script = SH_AGENT.replacen("]}]}' ;;", "]}]}'; exit 0 ;;", 1);
+    assert_ne!(script, SH_AGENT);
+    let stored = stored_direct_session_shaped(
+        &state,
+        &script,
+        launch(None),
+        Some("c-1"),
+        FaultHooks::default(),
+        true,
+        Some(RestartPrograms::running(&state, &resuming_agent())),
+        || refuse_captures(&state),
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_exit_processed_unrecorded(&stored).await;
+    assert_eq!(runtime.status().link, Link::Connected);
+    assert_eq!(runtime.reading().conversation.as_deref(), Some("s1"));
+    let live = unnamed_refusal(&stored, false, false).await;
+    assert!(live.contains("Try again shortly."), "{live}");
+    let host = runtime.adopted_process().expect("a verified host");
+    let ended = crate::hosts::terminate_verified(&host, runtime.socket())
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            ended,
+            crate::hosts::Termination::Terminated | crate::hosts::Termination::Killed
+        ),
+        "{ended:?}"
+    );
+    until(&runtime, "host gone", |status| status.link == Link::Gone).await;
+    assert_eq!(
+        runtime.status().core.unwrap().conversation.as_deref(),
+        Some("s1")
+    );
+    let gone = unnamed_refusal(&stored, false, false).await;
+    assert!(
+        gone.contains("last conversation Farhelm saw was “s1”") && gone.contains("c-1"),
+        "{gone}"
+    );
+    allow_captures(&state);
+    let entry = Arc::clone(&stored.sup.sessions.lock().await[&stored.id]);
+    stored.sup.commit_direct_conversation(&entry).await;
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.captured_conversation.as_deref(), Some("s1"));
+    stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .unwrap();
+    assert_resumed(&stored.sup, &stored.id, "s1").await;
+}
+
 // ---- The conversation after a Restart that failed --------------------------------
 
 /// A supervisor on `state` whose agent hosts start from `programs` and whose
@@ -11107,21 +11592,150 @@ async fn a_restart_carries_the_newest_old_hosts_last_words_and_waiting_prompts()
     assert!(!older_record.exists());
 }
 
+/// Restart can't offer an old ID after a lost clear. With no capture
+/// that same ID can still be the only evidence that marked Replace
+/// would delete a session whose conversation was never saved (R-M429Y).
+#[farhelm_testtrace::test]
+async fn a_lost_clear_hides_the_old_id_but_still_blocks_bulk_replace() {
+    use crate::service::status::entry_info;
+    let (_state, sup, _live, _host) = direct_fixture().await;
+    let row = super::host_terminals::host_row("s1", Path::new("unused"));
+    sup.store.insert_session(row, None).await.unwrap();
+    let runtime = crate::direct_agent::runtime::tests::lost_clear();
+    assert!(!runtime.reading().unread);
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.info.agent_kind = AgentKind::AntigravityAcp;
+    entry.snapshot.kind = entry.info.agent_kind;
+    entry.direct = Some(runtime);
+    entry.run.previous_gone_conversation = Some("older".into());
+    let info = entry_info(&entry);
+    assert_eq!(info.restart_offer, RestartOffer::NotCaptured);
+    assert_eq!(info.unsaved_conversation, None);
+    let refused = sup
+        .check_bulk_replace(&Arc::new(entry), None)
+        .await
+        .unwrap_err();
+    assert_refused_over_an_unsaved_conversation(&refused);
+}
+
+/// The clear to s3 died with its host before a checkpoint saved the
+/// switch. Even a reopened runtime that remembers s1 from an earlier
+/// replay must leave plain Restart free to resume the saved s2 (R-BWGME).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_clear_lost_with_its_host_resumes_the_saved_conversation() {
+    use crate::direct_agent::runtime::{
+        Link,
+        tests::{config_at, lost_clear},
+    };
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut row = direct_row(&id, 1);
+    row.captured_conversation = Some("s2".into());
+    plant_row(&state, row, None).await;
+    let programs = RestartPrograms::running(&state, &resuming_agent());
+    let (sup, _) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
+    assert_unadopted(&sup, &id).await;
+
+    // Plant the result of the lost clear instead of racing an actual
+    // host's checkpoint acknowledgement.
+    let dir = crate::hosts::ensure_agents_dir(state.path()).unwrap();
+    let socket = crate::hosts::HostName::random().unwrap().socket_in(&dir);
+    let runtime = DirectAgentHandle::start(config_at(socket, lost_clear().known_run()));
+    until(&runtime, "the clear's host to read as gone", |status| {
+        status.link == Link::Gone
+    })
+    .await;
+    assert_eq!(runtime.reading().conversation.as_deref(), Some("s1"));
+    assert!(runtime.reading().lost_clear);
+    {
+        let mut sessions = sup.sessions.lock().await;
+        let entry = Arc::get_mut(sessions.get_mut(&id).unwrap()).expect("no other readers");
+        entry.direct = Some(runtime);
+        // Losing the switch must not revive a still older warning.
+        entry.run.previous_gone_conversation = Some("older".into());
+    }
+    sup.restart_session(&id, false, None, None).await.unwrap();
+    assert_resumed(&sup, &id, "s2").await;
+}
+
+/// The transcript read from an earlier launch's surviving host already
+/// belongs to the new conversation, even though only the journal holds
+/// the answer to the clear. Never carry it into s1 unasked. Its ID,
+/// including the trailing comma, takes precedence over the observation
+/// inherited from an even older run.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_clear_read_from_an_earlier_launch_refuses_an_unnamed_restart() {
+    use crate::direct_agent::runtime::tests::host_with_uncheckpointed_clear;
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = host_with_uncheckpointed_clear(state.path(), &id).await;
+    let left = FailedRestart::around(&state, id, socket, "s1").await;
+    {
+        let mut sessions = left.sup.sessions.lock().await;
+        let entry = Arc::get_mut(sessions.get_mut(&left.id).unwrap()).expect("no other readers");
+        entry.run.previous_gone_conversation = Some("older".into());
+    }
+    let reason = left.refused().await;
+    assert!(
+        reason.contains("previous launch")
+            && reason.contains("“s1”")
+            && reason.contains("“s2,”")
+            && reason.contains("Restart with…")
+            && !reason.contains("“older”")
+            && !reason.contains("cannot record"),
+        "{reason}"
+    );
+    left.sup
+        .end_agent_host(&left.socket, &left.id)
+        .await
+        .unwrap();
+}
+
 /// Why: Restart never shows one conversation's history above another
 /// (R-BPTZ2). An ordinary mismatch says to try again shortly, since the
 /// running session is about to record its conversation; here nothing ever
-/// will, so that advice would refuse for good. The refusal has to name the
-/// recorded conversation, and doing what it says has to work (R-0GZCQ,
+/// will, so that advice would refuse for good. The refusal has to name
+/// both conversations, and doing what it says has to work (R-0GZCQ,
 /// R-RG0ME).
 ///
 /// Specified: the old host is in `s1` while the session recorded `c-1`. A
-/// plain Restart is refused naming `c-1`, without "try again shortly", with
+/// plain Restart is refused naming both, without suggesting a retry, with
 /// nothing stopped and the old host as it was. Restart with, naming `c-1`,
-/// then goes ahead and shows the old host's history.
+/// then goes ahead and shows the old host's history. If the old run
+/// opened an unrecordable ID, the refusal offers only `c-1`.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn an_old_host_in_another_conversation_refuses_only_an_unnamed_restart() {
-    use crate::direct_agent::runtime::tests::{agent_host_info, last_words_agent, run_checkpoint};
+    use crate::direct_agent::runtime::tests::{
+        agent_host_in, agent_host_info, last_words_agent, opened_checkpoint, run_checkpoint,
+    };
+    {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let socket = agent_host_in(
+            state.path(),
+            &id,
+            1,
+            "exec cat >/dev/null",
+            opened_checkpoint("bad-é"),
+        )
+        .await;
+        let left = FailedRestart::around(&state, id, socket, "c-1").await;
+        let reason = left.refused().await;
+        assert!(
+            reason.contains("cannot record")
+                && reason.contains("“c-1”")
+                && reason.contains("Restart with…")
+                && !reason.contains("bad-é"),
+            "{reason}"
+        );
+        left.sup
+            .end_agent_host(&left.socket, &left.id)
+            .await
+            .unwrap();
+    }
     let state = StateDir::new();
     let left = FailedRestart::leaving(
         &state,
@@ -11133,7 +11747,13 @@ async fn an_old_host_in_another_conversation_refuses_only_an_unnamed_restart() {
     let before = agent_host_info(&left.socket).await;
     let refused = left.refused().await;
     assert!(
-        refused.contains("naming c-1") && !refused.contains("try again"),
+        refused.contains("previous launch")
+            && refused.contains("hasn't saved")
+            && refused.contains("s1")
+            && refused.contains("c-1")
+            && refused.contains("Restart with…")
+            && !refused.contains("cannot record")
+            && !refused.to_ascii_lowercase().contains("try again"),
         "{refused}"
     );
     assert_eq!(

@@ -2123,7 +2123,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         followed: true,
         replaced_launch: false,
         dropped_config_overrides: None,
-        last_named: None,
+        last_named: LastConversation::default(),
         unread: false,
         dropped_stderr_tail: None,
     };
@@ -4764,7 +4764,7 @@ fn shared_with_history() -> SharedState {
         followed: true,
         replaced_launch: false,
         dropped_config_overrides: None,
-        last_named: None,
+        last_named: LastConversation::default(),
         unread: false,
         dropped_stderr_tail: None,
     };
@@ -6919,13 +6919,172 @@ fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
     assert!(said(&transcript_of(&snapshot)).is_empty());
 }
 
+/// A host whose journal holds the complete reply to a clear, with the
+/// checkpoint still in the old conversation. A read that stopped before
+/// the newline would miss the switch (R-BQ832).
+#[cfg(target_os = "linux")]
+pub(crate) async fn host_with_uncheckpointed_clear(
+    state: &std::path::Path,
+    session: &str,
+) -> std::path::PathBuf {
+    let mut core = idle_with_history();
+    core.on_input(DirectAgentInput::NewConversation, 5).unwrap();
+    all_written(&mut core);
+    let reply = std::str::from_utf8(first_clear_answer(true))
+        .unwrap()
+        .replace("s2", "s2,");
+    assert!(!reply.contains('\''), "premise: it fits in sh quotes");
+    let script = format!("printf '%s' '{reply}'; exec cat >/dev/null");
+    let socket = agent_host_in(
+        state,
+        session,
+        1,
+        &script,
+        checkpoint::encode(core.checkpoint_body()),
+    )
+    .await;
+    until_agent_host_has_bytes(&socket, reply.len() as u64).await;
+    socket
+}
+
+/// Only an initial opening can leave this run in an unrecordable
+/// conversation. A clear to the same ID would keep the old one.
+#[cfg(target_os = "linux")]
+pub(crate) fn opened_checkpoint(id: &str) -> Vec<u8> {
+    let mut core = opened_in(id);
+    all_written(&mut core);
+    assert_eq!(core.carried_run().conversation.as_deref(), Some(id));
+    checkpoint::encode(core.checkpoint_body())
+}
+
+/// A clear whose answer only the runtime saw. A Restart may still take
+/// the transcript from this run while the host answers.
+fn uncheckpointed_clear() -> Core {
+    let mut core = idle_with_history();
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    core.recorded_through(core.input_mark());
+    stdout(&mut core, first_clear_answer(true), 6);
+    assert!(core.opening_unsaved(), "the premise: the switch is unsaved");
+    core
+}
+
+/// A private replay left s1. The installed core saved s2 but lost
+/// its host after opening s3. Only bulk Replace still needs s1.
+pub(crate) fn lost_clear() -> DirectAgentHandle {
+    let mut core = uncheckpointed_clear();
+    all_written(&mut core);
+    assert_eq!(saved_conversation(&mut core).as_deref(), Some("s2"));
+    core.on_input(DirectAgentInput::NewConversation, 7).unwrap();
+    all_written(&mut core);
+    core.recorded_through(core.input_mark());
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"sessionId\":\"s3\"}}\n",
+        8,
+    );
+    assert!(core.opening_unsaved());
+    let handle = serving(core);
+    handle
+        .shared
+        .state
+        .lock()
+        .unwrap()
+        .last_named
+        .observe(&idle_with_history());
+    assert_eq!(handle.carried_run().conversation.as_deref(), Some("s3"));
+    let before = handle.known_run();
+    retire(&handle.shared, Link::Gone);
+    assert_eq!(before.last_named, handle.known_run().last_named);
+    assert_eq!(handle.reading().conversation.as_deref(), Some("s1"));
+    assert!(handle.reading().lost_clear);
+    handle
+}
+
+/// The host accepted the switch but the serving core missed the reply.
+/// An interrupted replay from that checkpoint proves the switch even
+/// if the old core read further and is retired last (R-BWGME).
+#[test]
+fn a_checkpoint_proves_a_clear_even_if_the_displaced_core_missed_the_ack() {
+    let mut old = uncheckpointed_clear();
+    all_written(&mut old);
+    let restored = from_checkpoint(old.checkpoint_body(), old.offset());
+    assert_eq!(restored.status().conversation.as_deref(), Some("s2"));
+    old.on_output(old.offset(), Stream::Stderr, b"later\n", 7);
+    assert!(old.opening_unsaved() && old.offset() > restored.offset());
+    let handle = serving(old);
+    handle
+        .shared
+        .state
+        .lock()
+        .unwrap()
+        .last_named
+        .observe(&restored);
+    retire(&handle.shared, Link::Gone);
+    assert_eq!(handle.reading().conversation.as_deref(), Some("s2"));
+    assert!(!handle.reading().lost_clear);
+}
+
+/// A private replay sees the switch but loses its host before it
+/// catches up. With no installed core, even prompt recovery knows
+/// nothing of that clear. Restart must still ignore older observations,
+/// including one from a displaced core retired after the replay.
+#[tokio::test]
+async fn interrupted_catchup_keeps_a_lost_clear_without_publishing_it() {
+    use agent_host::protocol::{HostMessage, encode_host};
+    use tokio::io::AsyncWriteExt as _;
+
+    let mut core = idle_with_history();
+    core.on_input(DirectAgentInput::NewConversation, 5).unwrap();
+    all_written(&mut core);
+    let checkpoint = checkpoint::encode(core.checkpoint_body());
+    let displaced = serving(from_checkpoint_blob(&checkpoint, 0));
+    assert_eq!(displaced.reading().conversation.as_deref(), Some("s1"));
+    let reply = first_clear_answer(true);
+    let dir = farhelm_teststate::tempdir().unwrap();
+    let agents = crate::hosts::ensure_agents_dir(dir.path()).unwrap();
+    let socket = crate::hosts::HostName::random().unwrap().socket_in(&agents);
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let config = config_at(socket.clone(), KnownRun::default());
+    let info = Info {
+        host_pid: std::process::id(),
+        child_pid: std::process::id(),
+        tag: config.tag.encode().unwrap(),
+        // Hold back the last byte so the core must stay private.
+        ..adoption_info(reply.len() as u64 + 1, None)
+    };
+    let handle = DirectAgentHandle::start(config);
+    let (mut stream, _) = start_stop_test_replay(&listener, &info, checkpoint).await;
+    assert_eq!(handle.status().link, Link::Connecting);
+    let output = HostMessage::Output {
+        offset: 0,
+        stream: Stream::Stdout,
+        data: reply.to_vec(),
+    };
+    stream.write_all(&encode_host(&output)).await.unwrap();
+    std::fs::remove_file(socket).unwrap();
+    drop(stream);
+    until(&handle, "the lost host", |status| status.link == Link::Gone).await;
+    assert!(!handle.followed_a_run());
+    assert_eq!(handle.status().core, None);
+    assert_eq!(handle.reading().conversation, None);
+    assert!(handle.reading().lost_clear);
+    assert!(handle.reading().unread);
+
+    // Drop an older core beside the same private observation. Its
+    // report is still evidence for Replace alone.
+    displaced.shared.state.lock().unwrap().last_named = handle.known_run().last_named;
+    retire(&displaced.shared, Link::Gone);
+    assert_eq!(displaced.reading().conversation.as_deref(), Some("s1"));
+    assert!(displaced.reading().lost_clear);
+}
+
 /// Why: only a checkpoint the host accepts saves a cleared conversation.
 /// Once the host is gone, none ever will, and a Restart told to try again
 /// shortly would be refused for good: the review of the first version of
 /// this gate found exactly that. The clear ended with the host, so the
-/// session goes on from the conversation it recorded, the way a core still
-/// catching up when its host went does (R-BWGME, R-BQ832). An attach is told
-/// why the host cannot be served, not to try again.
+/// session goes on from the conversation it recorded (R-BWGME, R-BQ832).
+/// An attach is told why the host cannot be served.
 ///
 /// Specified: with a clear answered naming `s2` and no checkpoint accepted
 /// since, a handle whose link is connected carries `s2`, which an unnamed
@@ -6940,21 +7099,12 @@ fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
 /// neither saying to attach again.
 #[test]
 fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
-    let gated = || {
-        let mut core = idle_with_history();
-        core.on_input(DirectAgentInput::NewConversation, 5)
-            .expect("an idle session clears");
-        core.recorded_through(core.input_mark());
-        stdout(&mut core, first_clear_answer(true), 6);
-        assert!(core.opening_unsaved(), "the premise: the switch is unsaved");
-        core
-    };
     let retired = |link: Link| {
-        let handle = serving(gated());
+        let handle = serving(uncheckpointed_clear());
         retire(&handle.shared, link);
         handle
     };
-    let connected = serving(gated());
+    let connected = serving(uncheckpointed_clear());
     let carried = connected.carried_run();
     assert_eq!(carried.conversation.as_deref(), Some("s2"));
     assert_eq!(connected.reading().conversation.as_deref(), Some("s2"));
@@ -12036,6 +12186,7 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
     let named = NamedConversation {
         conversation: "s1".to_string(),
         offset: 9,
+        clears: 0,
     };
     for (carried, root) in [(pinned, Some(pinned)), (reused, None)] {
         let handle = DirectAgentHandle::start(config_at(
@@ -12047,7 +12198,10 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
                 recovery: recovery.clone(),
                 followed: true,
                 replaced_launch: false,
-                last_named: Some(named.clone()),
+                last_named: LastConversation {
+                    named: Some(named.clone()),
+                    pending_clear: None,
+                },
                 unread: true,
                 continues_none: true,
                 refused: false,
@@ -12071,7 +12225,7 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
         assert_eq!(handle.carried_run(), recovery.run);
         assert!(handle.continues_no_conversation());
         assert!(kept.followed && handle.followed_a_run());
-        assert_eq!(kept.last_named.as_ref(), Some(&named));
+        assert_eq!(kept.last_named.named.as_ref(), Some(&named));
         assert!(kept.unread && handle.reading().unread);
         assert_eq!(
             handle.reading().conversation.as_ref(),
@@ -12492,14 +12646,28 @@ pub(crate) async fn agent_host_info(socket: &std::path::Path) -> Info {
 /// Wait until the agent host at `socket`, which nothing else may hold, has
 /// journaled some of its agent's output.
 pub(crate) async fn until_agent_host_has_output(socket: &std::path::Path) {
+    until_agent_host_has_bytes(socket, 1).await;
+}
+
+/// A Restart reads up to the journal's end at adoption. Wait for the
+/// bytes the test needs before taking that snapshot.
+async fn until_agent_host_has_bytes(socket: &std::path::Path, bytes: u64) {
+    let mut end = 0;
     let written = tokio::time::timeout(WAIT, async {
-        while agent_host_info(socket).await.end == 0 {
+        loop {
+            end = agent_host_info(socket).await.end;
+            if end >= bytes {
+                break;
+            }
             // sleep-ok: polling a host for journaled output, which it announces only to a reader; bounded by WAIT
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await;
-    assert!(written.is_ok(), "the agent wrote nothing within {WAIT:?}");
+    assert!(
+        written.is_ok(),
+        "the host journaled {end} of {bytes} bytes within {WAIT:?}"
+    );
 }
 
 /// Why: a core whose record of unsent messages is full stops at the next
@@ -12923,6 +13091,25 @@ async fn lost_mid_read(mut core: Core, known: KnownRun) -> DirectAgentHandle {
     handle
 }
 
+/// The private evidence a lost connection leaves while catching up
+/// (R-K32D7). Give the service test control of when the next connection
+/// attempt finds the host gone, without ever publishing a core.
+pub(crate) fn interrupted_catchup(link: Link) -> (DirectAgentHandle, impl FnOnce()) {
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link,
+        core: None,
+        refused_before: false,
+    });
+    let shared = Arc::clone(&handle.shared);
+    shared
+        .state
+        .lock()
+        .unwrap()
+        .last_named
+        .observe(&idle_with_history());
+    (handle, move || retire(&shared, Link::Gone))
+}
+
 /// [`lost_mid_read`] of an agent that had named no conversation in what was
 /// read of its output, for the service's tests of bulk Replace.
 pub(crate) async fn nameless_run_lost_mid_read() -> DirectAgentHandle {
@@ -12934,8 +13121,9 @@ pub(crate) async fn nameless_run_lost_mid_read() -> DirectAgentHandle {
 /// Why: bulk Replace deletes the session it replaces, and what a run still
 /// catching up with its host had named went with it unseen when that host
 /// died, so the session read as having named no conversation and was started
-/// over (R-M429Y). The conversation must not be shown or saved instead: such
-/// a run can hold one it already left (R-K32D7).
+/// over (R-M429Y). The last conversation seen can explain why Restart
+/// refuses, but a run still catching up can hold one it already left.
+/// Never publish it as the current one or save it (R-K32D7).
 ///
 /// Specified: a host whose checkpoint names `s1` dies before a runtime has
 /// caught up with it. The runtime publishes no run and carries no
@@ -13010,7 +13198,16 @@ fn the_conversation_named_furthest_into_the_output_is_kept() {
         Some(NamedConversation {
             conversation: conversation.to_string(),
             offset,
+            clears: 0,
         })
+    };
+    let last_named = |named, core: &Core| {
+        let mut kept = LastConversation {
+            named,
+            pending_clear: None,
+        };
+        kept.observe(core);
+        kept.named
     };
     let own = named("s1", at);
     assert!(at > 0, "premise: it read some output");
@@ -13023,8 +13220,8 @@ fn the_conversation_named_furthest_into_the_output_is_kept() {
     assert_eq!(last_named(None, &core()), None);
 
     let handle = serving(core_naming);
-    handle.shared.state.lock().expect("state").last_named = later.clone();
-    assert_eq!(handle.known_run().last_named, later);
+    handle.shared.state.lock().expect("state").last_named.named = later.clone();
+    assert_eq!(handle.known_run().last_named.named, later);
     retire(&handle.shared, Link::Gone);
     assert_eq!(handle.reading().conversation.as_deref(), Some("s2"));
 }

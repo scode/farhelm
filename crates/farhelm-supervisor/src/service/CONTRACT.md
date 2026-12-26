@@ -238,11 +238,13 @@ enforced_by: test:crates/farhelm/tests/e2e/change_hints.rs::supervisor_side_chan
 
 A hint is owed for a terminal exiting, an unavailable terminal being adopted again (one whose program has already ended
 leaves the hint to that exit) or found ended, a status transition, the activity and work-start stamps advancing, a
-restart offer changing, and every lifecycle mutation.
+restart offer changing, and every lifecycle mutation. A change to the listed `unsaved_conversation` (R-09ZDC) also owes
+a hint, even when the status and restart offer stay the same.
 
 Why: so hints and the refreshes they cause cannot feed each other.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_opening_hints_when_the_previous_conversation_becomes_visible,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_shell_job_changes_no_row_and_earns_no_hint,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_readoption_hints_only_when_the_terminal_returns_or_is_gone,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::adopting_an_agent_that_already_ended_leaves_the_hint_to_its_exit,

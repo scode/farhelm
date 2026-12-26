@@ -77,8 +77,9 @@ part.
   window, and Farhelm may then keep following it (accepted). A change recorded while Restart runs can also make it
   refuse after the agent was stopped, sometimes with no Restart on offer afterwards (accepted, detail). For a directly
   integrated agent, Restart can keep the matching conversation and transcript it selected if a clear completes after
-  that decision. It still refuses a mismatch already visible at the decision. Prompts the clear still holds when the old
-  run closes are kept as undelivered. Stopping a working agent still needs consent (R-2AHS7).
+  that decision. It still refuses a mismatch already visible at the decision, even across a later start that hasn't
+  opened a conversation (detail). Prompts the clear still holds when the old run closes are kept as undelivered.
+  Stopping a working agent still needs consent (R-2AHS7).
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
   accepted gap names it (R-WB6GW, R-T7RS3, R-6HGQG's reports that can't be tied to their launch, R-6BT3F's OMP agents,
   R-AZTQ6's clock set back, R-ESR6G's visible or hidden Claude `--settings` and older launches with a bare `--` in
@@ -401,19 +402,37 @@ because the agent had not saved it yet, Restart is then unavailable (R-F9K19), e
 command (R-KFY26). Accepted: comparing once more just before the stop would only narrow the window.
 
 For a directly integrated agent, the decision is the moment Restart reads the run's conversation and its transcript
-together and compares that conversation with the one it would resume. If by then the agent has switched to a
-conversation Farhelm has not recorded yet, that is a mismatch, and an unnamed Restart refuses it, to try again shortly
-(the supervisor's direct-agent rules). When the transcript comes from the host of an earlier failed Restart, that
-refusal names the saved conversation instead, since nothing will record the other one. A clear that completes later,
-while Restart settles the session's earlier launches or as it closes and stops the old run, does not undo the decision:
-an unnamed Restart resumes the conversation it selected with that conversation's own transcript, a consistent pair,
-never one conversation under another's transcript. A prompt the clear still holds as the old run closes is kept as one
-the agent did not get (R-ACCKR). A prompt the clear held that sets the agent working before the old run closes needs
-consent to stop it (R-2AHS7). If the switch was recorded for the session before Restart relaunches, Restart's last
-comparison with the recorded conversation stops the relaunch after the old agent has been stopped. Otherwise the brief
-window above applies.
+together and compares that conversation with the one it would resume. For an ended run whose agent host is gone, Restart
+compares the last conversation Farhelm saw the run name. A clear that opened a conversation but lost its agent host
+before the host saved the switch doesn't count. Restart then resumes the recorded conversation.
+
+If by then the agent has switched to a conversation Farhelm has not recorded yet, that is a mismatch, and an unnamed
+Restart refuses it. While the run can still record it, the refusal says to try again shortly. When Farhelm can't count
+on recording it (an ended run whose agent host is gone, or a transcript read from the agent host of an earlier failed
+Restart), the refusal names both the unsaved conversation and the saved one for Restart with…. If Farhelm cannot record
+the unsaved ID, the refusal says so and names the saved one alone (the supervisor's direct-agent rules).
+
+Farhelm remembers the last conversation it saw before the agent host went, even across repeated starts. An opening still
+pending or one that failed leaves that mismatch check in place (R-BQ832). Naming a conversation in Restart with… asks
+the agent to open it once (R-C7SQB). Neither that request nor starting the process tells Farhelm which conversation the
+agent reached. A new conversation report takes precedence, even if it names the saved conversation (R-K9YVJ). Restarting
+the supervisor on that machine loses the unsaved ID. After that, Restart resumes the saved one.
+
+A clear that completes later, while Restart settles the session's earlier launches or as it closes and stops the old
+run, does not undo the decision: an unnamed Restart resumes the conversation it selected with that conversation's own
+transcript, a consistent pair, never one conversation under another's transcript. A prompt the clear still holds as the
+old run closes is kept as one the agent did not get (R-ACCKR). A prompt the clear held that sets the agent working
+before the old run closes needs consent to stop it (R-2AHS7). If the switch was recorded for the session before Restart
+relaunches, Restart's last comparison with the recorded conversation stops the relaunch after the old agent has been
+stopped. Otherwise the brief window above applies.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_named_restarts_keep_the_last_observed_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_new_hosts_report_supersedes_the_previous_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_leaves_both_conversations_for_restart_with,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_capture_after_exit_makes_restart_safe,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_clear_read_from_an_earlier_launch_refuses_an_unnamed_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_clear_lost_with_its_host_resumes_the_saved_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_in_another_conversation_refuses_only_an_unnamed_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_clear_racing_restart_changes_only_the_transcript_choice,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_keeps_a_prompt_a_clear_still_holds,

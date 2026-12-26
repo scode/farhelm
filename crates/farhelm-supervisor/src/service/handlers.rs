@@ -10569,6 +10569,7 @@ mod tests {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    unsaved_conversation: None,
                     agent_kind: farhelm_proto::AgentKind::Generic,
                     id: "s1".to_string(),
                     title: "x".repeat(farhelm_proto::MAX_FRAME_LEN as usize),
@@ -10593,6 +10594,7 @@ mod tests {
                 run: RunCells {
                     failed_before_host: false,
                     leftover_child: None,
+                    previous_gone_conversation: None,
                     later_launch_unread: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -10767,6 +10769,7 @@ mod tests {
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
+                unsaved_conversation: None,
                 agent_kind: farhelm_proto::AgentKind::Generic,
                 id: id.to_string(),
                 title: "t".to_string(),
@@ -10791,6 +10794,7 @@ mod tests {
             run: RunCells {
                 failed_before_host: false,
                 leftover_child: None,
+                previous_gone_conversation: None,
                 later_launch_unread: false,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),

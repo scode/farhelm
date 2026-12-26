@@ -960,24 +960,77 @@ pub(super) fn direct_restart_may_stop(
     }
 }
 
-/// The transcript a Restart carries from the run it replaces (`run`, read
-/// in one piece by `DirectAgentHandle::carried_run`), or why it is refused
-/// before anything stops (R-BQ832). `named` is whether the user named the
-/// conversation, and
-/// `conversation` the one Restart resumes; `recordable` says whether an ID
-/// can be the session's captured conversation.
-///
-/// The run Restart replaces must be the one the store describes: the
-/// transcript carried is that run's conversation, and the conversation
-/// resumed is the store's (or the one named).
-///
-/// - When Restart names no conversation and the run is in another one than
-///   it would resume, carrying the run's transcript would put one
-///   conversation's transcript under another. A conversation the capture
-///   refuses can never be resumed, so the refusal says so and names the
-///   recorded one as the explicit choice; any other is one the capture has
-///   not caught up with yet (a clear that just finished), and a retry
-///   settles it.
+/// Where Restart learned of the conversation. A retry gives capture
+/// time to catch up while the runtime's host still answers, even after
+/// the agent itself has exited.
+pub(super) enum RunSource {
+    Live,
+    Gone,
+    EarlierLaunch,
+}
+
+/// Even without a transcript to carry, silently resuming the older
+/// conversation would lose the switch (R-BPTZ2). Give the IDs in full
+/// so the user can enter either in Restart with… (R-C34JG). An ID can
+/// itself end in punctuation, so quote it wherever it appears.
+fn mismatch_refusal(
+    current: &str,
+    saved: &str,
+    recordable: bool,
+    source: RunSource,
+) -> super::RequestError {
+    let message = if !recordable {
+        format!(
+            "This session's agent reported a conversation Farhelm cannot record, so it cannot \
+             be resumed. Nothing was restarted. To resume the saved conversation, use Restart \
+             with… and enter “{saved}”."
+        )
+    } else {
+        let offer_both = |reason: String| {
+            format!(
+                "{reason} Restart would resume the saved conversation (“{saved}”) instead, so \
+                 nothing was restarted. Use Restart with… and enter either conversation ID."
+            )
+        };
+        match source {
+            RunSource::Live => {
+                "This session's agent moved to a conversation Farhelm hasn't recorded yet, so \
+                 nothing was restarted. Try again shortly."
+                    .to_owned()
+            }
+            RunSource::Gone => offer_both(format!(
+                "The last conversation Farhelm saw was “{current}”, which isn't saved."
+            )),
+            RunSource::EarlierLaunch => offer_both(format!(
+                "The previous launch was in a different conversation (“{current}”) that Farhelm hasn't saved."
+            )),
+        }
+    };
+    super::RequestError::new(super::ErrorKind::Conflict, message)
+}
+
+/// With no saved conversation, even the first offer check will refuse.
+/// Give the user the same ID as the listing while we still know it.
+pub(super) fn unsaved_conversation_refusal(
+    entry: &SessionEntry,
+    reading: Option<&crate::direct_agent::runtime::DirectReading>,
+    snapshot: &super::SessionSnapshot,
+) -> Option<String> {
+    let id = super::super::status::unsaved_conversation(
+        entry,
+        reading,
+        snapshot.restart_offer,
+        snapshot.captured_conversation.as_deref(),
+    )?;
+    Some(format!(
+        "Farhelm has no saved conversation to resume for this session. The last conversation \
+         Farhelm saw was “{id}”. To resume it, use Restart with… and enter that ID."
+    ))
+}
+
+/// The transcript a Restart carries from the run it replaces, or why it
+/// is refused before anything stops (R-BQ832). Unless the user explicitly
+/// named the target, the transcript has to belong to the saved conversation.
 ///
 /// The carried transcript ends with the Restart separator between the
 /// previous run's events and the new run's (R-TK73X), unless the run left
@@ -996,8 +1049,8 @@ pub(super) fn restart_carry(
     named: bool,
     conversation: &str,
     recordable: impl Fn(&str) -> bool,
+    source: RunSource,
 ) -> Result<CarriedRun, super::RequestError> {
-    use super::{ErrorKind, RequestError};
     let Some(run) = run else {
         return Ok(CarriedRun::default());
     };
@@ -1005,22 +1058,12 @@ pub(super) fn restart_carry(
         && let Some(current) = &run.conversation
         && current != conversation
     {
-        return Err(if recordable(current) {
-            RequestError::new(
-                ErrorKind::Conflict,
-                "this session's agent moved to a conversation Farhelm has not recorded yet, so \
-                 nothing was restarted; try again shortly",
-            )
-        } else {
-            RequestError::new(
-                ErrorKind::Conflict,
-                format!(
-                    "this session's agent is in a conversation Farhelm cannot record, so it \
-                     cannot be resumed and nothing was restarted; to go back to the \
-                     conversation recorded before it, restart it naming {conversation}"
-                ),
-            )
-        });
+        return Err(mismatch_refusal(
+            current,
+            conversation,
+            recordable(current),
+            source,
+        ));
     }
     Ok(separated(run))
 }
@@ -1485,6 +1528,10 @@ fn listed_status(status: &DirectStatus) -> impl PartialEq + use<> {
         // recorded failure changes nothing above.
         status.agent_running(),
         status.host_missing(),
+        // A witnessed exit can survive a reconnect with every other
+        // field unchanged. While reconnecting, the listing withholds
+        // the previous launch's conversation (R-MQYER).
+        super::super::status::can_name_gone_conversation(status),
         status.yolo_latched(),
         core.and_then(|core| core.conversation.clone()),
     )
@@ -3699,8 +3746,10 @@ impl Supervisor {
     /// Restart with a conversation the user chose (R-RG0ME: it need not be
     /// the captured one, and needs no capture at all); otherwise the
     /// captured one, or the runtime's own when its capture has not been
-    /// committed yet; with none of these the Restart is refused (the
-    /// offer's own check already did, for a plain Restart). A named start's
+    /// committed yet. An unnamed Restart must also account for a run
+    /// whose host went away before the capture caught up (R-BQ832).
+    /// That run's last report can explain a refusal. It can't supply a
+    /// target in place of a missing capture. A named start's
     /// argv is the launch's own start command (`validate_named_start`
     /// requires it), so the agent runs that either way; the conversation
     /// reaches it only over its protocol. Refusals come before anything
@@ -3839,7 +3888,41 @@ impl Supervisor {
             named_given,
             &conversation,
             recordable,
+            RunSource::Live,
         )?;
+        // Look after taking the transcript so a host lost during the
+        // preceding awaits can't slip between the checks. A gone host
+        // leaves no transcript, but even a runtime that never finished
+        // catching up can remember a more recent conversation (R-05KGH).
+        // Never use that memory to choose the target.
+        let reading = old.as_ref().map(DirectAgentHandle::reading);
+        let mut gone_mismatch = super::super::status::gone_conversation(entry, reading.as_ref())
+            .filter(|current| {
+                !named_given && decided.conversation.is_none() && *current != conversation
+            })
+            .map(|current| {
+                mismatch_refusal(current, &conversation, recordable(current), RunSource::Gone)
+            });
+        if reading
+            .as_ref()
+            .is_some_and(|reading| reading.conversation.is_some())
+            && let Some(refusal) = gone_mismatch.take()
+        {
+            return Err(refusal.into());
+        }
+        // A witnessed exit can let the stop check pass during a
+        // reconnect. Don't bypass the previous choice or name it while
+        // the runtime could still be catching up (R-K32D7).
+        if gone_mismatch.is_some()
+            && let Some((runtime, reading)) = old.as_ref().zip(reading.as_ref())
+            && !super::super::status::can_name_gone_conversation(&reading.status)
+        {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                retrying_host_refusal(runtime.socket(), "this session's", "nothing was restarted"),
+            )
+            .into());
+        }
 
         // Every other agent host the session's launch records name (an
         // earlier Restart's that failed, R-SQ6T4; with no runtime, the row's
@@ -3904,16 +3987,32 @@ impl Supervisor {
         };
 
         // With no run of its own to carry, a session left by a failed Restart
-        // gets its transcript from the host that failure left running. Nothing
-        // will record a conversation read there, so a mismatch is refused in
-        // the words that name the recorded one, never "try again shortly".
+        // gets its transcript from the host that failure left running.
+        // Even a clear it hasn't checkpointed owns that transcript.
+        // Name both conversations when the user can choose either (R-BQ832).
         let decided = match self
             .read_newest_settled_host(entry, old.as_ref(), &mut earlier)
             .await?
         {
-            Some(run) => restart_carry(Some(run), named_given, &conversation, |_| false)?,
+            Some(run) => restart_carry(
+                Some(run),
+                named_given,
+                &conversation,
+                recordable,
+                RunSource::EarlierLaunch,
+            )?,
             None => decided,
         };
+
+        // An ambiguous failure can leave the session without a runtime.
+        // Give any surviving host's transcript the first say. If neither
+        // it nor this launch named a conversation, the failed attempt
+        // changed nothing about the last choice the user still faces.
+        if decided.conversation.is_none()
+            && let Some(refusal) = gone_mismatch
+        {
+            return Err(refusal.into());
+        }
 
         // The last check before anything stops (R-2AHS7, R-BB0YW): the
         // decision-time one above came before the directory, store and
