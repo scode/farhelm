@@ -1725,10 +1725,6 @@ consequences.
   are being copied, `read_capped` (`farhelm-helm-client/src/transfers.rs`) reports a lost connection to the helm, which
   is fine, instead of the host (`R-0GZCQ`).
 
-- [`agent-host-remove-rename-rules-disagree.md`](agent-host-remove-rename-rules-disagree.md) — Spec text: `R-ZC715` and
-  `R-4H358`'s summary refuse an agent's host remove when any shown field changed, while `R-4H358`'s detail, `R-N4JZD`
-  and the code let it go ahead after a rename.
-
 - [`session-ids-logged-unescaped.md`](session-ids-logged-unescaped.md) — `ntfy.rs:257`-`270` and `uploads.rs:273`-`357`
   log host-chosen session IDs unescaped, so an ID with invisible or direction-changing characters can disguise itself in
   the helm's log, against `R-RJVZX`.
