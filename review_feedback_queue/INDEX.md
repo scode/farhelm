@@ -1235,9 +1235,6 @@ consequences.
   Pressing Enter on an empty model field after #5504's stale-row refusal closes the list while leaving STALE_ROW stuck
   under the field.
 
-- [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) — The
-  reason a tunnel consent save was refused is readable but no longer an alert, so nothing announces it (R-R6TZG).
-
 - [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
   `DirectAgentView::settle_stale` names a take-back it can't settle by ID (earlier rows trimmed, or a prompt saved
   without an ID) in the open-run note even on a closed run, rather than as dropped, and `drop_unsendable` overwrites

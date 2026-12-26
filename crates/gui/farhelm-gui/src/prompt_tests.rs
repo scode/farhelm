@@ -1489,6 +1489,74 @@ fn a_questions_own_words_reach_a_screen_reader_however_it_is_asked(cx: &mut Test
     assert_read(cx, "inline");
 }
 
+/// Why this matters: the reason appears while the question looks much as before, so someone who cannot see it would not
+/// notice that the answer did nothing (R-AMCX3). An answer can also be refused inside its own press, as Remove is
+/// during a launch. Its second refusal replaces the first with no frame between them, and the same words on the same
+/// element are not read out again.
+///
+/// Specified, for a centered and an inline question: a failed answer's reason is announced politely, is gone while the
+/// next attempt runs, and is announced from a new element when that one fails too. For an answer refused inside its own
+/// press, the second refusal's words are a new element as well, while a redraw and a reword keep it.
+#[gpui::test]
+fn every_failed_answer_is_announced(cx: &mut TestAppContext) {
+    const REASON: &str = "prompt-reason";
+    // The announced reason with its element in the platform's tree.
+    let said = |cx: &mut VisualTestContext| {
+        let said = crate::test_support::announced(cx, REASON)?;
+        assert_eq!(said, ("Busy".to_owned(), gpui::accesskit::Live::Polite));
+        crate::test_support::accessible_node(cx, REASON)
+    };
+    let (cx, launcher) = open_launcher(cx);
+    let (ran, attempts): (Ran, Attempts) = Default::default();
+    let fail_twice = |cx: &mut VisualTestContext, asked: &str| {
+        let busy = || Some(HostSentence::new(REASON).text("Busy"));
+        click(cx, "prompt-alternative-0");
+        settle_attempt(cx, &attempts, busy());
+        let first = said(cx);
+        assert!(first.is_some(), "{asked}");
+        assert_eq!(said(cx), first, "{asked}: a redraw");
+        show_next_frame(cx);
+        click(cx, "prompt-alternative-0");
+        assert_eq!(said(cx), None, "{asked}: the next attempt runs");
+        settle_attempt(cx, &attempts, busy());
+        let second = said(cx);
+        assert!(second.is_some() && second != first, "{asked}: {second:?}");
+    };
+    let fails = || {
+        question("alpha")
+            .fallible_alternative(keep_it_answer(), attempting("always", &ran, &attempts))
+    };
+    let inline = ask_inline_in(cx, &launcher, fails(), &ran);
+    fail_twice(cx, "inline");
+    cx.update(|window, cx| inline.cancel(window, cx));
+    ask_removal(cx, None, &ran, &attempts);
+    fail_twice(cx, "centered");
+    keys(cx, "escape");
+
+    let (built, confirmed): (Built, Ran) = Default::default();
+    let refused = |names: &[&str]| {
+        bulk(names, 1, &built).fallible_alternative(keep_it_answer(), |_, attempt, _, cx| {
+            attempt.failed("Busy", cx)
+        })
+    };
+    let open = ask_rewordable(cx, refused(&["alpha", "beta"]), &confirmed);
+    click(cx, "prompt-alternative-0");
+    let first = said(cx);
+    assert!(first.is_some(), "the premise: refused once");
+    show_next_frame(cx);
+    click(cx, "prompt-alternative-0");
+    let second = said(cx);
+    assert!(
+        second.is_some() && second != first,
+        "refused at once: {second:?}"
+    );
+    assert!(
+        reword(cx, &open, refused(&["gamma"])),
+        "the premise: reworded"
+    );
+    assert_eq!(said(cx), second, "a reword");
+}
+
 /// Why this matters: where focus lands when a question closes decides where the user's next keys go. R-M8STH:
 /// "Escape cancels the session header's … question and returns focus to the terminal", while every other close (an
 /// answer, Cancel included) returns focus to where it was before the question opened; a header question whose Escape

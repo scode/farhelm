@@ -165,7 +165,7 @@ use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity,
     FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, WeakEntity,
-    WeakFocusHandle, Window, canvas, div, prelude::FluentBuilder as _, px,
+    WeakFocusHandle, Window, accesskit::Live, canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::actions::Dismiss;
@@ -765,6 +765,8 @@ pub struct Prompt<T: 'static> {
     in_flight: bool,
     /// Why the last attempt failed, shown inside the question until the next one starts.
     reason: Option<Line>,
+    /// How many attempts have failed, which makes each failure's reason a new element ([`Prompt::reason`]).
+    failures: usize,
     /// What held focus when an inline question opened, where an answer returns it. Layers keep their own.
     opener: Option<WeakFocusHandle>,
     /// The user's input as of the click that ran the last answer (or started the attempt in flight), or `None` when a
@@ -914,6 +916,7 @@ impl<T: Clone + 'static> Prompt<T> {
         match reason {
             Some(reason) => {
                 self.reason = Some(reason);
+                self.failures += 1;
                 // Until a frame shows the reason, the user still sees a busy question, and a key they press then may
                 // reach a re-armed answer that kept focus. Counting the reason as new wording keeps every answer but
                 // Cancel waiting for that frame (R-VMEW7).
@@ -946,14 +949,19 @@ impl<T: Clone + 'static> Prompt<T> {
     /// Why the last attempt failed, as the inline question draws it below its text and the centered one pinned above
     /// its answers: amber 12-pixel text, the old launcher's `.yolo-confirmation-error` (the centered question's look is
     /// a recorded deviation; see the module docs).
-    fn reason(&self, cx: &App) -> Option<gpui::Div> {
+    ///
+    /// A screen reader is told of it each time an answer fails (R-AMCX3). The same words on the same element are not
+    /// read out again, and an answer refused inside its own press sets them again before a frame without them is drawn.
+    /// So every failure has an element of its own.
+    fn reason(&self, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
         let palette = theme::palette(cx);
         self.reason.clone().map(|reason| {
             div()
+                .id(("prompt-refusal", self.failures))
                 .debug_selector(|| "prompt-refusal".into())
                 .text_size(metrics::TEXT_SM)
                 .text_color(theme::color(palette.warn_bright))
-                .child(reason.sentence("prompt-reason"))
+                .child(reason.sentence("prompt-reason").announced(Live::Polite))
         })
     }
 
@@ -2033,6 +2041,7 @@ fn build<T: Clone + 'static>(
         answered: false,
         in_flight: false,
         reason: None,
+        failures: 0,
         opener: None,
         clicked: None,
         attempt_mark: None,
