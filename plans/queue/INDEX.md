@@ -7,7 +7,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight a0a578] `returned-prompt-missing-file-row.md` — Put returned-prompt missing-file reminders on their own unclamped row above the editor and hide the Up recall hint while a question form is open. (after `keep-typed-messages.md`)
 - [pending] `recent-agent-views.md` — Keep the five most recently visited Farhelm conversations attached so switching back skips replay. (after `keep-typed-messages.md`)
 - [complete] `ignore-remote-shell-startup-banners.md` — Ignore ordinary remote shell startup banners and explain remaining startup noise cleanly.
-- [complete] `credential-delivery-follow-ups.md` — Credential delivery isolation, cleanup retries, SSH sweep, and error wording.
+- [landing 7d0497] `credential-delivery-follow-ups.md` — Credential delivery isolation, cleanup retries, SSH sweep, and error wording.
 - [complete] `tensorlake-snapshot-and-setup-follow-ups.md` — Tensorlake snapshot deletion coordination, recipe read narrowing, and unfinished sandbox wording.
 - [in-flight 8eceb4] `container-host-and-lifecycle-follow-ups.md` — Container host identity, template disabling, deletion guards, and build status follow-ups.
 - [complete] `tailscale-short-name-scoping.md` — Scope short Tailscale host names to your own tailnet and guide unmatched-name fixes.
