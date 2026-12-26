@@ -83868,3 +83868,14 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Remove only the report and its index entry. No code, specification or follow-up task.
 - Execution: Dropped as decided. Change `ptqqnlsxmlyrqykxzyvtuqtlsvylmlru`, bookmark
   `plan/close-dialog-scroll/01-outcome`, [#6870](https://github.com/scode/farhelm/pull/6870/changes).
+
+## permission-request-cut-off-unmarked.md
+
+- Outcome: `discard`
+- Assessment: Confirmed by source inspection. The request shows one to twelve lines with scrolling. The answer has to be
+  visible but the action itself can be partly hidden. No runtime reproduction.
+- Decision: “Should Farhelm tell screen reader users when it’s their turn, and show when there’s more to read?” settled
+  three reports on 2026-12-26. The maintainer chose “Drop these reports”. Remove this report without changing Farhelm.
+- Completion criteria: Remove only the report and its index entry. No code, specification or follow-up task.
+- Execution: Dropped as decided. Change `luzvvolqxtlxvzousltntluvxllqkrky`, bookmark
+  `plan/close-request-length/01-outcome`, [#6873](https://github.com/scode/farhelm/pull/6873/changes).

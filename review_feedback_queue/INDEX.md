@@ -49,10 +49,6 @@ consequences.
   permission request waits, a message begun in the empty prompt editor answers it: a first `a` allows always, `y` allows
   once and `n` rejects, without confirmation or undo.
 
-- [`permission-request-cut-off-unmarked.md`](permission-request-cut-off-unmarked.md) — A permission request from an
-  agent in the Farhelm interface shows at most 12 lines, fewer in a short window, and nothing says that the rest is
-  hidden, so the user can approve a command or edit they never saw in full.
-
 - [`second-enter-approves-permission-request.md`](second-enter-approves-permission-request.md) — A user who objects to
   an agent's permission request in words sees it still waiting and presses Enter again, which picks the highlighted
   first answer, normally Allow, for the very action they objected to.

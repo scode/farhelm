@@ -24,7 +24,6 @@ that its option was shown whole (R-K1HWE).
 Main now has `components/more_mark.rs`, which draws `N more lines` beside a scrolling box and was made for approval
 cards. A fix could use it for both boxes, or the thumb that the upload strip has. It could also scroll a marked option
 into view when the form opens, and hold Enter until that option has been in view.
-`permission-request-cut-off-unmarked.md` reports the missing mark for permission requests.
 
 Confidence: confirmed from source that no cue is drawn and that visibility isn't checked. Not measured: how often forms
 overflow. No recorded Antigravity question has a suggested option.
