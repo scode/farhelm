@@ -44,16 +44,17 @@
 //! of them the request its row would, through [`start`], sharing the guard and status wording, and
 //! an environment session's through `super::environment_delete`'s own start.
 //!
-//! **This window's own Delete is evidence.** The selection rules drop a selected session once a complete, unfiltered
-//! listing proves it gone (`session::listing_proves_gone`), or once an available listing without it answers a query
-//! that named it, with no cap having cut it away (`selection::absent_while_named`), which is how the open session a
-//! filter hides is found deleted, here or elsewhere. A Delete this window sent that the helm did ([`confirmed_gone`]),
+//! **This window's own Delete or Replace is evidence.** The selection rules drop a selected session once a complete,
+//! unfiltered listing proves it gone (`session::listing_proves_gone`), or once an available listing without it answers
+//! a query that named it, with no cap having cut it away (`selection::absent_while_named`). That's how the list finds
+//! out a filtered session was deleted elsewhere. A successful Delete or Replace from this window ([`confirmed_gone`]),
 //! with the session gone from the store, counts as proof too, whatever query the helm serves. It is what proves a
 //! filtered listing's loss of a session that the query in force does not name: a later query is in flight (the user
 //! chose a filter while the Delete was on its way), or the helm refused the query naming it (`filters`'
 //! `Choice::named`). Without it the pane would stay on the deleted session until the next reply, or the next query. A
 //! Rename editor or a question about a hidden session deleted by an agent or the command line still stays open, since a
-//! layer keeps the complete-listing rule, and the helm refuses what it then sends.
+//! layer keeps the complete-listing rule, and the helm refuses what it then sends. Background uploads use the
+//! list's verdict even after the selection changes (R-DYVZK), since they can't judge the query for themselves.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -506,7 +507,7 @@ pub(super) fn decode(reply: Option<&Value>) -> Option<SessionDeleteOutcome> {
 }
 
 /// Remember a successful Delete (including an environment Delete's 404) or a successful Replace's source.
-/// Only new evidence needs to wake the pane.
+/// Only new evidence needs to wake the pane and the upload queues.
 pub(super) fn record_removal(key: &str, cx: &mut App) {
     if confirmed_gone(key, cx) {
         return;
@@ -516,8 +517,8 @@ pub(super) fn record_removal(key: &str, cx: &mut App) {
     });
 }
 
-/// Removal evidence the session pane can't recover from the listing alone. A selection change can already have
-/// replaced the query that proved removal by the time the pane decides whether to keep the attachment.
+/// Removal evidence the session pane and upload queues can't recover from the listing alone. A selection change
+/// can already have replaced the query that proved removal by the time their observers run.
 /// A reset's new store is read afresh. Kept app-wide like the selection itself (one window).
 #[derive(Default)]
 pub(crate) struct ConfirmedGone(PerSession<Removals>);
@@ -530,16 +531,56 @@ impl Global for ConfirmedGone {}
 struct Removals {
     commands: HashSet<String>,
     named: Option<String>,
+    /// The list's verdicts after the Replace guard. The pane can release a parked view on the earlier
+    /// named omission, even while Replace holds its source open. That omission alone can't interrupt an upload.
+    settled: HashSet<String>,
+}
+
+/// Keep the selected session's removal across the automatic switch, until its row returns. This evidence
+/// is for background work only. Feeding it back into selection would prejudge a new query (R-269TH).
+pub(super) fn record_settled_removal(gone: Option<&str>, cx: &mut App) {
+    let Some(store) = session::current_store(cx) else {
+        return;
+    };
+    let collections = store.read(cx).collections();
+    let new = gone.filter(|key| !recorded_gone(key, cx));
+    if new.is_none()
+        && !removals(cx).is_some_and(|removed| {
+            removed
+                .settled
+                .iter()
+                .any(|key| collections.get::<SessionRow>(key).is_some())
+        })
+    {
+        return;
+    }
+    cx.update_default_global::<ConfirmedGone, _>(|removed, cx| {
+        let settled = &mut removed.0.current(cx).settled;
+        let collections = store.read(cx).collections();
+        settled.retain(|key| collections.get::<SessionRow>(key).is_none());
+        if let Some(key) = new {
+            settled.insert(key.to_owned());
+        }
+    });
+}
+
+/// Read without notifying, since upload queues observe this same global.
+fn removals(cx: &App) -> Option<&Removals> {
+    cx.try_global::<ConfirmedGone>()
+        .and_then(|removed| removed.0.read(cx))
+}
+
+/// A command or the list proved removal. The caller must also check that the store has no row.
+pub(crate) fn recorded_gone(key: &str, cx: &App) -> bool {
+    removals(cx)
+        .is_some_and(|removed| removed.commands.contains(key) || removed.settled.contains(key))
 }
 
 /// The open session an answered query proved missing, until its row comes back or another omission takes
 /// its place. Only the pane needs this after the query changes. Selection always judges the current query
 /// afresh, including on a quick switch.
 pub(crate) fn named_omission(cx: &App) -> Option<&str> {
-    cx.try_global::<ConfirmedGone>()
-        .and_then(|removed| removed.0.read(cx))?
-        .named
-        .as_deref()
+    removals(cx)?.named.as_deref()
 }
 
 /// Carry one named omission through the selection change. Writing the global wakes the pane, so a repeated
@@ -559,9 +600,7 @@ pub(super) fn set_named_omission(key: Option<&str>, cx: &mut App) {
 /// `session_pane/carried_tests.rs`'s `this_windows_delete_proves_its_session_gone_while_a_later_query_is_in_flight`
 /// fails if that order changes, or if this record stops counting.
 pub(crate) fn confirmed_gone(key: &str, cx: &App) -> bool {
-    cx.try_global::<ConfirmedGone>()
-        .and_then(|removed| removed.0.read(cx))
-        .is_some_and(|removed| removed.commands.contains(key))
+    removals(cx).is_some_and(|removed| removed.commands.contains(key))
 }
 
 /// Take note of the helm's answer to this window's Delete of `key`, for [`timed_out`]: from the ordinary Delete's

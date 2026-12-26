@@ -33,8 +33,8 @@ use crate::focus::Mark;
 use crate::main_view::MainView;
 use crate::notices::{self, Notice};
 use crate::session::Connection;
-use crate::session_list::host_rail::tests::{answer_everything, filtered};
-use crate::session_list::tests::{listing_meta, painted, preferences, session};
+use crate::session_list::host_rail::tests::{answer_everything, filtered, one_query};
+use crate::session_list::tests::{change, listing_meta, painted, preferences, selected, session};
 use crate::session_pane::SessionPane;
 use crate::terminal::attached::{AttachedTerminal, STATUS_RECONNECT_ID};
 use crate::terminal::attachments::{self, Offered};
@@ -239,6 +239,30 @@ impl Window<'_> {
         self.received(index)
             .iter()
             .any(|request| matches!(request, FakeTerminalRequest::Input { .. }))
+    }
+
+    /// Check the whole stream of terminal input. A second paste or a stray Enter
+    /// would be just as wrong as typing the path into a different terminal.
+    #[track_caller]
+    fn assert_only_paste(&self, index: usize, expected: &str) {
+        let input: Vec<_> = self
+            .received(index)
+            .into_iter()
+            .filter_map(|request| match request {
+                FakeTerminalRequest::Input { input, delivered } => Some((input, delivered)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            input,
+            [(
+                GridInput::Paste {
+                    data: expected.into(),
+                    last: true
+                },
+                true
+            )]
+        );
     }
 
     /// Have the program behind stream `index` ask for focus reports (mode 1004), or stop asking.
@@ -1868,24 +1892,45 @@ fn pending_upload_in_shown(
     window: &mut Window<'_>,
     transfers: &mut FakeTransfers,
 ) -> FakeAnswer<String> {
+    offer_files(window, &["Cargo.toml"]);
+    one_upload(transfers, "Cargo.toml")
+}
+
+/// Offer a batch to the current terminal without keeping the terminal alive past a switch.
+fn offer_files(window: &mut Window<'_>, files: &[&str]) {
     {
         let set = window.set();
         window.cx.update(|_, cx| {
             let owner = set.read(cx).shown().expect("a terminal is shown").read(cx);
             assert!(owner.is_live(), "it can take an upload");
             owner.attachments().clone().update(cx, |attachments, cx| {
-                attachments.attach(vec![Offered::File(PathBuf::from("Cargo.toml"))], cx);
+                attachments.attach(
+                    files
+                        .iter()
+                        .map(|name| Offered::File(PathBuf::from(*name)))
+                        .collect(),
+                    cx,
+                );
             });
         });
     }
     settle(window.cx);
+}
+
+/// The fake sees only the head of the queue. Checking its name catches both premature
+/// starts and a file overtaking its predecessor.
+fn one_upload(transfers: &mut FakeTransfers, expected: &str) -> FakeAnswer<String> {
     let requests = transfers.take();
-    let [FakeTransfer::Upload { answer, .. }]: [FakeTransfer; 1] =
-        requests.try_into().expect("one pending request")
+    let [
+        FakeTransfer::Upload {
+            answer, filename, ..
+        },
+    ]: [FakeTransfer; 1] = requests.try_into().expect("one pending request")
     else {
         panic!("the pending request was an upload");
     };
     assert!(!answer.abandoned(), "the upload is still in flight");
+    assert_eq!(filename, expected);
     answer
 }
 
@@ -2155,32 +2200,574 @@ fn a_recovery_card_reports_the_selected_sessions_interrupted_upload(cx: &mut Tes
     assert!(test_support::drawn(window.cx, "session-interrupted-card"));
 }
 
-/// Leaving a session reports its shell's interrupted upload in a banner right away. Restoring the shell
-/// keeps the banner and has no second interruption to show in the strip.
+/// Losing the selected shell and retiring its session in one push leaves no strip to take
+/// the interruption. The fallback terminal can still exist when the tab list changes.
 #[gpui::test]
-fn an_interrupted_upload_is_reported_once_across_a_tab_restore(cx: &mut TestAppContext) {
+fn retiring_the_open_session_reports_its_closed_shells_upload_once(cx: &mut TestAppContext) {
     let (mut transfers, handle) = FakeTransfers::new();
     let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
     let answer = pending_upload_in_first_tab(&mut window, &mut transfers);
-    click(window.cx, "session-row-b");
+    assert_eq!(selected(window.cx).as_deref(), Some("a"));
+    assert!(!answer.abandoned());
+    let mut retired = row("a", &[]);
+    retired.value["launch"] = crate::session_list::retired_tests::retired_launch();
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a", "b"], 2, false),
+        upsert: vec![retired],
+        remove: vec![],
+    });
+    settle(window.cx);
+    assert!(answer.abandoned());
+    let posted = window.cx.update(|_, cx| notices::posted(cx));
     assert!(
-        answer.abandoned(),
-        "leaving the session stopped waiting for it"
+        matches!(posted.as_slice(), [Notice::InterruptedUpload(_)]),
+        "{posted:?}"
     );
+}
+
+/// Leaving closes the stream. Only the shell's disappearance from the roster ends the
+/// upload. The banner remains the only report when the user returns to the surviving tab.
+#[gpui::test]
+fn an_interrupted_upload_is_reported_once_across_a_tab_restore(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1", "t2"]), Some(handle));
+    let answer = pending_upload_in_first_tab(&mut window, &mut transfers);
+    click(window.cx, T2_TAB);
+    click(window.cx, "session-row-b");
+    assert_eq!(
+        window.phase(window.stream_of(Some("t1"))),
+        FakePhase::Closed
+    );
+    assert!(!answer.abandoned());
+    assert!(notice_texts(&mut window).is_empty());
+    window.push_tabs(&["t2"]);
+    assert!(answer.abandoned());
     let posted = window.cx.update(|_, cx| notices::posted(cx));
     assert!(matches!(posted.as_slice(), [Notice::InterruptedUpload(_)]));
     assert_eq!(
         posted[0].text().as_ref(),
         "Attaching Cargo.toml to a was interrupted, so Farhelm can't tell whether it went through."
     );
+    let first = window.opened.borrow().len();
     click(window.cx, "session-row-a");
-    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    assert_eq!(window.chosen().as_deref(), Some("t2"));
+    window.go_live(window.reopened_stream(first, Some("t2")), "restored");
     assert!(
         test_support::frame(window.cx)
             .iter()
             .all(|node| { node.element_id.as_deref() != Some(attachments::STRIP_ID) })
     );
     assert_eq!(window.cx.update(|_, cx| notices::posted(cx)), posted);
+}
+
+/// Only the file that completes back in the live terminal may be typed. The earlier
+/// path must remain copyable even after its successor lands, with no deferred paste.
+#[gpui::test]
+fn a_returning_terminal_takes_only_the_path_that_arrives_after_return(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let original = window.stream_of(None);
+    window.go_live(original, "agent");
+    offer_files(&mut window, &["Cargo.toml", "src/lib.rs"]);
+    let file = one_upload(&mut transfers, "Cargo.toml");
+    click(window.cx, "session-row-b");
+    assert_eq!(window.phase(original), FakePhase::Closed);
+    let other = window.opened.borrow().len() - 1;
+    window.go_live(other, "other");
+    assert!(!file.abandoned());
+    file.answer(Ok("/state/one file".into()));
+    settle(window.cx);
+    let next = one_upload(&mut transfers, "lib.rs");
+    assert!(!window.typed_into(original));
+    assert!(!window.typed_into(other));
+    assert!(window.upload_lines(None).is_empty());
+
+    let first = window.opened.borrow().len();
+    click(window.cx, "session-row-a");
+    let back = window.reopened_stream(first, None);
+    window.go_live(back, "back");
+    let line = format!(
+        "Cargo.toml uploaded to /state/one file{}",
+        attachments::LANDED_WHILE_AWAY
+    );
+    assert_eq!(
+        window.upload_lines(None),
+        ["Attaching lib.rs…", line.as_str()]
+    );
+    assert!(!window.typed_into(back));
+    assert!(!next.abandoned());
+    next.answer(Ok("/state/lib.rs".into()));
+    settle(window.cx);
+    window.assert_only_paste(back, "/state/lib.rs ");
+    assert_eq!(window.upload_lines(None), [line.as_str()]);
+    click(window.cx, "terminal-attachment-copy-0");
+    assert_eq!(
+        window
+            .cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("/state/one file")
+    );
+    click(window.cx, attachments::DISMISS_ID);
+    assert!(window.upload_lines(None).is_empty());
+    assert!(!window.typed_into(back));
+    assert!(transfers.take().is_empty());
+    assert!(notice_texts(&mut window).is_empty());
+}
+
+/// A restored set attaches t1 while showing the main tab. A live socket alone is no
+/// permission to paste into that shell, even before its first hide transition.
+#[gpui::test]
+fn a_returned_shell_that_has_never_been_shown_keeps_its_path(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
+    let answer = pending_upload_in_first_tab(&mut window, &mut transfers);
+    click(window.cx, AGENT_TAB_ID);
+    click(window.cx, "session-row-b");
+    let first = window.opened.borrow().len();
+    click(window.cx, "session-row-a");
+    let shell = window.reopened_stream(first, Some("t1"));
+    let main = window.reopened_stream(first, None);
+    window.go_live(main, "agent");
+    window.go_live(shell, "shell");
+    assert_eq!(window.chosen(), None);
+    assert_eq!(window.upload_lines(Some("t1")), ["Attaching Cargo.toml…"]);
+    assert!(!answer.abandoned());
+    answer.answer(Ok("/state/shell".into()));
+    settle(window.cx);
+    assert!(window.upload_lines(None).is_empty());
+    click(window.cx, T1_TAB);
+    let line = format!(
+        "Cargo.toml uploaded to /state/shell{}",
+        attachments::LANDED_WHILE_AWAY
+    );
+    assert_eq!(window.upload_lines(Some("t1")), [line.as_str()]);
+    assert!(!window.typed_into(shell));
+    assert!(!window.typed_into(main));
+    assert!(notice_texts(&mut window).is_empty());
+}
+
+/// Once the last upload finishes off screen, the queue itself can go away.
+/// Its path has to wait for the user's next visit and survive a second switch.
+#[gpui::test]
+fn a_background_path_waits_for_dismiss_without_ever_being_typed(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
+    let answer = pending_upload_in_first_tab(&mut window, &mut transfers);
+    click(window.cx, "session-row-b");
+    assert!(!answer.abandoned());
+    answer.answer(Ok("/state/review".into()));
+    settle(window.cx);
+    assert!(notice_texts(&mut window).is_empty());
+    let line = format!(
+        "Cargo.toml uploaded to /state/review{}",
+        attachments::LANDED_WHILE_AWAY
+    );
+    for visit in 1..=2 {
+        let first = window.opened.borrow().len();
+        click(window.cx, "session-row-a");
+        let shell = window.reopened_stream(first, Some("t1"));
+        window.go_live(shell, "shell");
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        assert_eq!(window.upload_lines(Some("t1")), [line.as_str()]);
+        assert!(drawn(window.cx, "terminal-attachment-copy-0"));
+        if visit == 1 {
+            click(window.cx, "session-row-b");
+        } else {
+            click(window.cx, attachments::DISMISS_ID);
+            assert!(window.upload_lines(Some("t1")).is_empty());
+        }
+        assert!(!window.typed_into(shell));
+    }
+    assert!(transfers.take().is_empty());
+}
+
+/// A shell can disappear while the set is mounted. The surviving main terminal can
+/// report the interruption immediately, so a second report in a banner would be wrong.
+#[gpui::test]
+fn removing_an_open_shell_reports_its_upload_only_in_the_strip(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
+    let answer = pending_upload_in_first_tab(&mut window, &mut transfers);
+    window.push_tabs(&[]);
+    assert!(answer.abandoned());
+    assert_eq!(window.chosen(), None);
+    let lines = window.upload_lines(None);
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].contains("Attaching Cargo.toml was interrupted"),
+        "{lines:?}"
+    );
+    click(window.cx, "session-row-b");
+    assert!(notice_texts(&mut window).is_empty());
+}
+
+/// Both queues belong to a even when neither stream is attached. Keep the filenames
+/// distinct so an interruption posted for the wrong target can't satisfy the test.
+fn leave_two_uploads(
+    window: &mut Window<'_>,
+    transfers: &mut FakeTransfers,
+) -> (FakeAnswer<String>, FakeAnswer<String>) {
+    window.go_live(window.stream_of(None), "agent");
+    offer_files(window, &["src/lib.rs"]);
+    let main = one_upload(transfers, "lib.rs");
+    let tab = pending_upload_in_first_tab(window, transfers);
+    click(window.cx, "session-row-b");
+    assert_eq!(selected(window.cx).as_deref(), Some("b"));
+    assert!(!main.abandoned() && !tab.abandoned());
+    assert!(notice_texts(window).is_empty());
+    (main, tab)
+}
+
+/// A missing agent is evidence only about the main terminal. The user may still
+/// be counting on the shell's file when they return.
+#[gpui::test]
+fn a_background_recovery_card_spares_the_listed_shell_upload(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
+    let (main, shell) = leave_two_uploads(&mut window, &mut transfers);
+    window.push_missing(&["t1"]);
+    assert!(main.abandoned());
+    assert!(!shell.abandoned());
+    let posted = notice_texts(&mut window);
+    assert_eq!(posted.len(), 1);
+    assert!(posted[0].contains("lib.rs") && !posted[0].contains("Cargo.toml"));
+    let first = window.opened.borrow().len();
+    click(window.cx, "session-row-a");
+    window.go_live(window.reopened_stream(first, Some("t1")), "shell");
+    assert_eq!(window.upload_lines(Some("t1")), ["Attaching Cargo.toml…"]);
+    assert_eq!(notice_texts(&mut window), posted);
+}
+
+/// Retirement denies access even to a shell that is still listed. A roster change
+/// alone would miss it, and neither view is alive to notice the retirement.
+#[gpui::test]
+fn retiring_a_background_session_interrupts_all_its_uploads(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
+    let (main, shell) = leave_two_uploads(&mut window, &mut transfers);
+    let mut a = row("a", &["t1"]);
+    a.value["launch"] = crate::session_list::retired_tests::retired_launch();
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a", "b"], 2, false),
+        upsert: vec![a],
+        remove: vec![],
+    });
+    settle(window.cx);
+    assert!(main.abandoned() && shell.abandoned());
+    let posted = notice_texts(&mut window).join("\n");
+    for file in ["lib.rs", "Cargo.toml"] {
+        assert_eq!(posted.matches(file).count(), 1, "{posted}");
+    }
+}
+
+/// A single reset has two destinations. The hidden session gets a window notice
+/// immediately, and the selected one gets a line when it reattaches.
+#[gpui::test]
+fn a_reset_reports_open_and_background_uploads_once(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    window.go_live(window.stream_of(None), "agent");
+    let hidden = pending_upload_in_shown(&mut window, &mut transfers);
+    click(window.cx, "session-row-b");
+    let b = window.opened.borrow().len() - 1;
+    window.go_live(b, "other");
+    offer_files(&mut window, &["src/lib.rs"]);
+    let open = one_upload(&mut transfers, "lib.rs");
+    assert!(!hidden.abandoned());
+    window.helm.break_channel();
+    settle(window.cx);
+    assert!(open.abandoned() && hidden.abandoned());
+    let reports = notice_texts(&mut window);
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].contains("Cargo.toml") && !reports[0].contains("lib.rs"));
+    let mut state = snapshot(&[]);
+    state[1] = preferences(&["b"], None);
+    window.helm.connect(state);
+    settle(window.cx);
+    assert_eq!(selected(window.cx).as_deref(), Some("b"));
+    let lines = window.upload_lines(None);
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].contains("Attaching lib.rs was interrupted"),
+        "{lines:?}"
+    );
+    click(window.cx, "session-row-a");
+    assert!(window.upload_lines(None).is_empty());
+    let posted = window.cx.update(|_, cx| notices::posted(cx));
+    assert_eq!(posted.len(), 2);
+    assert!(posted.contains(&Notice::ConnectionLost));
+    assert!(notice_texts(&mut window).contains(&reports[0]));
+    assert!(transfers.take().is_empty());
+}
+
+/// The query naming b can push an omission of a after the user has already returned.
+/// That omission becomes evidence only after the helm answers the query naming a.
+/// The selection moves in that same update, so the upload must see the list's verdict.
+#[gpui::test]
+fn an_upload_survives_an_unanswered_query_but_not_a_proven_removal(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    window.go_live(window.stream_of(None), "agent");
+    let upload = pending_upload_in_shown(&mut window, &mut transfers);
+    filter_running(&mut window);
+    click(window.cx, "session-row-b");
+    click(window.cx, "session-row-a");
+    let commands = window.helm.commands();
+    let naming = |key: &str| {
+        commands
+            .iter()
+            .position(|command| command.body == Some(json!({"status":"running","selected": key})))
+            .unwrap()
+    };
+    let (b, a) = (naming("b"), naming("a"));
+    assert!(b < a);
+    window
+        .helm
+        .push(change(filtered(&["b"], 2, 1), &[], &["a"]));
+    for cmd in &commands[..=b] {
+        window.helm.reply(cmd.id, 204, None);
+    }
+    settle(window.cx);
+    assert_eq!(selected(window.cx).as_deref(), Some("a"));
+    assert!(!drawn(window.cx, "session-row-a"));
+    assert!(!upload.abandoned());
+    assert!(notice_texts(&mut window).is_empty());
+
+    window.helm.push(change(filtered(&["b"], 1, 1), &[], &[]));
+    for cmd in &commands[b + 1..] {
+        window.helm.reply(cmd.id, 204, None);
+    }
+    settle(window.cx);
+    assert!(upload.abandoned());
+    assert_eq!(selected(window.cx).as_deref(), Some("b"));
+    let posted = window.cx.update(|_, cx| notices::posted(cx));
+    assert!(
+        matches!(posted.as_slice(), [Notice::InterruptedUpload(_)]),
+        "{posted:?}"
+    );
+}
+
+/// Start with a settled filter matching both rows. This makes a subsequent omission
+/// ambiguous until either a query naming the session or our own command settles.
+fn filter_running(window: &mut Window<'_>) {
+    answer_everything(&mut window.helm);
+    settle(window.cx);
+    click(window.cx, "session-status-Running");
+    let (query, body) = one_query(&mut window.helm);
+    assert_eq!(
+        body,
+        json!({"status":"running","selected":selected(window.cx)})
+    );
+    window
+        .helm
+        .push(change(filtered(&["a", "b"], 2, 2), &[], &[]));
+    window.helm.reply(query.id, 204, None);
+    settle(window.cx);
+}
+
+/// A Replace begun on a must still interrupt its upload if the user moves
+/// to b before the reply. Opening the replacement would steal the selection.
+#[gpui::test]
+fn a_late_replace_interrupts_the_filtered_sources_upload(cx: &mut TestAppContext) {
+    remove_during_upload(
+        cx,
+        "session-menu-replace",
+        farhelm_helm_client::Method::Post,
+        "/api/sessions/a/replace",
+    );
+}
+
+/// With the query for b still in flight, only our own Delete reply establishes
+/// what happened to a. It must end the upload without another listing.
+#[gpui::test]
+fn a_late_delete_interrupts_the_filtered_sources_upload(cx: &mut TestAppContext) {
+    remove_during_upload(
+        cx,
+        "session-menu-delete",
+        farhelm_helm_client::Method::Delete,
+        "/api/sessions/a?refuse_if_tabs_open=true",
+    );
+}
+
+/// Hold the command reply until after a push omitting a. The push still belongs
+/// to the filter naming a, but a is no longer the open session.
+fn remove_during_upload(
+    cx: &mut TestAppContext,
+    action: &'static str,
+    method: farhelm_helm_client::Method,
+    path: &str,
+) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    window.go_live(window.stream_of(None), "agent");
+    let upload = pending_upload_in_shown(&mut window, &mut transfers);
+    filter_running(&mut window);
+    click(window.cx, "session-menu-a");
+    click(window.cx, action);
+    click(window.cx, "prompt-confirm");
+    let (id, _) = test_support::one_command(&mut window.helm, method, path);
+    assert_eq!(selected(window.cx).as_deref(), Some("a"));
+    click(window.cx, "session-row-b");
+    let (push, reply) = if method == farhelm_helm_client::Method::Delete {
+        (change(filtered(&["b"], 1, 1), &[], &["a"]), json!({}))
+    } else {
+        (
+            change(filtered(&["n", "b"], 2, 2), &[session("n")], &["a"]),
+            session("n").entry().value,
+        )
+    };
+    window.helm.push(push);
+    settle(window.cx);
+    assert_eq!(selected(window.cx).as_deref(), Some("b"));
+    assert!(!upload.abandoned());
+    window.helm.reply(id, 200, Some(reply));
+    settle(window.cx);
+    assert!(upload.abandoned());
+    assert_eq!(selected(window.cx).as_deref(), Some("b"));
+    let posted = window.cx.update(|_, cx| notices::posted(cx));
+    assert!(
+        matches!(posted.as_slice(), [Notice::InterruptedUpload(_)]),
+        "{posted:?}"
+    );
+}
+
+/// A hidden tab has no strip the user can see. Two identical failures there need
+/// distinct, persistent banners, with the title captured before a rename.
+#[gpui::test]
+fn identical_upload_failures_survive_reset_and_dismiss_separately(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut state = snapshot(&["t1"]);
+    state[0].entries[0].value["title"] = json!("Build logs");
+    let mut window = open_with_transfers(cx, state, Some(handle));
+    click(window.cx, T1_TAB);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    window.go_live(window.stream_of(Some("t1")), "shell");
+    offer_files(&mut window, &["Cargo.toml", "Cargo.toml"]);
+    let first = one_upload(&mut transfers, "Cargo.toml");
+    click(window.cx, AGENT_TAB_ID);
+    assert_eq!(window.chosen(), None);
+    window.push_tabs(&["t1"]);
+    let error = || farhelm_helm_client::TransferError::UnpublishedUpload {
+        status: 500,
+        message: "disk full".into(),
+    };
+    first.answer(Err(error()));
+    settle(window.cx);
+    let second = one_upload(&mut transfers, "Cargo.toml");
+    second.answer(Err(error()));
+    settle(window.cx);
+    let posted = window.cx.update(|_, cx| notices::posted(cx));
+    let [Notice::UploadFailed(one), Notice::UploadFailed(two)] = posted.as_slice() else {
+        panic!("two upload notices: {posted:?}");
+    };
+    assert_ne!(one.key(), two.key());
+    assert_eq!(posted[0].text(), posted[1].text());
+    assert_eq!(
+        posted[0].text().as_ref(),
+        "Attaching Cargo.toml to Build logs failed: disk full — not uploaded, and no path was inserted"
+    );
+    click(window.cx, T1_TAB);
+    assert!(window.upload_lines(Some("t1")).is_empty());
+    window.helm.break_channel();
+    settle(window.cx);
+    assert_eq!(window.cx.update(|_, cx| notices::posted(cx)), posted);
+    window.helm.connect(snapshot(&["t1"]));
+    settle(window.cx);
+    for (index, key) in [one.key(), two.key()].into_iter().enumerate() {
+        let dismiss = format!("notice-dismiss-failed-upload-{key}").leak();
+        click(window.cx, dismiss);
+        let remaining = window.cx.update(|_, cx| notices::posted(cx));
+        assert_eq!(remaining.len(), 2 - index);
+        assert!(remaining.contains(&Notice::ConnectionLost));
+        assert!(!remaining.contains(&posted[index]));
+    }
+}
+
+/// A mounted terminal can still be unreachable. The overlay covers its strip,
+/// so the failure must be reported outside it and stay out of it on recovery.
+#[gpui::test]
+fn a_dimmed_terminal_reports_upload_failure_in_a_notice(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    window.go_live(window.stream_of(None), "agent");
+    let answer = pending_upload_in_shown(&mut window, &mut transfers);
+    window.helm.push(change(
+        listing_meta(&["a", "b"], 2, false),
+        &[session("a").stale()],
+        &[],
+    ));
+    settle(window.cx);
+    assert!(drawn(window.cx, "session-unavailable"));
+    assert_eq!(window.upload_lines(None), ["Attaching Cargo.toml…"]);
+    assert!(!answer.abandoned());
+    answer.answer(Err(farhelm_helm_client::TransferError::Lost(
+        "interrupted".into(),
+    )));
+    settle(window.cx);
+    let posted = window.cx.update(|_, cx| notices::posted(cx));
+    assert!(
+        matches!(posted.as_slice(), [Notice::UploadFailed(_)]),
+        "{posted:?}"
+    );
+    assert!(
+        posted[0]
+            .text()
+            .contains("couldn't confirm whether it uploaded")
+    );
+    window.push_tabs(&[]);
+    assert!(window.upload_lines(None).is_empty());
+    assert_eq!(window.cx.update(|_, cx| notices::posted(cx)), posted);
+}
+
+/// Session suffixes are local to a host. While both transfers are live, an answer
+/// from the first host must neither reach the second nor consume its queue.
+#[gpui::test]
+fn two_hosts_with_the_same_bare_session_id_keep_separate_uploads(cx: &mut TestAppContext) {
+    const A: &str = "00000000-0000-0000-0000-000000000001:work";
+    const B: &str = "00000000-0000-0000-0000-000000000002:work";
+    let mut state = snapshot(&[]);
+    state[0] = crate::session_list::tests::listing(
+        &[A, B],
+        &[
+            session(A).host(2).title("First"),
+            session(B).host(3).title("Second"),
+        ],
+    );
+    state[1] = preferences(&[A], None);
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, state, Some(handle));
+    assert_eq!(selected(window.cx).as_deref(), Some(A));
+    window.go_live(window.stream_of(None), "first");
+    let first = pending_upload_in_shown(&mut window, &mut transfers);
+    click(
+        window.cx,
+        "session-row-00000000-0000-0000-0000-000000000002:work",
+    );
+    assert_eq!(selected(window.cx).as_deref(), Some(B));
+    let other = window.opened.borrow().len() - 1;
+    window.go_live(other, "second");
+    assert!(window.upload_lines(None).is_empty());
+    let second = pending_upload_in_shown(&mut window, &mut transfers);
+    assert!(!first.abandoned());
+    first.answer(Ok("/first/file".into()));
+    settle(window.cx);
+    assert!(!second.abandoned());
+    assert!(!window.typed_into(other));
+    assert_eq!(window.upload_lines(None), ["Attaching Cargo.toml…"]);
+    second.answer(Ok("/second/file".into()));
+    settle(window.cx);
+    window.assert_only_paste(other, "/second/file ");
+    click(
+        window.cx,
+        "session-row-00000000-0000-0000-0000-000000000001:work",
+    );
+    let lines = window.upload_lines(None);
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("/first/file"), "{lines:?}");
 }
 
 /// A closed shell's interruption has to wait while the chosen tab is beyond the attach limit. A hidden Agent
@@ -7485,6 +8072,85 @@ fn visit_five_then_b(window: &mut Window<'_>, agents: &OpenedAgents) {
             .as_deref(),
         Some("b")
     );
+}
+
+/// A quick-switcher pick can open a chat before the list supplies its row. After eviction there's no old
+/// view to reuse. Opening a placeholder terminal then would interrupt the chat's upload (R-DYVZK).
+/// The request must survive both the pick and the late row, and its answer must make one chip.
+#[gpui::test]
+fn a_filtered_out_chat_keeps_its_upload_on_return_before_its_row(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, agents) = open_direct_with(cx, direct_snapshot(&[]), Some(handle));
+    attach_direct(&mut window, &agents, 0);
+    let original = {
+        let set = window.set();
+        window.cx.update(|_, cx| {
+            let chat = set.read(cx).main().direct_agent().unwrap().clone();
+            assert!(chat.read(cx).is_live());
+            chat.read(cx).attachments().clone().update(cx, |queue, cx| {
+                queue.attach(vec![Offered::File(PathBuf::from("Cargo.toml"))], cx);
+            });
+            chat.downgrade()
+        })
+    };
+    settle(window.cx);
+    let upload = one_upload(&mut transfers, "Cargo.toml");
+    visit_five(&mut window, &agents);
+    assert!(original.upgrade().is_none(), "the old chat has gone");
+
+    answer_everything(&mut window.helm);
+    settle(window.cx);
+    click(window.cx, "session-status-Running");
+    let (query, body) = one_query(&mut window.helm);
+    assert_eq!(body, json!({"status":"running","selected":"g"}));
+    let order = ["b", "c", "d", "e", "f", "g"];
+    window
+        .helm
+        .push(change(filtered(&order, 7, 6), &[], &["a"]));
+    window.helm.reply(query.id, 204, None);
+    settle(window.cx);
+    let store = window
+        .cx
+        .update(|_, cx| crate::session::current_store(cx).unwrap());
+    let listed = |cx: &gpui::App| {
+        store
+            .read(cx)
+            .collections()
+            .get::<farhelm_proto::ui_channel::SessionRow>("a")
+            .is_some()
+    };
+    assert!(!window.cx.update(|_, cx| listed(cx)));
+    assert!(!upload.abandoned());
+
+    // Leave the query naming a unanswered until the pane has had to choose its main surface.
+    window
+        .cx
+        .update(|_, cx| crate::session_list::selection::choose("a", cx));
+    settle(window.cx);
+    assert_eq!(selected(window.cx).as_deref(), Some("a"));
+    assert!(!upload.abandoned());
+    assert_eq!(agents.borrow().last().unwrap().1.session, "a");
+    let index = agents.borrow().len() - 1;
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: filtered(&order, 7, 6),
+        upsert: vec![direct_row("a", &[])],
+        remove: Vec::new(),
+    });
+    answer_everything(&mut window.helm);
+    settle(window.cx);
+    assert!(window.cx.update(|_, cx| listed(cx)));
+    assert!(!upload.abandoned());
+    attach_direct(&mut window, &agents, index);
+    upload.answer(Ok("/srv/up/file".into()));
+    settle(window.cx);
+    let set = window.set();
+    window.cx.update(|_, cx| {
+        let chat = set.read(cx).main().direct_agent().unwrap().read(cx);
+        assert_eq!(chat.chips(), ["/srv/up/file"]);
+        assert!(chat.attachment_lines(cx).is_empty());
+    });
+    assert!(notice_texts(&mut window).is_empty());
 }
 
 /// Outside the five recent conversations the prompt keeps the chat alive, the copy doesn't. The copy runs until the

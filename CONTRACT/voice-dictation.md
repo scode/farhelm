@@ -418,6 +418,7 @@ If Farhelm misses a permission question, the automatic Enter can approve an acti
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_pastes_the_prompt_and_then_submits,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::overlapping_terminals_deliver_each_upload_to_its_owner,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_waits_instead_of_answering_a_waiting_agent,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_types_nothing_for_an_ended_agent,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_records_while_the_row_still_says_exited,
@@ -462,6 +463,7 @@ When the preamble supplies the first word, the draft counts as a message until t
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_dictated_prompt_stays_a_draft_while_a_form_waits,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_checks_attachment_slots_before_capture,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::overlapping_chat_views_share_files_but_not_recordings,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::a_voice_preamble_after_spaces_is_a_message,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_sends_clear_as_a_prompt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_during_an_ask_only_prepares_the_draft,

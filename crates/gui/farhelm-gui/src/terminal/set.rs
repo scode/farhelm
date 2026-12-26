@@ -138,7 +138,7 @@ mod tests;
 
 use super::CellMetrics;
 use super::attached::{AttachedTerminal, Hold, InitialTabAttach, NoticeHold, TerminalTarget};
-use super::attachments::{Attachments, Carried};
+use super::attachments::{self, Attachments, Carried};
 use super::tunnels::{TunnelPill, Tunnels};
 use crate::assets::Icon;
 use crate::components::{
@@ -1049,8 +1049,8 @@ impl MainSurface {
         }
     }
 
-    /// The entity a recording aimed at the surface names as its target; `None` for the card, which takes none.
-    fn voice_target(&self) -> Option<EntityId> {
+    /// The view that can receive uploads and recordings. The recovery card takes neither.
+    fn view_id(&self) -> Option<EntityId> {
         match self {
             MainSurface::Terminal(terminal) => Some(terminal.entity_id()),
             MainSurface::DirectAgent(view) => Some(view.entity_id()),
@@ -1069,8 +1069,8 @@ impl MainSurface {
         }
     }
 
-    /// The agent ended, and a card is about to replace the surface without it having heard of that. A recording on its
-    /// way here has to give this as the reason, not that the user left.
+    /// A card is about to replace this surface. End uploads now, before the set chooses where their
+    /// interruptions go. Give recordings the reason first, while they still belong to the queue (R-3J7J9).
     fn agent_ended(&self, cx: &mut App) {
         match self {
             MainSurface::Terminal(terminal) => terminal.update(cx, |terminal, cx| {
@@ -1080,6 +1080,11 @@ impl MainSurface {
                 view.update(cx, |view, cx| view.interrupt_voice(Stopped::AgentEnded, cx))
             }
             MainSurface::Card { .. } => {}
+        }
+        if let (Some(id), Some(uploads)) = (self.view_id(), self.attachments(cx))
+            && uploads.read(cx).is_attached(id)
+        {
+            uploads.update(cx, |uploads, cx| uploads.hand_over(cx));
         }
     }
 
@@ -1137,8 +1142,9 @@ impl MainSurface {
     }
 }
 
-/// Which surface session `key`'s main tab takes while no recovery card stands there, from its pushed row; a terminal
-/// while the row is not listed yet (the set follows the row and rebuilds the surface if it says otherwise).
+/// The pushed row decides the main surface. A quick switch can beat the query that brings it back.
+/// In that gap, prefer the kind of an active upload to a placeholder terminal. Making a terminal
+/// for a chat would retire its queue before the row could correct the choice (R-DYVZK).
 fn main_kind(key: &str, cx: &App) -> StreamKind {
     session::current_store(cx)
         .and_then(|store| {
@@ -1148,6 +1154,7 @@ fn main_kind(key: &str, cx: &App) -> StreamKind {
                 .get::<SessionRow>(key)
                 .map(|row| row.info.agent_kind.stream_kind())
         })
+        .or_else(|| attachments::active_kind(key, cx))
         .unwrap_or(StreamKind::Grid)
 }
 
@@ -1717,8 +1724,10 @@ impl TerminalSet {
         self.main_took_over.is_some()
     }
 
-    /// The session's card is about to replace this set because its agent is gone (`MainSurface::agent_ended`).
-    pub(crate) fn agent_ended(&self, cx: &mut App) {
+    /// The card replaces the whole set. Stop taking carried lines now, even if the last frame keeps
+    /// one of the shell tabs alive long enough to see the interruption.
+    pub(crate) fn agent_ended(&mut self, cx: &mut Context<Self>) {
+        self.park(cx);
         self.main.agent_ended(cx);
     }
 
@@ -1733,9 +1742,9 @@ impl TerminalSet {
             .contains_key(&self.key);
         if on_shell && !remembered {
             self.set_choice(None, cx);
-            self.take_carried(cx);
             cx.notify();
         }
+        self.take_carried(cx);
     }
 
     /// Whether the shown shell tab went so recently that a Cmd+W on a Mac can still be meant for it
@@ -1780,7 +1789,7 @@ impl TerminalSet {
         true
     }
 
-    /// The session pane is leaving this set. It can keep the set or only its direct view. Until [`Self::unpark`],
+    /// The session pane is leaving this set. It can keep the set, just its direct view or neither. Until [`Self::unpark`],
     /// nobody sees what the set would draw, so a refused close becomes a window notice at once, those just refused
     /// included ([`Self::remember_refused_close`]).
     ///
@@ -1948,8 +1957,14 @@ impl TerminalSet {
             }
             self.tabs.push(tab);
         }
-        // What is left in `old` was not listed: its terminals go now, and their streams with them.
-        drop(old);
+        // Tabs left in `old` are gone. End their uploads (R-DYVZK) before routing carried
+        // lines below, even if the last frame still holds the terminal or the store observer runs later.
+        for terminal in old.into_values().filter_map(|tab| tab.terminal) {
+            let uploads = terminal.read(cx).attachments().clone();
+            if uploads.read(cx).is_attached(terminal.entity_id()) {
+                uploads.update(cx, |uploads, cx| uploads.hand_over(cx));
+            }
+        }
         if let Some(Restore::WaitingForRow(mark)) = waiting_for_row
             && !focus::has_moved_on(&mark, cx)
         {
@@ -2017,7 +2032,20 @@ impl TerminalSet {
     /// card takes nothing: failures already shown wait for the next surface, and the session pane reports
     /// interruptions in window notices while the card is shown (`SessionPane::report_unmounted_uploads`).
     fn take_carried(&mut self, cx: &mut Context<Self>) {
-        if self.restore.is_some() {
+        // A parked set can lose a shell tab in the background. Leave its lines for the return
+        // ([`Self::returned`]) and its interruptions for the notice center.
+        if self.parked || self.restore.is_some() {
+            return;
+        }
+        // One push can close the last shell and put the recovery card in the main tab. If follow_tabs
+        // runs before the pane syncs, the fallback still looks like a terminal. Giving it the interruption
+        // now would count it as shown and leave nothing for the window notice (R-6YTCT). Retirement
+        // replaces every tab. A recovery card leaves a surviving shell free to take the lines.
+        if let Some(store) = session::current_store(cx)
+            && let Some(row) = store.read(cx).collections().get::<SessionRow>(&self.key)
+            && (crate::session_list::retired::is(row)
+                || (self.shows_main() && crate::session_pane::card::shows_row(&self.key, row, cx)))
+        {
             return;
         }
         let (attachments, shown) = match (&self.chosen, self.shown()) {
@@ -2069,7 +2097,7 @@ impl TerminalSet {
         };
         let old = std::mem::replace(&mut self.main, main);
         self.observe_direct(cx);
-        if let Some(target) = old.voice_target() {
+        if let Some(target) = old.view_id() {
             let why = if self.card {
                 Stopped::AgentEnded
             } else {

@@ -3,7 +3,7 @@ summary = "Client state and the helm connection: the UI session (one reset path 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-1CJK0","R-V1F7P","R-19PR4","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-XWERQ"]
+implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -123,16 +123,17 @@ helm-connection part.
 
 - R-1ASHS: The operation stores and the download store outlive the views that start work.
 - R-6HJWY: Task handles are stored under the operation or download that owns them, not held by views or detached, except
-  that an app-wide owner holds the wait for Settings → Export & import's Save or Open panel (R-YBFYG), and that a
+  that the UI session's upload queues hold ordinary uploads (R-6YTCT), the recordings holder holds dictated ones
+  (R-37E83), an app-wide owner holds the wait for Settings → Export & import's Save or Open panel (R-YBFYG), and a
   terminal's or chat's file links hold the read of their contents copy, which ends with that terminal or chat (R-X7G70).
 - R-TS3PM: "Latest wins" applies only to work explicitly supersedable for the same resource; independent actions each
   keep their completion handling until they settle or the UI resets.
 - R-BN1BE: Running saves into Downloads belong to the UI session's download store, not to the terminal or chat that
   started them. Cancel or a reset ends them, and neither removes a saved file. Each save has its own entry and outcome.
   Waiting results (R-9XT34) live outside the UI session as finished data without tasks, subscriptions or callbacks.
-- R-1ZM6T: Dropping a waiter never cancels work the helm accepted, except a file-contents copy, whose read ends with its
-  terminal or chat. Saves into Downloads live in the UI session's download store, where Cancel or a reset drops the
-  transfer (detail).
+- R-1ZM6T: Dropping a waiter never cancels work the helm accepted, except an attachment upload, whose waiting task owns
+  the transfer, and a file-contents copy, whose read ends with its terminal or chat. Saves into Downloads live in the UI
+  session's download store, where Cancel or a reset drops the transfer (detail).
 - R-51X61: A completion that would focus, open or select something first asks the focus coordinator whether the user has
   moved on; one that closes its own subject (a successful save closing its dialog) does not ask.
 - R-RY5HT: Work is filed under a typed key naming what it acts on; a key admits one request at a time, and keys of
@@ -238,11 +239,11 @@ review
 
 Beyond R-8BYNK (no launch request keys or retry rules), the GUI side has no lost-reply reconciliation, request fences,
 or outcome-unknown reports for commands, and no tests for them. An upload cut off by a reset is not a command: the reset
-abandons its request, its outcome cannot be told, and the session's new agent terminal reports it (R-6YTCT); retrying is
-the user's. A dictated recording's upload is abandoned the same way, but the recording is kept and says itself that the
-upload may have arrived (R-MC1DX). A configuration import is not a command either: it is the helm client's file
-transfer, which the operation store only waits on (`Operations::run`), and when its answer leaves it unknown whether the
-import committed, Settings says the configuration may have been replaced (R-5YFKT).
+abandons its request, its outcome cannot be told, and the session's restored surface or a window notice reports it
+(R-6YTCT). Retrying is up to the user. A dictated recording's upload is abandoned the same way, but the recording is
+kept and says itself that the upload may have arrived (R-MC1DX). A configuration import is not a command either: it is
+the helm client's file transfer, which the operation store only waits on (`Operations::run`), and when its answer leaves
+it unknown whether the import committed, Settings says the configuration may have been replaced (R-5YFKT).
 
 One command is an exception: a trash delete whose answer is not a cleanup report leaves a notice in Trash, and a later
 delete report or listing settles it (R-77RVK). It adds no retry and no read of its own, and the notice ends with a reset
@@ -250,7 +251,7 @@ like the rest of the window's state (R-J76YW).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
-review
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_reports_open_and_background_uploads_once, review
 
 ### R-30C28: Displacement reuses the reset's inert state
 
@@ -368,10 +369,16 @@ test:crates/gui/farhelm-gui/src/operations_tests.rs::work_started_from_a_view_se
 ### R-6HJWY: Task handles belong to operations
 
 The handle sits in the operation store, under the key of what the work acts on, or in the download store, under its
-save. The wait for the Save or Open panel of Settings → Export & import sits with an app-wide owner instead (R-YBFYG). A
-terminal's or chat's file links hold the read of their contents copy, which ends with that terminal or chat (R-X7G70).
+save. An ordinary upload's handle sits in its queue under the UI session instead, because the uploads of one terminal or
+chat run one after another and take turns with its recordings (R-6YTCT). A dictated recording's upload sits with the
+recording (R-37E83). The wait for the Save or Open panel of Settings → Export & import sits with an app-wide owner
+(R-YBFYG). A terminal's or chat's file links hold the read of their contents copy, which ends with that terminal or chat
+(R-X7G70).
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::overlapping_terminals_deliver_each_upload_to_its_owner,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_returning_terminal_takes_only_the_path_that_arrives_after_return,
+review
 
 ### R-TS3PM: Latest wins only when declared
 
@@ -398,16 +405,19 @@ that only the generic notice covers (R-97RYH).
 enforced_by:
 test:crates/gui/farhelm-gui/src/store/downloads.rs::cancel_rechecks_publication_before_the_next_progress_sample
 
-### R-1ZM6T: Dropping a waiter cancels nothing but a contents copy
+### R-1ZM6T: Dropping a waiter cancels nothing but an attachment upload or a contents copy
 
 A waiter is a view, a completion, or a reset retiring the store. Dropping one sends no cancel for work the helm
 accepted. A save into Downloads is not operation-store work. Its entry in the download store owns the HTTP transfer
 (R-TPNGF), so Cancel or a reset ends the save, and the helm removes what it staged (R-KE4A4, publication exception in
 R-BN1BE). A file-contents copy's task owns its transfer too, but the terminal or chat holds it through its file links
-(R-6HJWY) and cancels the read when it goes (R-NY7J3).
+(R-6HJWY) and cancels the read when it goes (R-NY7J3). An attachment upload's task owns its transfer the same way, a
+dictated recording's included, so a reset abandons it (R-6YTCT), and so does anything else that cuts it off (R-DYVZK).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_reset_drops_pending_completions_without_cancelling_the_helms_work,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_reports_open_and_background_uploads_once,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_does_not_start_a_recording_behind_a_file,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_reset_ends_a_copy_silently,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_reset_ends_a_save_with_the_generic_notice_alone
 

@@ -687,6 +687,7 @@ impl SessionList {
         {
             delete::set_named_omission(named_removal, cx);
         }
+        delete::record_settled_removal(selected.as_deref().filter(|_| gone), cx);
         match change {
             Change::Keep => {}
             Change::Select(key) => selection::open_automatically(&key, cx),

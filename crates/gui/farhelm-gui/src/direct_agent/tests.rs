@@ -12034,6 +12034,177 @@ impl Harness<'_> {
     }
 }
 
+/// Eviction from the recent conversations leaves no editor to make a chip. The file belongs to the kept draft
+/// even if the run ended before it landed. Opening that draft must show one removable chip in either case.
+#[gpui::test]
+fn a_background_upload_joins_the_kept_draft_once(cx: &mut TestAppContext) {
+    for phase in [DirectAgentPhase::Ready, DirectAgentPhase::Failed] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let upload = h.starting_draft_with_an_upload_under_way("mine");
+        h.send(phase_changed(phase));
+        h.present();
+        assert_eq!(h.has_element(COMPOSER_ID), phase == DirectAgentPhase::Ready);
+        let old = h.view.downgrade();
+        h.show_other_session("s2");
+        assert!(old.upgrade().is_none());
+        assert!(!upload.abandoned());
+        upload.answer(Ok("/srv/up/Cargo.toml".into()));
+        settle(h.cx);
+        assert!(h.read(|view, _| view.chips().is_empty()));
+        assert_eq!(
+            h.kept_draft(),
+            Some(("mine".into(), vec!["/srv/up/Cargo.toml".into()]))
+        );
+
+        h.remount();
+        h.attach(in_phase(phase, snapshot(Vec::new(), None, Vec::new())));
+        assert_eq!(h.has_element(COMPOSER_ID), phase == DirectAgentPhase::Ready);
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+        assert!(h.sent().is_empty());
+        click(h.cx, FIRST_CHIP_ID);
+        assert_eq!(h.kept_draft(), Some(("mine".into(), Vec::new())));
+        app.quit();
+    }
+}
+
+/// A returning view behind a shell tab has no editor yet. A file landing then must extend the kept draft
+/// once and leave the earlier recording's chip, instruction and meaning intact.
+#[gpui::test]
+fn an_upload_before_the_first_draw_keeps_the_recordings_chip(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, vec![three_way_ask("r1", None)]));
+    h.choose();
+    h.voice_upload("/clear").answer(Ok("/srv/one.wav".into()));
+    h.present();
+    let mut expected =
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .unwrap();
+    assert_eq!(expected.recordings[0].attachment, 0);
+    assert_eq!(expected.recordings[0].instruction, Some(0..6));
+    h.drop_file(&real_file());
+    let upload = h.upload(UploadSource::File(real_file()));
+    let old = h.view.downgrade();
+    h.show_tab(false);
+    h.remount();
+    assert!(old.upgrade().is_none());
+    assert_eq!(h.read(|view, cx| view.draft(cx)), None);
+    upload.answer(Ok("/srv/up/file".into()));
+    settle(h.cx);
+    expected.attachments.push((
+        crate::host_text::HostText::from_host("Cargo.toml"),
+        "/srv/up/file".into(),
+    ));
+    assert_eq!(
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx)),
+        Some(expected)
+    );
+    h.show_tab(true);
+    assert_eq!(
+        h.read(|view, _| view.chips()),
+        ["/srv/one.wav", "/srv/up/file"]
+    );
+}
+
+/// A parked editor still owns its draft. Its upload makes one chip, while a failure goes to the user in the
+/// other session. The notice names the destination and says what happened to the draft. Neither result
+/// should appear a second time when the same editor comes back.
+#[gpui::test]
+fn a_parked_chat_takes_one_chip_and_reports_failures_in_notices(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.drop_files(&[real_file(), real_file()]);
+    let first = h.upload(UploadSource::File(real_file()));
+    h.cx.update(|_, cx| crate::local_state::select("s2", cx));
+    h.show_tab(false);
+    assert!(h.read(|view, _| view.is_hidden()));
+    first.answer(Ok("/srv/up/first".into()));
+    settle(h.cx);
+    h.upload(UploadSource::File(real_file()))
+        .answer(Err(TransferError::File("read error".into())));
+    settle(h.cx);
+    let notices = h.posted();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(
+        notices[0],
+        "Attaching Cargo.toml to Fix the widget failed: the file could not be read: read error \
+         — not uploaded, and nothing was added to the draft"
+    );
+    assert_eq!(
+        h.kept_draft(),
+        Some((String::new(), vec!["/srv/up/first".into()]))
+    );
+    h.cx.update(|_, cx| crate::local_state::select("s1", cx));
+    h.show_tab(true);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/first"]);
+    assert!(!h.has_element(STRIP_ID));
+    assert_eq!(h.posted(), notices);
+    assert!(h.sent().is_empty());
+}
+
+/// A frame can hold the old subscriber past the first draw of the new one. The file behind the old recording
+/// belongs only to the new editor. Neither the old recording's late completion nor that frame's release may
+/// claim the new recording's slot or send the earlier prompt.
+#[gpui::test]
+fn overlapping_chat_views_share_files_but_not_recordings(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    let first = h.voice_upload("Old");
+    h.drop_file(&real_file());
+    assert_eq!(
+        h.read(|view, cx| view.attachments().read(cx).outstanding()),
+        2
+    );
+    assert!(h.transfers.take().is_empty());
+    let old = h.view.clone();
+    let mut stream = h.opened.fake.borrow_mut().take().unwrap();
+    h.remount();
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.read(|view, cx| view.attachments() == old.read(cx).attachments()));
+    h.finish_upload(&real_file(), "/srv/up/first");
+    h.present();
+    assert!(h.cx.update(|_, cx| old.read(cx).chips()).is_empty());
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/first"]);
+    click(h.cx, FIRST_CHIP_ID);
+    h.choose();
+    let second = h.voice_upload("New");
+    first.answer(Ok("/srv/old.wav".into()));
+    h.present();
+    let kept = h.kept_recording().unwrap();
+    assert_eq!(kept.reason, Some(Stopped::NotSent(Undelivered::Switched)));
+    assert_eq!(
+        h.cx.update(|_, cx| recordings::host_path(kept.id, cx))
+            .as_deref(),
+        Some("/srv/old.wav")
+    );
+    assert!(h.sent().is_empty());
+    assert!(
+        stream
+            .received()
+            .iter()
+            .all(|request| !matches!(request, FakeDirectAgentRequest::Input { .. }))
+    );
+    assert_eq!(
+        h.read(|view, cx| view.attachments().read(cx).outstanding()),
+        1
+    );
+
+    let released = old.downgrade();
+    drop(old);
+    settle(h.cx);
+    assert!(released.upgrade().is_none());
+    second.answer(Ok("/srv/new.wav".into()));
+    h.present();
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("New", "/srv/new.wav", Some(0..3))]
+    );
+    assert_eq!(h.kept_recording().unwrap().id, kept.id);
+    h.assert_uploads_done();
+}
+
 /// Why: an attachment is how a file reaches the agent with no manual copying, so a dropped file must arrive with the
 /// next prompt exactly once, as a host path in `SendPrompt.attachments` rather than typed into the prompt, and a chip
 /// the user removes must not go out.
@@ -21281,8 +21452,9 @@ fn assert_strip_in_its_slot(strip: gpui::Bounds<gpui::Pixels>) {
 /// takes), and every one must stay readable (R-EDBS2). As a row of the surface's own layout, a strip that tall would
 /// push the editor and the prompt strip out of the pane, so it keeps to its slot and scrolls.
 ///
-/// Spec: after 32 failed uploads from one drop, the strip names all 32 failures, is no taller than its slot, and the
-/// editor and the prompt strip stay wholly inside the surface below it. Real text, since line heights decide what fits.
+/// Spec: after 32 failed uploads from one drop, each line distinguishes an uncertain upload from a draft that
+/// definitely got no chip. The strip fits its slot and the editor and prompt strip stay wholly inside the surface
+/// below it. Real text, since line heights decide what fits.
 #[test]
 fn a_batch_of_failed_uploads_never_pushes_the_editor_out() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -21296,7 +21468,9 @@ fn a_batch_of_failed_uploads_never_pushes_the_editor_out() {
         }
         assert_eq!(h.read(|view, cx| view.attachment_lines(cx)).len(), 32);
         let label = test_support::label(h.cx, STRIP_ID).unwrap();
-        assert_eq!(label.matches("disk full").count(), 32, "{label}");
+        let failure = "Attaching Cargo.toml failed: disk full — couldn't confirm whether it uploaded, \
+                       and nothing was added to the draft";
+        assert_eq!(label.matches(failure).count(), 32, "{label}");
         let strip = h.assert_prompt_area_fits(&[COMPOSER_ID]);
         assert_strip_in_its_slot(strip);
     });

@@ -576,7 +576,7 @@ pub(crate) fn settle(source: &str, settled: &Settled, cx: &mut App) {
         return;
     };
     // Success proves the source gone (R-5ET5A) even if the user moved on and a filter hides it.
-    // The pane may still have its attachment.
+    // Release any parked view and interrupt uploads even if the replacement's reply can't be decoded.
     delete::record_removal(source, cx);
     // A copy of the body, because decoding from a borrowed `Value` needs serde's `Deserialize` trait, which this crate
     // does not depend on directly.

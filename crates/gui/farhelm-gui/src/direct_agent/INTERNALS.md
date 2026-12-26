@@ -93,10 +93,11 @@ links are found and followed.
   the form up, everything that could be typing goes to the editor (detail). While `dock_ready` refuses, draw those
   actions busy and hide the key hint. On a live form that isn't sending, explain a waiting approval card there, in hover
   help and in spoken names. Both guards redraw at expiry and a cover cancels even a pending presentation.
-- R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
-  upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
-  while their draft's chips (file uploads admitted before closure that finish after it included; a dictated recording
-  waits instead, R-27FD6) stay visible and removable beside the closed line unless inert (detail).
+- R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads, including uploads started before the
+  user left and came back. Refuse over-budget offers whole before upload, keep refusals beside prompt notes, send only
+  finished chips' paths, and refuse new offers on closed surfaces while their draft's chips (file uploads admitted
+  before closure that finish after it included; a dictated recording waits instead, R-27FD6) stay visible and removable
+  beside the closed line unless inert (detail).
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with what the draft is
   (R-51AQN), and a view made again opens on them; a history walk leaves out entries without text (blank text counts as
   none) and keeps the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a
@@ -1084,15 +1085,19 @@ test:tests.rs::ask_options_past_the_ninth_show_no_key_hint
 
 ### R-1S9PD: Attachments become chips
 
-Beyond R-PGWZB, each surface has its own uploads. An ordinary paste in the editor offers files and images before the
-editor takes text. A drop and Paste via file upload use the same admission rule, including text offered as a file. An
-agent still starting can take files. Once the agent ends, fails to start or loses its session, refuse new offers before
-upload with the closed line's words. Keep the line itself. The draft's chips stay drawn beside it, removable: those the
-draft held when the surface closed, and those of uploads admitted before it closed that finish after, which would
-otherwise sit on the host and on the kept draft with nothing on screen (R-EDBS2). A dictated recording that finishes
-then makes no chip. It stays at its session for a new Send (R-27FD6). Removing a chip there drops it from the kept draft
-as it does with the editor drawn (R-F8PMQ). While the surface is inert no chip is drawn (R-WHJ9X, R-CZFGC, R-40VYY); the
-draft keeps them for when it is not.
+Beyond R-PGWZB, a chat's ordinary file uploads go on when the user leaves it (R-6YTCT). One that finishes while no view
+of the chat is open adds its chip to the kept draft (R-F8PMQ), after the chips already there, so that each recording
+stays with its own chip (R-04EA0). Each ordinary upload that finishes makes exactly one chip, even if a new view opens
+at the same time.
+
+An ordinary paste in the editor offers files and images before the editor takes text. A drop and Paste via file upload
+use the same admission rule, including text offered as a file. An agent still starting can take files. Once the agent
+ends, fails to start or loses its session, refuse new offers before upload with the closed line's words. Keep the line
+itself. The draft's chips stay drawn beside it, removable: those the draft held when the surface closed, and those of
+uploads admitted before it closed that finish after, which would otherwise sit on the host and on the kept draft with
+nothing on screen (R-EDBS2). A dictated recording that finishes then makes no chip. It stays at its session for a new
+Send (R-27FD6). Removing a chip there drops it from the kept draft as it does with the editor drawn (R-F8PMQ). While the
+surface is inert no chip is drawn (R-WHJ9X, R-CZFGC, R-40VYY); the draft keeps them for when it is not.
 
 The 32 slots are the prompt's path bound (R-MQ6EB). Count each admitted item once, from admission through any wait,
 directory check and transfer until its chip takes the slot or it fails visibly. No other offer can take that slot in the
@@ -1117,6 +1122,11 @@ The terminal set alone routes carried upload notices once a remembered tab's res
 when no shell tab is chosen does it hand them to the direct-agent surface.
 
 enforced_by: test:tests.rs::a_dropped_file_rides_the_next_prompt_as_a_removable_chip,
+test:tests.rs::a_background_upload_joins_the_kept_draft_once,
+test:tests.rs::an_upload_before_the_first_draw_keeps_the_recordings_chip,
+test:tests.rs::a_parked_chat_takes_one_chip_and_reports_failures_in_notices,
+test:tests.rs::overlapping_chat_views_share_files_but_not_recordings,
+test:tests/questions.rs::a_returning_chat_counts_an_upload_before_opening_a_form,
 test:tests.rs::a_file_past_the_bound_is_refused_by_the_count,
 test:tests.rs::a_file_dropped_on_a_closed_surface_is_refused,
 test:tests.rs::a_drop_must_fit_beside_chips_and_outstanding_uploads,

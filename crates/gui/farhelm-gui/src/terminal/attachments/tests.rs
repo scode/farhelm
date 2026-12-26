@@ -264,6 +264,7 @@ const EXTRA_PANE: &str = "attachments-test-extra-pane";
 /// An attached terminal of session `s1`, drawn, live and focused, uploading through the fake transfers.
 struct Harness<'a> {
     cx: &'a mut VisualTestContext,
+    pane: Entity<Pane>,
     owner: Entity<AttachedTerminal>,
     /// The focus handle of the button beside the terminal.
     elsewhere: FocusHandle,
@@ -331,6 +332,7 @@ fn harness_with(
     });
     let mut h = Harness {
         cx,
+        pane,
         owner,
         elsewhere,
         stream,
@@ -981,15 +983,14 @@ fn an_uploading_recording_counts_the_others(cx: &mut TestAppContext) {
     assert!(words.ends_with(" · 1 more uploading"), "{words}");
 }
 
-/// Recordings still take their turn behind files, or their paths would arrive out of order. When the terminal goes
-/// away meanwhile, there is no order left to keep: the user has sent the recording, so it uploads, and only the file is
-/// reported as interrupted.
+/// Recordings take their turn behind files while the user is here. On departure the holder starts the
+/// queued recording independently. Neither upload needs to wait for the other to finish.
 #[gpui::test]
 fn a_recording_waits_its_turn_and_outlives_the_terminal(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.agent_status(SessionStatus::Running);
     h.paste(vec![file(real_file().to_str().unwrap())]);
-    let _file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    let file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
     let (id, wav) = h.dictate();
     assert!(h.uploads().is_empty());
     assert_eq!(h.lines(), ["Attaching Cargo.toml…"]);
@@ -998,10 +999,13 @@ fn a_recording_waits_its_turn_and_outlives_the_terminal(cx: &mut TestAppContext)
         .read_with(h.cx, |owner, _| owner.attachments().clone());
     assert_eq!(attachments.read_with(h.cx, |a, _| a.outstanding()), 2);
 
-    h.cx.update(|_, cx| attachments.update(cx, |a, cx| a.hand_over(cx)));
+    let view = h.owner.entity_id();
+    h.cx.update(|_, cx| attachments.update(cx, |a, cx| a.detach_view(view, cx)));
     settle(h.cx);
     let answer = h.upload(UploadSource::Bytes(wav), "voice-1.wav");
     h.answer(answer, Ok("/state/a".into()));
+    assert!(!file.abandoned());
+    h.answer(file, Ok("/state/Cargo.toml".into()));
     assert!(h.sent().is_empty());
     assert_eq!(h.kept(Stopped::NotSent(Undelivered::Switched)), id);
 }
@@ -1015,6 +1019,7 @@ fn quitting_starts_no_upload_for_a_queued_recording(cx: &mut TestAppContext) {
     h.paste(vec![file(real_file().to_str().unwrap())]);
     let _file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
     let (id, _) = h.dictate();
+    let view = h.owner.entity_id();
     let attachments = h
         .owner
         .read_with(h.cx, |owner, _| owner.attachments().clone());
@@ -1023,7 +1028,7 @@ fn quitting_starts_no_upload_for_a_queued_recording(cx: &mut TestAppContext) {
         window.remove_window();
     });
     TestAppContext::update(h.cx, |cx| {
-        attachments.update(cx, |a, cx| a.hand_over(cx));
+        attachments.update(cx, |a, cx| a.detach_view(view, cx));
         assert_eq!(
             recordings::stopped(id, cx),
             Some(Stopped::UploadRefused(
@@ -1031,7 +1036,33 @@ fn quitting_starts_no_upload_for_a_queued_recording(cx: &mut TestAppContext) {
             ))
         );
     });
+    h.cx.run_until_parked();
     assert!(h.uploads().is_empty());
+}
+
+/// Normally a recording leaves its place in the queue to the next file on detach. Quit must
+/// suppress that handoff too, even with the old queue still alive long enough to run a task.
+#[gpui::test]
+fn quitting_starts_no_file_behind_a_recording(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let _recording = h.record();
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    assert_eq!(h.lines(), ["Attaching Cargo.toml…"]);
+    assert!(h.uploads().is_empty());
+    let view = h.owner.entity_id();
+    let attachments = h
+        .owner
+        .read_with(h.cx, |owner, _| owner.attachments().clone());
+    h.cx.update(|window, cx| {
+        crate::desktop::quit_when_closed(window.window_handle(), cx);
+        window.remove_window();
+    });
+    TestAppContext::update(h.cx, |cx| {
+        attachments.update(cx, |a, cx| a.detach_view(view, cx));
+    });
+    h.cx.run_until_parked();
+    assert!(h.uploads().is_empty());
+    TestAppContext::update(h.cx, |cx| assert!(notices::posted(cx).is_empty()));
 }
 
 /// A running upload doesn't depend on the terminal that asked for it. It finishes, but the prompt isn't typed anywhere:
@@ -1043,7 +1074,8 @@ fn a_running_voice_upload_finishes_without_its_terminal(cx: &mut TestAppContext)
     let attachments = h
         .owner
         .read_with(h.cx, |owner, _| owner.attachments().clone());
-    h.cx.update(|_, cx| attachments.update(cx, |a, cx| a.hand_over(cx)));
+    let view = h.owner.entity_id();
+    h.cx.update(|_, cx| attachments.update(cx, |a, cx| a.detach_view(view, cx)));
     settle(h.cx);
     h.answer(answer, Ok("/state/a".into()));
     assert!(h.sent().is_empty());
@@ -1053,6 +1085,84 @@ fn a_running_voice_upload_finishes_without_its_terminal(cx: &mut TestAppContext)
         recordings::host_path(id, cx)
     });
     assert_eq!(path.as_deref(), Some("/state/a"));
+}
+
+/// Exercise the actual retirement order. If the queue retired first it could start the waiting
+/// recording on its own, even though the connection it needs is already gone.
+#[gpui::test]
+fn a_reset_does_not_start_a_recording_behind_a_file(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.agent_status(SessionStatus::Running);
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    let (id, _) = h.dictate();
+    assert!(h.uploads().is_empty());
+    assert!(h.cx.update(|_, cx| recordings::uploading(id, cx)));
+    h.helm.break_channel();
+    settle(h.cx);
+    assert!(file.abandoned());
+    assert!(h.uploads().is_empty());
+    assert_eq!(
+        h.cx.update(|_, cx| recordings::stopped(id, cx)),
+        Some(Stopped::UploadRefused(
+            "Farhelm disconnected before the upload started.".into()
+        ))
+    );
+}
+
+/// The previous frame may still own the old terminal when the new one subscribes. The old
+/// recording must lose permission to type, and its late answer must leave the running file
+/// alone. Even the old terminal's eventual release must spare a new Send.
+#[gpui::test]
+fn overlapping_terminals_deliver_each_upload_to_its_owner(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let first = h.record();
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    assert!(h.uploads().is_empty());
+    assert_eq!(h.lines(), ["Attaching Cargo.toml…"]);
+    h.focus_elsewhere();
+    let old_stream = std::mem::take(&mut h.stream);
+    let new =
+        h.cx.update(|_, cx| cx.new(|cx| terminal(&h.session, "s1", None, &h.stream, cx)));
+    let old = std::mem::replace(&mut h.owner, new.clone());
+    h.pane.update(h.cx, |pane, cx| {
+        pane.owner = new;
+        cx.notify();
+    });
+    redraw(h.cx);
+    h.attach();
+    h.focus_terminal();
+    let file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.answer(first, Ok("/state/first.wav".into()));
+    let kept = h.kept(Stopped::NotSent(Undelivered::Switched));
+    assert_eq!(
+        h.cx.update(|_, cx| recordings::host_path(kept, cx))
+            .as_deref(),
+        Some("/state/first.wav")
+    );
+    assert!(!file.abandoned());
+    assert!(h.sent().is_empty());
+    assert!(sent_on(&old_stream).is_empty());
+    h.answer(file, Ok("/state/Cargo.toml".into()));
+    assert_eq!(h.sent(), [(typed("/state/Cargo.toml "), true)]);
+    assert!(sent_on(&old_stream).is_empty());
+    assert!(h.lines().is_empty());
+
+    let (_, wav) = h.dictate();
+    let second = h.upload(UploadSource::Bytes(wav), "voice-2.wav");
+    let weak = old.downgrade();
+    drop(old);
+    settle(h.cx);
+    assert!(weak.upgrade().is_none());
+    h.answer(second, Ok("/state/second.wav".into()));
+    assert_eq!(
+        h.sent(),
+        [
+            (typed("Listen. /state/second.wav "), true),
+            (GridInput::Text { data: "\r".into() }, true),
+        ]
+    );
+    assert_eq!(h.kept(Stopped::NotSent(Undelivered::Switched)), kept);
 }
 
 /// A reset takes a queued Send back, and the old view's queue can still be alive when its running file ends. It must not
@@ -1792,6 +1902,55 @@ fn a_path_that_is_not_utf8_is_refused_by_name_and_its_neighbor_uploads(cx: &mut 
             "/home/u/caf\u{FFFD}/menu.txt can't be attached because its path isn't valid UTF-8, so it wasn't uploaded",
         ]
     );
+}
+
+/// A paste can outlast a tab switch. An invalid path fails before it even enters the queue, but the
+/// refusal must still reach the user once, in a notice rather than the hidden tab's strip (R-EDBS2).
+#[gpui::test]
+fn an_invalid_path_pasted_before_a_tab_switch_reports_in_a_notice(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (tab, _stream) = h.add("s1", Some("t1"));
+    let handle = h.cx.update(|_, cx| tab.read(cx).focus_handle().clone());
+    h.cx.update(|window, cx| {
+        let chosen = focus::Mark::take(cx);
+        focus::choose_terminal(&handle, &chosen, window, cx);
+    });
+    settle(h.cx);
+    assert!(h.cx.update(|window, _| handle.is_focused(window)));
+    let path = PathBuf::from(OsStr::from_bytes(b"/home/u/caf\xe9.txt"));
+    h.cx.simulate_foreign_clipboard(ClipboardItem {
+        entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+            vec![path].into(),
+        ))],
+    });
+    h.cx.dispatch_action(actions::Paste);
+    settle(h.cx);
+
+    // Keep the tab alive with its pending read, but leave it out of subsequent frames.
+    h.focus_terminal();
+    h.cx.update(|_, cx| tab.update(cx, |tab, cx| tab.tab_hidden(cx)));
+    h.remove_added();
+    assert!(h.cx.update(|_, cx| !tab.read(cx).attachments().read(cx).shown));
+    assert!(h.cx.update(|_, cx| notices::posted(cx)).is_empty());
+    assert_eq!(
+        h.cx.answer_clipboard_reads(),
+        1,
+        "the paste was still waiting"
+    );
+    settle(h.cx);
+
+    let notices = h.cx.update(|_, cx| notices::posted(cx));
+    assert!(
+        matches!(notices.as_slice(), [Notice::UploadFailed(_)]),
+        "{notices:?}"
+    );
+    assert_eq!(
+        notices[0].text().as_ref(),
+        "/home/u/caf\u{FFFD}.txt can't be attached to Fix the widget because its path isn't valid UTF-8, \
+         so it wasn't uploaded"
+    );
+    assert!(lines_of(h.cx, &tab).is_empty());
+    assert!(h.uploads().is_empty());
 }
 
 /// R-EDBS2: the line that says where a file landed can be the only record of its path, so an offer that uploads nothing
@@ -2551,6 +2710,15 @@ fn the_strip_names_what_is_running_and_counts_what_waits(cx: &mut TestAppContext
 #[gpui::test]
 fn a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal(cx: &mut TestAppContext) {
     let mut h = harness(cx);
+    let mut row = test_support::session_entry("s1");
+    row.value["tabs"] = serde_json::json!([{"id":"t1"}]);
+    h.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: test_support::meta(&["s1", "s2"]),
+        upsert: vec![row.clone()],
+        remove: vec![],
+    });
+    settle(h.cx);
     let (tab, _stream) = h.add("s1", Some("t1"));
     let second = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"));
     h.drop_files(EXTRA_PANE, vec![real_file(), second]);
@@ -2558,9 +2726,22 @@ fn a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal(cx: &mut TestA
     drop(tab);
     h.remove_added();
     assert!(
-        running.abandoned(),
-        "the request was abandoned with its terminal"
+        !running.abandoned(),
+        "dropping the view alone is no proof of closure"
     );
+    row.value["tabs"] = serde_json::json!([]);
+    h.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: test_support::meta(&["s1", "s2"]),
+        upsert: vec![row],
+        remove: vec![],
+    });
+    settle(h.cx);
+    assert!(
+        running.abandoned(),
+        "the request was abandoned when the tab was removed"
+    );
+    assert!(h.cx.update(|_, cx| notices::posted(cx)).is_empty());
     assert_eq!(
         h.lines(),
         [
@@ -2570,10 +2751,10 @@ fn a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal(cx: &mut TestA
     );
 }
 
-/// A strip failure that was already visible still follows its session. An interruption on leaving is reported
-/// at once and can no longer appear on that strip, even if the user leaves the notice open on their return.
+/// A failure already shown stays on the strip across a switch. A later one, while the session
+/// has no terminal, belongs to the notice center alone. Neither file gets uploaded again.
 #[gpui::test]
-fn a_failure_and_a_cut_off_upload_outlive_their_terminal(cx: &mut TestAppContext) {
+fn a_shown_failure_and_a_background_upload_outlive_their_terminal(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.cx.update(|_, cx| local_state::select("s2", cx));
     let (owner, _stream) = h.add("s2", None);
@@ -2596,13 +2777,29 @@ fn a_failure_and_a_cut_off_upload_outlive_their_terminal(cx: &mut TestAppContext
     h.cx.update(|_, cx| local_state::select("s1", cx));
     drop(owner);
     h.remove_added();
-    assert!(running.abandoned(), "leaving cancels the request");
-    let notices = h.cx.update(|_, cx| notices::posted(cx));
-    assert_eq!(notices.len(), 1);
-    assert_eq!(
-        notices[0].text().as_ref(),
-        "Attaching lib.rs to Fix the widget was interrupted, so Farhelm can't tell whether it went through."
+    assert!(!running.abandoned());
+    assert!(h.cx.update(|_, cx| notices::posted(cx)).is_empty());
+    h.answer(
+        running,
+        Err(TransferError::Refused {
+            status: 500,
+            message: "disk full".into(),
+        }),
     );
+    let notices = h.cx.update(|_, cx| notices::posted(cx));
+    assert!(
+        matches!(notices.as_slice(), [Notice::UploadFailed(_)]),
+        "{notices:?}"
+    );
+    let text = notices[0].text();
+    for part in [
+        "lib.rs",
+        "Fix the widget",
+        "disk full",
+        "couldn't confirm whether it uploaded",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
 
     h.cx.update(|_, cx| local_state::select("s2", cx));
     let (owner, _stream) = h.add("s2", None);

@@ -17,7 +17,7 @@ use crate::hosts::HostQuestion;
 use crate::hosts::tests::{connected, host, hosts};
 use crate::main_view::MainView;
 use crate::notices::{
-    self, DownloadEnd, DroppedTransfer, EndedDownload, HostCommand, InterruptedCopy,
+    self, DownloadEnd, DroppedTransfer, EndedDownload, FailedUpload, HostCommand, InterruptedCopy,
     InterruptedUploads, Opening,
 };
 use crate::notices::{KeptRecording, Notice, RefusedTabClose, SkippedSessions, SkippedWhy};
@@ -143,6 +143,22 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
     let host = |text: &str| HostText::from_host(text);
     let [kept, ..] = KeptRecording::samples();
     let failed = DownloadEnd::Failed(host("The host went away."));
+    // The uploader's sentence has three host values. The banner must escape each exactly once, including
+    // for the screen reader.
+    let upload = Notice::UploadFailed(Rc::new(FailedUpload::new(
+        HostSentence::new("failure")
+            .text("Attaching ")
+            .host(&host("notes\u{202e}.md"))
+            .text(" to ")
+            .host(&host("Fix\u{200b} login"))
+            .text(" failed: ")
+            .host(&host("Denied\u{200b}"))
+            .text(" — not uploaded, and no path was inserted"),
+    )));
+    assert_eq!(
+        upload.text().as_ref(),
+        "Attaching notes<U+202E>.md to Fix<U+200B> login failed: Denied<U+200B> — not uploaded, and no path was inserted"
+    );
     let posts = [
         Notice::ConnectionLost,
         Notice::LaunchNotStarted,
@@ -167,6 +183,7 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
             vec![host("notes\u{202e}.md")],
             true,
         ))),
+        upload,
         Notice::DownloadEnded(Rc::new(EndedDownload::new(
             host("trace.json"),
             None,

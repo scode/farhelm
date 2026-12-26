@@ -8,12 +8,13 @@
 //!
 //! Here's the TLDR of a reset. However the channel broke, the same code runs: the channel announces its new state
 //! (`Reconnecting`, `Displaced`, `CannotConnect` or `HelmEnded`), and the connection retires the current UI session
-//! before anything else happens. Retiring drops the session's store and cancels every task the session owns, its
-//! operation and download stores included, down to the task waiting on a completion that was already on its
-//! way, so that completion is never delivered. Then every window's dialogs and menus close, through the layer manager,
-//! and a capture of every key ends (`actions::reset_key_capture`). Only then does the channel fail the commands it
-//! lost, so those failures land on nobody. When the channel is back, its snapshot builds a brand-new session, and the
-//! connection posts the generic connection-lost notice. Nothing in between tracks what became of an individual action.
+//! before anything else happens. Retiring drops the session's store and cancels the tasks it owns, including those
+//! in the operation store ([`crate::operations`]), the download store and attachment queues. Even a completion already
+//! on its way loses its waiter and is never delivered. Then every window's dialogs and menus close, through the layer
+//! manager, and a capture of every key ends (`actions::reset_key_capture`). Only then does the channel fail the
+//! commands it lost, so those failures land on nobody. When the channel is back, its snapshot builds a brand-new
+//! session, and the connection posts the generic connection-lost notice. Nothing in between tracks what became of an
+//! individual action.
 //!
 //! Terminal streams are not on the UI channel (R-GTBE3), but they are opened through
 //! the UI session all the same ([`UiSession::terminal_opener`]), so that a terminal view made for a session that a
@@ -23,15 +24,13 @@
 //!
 //! The selected session's id lives outside the UI session ([`crate::local_state`]). The connection drops it only
 //! when a complete snapshot no longer has that session. The app also keeps the last chosen tab per session in
-//! `terminal::set` and the lines left by interrupted uploads in `terminal::attachments`. Fresh terminal sets
+//! `terminal::set` and the failures, untyped paths and interruptions in `terminal::attachments`. Fresh terminal sets
 //! use those values when they are built after a reset.
 //!
 //! A view that must act on pushed state as it changes, not only draw it (apply a stored preference, settle a rule),
 //! follows the current session with [`observe_current`]. That is the one place that knows a reset replaces the store
 //! under the view, so the view never keeps a subscription to a store the reset retired, and never misses the first
-//! change of the store that replaced it. The session list follows the current store through it. The session pane
-//! does not: it follows the connection, never the store, and keeps its terminal per session, since what it mounts
-//! depends only on the UI session and the selection.
+//! change of the store that replaced it. The session list and pane both follow the current store through it.
 //!
 //! The connection's pump is the one task that reads the feed. It never awaits a command (that would deadlock, see the
 //! helm client's `ChannelEvents`); commands are awaited by tasks the UI session owns.
@@ -64,6 +63,7 @@ use crate::operations::Operations;
 use crate::store::HelmStore;
 use crate::store::downloads::Downloads;
 use crate::terminal::attached::OpenStream;
+use crate::terminal::attachments::SessionUploads;
 
 /// The app's connection to its helm: the channel's state and the current UI session.
 pub struct Connection {
@@ -78,7 +78,7 @@ pub struct Connection {
     terminals: TerminalSource,
     /// Where each new UI session's direct-agent streams come from.
     direct_agents: DirectAgentSource,
-    /// Where each new UI session's file transfers go (a file link's hover check, its download): the helm client's, or
+    /// Where each UI session's transfers go (file checks, downloads and uploads): the helm client's, or
     /// `None` without one, in tests that serve no transfers.
     transfers: Option<Transfers>,
     /// The reader of the channel's event feed.
@@ -97,6 +97,8 @@ pub struct Connection {
 pub struct UiSession {
     /// One microphone per seat. Retirement drops the recording even if an old view keeps this session alive.
     pub(crate) voice: Entity<crate::voice::controller::Controller>,
+    /// Only active file queues. Leaving a session can drop its terminal stream without dropping these (R-6YTCT).
+    pub(crate) uploads: SessionUploads,
     store: Entity<HelmStore>,
     /// Work that finishes later (on sessions, hosts, templates, the preferences, launches), retired with the UI session.
     operations: Entity<Operations>,
@@ -286,6 +288,7 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
                 let download_count = cx.new(|_| 0);
                 UiSession {
                     voice: cx.new(|_| crate::voice::controller::Controller::default()),
+                    uploads: SessionUploads::default(),
                     store: cx.new(|cx| HelmStore::from_snapshot(&snapshot, cx)),
                     operations: cx.new(|_| Operations::new(handle.clone())),
                     downloads: cx.new(|_| Downloads::new(download_count.clone())),
@@ -551,18 +554,23 @@ fn follow_store<V: 'static>(
 
 /// Retire `session`: cancel its work and mark it, so a completion still on its way is dropped.
 fn retire(session: &Entity<UiSession>, cx: &mut App) {
-    session.update(cx, |session, cx| {
+    let uploads = session.update(cx, |session, cx| {
         session.retired.set(true);
         session
             .downloads
             .update(cx, |downloads, cx| downloads.retire(cx));
+        // Voice has to take queued recordings back first. Otherwise handing the queues over would start
+        // unattended uploads for recordings that the reset should have kept locally (R-MC1DX).
         session.voice.update(cx, |voice, cx| voice.retire(cx));
         session.pending.clear();
         session
             .operations
             .update(cx, |operations, cx| operations.retire(cx));
         cx.notify();
+        std::mem::take(&mut session.uploads)
     });
+    // Each queue unregisters from its session on handover. Release the session borrow first.
+    uploads.retire(cx);
 }
 
 impl Connection {
@@ -665,7 +673,7 @@ impl UiSession {
     /// client (tests that serve none).
     ///
     /// Unlike [`UiSession::terminal_opener`], this does not stop at retirement: a transfer is an HTTP request of its
-    /// own, not part of the channel the reset replaced, and the terminals that hold it are retired with the session.
+    /// own. Its owner has to end it on reset, including for uploads that have outlived their views (R-6YTCT).
     pub fn transfers(&self) -> Option<&Transfers> {
         self.transfers.as_ref()
     }

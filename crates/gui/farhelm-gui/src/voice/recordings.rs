@@ -5,11 +5,10 @@
 //! looks recordings up by session key.
 //!
 //! A recording is being recorded (no reason to stop yet), kept, or on its way to an agent. The upload belongs here too,
-//! so that leaving the view that sent it doesn't lose the speech. That view's attachment queue
-//! ([`crate::terminal::attachments`]) still gives the upload its turn and its place among the attachments, and the view
-//! alone decides whether the prompt can be typed. Until it says so ([`delivered`]), the recording stays. When that view
-//! is gone before the upload's turn came, it uploads without a queue, and nobody types the prompt
-//! ([`upload_unattended`]).
+//! so that leaving the view that sent it doesn't lose the speech. The attachment queue
+//! ([`crate::terminal::attachments`]) gives the recording a turn only while that view is attached. It can outlive
+//! the view for ordinary files, but only the sending view can deliver the prompt ([`delivered`]). Leaving before
+//! the recording's turn starts its upload without a queue ([`upload_unattended`]).
 //!
 //! Nothing here sends a recording by itself.
 //!
@@ -353,10 +352,10 @@ pub(crate) fn sending(
     })
 }
 
-/// It's this recording's turn in the queue of `view`. Upload it as `filename`, unless its session's host has it already,
+/// It's this recording's turn in `queue`. Upload it as `filename`, unless its session's host has it already,
 /// and tell the queue how that ended ([`Attachments::recording_ended`]).
 ///
-/// `view` can go away meanwhile, or decide not to type the prompt. The recording is kept in either case, and never
+/// The view can go away meanwhile, or decide not to type the prompt. The recording is kept in either case, and never
 /// uploaded again without another Send.
 ///
 /// `false` if the Send has been taken back since ([`cut_uploads`]). Then nothing starts, and the queue moves on.
@@ -364,10 +363,10 @@ pub(crate) fn upload(
     id: RecordingId,
     filename: String,
     transfers: Option<Transfers>,
-    view: WeakEntity<Attachments>,
+    queue: WeakEntity<Attachments>,
     cx: &mut App,
 ) -> bool {
-    start(id, filename, transfers, Some(view), cx)
+    start(id, filename, transfers, Some(queue), cx)
 }
 
 /// The user pressed Send and then left, for the reason `left`, before the recording's turn came or before the
@@ -399,13 +398,13 @@ pub(crate) fn upload_unattended(
     }
 }
 
-/// Upload the recording for `view`, or for nobody: then its session keeps it with the file's path until the next Send.
+/// Upload the recording for `queue`, or for nobody. Then its session keeps it with the file's path until the next Send.
 /// Returns what [`upload`] does.
 fn start(
     id: RecordingId,
     filename: String,
     transfers: Option<Transfers>,
-    view: Option<WeakEntity<Attachments>>,
+    queue: Option<WeakEntity<Attachments>>,
     cx: &mut App,
 ) -> bool {
     let Some(holder) = holder(cx) else {
@@ -436,9 +435,10 @@ fn start(
             if ended.is_err() {
                 return;
             }
-            // The view answers from its subscriber, which runs before this update returns.
-            if let Some(view) = view {
-                let _ = view.update(cx, |view, cx| view.recording_ended(landed, cx));
+            // The queue can outlive the view that sent this recording and already be on another item.
+            // If it still has this recording, the view's subscriber answers before the update returns.
+            if let Some(queue) = queue {
+                let _ = queue.update(cx, |queue, cx| queue.recording_ended(id, landed, cx));
             }
             // Nobody did: the view is gone. By now the reason says so.
             let _ = this.update(cx, |recordings, cx| {

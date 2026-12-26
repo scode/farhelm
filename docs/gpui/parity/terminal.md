@@ -387,15 +387,15 @@ terminal takes it), `the_strip_never_resizes_the_terminal`, `the_strip_names_wha
 indicator naming the upload still running; its count is the uploads running and waiting, "Attaching 3 files…", where the
 old line counted those running at once, because uploads now run one at a time),
 `going_live_takes_away_the_refusal_and_keeps_a_failure`, `a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal`,
-`a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal` (uploads cut off by a reconnect: here a terminal goes
-away whole, when its tab closes, its session is left or the window's connection resets, while a stream's own reconnect
-keeps its uploads running) and `a_failure_and_a_cut_off_upload_outlive_their_terminal` (an upload failure staying on
-screen across a reconnect; an upload cut off by leaving its session is reported as a notice instead). The strip's look
-has no captured scene yet: new scenes are app scenes, not committed goldens (the maintainer's decision, 2026-11-15), and
-an app scene would have to paste or drop a file into the running app, which the bridge has no command for (headless
-Linux gives the app no clipboard either), so it waits for such a command. A terminal that goes away hands its lines to
-the session's agent terminal, so after a reset, or once a tab closes, the failures still on a tab's strip show in the
-agent terminal, not in the tab. The zero-byte file and the file name full of URL syntax are the helm client's:
+`a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal` (a tab close or window reset interrupts uploads, while
+a stream's own reconnect keeps them running) and `a_shown_failure_and_a_background_upload_outlive_their_terminal`
+(leaving keeps the failure on the strip and the next upload running). In terminal/set/tests.rs,
+`a_returning_terminal_takes_only_the_path_that_arrives_after_return` checks that a path that arrives while the user is
+away is shown with Copy and Dismiss and never typed. The strip's look has no captured scene yet: new scenes are app
+scenes, not committed goldens (the maintainer's decision, 2026-11-15), and an app scene would have to paste or drop a
+file into the running app, which the bridge has no command for (headless Linux gives the app no clipboard either), so it
+waits for such a command. After a reset or tab close, the terminal or chat shown once tab restoration settles takes the
+strip's lines. The zero-byte file and the file name full of URL syntax are the helm client's:
 crates/farhelm-helm-client/src/transfers/tests.rs `upload_streams_the_whole_file_with_its_content_length` (an empty
 file's empty body, the proposed name percent-encoded in the query) and crates/farhelm-proto/src/ui_channel/path.rs
 `query_values_are_encoded_on_their_own` (a value's `&` and `=` encoded, so a name cannot add a parameter). Superseded:
@@ -907,8 +907,8 @@ islands.
   `a_missing_tab_falls_back_to_agent_without_erasing_the_choice`, and
   `tabs_past_the_bound_are_listed_but_not_attached`). Pane test `a_reset_restores_the_chosen_tab_on_its_new_stream`
   checks the same focus and input path after a helm reconnect.
-- Set test `an_interrupted_upload_is_reported_once_across_a_tab_restore` checks that switching away reports the
-  interrupted upload in a banner and restoring the tab adds no strip line for it. The quick switcher tests
+- Set test `an_interrupted_upload_is_reported_once_across_a_tab_restore` checks that an upload interrupted while the
+  user is away gets one banner and restoring the tab adds no strip line for it. The quick switcher tests
   `a_hidden_picks_first_row_restores_the_remembered_tab` and `a_hidden_picks_late_row_keeps_agent_after_the_user_types`
   cover a pick whose row arrives after the pane opens.
 - "closing a tab confirms in-page, then kills its shell and drops it from the session" by

@@ -6,8 +6,8 @@
 //! below), web links with a program's hyperlink's destination display, and the Mac's tunnel offer for a remote
 //! host's loopback links ([`super::tunnels`]), the host-colored frame and the dimmed, inert presentation a status card
 //! stands over ([`AttachedTerminal::set_inert`]), the reconnect card with its phase and attempt line and its
-//! Reconnect now (below), and a pasted or dropped file or image, which is uploaded and its host path typed, with
-//! the attachments' strip over the bottom right ([`super::attachments`]). The session pane
+//! Reconnect now (below), and a pasted or dropped file or image. Its host path is typed or shown in
+//! the attachments' strip over the bottom right (R-FSQB0, [`super::attachments`]). The session pane
 //! ([`crate::session_pane`]) mounts one for the selected session.
 //!
 //! [`AttachedTerminal`] owns one stream ([`TerminalHandle`] and [`TerminalEvents`]) and the [`TerminalView`]s that show
@@ -264,7 +264,7 @@ use farhelm_input_mapping::{
 use farhelm_proto::grid::{GridInput, MouseEventKind, MouseMode, TerminalState};
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences, SessionRow};
-use farhelm_proto::{DetachCode, SessionStatus};
+use farhelm_proto::{DetachCode, SessionStatus, StreamKind};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, ClipboardItem, Context, DispatchPhase,
     ElementInputHandler, Entity, EntityInputHandler, ExternalPaths, FocusHandle, HoverListenerMode,
@@ -275,7 +275,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::attachments::{self, Attachments, Offered, Paste, Unready, Uploaded};
+use super::attachments::{self, Attachments, Offered, Paste, Unready, UploadTarget, Uploaded};
 use super::disclosure::{self, Hidden};
 use super::files::{ClickAction, FileDisclosureView, FileLinks, LinkRange, StatusShown};
 use super::tunnels::{self, TunnelPill, Tunnels};
@@ -473,7 +473,8 @@ pub struct AttachedTerminal {
     /// A press on the attachment messages, of any button, until the pointer shows whether it is a click or a drag
     /// ([`AttachedTerminal::strip_press_moved`]).
     strip_press: Option<MouseDownEvent>,
-    /// Another tab or session was chosen and this terminal hasn't been drawn since ([`AttachedTerminal::tab_hidden`]).
+    /// True until the first draw and again after [`AttachedTerminal::tab_hidden`]. Even a terminal nobody has
+    /// seen yet can have a live stream and an upload left over from the last visit (R-FSQB0).
     hidden: bool,
     /// Where the pointer last rested over the grid (window coordinates), by which a destination display is anchored.
     hover_point: Option<Point<Pixels>>,
@@ -531,10 +532,10 @@ pub struct AttachedTerminal {
     /// Puts a refused click's explanation away when the file status line shows something newer
     /// ([`AttachedTerminal::file_status_shown`]).
     _file_status: Subscription,
-    /// The terminal's attachments: the uploads a pasted file or image starts, and their failure lines
-    /// ([`super::attachments`]).
+    /// The upload queue for this session and tab. A returning view can take it over before the last frame
+    /// releases this one, so only the currently attached view may act on it (R-6YTCT).
     attachments: Entity<Attachments>,
-    /// Redraws the terminal when its attachment lines change, and types each finished upload's path
+    /// Redraws the terminal when its attachment lines change and handles each finished upload
     /// ([`AttachedTerminal::attachment_uploaded`]).
     _attachments: [Subscription; 2],
     /// The platform the tunnel offer, a file display's opening hint and a file click's opening modifier are decided
@@ -650,6 +651,7 @@ impl AttachedTerminal {
         cx: &mut Context<Self>,
     ) -> Self {
         let retired = session.read(cx).is_retired();
+        let id = cx.entity_id();
         // A retiring session notifies its observers; one that is dropped outright never does, hence both.
         let subscriptions = [
             cx.observe(session, |owner, session, cx| {
@@ -658,8 +660,11 @@ impl AttachedTerminal {
                 }
             }),
             cx.observe_release(session, |owner, _, cx| owner.retire(cx)),
-            cx.on_release(|owner, cx| {
+            cx.on_release(move |owner, cx| {
                 owner.files.update(cx, |files, cx| files.owner_released(cx));
+                owner
+                    .attachments
+                    .update(cx, |uploads, cx| uploads.detach_view(id, cx));
             }),
         ];
         #[cfg(any(feature = "agent", test))]
@@ -677,15 +682,22 @@ impl AttachedTerminal {
                 !owner.hidden && !owner.inert
             })
         };
-        let files =
-            cx.new(|_| FileLinks::new(target.session.clone(), transfers.clone(), on_screen));
+        let files = cx.new(|_| FileLinks::new(target.session.clone(), transfers, on_screen));
         let files_watch = cx.observe(&files, |_, _, cx| cx.notify());
         let file_status = cx.subscribe(&files, |owner, _, _: &StatusShown, cx| {
             owner.file_status_shown(cx)
         });
-        let attachments = cx.new(|cx| {
-            Attachments::new(target.session.clone(), takes_carried, transfers.clone(), cx)
-        });
+        let attachments = Attachments::for_target(
+            session,
+            UploadTarget {
+                session: target.session.clone(),
+                tab: target.tab.clone(),
+            },
+            StreamKind::Grid,
+            takes_carried,
+            cx,
+        );
+        attachments.update(cx, |uploads, cx| uploads.attach_view(id, cx));
         let attachment_watch = [
             cx.observe(&attachments, |_, _, cx| cx.notify()),
             cx.subscribe(&attachments, Self::attachment_uploaded),
@@ -731,7 +743,7 @@ impl AttachedTerminal {
             select: None,
             link_press: None,
             strip_press: None,
-            hidden: false,
+            hidden: true,
             hover_point: None,
             disclosure: None,
             disclosure_anchor: None,
@@ -825,12 +837,33 @@ impl AttachedTerminal {
             self.put_drag_notice_away(cx);
         }
         self.inert = inert;
+        self.update_upload_visibility(cx);
         // A drop refused while the veil stood over a live terminal asked for exactly this.
-        if !inert && self.is_live() {
-            self.attachments
-                .update(cx, |attachments, cx| attachments.live(cx));
+        if !inert
+            && self.is_live()
+            && let Some(uploads) = self.attached_uploads(cx)
+        {
+            uploads.update(cx, |uploads, cx| uploads.live(cx));
         }
         cx.notify();
+    }
+
+    /// A stream event, clipboard read or even session retirement can reach the old view after a new
+    /// one has taken over the queue. Only the view attached now may change it.
+    fn attached_uploads(&self, cx: &Context<Self>) -> Option<&Entity<Attachments>> {
+        self.attachments
+            .read(cx)
+            .is_attached(cx.entity_id())
+            .then_some(&self.attachments)
+    }
+
+    /// The strip can report a failure only while the user can see it (R-EDBS2). A reconnecting terminal
+    /// still shows its strip. The unavailable card covers it.
+    fn update_upload_visibility(&self, cx: &mut Context<Self>) {
+        let id = cx.entity_id();
+        self.attachments.update(cx, |uploads, _| {
+            uploads.set_shown(id, !self.hidden && !self.inert);
+        });
     }
 
     /// Whether the terminal shows its live attachment's complete screen and carries input. Input is sent only while
@@ -1253,8 +1286,9 @@ impl AttachedTerminal {
                 }
                 cx.notify();
                 // What a refusal said about the terminal may no longer hold, so it goes.
-                self.attachments
-                    .update(cx, |attachments, cx| attachments.live(cx));
+                if let Some(uploads) = self.attached_uploads(cx) {
+                    uploads.update(cx, |uploads, cx| uploads.live(cx));
+                }
                 // As for a state change in `output`: a reconnect that goes live in a hidden window draws nothing.
                 self.report_focus(self.window_focus, cx);
             }
@@ -1674,7 +1708,7 @@ impl AttachedTerminal {
     ///
     /// Which it is, is the attachments' rule ([`attachments::classify`]): files first, then images, then text, so a
     /// Finder copy on macOS, which carries the file's path as text too, attaches the file and types no path. An attached
-    /// file's host path is typed once its upload completes ([`AttachedTerminal::attachment_uploaded`]). On Wayland a
+    /// file's host path is typed or shown at completion ([`AttachedTerminal::attachment_uploaded`]). On Wayland a
     /// file manager's URI list supplies local files, while a browser's link can still supply plain text. Text goes out
     /// as one group of the input mapping's paste parts, so large pastes arrive whole and in order.
     /// Bracketed paste, its markers, line endings and the sanitizing that strips an embedded end marker so the paste
@@ -1731,8 +1765,8 @@ impl AttachedTerminal {
 
     /// The paste hook: `item`, read for a paste the user made while `attachment` was live (`None` when none was),
     /// typed as text or handed to the attachments ([`attachments::classify`]). Text keeps the paste's stamp, so it goes
-    /// nowhere if another attachment is live by now, or if none was; an attachment's path is typed into whichever is
-    /// live when its upload completes. Files or an image go where a drop's do ([`AttachedTerminal::offer`]), and so
+    /// nowhere if another attachment is live by now, or if none was. An uploaded path follows R-FSQB0 instead.
+    /// Files or an image go where a drop's do ([`AttachedTerminal::offer`]), and so
     /// does text when `as_file` says to upload it: then, like a file, it is refused visibly by a terminal that can't
     /// take a path rather than dropped, since the user asked for an upload and would otherwise see nothing happen. (An
     /// inert terminal takes no paste at all: it registers no actions, and going inert drops a read still in flight.)
@@ -1785,12 +1819,14 @@ impl AttachedTerminal {
     /// Paste and drop can upload files only when the terminal can take their paths. A new replay or the veil lifting
     /// from a live terminal clears a refusal.
     fn offer(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
+        let Some(uploads) = self.attached_uploads(cx) else {
+            return;
+        };
         let unready = self.unready(cx);
-        self.attachments
-            .update(cx, |attachments, cx| match unready {
-                None => attachments.attach(offered, cx),
-                Some(why) => attachments.refuse(why, cx),
-            });
+        uploads.update(cx, |attachments, cx| match unready {
+            None => attachments.attach(offered, cx),
+            Some(why) => attachments.refuse(why, cx),
+        });
     }
 
     /// Only the grid itself can start a recording. A composing key belongs to the input method.
@@ -1862,6 +1898,7 @@ impl AttachedTerminal {
     /// can arrive through that last frame too.
     pub(super) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.hidden = true;
+        self.update_upload_visibility(cx);
         self.cancel_gesture(cx);
         self.window_focus = false;
         self.report_focus(false, cx);
@@ -1933,8 +1970,9 @@ impl AttachedTerminal {
     pub(super) fn leave_voice_target(&mut self, why: Stopped, cx: &mut Context<Self>) {
         self.voice_destination += 1;
         let left = Undelivered::after_leaving(&why);
-        self.attachments
-            .update(cx, |attachments, _| attachments.leave(left));
+        if let Some(uploads) = self.attached_uploads(cx) {
+            uploads.update(cx, |uploads, _| uploads.leave(left));
+        }
         crate::voice::controller::interrupt_target(cx.entity_id(), why, cx);
     }
 
@@ -1984,7 +2022,7 @@ impl AttachedTerminal {
         else {
             return Err(Undelivered::Switched);
         };
-        if guard.destination != self.voice_destination {
+        if self.hidden || guard.destination != self.voice_destination {
             return Err(uploaded.left().unwrap_or(Undelivered::Switched));
         }
         let Some(status) = self.voice_destination_status(cx) else {
@@ -2022,9 +2060,9 @@ impl AttachedTerminal {
         Ok(group)
     }
 
-    /// Type at the current cursor (R-FSQB0). If the terminal can't take input, its program ended included, or its agent
-    /// is waiting, show a file's landed path instead. A recording that can't be typed safely stays at its session, where
-    /// a new Send uses the same path.
+    /// Type at the current cursor only if this terminal is shown and can take input at completion (R-FSQB0).
+    /// Otherwise the path stays in the strip. Drawing this tab later never types it. A recording requires
+    /// an uninterrupted visit from Send to delivery (R-D30DP).
     ///
     /// A waiting agent might treat even a paste as an answer, so it gets neither. Any other status, unknown included,
     /// still gets a file's path. No Enter follows it, and withholding it would lose the ordinary behavior on every host
@@ -2035,6 +2073,9 @@ impl AttachedTerminal {
         uploaded: &Uploaded,
         cx: &mut Context<Self>,
     ) {
+        if !attachments.read(cx).is_attached(cx.entity_id()) {
+            return;
+        }
         let unready = self.unready(cx);
         let attachment = self.attachment.filter(|_| unready.is_none());
         if let Some(id) = uploaded.recording() {
@@ -2049,6 +2090,7 @@ impl AttachedTerminal {
             return;
         }
         let why = match (unready, attachment) {
+            _ if self.hidden => attachments::LANDED_WHILE_AWAY,
             (Some(why), _) => why.landed(),
             (None, None) => attachments::LANDED_NOT_TYPED,
             (None, Some(_)) if self.agent_status(cx) == Some(&SessionStatus::Waiting) => {
@@ -2167,10 +2209,11 @@ impl AttachedTerminal {
         self.paste = None;
         self.put_drag_notice_away(cx);
         self.files.update(cx, |files, _| files.retire_copy());
-        // The uploads stop with the terminal. Interruptions follow a still-open session to its next visible
-        // terminal, or go to the notice center when the user leaves the session.
-        self.attachments
-            .update(cx, |attachments, cx| attachments.hand_over(cx));
+        // A reset ends even background uploads. The UI session takes active queues first. This view may
+        // still have strip lines to pass to its replacement (R-6YTCT).
+        if let Some(uploads) = self.attached_uploads(cx) {
+            uploads.update(cx, |uploads, cx| uploads.hand_over(cx));
+        }
         cx.notify();
     }
 
@@ -2411,7 +2454,10 @@ impl AttachedTerminal {
 impl Render for AttachedTerminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_count::record("attached-terminal", cx);
-        self.hidden = false;
+        if self.hidden {
+            self.hidden = false;
+            self.update_upload_visibility(cx);
+        }
         // Output can replace a held-back path without moving the pointer. The new hover starts its own check. This
         // holds for every held-back file panel, a file over the download limit's included: refusability only decides
         // what a click on the old path says, and must not keep the new path from being checked.

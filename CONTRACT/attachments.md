@@ -54,15 +54,20 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 
 **Transfers and their failures**
 
-- R-FSQB0: An upload must not block the terminal or prompt editor: typing continues, and the path is inserted at the
-  cursor position current when the transfer completes (or becomes a chip on the next prompt). If the terminal can't take
-  it then (its agent reads waiting, its program has ended, or it is unavailable or not connected), the path is shown
-  instead of typed and stays until dismissed, with a Copy button except while the terminal is dimmed as unavailable.
+- R-FSQB0: An upload must not block typing in the terminal or prompt editor. When it finishes, the path goes at the
+  current cursor position or becomes a chip on the next prompt, even while the chat isn't shown. If the terminal's agent
+  reads waiting, its program has ended, it is unavailable or disconnected, or the user is on another session or tab, the
+  path is shown instead of typed and stays until dismissed, with a Copy button except while the terminal is dimmed as
+  unavailable.
 - R-EDBS2: Upload failures must be visible and an attachment must never disappear silently. The strip announces each
   failure, refusal or shown path politely, leaving upload progress silent. Dismiss clears the messages without hiding or
-  cancelling an upload in progress.
-- R-DYVZK: An upload cut off by leaving its session gets a notice that stays until dismissed, naming the file and, if
-  titled, the session; one notice per interruption (detail). A dictated recording is kept instead (R-MC1DX).
+  cancelling an upload in progress. If an ordinary file upload fails while the terminal or chat isn't shown or is dimmed
+  under the unreachable-host card, a notice that stays until dismissed names the file and, if titled, the session, and
+  says why the upload failed and whether the file may have been uploaded.
+- R-DYVZK: File uploads continue in order across session and tab switches. Each interruption except Quit (detail) is
+  reported once in the terminal or chat shown for its session, or else in a notice that stays until dismissed, naming
+  the file and, if titled, the session. Both reports say whether the upload was sent. A dictated recording is kept
+  instead (R-MC1DX).
 - R-8QVF2: Before publication starts, ordinary staging cleanup applies; partial files must never become published
   attachments.
 - R-632BV: An upload failure response must distinguish a definitely unpublished upload from one whose publication
@@ -238,16 +243,22 @@ directly integrated agent's session the prompt editor stays usable during the up
 completes.
 
 Waiting is the status the session row carries, ignoring the blocked mark (R-3N5WK). Running, idle and unknown don't
-withhold the path. A shell tab has no agent to wait. A path that was shown is not typed later. It stays through later
-uploads and session switches until the user dismisses it or its session is gone (R-6YTCT).
+withhold the path. A shell tab has no agent to wait. A path that was shown is not typed later. If the upload finished
+while the user was on another session or tab, the path is shown when they come back. It stays through later uploads and
+session switches until the user dismisses it or its session is gone (R-6YTCT). If they return before the upload ends,
+the usual checks apply when it finishes.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_goes_on_during_an_upload_and_the_path_lands_after_it,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_returning_terminal_takes_only_the_path_that_arrives_after_return,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_returned_shell_that_has_never_been_shown_keeps_its_path,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_background_upload_joins_the_kept_draft_once,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_that_lands_with_no_live_terminal_shows_its_path,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_program_that_ends_during_an_upload_leaves_the_path_shown,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::copy_takes_the_raw_path_and_leaves_focus_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shown_path_survives_switch_reset_and_recovery,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_background_path_waits_for_dismiss_without_ever_being_typed,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_chat_copies_the_path_left_by_a_closed_shell,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_shell_tab_of_a_waiting_agent_still_gets_the_path
 
@@ -259,6 +270,9 @@ A line drawn anew, because the user came back to its tab or its session, it move
 the window reconnected to the helm, may be announced again. A refusal shown beside a directly integrated agent's prompt
 instead of in the strip (R-PRYFD, R-1S9PD) is readable but not announced.
 
+A failure reported in a notice is never repeated in the strip. A failure the strip already showed stays there when the
+user leaves. A dictated recording's failure is shown with the recording instead (R-MC1DX).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::each_failure_says_whether_the_file_was_attached,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::copy_takes_the_raw_path_and_leaves_focus_alone,
@@ -267,19 +281,34 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::dismiss_spares_a_
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::dismiss_leaves_the_upload_and_returns_to_the_editor,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::with_no_helm_client_a_paste_fails_visibly,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_offer_that_uploads_nothing_keeps_the_earlier_lines,
-test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_failure_and_a_cut_off_upload_outlive_their_terminal,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_shown_failure_and_a_background_upload_outlive_their_terminal,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_invalid_path_pasted_before_a_tab_switch_reports_in_a_notice,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::identical_upload_failures_survive_reset_and_dismiss_separately,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_dimmed_terminal_reports_upload_failure_in_a_notice,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_parked_chat_takes_one_chip_and_reports_failures_in_notices,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_new_upload_failure_scrolls_into_view_in_a_full_strip
 
 ### R-DYVZK: A cut-off upload is reported
 
-The notice names the file and the session (the session when a nonempty title is available) and stays until dismissed.
-Separate interruptions each get a notice, even if they name the same file in the same session. If the open session
-settles without a terminal, or on its recovery card, the window also shows its pending upload interruptions. A dictated
-recording leaves no such notice. Leaving its session doesn't cut off its upload, and the recording is kept, with the
-reason (R-MC1DX, R-3J7J9).
+An upload is cut off when its session is deleted, replaced, retired or otherwise proven gone, when its shell tab closes
+or the tab's shell exits, when the recovery card takes the place of the main terminal or chat it was started in, and
+when the window resets. An upload started in a shell tab that stays listed goes on under the recovery card (R-S4T8H).
+Quit cuts uploads off too and reports nothing (R-W5BYY).
+
+Both reports say whether the upload was sent. The notice names the file and the session (when a nonempty title is
+available) and stays until dismissed. Separate interruptions are each reported, even if they name the same file in the
+same session. If the open session settles without a terminal, or on its recovery card, the window shows its pending
+upload interruptions. A dictated recording leaves no such report. The recording is kept, with the reason (R-MC1DX,
+R-3J7J9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_returning_terminal_takes_only_the_path_that_arrives_after_return,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_background_recovery_card_spares_the_listed_shell_upload,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::retiring_a_background_session_interrupts_all_its_uploads,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_late_replace_interrupts_the_filtered_sources_upload,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_filtered_out_chat_keeps_its_upload_on_return_before_its_row,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_reports_open_and_background_uploads_once,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::deleting_the_only_filtered_session_shows_interrupted_uploads_without_a_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_upload_the_recovery_card_cuts_off_is_reported_once, review

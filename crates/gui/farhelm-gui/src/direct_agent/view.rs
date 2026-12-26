@@ -422,7 +422,6 @@ use farhelm_helm_client::terminal::{
     DirectAgentHandle, StreamEvent, StreamState,
 };
 use farhelm_input_mapping::Platform;
-use farhelm_proto::FailedRun;
 use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::direct_agent::{
     ClearObstacle, ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS,
@@ -435,12 +434,13 @@ use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
 use farhelm_proto::text::blank_placeholder;
 use farhelm_proto::ui_channel::SessionRow;
+use farhelm_proto::{FailedRun, StreamKind};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, AvailableSpace, Bounds, ClipboardItem,
-    Context, ElementId, Entity, ExternalPaths, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Task, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, ClipboardItem, Context, ElementId,
+    Entity, ExternalPaths, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 
 use super::columns::{PADDING, SLACK};
@@ -474,7 +474,9 @@ use crate::prompt::{ActionFrame, ShownAction};
 use crate::session::{self, UiSession};
 use crate::session_list::age;
 use crate::terminal::attached::{BATCH, yield_now};
-use crate::terminal::attachments::{self, Attachments, Offered, Paste, Unready, Uploaded};
+use crate::terminal::attachments::{
+    self, Attachments, Offered, Paste, Unready, UploadTarget, Uploaded,
+};
 use crate::terminal::chrome::{self, Hold, NoticeHold, StatusLine};
 use crate::terminal::disclosure::LineLook;
 use crate::terminal::tunnels::{self, TunnelPill, Tunnels};
@@ -2327,8 +2329,8 @@ pub struct DirectAgentView {
     /// Redraws the bar of a recording kept at this session.
     _kept: Option<Subscription>,
     _attachments: Subscription,
-    /// Uploads start from controls on a drawn surface. Their completion needs the window to update Kit's editor.
-    _uploaded: Option<Subscription>,
+    /// Installed when the editor takes over the kept draft. A recording's instruction needs the window to edit it.
+    upload_subscription: Option<Subscription>,
     /// Changes when a recording already sent may no longer submit itself: the view was lost, even for a moment (a
     /// parked set stays live), or the user ran `/clear` (R-27FD6). It doesn't say that the user left.
     voice_generation: u64,
@@ -2348,7 +2350,8 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let retired = session.read(cx).is_retired();
-        // A retiring session notifies its observers; one that is dropped outright never does, hence both.
+        let id = cx.entity_id();
+        // A retiring session notifies its observers. One dropped outright never does, hence both.
         let subscriptions = [
             cx.observe(session, |view, session, cx| {
                 if session.read(cx).is_retired() {
@@ -2356,7 +2359,11 @@ impl DirectAgentView {
                 }
             }),
             cx.observe_release(session, |view, _, cx| view.retire(cx)),
-            cx.on_release(|view, cx| view.links.owner_released(cx)),
+            cx.on_release(move |view, cx| {
+                view.links.owner_released(cx);
+                view.attachments
+                    .update(cx, |queue, cx| queue.detach_view(id, cx));
+            }),
         ];
         let tunnels = Tunnels::for_session(&target.session, cx);
         let tunnel_watch = cx.observe(&tunnels, |_, _, cx| cx.notify());
@@ -2364,17 +2371,20 @@ impl DirectAgentView {
         let store = session::observe_current(cx, |view: &mut Self, cx| view.follow_store(cx));
         let size_steps =
             cx.observe_global::<text_size::State>(|view, cx| view.follow_text_size(cx));
-        // The session's carried upload lines are the terminal set's to hand out: to the shown shell tab, or to this
-        // surface's attachments when it is what the pane shows (`TerminalSet::take_carried`), so it takes none itself.
         let transfers = session.read(cx).transfers().cloned();
-        let links = TranscriptLinks::new(
-            target.session.clone(),
-            transfers.clone(),
-            tunnels.clone(),
+        let links = TranscriptLinks::new(target.session.clone(), transfers, tunnels.clone(), cx);
+        // Count uploads even before the editor exists. Only the set knows where to show carried lines once it
+        // restores the tab choice, so leave those to `TerminalSet::take_carried` (R-1S9PD).
+        let attachments = Attachments::for_target(
+            session,
+            UploadTarget {
+                session: target.session.clone(),
+                tab: None,
+            },
+            StreamKind::DirectAgent,
+            false,
             cx,
         );
-        let attachments =
-            cx.new(|cx| Attachments::new(target.session.clone(), false, transfers, cx));
         // The text size shortcut steps while this surface is open, a session with no shell tab included.
         text_size::enroll(cx.weak_entity(), cx);
         let attachment_watch = cx.observe(&attachments, |_, _, cx| cx.notify());
@@ -2476,7 +2486,7 @@ impl DirectAgentView {
             _tunnels: tunnel_watch,
             _kept: kept_watch,
             _attachments: attachment_watch,
-            _uploaded: None,
+            upload_subscription: None,
             voice_generation: 0,
             hidden: false,
         };
@@ -2545,6 +2555,7 @@ impl DirectAgentView {
     /// either, so it must not count as seen.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.hidden = true;
+        self.update_upload_visibility(cx);
         self.showing = self.showing.wrapping_add(1);
         self.disarm_guards();
         self.drawn_connection = None;
@@ -2576,6 +2587,7 @@ impl DirectAgentView {
             return;
         }
         self.inert = inert;
+        self.update_upload_visibility(cx);
         // Both ways: the veil ends a press under way before the next draw, and lifting it must not leave a guard that
         // ran out underneath, or the first key would answer before the uncovered bar is shown (R-K1HWE).
         self.disarm_guards();
@@ -3669,10 +3681,14 @@ impl DirectAgentView {
         self.spinner = None;
         self.dots = None;
         self.live = false;
-        // As for a terminal: the pane can keep this view a while longer, and its queue must not start another upload
-        // for a connection that is gone.
-        self.attachments
-            .update(cx, |attachments, cx| attachments.hand_over(cx));
+        // The UI session ends its uploads on reset. A view can also outlive the UI session itself. In either
+        // case only the view still attached to the queue can have anything left to hand over.
+        let id = cx.entity_id();
+        self.attachments.update(cx, |queue, cx| {
+            if queue.is_attached(id) {
+                queue.hand_over(cx);
+            }
+        });
         cx.notify();
     }
 
@@ -5452,6 +5468,14 @@ impl DirectAgentView {
 
     // ---- Attachments -----------------------------------------------------------------------------------------------
 
+    /// Hidden and dimmed chats still take chips. Failures need a window notice while nobody sees the strip.
+    fn update_upload_visibility(&self, cx: &mut Context<Self>) {
+        let id = cx.entity_id();
+        self.attachments.update(cx, |queue, _| {
+            queue.set_shown(id, !self.hidden && !self.inert && !self.retired);
+        });
+    }
+
     /// The attachment warning has its own sentence so it can show alongside an unsent prompt's explanation.
     fn refuse_attachment(&mut self, refusal: AttachmentRefusal, cx: &mut Context<Self>) {
         self.attachment_refusal = Some(refusal);
@@ -5459,13 +5483,17 @@ impl DirectAgentView {
     }
 
     /// Losing the surface stops recording immediately and keeps what was said, with the reason `why`. A recording
-    /// already in the upload queue still lands. If the user is back by then, it becomes a chip in the draft, which they
-    /// send themselves.
+    /// already in the upload queue still lands. Only a return to this same editor before the upload finishes
+    /// can put it in the draft, and the user sends it themselves.
     pub(crate) fn interrupt_voice(&mut self, why: Stopped, cx: &mut Context<Self>) {
         self.voice_generation = self.voice_generation.wrapping_add(1);
         let left = Undelivered::after_leaving(&why);
-        self.attachments
-            .update(cx, |attachments, _| attachments.leave(left));
+        let id = cx.entity_id();
+        self.attachments.update(cx, |queue, _| {
+            if queue.is_attached(id) {
+                queue.leave(left);
+            }
+        });
         crate::voice::controller::interrupt_target(cx.entity_id(), why, cx);
     }
 
@@ -5542,8 +5570,13 @@ impl DirectAgentView {
     /// file is on the host, so a refusal must say that it was uploaded.
     ///
     /// A recording counts as delivered once the draft has it. Out of the user's sight, or without an editor to take its
-    /// instruction because the agent has ended, it waits at its bar instead. Files get their chip either way.
+    /// instruction because the agent has ended, it waits at its bar instead. Files get their chip either way,
+    /// even in a parked editor. With no editor attached the queue writes directly to the kept draft (R-1S9PD).
     fn uploaded(&mut self, uploaded: &Uploaded, window: &mut Window, cx: &mut Context<Self>) {
+        // The last frame can still hold a subscriber for the same queue after another editor took over.
+        if !self.attachments.read(cx).is_attached(cx.entity_id()) {
+            return;
+        }
         if let Some(id) = uploaded.recording() {
             if self.closed().is_some() || self.composer.is_none() {
                 recordings::not_sent(id, Undelivered::AgentEnded, cx);
@@ -9854,16 +9887,10 @@ impl Render for DirectAgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_count::record("direct-agent", cx);
         tally::begin_pass();
+        let was_hidden = self.hidden;
         self.hidden = false;
         if self.focus_in.is_none() {
             self.focus_in = Some(cx.on_focus(&self.focus, window, Self::forward_focus));
-            self._uploaded = Some(cx.subscribe_in(
-                &self.attachments,
-                window,
-                |view, _, uploaded, window, cx| {
-                    view.uploaded(uploaded, window, cx);
-                },
-            ));
         }
         if self.activation.is_none() {
             // Going inactive must disarm the ask bar at once rather than at the next draw. A window behind others may
@@ -9889,6 +9916,23 @@ impl Render for DirectAgentView {
         };
         self.drawn_instant = Some(cx.background_executor().now());
         self.ensure_composer(window, cx);
+        // Until this draw a finished file goes to the kept draft (or the previous editor). Read that draft
+        // first, then take over and subscribe in the same update. Each chip reaches this editor once (R-1S9PD).
+        if !self.retired && self.upload_subscription.is_none() {
+            let id = cx.entity_id();
+            self.attachments
+                .update(cx, |queue, cx| queue.attach_view(id, cx));
+            self.upload_subscription = Some(cx.subscribe_in(
+                &self.attachments,
+                window,
+                |view, _, uploaded, window, cx| {
+                    view.uploaded(uploaded, window, cx);
+                },
+            ));
+            self.update_upload_visibility(cx);
+        } else if was_hidden {
+            self.update_upload_visibility(cx);
+        }
         // Whether a form has the editor's place decides what the rest of this frame draws.
         self.follow_dock(window, cx);
         let composer = self.composer(window, cx);

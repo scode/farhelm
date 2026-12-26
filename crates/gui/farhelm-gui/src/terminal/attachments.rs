@@ -1,8 +1,7 @@
-//! Attachments: a file or an image pasted or dropped into a session terminal is uploaded to the session's host, and the
-//! host path it lands at is typed at the program's cursor (R-ZT4FW, R-PGWZB; the old app's `installAttachments`
-//! in terminal.js and the rules in `crates/farhelm-ui/src/attachments.rs`, both at the reference commit).
+//! Files, images and text uploaded to a session's host. Each terminal or chat has its own queue. While ordinary
+//! uploads run or wait, [`SessionUploads`] keeps that queue alive across switches (R-6YTCT).
 //!
-//! Here's the TLDR of the rules this module keeps, each a decision the old app made and `CONTRACT/attachments.md` pins:
+//! Here's the TLDR of the rules this module keeps (`CONTRACT/attachments.md`):
 //!
 //! - One winning flavor per paste ([`Flavor`]): file references, then image data, then plain text. A clipboard holding
 //!   a file and the text of its path (a Finder copy does) attaches the file and types nothing else; text that merely
@@ -12,16 +11,16 @@
 //!   UTF-8 ([`NOT_UTF8_TEXT`]), which would otherwise reach the host under a name the user never saw (R-039HR).
 //! - Uploads run one at a time, in the order pasted (the old `send`). The bytes move on the helm client's runtime and
 //!   this side only awaits the answer, so typing goes on meanwhile.
-//! - The path is typed when its upload completes, into whatever attachment is live then, as a paste (so the supervisor
+//! - In a shown terminal the path is typed when its upload completes, as a paste (so the supervisor
 //!   brackets it for a program that asked) and shell-quoted ([`shell_safe_path`]), one word with a trailing space. When
-//!   the terminal can't take it, or its agent is waiting on a question the path might answer, the strip shows it instead
-//!   ([`Attachments::not_typed`]), and nothing types it later (R-FSQB0).
+//!   the user is elsewhere, the terminal can't take it or its agent is waiting, the strip shows it instead
+//!   ([`Attachments::not_typed`]), and nothing types it later. A chat gets a chip even while closed (R-FSQB0).
 //!   A dictated prompt takes its turn in the same queue. It carries a [`SubmitGuard`] because its owner also has to
 //!   decide whether it can still submit the prompt. Its audio and its upload stay with the holder
 //!   ([`crate::voice::recordings`]), so the rules below about failures and interruptions aren't for it: the session's
 //!   recording bar says what became of it, and it is never lost with the terminal (R-MC1DX).
-//! - Every failure is shown in the strip ([`Strip`]) and says whether the upload was definitely not attached or its
-//!   outcome cannot be told ([`TransferError::upload_outcome`]). A later upload can supersede a failure, but never a
+//! - A failure goes to the strip ([`Strip`]) or, while away or inert, a notice. It says whether the file might have
+//!   landed ([`TransferError::upload_outcome`]). A later upload can supersede a strip failure, but never a
 //!   path shown instead of typed. Both outlive the terminal ([`Carried`]) and Dismiss puts both away (R-FSQB0).
 //! - The strip lies over the bottom right of a terminal, where it takes no room from the grid ([`Place::Overlay`]). On a
 //!   direct agent's surface it is a row of its own below the transcript ([`Place::Row`]), so it never covers the newest
@@ -29,9 +28,8 @@
 //!   scroll it.
 //! - Files or an image offered to a terminal that can't take a path, or text pasted via file upload there, are refused
 //!   with the reason ([`Unready`]), and the refusal goes once the terminal is live again.
-//! - A terminal that goes away with uploads running or waiting preserves each outcome ([`Attachments::hand_over`]).
-//!   The next terminal can report them while the session stays open. Leaving the session puts them in the notice
-//!   center so the user learns about the interruption even after the session is gone.
+//! - Losing the target or resetting the connection cuts uploads off ([`Attachments::hand_over`], R-DYVZK).
+//!   The next surface can report them while the session stays open. Other interruptions go to the notice center.
 //!
 //! The terminal's owner ([`super::attached`]) hands a classified paste or a drop to [`Attachments::attach`] and types
 //! each [`Uploaded`] event's path itself, because only it knows which attachment is live when the upload completes.
@@ -39,8 +37,8 @@
 //! native window has no default action for a drop (the old page needed a window-wide guard, because a browser's
 //! default opened the file).
 //!
-//! Uploads go through the UI session's transfers, which the terminal's owner hands over as it makes this. Only a
-//! connection with no helm client has none, which the app never makes; there every upload fails visibly, saying so
+//! Uploads go through the UI session's transfers. Only a connection with no helm client has none, which the app
+//! never makes. There every upload fails visibly, saying so
 //! ([`NO_HELM_CLIENT`]). Tests serve the fake through the connection, as the app's own transfers are served.
 //!
 //! On Wayland, GPUI turns local URIs from a file manager's clipboard into file entries. Offers with only web links
@@ -56,11 +54,14 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use farhelm_helm_client::{TransferError, Transfers, UploadOutcome};
+use farhelm_proto::StreamKind;
+use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
-    App, Axis, Bounds, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter,
-    Global, Image, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
-    RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
-    Task, WeakEntity, Window, accesskit::Live, canvas, div, px, relative,
+    App, AppContext as _, Axis, Bounds, ClipboardEntry, ClipboardItem, Context, Div, ElementId,
+    Entity, EntityId, EventEmitter, Global, Image, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Point, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, WeakEntity, Window,
+    accesskit::Live, canvas, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use crate::components::{
@@ -70,8 +71,9 @@ use crate::components::{
 use crate::focus;
 use crate::host_text::{HostSentence, HostText};
 use crate::local_state::{self, LocalState};
-use crate::notices::{self, InterruptedUploads, Notice};
-use crate::session;
+use crate::notices::{self, FailedUpload, InterruptedUploads, Notice};
+use crate::session::{self, UiSession};
+use crate::session_list::{delete, retired};
 use crate::theme;
 use crate::voice::files::Undelivered;
 use crate::voice::recordings::{self, RecordingId};
@@ -272,18 +274,14 @@ pub(crate) fn shell_safe_path(path: &str) -> String {
 /// Speak only for this directory. Files in the same drop can still upload.
 const DIRECTORY_TEXT: &str = " is a folder — only files can be attached, so it wasn't uploaded";
 
-/// After the path of a file whose name, or whose folder's, isn't valid UTF-8 (R-039HR).
-const NOT_UTF8_TEXT: &str =
-    " can't be attached because its path isn't valid UTF-8, so it wasn't uploaded";
+/// Why the file can't be attached, even if only a parent folder's name has bad bytes (R-039HR).
+const NOT_UTF8_TEXT: &str = " because its path isn't valid UTF-8, so it wasn't uploaded";
 
-/// The end of a failure line when nothing was attached: the old `FAILED_TEXT`'s ending, with R-632BV's required
-/// statement that the upload is definitely not published.
-const NOT_ATTACHED_TEXT: &str = " — not uploaded, and no path was inserted";
+/// The host definitely didn't publish the file (R-632BV).
+const NOT_ATTACHED_TEXT: &str = " — not uploaded";
 
-/// The end of a failure line when the request went out and its answer was lost: the host may or may not have kept the
-/// file, and nothing here can tell which, so the line says exactly that and leans neither way (R-632BV: a failure
-/// "must distinguish a definitely unpublished upload from one whose publication outcome is unknown").
-const UNKNOWN_TEXT: &str = " — couldn't confirm whether it uploaded, and no path was inserted";
+/// A lost answer or an unmarked server error leaves open whether the host kept the file (R-632BV).
+const UNKNOWN_TEXT: &str = " — couldn't confirm whether it uploaded";
 
 /// The reason for a refusal the helm sent no words with: the old `HTTP_STATUS_TEXT`.
 const HTTP_STATUS_TEXT: &str = "HTTP {status} with no error details";
@@ -348,6 +346,10 @@ const LANDED_AT: &str = " uploaded to ";
 /// The end of the shown-path line for a terminal that isn't ready, including while reconnecting or inert.
 pub(crate) const LANDED_NOT_TYPED: &str =
     " — the terminal wasn't ready for input, so the path wasn't inserted";
+
+/// A path shown after a switch is never typed on return (R-FSQB0).
+pub(crate) const LANDED_WHILE_AWAY: &str =
+    " — you were on another session or tab, so the path wasn't inserted";
 
 /// The end of that line when the terminal's agent was waiting on a question, which the path could have answered.
 pub(crate) const LANDED_IN_QUESTION: &str =
@@ -753,13 +755,12 @@ impl Uploaded {
     }
 }
 
-/// Upload results left by a retired terminal, keyed by the same session key as the window selection.
+/// Lines left by a drained or interrupted queue, keyed by the same full session key as the window selection.
 ///
-/// The old app kept a pane's messages on its status element, which outlived the terminal a reconnect or a restart
-/// remounted into it (R-EDBS2: an attachment must never disappear silently). Here a terminal goes away whole when its
-/// session is closed, its tab closes or the window's connection resets. Lines that were already shown wait for that
-/// session's next terminal, with the raw paths their Copy buttons need. An interrupted upload becomes a window notice
-/// when the selection moves on or the selected pane settles without a terminal set, or on the recovery card in the
+/// While a file is still on its way, the queue keeps its own lines across a switch. Once it drains, failures
+/// already shown and paths the terminal didn't type wait here for the next strip, with the raw paths their Copy
+/// buttons need. An interrupted upload becomes a window notice when the selection moves on or the selected pane
+/// settles without a terminal set, or on the recovery card in the
 /// main tab's place. A reset keeps the selection through its disconnected window.
 ///
 /// A store that proves a session is gone can prune its already-shown lines ([`prune_carried`]). Pending
@@ -769,7 +770,7 @@ pub(crate) struct Carried(HashMap<String, CarriedLines>);
 
 impl Global for Carried {}
 
-/// Already visible failures and paths, and interruptions waiting for their first delivery.
+/// Paths (possibly still unseen), previously shown failures and interruptions awaiting their first report.
 #[derive(Default)]
 struct CarriedLines {
     lines: Vec<Line>,
@@ -782,7 +783,7 @@ impl CarriedLines {
     }
 }
 
-/// An abandoned upload retains the names as they were offered and how far Farhelm got before retiring its terminal.
+/// An abandoned upload retains the names as offered and how far Farhelm got before the interruption.
 struct Interrupted {
     name: HostText,
     title: Option<HostText>,
@@ -881,13 +882,76 @@ fn prune_carried(cx: &mut App) {
     carried.0.retain(|_, entry| !entry.is_empty());
 }
 
-/// The attachments of one terminal: the uploads waiting and the one running, and the lines its strip shows. One per
-/// terminal, made with it; dropping it, or retiring it with its terminal ([`Attachments::hand_over`]), drops the
-/// running upload, which abandons the request, and leaves a line for every upload that did not finish. Recordings are
-/// the exception to both: the holder runs their uploads and keeps what didn't get through.
+/// The session key includes the host entry (R-B37QE). A shell tab never shares the main surface's queue.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub(crate) struct UploadTarget {
+    pub(crate) session: String,
+    pub(crate) tab: Option<String>,
+}
+
+/// The UI session owns each queue only while it has ordinary files. Recordings have their own holder.
+#[derive(Default)]
+pub(crate) struct SessionUploads(HashMap<UploadTarget, Entity<Attachments>>);
+
+impl SessionUploads {
+    /// End even the queues whose views are long gone. Called after voice has taken its recordings back.
+    pub(crate) fn retire(self, cx: &mut App) {
+        for queue in self.0.into_values() {
+            queue.update(cx, |queue, cx| queue.hand_over(cx));
+        }
+    }
+}
+
+/// Recovery cards can apply to a session the pane isn't showing. It needs only the targets still uploading.
+pub(crate) fn active_targets(cx: &App) -> Vec<UploadTarget> {
+    let Some(connection) = session::connection(cx) else {
+        return Vec::new();
+    };
+    let Some(session) = connection.read(cx).session() else {
+        return Vec::new();
+    };
+    session.read(cx).uploads.0.keys().cloned().collect()
+}
+
+/// Look up an upload without making a new queue or mounting its view.
+fn active_queue(target: &UploadTarget, cx: &App) -> Option<Entity<Attachments>> {
+    let connection = session::connection(cx)?;
+    let session = connection.read(cx).session()?;
+    session.read(cx).uploads.0.get(target).cloned()
+}
+
+/// A filter can hide the row even after a chat has started uploading. Its queue still knows
+/// which surface to reopen. A shell tab's uploads say nothing about the main surface.
+pub(super) fn active_kind(key: &str, cx: &App) -> Option<StreamKind> {
+    let target = UploadTarget {
+        session: key.to_owned(),
+        tab: None,
+    };
+    Some(active_queue(&target, cx)?.read(cx).kind)
+}
+
+/// The recovery card replaced the main surface. Its recordings need the reason even if the pane
+/// learned this before the terminal set did (R-3J7J9).
+pub(crate) fn interrupt(target: &UploadTarget, cx: &mut App) {
+    if let Some(queue) = active_queue(target, cx) {
+        queue.update(cx, |queue, cx| {
+            queue.leave(Undelivered::AgentEnded);
+            queue.hand_over(cx);
+        });
+    }
+}
+
+/// The queue and strip of one terminal or chat. The view holds it while mounted, the UI session while
+/// uploading. The return link is weak so that even an unfinished upload cannot keep the UI session alive.
 pub(crate) struct Attachments {
-    /// The session's served id, which the upload goes to.
-    session: String,
+    owner: WeakEntity<UiSession>,
+    target: UploadTarget,
+    kind: StreamKind,
+    registered: bool,
+    /// Only this view can act on an Uploaded event. A frame can keep its predecessor alive.
+    attached_view: Option<EntityId>,
+    /// Hidden and inert views still share the queue but cannot show a failure.
+    shown: bool,
     /// Where uploads go: the UI session's transfers, `None` only without a helm client ([`NO_HELM_CLIENT`]).
     transfers: Option<Transfers>,
     /// Pasted images and text share a counter. Recordings have their own sequence.
@@ -900,7 +964,7 @@ pub(crate) struct Attachments {
     lines: Vec<Line>,
     /// How many lines were ever added, which numbers them ([`Line::number`]).
     added: u64,
-    /// Set once the terminal went away; from then on nothing is started or taken.
+    /// Set once the target is lost or the session resets. A switch alone doesn't retire the queue.
     retired: bool,
     /// The strip's scroll state ([`Strip`]), kept here rather than in element state because a line added between frames
     /// must ask for the strip's end ([`Self::add`]) before the next draw, and because the terminal under the strip has
@@ -908,10 +972,10 @@ pub(crate) struct Attachments {
     scroll: ScrollHandle,
     /// Dismiss sits outside the scroller. The terminal needs the whole painted strip for hit testing.
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// Hands the lines over when the entity goes, and (for an agent terminal) takes those carried for it.
-    _carry: Vec<Subscription>,
-    /// Prunes the carried lines of gone sessions whenever the current UI session's store changes ([`prune_carried`]).
-    _prune: session::ObservingCurrent,
+    /// Watch for removal evidence, a queue's release and, for a lone terminal, its carried lines.
+    _subscriptions: Vec<Subscription>,
+    /// Cut off uploads to lost targets and prune their carried lines.
+    _store: session::ObservingCurrent,
 }
 
 /// One upload waiting its turn.
@@ -996,25 +1060,56 @@ enum Outcome {
 impl EventEmitter<Uploaded> for Attachments {}
 
 impl Attachments {
-    /// The attachments of a terminal of session `session`, uploading through `transfers`. The terminal can take the
-    /// session's carried lines itself when a terminal set does not choose a recipient for them.
-    pub(crate) fn new(
-        session: String,
+    /// Find the queue a previous view left running, or make an idle queue for the view alone.
+    /// Replacing a placeholder terminal by a chat interrupts its uploads instead of turning paths into chips.
+    pub(crate) fn for_target(
+        session: &Entity<UiSession>,
+        target: UploadTarget,
+        kind: StreamKind,
         takes_carried: bool,
-        transfers: Option<Transfers>,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        if let Some(queue) = session.read(cx).uploads.0.get(&target).cloned() {
+            if queue.read(cx).kind == kind {
+                return queue;
+            }
+            queue.update(cx, |queue, cx| queue.hand_over(cx));
+        }
+        cx.new(|cx| Self::new(session, target, kind, takes_carried, cx))
+    }
+
+    /// A lone terminal takes its own carried lines. Otherwise the terminal set routes them after tab restoration.
+    fn new(
+        session: &Entity<UiSession>,
+        target: UploadTarget,
+        kind: StreamKind,
+        takes_carried: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut carry = vec![cx.on_release(|attachments, cx| attachments.hand_over(cx))];
+        let mut subscriptions = vec![
+            cx.on_release(|attachments, cx| attachments.hand_over(cx)),
+            cx.observe_global::<delete::ConfirmedGone>(Self::check_target),
+        ];
         if takes_carried {
-            carry.push(cx.observe_global::<Carried>(|attachments, cx| {
-                attachments.take_carried(true, cx);
+            subscriptions.push(cx.observe_global::<Carried>(|attachments, cx| {
+                if attachments.attached_view.is_some() {
+                    attachments.take_carried(true, cx);
+                }
             }));
         }
-        let prune = session::observe_current(cx, |_: &mut Self, cx| prune_carried(cx));
+        let store = session::observe_current(cx, |queue: &mut Self, cx| {
+            queue.check_target(cx);
+            prune_carried(cx);
+        });
         prune_carried(cx);
         let mut attachments = Attachments {
-            session,
-            transfers,
+            owner: session.downgrade(),
+            target,
+            kind,
+            registered: false,
+            attached_view: None,
+            shown: false,
+            transfers: session.read(cx).transfers().cloned(),
             pasted: 0,
             recordings: 0,
             queue: VecDeque::new(),
@@ -1024,13 +1119,86 @@ impl Attachments {
             retired: false,
             scroll: ScrollHandle::new(),
             bounds: Rc::default(),
-            _carry: carry,
-            _prune: prune,
+            _subscriptions: subscriptions,
+            _store: store,
         };
         if takes_carried {
             attachments.take_carried(true, cx);
         }
         attachments
+    }
+
+    /// A missing row may only mean the filter changed. Only the list knows when the helm has
+    /// answered the query naming the open session (R-269TH). Read its verdict without notifying it.
+    fn check_target(&mut self, cx: &mut Context<Self>) {
+        if !self.registered {
+            return;
+        }
+        let Some(store) = session::current_store(cx) else {
+            return;
+        };
+        let collections = store.read(cx).collections();
+        let key = &self.target.session;
+        let Some(row) = collections.get::<SessionRow>(key) else {
+            if session::listing_proves_gone(collections, key) || delete::recorded_gone(key, cx) {
+                self.hand_over(cx);
+            }
+            return;
+        };
+        if retired::is(row) {
+            self.leave(Undelivered::AgentEnded);
+            self.hand_over(cx);
+        } else if let Some(id) = &self.target.tab
+            && !row.info.tabs.iter().any(|tab| &tab.id == id)
+        {
+            self.hand_over(cx);
+        }
+    }
+
+    /// Switch delivery to a new view. A recording sent from the old one cannot follow it (R-D30DP).
+    pub(crate) fn attach_view(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        if self.retired || self.is_attached(id) {
+            return;
+        }
+        if let Some(old) = self.attached_view {
+            self.detach_view(old, cx);
+        }
+        self.attached_view = Some(id);
+    }
+
+    /// Guard view callbacks, including a late release of the view replaced by [`Self::attach_view`].
+    pub(crate) fn is_attached(&self, id: EntityId) -> bool {
+        self.attached_view == Some(id)
+    }
+
+    /// Shown means mounted, visible and able to show a failure outside the unavailable card.
+    pub(crate) fn set_shown(&mut self, id: EntityId, shown: bool) {
+        if self.is_attached(id) {
+            self.shown = shown;
+        }
+    }
+
+    /// Keep uploading ordinary files. A running recording frees its slot immediately, so the next
+    /// file can start without waiting for the holder to finish uploading the audio.
+    pub(crate) fn detach_view(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        if !self.is_attached(id) {
+            return;
+        }
+        self.attached_view = None;
+        self.shown = false;
+        self.release_recordings(cx);
+        self.live(cx);
+        self.next(cx);
+    }
+
+    /// Release the UI session's hold when the last ordinary file finishes or the target goes away.
+    /// A mounted view can go on using this same queue after its files drain.
+    fn unregister(&mut self, cx: &mut App) {
+        if std::mem::take(&mut self.registered) {
+            let _ = self
+                .owner
+                .update(cx, |owner, _| owner.uploads.0.remove(&self.target));
+        }
     }
 
     /// Count every item waiting plus the one running, including the time spent checking for a directory. A direct
@@ -1046,22 +1214,27 @@ impl Attachments {
     ///
     /// Take generated names now so they follow the order offered.
     pub(crate) fn attach(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
-        if self.retired {
+        if self.retired || recordings::quitting(cx) {
             return;
         }
         let supersedes = self.added;
-        let title = session::title(&self.session, cx);
+        let title = session::title(&self.target.session, cx);
         for offered in offered {
             let queued = match offered {
                 Offered::File(path) => {
                     // The whole path, not just its name: a folder can carry the bad bytes too.
                     let Some(text) = path.to_str() else {
                         let shown = HostText::from_host(path.to_string_lossy().into_owned());
-                        self.push(
+                        self.report_failure(
                             HostSentence::new(line_id())
                                 .host(&shown)
+                                .text(" can't be attached")
+                                .when_some(self.notice_title(title.as_ref()), |line, title| {
+                                    line.text(" to ").host(title)
+                                })
                                 .text(NOT_UTF8_TEXT),
                             supersedes,
+                            cx,
                         );
                         continue;
                     };
@@ -1114,7 +1287,7 @@ impl Attachments {
                 Offered::Recording(id, submit_guard) => {
                     let Some(prompt) = recordings::sending(
                         id,
-                        &self.session,
+                        &self.target.session,
                         title.as_ref().map(HostText::raw),
                         cx,
                     ) else {
@@ -1137,6 +1310,13 @@ impl Attachments {
                     }
                 }
             };
+            if !self.registered && queued.source.recording().is_none() {
+                let queue = cx.entity();
+                let _ = self.owner.update(cx, |owner, _| {
+                    owner.uploads.0.insert(self.target.clone(), queue);
+                    self.registered = true;
+                });
+            }
             self.queue.push_back(queued);
         }
         cx.notify();
@@ -1176,15 +1356,25 @@ impl Attachments {
         }
     }
 
-    /// Start the next waiting upload, unless one is running: one at a time, as the old `send` ran them.
+    /// Start the next waiting upload. If the last ordinary file finished, give up the session's hold
+    /// even if a recording is next. With no view left either, keep the strip's lines in [`Carried`].
     fn next(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() || self.retired {
+        if self.retired || recordings::quitting(cx) {
+            return;
+        }
+        if self.files().next().is_none() {
+            self.unregister(cx);
+            if self.attached_view.is_none() {
+                self.carry(Vec::new(), cx);
+            }
+        }
+        if self.running.is_some() {
             return;
         }
         let Some(queued) = self.queue.pop_front() else {
             return;
         };
-        let (session, transfers) = (self.session.clone(), self.transfers.clone());
+        let (session, transfers) = (self.target.session.clone(), self.transfers.clone());
         let Queued {
             name,
             title,
@@ -1209,7 +1399,6 @@ impl Attachments {
             }
             source => source,
         };
-        let shown = name.clone();
         let task = cx.spawn(async move |attachments, cx| {
             let outcome = match (source, transfers) {
                 (_, None) => Outcome::Failed(no_helm_client()),
@@ -1226,6 +1415,10 @@ impl Attachments {
                     if directory {
                         Outcome::Directory
                     } else {
+                        // Quit can overtake even the local directory check. No new request after it (R-W5BYY).
+                        if cx.update(|cx| recordings::quitting(cx)) {
+                            return;
+                        }
                         let upload = transfers.upload(&session, path, &filename);
                         let _ = attachments.update(cx, |attachments, _| attachments.sent());
                         ended(upload.await)
@@ -1234,17 +1427,20 @@ impl Attachments {
                 // Handled above. The holder runs these.
                 (Source::Recording(_), Some(_)) => return,
                 (Source::Bytes(bytes), Some(transfers)) => {
+                    if cx.update(|cx| recordings::quitting(cx)) {
+                        return;
+                    }
                     let upload = transfers.upload_bytes(&session, bytes, &filename);
                     let _ = attachments.update(cx, |attachments, _| attachments.sent());
                     ended(upload.await)
                 }
             };
             let _ = attachments.update(cx, |attachments, cx| {
-                attachments.finished(name, supersedes, outcome, cx)
+                attachments.finished(supersedes, outcome, cx)
             });
         });
         self.running = Some(Running {
-            name: shown,
+            name,
             title,
             sent: false,
             work: Work::File { _task: task },
@@ -1254,17 +1450,27 @@ impl Attachments {
     /// The holder's upload of the running recording ended, with the host path if it succeeded. A failure shows on the
     /// recording's bar, so the strip says nothing. As in [`Self::finished`], the owner's subscriber must run before
     /// anything else can see the smaller count.
-    pub(crate) fn recording_ended(&mut self, landed: Option<String>, cx: &mut Context<Self>) {
-        // Retired meanwhile: nobody is left to type it.
+    pub(crate) fn recording_ended(
+        &mut self,
+        id: RecordingId,
+        landed: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        // Detaching releases this slot while the holder keeps uploading. Its late answer must never
+        // take the next file (dropping its task) or deliver another view's recording.
         let Some(Running {
             name,
             work: Work::Recording { prompt, supersedes },
             ..
-        }) = self.running.take()
+        }) = self.running.take_if(|running| {
+            matches!(&running.work, Work::Recording { prompt, .. } if prompt.recording == id)
+        })
         else {
             return;
         };
-        if let Some(path) = landed {
+        if let Some(path) = landed
+            && self.attached_view.is_some()
+        {
             self.supersede(supersedes);
             cx.emit(Uploaded {
                 name,
@@ -1306,35 +1512,89 @@ impl Attachments {
     /// place (R-1S9PD). Keep this in the foreground task's own entity update. GPUI queues the `Uploaded` event
     /// and runs its subscriber when that outermost update finishes, before another input or clipboard task can
     /// observe the smaller outstanding count. Deferring the event to another task would open a slot in between.
-    fn finished(
-        &mut self,
-        name: HostText,
-        supersedes: u64,
-        outcome: Outcome,
-        cx: &mut Context<Self>,
-    ) {
-        self.running = None;
-        match outcome {
+    fn finished(&mut self, supersedes: u64, outcome: Outcome, cx: &mut Context<Self>) {
+        let Some(running) = self.running.take() else {
+            return;
+        };
+        if recordings::quitting(cx) {
+            return;
+        }
+        let name = running.name;
+        let title = self.notice_title(running.title.as_ref());
+        let failure = match outcome {
             Outcome::Uploaded(path) => {
                 self.supersede(supersedes);
-                cx.emit(Uploaded {
-                    name,
-                    path,
-                    voice: None,
-                });
+                self.deliver(
+                    Uploaded {
+                        name,
+                        path,
+                        voice: None,
+                    },
+                    title,
+                    cx,
+                )
             }
-            Outcome::Directory => {
-                self.push(
-                    HostSentence::new(line_id())
-                        .host(&name)
-                        .text(DIRECTORY_TEXT),
-                    supersedes,
-                );
-            }
-            Outcome::Failed(error) => self.push(failure_line(&name, &error), supersedes),
+            Outcome::Directory => Some(
+                HostSentence::new(line_id())
+                    .host(&name)
+                    .text(DIRECTORY_TEXT)
+                    .when_some(title, |line, title| line.text(" to ").host(title)),
+            ),
+            Outcome::Failed(error) => Some(failure_line(&name, title, self.kind, &error)),
+        };
+        if let Some(reason) = failure {
+            self.report_failure(reason, supersedes, cx);
         }
         cx.notify();
         self.next(cx);
+    }
+
+    /// Only a window notice needs to name the destination. Use the title captured at the offer, since the
+    /// session may have been renamed or left the list before the failure (R-V5WP6).
+    fn notice_title<'a>(&self, title: Option<&'a HostText>) -> Option<&'a HostText> {
+        title.filter(|title| !self.shown && !title.raw().is_empty())
+    }
+
+    /// Report a failure once, wherever the user can see it (R-EDBS2). Even a refusal before
+    /// queueing can be late, since the clipboard read may outlast a tab switch.
+    fn report_failure(&mut self, reason: HostSentence, supersedes: u64, cx: &mut App) {
+        if self.shown {
+            self.push(reason, supersedes);
+        } else {
+            notices::post(Notice::UploadFailed(Rc::new(FailedUpload::new(reason))), cx);
+        }
+    }
+
+    /// Only an attached view receives the event. Otherwise leave the file where the user will find
+    /// it on return. Admission reserved the chip's slot, but if the draft is full anyway, report
+    /// the path and what went wrong (R-EDBS2).
+    fn deliver(
+        &mut self,
+        uploaded: Uploaded,
+        title: Option<&HostText>,
+        cx: &mut Context<Self>,
+    ) -> Option<HostSentence> {
+        if self.attached_view.is_some() {
+            cx.emit(uploaded);
+        } else {
+            match self.kind {
+                StreamKind::Grid => self.not_typed(&uploaded, LANDED_WHILE_AWAY, cx),
+                StreamKind::DirectAgent => {
+                    if !crate::drafts::append_attachment(&self.target.session, &uploaded, cx) {
+                        return Some(
+                            HostSentence::new(line_id())
+                                .host(&uploaded.name)
+                                .text(LANDED_AT)
+                                .mono(&HostText::from_host(uploaded.path.as_str()))
+                                .text(" — the draft")
+                                .when_some(title, |line, title| line.text(" in ").host(title))
+                                .text(" has no room for another attachment"),
+                        );
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Keep a published file within reach when the owner can't safely insert its path, including
@@ -1385,66 +1645,82 @@ impl Attachments {
         self.scroll.scroll_to_bottom();
     }
 
-    /// The terminal is going away (retired with its window's connection, or dropped): stop the running upload, which
-    /// abandons its request, and leave the original upload facts for the still-open terminal or the notice center.
-    /// Already-shown failures and paths wait for the session's next terminal. A refusal was specific to this terminal.
-    /// Once only; nothing starts afterwards.
-    ///
-    /// Recordings are in neither. They upload without this queue, also those still waiting their turn, and then wait at
-    /// their session's bar.
-    pub(crate) fn hand_over(&mut self, cx: &mut App) {
-        if std::mem::replace(&mut self.retired, true) {
-            return;
-        }
-        let lines: Vec<Line> = self
-            .lines
-            .drain(..)
-            .filter(|line| !matches!(line.kind, LineKind::Refusal))
-            .collect();
-        let mut queued = Vec::new();
-        for waiting in self.queue.drain(..) {
-            match waiting.source {
+    /// Leave the holder to finish recordings without this view. Reset has already taken back queued
+    /// recordings and Quit leaves them for next launch. Neither starts an unattended request.
+    fn release_recordings(&mut self, cx: &mut App) {
+        self.queue.retain_mut(|waiting| {
+            match &waiting.source {
                 Source::Recording(prompt) => {
                     // A reset has already taken this Send back (`recordings::cut_uploads`).
                     if recordings::uploading(prompt.recording, cx) {
                         recordings::upload_unattended(
                             prompt.recording,
-                            waiting.filename,
+                            std::mem::take(&mut waiting.filename),
                             self.transfers.clone(),
                             prompt.left,
                             cx,
                         );
                     }
+                    false
                 }
-                Source::File(_) | Source::Bytes(_) => queued.push(waiting),
+                Source::File(_) | Source::Bytes(_) => true,
             }
-        }
+        });
         if let Some(Running {
             work: Work::Recording { prompt, .. },
             ..
         }) = &self.running
         {
             recordings::leave(prompt.recording, prompt.left, cx);
+            self.running = None;
+        }
+    }
+
+    /// Losing the target or resetting the UI session ends its queue once, including any running request.
+    /// A switch calls [`Self::detach_view`] instead. On Quit neither the strip nor a notice should report
+    /// the interruptions (R-W5BYY).
+    pub(crate) fn hand_over(&mut self, cx: &mut App) {
+        if std::mem::replace(&mut self.retired, true) {
+            return;
+        }
+        self.attached_view = None;
+        self.shown = false;
+        self.unregister(cx);
+        self.release_recordings(cx);
+        if recordings::quitting(cx) {
+            self.running = None;
+            self.queue.clear();
+            return;
         }
         let interrupted: Vec<_> = self
             .running
             .take()
-            .filter(|running| matches!(running.work, Work::File { .. }))
             .map(|running| Interrupted {
                 name: running.name,
                 title: running.title,
                 sent: running.sent,
             })
             .into_iter()
-            .chain(queued.into_iter().map(|queued| Interrupted {
+            .chain(self.queue.drain(..).map(|queued| Interrupted {
                 name: queued.name,
                 title: queued.title,
                 sent: false,
             }))
             .collect();
+        self.carry(interrupted, cx);
+    }
+
+    /// Keep failures and paths for the next strip, alongside interruptions still owed a first report.
+    /// A refusal described only the view that has just gone.
+    fn carry(&mut self, interrupted: Vec<Interrupted>, cx: &mut App) {
+        let lines: Vec<Line> = self
+            .lines
+            .drain(..)
+            .filter(|line| !matches!(line.kind, LineKind::Refusal))
+            .collect();
         if !lines.is_empty() || !interrupted.is_empty() {
             let carried = cx.default_global::<Carried>();
-            let entry = carried.0.entry(self.session.clone()).or_default();
+            let entry = carried.0.entry(self.target.session.clone()).or_default();
             entry.lines.extend(lines);
             entry.interrupted.extend(interrupted);
         }
@@ -1454,10 +1730,10 @@ impl Attachments {
     /// report an interruption for the first time. Read first because updating the global notifies its observers.
     pub(super) fn take_carried(&mut self, shown: bool, cx: &mut Context<Self>) {
         let can_report =
-            shown && local_state::selected(cx).as_deref() == Some(self.session.as_str());
+            shown && local_state::selected(cx).as_deref() == Some(self.target.session.as_str());
         let waiting = cx
             .try_global::<Carried>()
-            .and_then(|carried| carried.0.get(&self.session))
+            .and_then(|carried| carried.0.get(&self.target.session))
             .is_some_and(|entry| {
                 !entry.lines.is_empty() || (can_report && !entry.interrupted.is_empty())
             });
@@ -1465,7 +1741,7 @@ impl Attachments {
             return;
         }
         let carried = cx.default_global::<Carried>();
-        let Some(entry) = carried.0.get_mut(&self.session) else {
+        let Some(entry) = carried.0.get_mut(&self.target.session) else {
             return;
         };
         let lines = std::mem::take(&mut entry.lines);
@@ -1476,7 +1752,7 @@ impl Attachments {
             Vec::new()
         };
         if entry.is_empty() {
-            carried.0.remove(&self.session);
+            carried.0.remove(&self.target.session);
         }
         // Renumber in the receiving queue. Its outstanding offers predate these lines.
         for line in lines {
@@ -1491,9 +1767,8 @@ impl Attachments {
         cx.notify();
     }
 
-    /// What the strip's first line says: the upload running, by name, or how many are running and waiting. Recordings
-    /// have their own line on the bar.
-    fn busy(&self) -> Option<HostSentence> {
+    /// Exactly the uploads the UI session keeps alive. Recordings have their own holder and status bar.
+    fn files(&self) -> impl Iterator<Item = &HostText> {
         let running = self
             .running
             .iter()
@@ -1504,7 +1779,12 @@ impl Attachments {
             .iter()
             .filter(|queued| queued.source.recording().is_none())
             .map(|queued| &queued.name);
-        let mut files = running.chain(waiting);
+        running.chain(waiting)
+    }
+
+    /// What the strip's first line says: the upload running, by name, or how many are running and waiting.
+    fn busy(&self) -> Option<HostSentence> {
+        let mut files = self.files();
         let first = files.next()?;
         let line = HostSentence::new(("terminal-attachment-busy", 0usize));
         Some(match files.count() {
@@ -1543,7 +1823,7 @@ impl Attachments {
     /// Snapshot the messages together with the actions for this frame. The scroll position and hit area belong to
     /// the terminal or chat and must survive a redraw.
     fn strip(&self, place: Place, owner: Option<WeakEntity<Self>>) -> Option<Strip> {
-        self.shown().then(|| Strip {
+        self.has_strip().then(|| Strip {
             busy: self.busy(),
             lines: self.lines.clone(),
             scroll: self.scroll.clone(),
@@ -1555,8 +1835,8 @@ impl Attachments {
 
     /// Whether there is anything to say, so that the owner draws a strip. A recording that uploads isn't: its own bar
     /// reports it, and a strip for it would be an empty box over the terminal.
-    fn shown(&self) -> bool {
-        self.busy().is_some() || !self.lines.is_empty()
+    fn has_strip(&self) -> bool {
+        self.files().next().is_some() || !self.lines.is_empty()
     }
 
     /// Whether a wheel turn at `position` (window coordinates) is the strip's rather than the terminal's under it: over
@@ -1573,7 +1853,7 @@ impl Attachments {
     /// The bounds are the ones the strip was last drawn at, kept for as long as this lives, so they
     /// count only while a strip is shown.
     pub(crate) fn covers(&self, position: Point<Pixels>) -> bool {
-        self.shown() && self.bounds.get().contains(&position)
+        self.has_strip() && self.bounds.get().contains(&position)
     }
 
     /// The strip's scroll state, for tests that check what it shows.
@@ -1605,19 +1885,29 @@ pub(crate) fn failure_reason(error: &TransferError) -> String {
     }
 }
 
-/// The line for an upload of `name` that failed with `error`: the old `FAILED_TEXT`, with the reason drawn as the helm's
-/// own words, escaped (they may come from another machine), and the ending saying what became of the file.
-fn failure_line(name: &HostText, error: &TransferError) -> HostSentence {
-    let ending = match error.upload_outcome() {
+/// The host may have kept the file even when nothing reached the draft or terminal. Say both, keeping the
+/// helm's reason escaped and naming the destination when this is a notice (R-632BV, R-V5WP6).
+fn failure_line(
+    name: &HostText,
+    title: Option<&HostText>,
+    kind: StreamKind,
+    error: &TransferError,
+) -> HostSentence {
+    let publication = match error.upload_outcome() {
         UploadOutcome::NotPublished => NOT_ATTACHED_TEXT,
         UploadOutcome::Unknown => UNKNOWN_TEXT,
     };
     HostSentence::new(line_id())
         .text("Attaching ")
         .host(name)
+        .when_some(title, |line, title| line.text(" to ").host(title))
         .text(" failed: ")
         .host(&HostText::from_host(failure_reason(error)))
-        .text(ending)
+        .text(publication)
+        .text(match kind {
+            StreamKind::Grid => ", and no path was inserted",
+            StreamKind::DirectAgent => ", and nothing was added to the draft",
+        })
 }
 
 /// The line for an upload of `name` its terminal's going away cut off, `sent` or not yet.

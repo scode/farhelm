@@ -661,6 +661,36 @@ fn a_form_found_on_coming_back_opens_at_once(cx: &mut TestAppContext) {
     }
 }
 
+/// An editor made again looks empty until the file becomes a chip. Its pending upload already counts as
+/// work, both for a waiting form's first decision and for admission of a second offer (R-YC4WY, R-PRYFD).
+#[gpui::test]
+fn a_returning_chat_counts_an_upload_before_opening_a_form(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.drop_file(&real_file());
+    let upload = h.upload(UploadSource::File(real_file()));
+    let old = h.view.downgrade();
+    h.show_other_session("s2");
+    assert!(old.upgrade().is_none());
+    h.remount();
+    h.choose();
+    assert!(h.editor_focused());
+    assert_eq!(h.draft_text(), "");
+    assert!(!upload.abandoned());
+    h.attach(asking(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![coffee("q1")],
+    ));
+    assert!(h.has_element(ANSWER_ID));
+    assert!(!h.dock_drawn());
+    h.drop_files(&vec![real_file(); 32]);
+    h.assert_attachment_note("32 files not attached. 31/32 slots free.");
+    upload.answer(Ok("/srv/up/file".into()));
+    h.present();
+    assert!(!h.dock_drawn());
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/file"]);
+    h.assert_uploads_done();
+}
+
 /// Why: looking at a shell tab isn't leaving the session, so a form that stayed a strip must not take the editor's place
 /// on the way back (R-YC4WY). Only another session makes that happen.
 ///

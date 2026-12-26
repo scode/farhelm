@@ -55,7 +55,8 @@
 //! What it shares with the drafts above is the lifetime rule. The text, what Enter does with it and the
 //! attachments all outlive the editor's view for as long as the UI session does (R-F8PMQ). A view the
 //! session pane makes again (a session reopened, a surface rebuilt) opens on the
-//! draft where the user left it. A reset drops them with the UI session (R-PFA82), because the store remembers which UI
+//! draft where the user left it, including files that finished uploading while there was no editor
+//! ([`append_attachment`]). A reset drops them with the UI session (R-PFA82), because the store remembers which UI
 //! session its drafts belong to and forgets them all when another one asks.
 //!
 //! Up can also reach text that neither the draft nor the transcript holds. The same store keeps those entries
@@ -541,6 +542,24 @@ pub(crate) fn keep_prompt(session: &str, draft: PromptDraft, cx: &mut App) {
     } else {
         drafts.drafts.insert(session.to_owned(), draft);
     }
+}
+
+/// A file finished while there was no editor to take it. Append the chip so the recordings' attachment indices
+/// still name the same files (R-04EA0). A slot was reserved on admission, but if the draft is full the caller
+/// must report that the file reached the host without making it into the draft.
+pub(crate) fn append_attachment(
+    session: &str,
+    uploaded: &crate::terminal::attachments::Uploaded,
+    cx: &mut App,
+) -> bool {
+    let draft = current(cx).drafts.entry(session.to_owned()).or_default();
+    if draft.attachments.len() >= farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS {
+        return false;
+    }
+    draft
+        .attachments
+        .push((uploaded.name().clone(), uploaded.path().to_owned()));
+    true
 }
 
 /// Session `session`'s kept prompt draft, if the current UI session kept one.
