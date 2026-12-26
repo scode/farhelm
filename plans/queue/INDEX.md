@@ -13,7 +13,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight a5080c] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
 - [in-flight aa3cb9] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
 - [pending] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
-- [complete] `interrupt-jobs.md` — Explain which commands Stop can end.
+- [landing 3b326c] `interrupt-jobs.md` — Explain which commands Stop can end.
 - [complete] `suspend-limits.md` — Explain what survives a host reboot.
 - [complete] `restart-jobs.md` — Explain which jobs Restart can end.
 - [complete] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
