@@ -1195,6 +1195,7 @@ fn a_batch_restarts_one_session_per_host_at_a_time_and_each_row_shows_its_wait(
 /// Why this matters: R-87FAP: "Each refused row gets the ordinary action-specific not-started message", and a busy row
 /// must not hold up the rest. Specified: with b's Rename in flight and a and b exited and marked, a press sends a's
 /// Restart alone, and b's row says "Restart: not started, another operation was in progress. Try again."
+/// A busy refusal counts towards the batch, so both marks clear when a finishes.
 #[gpui::test]
 fn a_busy_row_says_it_was_not_started_and_the_rest_go_on(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (ended("b"), 0)], false));
@@ -1203,14 +1204,19 @@ fn a_busy_row_says_it_was_not_started_and_the_rest_go_on(cx: &mut TestAppContext
     let rename = fake.commands();
     assert_eq!(rename.len(), 1, "the premise: b's Rename is in flight");
     mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(markers(cx), ["a", "b"]);
     test_support::click(cx, START_ID);
     test_support::settle(cx);
-    let sent: Vec<FakeCommand> = fake.commands().into_iter().filter(starts).collect();
-    assert_eq!(paths(&sent), ["/api/sessions/a/restart"]);
     assert_eq!(
         label_of(cx, "session-outcome-b").as_deref(),
         Some("Restart: not started, another operation was in progress. Try again.")
     );
+    fake.reply(rename[0].id, 200, None);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/a/restart"]);
+    fake.reply(sent[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(markers(cx).is_empty());
 }
 
 /// Why this matters: a suspended, stopped or changing environment withholds the supervisor's lifecycle verbs, so the
@@ -1413,7 +1419,7 @@ fn restart_replace_waits_for_a_host_change(cx: &mut TestAppContext) {
 /// then must not start a session while the registry changes, and must say why. This is the turn-time check, which the
 /// busy button alone cannot show. Specified: with a and b exited on one host and marked, a press sends a's Restart;
 /// then Add host's probe goes out; once a's Restart is answered, b sends nothing and its row says "Restart: Wait for
-/// the host change to finish".
+/// the host change to finish". Both marks clear even though the batch never sent b's request.
 #[gpui::test]
 fn a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (ended("b"), 0)], false));
@@ -1427,6 +1433,7 @@ fn a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting(cx: &mu
     test_support::settle(cx);
     let probe = fake.commands();
     assert_eq!(probe.len(), 1, "the premise: the probe went out");
+    assert_eq!(markers(cx), ["a", "b"]);
 
     fake.reply(first[0].id, 200, Some(json!({})));
     test_support::settle(cx);
@@ -1438,6 +1445,7 @@ fn a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting(cx: &mu
         label_of(cx, "session-outcome-b").as_deref(),
         Some("Restart: Wait for the host change to finish")
     );
+    assert!(markers(cx).is_empty());
 }
 
 /// Why this matters: a row waits for its host's turn after the press, and what it would get is frozen from the bar the
@@ -1445,7 +1453,7 @@ fn a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting(cx: &mu
 /// frozen request would act on a state the user never saw, and a Replace's guard refusal would leave two sessions.
 /// Specified: with a exited and resumable and b exited and not resumable, both on one host and marked, a press sends
 /// a's Restart; b then lists a terminal tab; once a's Restart is answered, b sends nothing and its row says
-/// [`CHANGED_WHILE_WAITING`]'s line.
+/// [`CHANGED_WHILE_WAITING`]'s line. Only b stays marked for another try, even though the press never asked.
 #[gpui::test]
 fn a_row_that_changes_while_it_waits_is_not_sent(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -1454,6 +1462,7 @@ fn a_row_that_changes_while_it_waits_is_not_sent(cx: &mut TestAppContext) {
     );
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(markers(cx), ["a", "b"]);
     test_support::click(cx, START_ID);
     test_support::settle(cx);
     let first = settle_queries(&mut fake);
@@ -1472,14 +1481,61 @@ fn a_row_that_changes_while_it_waits_is_not_sent(cx: &mut TestAppContext) {
         label_of(cx, "session-outcome-b").as_deref(),
         Some(format!("Replace: {CHANGED_WHILE_WAITING}").as_str())
     );
+    assert_eq!(markers(cx), ["b"]);
+}
+
+/// Confirm a Replace of b with an open tab, then let it become resumable while waiting behind a. The answer
+/// authorized neither a Restart of b nor discarding its newly available conversation. The same skip must respect
+/// both the original marks and a newer choice made before the batch finishes.
+fn change_after_confirmation(cx: &mut TestAppContext, unmark_b: bool) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(ended("a"), 0), (unresumable("b"), 1)], false),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_eq!(listed(cx), ["a", "b"]);
+    assert!(settle_queries(&mut fake).is_empty());
+    confirm(cx);
+    let first = settle_queries(&mut fake);
+    assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
+    assert_eq!(markers(cx), ["a", "b"]);
+    if unmark_b {
+        click_with(cx, "session-row-b", ctrl());
+        assert_eq!(markers(cx), ["a"]);
+    }
+    push(&mut fake, &["a", "b"], &[(ended("b"), 1)], cx);
+    fake.reply(first[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(!fake.commands().iter().any(starts));
+    assert_eq!(
+        label_of(cx, "session-outcome-b"),
+        Some(format!("Replace: {CHANGED_WHILE_WAITING}"))
+    );
+    assert_eq!(markers(cx), if unmark_b { ["a"] } else { ["b"] });
+}
+
+/// The user can retry just the session skipped after Confirm. Its sibling already restarted and loses its mark.
+#[gpui::test]
+fn a_session_skipped_after_confirmation_stays_marked(cx: &mut TestAppContext) {
+    change_after_confirmation(cx, false);
+}
+
+/// Unmarking the waiting session takes precedence over the batch. The skip must neither restore that mark nor
+/// clear the one the user left on the session that restarted.
+#[gpui::test]
+fn a_waiting_skip_preserves_a_newer_selection(cx: &mut TestAppContext) {
+    change_after_confirmation(cx, true);
 }
 
 /// With a and b on one host and a's Restart in flight, b's row changes from `before` to `after`, another run whose
-/// Restart would carry the same request. Once a is answered, b must send nothing and say why.
+/// Restart would carry the same request. Once a is answered, b must send nothing, say why and stay marked for retry.
 fn a_newer_run_is_not_restarted(before: Fixture, after: Fixture, cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (before, 0)], false));
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(markers(cx), ["a", "b"]);
     press(cx);
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/restart"], "the premise");
@@ -1491,6 +1547,7 @@ fn a_newer_run_is_not_restarted(before: Fixture, after: Fixture, cx: &mut TestAp
         label_of(cx, "session-outcome-b"),
         Some(format!("Restart: {CHANGED_WHILE_WAITING}"))
     );
+    assert_eq!(markers(cx), ["b"]);
 }
 
 /// Why this matters: a Restart names no run, so neither its request nor the host's check would notice that the failed
