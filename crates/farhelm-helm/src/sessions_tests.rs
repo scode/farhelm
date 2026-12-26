@@ -2409,7 +2409,109 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
         outcome.notice.as_deref(),
         Some("terminal tab t1 could not be closed")
     );
+    assert_feed_stays_empty(&harness, "a timely Stop's notice").await;
     peer.await.unwrap();
+}
+
+/// The timeout told the user that Stop was still running, so by the time a tab
+/// turns out not to close, nobody is waiting for the reply that says so. Without
+/// a notice the tab's program would go on running unseen (R-PHXYW).
+///
+/// Specified: when Stop's answer names a tab after the 504, the feed gains an
+/// unread notice under the session's host that says that Stop finished without
+/// doing all of it, with the session's title and the supervisor's words. It has
+/// a key of its own, so it can't replace a Delete's notice for the session.
+#[farhelm_testtrace::test]
+async fn a_late_stop_keeps_its_tab_notice_in_the_feed() {
+    use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem, NoticeContent};
+
+    const DETAIL: &str = "The agent stopped, but some terminal tabs could not be closed: t1";
+    let mut late = LateOperation::begin_held(Held::Stop).await;
+    let notice = late
+        .notice_once_ended(|late| {
+            late.answer(|req_id| farhelm_proto::ControlMsg::SessionStopped {
+                req_id,
+                notice: Some(DETAIL.into()),
+            });
+        })
+        .await;
+    assert_eq!(notice.host, Some(late.host));
+    assert!(!notice.read && !notice.resolved);
+    assert_eq!(
+        notice.content,
+        NoticeContent::LateDelete {
+            detail: DETAIL.into(),
+            problem: Some(LateProblem {
+                action: LateAction::Stop,
+                outcome: LateOutcome::Partial,
+                session_title: LateOperation::TITLE.into(),
+            }),
+        }
+    );
+    assert_eq!(late.condition_key(notice.id), "stop-problem:sess-1");
+    late.finish().await;
+}
+
+/// A window whose connection resets during the wait gets no reply at all, so the
+/// bell is the only place left to say that a tab's program still runs. Stop's own
+/// task survives that window, but what saves the notice is the request's handler,
+/// which has to survive it too (R-S6GA7, R-068V0).
+///
+/// Specified: when the caller of a Stop goes away before the reply bound and
+/// Stop's answer after the bound names a tab, the feed gains the same notice as
+/// when the caller had stayed.
+#[farhelm_testtrace::test]
+async fn a_late_stop_whose_caller_left_keeps_its_tab_notice() {
+    use farhelm_proto::notices::{LateAction, NoticeContent};
+
+    let mut late = LateOperation::begin_abandoned(Held::Stop).await;
+    let notice = late
+        .notice_once_ended(|late| {
+            late.answer(|req_id| farhelm_proto::ControlMsg::SessionStopped {
+                req_id,
+                notice: Some("tab t1 stayed open".into()),
+            });
+        })
+        .await;
+    let NoticeContent::LateDelete {
+        detail,
+        problem: Some(problem),
+    } = notice.content
+    else {
+        panic!("expected a late notice, got {:?}", notice.content);
+    };
+    assert_eq!(detail, "tab t1 stayed open");
+    assert_eq!(problem.action, LateAction::Stop);
+    late.finish().await;
+}
+
+/// A Stop that closed every tab leaves nothing to say, however long it took, so
+/// a notice would only be noise (R-068V0).
+///
+/// Specified: when Stop's answer after the 504 names no tab, the Stop ends and
+/// the feed stays empty.
+#[farhelm_testtrace::test]
+async fn a_late_stop_that_closed_every_tab_adds_nothing_to_the_feed() {
+    let mut late = LateOperation::begin_held(Held::Stop).await;
+    assert_eq!(
+        late.running(),
+        1,
+        "premise: the Stop still runs after its reply"
+    );
+    late.answer(|req_id| farhelm_proto::ControlMsg::SessionStopped {
+        req_id,
+        notice: None,
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while late.running() > 0 {
+            // sleep-ok: polling interval, bounded by the timeout around it.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the supervisor's answer ends the Stop");
+    assert_feed_stays_empty(&late.harness, "a Stop that closed every tab").await;
+    late.finish().await;
 }
 
 /// A failed protocol session may have left a live agent. Stop must
@@ -2696,7 +2798,7 @@ async fn a_late_delete_keeps_its_checkout_notice_in_the_feed() {
 /// Delete answers after the helm already returned a 504.
 async fn assert_late_checkout_notice(method: &'static str) {
     let detail = "The managed checkout at /work/late-1 was not archived";
-    let mut late = LateRemoval::begin(method).await;
+    let mut late = LateOperation::begin(method).await;
     let notice = late
         .notice_once_ended(|late| {
             late.answer(move |req_id| farhelm_proto::ControlMsg::SessionDeleted {
@@ -2714,16 +2816,7 @@ async fn assert_late_checkout_notice(method: &'static str) {
         }
     );
     assert!(!notice.read && !notice.resolved);
-    let db = late.harness.store.connection_for_test();
-    let key: String = db
-        .lock()
-        .query_row(
-            "SELECT condition_key FROM notices WHERE id = ?1",
-            [notice.id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(key, "sess-1");
+    assert_eq!(late.condition_key(notice.id), "sess-1");
     late.finish().await;
 }
 
@@ -2746,7 +2839,7 @@ async fn a_late_delete_or_replace_failure_reaches_the_feed() {
         ("DELETE", LateAction::Delete),
         ("POST", LateAction::Replace),
     ] {
-        let mut late = LateRemoval::begin(method).await;
+        let mut late = LateOperation::begin(method).await;
         let notice = late
             .notice_once_ended(|late| {
                 late.answer(|req_id| farhelm_proto::ControlMsg::Error {
@@ -2771,7 +2864,7 @@ async fn a_late_delete_or_replace_failure_reaches_the_feed() {
             (action, LateOutcome::Failed),
             "{method}: {detail}"
         );
-        assert_eq!(problem.session_title, LateRemoval::TITLE);
+        assert_eq!(problem.session_title, LateOperation::TITLE);
         assert!(detail.contains(REASON), "{method}: {detail}");
         if method == "POST" {
             assert!(
@@ -2795,8 +2888,8 @@ async fn a_late_delete_or_replace_failure_reaches_the_feed() {
 async fn a_late_replace_of_a_session_gone_before_its_create_reaches_the_feed() {
     use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
 
-    let mut late = LateRemoval::begin_held(Held::SourceRead).await;
-    let notice = late.notice_once_ended(LateRemoval::release_list).await;
+    let mut late = LateOperation::begin_held(Held::SourceRead).await;
+    let notice = late.notice_once_ended(LateOperation::release_list).await;
     let NoticeContent::LateDelete {
         detail,
         problem: Some(problem),
@@ -2809,7 +2902,7 @@ async fn a_late_replace_of_a_session_gone_before_its_create_reaches_the_feed() {
         (LateAction::Replace, LateOutcome::Failed),
         "{detail}"
     );
-    assert_eq!(problem.session_title, LateRemoval::TITLE);
+    assert_eq!(problem.session_title, LateOperation::TITLE);
     assert!(detail.contains("there is nothing to replace"), "{detail}");
     late.finish().await;
 }
@@ -2825,7 +2918,7 @@ async fn a_late_replace_of_a_session_gone_before_its_create_reaches_the_feed() {
 /// holds none of them raw.
 #[farhelm_testtrace::test]
 async fn a_late_refusals_log_entry_escapes_the_supervisors_words() {
-    let mut late = LateRemoval::begin("DELETE").await;
+    let mut late = LateOperation::begin("DELETE").await;
     late.notice_once_ended(|late| {
         late.answer(|req_id| farhelm_proto::ControlMsg::Error {
             req_id,
@@ -2863,7 +2956,7 @@ async fn a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed() {
         ("DELETE", LateAction::Delete),
         ("POST", LateAction::Replace),
     ] {
-        let mut late = LateRemoval::begin(method).await;
+        let mut late = LateOperation::begin(method).await;
         let notice = late
             .notice_once_ended(|late| late.harness.fleet.kill_connection(late.host))
             .await;
@@ -2879,7 +2972,7 @@ async fn a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed() {
             (action, LateOutcome::Unconfirmed),
             "{method}: {detail}"
         );
-        assert_eq!(problem.session_title, LateRemoval::TITLE);
+        assert_eq!(problem.session_title, LateOperation::TITLE);
         if method == "POST" {
             assert!(
                 detail.contains("unknown") && !detail.contains("both sessions still exist"),
@@ -2903,7 +2996,7 @@ async fn a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed() {
 async fn a_late_replace_that_lost_its_creates_answer_says_what_may_exist() {
     use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
 
-    let mut late = LateRemoval::begin_held(Held::Create).await;
+    let mut late = LateOperation::begin_held(Held::Create).await;
     let notice = late
         .notice_once_ended(|late| late.harness.fleet.kill_connection(late.host))
         .await;
@@ -2919,7 +3012,7 @@ async fn a_late_replace_that_lost_its_creates_answer_says_what_may_exist() {
         (LateAction::Replace, LateOutcome::Unconfirmed),
         "{detail}"
     );
-    assert_eq!(problem.session_title, LateRemoval::TITLE);
+    assert_eq!(problem.session_title, LateOperation::TITLE);
     assert_eq!(
         detail,
         "The original session sess-1 was not removed, but its replacement may have started. Check \
@@ -2995,7 +3088,7 @@ async fn a_late_replace_of_a_session_gone_by_its_removal_adds_nothing_to_the_fee
 /// (`"POST"`) with not-found, wait until the operation is over, and require the
 /// feed to stay empty.
 async fn assert_late_not_found_adds_nothing(method: &'static str) {
-    let mut late = LateRemoval::begin(method).await;
+    let mut late = LateOperation::begin(method).await;
     let key = store::SessionKey::new(late.host, "sess-1");
     let deleting = || late.harness.state.approvals.session_is_being_deleted(&key);
     assert!(
@@ -3161,10 +3254,10 @@ async fn assert_feed_stays_empty(harness: &rest_harness::Harness, what: &str) {
     assert!(notices.is_empty(), "{what}: {notices:?}");
 }
 
-/// Builds the supervisor's reply to a held removal from its request ID.
-type RemovalAnswer = Box<dyn FnOnce(u64) -> farhelm_proto::ControlMsg + Send>;
+/// Builds the supervisor's reply to a held removal or Stop from its request ID.
+type HeldAnswer = Box<dyn FnOnce(u64) -> farhelm_proto::ControlMsg + Send>;
 
-/// Which request of a Delete or Replace a [`LateRemoval`]'s host leaves
+/// Which request of a Delete, Replace or Stop a [`LateOperation`]'s host leaves
 /// unanswered.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Held {
@@ -3176,9 +3269,11 @@ enum Held {
     /// without the original, which an agent's Delete could have done while the
     /// helm still listed it.
     SourceRead,
+    /// The `StopSession` of a plain Stop.
+    Stop,
 }
 
-/// A Delete of `sess-1`, or a Replace with of it, whose host reply bound has
+/// A Delete, a Replace with or a Stop of `sess-1` whose host reply bound has
 /// passed while the host still holds one of its requests ([`Held`]): the state in
 /// which whatever the operation ends with can no longer reach its client. The
 /// clock runs again, and the supervisor's side stays connected until
@@ -3187,17 +3282,17 @@ enum Held {
 /// The helm has already forgotten the session. So an ordinary cache wake cannot
 /// stand in for a notice's own wake of the feed, and a notice can name the
 /// session only by what was read when the request began.
-struct LateRemoval {
+struct LateOperation {
     harness: rest_harness::Harness,
     host: store::HostId,
-    reply: Option<tokio::sync::oneshot::Sender<RemovalAnswer>>,
+    reply: Option<tokio::sync::oneshot::Sender<HeldAnswer>>,
     /// Lets the held list go. Only with [`Held::SourceRead`].
     list: Option<tokio::sync::oneshot::Sender<()>>,
     close: tokio::sync::oneshot::Sender<()>,
     peer: tokio::task::JoinHandle<()>,
 }
 
-impl LateRemoval {
+impl LateOperation {
     /// The session's title, unlike its ID so that a notice naming only the ID
     /// is told apart.
     const TITLE: &'static str = "Fix the flaky build";
@@ -3210,27 +3305,51 @@ impl LateRemoval {
     }
 
     /// [`Self::begin`] with `held` the request that the host keeps. Only a held
-    /// removal can be [answered](Self::answer). A held create can only be lost,
-    /// and a held list can only be [let go](Self::release_list).
+    /// removal or Stop can be [answered](Self::answer). A held create can only be
+    /// lost, and a held list can only be [let go](Self::release_list).
     async fn begin_held(held_request: Held) -> Self {
+        Self::begin_with(held_request, false).await
+    }
+
+    /// [`Self::begin_held`] for a caller that goes away while the host holds the
+    /// request, as when a window's connection resets, so nobody sees the 504. The
+    /// bound has passed all the same.
+    async fn begin_abandoned(held_request: Held) -> Self {
+        Self::begin_with(held_request, true).await
+    }
+
+    /// The body of [`Self::begin_held`] and, when `caller_leaves`, of
+    /// [`Self::begin_abandoned`].
+    async fn begin_with(held_request: Held, caller_leaves: bool) -> Self {
         use farhelm_proto::ControlMsg;
         use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
         use tower::ServiceExt;
 
         let method = match held_request {
             Held::Removal(method) => method,
-            Held::Create | Held::SourceRead => "POST",
+            Held::Create | Held::SourceRead | Held::Stop => "POST",
         };
-        let (path, body) = match method {
-            "DELETE" => ("/api/sessions/sess-1", ""),
+        let stop = held_request == Held::Stop;
+        let (path, body, promise) = match held_request {
+            Held::Removal("DELETE") => (
+                "/api/sessions/sess-1",
+                "",
+                "fails or can't be confirmed, Notifications will say why",
+            ),
+            Held::Stop => (
+                "/api/sessions/sess-1/stop",
+                "",
+                "Notifications will name any terminal tab that can't be closed",
+            ),
             _ => (
                 "/api/sessions/sess-1/replace",
                 r#"{"with":{"cwd":"/sess-1","command":{"command":"sh","yolo":false}}}"#,
+                "fails or can't be confirmed, Notifications will say why",
             ),
         };
         let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
         let (request_held, seen) = tokio::sync::oneshot::channel();
-        let (reply, held) = tokio::sync::oneshot::channel::<RemovalAnswer>();
+        let (reply, held) = tokio::sync::oneshot::channel::<HeldAnswer>();
         let (close, closed) = tokio::sync::oneshot::channel::<()>();
         let peer = tokio::spawn(async move {
             let (r, w) = tokio::io::split(peer_side);
@@ -3247,7 +3366,7 @@ impl LateRemoval {
                     _ = closed => return,
                 }
             }
-            if method == "POST" {
+            if method == "POST" && !stop {
                 let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
                 let ControlMsg::CreateSession { req_id, cwd, .. } = request else {
                     panic!("expected replacement create, got {request:?}");
@@ -3266,11 +3385,14 @@ impl LateRemoval {
                     .unwrap();
             }
             let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
-            let ControlMsg::DeleteSession {
-                req_id, session_id, ..
-            } = request
-            else {
-                panic!("expected DeleteSession, got {request:?}");
+            let (req_id, session_id) = match request {
+                ControlMsg::DeleteSession {
+                    req_id, session_id, ..
+                } if !stop => (req_id, session_id),
+                ControlMsg::StopSession {
+                    req_id, session_id, ..
+                } if stop => (req_id, session_id),
+                other => panic!("expected the operation's last request, got {other:?}"),
             };
             assert_eq!(session_id, "sess-1");
             request_held.send(()).unwrap();
@@ -3313,23 +3435,31 @@ impl LateRemoval {
                 .await
                 .expect("the supervisor fixture received the request it holds");
         }
-        let (response, waited) = rest_harness::within_reply_bound(waiting).await.unwrap();
-        rest_harness::assert_answered_at_reply_bound(waited, "the operation's reply");
-        assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
-        assert!(
-            !says_the_replacement_exists(response.headers()),
-            "the bound answers before the operation says how far it got"
-        );
-        let body = axum::body::to_bytes(response.into_body(), 8 * 1024)
-            .await
-            .unwrap();
-        let timed_out = String::from_utf8_lossy(&body);
-        assert!(
-            timed_out.contains("fails or can't be confirmed, Notifications will say why"),
-            "{timed_out}"
-        );
+        if caller_leaves {
+            // Dropping the request's future is what the server does to a caller
+            // that is gone. The paused clock then runs past the bound.
+            waiting.abort();
+            assert!(waiting.await.is_err_and(|ended| ended.is_cancelled()));
+            // sleep-ok: virtual time, to pass the bound that nobody waits out.
+            tokio::time::sleep(crate::sessions::HOST_REPLY_BOUND + Duration::from_secs(1)).await;
+        } else {
+            let (response, waited) = rest_harness::within_reply_bound(waiting).await.unwrap();
+            rest_harness::assert_answered_at_reply_bound(waited, "the operation's reply");
+            assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
+            assert!(
+                !says_the_replacement_exists(response.headers()),
+                "the bound answers before the operation says how far it got"
+            );
+            let body = axum::body::to_bytes(response.into_body(), 8 * 1024)
+                .await
+                .unwrap();
+            let timed_out = String::from_utf8_lossy(&body);
+            assert!(timed_out.contains(promise), "{timed_out}");
+        }
         tokio::time::resume();
 
+        // Another client's Delete could do this to a Stop's session too. Leaving
+        // that session listed would let its change of status wake the feed.
         harness
             .fleet
             .edit(host, |script| script.sessions.retain(|s| s.id != "sess-1"));
@@ -3355,13 +3485,36 @@ impl LateRemoval {
         list.send(()).expect("the host still waits to send it");
     }
 
-    /// Let the supervisor answer the held removal.
+    /// Let the supervisor answer the held removal or Stop.
     fn answer(&mut self, answer: impl FnOnce(u64) -> farhelm_proto::ControlMsg + Send + 'static) {
-        let reply = self.reply.take().expect("the removal is answered once");
+        let reply = self.reply.take().expect("the request is answered once");
         assert!(
             reply.send(Box::new(answer)).is_ok(),
-            "the supervisor fixture still holds the removal"
+            "the supervisor fixture still holds the request"
         );
+    }
+
+    /// How many operations the helm still has running on the host.
+    fn running(&self) -> usize {
+        self.harness
+            .manager
+            .activity()
+            .snapshot(self.host)
+            .in_flight
+    }
+
+    /// The key that a saved notice is replaced under, which no route serves.
+    fn condition_key(&self, notice: i64) -> String {
+        self.harness
+            .store
+            .connection_for_test()
+            .lock()
+            .query_row(
+                "SELECT condition_key FROM notices WHERE id = ?1",
+                [notice],
+                |row| row.get(0),
+            )
+            .unwrap()
     }
 
     /// End the operation with `end` and return the notice that this puts in the

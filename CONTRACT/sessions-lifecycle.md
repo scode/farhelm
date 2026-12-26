@@ -27,7 +27,7 @@ the environments-sandbox-sessions and environments-containers parts.
   or Clone on it is refused; opening it stays possible, even while its Delete is pending.
 - R-FYHV7: Lifecycle actions and their results survive switching sessions; a failure or partial result shows on the
   source row and at the top when reopened (past the reply deadline, the failure or cleanup notice of a Replace or of one
-  session's Delete shows in the notices bell instead).
+  session's Delete, and a plain Stop's notice of tabs it could not close, show in the notices bell instead).
 - R-RZT7J: A view opened during a Stop or Restart observes that operation's completion, including any terminal refresh
   or reattachment it needs.
 - R-WPQ75: A completed Replace opens its replacement only if the source is still selected; otherwise the user stays
@@ -54,7 +54,7 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-94YRK: With tabs open, Stop asks "Stop the agent and close N terminal tabs?" (or names the remaining tabs if the
   program exited), unless session confirmations are skipped.
 - R-PHXYW: A tab that cannot be closed does not stop Stop from closing the others; the reply names the failed tabs and
-  the client shows that notice.
+  the client shows that notice, or, if a plain Stop in the app had already timed out, the rail's notices bell does.
 - R-CBH9A: Restart and an agent exiting on its own leave tabs running; tabs can be opened after Stop, and another Stop
   closes them too.
 - R-Y0HXW: Stop is refused, for anyone and changing nothing, on a session whose latest launch was never confirmed and
@@ -195,9 +195,10 @@ review
 
 Switching to another session does not cancel or lose a lifecycle action or its result. When the Delete of one session or
 a Replace ends after the helm's reply deadline, its failure or cleanup notice appears in the notices bell instead
-(R-CP3RF). The row keeps the message that the operation is still running until the session's next operation, a window
-reset, or the row goes. The Delete of a session in an environment leaves no such message on the row
-(`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
+(R-CP3RF), and so does the notice of a plain Stop that could not close every tab (R-PHXYW). The row keeps the message
+that the operation is still running until the session's next operation, a window reset, or the row goes. The Delete of a
+session in an environment leaves no such message on the row (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`,
+R-P529B).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_refusal_stays_on_its_own_row_whatever_another_rows_stops_do,
@@ -286,7 +287,13 @@ review
 
 ### R-PHXYW: A tab that will not close
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice, review
+The notice in the bell appears once the Stop ends, and names the host and the session as well as the tabs. Reading it
+marks it resolved, so that it can be cleared from the history. This covers the app's plain Stop, for one session or
+several. An agent's Stop answers the agent. Stop and suspend follows R-KND66 instead and puts no such notice in the
+bell.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_stop_keeps_its_tab_notice_in_the_feed, review
 
 ### R-CBH9A: Tabs outlive Restart and an agent's own exit
 

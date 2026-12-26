@@ -6,8 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A Delete or Replace that ended after its reply deadline without succeeding. Beside the notice's detail, which says
-/// why, this is what the user needs to recognize the operation, since the request that started it is long answered.
+/// A Delete, Replace or Stop that ended after its reply deadline without doing all that was asked. Beside the notice's
+/// detail, which says why, this is what the user needs to recognize the operation, since the request that started it is
+/// long answered.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct LateProblem {
     pub action: LateAction,
@@ -23,10 +24,13 @@ pub struct LateProblem {
 pub enum LateAction {
     Delete,
     Replace,
+    /// The app's plain Stop of one session. Stop and suspend reports elsewhere.
+    Stop,
 }
 
-/// How a [`LateProblem`]'s operation ended. The two are never merged: calling an unknown outcome a failure would tell
-/// the user that a session still exists when it may not.
+/// How a [`LateProblem`]'s operation ended. They are never merged: calling an unknown outcome a failure would tell the
+/// user that a session still exists when it may not, and calling a partial one a failure would tell them that nothing
+/// was done.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum LateOutcome {
@@ -34,6 +38,9 @@ pub enum LateOutcome {
     Failed,
     /// The request was sent, or may have been, and no usable answer came, so the operation may have completed.
     Unconfirmed,
+    /// The operation finished, but part of what it had to do was not done, and the detail names that part. Today that
+    /// is a Stop that could not close every tab. A Delete's own cleanup notice has no [`LateProblem`] at all.
+    Partial,
 }
 
 /// The last-known condition. Stuck trash keeps the last measured size even if a later measurement is missing.
@@ -56,10 +63,13 @@ pub enum NoticeContent {
     NewAnnouncement,
     /// A Delete reported cleanup details the user must see: one that finished after
     /// the reply deadline, or any Delete an agent asked for. Or a user's Delete or
-    /// Replace ended after that deadline without succeeding.
+    /// Replace ended after that deadline without succeeding, or a user's plain Stop
+    /// ended after it and could not close every tab. The name is from before the
+    /// other two, and saved rows hold it.
     LateDelete {
         /// The supervisor names any checkout left behind and explains other cleanup outcomes.
-        /// With a `problem`, why the operation failed or could not be confirmed instead.
+        /// With a `problem`, why the operation failed or could not be confirmed instead,
+        /// or which tabs a Stop could not close.
         detail: String,
         /// Absent when the Delete succeeded and `detail` is about its cleanup, which is
         /// also what every notice saved without this field means.

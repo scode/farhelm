@@ -82723,3 +82723,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `yyzoxwsyltzv`, bookmark
   `plan/replies-match-session-changes/02-replace-source-gone`,
   [#6713](https://github.com/scode/farhelm/pull/6713/changes).
+
+## late-stop-drops-unclosed-tab-notice.md
+
+- Outcome: `fix spec+code`
+- Assessment: A user stops a session together with its tabs on a slow computer, and Farhelm reports a timeout. If the
+  Stop then succeeds but one tab could not be closed, the user is never told which one, and the log does not say either.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. In crates/farhelm-helm/src/sessions.rs,
+  log_late_failure returns at once for a successful late reply, so the notice inside it is dropped. The comment on the
+  wait limit (~3897) says such a notice 'reaches only the log', which is untrue. Delete and Replace keep their late
+  notice (~4299, retain_late_checkout_notice). R-PHXYW promises that the reply names the failed tabs and that the client
+  shows the notice. Not verified: Not executed. Bucket: `other`. 'other' fits: a tab left running is visible in the app.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
+  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-068V0.
+- Completion criteria: Shapes: (a) deliver the late notice to the notifications bell as Delete does (~60 lines, extends
+  R-068V0); (b) only write it to the log, as the comment claims (~20 lines). About 60 lines, tests included. The rule
+  states the behavior.
+- Execution: Fixed as decided. Change `nozqmlvrzptk`, bookmark `plan/replies-match-session-changes/03-late-stop-notice`,
+  [#6714](https://github.com/scode/farhelm/pull/6714/changes).
