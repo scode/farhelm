@@ -38,7 +38,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `preserve-answer.md` — Keep focus on the answer being typed. (after `enter-in-chat.md`)
 - [pending] `quit-drafts.md` — Ask before quitting with unfinished messages. (after `ended-drafts.md`, `failed-first-message.md`, `preserve-answer.md`)
 - [complete] `confirm-trash-row.md` — Confirm permanent deletion from Trash.
-- [in-flight 3d3dfb] `confirm-old-template.md` — Confirm irreversible template deletion.
+- [complete] `confirm-old-template.md` — Confirm irreversible template deletion.
 - [in-flight 8ff0c9] `confirm-tensorlake-key.md` — Confirm clearing a saved Tensorlake key.
 - [pending] `visible-template-undo.md` — Keep Undo visible after template deletion. (after `confirm-old-template.md`)
 - [in-flight b87490] `import-losses.md` — Explain what importing settings replaces.
