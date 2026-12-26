@@ -7096,13 +7096,16 @@ impl DirectAgentView {
             tables,
             pending,
         } = self.transcript.layout();
-        // A reply gains an age when the next item arrives. That has no bearing on what the user selected or on the
-        // sentence, so normalize it on the outgoing cache before both comparisons below. Any other time belongs to
+        // Later lines of a reply can update the first row's age without changing its text. Ignore that difference
+        // for selection and sentence reuse by normalizing the outgoing cache below. Any other time belongs to
         // something that ended or changed, and then the row is another one to them. Rows below a fold are at other
         // indexes than before, and the row at one of them now has nothing to say about the row that was there.
         if let Some(old) = &mut self.cache {
             for (before, after) in old.rows.iter_mut().zip(&rows) {
-                if before.source == after.source && matches!(after.timing, Some(Timing::Reply(_))) {
+                if before.source == after.source
+                    && before.mark == Mark::Reply
+                    && after.mark == Mark::Reply
+                {
                     before.timing = after.timing;
                 }
             }
@@ -7353,7 +7356,7 @@ impl Timing {
     /// viewer's clock. A finished span has both endpoints on the host.
     ///
     /// An unfinished call has a time only while the stream is `live`. Its end reaches us through the stream, so without
-    /// one the count could run on long after the work finished. A reply is already over, so its age goes on.
+    /// one the count could run on long after the work finished. A reply dates text already received, so its age goes on.
     pub(super) fn shown(self, now: SystemTime, live: bool) -> Option<String> {
         use crate::components::elapsed_clock as clock;
         // Unix milliseconds divided by 1000 fit in i64 even for u64::MAX.

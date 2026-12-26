@@ -537,8 +537,8 @@ complete.
 
 A work group's header is made from later items than its first member: a late failure, the turn's end, a cut. Compare the
 whole derived header, with its counts, failures, marks and frozen time, so that any change to it is a changed row and
-drops a selection that covers it. Only a reply's age is left out of the comparison, since it arrives with the next item
-and says nothing new about the reply.
+drops a selection that covers it. Only a reply's age is left out of the comparison, since later lines can update it
+without changing the first line the user selected.
 
 Keep the timing metadata on the stable row. Format ages and elapsed times at draw time outside `RowCache`. A clock tick
 redraws the visible values without bumping `Transcript::generation`, changing row identity or clearing selection.

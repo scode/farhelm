@@ -50,7 +50,7 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
   visible there. A prompt on its way or queued keeps one row, which names the user's own text first (detail).
-- R-3WY57: Show the age of each completed visible reply block from its last observed text, with that instant in the
+- R-3WY57: Show the age of each visible reply block from its most recently observed text, with that instant in the
   viewer's local time on hover. Later work never makes an earlier reply younger. Show elapsed turn, tool and pending
   approval time separately, freezing each known span when it ends. Turn time includes waits and counts overlapping work
   once. Keep times the host retained on reattachment (checkpoint limits in detail), omit unknown times and never date
@@ -353,10 +353,10 @@ test:crates/gui/farhelm-gui/src/voice/tests.rs::wav_duration_counts_complete_mil
 
 ### R-3WY57: Reply age and elapsed work
 
-A reply can be complete while the turn is still open (R-7SXR6). Age each completed block of reply text separately, even
-when the same turn has several replies with tool calls in between. While text is still streaming, show no age. The last
-chunk in the block determines both the age and the exact local time on hover (R-SAQ39). If that chunk is undated, omit
-both even if the preceding chunk had a time.
+Show each reply block's age as soon as it has a visible row, even while text is streaming or a tool keeps the turn open.
+The latest text in that block determines both the age and the exact local time on hover (R-SAQ39). More text updates
+both for that block alone. As elsewhere, an already open tooltip keeps its time until reopened (R-KYSGE). If the latest
+chunk is undated, omit both even if the preceding chunk had a time.
 
 Use the session list's age buckets (R-ECEWD) only for replies and for the row of a settled form (R-YC4WY), which ages
 from the time it was settled, with that time on hover. Under ten seconds reads `now`, ten through 59 seconds reads
@@ -391,8 +391,8 @@ includes live waits and elapsed work, frozen durations, relative reply ages and 
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_settled_time_is_short_and_padded,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_turns_time_goes_to_its_own_work_or_nowhere,
-test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_reply_ages_from_its_last_chunk_once_the_block_ends,
-test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_gives_an_arriving_reply_no_age,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_reply_ages_from_its_latest_chunk_even_during_the_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_leaves_the_reply_age_alone,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_same_cut_history_can_have_a_continuous_or_an_uncertain_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_running_tool_keeps_its_first_start_and_first_finish,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_withdrawn_approval_can_time_the_wait_across_a_cut,
@@ -402,6 +402,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::only_a_usable
 test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::the_time_follows_the_call_the_line_names,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::lost_output_takes_the_times_until_a_new_start,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::time_away_is_part_of_both_times,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_latest_reply_ages_while_a_tool_keeps_the_turn_open,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::elapsed_work_and_reply_age_are_readable_without_announcing_ticks,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_disclosed_reads_show_their_durations, review
 

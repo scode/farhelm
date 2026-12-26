@@ -2423,12 +2423,9 @@ impl Transcript {
                 let pending = reply_into(rows, text, &self.folds, end, occurrence, tables);
                 let over = self.after(index).is_some();
                 tables.pending = pending && !over;
-                // The trailing reply can still grow while the turn is open. A subsequent item seals
-                // that block even if a background command keeps the turn alive. A fence or padding
-                // alone draws no row, so there's nowhere to put an age in that case.
-                if (over || self.turn.is_none())
-                    && let Some(row) = rows.get_mut(first)
-                {
+                // A background tool can keep the turn open long after the last words arrived.
+                // Date those words as soon as the reply has a visible row, even if more can follow.
+                if let Some(row) = rows.get_mut(first) {
                     row.timing = observed_at_ms.map(Timing::Reply);
                 }
             }
@@ -4169,10 +4166,10 @@ mod tests {
         assert_eq!(texts(&answered.rows()), ["reply"]);
     }
 
-    /// A tool can keep a turn open long past the first answer. Each block ages from its own final
-    /// delta, even if a later block ends in undated history. A streaming tail has no age yet.
+    /// A tool can keep a turn open long past the first answer. Each block ages from its latest
+    /// text, and an undated chunk clears only its own block's age.
     #[test]
-    fn a_reply_ages_from_its_last_chunk_once_the_block_ends() {
+    fn a_reply_ages_from_its_latest_chunk_even_during_the_turn() {
         let delta = |observed_at_ms| DirectAgentOutput::AssistantTextDelta {
             text: "line\n".into(),
             observed_at_ms,
@@ -4183,15 +4180,17 @@ mod tests {
             started_at_ms: 1,
         });
         t.apply(delta(Some(5)));
+        assert_eq!(timings(&mut t), [Timing::Reply(5)]);
         t.apply(delta(Some(9)));
-        assert!(timings(&mut t).is_empty());
+        assert_eq!(timings(&mut t), [Timing::Reply(9)]);
         t.apply(read_call("a"));
         assert_eq!(timings(&mut t), [Timing::Reply(9)]);
         t.apply(delta(Some(14)));
         t.apply(delta(None));
+        assert_eq!(timings(&mut t), [Timing::Reply(9)]);
         t.apply(read_call("b"));
         t.apply(delta(Some(22)));
-        assert_eq!(timings(&mut t), [Timing::Reply(9)]);
+        assert_eq!(timings(&mut t), [Timing::Reply(9), Timing::Reply(22)]);
         t.apply(cancelled_turn(Some(30)));
         assert_eq!(
             timings(&mut t),
@@ -7620,7 +7619,7 @@ mod tests {
         let first = live.rows();
         assert_eq!(texts(&first), ["Static checks "]);
         assert_eq!(first[0].mark, Mark::Reply);
-        assert_eq!(first[0].timing, None);
+        assert_eq!(first[0].timing, Some(Timing::Reply(4)));
         send(&mut live, delta("passed.", 5));
         send(&mut live, delta("  ", 6));
         send(&mut live, read_call("a"));
@@ -7631,7 +7630,7 @@ mod tests {
         assert_eq!(texts(&rows)[0], "Static checks passed.  ");
         assert_eq!(rows[0].timing, Some(Timing::Reply(6)));
         send(&mut live, delta("| A | B |\n|---|---|\n| 1 | 2 |", 8));
-        assert_eq!(live.rows()[2].timing, None);
+        assert_eq!(live.rows()[2].timing, Some(Timing::Reply(8)));
         send(
             &mut live,
             DirectAgentOutput::TurnFinished {
@@ -7932,13 +7931,10 @@ mod tests {
         }
     }
 
-    /// Why: a reply shows its age once it is over (R-3WY57). An age in the middle of one would say that the agent is
-    /// done with it.
-    ///
-    /// Specified: a refusal below a reply that is still arriving gives it no age. The next item does, from its last
-    /// text, which came after the refusal.
+    /// A refusal belongs to this viewer alone. It must neither reset the reply's age nor split
+    /// the block, so later text updates the same timestamp as it would after reattachment.
     #[test]
-    fn a_refusal_gives_an_arriving_reply_no_age() {
+    fn a_refusal_leaves_the_reply_age_alone() {
         let delta = |ms| DirectAgentOutput::AssistantTextDelta {
             text: "word ".into(),
             observed_at_ms: Some(ms),
@@ -7949,9 +7945,9 @@ mod tests {
                 turn: 1,
                 started_at_ms: 1,
             });
-            for event in [delta(5), refusal, delta(9)] {
+            for (event, latest) in [(delta(5), 5), (refusal, 5), (delta(9), 9)] {
                 t.apply(event);
-                assert!(timings(&mut t).is_empty());
+                assert_eq!(timings(&mut t), [Timing::Reply(latest)]);
             }
             t.apply(read_call("a"));
             assert_eq!(timings(&mut t), [Timing::Reply(9)]);

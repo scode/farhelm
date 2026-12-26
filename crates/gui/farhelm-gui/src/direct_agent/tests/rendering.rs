@@ -256,7 +256,7 @@ pub(super) fn work(turn: usize) -> Vec<DirectAgentOutput> {
     events
 }
 
-/// `text` as the agent writes it, with a time as a host sends it. A reply shows its age once something comes after it.
+/// `text` as the agent writes it, with a time as a host sends it.
 pub(super) fn reply(text: &str) -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
         observed_at_ms: Some(1000),
@@ -377,8 +377,7 @@ fn drawing_an_unchanged_transcript_reads_none_of_it(cx: &mut TestAppContext) {
 /// screen reader, has a time to work out for each, also while the seconds of the agent's work go by (R-3WY57).
 ///
 /// Spec: with twenty prompts and replies, every row drawn and the agent at work, a pulse works out the time of every
-/// reply but the last, which has none until something comes after it. The view follows the newest rows, so the pulse
-/// sets the scroll position once.
+/// reply including the one still arriving. Following the newest rows sets the scroll position once.
 #[gpui::test]
 fn a_pulse_works_out_every_replys_age(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -387,7 +386,7 @@ fn a_pulse_works_out_every_replys_age(cx: &mut TestAppContext) {
     h.draw(Rendering::Whole);
     let work = h.work_of(|h| h.pulse());
     assert_eq!(work.passes.len(), 1, "{work:?}");
-    assert_eq!(work.total(Stage::TimesShown), 19);
+    assert_eq!(work.total(Stage::TimesShown), 20);
     assert_eq!(work.total(Stage::ScrollsSet), 1);
 }
 

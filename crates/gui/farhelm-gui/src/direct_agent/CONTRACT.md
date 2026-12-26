@@ -544,7 +544,7 @@ the call started and never moves work past an answer or a later prompt. A queued
 refusal of a prompt this viewer sent, or of an input without an ID (R-MG4R6), is a notice too, but a reply or a thought
 that is still arriving goes on where it was, and the refusal stays below it. No other viewer gets it and no snapshot
 holds it, so the reply with its code blocks and tables, and the thought with its number (R-W4Y0S), read the same before
-and after a reattach. The reply shows no age before it is over (R-3WY57).
+and after a reattach. The refusal leaves the reply's age alone (R-3WY57).
 
 While it works, the header counts the distinct calls the segment retains, in this order and without zeroes: reads,
 searches, commands, and everything else as tool calls (`13 reads · 2 commands`). With only thoughts it says `Thinking`
@@ -686,7 +686,7 @@ second: `Waiting for the agent to confirm a setting`, or `Starting a new convers
 can't be given up, add ` · Restart if stuck` or ` · Stop if stuck` after ten seconds, or at once when the user presses
 Escape. All steps of a `/clear` count as one change, across a reattach to the same run too.
 
-Show each completed reply block's age (R-3WY57) with the session list's buckets and its last text observation as hover
+Show each visible reply block's age (R-3WY57) with the session list's buckets and its last text observation as hover
 help via `components::with_hover_help`. Use `local_time::stamp` with whole Unix seconds and the viewer's zone read once
 per draw (R-SAQ39, R-Y3VKS).
 
@@ -783,7 +783,7 @@ test:transcript/work.rs::a_prompt_takes_the_row_of_an_empty_turn_right_before_it
 test:transcript/work.rs::lost_output_takes_the_turns_time_and_the_thinking_with_it,
 test:transcript.rs::a_refusal_leaves_an_arriving_reply_whole,
 test:transcript.rs::a_refusal_leaves_an_arriving_thought_whole,
-test:transcript.rs::a_refusal_gives_an_arriving_reply_no_age,
+test:transcript.rs::a_refusal_leaves_the_reply_age_alone,
 test:transcript/work.rs::only_what_went_wrong_starts_open_inside_open_work,
 test:tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,
 test:tests/work.rs::a_heading_names_its_state_counts_and_failures,
