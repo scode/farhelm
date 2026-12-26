@@ -79680,3 +79680,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   rules to match the shorter wording. About 25 lines, tests included.
 - Execution: Fixed as decided. Change `lyrrqvznvopk`, bookmark `plan/menus-and-help-stay-clear/06-permission-help`,
   [#6587](https://github.com/scode/farhelm/pull/6587/changes).
+
+## trailing-shortcuts-dialog-launch-sequence-digits.md
+
+- Outcome: `fix code`
+- Assessment: You open the keyboard shortcuts list to learn the quick-launch sequence. One line says digits type a
+  template's name and another says they add a numbered template, with nothing about when each applies. You have to find
+  out by trying. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. shortcuts.rs:232 lists
+  "Letters / digits" for typing a template name, and 236 lists "1–9, 0" for adding a numbered template. Under R-93XYS a
+  digit adds a numbered template only when no word is in progress. Commit 6add9ae0f (#5669, 2026-12-16 copy pass)
+  dropped the wording that said so. Bucket: `other`. `other` fits: help wording.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Say that a digit adds a numbered template only before a word is started. Needs the user-facing
+  text review. About 10 lines, tests included.
+- Execution: Fixed as decided. Change `utsrsnmryrqk`, bookmark `plan/menus-and-help-stay-clear/07-digit-row`,
+  [#6588](https://github.com/scode/farhelm/pull/6588/changes).

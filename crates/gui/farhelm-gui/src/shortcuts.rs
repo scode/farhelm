@@ -233,7 +233,10 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
         typed("In a sequence: queue typed template", "Space"),
         typed("In a sequence: autocomplete template name", "Tab"),
         typed("In a sequence: edit typed name", "Backspace"),
-        typed("In a sequence: add a numbered template", "1–9, 0"),
+        typed(
+            "In a sequence: add a numbered template before typing a name",
+            "1–9, 0",
+        ),
         words(
             "In a sequence: add a numbered template while typing",
             app("0–9"),

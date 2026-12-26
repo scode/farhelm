@@ -1395,10 +1395,6 @@ consequences.
   `R-B54V2`, `R-RGF7Y`, and `R-VCW6N` still cite pre-`#5669` UI labels and idle-readout hover text
   (`welcome/content.rs:126`, `update_readout.rs:272`).
 
-- [`trailing-shortcuts-dialog-launch-sequence-digits.md`](trailing-shortcuts-dialog-launch-sequence-digits.md) —
-  `shortcuts.rs:223-231` lists "Letters / digits" right above "1–9, 0" for launch sequences without explaining when
-  digits continue a name versus queue a numbered template, and omits punctuation (`R-93XYS`).
-
 - [`trailing-hook-band-copy-misstates-opt-in-and-suppression.md`](trailing-hook-band-copy-misstates-opt-in-and-suppression.md)
   — The conversation-tracking hint and its switch don't say that setup helps only sessions started afterwards, and the
   hint's × says it hides the hint "for this session", though it returns once Farhelm is reopened (what is left of a

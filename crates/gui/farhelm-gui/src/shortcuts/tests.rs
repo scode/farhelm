@@ -157,7 +157,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
         ("Launching", "In a sequence: edit typed name", "Backspace"),
         (
             "Launching",
-            "In a sequence: add a numbered template",
+            "In a sequence: add a numbered template before typing a name",
             "1–9, 0",
         ),
     ];
