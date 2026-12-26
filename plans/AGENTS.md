@@ -246,8 +246,9 @@ rule. For the 59 outcomes recorded in #6855, the maintainer deferred the executo
 follows the plan (`plans/.agents/executing.md`, "Executing one plan"). A deferred review never qualifies for the
 clean-rebase skip.
 
-Before commissioning reviews, the planner, executor and landing monitor read `.agents/spec-review-measurement.md`.
-Record every spec pass, including skips, and the round's independent cross-plan review. Measurement never gates work.
+Before commissioning reviews, the planner, executor and landing monitor read `.agents/spec-review-measurement.md`,
+`.agents/spec-review-lead.md` and `.agents/spec-review-repeats.md` in full. Record every spec pass, including skips, and
+the round's independent cross-plan review. Measurement never gates work.
 
 The user-facing text review (`.agents/user-facing-text-review.md`) runs once at the very end of a plan whose stack adds
 or changes any user-visible in-app wording (`plans/.agents/executing.md`, "Executing one plan", step 11, right after the
@@ -456,7 +457,7 @@ The prompt tells the sub-agent to read these in full before reading the diffs:
 - `AGENTS.md`, if its harness did not load it
 - `plans/.agents/landing.md`, "A landing round" (the paragraph that opens the round's review)
 - `.agents/careful-rebase.md`
-- `.agents/spec-compliance-review.md`
+- `.agents/spec-compliance-review.md` and `.agents/spec-review-lead.md`
 - what `scripts/spec-for --diff <base>..<head>` lists as must-read for each plan's stack and for what main gained since
   that stack's base (the monitor gives the commands, with git commit ids)
 
@@ -468,7 +469,8 @@ The prompt gives the inputs that file's "Inputs" section names and tells the sub
 reading what it checks:
 
 - `AGENTS.md`, if its harness did not load it
-- `.agents/spec-compliance-review.md`
+- `.agents/spec-compliance-review.md` for every reviewer, plus `.agents/spec-review-lead.md` for the lead (including a
+  sole reviewer). The caller handles repeat decisions.
 - everything the `scripts/spec-for` command in the prompt lists as must-read, kept in full for the whole review (with
   shards, the command carries this reviewer's `--shard N`; `.agents/spec-compliance-review.md`, "Reading the rules" and
   "Fan-out over shards")
