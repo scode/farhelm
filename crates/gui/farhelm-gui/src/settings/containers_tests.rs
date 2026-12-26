@@ -23,7 +23,7 @@ use super::tests::{
     type_a_checkout_draft,
 };
 use crate::hosts::tests::{aliased, connected, host, hosts};
-use crate::test_support::{any_open, click, focused_id, frame, keys, settle};
+use crate::test_support::{any_open, center, click, focused_id, frame, keys, settle};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
@@ -677,7 +677,7 @@ fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut 
 /// place and canonical id; the helm rechecks ownership). A refusal must stay visible with the helm's words and leave
 /// the row, so the user can retry ("retryable failure"). Specified: Delete on a leftover without a host row asks
 /// "Delete container?" naming it, with focus on Cancel and nothing sent; Cancel closes it with nothing sent; Delete
-/// container sends `DELETE /api/container-orphans` with that place and id, while Refresh is unavailable; the helm's
+/// container sends `DELETE /api/container-orphans` with that place and id, while Refresh takes no press; the helm's
 /// refusal shows under the section and the row stays; a second confirmed Delete that succeeds reads the leftovers
 /// again.
 #[gpui::test]
@@ -719,8 +719,11 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
         Some(json!({ "place": { "kind": "podman_host", "host": 7 }, "id": "a".repeat(64) }))
     );
     assert_eq!(
-        available(cx, "containers-refresh"),
-        Some(false),
+        (
+            available(cx, "containers-refresh"),
+            pressable(cx, "containers-refresh")
+        ),
+        (Some(true), Some(false)),
         "busy while it is out"
     );
     helm.reply(
@@ -812,6 +815,61 @@ fn focus_follows_a_container_and_goes_to_refresh_when_it_is_gone(cx: &mut TestAp
         );
         assert_eq!(sent(&mut helm), [], "nothing was deleted");
     }
+}
+
+/// A keyboard user who confirms a Delete waits for the helm on that row, so the row's Delete must keep focus meanwhile
+/// (R-DK175, R-7P3DR). A disabled Delete dropped it, and focus landed on whichever control was closest, which can be
+/// another container's Delete.
+///
+/// Specified: with three containers and a listing out, Delete is confirmed on the second by keyboard. Its Delete then has
+/// focus and is busy. The listing answers without the first container, and focus is still on the second one's Delete.
+/// Once the Delete is done and its row is gone, focus is on Refresh, busy with the listing that follows, and not on the
+/// Delete of the third container, which moved to where the second one's was.
+#[gpui::test]
+fn a_confirmed_delete_keeps_focus_on_its_row_until_the_container_is_gone(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let chosen = leftover("Interrupted launch", None);
+    let mut above = leftover("Above", None);
+    above["id"] = json!("b".repeat(64));
+    const BELOW_DELETE: &str = "containers-leftover-podman_host:7-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc-delete";
+    let mut below = leftover("Below", None);
+    below["id"] = json!("c".repeat(64));
+    let all = listed(json!([above, chosen, below]), &[]);
+    show_containers_with(&mut helm, cx, &[], all);
+    press(cx, "containers-refresh");
+    let listing = round(&mut helm, &[]);
+
+    press(cx, LEFTOVER_DELETE);
+    press(cx, "prompt-confirm");
+    let deletes = sent(&mut helm);
+    assert_eq!(
+        paths(&deletes),
+        [(Method::Delete, "/api/container-orphans".to_string())]
+    );
+    let held = |cx: &mut VisualTestContext, when: &str| {
+        assert_eq!(focused_id(cx).as_deref(), Some(LEFTOVER_DELETE), "{when}");
+        assert_eq!(pressable(cx, LEFTOVER_DELETE), Some(false), "{when}: busy");
+    };
+    held(cx, "the answered question gives focus back");
+
+    let rest = listed(json!([chosen, below]), &[]);
+    helm.reply(listing.leftovers, 200, Some(rest));
+    settle(cx);
+    assert!(!drawn(cx, ABOVE_DELETE), "the premise: the row above went");
+    held(cx, "the rows moved under it");
+    let held_at = center(cx, LEFTOVER_DELETE);
+
+    helm.reply(deletes[0].id, 200, None);
+    settle(cx);
+    assert!(!drawn(cx, LEFTOVER_DELETE));
+    assert_eq!(
+        center(cx, BELOW_DELETE),
+        held_at,
+        "the premise: another Delete is the closest control"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("containers-refresh"));
+    assert_eq!(pressable(cx, "containers-refresh"), Some(false));
+    round(&mut helm, &[]);
 }
 
 /// R-56SP9: a closing Save that finishes while a leftover's confirmed Delete is out leaves Settings open, so the
@@ -1158,6 +1216,33 @@ fn an_older_container_list_never_replaces_a_newer_one(cx: &mut TestAppContext) {
             assert!(painted(cx).contains("None found"));
         }
     }
+}
+
+/// A done Delete asks for a new listing but not for new checks, so a check still out belongs to the round on screen, and
+/// its refusal is the only sign that the host could not be checked. Dropping it with the older listing would leave the
+/// host showing its last result as if it were fresh.
+///
+/// Specified: a Refresh asks for a listing and a check of build-box; a leftover's Delete is confirmed and done, which
+/// asks for a listing and no check. The check then refused shows its reason.
+#[gpui::test]
+fn a_check_refused_after_a_delete_still_shows(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail_with_hosts(
+        cx,
+        &[container_host(7, "build-box", false, Some((100, None)))],
+    );
+    let left = listed(json!([leftover("Interrupted launch", None)]), &[]);
+    show_containers_with(&mut helm, cx, &[7], left);
+    click(cx, "containers-refresh");
+    let refreshed = round(&mut helm, &[7]);
+    let delete = confirm_the_leftover_delete(&mut helm, cx);
+    helm.reply(delete.id, 200, None);
+    settle(cx);
+    round(&mut helm, &[]);
+
+    let reason = "fixture check refusal";
+    helm.reply(refreshed.checks[0].id, 503, Some(json!(reason)));
+    settle(cx);
+    assert!(painted(cx).contains(reason));
 }
 
 // ---- Hosts that may end sessions at logout -------------------------------------------------------------------------

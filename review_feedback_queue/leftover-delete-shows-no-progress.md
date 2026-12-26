@@ -27,5 +27,5 @@ Fix: remember the row being deleted and show 'Deleting...' on it as a status tha
 
 Confidence: confirmed from source, and unchanged on the main branch checked while recording.
 
-Possible cover: none that accepts it. `container-delete-drops-keyboard-focus.md` concerns the same disabled buttons and
-proposes drawing them busy, which would help here but would not say what is running.
+Possible cover: none that accepts it. Since the triage outcome `container-delete-drops-keyboard-focus.md`, the buttons
+are busy instead of disabled, which keeps keyboard focus but still does not say what is running.
