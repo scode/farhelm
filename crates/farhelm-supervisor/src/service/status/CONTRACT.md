@@ -89,9 +89,13 @@ maps them onto replies.
 - R-K16QN: `last_activity_at` starts at the session's creation time and is restored verbatim on supervisor restart.
 - R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change, outside a
   resize's redraw and a Restart's startup) or when waiting begins. A question that stays on screen and an idle reading
-  never do. A directly integrated agent's protocol lines follow the same idea and exclude restart startup (detail).
+  never do. A directly integrated agent dates turn starts, live work, questions and turn ends. Restart startup and a
+  turn cut short by the run ending while the supervisor was away do not count (detail).
 - R-MENA7: As with work starts, the first sample that establishes a run's baseline never dates activity.
-- R-RRR6Z: `last_activity_at` advances only when the dated sample is at least a minute newer than the stored value.
+- R-RRR6Z: The one-minute quantum limits only the periodic flush of ongoing work. A hinting sample (a status change, a
+  work start, a permission or trust change, the end of a Restart's settling), the first activity after input ended that
+  settling, a session's end, and a directly integrated agent that is idle, waiting or failed publish any newer held
+  activity at once.
 - R-QRGDS: A published activity value is always the time of the sample that observed it, never the time it was
   published.
 - R-2Y4WV: Activity writes never move backwards, in SQL or in memory; a lost write costs only age precision after
@@ -100,7 +104,6 @@ maps them onto replies.
   ended rows and the unseen dot are not delayed (accepted).
 - R-XK4BD: Activity held but not yet published when the supervisor stops is lost; the reloaded stamp can trail the last
   observed activity by about two minutes (accepted).
-- R-G369D: A question asked within a minute of the last working stamp keeps that older stamp (accepted).
 
 **Work-start ordering**
 
@@ -421,22 +424,27 @@ do not. After a Restart, change counting's working samples date nothing until su
 reading from recognized content, or the first idle reading (R-54KKX). The sample where waiting begins dates activity. A
 question that stays on screen does not refresh it, and idle never does.
 
-A line from a directly integrated agent dates its activity while the agent has a turn open and is not waiting for the
-user, when it ends the turn, and when it asks something. Lines while it starts count too, except in a restarted run,
-whose startup and conversation reload date nothing. A line while a question stays unanswered, or while the agent is at
-rest (the reply to a changed model, a usage update), does not. The ticker holds and publishes this time by the same
-quantum rule as a sampled screen's.
+A directly integrated agent dates its activity when a sent prompt starts or splits a turn. A prompt queued behind
+startup, a turn or a question counts only when it goes out. A live line counts while the agent has a turn open and isn't
+waiting for the user, when it ends the turn and when it asks something. Lines while it starts count too, except in a
+restarted run, whose startup and conversation reload date nothing. A line while a question stays unanswered, or while
+the agent is at rest (the reply to a changed model, a usage update), does not. The ticker holds and publishes this time
+as it does a sampled screen's (R-RRR6Z).
 
 A line that was already in the agent host's journal when the supervisor connected (after a supervisor restart, a lost
 connection, or output it had left waiting, `crates/farhelm-supervisor/src/direct_agent`, R-PS4ZX) carries no time of its
-own and keeps the saved time, unless a turn ended or a queued prompt went out as Farhelm read it: that is dated when it
-is read, so finished work shows as unseen. Accepted gaps: the age of finished work then counts from when Farhelm read
-it, not from when the agent finished, also when Farhelm had read the end once before but not yet saved it; a question
-asked in that time shows an age from before it was asked, and a session already marked seen can stay so; and a turn
-still open after those lines keeps the saved time until the agent's next line, or for good if its process ends, seen
-live, before one.
+own. It keeps the saved time unless a turn ended while its run went on or a queued prompt went out as Farhelm read it.
+That counts when read, so finished work shows as unseen. A turn cut short by an exit or a broken protocol keeps the
+saved time.
+
+The following gaps are accepted. The age of finished work counts from when Farhelm read it, even when Farhelm had read
+the end once before but hadn't saved it yet. A question asked in that time shows an age from before it was asked, and a
+session already marked seen can stay so. A turn still open after those lines keeps the saved time until the agent's next
+line or a prompt that splits it, or for good if its process ends first.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::replay_dates_an_unterminated_turn_result_but_not_a_protocol_break,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::dispatch_dates_a_turn_even_when_it_splits_another,
 test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
 test:crates/farhelm-supervisor/src/service/ticker.rs::startup_redraws_do_not_date_a_restarted_terminal,
 test:crates/farhelm-supervisor/src/service/ticker.rs::recognizing_work_ends_restart_startup_and_publishes,
@@ -480,13 +488,25 @@ review
 
 ### R-RRR6Z: The one-minute quantum
 
-The quantum is `ACTIVITY_STAMP_QUANTUM`. Its reason is blast radius rather than resolution (R-N51NF).
+The quantum is `ACTIVITY_STAMP_QUANTUM`. Without it a single busy session would cause a durable write every two seconds
+and re-render every connected client on every drain (R-N51NF). Applying it to finished work as well would hide answers
+that end inside the minute from the unseen mark.
 
-Why: without it a single busy session would cause a durable write every two seconds and re-render every connected client
-on every drain.
+Every newer dated observation is held, even inside the minute, until publication (R-3YG7J). Going idle, asking a
+question and starting work already hint, so publishing then costs no extra refresh for a sampled terminal. An idle or
+waiting direct agent publishes too, because a turn that starts and ends between two ticks, or a further question while
+it already reads waiting, shows no status change. A direct runtime failure publishes even if the process keeps running,
+since no later work or exit may follow. The first activity after a Restart's settling publishes as well. The session can
+read running before and after, and the row would otherwise keep its age from before the Restart until the flush.
 
-enforced_by:
-test:crates/farhelm-supervisor/src/service/ticker.rs::an_observed_change_advances_the_stamp_only_across_the_quantum
+enforced_by: test:crates/farhelm-supervisor/src/service/ticker.rs::a_direct_error_publishes_held_activity_before_exit,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_direct_exit_publishes_the_last_observation_in_the_same_pass,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_prompt_on_a_real_terminal_classifies_waiting_through_the_sampler,
+test:crates/farhelm-supervisor/src/service/ticker.rs::quick_turns_and_further_questions_publish_without_a_status_change,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_queued_turn_after_restart_publishes_while_still_running,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_during_restart_publishes_the_first_output_after_a_quiet_sample,
+test:crates/farhelm-supervisor/src/service/ticker.rs::held_activity_is_published_by_the_flush_once_per_quantum,
+test:crates/farhelm-supervisor/src/service/ticker.rs::the_periodic_flush_requires_a_full_quantum
 
 ### R-QRGDS: The observed time is published
 
@@ -498,8 +518,8 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::held_activity_is_published
 ### R-2Y4WV: Activity never moves backwards
 
 Writes of `last_activity_at` are monotonic in SQL as well as in memory, so a backwards clock step cannot make displayed
-activity younger or undo an unseen observation. A lost write costs age precision after restart until another dated
-sample crosses the quantum, and nothing else.
+activity younger or undo an unseen observation. A lost write costs age precision after restart until another activity
+publish succeeds, and nothing else.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::record_activity_persists_and_never_moves_backwards,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_failed_activity_write_leaves_the_in_memory_advance_and_the_pass_standing
@@ -513,7 +533,12 @@ because steady drift is held for the fleet-wide flush (R-3YG7J). An idle, waitin
 Accepted gap: the lag is a cost of holding steady drift for one fleet-wide flush, which keeps the UI wake rare at scale
 (R-3YG7J).
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::quick_turns_and_further_questions_publish_without_a_status_change,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_session_going_idle_publishes_what_it_held_while_it_worked,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_direct_agent_going_idle_publishes_what_it_held_while_it_worked,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_direct_exit_publishes_the_last_observation_in_the_same_pass,
+review
 
 ### R-XK4BD: Held activity is lost on stop
 
@@ -524,17 +549,6 @@ Accepted gap: this is the other cost of holding steady drift for one fleet-wide 
 age precision after restart and nothing else.
 
 enforced_by: review
-
-### R-G369D: The quantum applies to waiting too
-
-The same quantum applies to the moment waiting begins, so a question asked within a minute of the last working stamp
-keeps that older stamp.
-
-Why: no user distinguishes two sessions whose last output was twenty seconds apart.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/ticker.rs::an_observed_change_advances_the_stamp_only_across_the_quantum,
-review
 
 ### R-YV3H2: What advances the work-start key
 

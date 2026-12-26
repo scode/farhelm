@@ -722,10 +722,6 @@ consequences.
   or dropping a dragged row nowhere, opens nothing and leaves the keyboard on an invisible drag handle, so what the user
   types next goes nowhere until they click the terminal.
 
-- [`quick-answer-never-marked-unread.md`](quick-answer-never-marked-unread.md) — The user sends a quick prompt and
-  switches away. If the agent finishes within a minute of the session's last recorded activity, the session turns to the
-  grey "read" idle mark and stays so, and the finished answer is easy to miss.
-
 - [`timed-out-action-line-never-settles.md`](timed-out-action-line-never-settles.md) — When a Stop, Restart or Rename
   takes over 20 seconds, a red line says it is still being carried out. The line stays after the action succeeds, and if
   it fails the reason goes only to the log, so an agent the user believes stopped can keep running.

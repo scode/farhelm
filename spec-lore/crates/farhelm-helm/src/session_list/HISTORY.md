@@ -41,6 +41,10 @@ nothing here is a current rule.
 
 ## Viewer-state tables
 
+- 2026-12-26 (R-DNNJY) Publishing on idle leaves only the same-second and unsampled gaps for quick answers. This follows
+  the turn-start TODO (pf-111) and `quick-answer-never-marked-unread.md` in the `session-activity-and-status-follow-ups`
+  plan.
+
 - undated (R-5D6N1): `session_pins` has been keyed by `(host_id, session_id)` since helm schema 63 and has had its NOT
   NULL signed `position` since schema 74; source: I0564.1
 - undated (R-9J9CJ): helm schema 87 added session groups; source: I0565.1

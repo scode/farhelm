@@ -1376,24 +1376,14 @@ pub struct StoredSession {
     /// `created_at`, this field is immutable either way — nothing later
     /// in this session's life re-derives or overwrites it.
     pub created_at: i64,
-    /// Seconds since the Unix epoch when a supervisor last OBSERVED this
-    /// session's agent terminal change (`service::ticker`'s sampler), seeded
-    /// to [`StoredSession::created_at`] at insert so a session that has
-    /// never produced output sorts by its creation instead of by the
-    /// epoch.
+    /// Latest published activity in Unix seconds, seeded at creation
+    /// (R-K16QN). This records a past observation even after the agent
+    /// exits, so it says nothing about liveness (R-8XQ6X).
     ///
-    /// Advanced only through [`SessionStore::record_activity`], which
-    /// enforces exactly one of the two rules this value obeys: MONOTONIC,
-    /// in SQL, so no caller and no clock step can move it backwards. The
-    /// other rule — that it is QUANTIZED to a minute — belongs to the
-    /// caller and lives in `service::ticker`'s `ACTIVITY_STAMP_QUANTUM`,
-    /// because granularity is a question about sampling cadence and write
-    /// volume that this module cannot see. Read the column as "activity
-    /// around this time" accordingly, never as an exact instant, and never
-    /// as a liveness claim: it keeps its last value for a session that has
-    /// exited, because it is a fact about the past rather than about now
-    /// (see this type's own docs for why that makes it storable when
-    /// `SessionInfo::status` is not).
+    /// [`SessionStore::record_activity`] enforces monotonicity in SQL
+    /// (R-2Y4WV). Only the ticker knows whether a write is part of a
+    /// periodic flush. Its minute limit would lose short answers if
+    /// applied here (R-RRR6Z).
     ///
     /// Carried across a crash-interrupted create's retry for the same
     /// reason `created_at` is: the dead attempt's row was durable and
@@ -6181,27 +6171,16 @@ impl SessionStore {
     /// Move a session's [`StoredSession::last_activity_at`] forward to
     /// `at_unix`, if that is actually forward.
     ///
-    /// The `last_activity_at < ?2` predicate makes the write MONOTONIC in
-    /// SQL rather than by caller discipline, which matters for two cases
-    /// the caller cannot see: a host clock stepped backwards (NTP, a
-    /// suspend/resume), and a supervisor that reloaded a row while a
-    /// stale in-memory cell elsewhere still held an older value. Both
-    /// would otherwise walk a session BACKWARDS in a most-recently-active
-    /// sort, which reads as the session mysteriously aging while it is
-    /// visibly producing output. Never moving backwards is the honest
-    /// direction: the observation genuinely happened at the recorded time,
-    /// and a later clock disagreeing does not unhappen it.
+    /// The SQL predicate protects the row against both a backwards
+    /// clock step and a stale in-memory value. Either could otherwise
+    /// undo evidence of unseen activity (R-2Y4WV).
     ///
     /// Deliberately not generation-fenced: activity belongs to the session
     /// across its launches. Output observed from the just-replaced generation
     /// still happened here, so dropping that observation would lose evidence.
     ///
-    /// The caller is expected to have quantized `at_unix` already (see
-    /// `service::ticker`); this method enforces only direction, not
-    /// granularity, so it will happily accept every second if a future
-    /// caller stops quantizing. That is a write-volume question, not a
-    /// correctness one, and it belongs where the sampling cadence is
-    /// known.
+    /// Two publishes can be a second apart. The ticker owns the
+    /// rate limit for ongoing work (R-RRR6Z).
     pub async fn record_activity(&self, id: &str, at_unix: i64) -> anyhow::Result<()> {
         let id = id.to_string();
         self.conn

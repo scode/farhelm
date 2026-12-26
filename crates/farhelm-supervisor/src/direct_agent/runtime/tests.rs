@@ -4216,7 +4216,8 @@ fn ambiguous_permission(mut core: Core, held: &[&str]) -> CheckpointV1Out {
 /// stay blocked even between resuming output and retrying the start step.
 /// The cancel goes ahead of the held prompts, once, in the same record.
 /// Its time is the retry that actually withdrew the request, even when
-/// the preceding journal entries have no timestamps.
+/// the preceding journal entries have no timestamps. The prompt it releases
+/// opens a turn, which dates the session's activity (R-R1Z4Y).
 #[test]
 fn saved_choices_wait_for_catch_up_and_room_before_releasing_prompts() {
     for deferred in [false, true] {
@@ -4273,8 +4274,10 @@ fn saved_choices_wait_for_catch_up_and_room_before_releasing_prompts() {
             stdout(&mut core, &lines[at..], 11);
         }
         assert!(core.caught_up_with(&info));
+        assert!(core.last_activity_ms < 12, "nothing counted before");
         assert!(core.begin(12));
         assert!(core.begin(13));
+        assert_eq!(core.last_activity_ms, 12);
         assert!(core.take_fresh().iter().any(|event| matches!(
             event,
             DirectAgentOutput::PermissionResolved {
@@ -4551,6 +4554,44 @@ fn a_startup_question_and_a_launch_prompt_both_count() {
     assert_eq!(created.last_activity_ms, 2);
 }
 
+/// Sending counts when the turn starts, even on a split with no
+/// intervening idle. Dating a queued prompt instead would make a
+/// waiting agent's old question look new (R-R1Z4Y).
+#[test]
+fn dispatch_dates_a_turn_even_when_it_splits_another() {
+    let mut core = ready_core();
+    core.on_input(identified("first"), 5).unwrap();
+    assert_eq!(core.status().turn.unwrap().turn, 1);
+    assert_eq!(core.last_activity_ms, 5);
+    core.on_input(identified("second"), 6).unwrap();
+    assert_eq!(core.status().turn.unwrap().turn, 2);
+    assert_eq!(core.last_activity_ms, 6);
+    core.on_input(stop(2), 7).unwrap();
+    core.on_input(identified("after-stop"), 8).unwrap();
+    assert_eq!(snapshot_queue(&core), ["go"]);
+    assert_eq!(core.status().turn.unwrap().turn, 2);
+    assert_eq!(core.last_activity_ms, 6);
+
+    let mut waiting = ready_core();
+    queue_behind_question(&mut waiting);
+    assert_eq!(waiting.last_activity_ms, 6, "only the question counts");
+    let DirectAgentOutput::Snapshot(snapshot) = waiting.snapshot() else {
+        unreachable!()
+    };
+    let request = &snapshot.pending_permissions[0];
+    waiting
+        .on_input(
+            DirectAgentInput::RespondPermission {
+                request_id: request.request_id.clone(),
+                option_id: request.options[0].id.clone(),
+            },
+            9,
+        )
+        .unwrap();
+    assert_eq!(waiting.status().turn.unwrap().turn, 2);
+    assert_eq!(waiting.last_activity_ms, 9, "answer released the prompt");
+}
+
 /// Which lines date an agent's activity, live and replayed (R-R1Z4Y). Each
 /// case starts from the state its name gives, reads one stretch of output at
 /// 50, once live and once as history found by an adoption, and says which of
@@ -4563,6 +4604,8 @@ fn a_startup_question_and_a_launch_prompt_both_count() {
 /// work that finished while the supervisor was down.
 #[test]
 fn only_what_the_agent_does_dates_its_activity() {
+    use serde_json::json;
+
     /// The state a case starts from; every time in it is below 50.
     #[derive(Debug, Clone, Copy)]
     enum Start {
@@ -4687,6 +4730,20 @@ fn only_what_the_agent_does_dates_its_activity() {
             Start::TurnWithQuestion,
             PERMISSION_REQUEST.to_vec(),
             true,
+            false,
+        ),
+        (
+            "a cancelled turn with the run continuing",
+            Start::Turn,
+            agent_line(json!({"jsonrpc":"2.0","id":2,"result":{"stopReason":"cancelled"}})),
+            true,
+            true,
+        ),
+        (
+            "a failed turn with the run continuing",
+            Start::Turn,
+            agent_line(json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"failed"}})),
+            true,
             true,
         ),
         (
@@ -4713,6 +4770,12 @@ fn only_what_the_agent_does_dates_its_activity() {
             let known = if replay { output.len() as u64 } else { 0 };
             core.reconcile(&adoption_info(at + known, None));
             stdout(&mut core, &output, 50);
+            if replayed {
+                assert_eq!(listed(&core), SessionStatus::Idle, "{case}");
+            }
+            if matches!(from, Start::TurnWithQuestion) && output == PERMISSION_REQUEST {
+                assert!(core.status().error.is_some(), "{case}");
+            }
             assert_eq!(
                 core.last_activity_ms,
                 if dates { 50 } else { saved },
@@ -4772,14 +4835,35 @@ fn lost_history_dates_activity_only_when_it_releases_a_prompt() {
     }
 }
 
-/// An exit record has no bytes of its own. With the same output offset,
-/// only an exit first seen live can date the interrupted turn's end. The
-/// session's activity goes the other way (R-R1Z4Y): an exit the host reported
-/// at adoption moves it to now, one seen live leaves it.
-///
-/// Why the activity matters: an agent that died during a turn while the
-/// supervisor was away left output that keeps the saved time, so without this
-/// the session's age would count from before that work.
+/// The host can report stdout closed with a complete result missing
+/// only its newline. On replay that result still dates the turn, but
+/// a protocol break in the same position keeps the saved time.
+#[test]
+fn replay_dates_an_unterminated_turn_result_but_not_a_protocol_break() {
+    let mut original = ready_core();
+    original.on_input(identified("go"), 5).unwrap();
+    stdout(&mut original, PERMISSION_REQUEST, 6);
+    all_written(&mut original);
+    assert_eq!(listed(&original), SessionStatus::Waiting);
+    let at = original.offset();
+    let result = br#"{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}"#;
+    let duplicate = PERMISSION_REQUEST.strip_suffix(b"\n").unwrap();
+    for (line, broken) in [(result.as_slice(), false), (duplicate, true)] {
+        let mut core = from_checkpoint(original.checkpoint_body(), at);
+        core.reconcile(&adoption_info(at + line.len() as u64, None));
+        stdout(&mut core, line, 40);
+        assert!(core.status().turn.is_some());
+        assert_eq!(core.last_activity_ms, 6);
+        core.on_stream_closed(Stream::Stdout, 50);
+        assert!(core.status().turn.is_none());
+        assert_eq!(core.status().error.is_some(), broken);
+        assert_eq!(core.last_activity_ms, if broken { 6 } else { 50 });
+    }
+}
+
+/// Neither a live exit nor a replayed one counts as activity.
+/// Otherwise an agent that died hours
+/// ago would look active just now when the supervisor returned (R-R1Z4Y).
 #[test]
 fn an_exit_reported_at_adoption_has_no_observation_time() {
     for replay in [false, true] {
@@ -4793,11 +4877,8 @@ fn an_exit_reported_at_adoption_has_no_observation_time() {
         assert!(core.take_fresh().iter().any(|event| matches!(event,
             DirectAgentOutput::TurnFinished { finished_at_ms, .. }
                 if *finished_at_ms == (!replay).then_some(40))));
-        assert_eq!(
-            core.last_activity_ms,
-            if replay { 40 } else { saved },
-            "replayed: {replay}"
-        );
+        assert_eq!(core.last_activity_ms, saved, "replayed: {replay}");
+        assert!(core.status().exit.is_some());
     }
 }
 

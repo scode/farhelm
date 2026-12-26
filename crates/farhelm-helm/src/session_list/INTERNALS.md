@@ -65,8 +65,8 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
 - R-E3168: `session_seen` stores `seen_activity_at` (the host activity stamp, or a timed mute's deadline if that is
   earlier, R-5PHKR) alongside `seen_marked_at` (the helm's nullable wall-clock time of the mark, advanced only while the
   host is connected and its last refresh succeeded), accepting R-ZYMSN's clock-skew and unreachable-host gaps.
-- R-DNNJY: Work landing within a minute after a mark-read may not register as unseen, because the supervisor quantizes
-  `last_activity_at` to one-minute advances (accepted gap).
+- R-DNNJY: Finished work stays seen if its last dated observation falls in the same whole second as a mark-read, or if a
+  terminal finishes after the mark without another sample that dates activity before it reads idle (accepted gap).
 - R-17B85: A session that vanishes from its host's listing without a helm Delete leaves its seen row until the host
   entry is removed (accepted gap).
 - R-YR551: Upgrading to helm schema 63 keeps a legacy viewer-state row only when exactly one cached host claims its id;
@@ -377,11 +377,13 @@ test:crates/farhelm-helm/src/sessions_tests.rs::mark_read_on_an_unreachable_host
 test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_on_an_unreachable_host_records_no_mark_time,
 test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_leaves_output_after_the_deadline_unseen, review
 
-### R-DNNJY: Activity quantization
+### R-DNNJY: Same-second and unsampled finishes
 
-Accepted gap: the supervisor advances `last_activity_at` only when what it observes is at least a minute newer than what
-it holds, so work landing within that minute after a mark-read does not yet register as unseen. Accepted as cosmetic;
-not worth a second, finer-grained stamp.
+A session that goes idle or changes status publishes its held activity at once, but `last_activity_at` and
+`seen_marked_at` are whole Unix seconds. Work whose last dated observation shares the mark-read's second therefore stays
+seen. So does a sampled terminal's turn that finishes after a mark-read before another sample dates activity, since idle
+never dates activity (R-R1Z4Y). These cosmetic gaps are accepted. Fixing them would require sub-second stamps or dating
+idle readings.
 
 enforced_by: review
 
