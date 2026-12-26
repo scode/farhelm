@@ -368,8 +368,8 @@ fn a_containers_count_retires_when_it_is_deleted_and_its_notice_stays(cx: &mut T
 /// suspended sandbox's Farhelm cannot be asked, so the only Delete is the whole sandbox's, and its question must warn
 /// about every session in it, listed or not, before anything is sent. Specified, skip on, a running on a suspended
 /// sandbox: the header's Delete is helped by "Delete this session together with its whole sandbox and everything in
-/// it, after you confirm (<shortcut>)"; it asks with the warning and the sandbox's name, answered "Delete session and
-/// sandbox". Focus starts on Cancel because the Delete destroys everything in the sandbox. Confirming sends exactly
+/// it, after you confirm (<shortcut>)" and the background job warning. The question names the sandbox. Its answer
+/// is "Delete session and sandbox". Focus starts on Cancel because the whole sandbox will be lost. Confirming sends
 /// `?delete_sandbox=true`. Its success shows no band and counts as this window's Delete.
 #[gpui::test]
 fn a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete(cx: &mut TestAppContext) {
@@ -379,7 +379,7 @@ fn a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete(cx: &mut TestA
     assert_eq!(
         hover_help(cx, "session-header-delete"),
         Some(format!(
-            "{SANDBOX_WHOLE_HELP}, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})"
+            "{SANDBOX_WHOLE_HELP}, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})\n\nThis action can stop background jobs even after the agent or shell exits."
         ))
     );
     test_support::click(cx, "session-header-delete");
@@ -473,8 +473,8 @@ fn a_whole_container_delete_says_what_the_row_showed_running(cx: &mut TestAppCon
 /// R-PWN9D's header Delete "asks first in the same anchored way", and the Delete shortcut is that Delete; for an
 /// environment session neither may take the skipped path, whose help ("Delete: remove this session and its state
 /// (…)") would promise a Delete without a question. Specified, skip on, a ended with no tabs on a connected sandbox:
-/// the header's Delete is helped by the session lane's help ", after you confirm (<shortcut>)"; it asks the session
-/// lane's question; Cancel closes it; the Delete shortcut then asks the same question; Cancel again; nothing was sent.
+/// the header explains the shortcut, confirmation and risk to background jobs. The button and shortcut ask the
+/// same question. Cancelling both sends nothing.
 #[gpui::test]
 fn the_header_and_the_shortcut_always_ask_an_environment_delete(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -483,7 +483,7 @@ fn the_header_and_the_shortcut_always_ask_an_environment_delete(cx: &mut TestApp
     assert_eq!(
         hover_help(cx, "session-header-delete"),
         Some(format!(
-            "{SANDBOX_SESSION_HELP}, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})"
+            "{SANDBOX_SESSION_HELP}, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})\n\nThis action can stop background jobs even after the agent or shell exits."
         ))
     );
     test_support::click(cx, "session-header-delete");
@@ -711,7 +711,7 @@ fn the_headers_unasked_delete_reopens_as_the_whole_sandbox_delete(cx: &mut TestA
     assert_eq!(
         hover_help(cx, "session-header-delete"),
         Some(format!(
-            "{SANDBOX_SESSION_HELP}, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})"
+            "{SANDBOX_SESSION_HELP}, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})\n\nThis action can stop background jobs even after the agent or shell exits."
         ))
     );
     test_support::click(cx, "session-header-delete");

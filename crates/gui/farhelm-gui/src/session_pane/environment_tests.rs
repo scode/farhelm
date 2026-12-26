@@ -93,7 +93,7 @@ fn the_header_suspends_and_resumes_beside_stop(cx: &mut TestAppContext) {
     assert_eq!(
         hover_help(cx, "session-header-stop").as_deref(),
         Some(
-            "Stop this session's agent, then suspend the whole sandbox. Other sessions freeze until Resume."
+            "Stop this session's agent, then suspend the whole sandbox. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits."
         )
     );
 

@@ -84080,3 +84080,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   with no extra tabs. Avoid claims about recovery outside Farhelm.
 - Execution: change `znvlqmwvtztxkztkxsltpysossqswvsv`, bookmark `plan/replace-history/01-outcome`
   [#6894](https://github.com/scode/farhelm/pull/6894/changes)
+
+## ended-session-delete-kills-background-jobs.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed by code inspection. Deleting an ended session can reap remaining jobs even if the row shows
+  nothing running. This cleanup is intentional. A general warning is still possible without tracking jobs. No live
+  reproduction.
+- Decision: On 2026-12-26, “When Restart or Delete can stop a program you left running, should Farhelm warn you or check
+  first?” settled 6 items. The maintainer chose “Warn about all six — Explain cancellation, suspension, Restart,
+  deleting an ended session, shell exit and shared programs in help and existing questions. Keep current cleanup. Medium
+  change.” Explain cleanup even after the main program exits. In the maintainer’s words, “As long as "warning" here
+  means spelling out the consequences and not adding a separate dialogue that gets in your way, that's what. If that's
+  what you mean by "warn about all six," we need to talk more. If "warn about all six" just means clarifying in the
+  appropriate place what's going to happen, without adding an additional dialogue in your face, let's go.”
+- Completion criteria: Mention remaining background jobs in existing Stop, Delete and Replace questions or help.
+  Preserve the cleanup required by R-A4QZ1. Change wording only. No additional dialog, job tracking or change to
+  cleanup.
+- Execution: Implemented in `txosxvoq` on `plan/delete-jobs/01-outcome`
+  [#6896](https://github.com/scode/farhelm/pull/6896/changes).

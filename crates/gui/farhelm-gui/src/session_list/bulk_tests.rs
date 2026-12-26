@@ -1147,7 +1147,7 @@ fn a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions(cx: &mut Test
         "Stop 3 sessions?",
         "Stopping ends the agent and its processes.",
         "Stopping ends the agent and its processes and closes 2 terminal tabs.",
-        "Stopping cleans up any remaining processes.",
+        "Stopping can end background jobs.",
     ] {
         assert!(shown.iter().any(|text| text == words), "{words}: {shown:?}");
     }
@@ -1265,7 +1265,7 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
         "Exited (code 0)",
         "Unknown",
         "Still running — deleting kills the agent.",
-        "The agent has already ended. Deleting removes the session.",
+        "The agent has already ended. Deleting removes the session and can stop background jobs.",
         "Status unknown — the agent may still be running and will be killed.",
     ] {
         assert!(shown.iter().any(|text| text == words), "{words}: {shown:?}");
@@ -2034,7 +2034,7 @@ fn a_changed_target_rewords_the_question_which_never_gains_one(cx: &mut TestAppC
     assert!(
         texts(cx)
             .iter()
-            .any(|text| text == "The agent has already ended. Deleting removes the session.")
+            .any(|text| text == "The agent has already ended. Deleting removes the session and can stop background jobs.")
     );
     assert_eq!(
         focused_id(cx).as_deref(),
@@ -2548,7 +2548,7 @@ fn a_reword_keeps_focus_where_the_user_put_it_in_the_question(cx: &mut TestAppCo
     assert!(
         texts(cx)
             .iter()
-            .any(|text| text == "The agent has already ended. Deleting removes the session.")
+            .any(|text| text == "The agent has already ended. Deleting removes the session and can stop background jobs.")
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
 
@@ -3678,7 +3678,9 @@ fn bulk_stop_rechecks_the_host_before_asking_or_sending(cx: &mut TestAppContext)
     show_next_frame(cx);
     assert_eq!(
         hover_help(cx, STOP_ID).as_deref(),
-        Some(super::bulk::STOP_HELP)
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(super::bulk::STOP_HELP).as_str()
+        )
     );
     let position = test_support::center(cx, STOP_ID);
     let owned_host = registry(&environment_host(Provider::Sandbox, connected()));
@@ -3967,7 +3969,12 @@ fn the_bars_stop_and_delete_are_unavailable_while_every_marks_environment_is_bei
     toggle(cx, &["session-row-b"]);
     assert_eq!(
         hover_help(cx, DELETE_ID).as_deref(),
-        Some("Delete the marked sessions currently shown")
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Delete the marked sessions currently shown"
+            )
+            .as_str()
+        )
     );
 }
 

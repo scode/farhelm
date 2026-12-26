@@ -429,18 +429,23 @@ fn restart_help_warns_about_jobs_even_for_idle_and_exited_agents(cx: &mut TestAp
     }
 }
 
-/// The header's tooltips tell a mouse user what each control does before
-/// the click; Delete's names the platform's shortcut and drops "after you confirm" when Skip session confirmations is
+/// The header's tooltips tell a mouse user what each control does, and which jobs Stop, Restart, Replace and Delete can
+/// end, before the click; Delete's names the platform's shortcut and drops "asks to confirm" when Skip session confirmations is
 /// on, so the help never promises a question that will not come. Specified: Stop's, Restart's (for a resumable
 /// session), Replace's and Delete's help on a running session; on Linux the shortcut is spelled Ctrl+Shift+Backspace;
-/// once the preference is pushed on, Delete's help has no "after you confirm".
+/// once the preference is pushed on, Delete's help has no "asks to confirm".
 #[gpui::test]
 fn header_help_explains_each_action_before_the_click(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], false));
     pending(&mut fake);
     assert_eq!(
         hover(cx, "session-header-stop").as_deref(),
-        Some("Stop the agent and close its terminal tabs")
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Stop the agent and close its terminal tabs"
+            )
+            .as_str()
+        )
     );
     assert_eq!(
         hover(cx, "session-header-restart"),
@@ -450,12 +455,17 @@ fn header_help_explains_each_action_before_the_click(cx: &mut TestAppContext) {
     );
     assert_eq!(
         hover(cx, "session-header-replace").as_deref(),
-        Some("Replace: swap this session for a fresh conversation with the same settings")
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Swap this session for a fresh conversation with the same settings"
+            )
+            .as_str()
+        )
     );
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(
-            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})"
+            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})\n\nThis action can stop background jobs even after the agent or shell exits."
         ))
     );
     #[cfg(not(target_os = "macos"))]
@@ -471,7 +481,7 @@ fn header_help_explains_each_action_before_the_click(cx: &mut TestAppContext) {
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(
-            "Delete this session ({DELETE_SESSION_SHORTCUT_NAME})"
+            "Delete this session ({DELETE_SESSION_SHORTCUT_NAME})\n\nThis action can stop background jobs even after the agent or shell exits."
         ))
     );
 }
@@ -479,7 +489,7 @@ fn header_help_explains_each_action_before_the_click(cx: &mut TestAppContext) {
 /// A session's open terminal tabs make its Delete ask even with Skip session confirmations on (R-PAD9D),
 /// and the header's help must say so: help that promised a Delete on the click would be wrong about the
 /// one Delete the maintainer wants asked. Specified: with the preference on, for a running session with one tab, the
-/// header Delete's help keeps "after you confirm"; its click opens the question and sends nothing, and the question's
+/// header Delete's help keeps "asks to confirm"; its click opens the question and sends nothing, and the question's
 /// Confirm sends the session's Delete.
 #[gpui::test]
 fn open_tabs_keep_the_header_delete_asking_with_questions_skipped(cx: &mut TestAppContext) {
@@ -495,7 +505,7 @@ fn open_tabs_keep_the_header_delete_asking_with_questions_skipped(cx: &mut TestA
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(
-            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})"
+            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})\n\nThis action can stop background jobs even after the agent or shell exits."
         ))
     );
     test_support::click(cx, "session-header-delete");
@@ -531,7 +541,7 @@ fn a_lost_status_keeps_the_header_delete_and_its_shortcut_asking_with_questions_
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(
-            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})"
+            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})\n\nThis action can stop background jobs even after the agent or shell exits."
         ))
     );
     test_support::click(cx, "session-header-delete");
@@ -936,8 +946,8 @@ fn the_headers_stop_asks_the_rows_question_and_says_stopping_while_it_runs(
 }
 
 /// The header's Replace is the row's Replace: the same consequence, and the source's Delete guard for what the
-/// question showed. Specified: on an ended session with one tab, the header's Replace asks with the old consequence
-/// (the tab clause, then the ended agent's) and Confirm replace; Confirm sends the Replace guarded by the ended agent.
+/// question showed. Specified: on an ended session with one tab, the header's Replace asks about lost work
+/// including the tab, the conversation and background jobs. Confirm sends Replace guarded by the ended agent.
 #[gpui::test]
 fn the_headers_replace_asks_the_rows_question_and_sends_its_guard(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&ended("a"), 1)], false));
@@ -945,7 +955,7 @@ fn the_headers_replace_asks_the_rows_question_and_sends_its_guard(cx: &mut TestA
     test_support::click(cx, "session-header-replace");
     assert!(texts(cx).iter().any(|text| text
         == "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
-            conversation; a fresh session with the same settings takes its place:"));
+            conversation and can stop background jobs; a fresh session with the same settings takes its place:"));
     assert!(texts(cx).iter().any(|text| text == "Confirm replace"));
     test_support::click(cx, "prompt-confirm");
     assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::AgentEnded)]);
@@ -1191,7 +1201,7 @@ fn the_delete_progress_in_the_title_band_keeps_its_presses(cx: &mut TestAppConte
 /// R-PWN9D: the header's Delete "asks first in the same anchored way, even for a session that has ended, with the same
 /// consequence text the row's delete prompt shows", while the row deletes such a session unasked; and from the moment
 /// it is committed, "the open session's header shows the same in place of its actions", which come back with a refusal.
-/// Specified: on an ended session with no tabs, the header's Delete asks ("Delete anyway:") and Confirm sends the Delete
+/// Specified: on an ended session with no tabs, the header's Delete warns about background jobs and Confirm sends the Delete
 /// guarded by nothing alive; while it is unanswered the header shows "Deleting…" and none of its actions; a refusal
 /// brings the four actions back and the header shows the helm's words.
 #[gpui::test]
@@ -1205,7 +1215,11 @@ fn the_headers_delete_asks_even_with_nothing_alive_and_its_progress_replaces_the
         drawn(cx, "prompt"),
         "the header asks where the row would not"
     );
-    assert!(texts(cx).iter().any(|text| text == "Delete anyway:"));
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text == "Deleting can stop background jobs. Delete anyway:")
+    );
     test_support::click(cx, "prompt-confirm");
     let [(id, path, _)] = &pending(&mut fake)[..] else {
         panic!("one Delete was sent");
@@ -1429,7 +1443,12 @@ fn restart_and_replace_wait_for_a_host_change(cx: &mut TestAppContext) {
     test_support::settle(cx);
     assert_eq!(
         hover(cx, "session-header-replace").as_deref(),
-        Some("Replace: swap this session for a fresh conversation with the same settings")
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Swap this session for a fresh conversation with the same settings"
+            )
+            .as_str()
+        )
     );
     test_support::click(cx, "session-header-restart");
     assert!(!any_layer(cx), "the idle agent restarts unasked");
@@ -1540,12 +1559,17 @@ fn only_the_launches_wait_for_a_host_change(cx: &mut TestAppContext) {
     let _probe = probe_alone(&mut fake, cx);
     assert_eq!(
         hover(cx, "session-header-stop").as_deref(),
-        Some("Stop the agent and close its terminal tabs")
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Stop the agent and close its terminal tabs"
+            )
+            .as_str()
+        )
     );
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(
-            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})"
+            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})\n\nThis action can stop background jobs even after the agent or shell exits."
         ))
     );
     let restart = hover(cx, "session-header-restart").unwrap_or_default();
@@ -1737,7 +1761,7 @@ fn the_button_of_an_open_question_is_pressed_and_inert(cx: &mut TestAppContext) 
 /// R-X3S14: the Delete shortcut "invokes the open session's header Delete action with its ordinary confirmation", and
 /// R-PWN9D's header Delete "asks first in the same anchored way, even for a session that has ended". The row's Delete
 /// goes ahead unasked on a session with nothing alive, so this is where the two differ. Specified: on an ended session
-/// with no tabs, the chord asks the Delete question below the header's Delete with "Delete anyway:" and nothing sent;
+/// with no tabs, the chord asks the Delete question below the header's Delete with a background job warning;
 /// Enter sends the Delete guarded by nothing alive.
 #[gpui::test]
 fn the_delete_shortcut_asks_the_headers_question_even_with_nothing_alive(cx: &mut TestAppContext) {
@@ -1751,7 +1775,11 @@ fn the_delete_shortcut_asks_the_headers_question_even_with_nothing_alive(cx: &mu
         question.top() >= button.bottom(),
         "asked below the header's Delete"
     );
-    assert!(texts(cx).iter().any(|text| text == "Delete anyway:"));
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text == "Deleting can stop background jobs. Delete anyway:")
+    );
     assert_eq!(pending(&mut fake), [], "nothing sent before the answer");
     test_support::keys(cx, "enter");
     let [(_, path, _)] = &pending(&mut fake)[..] else {

@@ -51,13 +51,24 @@ use crate::operations::{Command, NotStarted, OpKey, Outcome, Settled, Work};
 use crate::prompt::{self, Answer, Attempt, Question};
 use crate::session;
 
+/// Stop, Delete and Replace can reap work that outlived the main program (R-A4QZ1). Some paths
+/// ask no question, so put the warning in the control's help. Use paragraphs to keep the last
+/// sentence visible and expose the same warning to screen readers (R-VVCRW).
+pub(crate) fn cleanup_help(words: impl Into<SharedString>) -> HoverHelp {
+    HoverHelp::paragraphs([
+        HostSentence::new("session-cleanup-action").text(words),
+        HostSentence::new("session-cleanup-jobs")
+            .text("This action can stop background jobs even after the agent or shell exits."),
+    ])
+}
+
 /// The menu's Stop item's hover help. In a sandbox or container the item's description line says something else: what
 /// keeps running there after the Stop.
 pub(super) fn menu_help(row: &SessionRow) -> &'static str {
     if row.info.launch.is_shell() {
-        "Stop: end the shell and its processes, and close terminal tabs"
+        "End the shell and its processes, and close terminal tabs"
     } else {
-        "Stop: end the agent and its processes, and close terminal tabs"
+        "End the agent and its processes, and close terminal tabs"
     }
 }
 
@@ -130,9 +141,9 @@ pub(crate) fn consequence(row: &SessionRow) -> String {
         (0, false) => format!("Stop the {program}?"),
         (0, true) => "Stop this session?".to_owned(),
         (1, false) => format!("Stop the {program} and close 1 terminal tab?"),
-        (1, true) => "Close 1 terminal tab?".to_owned(),
+        (1, true) => "Close 1 terminal tab? This can also stop background jobs.".to_owned(),
         (tabs, false) => format!("Stop the {program} and close {tabs} terminal tabs?"),
-        (tabs, true) => format!("Close {tabs} terminal tabs?"),
+        (tabs, true) => format!("Close {tabs} terminal tabs? This can also stop background jobs."),
     }
 }
 
@@ -148,9 +159,11 @@ pub(super) fn bulk_consequence(row: &SessionRow) -> BulkStatement {
     };
     if shows_agent_ended(row) {
         return if tabs == 0 {
-            BulkStatement::new("Stopping cleans up any remaining processes.")
+            BulkStatement::new("Stopping can end background jobs.")
         } else {
-            BulkStatement::new(format!("Stopping closes {tabs} {noun}."))
+            BulkStatement::new(format!(
+                "Stopping closes {tabs} {noun} and can end background jobs."
+            ))
         };
     }
     // A failed direct agent or one with no status can still have a live process. Keep that
@@ -501,7 +514,7 @@ mod tests {
                 0,
                 true,
                 "Stop this session?",
-                "Stopping cleans up any remaining processes.",
+                "Stopping can end background jobs.",
             ),
             (
                 1,
@@ -512,8 +525,8 @@ mod tests {
             (
                 1,
                 true,
-                "Close 1 terminal tab?",
-                "Stopping closes 1 terminal tab.",
+                "Close 1 terminal tab? This can also stop background jobs.",
+                "Stopping closes 1 terminal tab and can end background jobs.",
             ),
             (
                 3,
@@ -524,8 +537,8 @@ mod tests {
             (
                 3,
                 true,
-                "Close 3 terminal tabs?",
-                "Stopping closes 3 terminal tabs.",
+                "Close 3 terminal tabs? This can also stop background jobs.",
+                "Stopping closes 3 terminal tabs and can end background jobs.",
             ),
         ] {
             assert_eq!(bulk_consequence(&row(tabs, ended)).text().as_ref(), bulk);

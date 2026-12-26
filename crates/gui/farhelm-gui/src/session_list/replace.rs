@@ -59,13 +59,12 @@ use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Settled
 use crate::prompt::{Answer, Question};
 use crate::{local_state, session};
 
-/// The menu's Replace item's hover help: the old header Replace button's tooltip, which says what the item's short
-/// description line ("Fresh conversation, same settings") means.
+/// The first paragraph of Replace help explains what changes. The shared cleanup warning follows it.
 pub(crate) fn menu_help(row: &SessionRow) -> &'static str {
     if row.info.launch.is_shell() {
-        "Replace: start a fresh shell with the same settings"
+        "Start a fresh shell with the same settings"
     } else {
-        "Replace: swap this session for a fresh conversation with the same settings"
+        "Swap this session for a fresh conversation with the same settings"
     }
 }
 
@@ -89,7 +88,9 @@ fn replaced_program(row: &SessionRow) -> &'static str {
             SessionStatus::Unknown => {
                 "status unknown — replacing stops the shell if it is still running"
             }
-            SessionStatus::Exited { .. } => "the shell exited",
+            SessionStatus::Exited { .. } => {
+                "the shell exited, but replacing can stop background jobs"
+            }
             SessionStatus::Interrupted => "a host reboot or a Farhelm update ended the shell",
             SessionStatus::Error { .. } => "the shell's launch failed",
         };
@@ -102,7 +103,9 @@ fn replaced_program(row: &SessionRow) -> &'static str {
             "status is unknown — the agent may still be running and will be stopped, and the conversation will be \
              discarded"
         }
-        SessionStatus::Exited { .. } => "replacing discards the conversation",
+        SessionStatus::Exited { .. } => {
+            "replacing discards the conversation and can stop background jobs"
+        }
         SessionStatus::Interrupted => {
             "a host reboot or a Farhelm update ended the agent. Replacing discards the conversation"
         }
@@ -640,14 +643,14 @@ mod tests {
         assert_eq!(
             consequence(&row(1, json!({"state": "exited", "exit_code": 0}))),
             "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
-             conversation; a fresh session with the same settings takes its place:"
+             conversation and can stop background jobs; a fresh session with the same settings takes its place:"
         );
         assert_eq!(
             bulk_consequence(&row(1, json!({"state": "exited", "exit_code": 0})))
                 .text()
                 .as_ref(),
             "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
-             conversation. A fresh session with the same settings replaces this one."
+             conversation and can stop background jobs. A fresh session with the same settings replaces this one."
         );
         assert_eq!(
             consequence(&row(2, json!({"state": "unknown"}))),

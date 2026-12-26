@@ -610,7 +610,12 @@ fn replace_ignores_a_click_on_codex_after_a_template_selected_bash(cx: &mut Test
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("Start this session, then delete the old one and its state")
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Start this session, then delete the old one and its state"
+            )
+            .as_str()
+        )
     );
     test_support::show_next_frame(cx);
     let at = test_support::center(cx, "launcher-launch");
@@ -862,7 +867,12 @@ fn replace_from_hook_setup_waits_for_the_applied_template(cx: &mut TestAppContex
     assert_eq!(draft(cx).active_prompt(), None);
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("Start this session, then delete the old one and its state")
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Start this session, then delete the old one and its state"
+            )
+            .as_str()
+        )
     );
     test_support::show_next_frame(cx);
 
@@ -2120,7 +2130,12 @@ fn a_waiting_form_cannot_launch_over_a_busy_one(cx: &mut TestAppContext) {
     );
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("Start this session, then delete the old one and its state"),
+        Some(
+            crate::session_list::menu_tests::with_cleanup_warning(
+                "Start this session, then delete the old one and its state"
+            )
+            .as_str()
+        ),
         "a's Launch is available again"
     );
     keys(cx, "escape");

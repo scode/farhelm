@@ -603,29 +603,26 @@ impl EnvControl {
                 });
             }
         };
+        let hover = if !disabled && self.verb == Verb::StopAndSuspend {
+            super::stop::cleanup_help(words.clone())
+        } else {
+            HoverHelp::tooltip(words.clone())
+        };
         Some(match surface {
-            Surface::Bar | Surface::HeldBar => {
-                Button::new(bar_id, label, HoverHelp::tooltip(words), Role::Button)
-                    .tier(Tier::Neutral)
-                    .toolbar()
-                    .busy(checking)
-                    .disabled(disabled && !checking)
-                    .focus(&self.focus)
-                    .on_click(click)
-                    .into_any_element()
-            }
-            Surface::Menu => {
-                let item = MenuItem::new(
-                    menu_id,
-                    icon,
-                    label,
-                    HoverHelp::tooltip(words.clone()),
-                    Role::MenuItem,
-                )
-                .description(words)
-                .disabled(disabled)
+            Surface::Bar | Surface::HeldBar => Button::new(bar_id, label, hover, Role::Button)
+                .tier(Tier::Neutral)
+                .toolbar()
+                .busy(checking)
+                .disabled(disabled && !checking)
                 .focus(&self.focus)
-                .on_click(click);
+                .on_click(click)
+                .into_any_element(),
+            Surface::Menu => {
+                let item = MenuItem::new(menu_id, icon, label, hover, Role::MenuItem)
+                    .description(words)
+                    .disabled(disabled)
+                    .focus(&self.focus)
+                    .on_click(click);
                 let item = if self.verb == Verb::StopAndSuspend {
                     item.danger()
                 } else {
@@ -1102,8 +1099,10 @@ impl SessionList {
             });
             let disabled = unavailable.is_some();
             let list = cx.weak_entity();
-            let help = unavailable.clone().unwrap_or_else(|| help.into());
-            Button::new(id, action.label(), HoverHelp::tooltip(help), Role::Button)
+            let help = unavailable
+                .clone()
+                .map_or_else(|| super::stop::cleanup_help(help), HoverHelp::tooltip);
+            Button::new(id, action.label(), help, Role::Button)
                 .tier(tier)
                 .toolbar()
                 .disabled(disabled)
@@ -1655,7 +1654,11 @@ impl MarkedMenu {
                 id,
                 icon,
                 action.label(),
-                HoverHelp::tooltip(words.clone()),
+                if disabled {
+                    HoverHelp::tooltip(words.clone())
+                } else {
+                    super::stop::cleanup_help(words.clone())
+                },
                 Role::MenuItem,
             )
             .description(words)

@@ -804,17 +804,23 @@ fn deletion_scope(guard: DeleteGuard, kind: Option<ApprovalLaunchKind>) -> &'sta
 
     match (guard, kind) {
         (NothingAlive, Some(Agent)) => {
-            "nothing (cancels if the agent or any terminal tab is still running)"
+            "any background jobs left running (cancels if the agent or any terminal tab is still running)"
         }
         (NothingAlive, Some(Shell)) => {
-            "nothing (cancels if the shell or any terminal tab is still running)"
+            "any background jobs left running (cancels if the shell or any terminal tab is still running)"
         }
         (NothingAlive, _) => {
-            "nothing (cancels if the main program or any terminal tab is still running)"
+            "any background jobs left running (cancels if the main program or any terminal tab is still running)"
         }
-        (AgentEnded, Some(Agent)) => "terminal tabs (cancels if the agent is running again)",
-        (AgentEnded, Some(Shell)) => "terminal tabs (cancels if the shell is running again)",
-        (AgentEnded, _) => "terminal tabs (cancels if the main program is running again)",
+        (AgentEnded, Some(Agent)) => {
+            "terminal tabs and any background jobs left running (cancels if the agent is running again)"
+        }
+        (AgentEnded, Some(Shell)) => {
+            "terminal tabs and any background jobs left running (cancels if the shell is running again)"
+        }
+        (AgentEnded, _) => {
+            "terminal tabs and any background jobs left running (cancels if the main program is running again)"
+        }
         (NoTabs, Some(Agent)) => "the agent (cancels if any terminal tab is open)",
         (NoTabs, Some(Shell)) => "the shell (cancels if any terminal tab is open)",
         (NoTabs, _) => "the main program (cancels if any terminal tab is open)",

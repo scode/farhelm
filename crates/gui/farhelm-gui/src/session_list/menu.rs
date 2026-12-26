@@ -203,8 +203,7 @@ pub(crate) const CLONE_HELP: &str =
 
 /// Replace with's hover help in the row's menu: the old interrupted card's Replace with tooltip, since the old menu
 /// item had none.
-const REPLACE_WITH_HELP: &str =
-    "Replace with: edit the settings, then swap this session for a new one";
+const REPLACE_WITH_HELP: &str = "Edit the settings, then swap this session for a new one";
 
 /// A launcher entry point a menu item opens on its session ([`entry::open_clone`],
 /// [`entry::open_replace_with`]): it returns whether the launcher opened.
@@ -1353,7 +1352,9 @@ impl RowMenu {
                 id,
                 icon,
                 label,
-                HoverHelp::tooltip(offer.reason().unwrap_or(help)),
+                offer
+                    .reason()
+                    .map_or_else(|| stop::cleanup_help(help), HoverHelp::tooltip),
                 Role::MenuItem,
             )
             .description(reason.unwrap_or(description))
@@ -1383,7 +1384,11 @@ impl RowMenu {
                 id,
                 icon,
                 label,
-                HoverHelp::tooltip(offer.reason().unwrap_or(help)),
+                match offer.reason() {
+                    Some(reason) => HoverHelp::tooltip(reason),
+                    None if action == SessionAction::ReplaceWith => stop::cleanup_help(help),
+                    None => HoverHelp::tooltip(help),
+                },
                 Role::MenuItem,
             )
             .description(reason.unwrap_or(description))
@@ -1471,6 +1476,7 @@ impl RowMenu {
             delete_help,
             LifecycleCommand::Delete,
         )
+        .help_covers_line()
         .when(delete_shortcut, |item| {
             item.shortcut(DELETE_SESSION_SHORTCUT_NAME)
         })
@@ -1818,7 +1824,9 @@ impl RowMenu {
                     "session-menu-stop-and-suspend",
                     Icon::Stop,
                     "Stop and suspend",
-                    HoverHelp::tooltip(offer.reason().map_or_else(|| help.clone(), str::to_owned)),
+                    offer
+                        .reason()
+                        .map_or_else(|| stop::cleanup_help(help.clone()), HoverHelp::tooltip),
                     Role::MenuItem,
                 )
                 .description(help)

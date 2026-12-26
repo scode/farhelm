@@ -3813,9 +3813,9 @@ impl Render for Launcher {
                     };
                     restart::with_job_warning(HostSentence::new("launcher-restart-help").text(lead))
                 }
-                Mode::ReplaceWith { .. } => {
-                    HoverHelp::tooltip("Start this session, then delete the old one and its state")
-                }
+                Mode::ReplaceWith { .. } => crate::session_list::stop::cleanup_help(
+                    "Start this session, then delete the old one and its state",
+                ),
                 Mode::New | Mode::Clone { .. } => HoverHelp::tooltip("Start the session"),
             },
         };

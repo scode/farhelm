@@ -1379,7 +1379,7 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
     let help = "Close this session's terminal tabs, then suspend the whole container";
     assert_eq!(
         hover_help(cx, action).as_deref(),
-        Some(format!("{help}. Other sessions freeze until Resume.").as_str())
+        Some(format!("{help}. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits.").as_str())
     );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
@@ -1431,7 +1431,7 @@ fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut 
     let help = "Stop this session's shell, then suspend the whole sandbox";
     assert_eq!(
         hover_help(cx, action).as_deref(),
-        Some(format!("{help}. Other sessions freeze until Resume.").as_str())
+        Some(format!("{help}. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits.").as_str())
     );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
@@ -1489,7 +1489,7 @@ fn stop_and_suspend_of_a_running_session_with_a_tab_names_its_tabs(cx: &mut Test
         "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox";
     assert_eq!(
         hover_help(cx, action).as_deref(),
-        Some(format!("{help}. Other sessions freeze until Resume.").as_str())
+        Some(format!("{help}. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits.").as_str())
     );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
@@ -1517,7 +1517,7 @@ fn stop_and_suspend_keeps_its_verb_and_guards_across_a_push(cx: &mut TestAppCont
     assert_eq!(
         hover_help(cx, "session-menu-stop-and-suspend").as_deref(),
         Some(
-            "Finish stopping this session, then suspend the whole container. Other sessions freeze until Resume."
+            "Finish stopping this session, then suspend the whole container. Other sessions freeze until Resume.\n\nThis action can stop background jobs even after the agent or shell exits."
         ),
         "the ended row lists no tabs"
     );
