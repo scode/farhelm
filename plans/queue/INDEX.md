@@ -15,7 +15,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight ab5adc] `form-multiline-defaults.md` — Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms while keeping unsafe characters and formatted-field line breaks rejected.
 - [in-flight a0ac64] `provisioning-tests-need-binary.md` — Move the three real host install, update and uninstall tests to the `farhelm` crate so Cargo always builds a fresh binary and they never silently skip.
 - [in-flight 433b31] `dim-blocked-question-actions.md` — Dim blocked Antigravity question-form action buttons, brighten them after the safety pause, explain open approval dialogs, and share the guard with permission requests.
-- [pending] `file-link-refusal-advice.md` — Give closed-preview file-link click refusals accurate hover-again advice and preserve repeat-click explanations in terminals and conversations.
+- [in-flight a5eb8a] `file-link-refusal-advice.md` — Give closed-preview file-link click refusals accurate hover-again advice and preserve repeat-click explanations in terminals and conversations.
 - [pending] `returned-prompt-missing-file-row.md` — Put returned-prompt missing-file reminders on their own unclamped row above the editor and hide the Up recall hint while a question form is open. (after `keep-typed-messages.md`)
 - [pending] `failed-agent-delete-replace-words.md` — Stop claiming a failed Antigravity (Farhelm) agent "has ended" in Delete and Replace confirmation prompts.
 - [pending] `launcher-focus-and-custom-id.md` — Return launcher focus to a safe non-billing control when a Settings button disappears, and carry the required custom agent ID into Add custom agent for Restart with….
