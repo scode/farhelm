@@ -616,11 +616,16 @@ impl Render for NoticesPanel {
             )
             // Without entries there is nothing to scroll, and the stop would be an empty one: the line that says there
             // are none stands above it.
-            .children(
-                any.then(|| {
-                    entries_stop(body, "rail-notices-entries-stop", &self.scroll, window, cx)
-                }),
-            )
+            .children(any.then(|| {
+                entries_stop(
+                    body,
+                    "rail-notices-entries-stop",
+                    "Notification list",
+                    &self.scroll,
+                    window,
+                    cx,
+                )
+            }))
             // `.rail-notices-footer`: Clear resolved and Close at the two ends, under a hairline.
             .child(
                 div()
@@ -688,6 +693,7 @@ fn late_entry(
     let reason = HostSentence::new(detail_id.clone()).host(&HostText::from_host(detail));
     let name = reason.accessible_name();
     entry_frame(
+        PANEL_WIDTH,
         SharedString::from(format!("{ENTRY_ID_PREFIX}{}", notice.id)),
         is_unread(notice),
         palette,
@@ -883,6 +889,7 @@ fn entry(
                 .child(HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-refused")).host(&refused))
         }));
     entry_frame(
+        PANEL_WIDTH,
         SharedString::from(format!("{ENTRY_ID_PREFIX}{id}")),
         is_unread(notice),
         palette,
@@ -926,6 +933,7 @@ fn announcement_entry(
             content.child(div().flex().child(open))
         });
     entry_frame(
+        PANEL_WIDTH,
         SharedString::from(format!("{ENTRY_ID_PREFIX}{id}")),
         is_unread(notice),
         palette,
@@ -1018,6 +1026,7 @@ fn feedback_notice_entry(
         .child(guidance)
         .child(div().flex().child(feedback));
     entry_frame(
+        PANEL_WIDTH,
         SharedString::from(format!("{ENTRY_ID_PREFIX}{id}")),
         is_unread(notice),
         palette,

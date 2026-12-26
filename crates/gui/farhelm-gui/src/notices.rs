@@ -447,7 +447,7 @@ impl EndedDownload {
         }
     }
 
-    /// How the save ended, for the status line, which words it the same way.
+    /// How the save ended, so the status line can keep a failure until the next press.
     pub(crate) fn end(&self) -> &DownloadEnd {
         &self.end
     }
@@ -460,9 +460,7 @@ impl EndedDownload {
 
     /// Which file, from which session, and how its save ended.
     pub(crate) fn sentence(&self) -> HostSentence {
-        let named = Some((&self.file, self.title.as_ref()));
-        self.end
-            .sentence(("notice-download-ended", self.key()), named)
+        self.describe(("notice-download-ended", self.key()), false)
     }
 }
 
@@ -506,32 +504,38 @@ impl DownloadEnd {
             } => false,
         }
     }
+}
 
-    /// The one wording of a save's end. `named` is the file and the title of its session, for a place where nothing
-    /// else says which save it is. The terminal's own line leaves it out.
-    pub(crate) fn sentence(
-        &self,
-        id: impl Into<ElementId>,
-        named: Option<(&HostText, Option<&HostText>)>,
-    ) -> HostSentence {
-        let name = |line: HostSentence, (file, title): (&HostText, Option<&HostText>)| {
-            let line = line.host(file);
-            match title {
+impl EndedDownload {
+    /// The status line is already in the right session. A successful save names its destination.
+    /// On failure, draw [`Self::file_line`] separately so even a long name leaves room for the reason.
+    pub(crate) fn status_line(&self, id: impl Into<ElementId>) -> HostSentence {
+        self.describe(id, true)
+    }
+
+    /// The source file for a failure in the terminal or chat. A banner has room for it in the sentence itself.
+    pub(crate) fn file_line(&self, id: impl Into<ElementId>) -> HostSentence {
+        HostSentence::new(id).text("File: ").host(&self.file)
+    }
+
+    /// A banner identifies the download even after the user switches sessions.
+    fn describe(&self, id: impl Into<ElementId>, inline: bool) -> HostSentence {
+        let name = |line: HostSentence| {
+            let line = line.host(&self.file);
+            match self.title.as_ref().filter(|_| !inline) {
                 Some(title) => line.text(" from ").host(title),
                 None => line,
             }
         };
         let line = HostSentence::new(id);
-        match self {
-            DownloadEnd::Failed(why) => match named {
-                Some(named) => name(line.text("Downloading "), named).text(" failed: "),
-                None => line.text("Download failed: "),
-            }
-            .host(why),
+        match &self.end {
+            DownloadEnd::Failed(why) if inline => line.text("Download failed: ").host(why),
+            DownloadEnd::Failed(why) => name(line.text("Downloading ")).text(" failed: ").host(why),
             DownloadEnd::Saved { path, opening } => {
-                let line = match named {
-                    Some(named) => name(line.text("Saved "), named).text(" to "),
-                    None => line.text("Saved to "),
+                let line = if inline {
+                    line.text("Saved to ")
+                } else {
+                    name(line.text("Saved ")).text(" to ")
                 }
                 .host(path);
                 match opening {

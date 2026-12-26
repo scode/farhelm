@@ -1,5 +1,7 @@
 //! The store: the GUI's one copy of what the helm pushed, fed only by the UI channel.
 //!
+//! Running downloads are separate from pushed state. [`downloads`] follows the transfers themselves.
+//!
 //! R-H800G and R-NY4Y2. Views reach the store through [`crate::session::current_store`]
 //! when they draw, read pushed state with [`HelmStore::collections`], and never keep a copy of an entry. GPUI redraws a
 //! window when an entity its last frame read notifies, but it cannot see a copied value, so a copy goes stale the
@@ -21,6 +23,8 @@
 //!
 //! NOTE: An agent build staging a docs-media scenario rewrites a few sessions' age and folder on the way in
 //! (`agent_startup`, "Staged session values"); every other build stores exactly what the helm sent.
+
+pub(crate) mod downloads;
 
 use farhelm_helm_client::{Collections, PushedChanges, PushedState};
 use gpui::{App, Context};

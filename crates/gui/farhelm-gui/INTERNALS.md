@@ -68,19 +68,19 @@ the foundation's files.
 Beyond R-1CA9Z (one owner per app-wide concern), the owners are these modules below this crate, and feature code reaches
 each concern only through its owner:
 
-| Concern                                            | Owner                                                  |
-| -------------------------------------------------- | ------------------------------------------------------ |
-| Keyboard focus (the focus coordinator)             | `crates/gui/farhelm-gui/src/focus`                     |
-| Actions and keymap                                 | `crates/gui/farhelm-gui/src/focus`                     |
-| Overlays (the layer manager)                       | `crates/gui/farhelm-gui/src/layers`                    |
-| Notices (the notice center)                        | `crates/gui/farhelm-gui/src/layers`                    |
-| Questions (the prompt)                             | `crates/gui/farhelm-gui/src/prompt`                    |
-| Pending work (the operation stores) and the store  | `crates/gui/farhelm-gui/src/store`                     |
-| Controls and theme (the component layer, over Kit) | `crates/gui/farhelm-gui/src/components`                |
-| Host-supplied text                                 | `crates/gui/farhelm-gui/src/components`                |
-| Animation time (the ticker) and clock times        | `crates/gui/farhelm-gui/src/components`                |
-| Undelivered dictated recordings                    | `crates/gui/farhelm-gui/src/voice`                     |
-| Startup and quit (the bootstrap)                   | this crate (`crates/gui/farhelm-gui/src/bootstrap.rs`) |
+| Concern                                                                                 | Owner                                                  |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Keyboard focus (the focus coordinator)                                                  | `crates/gui/farhelm-gui/src/focus`                     |
+| Actions and keymap                                                                      | `crates/gui/farhelm-gui/src/focus`                     |
+| Overlays (the layer manager)                                                            | `crates/gui/farhelm-gui/src/layers`                    |
+| Notices (the notice center)                                                             | `crates/gui/farhelm-gui/src/layers`                    |
+| Questions (the prompt)                                                                  | `crates/gui/farhelm-gui/src/prompt`                    |
+| Pending work (the operation stores), downloads and their waiting results, and the store | `crates/gui/farhelm-gui/src/store`                     |
+| Controls and theme (the component layer, over Kit)                                      | `crates/gui/farhelm-gui/src/components`                |
+| Host-supplied text                                                                      | `crates/gui/farhelm-gui/src/components`                |
+| Animation time (the ticker) and clock times                                             | `crates/gui/farhelm-gui/src/components`                |
+| Undelivered dictated recordings                                                         | `crates/gui/farhelm-gui/src/voice`                     |
+| Startup and quit (the bootstrap)                                                        | this crate (`crates/gui/farhelm-gui/src/bootstrap.rs`) |
 
 A child that owns a concern states its rules in its own spec files; this table only says where they are. Each owner's
 code currently sits where the module manifests' claims say, until the moves those claims record are done.

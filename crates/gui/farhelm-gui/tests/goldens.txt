@@ -240,6 +240,8 @@ linux/direct-agent-work-split-compact--dark.png 072b1ca59579c7d4bf7d3abc48c358c4
 linux/direct-agent-work-split-compact--light.png 3e0e32abd08dd4ec78d65652b3884691ccdcae90
 linux/divider-focus--dark.png f24e5373661792471066c1a12b7ac3c05fb19115
 linux/divider-focus--light.png f31292ffdae1b30c05a28da0d1f46ab81ed8ff5c
+linux/downloads--dark.png deb7c27f0009220867434652e2c2f4da74c7ee3d
+linux/downloads--light.png 5fe8c6559fd6e0f04ec26c1611b49a31df037bae
 linux/ended-download-notices--dark.png 308b650d1a3c489144c36aea8acb28df00721281
 linux/ended-download-notices--light.png cf8e28be54e07d28d97f7839462e121bc9772753
 linux/environment-delete-confirmation--dark.png 6e89de6eb2c064179b8f3dfeb9819a8f5f2a23fc

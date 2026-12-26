@@ -24,7 +24,8 @@ callers register are in the contract); and the host rail's notices panel (`crate
   bounds.
 - R-CXNA1: Rail help that would cover an open panel is hidden for that frame.
 - R-41CAN: A beside card sits 6 px outside the surface, centered on its control, clamped 4 px inside.
-- R-N5WFK: Sidebar and rail help go right only; menus, selects and the two panels try right, then left.
+- R-N5WFK: Sidebar and rail help go right only; menus, selects and the notification, downloads and tunnels panels try
+  right, then left.
 - R-73T0V: If both sides fail, ordinary placement: 6 px above, else 28 px below, else the roomier side.
 - R-2Q12Z: Top-band controls, footer buttons and question answers try 28 px below before 6 px above.
 - R-3Q60E: An open popover keeps its space; help that would cover it takes its fallback place or hides for that frame.
@@ -107,8 +108,8 @@ test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::beside_help_falls_back_o
 
 ### R-N5WFK: Which sides are eligible
 
-For sidebar and rail controls, only the right side is eligible. Menus, select choices and the notification and tunnels
-panels try the right and then the left. A beside candidate must clear the other open panels.
+For sidebar and rail controls, only the right side is eligible. Menus, select choices and the notification, downloads
+and tunnels panels try the right and then the left. A beside candidate must clear the other open panels.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::menu_help_uses_the_right_then_left_edge_before_falling_back,
