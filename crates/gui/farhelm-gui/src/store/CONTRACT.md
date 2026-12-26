@@ -93,7 +93,8 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
   preferences, so they come back with the new snapshot after a reset.
 - R-J76YW: The store holds only helm state; half-typed drafts, open dialogs and menus do not survive a reset, and going
   inert closes every layer.
-- R-B403W: The GUI has no lost-reply reconciliation, retry keys, request fences or outcome-unknown reports for commands.
+- R-B403W: The GUI has no lost-reply reconciliation, retry keys, request fences or outcome-unknown reports for commands,
+  except that Trash says when it couldn't confirm a delete and lets a later report or listing settle that (R-77RVK).
 - R-30C28: A displaced window is the reset's inert state with the takeover message, no automatic reconnect and a Take
   back control that runs the ordinary connect.
 - R-XBJDM: Displacement tears down the window's terminal attachments and their reconnect workers; none restarts until
@@ -233,6 +234,10 @@ the user's. A dictated recording's upload is abandoned the same way, but the rec
 upload may have arrived (R-MC1DX). A configuration import is not a command either: it is the helm client's file
 transfer, which the operation store only waits on (`Operations::run`), and when its answer leaves it unknown whether the
 import committed, Settings says the configuration may have been replaced (R-5YFKT).
+
+One command is an exception: a trash delete whose answer is not a cleanup report leaves a notice in Trash, and a later
+delete report or listing settles it (R-77RVK). It adds no retry and no read of its own, and the notice ends with a reset
+like the rest of the window's state (R-J76YW).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,

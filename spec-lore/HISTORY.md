@@ -1979,6 +1979,11 @@ retired: R-ZP6WB
   also stopped further preparation, which kept their number small; source: the maintainer's planning answers of
   2026-12-24 for the `checkout-spares-never-block` plan (question `undeletable-copies-add-up`, triage outcome
   `undeletable-spare-blocks-preparation.md`).
+- 2026-12-24 (R-4D4AN, R-WC0GZ): a trash notice for a delete that got no cleanup report also goes once a later listing
+  no longer has its checkouts. Before, only the host's removal or a later delete report ended it, so the warning could
+  outlive the checkouts it was about until the app restarted. The maintainer accepted the known gap this leaves (R-77RVK
+  has it); source: triage outcome `trash-delete-warning-never-clears.md` and the maintainer's planning answers of
+  2026-12-24 for the `trash-counts-and-warnings` plan.
 
 ## Sessions list and session view
 

@@ -1817,28 +1817,6 @@
   Alternatively make its body a keyboard stop. About 40 lines, tests included.
 - Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
-## trash-delete-warning-never-clears.md
-
-- Outcome: `fix spec+code`
-- Assessment: You delete checkouts from Trash on a slow host and the answer takes too long. The deletion finishes anyway
-  and the checkouts leave the list, but Trash goes on saying that it could not confirm the deletion, and its button that
-  some checkouts could not be deleted. Nothing you can press clears it until you restart the app. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. trash.rs `deleted` turns an answer that is no report into one
-  unconfirmed notice for the sent checkouts (listing.rs record_outcome, Err arm). Only a later delete report naming the
-  same checkouts shrinks it, or the host leaving the registry (trash.rs:246-247). `listed` (trash.rs:346-378) never
-  touches notices, and Delete, Retry and a new Delete all can name only listed checkouts. The words are at
-  dialog.rs:1148-1151 and listing.rs:623. The timeout route is designed (R-S3KCS, and the DECISION comment on
-  `deleted`). Not verified: How often a host exceeds the 20-second wait. Not run. Bucket: `other`. other is right: the
-  listing is correct and nothing is lost.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix spec+code`. Rules to change: R-77RVK, R-B2D43.
-- Completion criteria: Let a successful listing taken after the delete clear an unconfirmed notice for checkouts it no
-  longer lists, only for a host that reports accepted removals and never for a refusal, as the helm already does for its
-  own notices (R-W86AT). Or add a dismiss button, which also covers refusals. About 90 lines, tests included. The rule
-  states the behavior.
-- Execution: planned in `plans/queue/trash-counts-and-warnings.md`
-
 ## delete-all-repeats-running-trash-removals.md
 
 - Outcome: `fix spec+code`

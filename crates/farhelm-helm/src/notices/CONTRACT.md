@@ -1,6 +1,7 @@
 +++
 summary = "App-wide messages and alerts: persistent condition notices (stable keys, read/resolved, trash failures by incarnation, session ceiling, login PATH), the durable announcement queue (release table, signed feed v1), and ntfy alerts (connection-local waiting policy, grace and withdrawals, one bounded fleet queue, quiet hours, blocked alerts, write-only settings)."
 depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
+wire_depends = ["crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
 implements_rules = ["R-5ET5A"]
 
@@ -160,8 +161,9 @@ test:crates/farhelm-helm/src/notices.rs::repeated_failures_preserve_identity_rea
 ### R-N9SX3: What resolves a trash notice
 
 Beyond R-C5M3Z (Retry acceptance alone never resolves a cleanup notice): a capable successful listing resolves only the
-notice IDs absent from both its checkouts and its diagnostic IDs, and a host-wide diagnostic prevents resolution. A
-queued Retry, an old host's listing, unreachability and a cleanup receipt establish no resolution.
+notice IDs absent from both its checkouts and its diagnostic IDs, and a host-wide diagnostic (an issue with an empty ID)
+prevents resolution. A queued Retry, an old host's listing, unreachability and a cleanup receipt establish no
+resolution.
 
 enforced_by:
 test:crates/farhelm-helm/src/notices.rs::only_capable_authoritative_absence_resolves_and_reopens_without_realerting,

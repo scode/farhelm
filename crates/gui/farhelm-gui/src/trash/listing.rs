@@ -13,9 +13,10 @@
 //!   even before the delete reply arrives. A delete that times out waits for the host's next Trash epoch instead.
 //! - **Uncertain-outcome bookkeeping.** The old page kept a lost reply's whole frozen selection privately and resolved
 //!   it ID by ID. Here an answer that was not a cleanup report is one [`Notice`] naming the IDs its delete sent (one
-//!   for an entry's Delete, a host's whole frozen set for a confirmed delete), and a later report shrinks it by the IDs
-//!   it answers, until none is left ([`record_outcome`]). That is the old rule without the private copy: the notice the
-//!   dialog shows is the record.
+//!   for an entry's Delete, a host's whole frozen set for a confirmed delete). It shrinks, until none is left, by the
+//!   IDs a later report answers ([`record_outcome`]) and by those a later listing no longer has
+//!   ([`settle_unconfirmed`]), which matters because no Delete can name a checkout that isn't listed any more, so no
+//!   report would ever answer for it. There is no private copy: the notice the dialog shows is the record.
 
 #[cfg(test)]
 mod tests;
@@ -80,17 +81,19 @@ pub(crate) struct HostTrash {
 
 /// A cleanup outcome the dialog keeps showing for a host until something settles it: a refusal the host gave for one
 /// checkout, or a delete whose answer was not a cleanup report at all (the helm refused it, timed out on the host, or
-/// sent something unreadable). R-WC0GZ: "Trash refusals the helm reports stay visible on the next dialog opening".
+/// sent something unreadable). Closing the dialog settles nothing (R-WC0GZ). Which later answers do depends on
+/// [`Notice::unconfirmed`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Notice {
-    /// The checkouts the outcome is about: the one a refusal names, or the ones an unconfirmed delete sent that no later
-    /// report has answered yet. Never empty: a notice whose last ID is answered goes.
+    /// The checkouts the outcome is about: the one a refusal names, or the ones an unconfirmed delete sent that nothing
+    /// has settled yet. Never empty: a notice whose last ID is settled goes.
     pub ids: Vec<String>,
     /// The folder the host named, when it named one.
     pub path: Option<HostText>,
     /// The host's or the helm's words.
     pub message: HostText,
     /// The answer was not a cleanup report, so some files may already be gone; the dialog says so before the words.
+    /// Only such a notice can be settled by a listing ([`settle_unconfirmed`]).
     pub unconfirmed: bool,
 }
 
@@ -346,6 +349,31 @@ pub(crate) fn record_outcome(notices: &mut Vec<Notice>, sent: &[String], outcome
                 unconfirmed: true,
             });
         }
+    }
+    notices.retain(|notice| !notice.ids.is_empty());
+}
+
+/// Drop from the unconfirmed notices the checkouts a host's successful `listing` no longer has, and the notices left
+/// with none (R-77RVK). The caller passes only a listing that arrived after the notices' deletes were sent.
+///
+/// The listing must come from a host that reports accepted removals (`reports_retired`): an older host hides a checkout
+/// as soon as it accepts it, so its absence there says nothing about the files. A diagnostic without an ID is about the
+/// whole host, which then may have listed only part of its trash, so nothing is settled either (R-N9SX3 has the helm
+/// treat its own notices the same way). A checkout listed as being removed, or only in a diagnostic, stays. Refusals
+/// stay whatever the listing says: a host can drop a record and leave its folder in place, and the refusal is then all
+/// that says so.
+pub(crate) fn settle_unconfirmed(notices: &mut Vec<Notice>, listing: &CheckoutTrashListing) {
+    if !listing.reports_retired || listing.issues.iter().any(|issue| issue.id.is_empty()) {
+        return;
+    }
+    let named: HashSet<&str> = listing
+        .checkouts
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .chain(listing.issues.iter().map(|issue| issue.id.as_str()))
+        .collect();
+    for notice in notices.iter_mut().filter(|notice| notice.unconfirmed) {
+        notice.ids.retain(|id| named.contains(id.as_str()));
     }
     notices.retain(|notice| !notice.ids.is_empty());
 }

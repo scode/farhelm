@@ -1548,9 +1548,9 @@ consequences.
   notifications panel (`rail_notices.rs:597`) has no scroll keys, so a keyboard user can't reach notices without a
   button; closing still marks them read (`R-W4PPP`; `R-R42A3` names only the session bell).
 
-- [`trash-delete-warning-never-clears.md`](trash-delete-warning-never-clears.md) — After a trash delete times out but
-  succeeds, the Trash button and dialog keep saying checkouts could not be deleted until the app restarts
-  (`trash.rs:701`); no control clears it, nor a refusal for a checkout later cleaned.
+- [`trash-delete-warning-never-clears.md`](trash-delete-warning-never-clears.md) — A trash delete that got no answer
+  says "Rechecking Trash" also when nothing is read (`trash/dialog.rs`, `notice_block`) and names no folder, and the
+  notifications panel shows an earlier failure in red under a resolved entry (`rail_notices.rs`, `Actions::of`).
 
 - [`trash-reading-shown-as-failed-check.md`](trash-reading-shown-as-failed-check.md) — Trash opened before a host's
   first answer says "0 checkouts · 0 B measured" in its header (`trash/dialog.rs`, `render`) and not that hosts are

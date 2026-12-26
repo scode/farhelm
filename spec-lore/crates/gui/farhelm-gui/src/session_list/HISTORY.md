@@ -58,6 +58,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   newer failed run, re-arming Confirm after one shown frame even when the error text is the same (R-G7ACS has the
   decision); source: triage outcome `trailing-bulk-modal-silently-switches-failed-run.md`, question 4, which said "bulk
   modals"; the `bulk-modal-failed-run-spec` plan names the three.
+- 2026-12-24 (R-77RVK, R-Y84VP, R-Y8BEK, R-B2D43): a later listing settles Trash's notice for a delete that got no
+  cleanup report. Before, only a later delete report naming the same checkouts did, or the host leaving the registry,
+  and no Delete can name a checkout that is no longer listed, so the notice stayed until the app restarted. A dismiss
+  button was rejected: the listing needs no press, and the helm settles its own trash notices that way. The maintainer
+  accepted the known gap in R-77RVK, that the notice goes although the folder is still on disk when the lost answer said
+  that the host left the folder in place and stopped tracking it; source: triage outcome
+  `trash-delete-warning-never-clears.md` and the maintainer's planning answers of 2026-12-24 for the
+  `trash-counts-and-warnings` plan.
 
 ## Rule moves
 

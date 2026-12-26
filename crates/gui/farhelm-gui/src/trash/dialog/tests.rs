@@ -425,11 +425,13 @@ fn closing_the_dialog_leaves_a_running_delete_to_finish(cx: &mut TestAppContext)
     assert_eq!(snapshot(&button, cx).count(), (2, false));
 }
 
-/// A delete that answers 504 can still hold the host's trash gate. A read on that host can spend the same
-/// 20-second bound waiting for the gate (the other-dialogs area's coordinator's decision of 2026-11-15).
-/// A delete answered 504 keeps its notice but sends no read,
-/// also once its settle pause and a recheck's interval have passed; when the helm pushes the host's moved trash epoch,
-/// as it does once the late cleanup lands, the host is read once.
+/// Why this matters: a delete that answers 504 can still hold the host's trash gate, and a read on that host can spend
+/// the same 20-second bound waiting for the gate (the other-dialogs area's coordinator's decision of 2026-11-15). The
+/// read that comes in the end is then the only thing that can end the delete's warning (R-77RVK), since nothing can
+/// delete an unlisted checkout again. Specified: a delete of `a` answered 504 keeps its notice but sends no read, also
+/// once its settle pause and a recheck's interval have passed; when the helm pushes the host's moved trash epoch, as it
+/// does once the late cleanup lands, the host is read once; that read failing keeps the notice and the button's
+/// sentence; the next one, without `a`, drops both. The same goes for `b` with Trash closed before the read.
 #[gpui::test]
 fn a_timed_out_delete_reads_nothing_until_the_trash_epoch_moves(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
@@ -460,13 +462,183 @@ fn a_timed_out_delete_reads_nothing_until_the_trash_epoch_moves(cx: &mut TestApp
         [1],
         "the moved epoch reads the host"
     );
+    let warned = |cx: &mut VisualTestContext| {
+        let help = snapshot(&button, cx).help().accessible_name();
+        help.starts_with("Some checkouts could not be deleted.")
+    };
+    answer(
+        &mut helm,
+        &read,
+        |_| (502, json!("the host went away")),
+        |command| panic!("unexpected command {command:?}"),
+    );
+    test_support::settle(cx);
+    assert!(warned(cx), "a failed read settles nothing");
+    assert!(node(&frame(cx), "trash-notice-1-0").is_some());
+
+    push_hosts(&mut helm, &[epoch(local(), 2), remote(), down()]);
+    test_support::settle(cx);
+    answer_reads(&mut helm, |_| listing(&[checkout("b", None)], false));
+    test_support::advance(cx, SETTLE);
+    assert!(!warned(cx), "the listing without the checkout settles it");
+    assert!(node(&frame(cx), "trash-notice-1-0").is_none());
+
+    test_support::click(cx, "trash-entry-delete-1-b");
+    let (id, _) = one_delete(&mut helm);
+    helm.reply(id, 504, Some(json!("the host did not answer in time")));
+    test_support::settle(cx);
+    test_support::keys(cx, "escape");
+    assert!(!test_support::any_open(cx), "the premise: Trash is closed");
+    assert!(warned(cx), "the premise: the warning outlives the dialog");
+    push_hosts(&mut helm, &[epoch(local(), 3), remote(), down()]);
+    test_support::settle(cx);
+    answer_reads(&mut helm, |_| listing(&[], false));
+    test_support::settle(cx);
+    assert!(!warned(cx), "also with Trash closed");
 }
 
-/// Why this matters: R-WC0GZ: "Trash refusals the helm reports stay visible on the next dialog opening, and the trash
-/// button's tooltip says to open the trash to see why", and a later delete of another checkout must not settle that
-/// refusal. Specified: a delete the helm answers with a timeout leaves a notice under the host saying the reply could
-/// not be confirmed, with the helm's words, and the button's help begins by pointing into the dialog; Escape closes the
-/// dialog and returns focus to the button; reopened, the notice is still there; a successful delete of `b` keeps it.
+/// Why this matters: a delete's answer can be lost after a listing has already shown its checkouts gone, and then no
+/// further read comes, so the warning would stay until the app restarts (R-77RVK, R-Y8BEK). Specified, for a listing
+/// without the deleted checkouts that arrives while the delete's answer is still awaited: no notice is left once the
+/// answer is a timeout, whether the listing came from a read sent after the delete, from the first read after the host
+/// reconnected, or, for a confirmed Delete all on the host, from a read that was already out when the delete was sent.
+#[gpui::test]
+fn a_lost_answer_after_a_newer_listing_leaves_no_warning(cx: &mut TestAppContext) {
+    let (mut helm, button, cx) = opened(cx);
+    let without = |ids: &[&str]| {
+        let left: Vec<Value> = ids.iter().map(|id| checkout(id, None)).collect();
+        listing(&left, false)
+    };
+    let lose = |case: &str, helm: &mut FakeHelm, id: u64, cx: &mut VisualTestContext| {
+        assert!(
+            !snapshot(&button, cx).has_refusals(),
+            "{case}, the premise: no notice yet"
+        );
+        assert!(
+            snapshot(&button, cx).delete_in_flight,
+            "{case}, the premise: the answer is still awaited"
+        );
+        helm.reply(id, 504, Some(json!("the host did not answer in time")));
+        test_support::settle(cx);
+        assert!(!snapshot(&button, cx).delete_in_flight, "{case}");
+        assert!(!snapshot(&button, cx).has_refusals(), "{case}");
+        assert!(take(helm).is_empty(), "{case}: nothing left to read for");
+    };
+
+    // A read the delete's own trash epoch sent.
+    test_support::click(cx, "trash-entry-delete-1-a");
+    let (id, _) = one_delete(&mut helm);
+    push_hosts(&mut helm, &[epoch(local(), 1), remote(), down()]);
+    test_support::settle(cx);
+    answer_reads(&mut helm, |_| without(&["b", "d"]));
+    test_support::settle(cx);
+    lose("a read after the delete", &mut helm, id, cx);
+
+    // A read that was out already: the question opened on a settled listing, and the read started under it.
+    test_support::advance(cx, SETTLE);
+    test_support::click(cx, "trash-host-delete-1");
+    push_hosts(&mut helm, &[epoch(local(), 2), remote(), down()]);
+    test_support::settle(cx);
+    let out = take(&mut helm);
+    assert_eq!(reads(&out).len(), 1, "the premise: a read is out");
+    test_support::click(cx, "prompt-confirm");
+    let (id, body) = one_delete(&mut helm);
+    assert_eq!(body["ids"], json!(["b", "d"]));
+    answer(
+        &mut helm,
+        &out,
+        |_| (200, without(&["e"])),
+        |command| panic!("unexpected command {command:?}"),
+    );
+    test_support::settle(cx);
+    lose("a read already out", &mut helm, id, cx);
+
+    // The first read of a new connection.
+    test_support::click(cx, BUTTON_ID);
+    answer_reads(&mut helm, |host| match host {
+        1 => without(&["e"]),
+        _ => archives(host),
+    });
+    test_support::advance(cx, SETTLE);
+    test_support::click(cx, "trash-entry-delete-1-e");
+    let (id, _) = one_delete(&mut helm);
+    let mut reconnected = epoch(local(), 2);
+    reconnected.incarnation = 2;
+    push_hosts(&mut helm, &[reconnected, remote(), down()]);
+    test_support::settle(cx);
+    answer_reads(&mut helm, |_| without(&[]));
+    test_support::settle(cx);
+    lose("a new connection", &mut helm, id, cx);
+}
+
+/// Why this matters: a question's frozen IDs can include a checkout that left the host's trash while the user was
+/// reading it, so its absence from a listing held since before the delete says nothing about that delete (R-77RVK).
+/// Specified: with this host's question open over `a` and `b`, a re-read lists only `b`; the confirmed delete still
+/// sends both, and its lost answer leaves a warning naming both; the next listing, which has only `b`, leaves it naming
+/// `b`.
+#[gpui::test]
+fn a_listing_from_before_the_delete_settles_nothing(cx: &mut TestAppContext) {
+    let (mut helm, button, cx) = opened(cx);
+    let named = |cx: &mut VisualTestContext| -> Vec<Vec<String>> {
+        let shown = snapshot(&button, cx);
+        let notices = shown.hosts[0].notices.iter();
+        notices.map(|notice| notice.ids.clone()).collect()
+    };
+    let only_b = |_| listing(&[checkout("b", None)], false);
+    test_support::click(cx, "trash-host-delete-1");
+    push_hosts(&mut helm, &[epoch(local(), 1), remote(), down()]);
+    test_support::settle(cx);
+    answer_reads(&mut helm, only_b);
+    test_support::settle(cx);
+    assert_eq!(
+        snapshot(&button, cx).count(),
+        (2, false),
+        "the premise: `b` and build-box's `c`, so the listing held no longer has `a`"
+    );
+    test_support::click(cx, "prompt-confirm");
+    let (id, body) = one_delete(&mut helm);
+    assert_eq!(
+        body["ids"],
+        json!(["a", "b"]),
+        "the premise: the frozen batch"
+    );
+    helm.reply(id, 504, Some(json!("the host did not answer in time")));
+    test_support::settle(cx);
+    assert_eq!(named(cx), [["a", "b"]]);
+
+    push_hosts(&mut helm, &[epoch(local(), 2), remote(), down()]);
+    test_support::settle(cx);
+    answer_reads(&mut helm, only_b);
+    test_support::settle(cx);
+    assert_eq!(named(cx), [["b"]]);
+}
+
+/// Why this matters: the helm can refuse a delete itself, with a 503 while the host is unavailable, and that answer
+/// says no more about the checkouts than a timeout does, so a listing settles it the same way (R-77RVK). Specified: a
+/// delete of `a` answered 503 leaves a notice and reads the host again at once; the listing without `a` drops the
+/// notice.
+#[gpui::test]
+fn a_delete_the_helm_refuses_settles_from_the_read_that_follows(cx: &mut TestAppContext) {
+    let (mut helm, button, cx) = opened(cx);
+    test_support::click(cx, "trash-entry-delete-1-a");
+    let (id, _) = one_delete(&mut helm);
+    helm.reply(id, 503, Some(json!("host unavailable")));
+    test_support::settle(cx);
+    assert!(
+        snapshot(&button, cx).has_refusals(),
+        "the premise: its notice is kept while the host is read"
+    );
+    answer_reads(&mut helm, |_| listing(&[checkout("b", None)], false));
+    test_support::settle(cx);
+    assert!(!snapshot(&button, cx).has_refusals());
+}
+
+/// Why this matters: R-WC0GZ keeps refusals visible on the next dialog opening ("the trash button's tooltip says to
+/// open the trash to see why"), also for a delete that got no report while the checkout is still listed, and a later
+/// delete of another checkout must not settle that refusal. Specified: a delete the helm answers with a timeout leaves
+/// a notice under the host saying the reply could not be confirmed, with the helm's words, and the button's help begins
+/// by pointing into the dialog; Escape closes the dialog and returns focus to the button; reopened, the notice is still
+/// there; a successful delete of `b` keeps it.
 #[gpui::test]
 fn a_refused_delete_stays_visible_on_the_next_opening(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
@@ -604,13 +776,13 @@ fn deletes_wait_for_a_readable_registry_and_say_why(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: R-4D4AN: "A host's trash notices disappear when a successful host registry refresh confirms the
-/// host was removed; disconnection or a failed refresh does not acknowledge them", and a late answer for a host removed
-/// meanwhile must not bring one back (the old "a late failed trash reply cannot restore notices for a removed host").
-/// Specified: a refusal kept for `build-box` survives a failed registry read and the host's disconnection, and goes
-/// once a readable registry drops the host; a delete on the local host answered after a readable registry dropped it
-/// leaves no notice.
+/// host was removed", while "disconnection or a failed refresh does not acknowledge them", and a late answer for a host
+/// removed meanwhile must not bring one back (the old "a late failed trash reply cannot restore notices for a removed
+/// host"). Specified: a refusal kept for `build-box` survives a failed registry read and the host's disconnection, and
+/// goes once a readable registry drops the host; a delete on the local host answered after a readable registry dropped
+/// it leaves no notice.
 #[gpui::test]
-fn notices_go_only_when_a_readable_registry_drops_their_host(cx: &mut TestAppContext) {
+fn a_readable_registry_that_drops_a_host_drops_its_notices(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
     test_support::click(cx, "trash-entry-delete-2-c");
     let (id, _) = one_delete(&mut helm);
