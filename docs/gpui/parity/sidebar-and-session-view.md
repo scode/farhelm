@@ -1678,7 +1678,8 @@ does not push.
 - crates/gui/farhelm-gui/src/session_list/bulk_tests.rs `mixed_marks_keep_each_rows_delete_and_a_404_counts_as_deleted`
 - crates/gui/farhelm-gui/src/session_list/bulk_tests.rs
   `an_unasked_answer_in_a_batch_stays_on_its_row_and_opens_nothing`
-- crates/gui/farhelm-gui/src/session_list/bulk_tests.rs `a_504_settles_its_row_quietly_and_stops_its_environments_queue`
+- crates/gui/farhelm-gui/src/session_list/bulk_tests.rs
+  `a_504_identifies_the_slow_delete_and_stops_its_environments_queue`
 - crates/gui/farhelm-gui/src/session_list/bulk_tests.rs `a_bulk_stop_of_an_environment_session_says_what_keeps_running`
 
 ### `tests/tensorlake-sandbox-sessions.spec.ts` (launcher)
@@ -2227,23 +2228,16 @@ Where the port does not match the old app, and why. Each stays until the work na
   still act. A compact row keeps its stale clock, but the deletion's words ("Deleting…" or "Delete failed") name it and
   explain it instead of the cause ("Host being deleted"), which the old compact row kept (R-4S0RT, R-HH78C).
 - The helm answers an environment session's Delete within 20 seconds and carries on past that, where the old app waited
-  up to nine minutes (decided by the migration's orchestrator on 2026-11-16, and R-9DAVH says so). The port shows the
-  bound's 504 as no failure: the row and header drop their Delete progress and the pushed lists show how it ended. So a
-  Delete of one session still unanswered then does not open the warned whole-sandbox question; the next Delete does,
-  once the host reads not connected, and while it stays connected, Hosts' Delete sandbox is the way out. A success after
-  the bound shows no "The sandbox stays" count, since its reply never reaches the window. A whole-sandbox Delete that
-  fails after the bound leaves the sandbox listed in its ordinary state with the reason only in the helm's log, where
-  the old app showed the reason on the row. Tested by `session_list/environment_delete_tests.rs`
-  `a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows`.
-- A bulk Delete whose sandbox or container Delete meets the helm's 504 at its 20-second bound settles that row with no
-  line, the Delete still running, and sends nothing more into that environment: each of its rows still queued says
-  "Delete: not started, an earlier Delete in this environment was still running. Try again once the list shows how that
-  Delete ended." The old app waited for each reply (up to nine minutes) and then sent the next; no retry or wait comes
-  with this (decided by the GPUI migration's orchestrator on 2026-11-16). It is also a gap against R-V1F7P ("A refusal
-  or missing answer partway through a bulk Delete leaves that row with its reason"): the row that met the 504 shows no
-  reason, and R-V1F7P does not say that the rest of that environment's rows are not sent. Its wording is to be revised
-  to match the orchestrator's decision. Tested by `session_list/bulk_tests.rs`
-  `a_504_settles_its_row_quietly_and_stops_its_environments_queue`.
+  up to nine minutes (R-9DAVH). The row, menu and header keep a neutral notice for a session Delete (R-1CJK0). A
+  whole-environment Delete follows the host's state instead (R-P529B). A Delete of one session still unanswered then
+  does not open the warned whole-sandbox question; the next Delete does, once the host reads not connected, and while it
+  stays connected, Hosts' Delete sandbox is the way out. A success after the bound shows no "The sandbox stays" count,
+  since its reply never reaches the window. R-AJ1SR covers a late whole-sandbox failure. Tested by
+  `session_list/environment_delete_tests.rs` `a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows`.
+- In a bulk Delete, the old app waited for each reply (up to nine minutes) and then sent the next. A 504 for one
+  session's Delete now stops that environment's queue. The row says the Delete may still be running and the queued rows
+  say why they were skipped (R-V1F7P). Tested by `session_list/bulk_tests.rs`
+  `a_504_identifies_the_slow_delete_and_stops_its_environments_queue`.
 - An environment session's "unasked" answer asks the warned whole-sandbox question again only while the user has not
   moved on since answering the first, as every completion that would open a question does here. Otherwise the helm's
   words stay on the row, and the next Delete picks its lane from the hosts read again; the old question waited on the

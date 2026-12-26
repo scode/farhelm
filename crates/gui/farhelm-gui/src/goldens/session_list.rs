@@ -839,6 +839,7 @@ pub(super) fn stop_and_suspend_outcomes_setup(
             .update(cx, |operations, cx| {
                 operations.notice(
                     &OpKey::session("a"),
+                    Work::StopAndSuspend,
                     2,
                     HostText::from_host(STOP_AND_SUSPEND_NOTICE),
                     cx,
