@@ -618,8 +618,8 @@ impl Launcher {
             Row::Model { id, harness, .. } => {
                 let picked_agent =
                     self.draft.agent.harness != Some(harness) || self.draft.tab != Tab::Agent;
-                // A switch made from the Command tab raises no banner, as the draft's own rule says
-                // (`LaunchDraft::escalation_since`): the tab is switched here first, for the model's sake, so the
+                // A hand switch from Command raises no banner (`LaunchDraft::switch_agent`).
+                // The tab is switched here first, for the model's sake, so the
                 // edit's escalation is judged as if from the Agent tab and dropped.
                 let from_command = self.draft.tab == Tab::Command;
                 self.draft.choose_tab(Tab::Agent);
@@ -643,8 +643,8 @@ impl Launcher {
             Row::HistoryModel { id, harness } => {
                 let picked_agent =
                     self.draft.agent.harness != Some(harness) || self.draft.tab != Tab::Agent;
-                // A switch made from the Command tab raises no banner, as the draft's own rule says
-                // (`LaunchDraft::escalation_since`): the tab is switched here first, for the model's sake, so the
+                // A hand switch from Command raises no banner (`LaunchDraft::switch_agent`).
+                // The tab is switched here first, for the model's sake, so the
                 // edit's escalation is judged as if from the Agent tab and dropped.
                 let from_command = self.draft.tab == Tab::Command;
                 self.draft.choose_tab(Tab::Agent);

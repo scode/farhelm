@@ -50,8 +50,8 @@ use farhelm_proto::{
 };
 
 use crate::launcher::draft::{
-    Catalog, DestinationKind, Escalation, Field, Install, LaunchDraft, Mode, RunsOn, Tab,
-    repo_identifier,
+    Catalog, DestinationKind, Escalation, EscalationReason, Field, Install, LaunchDraft, Mode,
+    RunsOn, Tab, TemplateEdits, repo_identifier, template_batch_notice,
 };
 use crate::launcher::request::is_container_host;
 
@@ -173,9 +173,8 @@ pub fn snapshot(draft: &LaunchDraft, hosts: &[HostView]) -> LauncherState {
 /// clearing it.
 #[derive(Debug, Default, PartialEq)]
 pub struct Applied {
-    /// The notice the agent controls show after the batch: `Some(text)` replaces the shown one and `Some(None)` clears
-    /// it, as the last agent edit in the batch said; `None` when the batch made no edit that reports one, so the shown
-    /// notice stays.
+    /// The net change to Agent choices (R-N3XR3). `Some(None)` clears a stale notice.
+    /// `None` leaves it alone because the batch didn't touch those controls.
     pub notice: Option<Option<String>>,
     /// The last template with an applicable edit. Repeating only held values leaves the form's source alone.
     pub(crate) template: Option<String>,
@@ -197,15 +196,8 @@ pub struct Applied {
 /// shows for it. On a refusal the draft is untouched and the error is the sentence the launcher shows where it shows a
 /// `tl:` refusal; the first refusal in template order wins.
 ///
-/// The escalation banner is judged once per batch (R-4XYRN): the draft right after the batch's last agent switch is
-/// compared with the draft from before the batch, and nothing is raised when the template that made that switch, or a
-/// later one, chose the permission itself, since a permission a template sets is a direct choice and R-5RZZ4 says
-/// "choosing a permission directly never does" (the old app's `automatic_permission`). Only the two ends are compared,
-/// so a batch that leaves an agent and comes back to it with a more dangerous permission is judged too, and a
-/// permission an earlier template chose can raise the banner. Other edits after the last switch do not count. The old
-/// app judged each template of a press separately, from the draft before that template, so the two can differ when
-/// earlier templates of one press changed the agent, the permission or the launch kind before the last switch; this
-/// banner's Undo goes back to before the whole press.
+/// Keep the pre-batch draft for both notices and Undo (R-4XYRN, R-N3XR3). The individual
+/// hand edits can't know which losses survive the rest of the batch.
 pub fn apply(
     draft: &mut LaunchDraft,
     templates: &[LaunchTemplate],
@@ -213,10 +205,10 @@ pub fn apply(
 ) -> Result<Applied, String> {
     let cleaned = check(draft, templates, context)?;
     let before = draft.clone();
-    let mut notice = None;
-    // The draft right after the last template that changed the agent type or registration, and whether that template
-    // or a later one chose the permission itself. A different registration also retires the old switch's Undo.
-    let mut last_switch: Option<(LaunchDraft, bool)> = None;
+    let mut edits = TemplateEdits::default();
+    let mut switched_agent = false;
+    let mut touched_agent_controls = false;
+    let mut automatic = None;
     for Cleaned {
         template,
         applied,
@@ -225,22 +217,39 @@ pub fn apply(
     {
         let harness = draft.agent.harness;
         let custom_agent = draft.agent.custom_agent.clone();
-        replay(
-            draft,
-            &template.fields,
-            applied,
-            repository.as_ref(),
-            context,
-            &mut notice,
-        );
-        if draft.agent.harness != harness || draft.agent.custom_agent != custom_agent {
-            last_switch = Some((draft.clone(), template.fields.permissions.is_some()));
-        } else if template.fields.permissions.is_some()
-            && let Some((_, chose_permission)) = &mut last_switch
-        {
-            // A later template's permission is a direct choice too (R-5RZZ4), and the draft no longer has the one the
-            // switch left.
-            *chose_permission = true;
+        let fields = &template.fields;
+        replay(draft, fields, applied, repository.as_ref(), context);
+        if draft.tab == Tab::Command {
+            continue;
+        }
+        touched_agent_controls |= fields.agent.is_some()
+            || fields.custom_agent.is_some()
+            || fields.model.is_some()
+            || fields.effort.is_some()
+            || fields.permissions.is_some()
+            || fields.permission_flags.is_some();
+        if let Some(model) = &fields.model {
+            edits.cleared_model = model.is_none();
+        }
+        if let Some(effort) = &fields.effort {
+            edits.cleared_effort = effort.is_none();
+        }
+
+        let switched = draft.agent.harness != harness || draft.agent.custom_agent != custom_agent;
+        switched_agent |= switched;
+        // The notice needs the last assignment even across a switch. The banner
+        // below only treats a named mode as direct from the last switch onward.
+        if let Some(permission) = fields.permissions {
+            edits.permission = Some(permission);
+        }
+        // Keep the last automatic change on the Agent tab even if the batch ends on Command.
+        // A named mode displaces it, until another switch or reset supplies a new comparison.
+        if switched || fields.permissions.is_some() {
+            automatic = match fields.permissions {
+                Some(Some(_)) => None,
+                Some(None) => Some((draft.clone(), true)),
+                None => Some((draft.clone(), false)),
+            };
         }
     }
     // Keep the fold's final prompt in the draft. The active launch decides whether it can send it.
@@ -250,12 +259,26 @@ pub fn apply(
             draft.edit_prompt(prompt);
         }
     }
-    let switched_agent = last_switch.is_some();
-    let escalation = last_switch.and_then(|(after_switch, chose_permission)| {
-        // A change between two registrations of the custom type compares YOLO with YOLO, the type's one permission.
-        (!chose_permission)
-            .then(|| after_switch.escalation_since(&before))
-            .flatten()
+    let escalation = automatic.and_then(|(snapshot, reset)| {
+        let mut escalation = snapshot.escalation_since(&before)?;
+        if reset {
+            escalation.reason = EscalationReason::TemplateReset;
+        } else if escalation
+            .before
+            .is_some_and(|mode| escalation.harness.offers_permission(mode))
+        {
+            escalation.reason = EscalationReason::TemplateSequence;
+        }
+        Some(escalation)
+    });
+    let notice = touched_agent_controls.then(|| {
+        template_batch_notice(
+            &before,
+            draft,
+            &edits,
+            escalation.is_some(),
+            context.catalog,
+        )
     });
     Ok(Applied {
         notice,
@@ -527,15 +550,13 @@ fn restart_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option<Tem
 /// Replay one cleaned template in R-DSP39's order. `applied` is the
 /// fold's state after this template, which says what the draft alone cannot: which agent type a model belongs to,
 /// whether it is a custom id, the name's kind and the combined YOLO answer. `repository` is the destination `check`
-/// parsed. `notice` is [`Applied::notice`] so far: each edit that reports a notice replaces it, and choosing the
-/// default model clears it, as the launcher's view does for the same hand edits.
+/// parsed. Leave reporting to the whole batch (R-N3XR3).
 fn replay(
     draft: &mut LaunchDraft,
     fields: &TemplateFields,
     applied: &LauncherState,
     repository: Option<&GithubRepo>,
     context: &Context<'_>,
-    notice: &mut Option<Option<String>>,
 ) {
     let remembered = |harness: LaunchHarness| context.remembered.remembered_wrapper(harness, None);
 
@@ -549,29 +570,12 @@ fn replay(
     }
     let kind = applied.kind.unwrap_or(LauncherKind::Agent);
 
-    // 2. The agent type. The model edit in this same template must not erase an effort clear the switch reports.
-    let mut cleared_custom_effort = false;
+    // 2. The agent type belongs to the tab selected above.
     if let Some(agent) = fields.agent {
         match kind {
             LauncherKind::Agent => {
-                let leaving_custom_effort = draft
-                    .agent
-                    .harness
-                    .is_some_and(LaunchHarness::uses_custom_catalog)
-                    && !agent.uses_custom_catalog()
-                    && !draft.agent.custom_effort.is_empty();
-                // Replay must agree with the checked template fold, which cannot confirm a built-in effort
-                // against an unread catalog. A hand switch still keeps its usual optimistic choice.
-                let catalog = if leaving_custom_effort {
-                    Some(context.catalog.unwrap_or_default())
-                } else {
-                    context.catalog
-                };
-                let edit = draft.choose_harness(agent, catalog, remembered(agent));
-                cleared_custom_effort = leaving_custom_effort
-                    && draft.agent.effort.is_none()
-                    && fields.effort.is_none();
-                *notice = Some(edit.notice);
+                let catalog = draft.template_catalog(agent, context.catalog);
+                draft.choose_harness(agent, catalog, remembered(agent));
             }
             LauncherKind::Command => draft.choose_command_agent(Some(agent)),
         }
@@ -618,22 +622,14 @@ fn replay(
                         .iter()
                         .any(|model| model.offered_by(harness) && model.id == spelled)
                 });
-                let edit = if listed {
-                    draft.choose_catalog_model(harness, id, context.catalog, remembered(harness))
+                if listed {
+                    draft.choose_catalog_model(harness, id, context.catalog, remembered(harness));
                 } else {
-                    draft.choose_custom_model(id, context.catalog)
-                };
-                if !cleared_custom_effort || edit.notice.is_some() {
-                    *notice = Some(edit.notice);
+                    draft.choose_custom_model(id, context.catalog);
                 }
             }
         }
-        Some(None) => {
-            draft.choose_default_model();
-            if !cleared_custom_effort {
-                *notice = Some(None);
-            }
-        }
+        Some(None) => draft.choose_default_model(),
         None => {}
     }
     if let Some(effort) = &fields.effort {

@@ -19,8 +19,8 @@ the parent's `INTERNALS.md`.
 
 **Permission escalation notice**
 
-- R-VBMRS: The escalation notice keeps the pre-switch draft and raw editor ownership, never retry intent, connection
-  evidence, or caches.
+- R-VBMRS: The escalation notice keeps the draft from before the agent switch or template batch and raw editor
+  ownership, never retry intent, connection evidence, or caches.
 - R-VWK8B: Undo invalidates in-flight browse/preview work and retires the draft's create/replace authority.
 - R-188T6: Notice generations fence queued Undo, dismiss, and expiry; a new opening or prefill clears the notice.
 - R-V6FWR: The banner shows for 8 s counted while neither hovered nor focused (still counting while window-inactive).
@@ -80,18 +80,22 @@ enforced_by: review
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::an_escalating_switch_shows_the_banner_and_undo_restores_the_draft,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_template_reset_warns_and_undo_restores_the_original_tab,
 review
 
 ### R-VWK8B: Undo retires in-flight authority
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::undo_retires_a_pending_browse_even_for_the_same_folder,
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::undo_keeps_a_completed_listing_for_the_same_folder, review
 
 ### R-188T6: Notice generations
 
 Undo also checks the live launcher opening generation, so a mounted Clone or Replace reseed cannot receive another
 source's saved draft.
 
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_later_switch_clears_the_banner, review
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_later_switch_clears_the_banner,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::old_banner_buttons_leave_a_newer_reset_alone, review
 
 ### R-V6FWR: The banner's eight seconds
 

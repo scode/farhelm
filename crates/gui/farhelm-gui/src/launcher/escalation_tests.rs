@@ -1,7 +1,6 @@
 //! Tests of the permission-escalation banner in the real launcher over the helm client's fake: what raises it and what
-//! does not, what Undo and Dismiss do, how long it shows and what holds it, and the Reset choices button beside it. When
-//! an agent switch escalates is the draft's rule, tested in `draft_tests` and the templates' `apply_tests`; these tests
-//! show the launcher showing what the draft says.
+//! does not, what Undo and Dismiss do, how long it shows and what holds it, and the Reset choices button beside it.
+//! `draft_tests` and the templates' `apply_tests` cover the comparisons behind the banner.
 //!
 //! Ported from the old `e2e/tests/permission-switch.spec.ts` at reference commit `24bc0580` (named in each test's docs).
 
@@ -13,7 +12,7 @@ use gpui::accesskit::Live;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
 
-use super::draft::LaunchDraft;
+use super::draft::{LaunchDraft, Tab};
 use super::view_tests::{click_in_body, draft, launcher_on, read};
 use crate::test_support::{self, keys, settle};
 
@@ -88,6 +87,145 @@ fn guarded_picked_over_a_retired_agent_still_warns_on_the_switch(cx: &mut TestAp
     assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
 }
 
+/// The same reset can look harmless from Command or on a retired agent. Check the actual
+/// permission shown before it and verify that Undo puts the user back on the original tab.
+#[gpui::test]
+fn a_template_reset_warns_and_undo_restores_the_original_tab(cx: &mut TestAppContext) {
+    for (agent, tab, permission, words) in [
+        (
+            LaunchHarness::Goose,
+            Tab::Agent,
+            LaunchPermission::Approve,
+            "Permissions changed: Approve → YOLO - a template reset permissions to Goose's default.",
+        ),
+        (
+            LaunchHarness::Goose,
+            Tab::Command,
+            LaunchPermission::Approve,
+            "Permissions changed: Approve → YOLO - a template reset permissions to Goose's default.",
+        ),
+        (
+            LaunchHarness::Cursor,
+            Tab::Agent,
+            LaunchPermission::Guarded,
+            "Permissions changed: Guarded → YOLO - a template reset permissions to Cursor's default.",
+        ),
+    ] {
+        let mut start = if agent.is_retired() {
+            let source = super::draft_tests::session(super::draft_tests::agent_launch(
+                super::draft_tests::selection(agent),
+                false,
+            ));
+            LaunchDraft::clone_of(&source, Some(1))
+        } else {
+            let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+            start.choose_harness(agent, None, None);
+            start.choose_permissions(Some(permission));
+            start
+        };
+        start.choose_tab(tab);
+        let (mut helm, cx) = super::search_view_tests::launcher_with_these_templates(
+            cx,
+            CollectionState {
+                collection: Collection::Templates,
+                meta: test_support::meta(&["reset"]),
+                entries: vec![KeyedEntry {
+                    key: "reset".into(),
+                    value: json!({"name": "reset", "fields": {"kind":"agent", "permissions": null}}),
+                }],
+            },
+            start,
+        );
+        super::view_tests::answer_catalog(&mut helm, cx, Some(json!([])));
+        if agent.is_retired() {
+            search(cx, "guarded");
+        }
+        let before = draft(cx);
+        assert_eq!(
+            (before.tab, before.agent.permissions),
+            (tab, Some(permission))
+        );
+        assert_eq!(banner(cx), None);
+        search(cx, "tl:reset");
+        assert_eq!(
+            (draft(cx).tab, draft(cx).agent.permissions),
+            (Tab::Agent, None)
+        );
+        assert_eq!(banner(cx).as_deref(), Some(words));
+        test_support::click(cx, "launcher-escalation-undo");
+        assert_eq!(draft(cx), before);
+        assert_eq!(banner(cx), None);
+    }
+}
+
+/// Between a second reset and the next paint, both buttons still belong to the
+/// first reset. Neither may take down the new warning or use its Undo snapshot.
+#[gpui::test]
+fn old_banner_buttons_leave_a_newer_reset_alone(cx: &mut TestAppContext) {
+    for button in ["launcher-escalation-undo", "launcher-escalation-dismiss"] {
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        start.choose_harness(LaunchHarness::Goose, None, None);
+        start.choose_permissions(Some(LaunchPermission::Approve));
+        let (mut helm, cx) = super::search_view_tests::launcher_with_these_templates(
+            cx,
+            CollectionState {
+                collection: Collection::Templates,
+                meta: test_support::meta(&["first", "second"]),
+                entries: vec![
+                    KeyedEntry {
+                        key: "first".into(),
+                        value: json!({"name": "first", "fields": {"permissions": null}}),
+                    },
+                    KeyedEntry {
+                        key: "second".into(),
+                        value: json!({"name": "second", "fields": {"permissions": null, "name": "later"}}),
+                    },
+                ],
+            },
+            start,
+        );
+        super::view_tests::answer_catalog(&mut helm, cx, Some(json!([])));
+        cx.update(|_, cx| crate::ticker::set_reduced_motion(true, cx));
+        search(cx, "tl:first");
+        assert_eq!(draft(cx).agent.permissions, None);
+        search(cx, "perms:approve");
+        let before = draft(cx);
+        assert_eq!(before.agent.permissions, Some(LaunchPermission::Approve));
+        assert_eq!(before.name.value(), "");
+        assert!(test_support::announced(cx, "launcher-escalation-words").is_some());
+        let first = test_support::accessible_node(cx, "launcher-escalation-words").unwrap();
+        let at = test_support::center(cx, button);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        test_support::show_next_frame(cx);
+        assert_eq!(test_support::center(cx, button), at);
+        // Applying through the normal search edit without pressing a key lets
+        // us deliver the click before GPUI can paint the replacement.
+        cx.update(|window, cx| {
+            let launcher = super::entry::open_launcher(window, cx).unwrap();
+            launcher.update(cx, |launcher, cx| {
+                launcher.apply_batch(
+                    crate::templates::dispatch::search_row_batch("second".into()),
+                    window,
+                    cx,
+                );
+                assert_eq!(launcher.draft.name.value(), "later");
+                assert_eq!(launcher.draft.agent.permissions, None);
+            });
+            test_support::click_before_redraw(at, window, cx);
+        });
+        settle(cx);
+        assert_eq!(draft(cx).name.value(), "later", "{button}");
+        assert_eq!(draft(cx).agent.permissions, None, "{button}");
+        assert!(banner(cx).is_some(), "{button}");
+        assert_ne!(
+            test_support::accessible_node(cx, "launcher-escalation-words").unwrap(),
+            first
+        );
+        test_support::click(cx, "launcher-escalation-undo");
+        assert_eq!(draft(cx), before);
+    }
+}
+
 /// A template that only resets the permission leaves a Clone of an old Grok session holding none, while the form goes on
 /// showing Grok's own Guarded. OpenCode after that raises the banner from Guarded (R-T7TEN). Why: read as "nothing
 /// chosen", the form would go from Guarded to YOLO without a word.
@@ -131,7 +269,7 @@ fn a_retired_agents_own_default_warns_on_the_switch(cx: &mut TestAppContext) {
             .is_some_and(|name| name.contains("Guarded")),
         "the premise: the form shows Guarded"
     );
-    assert_eq!(banner(cx), None, "the premise: no switch yet");
+    assert_eq!(banner(cx), None, "the reset kept the same level");
     search(cx, "opencode");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::OpenCode));
     assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));

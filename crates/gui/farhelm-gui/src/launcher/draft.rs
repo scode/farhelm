@@ -272,8 +272,8 @@ pub struct AgentChoices {
     /// filled in for it. Neither did a command launch. An agent switch keeps the mark for a level that stays selected,
     /// including a shared safe default, except when leaving an agent on its built-in YOLO default.
     ///
-    /// Apart from [`Self::permissions_explicit`], which answers whether choosing an agent can escalate and is set where
-    /// nobody chose anything. Only Save as template reads this one.
+    /// The template notice uses this mark too. An automatic fallback can leave
+    /// [`Self::permissions_explicit`] set even after the user's choice was lost.
     pub permissions_chosen: bool,
     /// The Custom flags editor's raw text.
     pub permission_flags: String,
@@ -360,39 +360,49 @@ pub struct Edit {
 /// words).
 const AGENT_TYPE_HELD: &str = "Restart keeps the session's current agent.";
 
-/// An agent switch that made the shown permission more dangerous (R-2456G: the red banner naming both modes, with Undo
-/// restoring the draft before the switch).
+/// The cause of a permission change can't be inferred from the final agent alone. A reset can
+/// replace even a permission that agent offers (R-2456G).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EscalationReason {
+    Unsupported,
+    TemplateSequence,
+    TemplateReset,
+}
+
+/// Everything the red banner needs, including the draft before the entire action (R-2456G).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Escalation {
     pub before: Option<LaunchPermission>,
     pub after: Option<LaunchPermission>,
     pub harness: LaunchHarness,
-    /// The whole draft as it was before the switch, which Undo puts back.
+    pub reason: EscalationReason,
     pub undo: Box<LaunchDraft>,
 }
 
 impl Escalation {
-    /// The banner's sentence: both modes, then why the switch changed them (R-2456G). The reason follows a hyphen
+    /// The banner names both modes and what changed them (R-2456G). The reason follows a hyphen
     /// rather than sitting in parentheses, since the agent's own name can end with one ("Antigravity (Farhelm)"). The
     /// maintainer chose a plain hyphen here over an em dash.
-    ///
-    /// Usually the new agent lacks the earlier permission. When it offers it, only templates applied together can have
-    /// got here: a switch by hand drops only a permission the new agent lacks, custom flags, or the old agent's default,
-    /// and the last two never end on a more dangerous permission where the new agent offers them. So a template before
-    /// the last switch either switched to an agent that dropped the permission, or set another one itself. The banner
-    /// does not know which, so the sentence names both.
     pub fn message(&self) -> String {
         let before = permission_name(self.before);
         let after = permission_name(self.after);
-        let still_offered = self
-            .before
-            .is_some_and(|permission| self.harness.offers_permission(permission));
-        let reason = if still_offered {
-            "an earlier template switched agents or changed permissions".to_owned()
-        } else {
-            format!("{} doesn't support {before}", harness_label(self.harness))
+        let agent = harness_label(self.harness);
+        let reason = match self.reason {
+            EscalationReason::Unsupported => format!("{agent} doesn't support {before}"),
+            EscalationReason::TemplateSequence => {
+                "an earlier template switched agents or changed permissions".to_owned()
+            }
+            EscalationReason::TemplateReset => {
+                format!("a template reset permissions to {agent}'s default")
+            }
         };
         format!("Permissions changed: {before} → {after} - {reason}.")
+    }
+
+    /// Even Unsupported can come from a whole batch. Undo restores settings that
+    /// earlier templates changed before the switch, whichever reason the banner gives.
+    pub fn undo_help(&self) -> &'static str {
+        "Revert to your settings from before this change"
     }
 }
 
@@ -962,7 +972,7 @@ impl LaunchDraft {
         Edit {
             notice,
             switched_agent,
-            escalation: switched_agent
+            escalation: (switched_agent && before.tab == Tab::Agent)
                 .then(|| self.escalation_since(&before))
                 .flatten(),
         }
@@ -985,9 +995,9 @@ impl LaunchDraft {
         self.agent.model = Some(id.to_owned());
         self.agent.model_owner = Some(harness);
         Edit {
-            notice: self.clear_incompatible_effort(harness, catalog).then(|| {
-                "Cleared effort because that model or agent doesn't support it.".to_owned()
-            }),
+            notice: self
+                .clear_incompatible_effort(harness, catalog)
+                .then(|| CUSTOM_EFFORT_CLEARED.to_owned()),
             ..Edit::default()
         }
     }
@@ -1108,17 +1118,7 @@ impl LaunchDraft {
         harness: LaunchHarness,
         catalog: Catalog<'_>,
     ) -> Option<String> {
-        let effort = selection.effort.clone();
-        let (mut after, owner) = reconcile_harness_selection(
-            selection.clone(),
-            model_owner,
-            harness,
-            catalog.unwrap_or(&[]),
-        );
-        if catalog.is_none() && harness.offers_effort() && !harness.uses_custom_catalog() {
-            // An unread model catalog cannot reject a built-in word. A custom-only word still cannot become one.
-            after.effort = effort.filter(|value| value.known().is_some());
-        }
+        let (after, owner) = reconciled_selection(&selection, model_owner, harness, catalog);
         let mut deliberate = selection;
         if !self.agent.permissions_explicit {
             deliberate.permissions = None;
@@ -1159,25 +1159,17 @@ impl LaunchDraft {
         true
     }
 
-    /// Whether switching agents since `before` made the shown permission more dangerous (R-5RZZ4: "Chat and approve are
-    /// safest, then smart approve and Guarded, then YOLO and custom flags. Only a move to a later group triggers the
-    /// banner"). Before the first agent, only a permission chosen deliberately counts. An agent Farhelm no longer offers
+    /// Compare the Agent choices for a hand switch or a template switch or reset (R-5RZZ4).
+    /// A hand switch checks its starting tab in `switch_agent`. A template also compares the
+    /// dormant Agent draft, keeping the original tab for Undo. An agent Farhelm no longer offers
     /// counts with what its form shows: the permission the draft holds, or its own default while the draft holds none.
     /// Search can choose Guarded over an old Cursor, which never ran it, and reading that as Cursor's own YOLO would let
-    /// the next agent start with YOLO unannounced. A switch made from the Command tab, onto it, or between a shell and
-    /// an agent compares no permissions for the shell.
-    ///
-    /// Callers ask only after the agent type changed on the way here: a permission changed on one agent is a direct
-    /// choice, which never warns, and this cannot see the difference. The two drafts may still name the same agent,
-    /// because templates applied together can leave it and come back without the permission it had.
-    ///
-    /// Public because a batch of edits that counts as one action compares once, from before the whole batch: applying
-    /// a template is judged after all its edits (R-4XYRN), not edit by edit.
+    /// the next agent start with YOLO unannounced. Only the batch knows if a template named
+    /// the final mode or reset it, so it filters direct choices and supplies its own reason.
     pub fn escalation_since(&self, before: &LaunchDraft) -> Option<Escalation> {
         let harness = self.agent.harness?;
         if harness.is_shell()
             || before.agent.harness.is_some_and(LaunchHarness::is_shell)
-            || before.tab != Tab::Agent
             || self.tab != Tab::Agent
         {
             return None;
@@ -1197,6 +1189,7 @@ impl LaunchDraft {
             before: from,
             after: to,
             harness,
+            reason: EscalationReason::Unsupported,
             undo: Box::new(before.clone()),
         })
     }
@@ -1742,6 +1735,8 @@ pub fn remembered_permission(word: Option<&str>) -> Option<LaunchPermission> {
 
 /// The notice for an effort a model choice cleared.
 const EFFORT_CLEARED: &str = "Cleared effort because that model doesn't support it.";
+const CUSTOM_EFFORT_CLEARED: &str =
+    "Cleared effort because that model or agent doesn't support it.";
 
 /// The agent type's name as the launcher shows it.
 #[warn(clippy::wildcard_enum_match_arm)]
@@ -1778,7 +1773,7 @@ pub const fn permission_name(permission: Option<LaunchPermission>) -> &'static s
     }
 }
 
-/// Higher groups trigger the escalation banner when switching agents.
+/// Higher groups trigger the escalation banner on a switch or template reset.
 /// Before the first choice, an unset baseline suppresses the warning.
 const fn danger(permission: Option<LaunchPermission>) -> u8 {
     match permission {
@@ -1788,23 +1783,209 @@ const fn danger(permission: Option<LaunchPermission>) -> u8 {
     }
 }
 
-/// What an agent switch cleared of the user's deliberate choices, in one sentence, or `None` when it cleared nothing
+/// The same reconciliation drives a real switch and the notice's comparison with a direct switch.
+/// While the catalog is unread a hand pick can keep a known effort optimistically.
+fn reconciled_selection(
+    selection: &LaunchSelection,
+    model_owner: Option<LaunchHarness>,
+    harness: LaunchHarness,
+    catalog: Catalog<'_>,
+) -> (LaunchSelection, Option<LaunchHarness>) {
+    let (mut after, owner) = reconcile_harness_selection(
+        selection.clone(),
+        model_owner,
+        harness,
+        catalog.unwrap_or_default(),
+    );
+    if catalog.is_none() && harness.offers_effort() && !harness.uses_custom_catalog() {
+        after.effort = selection
+            .effort
+            .clone()
+            .filter(|value| value.known().is_some());
+    }
+    (after, owner)
+}
+
+impl LaunchDraft {
+    /// The template fold requires catalog evidence to carry a custom effort to a built-in agent.
+    /// Replay and the notice must agree on this exception to the hand pick's optimistic rule.
+    pub(crate) fn template_catalog<'a>(
+        &self,
+        harness: LaunchHarness,
+        catalog: Catalog<'a>,
+    ) -> Catalog<'a> {
+        if self
+            .agent
+            .harness
+            .is_some_and(LaunchHarness::uses_custom_catalog)
+            && !harness.uses_custom_catalog()
+            && !self.agent.custom_effort.is_empty()
+        {
+            Some(catalog.unwrap_or_default())
+        } else {
+            catalog
+        }
+    }
+}
+
+/// Facts the two ends of a template batch don't tell us. These last only for replay (R-N3XR3).
+#[derive(Default)]
+pub(crate) struct TemplateEdits {
+    /// Only the last assignment to each field decides whether its absence was deliberate.
+    pub cleared_model: bool,
+    pub cleared_effort: bool,
+    /// The last template assignment, including a reset (`Some(None)`). A later switch
+    /// may drop a named mode, but a reset still means to use the agent's default.
+    pub permission: Option<Option<LaunchPermission>>,
+}
+
+/// Explain the losses that survive a batch, even when it ends on the Command tab. A direct
+/// switch tells us which losses required an intervening edit. It can't tell us which settings
+/// a different program would accept.
+pub(crate) fn template_batch_notice(
+    before: &LaunchDraft,
+    after: &LaunchDraft,
+    edits: &TemplateEdits,
+    banner: bool,
+    catalog: Catalog<'_>,
+) -> Option<String> {
+    let agent = &after.agent;
+    let harness = agent.harness?;
+    let selection = before.choices_for(harness);
+    let (direct, _) = reconciled_selection(
+        &selection,
+        before.agent.model_owner,
+        harness,
+        before.template_catalog(harness, catalog),
+    );
+    let mut deliberate = selection;
+    let shown = agent.permissions.or(harness.omitted_permission());
+    let intentional = edits
+        .permission
+        .is_some_and(|mode| mode.is_none() || mode == shown);
+    if !before.agent.permissions_chosen || intentional || banner {
+        deliberate.permissions = None;
+    }
+    if edits.cleared_model {
+        deliberate.model = None;
+    }
+    if edits.cleared_effort {
+        deliberate.effort = None;
+    }
+    if harness.is_shell() {
+        return shell_notice(&deliberate, harness);
+    }
+
+    let changed_registration =
+        harness.uses_custom_catalog() && before.agent.custom_agent != agent.custom_agent;
+    let lost_model = deliberate.model.is_some() && agent.model.is_none();
+    let lost_effort = deliberate.effort.is_some() && agent.effort_value().is_none();
+    // Reconciliation (R-TZYXB) can drop a typed ID even if the new agent accepts that spelling.
+    let changed_agent = before.agent.harness != Some(harness) || changed_registration;
+    let switch_model =
+        lost_model && changed_agent && (direct.model.is_none() || changed_registration);
+    let switch_effort =
+        lost_effort && changed_agent && (direct.effort.is_none() || changed_registration);
+    let mut notices = Vec::new();
+    if let Some(what) = cleared_choices(switch_model, switch_effort) {
+        notices.push(format!("Cleared {what} when the agent changed."));
+    }
+    let model_rejected_effort = lost_effort
+        && !switch_effort
+        && !harness.uses_custom_catalog()
+        && catalog.is_some_and(|catalog| {
+            deliberate
+                .effort
+                .as_ref()
+                .and_then(LaunchEffortValue::known)
+                .is_some_and(|effort| {
+                    !compatible_efforts(harness, agent.model.as_deref(), catalog).contains(&effort)
+                })
+        });
+    if model_rejected_effort {
+        notices.push(
+            if agent.model_owner.is_some() {
+                CUSTOM_EFFORT_CLEARED
+            } else {
+                EFFORT_CLEARED
+            }
+            .to_owned(),
+        );
+    }
+
+    // A model change can drop the effort before the only agent switch. Comparing
+    // the ends tells us that an intervening edit caused the loss, not which edit.
+    if let Some(what) = cleared_choices(
+        lost_model && !switch_model,
+        lost_effort && !switch_effort && !model_rejected_effort,
+    ) {
+        notices.push(format!(
+            "Cleared {what} because an earlier template changed your settings."
+        ));
+    }
+
+    if let Some(permission) = deliberate.permissions
+        && Some(permission) != shown
+    {
+        if !harness.offers_permission(permission) {
+            notices.push(unavailable_permission(shown).to_owned());
+        } else if shown != direct.permissions {
+            notices.push(format!(
+                "Permissions switched to {} (this agent's default) because an earlier template changed your settings.",
+                permission_name(shown)
+            ));
+        } else {
+            notices.push(format!(
+                "Permissions switched to {} because {} didn't carry over when the agent changed.",
+                permission_name(shown),
+                permission_name(Some(permission))
+            ));
+        }
+    }
+    (!notices.is_empty()).then(|| notices.join(" "))
+}
+
+/// Group the choices a single explanation covers.
+fn cleared_choices(model: bool, effort: bool) -> Option<&'static str> {
+    match (model, effort) {
+        (true, true) => Some("model and effort"),
+        (true, false) => Some("model"),
+        (false, true) => Some("effort"),
+        (false, false) => None,
+    }
+}
+
+/// What an agent switch cleared of the user's deliberate choices, or `None` when it cleared nothing
 /// (old `reconciliation_reset_reason` in `launch_composer.rs` at the reference commit).
 fn reconciliation_notice(before: &LaunchSelection, after: &LaunchSelection) -> Option<String> {
     if after.harness.is_shell() {
-        // A shell has no agent choices. Keep one notice when a switch
-        // discards them, using the shell's name to explain the change.
-        return (before.model.is_some() || before.effort.is_some() || before.permissions.is_some())
-            .then(|| {
-                format!(
-                    "Cleared agent choices. {} starts a shell without model, effort or permission settings.",
-                    harness_label(after.harness)
-                )
-            });
+        return shell_notice(before, after.harness);
     }
     let model_cleared = before.model.is_some() && after.model.is_none();
     let effort_cleared = before.effort.is_some() && after.effort.is_none();
     let mut notices = Vec::new();
+    unsupported_choices(&mut notices, model_cleared, effort_cleared);
+    if let Some(permission) = before.permissions
+        && !after.harness.offers_permission(permission)
+    {
+        notices.push(unavailable_permission(after.permissions).to_owned());
+    }
+    (!notices.is_empty()).then(|| notices.join(" "))
+}
+
+/// No individual agent setting applies to a shell. Name the shell once (R-6PA0Z).
+fn shell_notice(before: &LaunchSelection, harness: LaunchHarness) -> Option<String> {
+    (before.model.is_some() || before.effort.is_some() || before.permissions.is_some())
+            .then(|| {
+                format!(
+                    "Cleared agent choices. {} starts a shell without model, effort or permission settings.",
+                    harness_label(harness)
+                )
+            })
+}
+
+/// Combine losses only when the same incompatibility explains both.
+fn unsupported_choices(notices: &mut Vec<String>, model_cleared: bool, effort_cleared: bool) {
     match (model_cleared, effort_cleared) {
         (true, true) => {
             notices.push(
@@ -1819,29 +2000,27 @@ fn reconciliation_notice(before: &LaunchSelection, after: &LaunchSelection) -> O
         }
         (false, false) => {}
     }
-    if let Some(permission) = before.permissions
-        && !after.harness.offers_permission(permission)
-    {
-        let sentence = match after.permissions {
-            Some(LaunchPermission::Yolo) => {
-                "Permissions switched to YOLO (this agent's default) because the previous mode isn't available."
-            }
-            Some(LaunchPermission::Guarded) => {
-                "Permissions switched to Guarded (this agent's default) because the previous mode isn't available."
-            }
-            Some(
-                LaunchPermission::Approve
-                | LaunchPermission::SmartApprove
-                | LaunchPermission::Chat
-                | LaunchPermission::Custom,
-            ) => {
-                "Permissions switched to this agent's supported mode because the previous mode isn't available."
-            }
-            None => "Cleared permissions because the previous mode isn't available for this agent.",
-        };
-        notices.push(sentence.to_owned());
+}
+
+/// Explain the fallback when the new agent cannot run the previous permission.
+fn unavailable_permission(permission: Option<LaunchPermission>) -> &'static str {
+    match permission {
+        Some(LaunchPermission::Yolo) => {
+            "Permissions switched to YOLO (this agent's default) because the previous mode isn't available."
+        }
+        Some(LaunchPermission::Guarded) => {
+            "Permissions switched to Guarded (this agent's default) because the previous mode isn't available."
+        }
+        Some(
+            LaunchPermission::Approve
+            | LaunchPermission::SmartApprove
+            | LaunchPermission::Chat
+            | LaunchPermission::Custom,
+        ) => {
+            "Permissions switched to this agent's supported mode because the previous mode isn't available."
+        }
+        None => "Cleared permissions because the previous mode isn't available for this agent.",
     }
-    (!notices.is_empty()).then(|| notices.join(" "))
 }
 
 /// A wrapper prefix's raw words as its editor shows them: joined with spaces, quotes and escapes kept as stored.

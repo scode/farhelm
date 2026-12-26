@@ -131,7 +131,8 @@ fn new_draft() -> LaunchDraft {
 
 /// Saving from the launcher and replaying the template must preserve both the registered ID and an effort
 /// outside the built-in model catalog. Even an ID that has since become a built-in word still names the
-/// registration. A template never captures the selector for one named start.
+/// registration. A template never captures the selector for one named start. Moving
+/// to a different registration reports the choices that belonged to the first.
 #[test]
 fn custom_agent_template_replays_the_saved_registration_and_effort() {
     let fixture = Fixture::new();
@@ -157,7 +158,9 @@ fn custom_agent_template_replays_the_saved_registration_and_effort() {
     assert_eq!(draft.agent_selection(), Some(expected));
     assert!(draft.conversation.is_empty());
 
-    fixture
+    assert_eq!(draft.agent.model.as_deref(), Some("deep-v2"));
+    assert_eq!(draft.agent.custom_effort, "extra-deep");
+    let applied = fixture
         .apply(
             &mut draft,
             &[template(
@@ -173,6 +176,10 @@ fn custom_agent_template_replays_the_saved_registration_and_effort() {
     let changed = draft.agent_selection().unwrap();
     assert_eq!(changed.custom_agent.as_deref(), Some("other-code"));
     assert_eq!((changed.model, changed.effort), (None, None));
+    assert_eq!(
+        applied.notice.flatten().as_deref(),
+        Some("Cleared model and effort when the agent changed.")
+    );
 }
 
 /// A template that names a registered custom agent loads that registration's remembered wrapper prefix, replacing the
@@ -230,7 +237,7 @@ fn a_templates_custom_agent_loads_that_registrations_wrapper() {
 }
 
 /// A template switch uses the effort the custom field shows. A word Claude can use stays, while a custom-only
-/// word clears with the same notice as a hand switch so the desktop and CLI replay the same choice.
+/// word clears with a notice. An unread catalog can cause the same loss.
 #[test]
 fn template_switch_to_builtin_reconciles_the_custom_effort() {
     let fixture = Fixture::new();
@@ -1689,6 +1696,10 @@ fn escalation_is_judged_once_for_the_batch() {
         .unwrap();
     assert!(edit.switched_agent);
     let escalation = edit.escalation.expect("Guarded to YOLO is an escalation");
+    assert_eq!(
+        escalation.undo_help(),
+        "Revert to your settings from before this change"
+    );
     assert_eq!(escalation.before, Some(LaunchPermission::Guarded));
     assert_eq!(escalation.after, Some(LaunchPermission::Yolo));
     assert_eq!(*escalation.undo, before);
@@ -1705,6 +1716,41 @@ fn escalation_is_judged_once_for_the_batch() {
     let edit = fixture.apply(&mut chosen, &[pi_yolo]).unwrap();
     assert!(edit.switched_agent);
     assert_eq!(edit.escalation, None);
+}
+
+/// A template switching away from the dormant Agent choice must warn even without a
+/// reset. Undo covers edits made before the switch and returns to the original tab.
+#[test]
+fn a_template_switch_compares_the_agent_draft_kept_on_command() {
+    let fixture = Fixture::new();
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_tab(Tab::Command);
+    assert_eq!(draft.tab, Tab::Command);
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+    let before = draft.clone();
+    let folder = template(
+        "folder",
+        TemplateFields {
+            destination: Some(TemplateDestination::Folder("/other".into())),
+            ..TemplateFields::default()
+        },
+    );
+    let mut pi = agent_template(LaunchHarness::Pi, None);
+    pi.fields.kind = Some(LauncherKind::Agent);
+    let applied = fixture.apply(&mut draft, &[folder, pi]).unwrap();
+    assert_eq!(draft.folder.value(), "/other");
+    assert_eq!(draft.tab, Tab::Agent);
+    let escalation = applied.escalation.expect("Pi only offers YOLO");
+    assert_eq!(
+        escalation.message(),
+        "Permissions changed: Guarded → YOLO - Pi doesn't support Guarded."
+    );
+    assert_eq!(
+        escalation.undo_help(),
+        "Revert to your settings from before this change"
+    );
+    assert_eq!(*escalation.undo, before);
 }
 
 /// A template's name is a base name unless it says fixed; typing in Name afterwards makes it the user's exact name and
@@ -1937,6 +1983,8 @@ fn a_later_edit_after_the_switch_keeps_the_switchs_banner() {
     let fixture = Fixture::new();
     let mut draft = new_draft();
     draft.choose_harness(LaunchHarness::Codex, Some(&fixture.catalog), None);
+    draft.choose_effort(Some(LaunchEffort::Low));
+    assert_eq!(draft.agent.effort, Some(LaunchEffort::Low));
     let before = draft.clone();
     let pi = template(
         "pi",
@@ -1954,6 +2002,11 @@ fn a_later_edit_after_the_switch_keeps_the_switchs_banner() {
     );
     let applied = fixture.apply(&mut draft, &[pi, command]).unwrap();
     assert_eq!(draft.tab, Tab::Command);
+    assert_eq!(draft.agent.effort, None);
+    assert_eq!(
+        applied.notice.flatten().as_deref(),
+        Some("Cleared effort when the agent changed.")
+    );
     let escalation = applied
         .escalation
         .expect("the switch to Pi raised the banner before the later edit");
@@ -1978,11 +2031,158 @@ fn goose_on_approve(fixture: &Fixture) -> LaunchDraft {
     let mut draft = new_draft();
     draft.choose_harness(LaunchHarness::Goose, Some(&fixture.catalog), None);
     draft.choose_permissions(Some(LaunchPermission::Approve));
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Approve));
     draft
 }
 
-/// R-4XYRN compares the draft after the batch's last agent switch with the one from before the batch, so a batch that
-/// ends on the agent it began with is judged like any other. Codex offers no Approve, and Goose comes back with its own
+/// A reset leaves the default up to the agent, unlike naming YOLO in the template.
+fn permission_reset() -> LaunchTemplate {
+    template(
+        "reset",
+        TemplateFields {
+            permissions: Some(None),
+            ..TemplateFields::default()
+        },
+    )
+}
+
+/// The last reset can itself escalate, even if an earlier template named a mode or
+/// a later one hides the Agent draft. Undo must go back past every template.
+#[test]
+fn the_last_reset_compares_with_the_start_of_the_batch() {
+    let fixture = Fixture::new();
+    let codex = agent_template(LaunchHarness::Codex, None);
+    let goose = agent_template(LaunchHarness::Goose, None);
+    let command = template(
+        "command",
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            ..TemplateFields::default()
+        },
+    );
+    for (batch, final_agent) in [
+        (vec![permission_reset()], LaunchHarness::Goose),
+        (
+            vec![codex.clone(), goose, permission_reset()],
+            LaunchHarness::Goose,
+        ),
+        (
+            vec![
+                agent_template(LaunchHarness::Codex, Some(LaunchPermission::Yolo)),
+                permission_reset(),
+            ],
+            LaunchHarness::Codex,
+        ),
+        (
+            vec![
+                codex,
+                agent_template(LaunchHarness::Goose, Some(LaunchPermission::Approve)),
+                permission_reset(),
+            ],
+            LaunchHarness::Goose,
+        ),
+        (vec![permission_reset(), command], LaunchHarness::Goose),
+    ] {
+        let mut draft = goose_on_approve(&fixture);
+        let before = draft.clone();
+        let applied = fixture.apply(&mut draft, &batch).unwrap();
+        assert_eq!(draft.agent.harness, Some(final_agent));
+        assert_eq!(draft.agent.permissions, None);
+        assert_eq!(applied.notice, Some(None));
+        let escalation = applied
+            .escalation
+            .expect("the default is riskier than Approve");
+        assert_eq!(escalation.after, final_agent.omitted_permission());
+        assert_eq!(
+            escalation.message(),
+            if escalation.after == Some(LaunchPermission::Guarded) {
+                "Permissions changed: Approve → Guarded - a template reset permissions to Codex's default."
+            } else {
+                "Permissions changed: Approve → YOLO - a template reset permissions to Goose's default."
+            }
+        );
+        assert_eq!(
+            escalation.undo_help(),
+            "Revert to your settings from before this change"
+        );
+        assert_eq!(*escalation.undo, before);
+    }
+}
+
+/// Bash itself has no permission. A batch passing through it still compares the
+/// agent on each end, including a reset in the very template that picks Goose.
+#[test]
+fn a_shell_in_the_middle_does_not_hide_a_reset() {
+    let fixture = Fixture::new();
+    let mut draft = goose_on_approve(&fixture);
+    let before = draft.clone();
+    let mut reset = permission_reset();
+    reset.fields.agent = Some(LaunchHarness::Goose);
+    let applied = fixture
+        .apply(
+            &mut draft,
+            &[agent_template(LaunchHarness::Bash, None), reset],
+        )
+        .unwrap();
+    assert_eq!(draft.agent.harness, Some(LaunchHarness::Goose));
+    let escalation = applied.escalation.unwrap();
+    assert_eq!(
+        escalation.message(),
+        "Permissions changed: Approve → YOLO - a template reset permissions to Goose's default."
+    );
+    assert_eq!(*escalation.undo, before);
+}
+
+/// Restart with holds the agent fixed, but a reset still replaces the saved Approve
+/// with today's default. The warning and Undo must cover that change too.
+#[test]
+fn a_reset_warns_even_in_restart_with() {
+    let fixture = Fixture::new();
+    let mut source = session(SessionLaunch::Agent {
+        custom_reporting: None,
+        selection: goose_on_approve(&fixture).agent_selection().unwrap(),
+        start: vec!["goose".into(), "{farhelm_args}".into()],
+        resume: Some(vec![
+            "goose".into(),
+            "{conversation}".into(),
+            "{farhelm_args}".into(),
+        ]),
+    });
+    source.restart_offer = RestartOffer::Resume;
+    let mut draft = LaunchDraft::restart_with("s1", &source, Some(1)).unwrap();
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Approve));
+    let before = draft.clone();
+    let applied = fixture.apply(&mut draft, &[permission_reset()]).unwrap();
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Yolo));
+    assert!(!applied.switched_agent);
+    let escalation = applied.escalation.unwrap();
+    assert_eq!(
+        escalation.message(),
+        "Permissions changed: Approve → YOLO - a template reset permissions to Goose's default."
+    );
+    assert_eq!(*escalation.undo, before);
+}
+
+/// Resetting to an equal or safer default must leave an earlier banner alone. Reporting
+/// an agent switch here would make the view take that banner down.
+#[test]
+fn a_harmless_reset_is_not_an_agent_switch() {
+    let fixture = Fixture::new();
+    for mode in [LaunchPermission::Guarded, LaunchPermission::Yolo] {
+        let mut draft = new_draft();
+        draft.choose_harness(LaunchHarness::Codex, None, None);
+        draft.choose_permissions(Some(mode));
+        assert_eq!(draft.agent.permissions, Some(mode));
+        let applied = fixture.apply(&mut draft, &[permission_reset()]).unwrap();
+        assert_eq!(draft.agent.permissions, None);
+        assert!(!applied.switched_agent);
+        assert_eq!(applied.escalation, None);
+        assert_eq!(applied.notice, Some(None));
+    }
+}
+
+/// A batch that ends on the agent it began with is judged like any other (R-4XYRN).
+/// Codex offers no Approve, and Goose comes back with its own
 /// default, YOLO: without the banner the session would run unasked and nothing would have said so. The usual reason,
 /// that the agent doesn't support Approve, would be false here (R-2456G). Specified: Goose on Approve, then a Codex and
 /// a Goose template together, warns of Approve to YOLO in the templates' own words, and its Undo is the first draft.
@@ -2001,7 +2201,16 @@ fn templates_that_return_to_the_first_agent_still_raise_the_banner() {
         )
         .unwrap();
     assert_eq!(draft.agent.harness, before.agent.harness, "the premise");
+    assert_eq!(
+        applied.notice,
+        Some(None),
+        "only the red banner explains this"
+    );
     let escalation = applied.escalation.expect("Approve to YOLO");
+    assert_eq!(
+        escalation.undo_help(),
+        "Revert to your settings from before this change"
+    );
     assert_eq!(
         escalation.message(),
         "Permissions changed: Approve → YOLO - an earlier template switched agents or changed permissions."
@@ -2031,9 +2240,8 @@ fn templates_that_end_on_another_agent_with_the_permission_say_they_dropped_it()
     );
 }
 
-/// R-5RZZ4: "only a permission set by the template that makes the last switch, or by a later one, counts as chosen
-/// directly; one an earlier template set can raise the banner". The user sees one action, and its result is more
-/// dangerous than what they had set, whichever template in the middle did it. Specified: Goose on Approve, then Codex
+/// The user sees one action, and its result is more dangerous than what they had set,
+/// whichever template in the middle did it (R-5RZZ4). Specified: Goose on Approve, then Codex
 /// with YOLO and Goose, warns; the same with the last template naming YOLO itself does not.
 #[test]
 fn a_permission_an_earlier_template_set_raises_the_banner_and_the_last_ones_does_not() {
@@ -2063,10 +2271,9 @@ fn a_permission_an_earlier_template_set_raises_the_banner_and_the_last_ones_does
     assert_eq!(applied.escalation, None, "the last template's own choice");
 }
 
-/// R-5RZZ4 counts a permission set "by a later one" than the switching template as chosen directly too. Without that,
+/// R-5RZZ4 counts a mode a later template names as chosen directly too. Without that,
 /// the banner could say "Approve → YOLO" over a launcher that ends on Approve, or warn about a permission the user's
-/// own last template names. Specified: Goose on Approve, then Codex, Goose and a template with only a permission,
-/// whichever it is, warns of nothing, and the launcher ends on that permission.
+/// own last template names. Check that a named mode supersedes either a switch or a reset.
 #[test]
 fn a_permission_only_template_after_the_last_switch_raises_no_banner() {
     let fixture = Fixture::new();
@@ -2092,19 +2299,31 @@ fn a_permission_only_template_after_the_last_switch_raises_no_banner() {
         let [codex, goose] = there_and_back;
         let mut draft = goose_on_approve(&fixture);
         let applied = fixture
-            .apply(&mut draft, &[codex, goose, permission])
+            .apply(&mut draft, &[codex, goose, permission.clone()])
             .unwrap();
         assert_eq!(draft.agent.permissions, Some(last));
         assert!(applied.switched_agent);
         assert_eq!(applied.escalation, None, "{last:?} was chosen directly");
+        assert_eq!(
+            applied.notice,
+            Some(None),
+            "the last template's mode is deliberate"
+        );
+        let mut draft = goose_on_approve(&fixture);
+        let applied = fixture
+            .apply(&mut draft, &[permission_reset(), permission])
+            .unwrap();
+        assert_eq!(draft.agent.permissions, Some(last));
+        assert_eq!(applied.escalation, None);
+        assert_eq!(applied.notice, Some(None));
     }
 }
 
-/// Coming back to an agent is no warning by itself, and neither is a permission changed without a change of agent,
-/// which is a direct choice (R-5RZZ4). Specified: Codex, Claude and Codex again, Guarded throughout, raises nothing;
+/// Coming back to an agent is no warning by itself, and neither is an explicitly named mode
+/// (R-5RZZ4). Specified: Codex, Claude and Codex again, Guarded throughout, raises nothing;
 /// a template that only sets YOLO on Goose raises nothing either.
 #[test]
-fn templates_that_change_no_permission_or_no_agent_raise_no_banner() {
+fn unchanged_permissions_and_explicit_modes_raise_no_banner() {
     let fixture = Fixture::new();
     let mut draft = new_draft();
     draft.choose_harness(LaunchHarness::Codex, Some(&fixture.catalog), None);
@@ -2133,6 +2352,407 @@ fn templates_that_change_no_permission_or_no_agent_raise_no_banner() {
     let applied = fixture.apply(&mut draft, &[yolo]).unwrap();
     assert_eq!(draft.agent.permissions, Some(LaunchPermission::Yolo));
     assert_eq!(applied.escalation, None);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Net changes to Agent choices
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// An explicit final choice wins over a default reached during replay. A notice claiming
+/// Goose switched to YOLO would contradict the Approve control beside it.
+#[test]
+fn a_template_naming_approve_never_reports_the_intermediate_yolo() {
+    let fixture = Fixture::new();
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Guarded));
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+    let goose = agent_template(LaunchHarness::Goose, Some(LaunchPermission::Approve));
+    let applied = fixture.apply(&mut draft, &[goose]).unwrap();
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Approve));
+    assert_eq!(applied.escalation, None);
+    assert_eq!(applied.notice, Some(None));
+}
+
+/// A switch can keep a template's requested mode, including an earlier reset to
+/// default. The form shows what was asked for and shouldn't report a loss.
+#[test]
+fn a_later_switch_can_keep_a_templates_permission_choice() {
+    let fixture = Fixture::new();
+    let mut guarded = permission_reset();
+    guarded.fields.permissions = Some(Some(LaunchPermission::Guarded));
+    for (first, last, expected) in [
+        (
+            permission_reset(),
+            LaunchHarness::Claude,
+            LaunchPermission::Guarded,
+        ),
+        (guarded, LaunchHarness::Claude, LaunchPermission::Guarded),
+        (
+            agent_template(LaunchHarness::Goose, Some(LaunchPermission::Approve)),
+            LaunchHarness::Omp,
+            LaunchPermission::Approve,
+        ),
+    ] {
+        let mut draft = new_draft();
+        draft.choose_harness(LaunchHarness::Codex, None, None);
+        draft.choose_permissions(Some(LaunchPermission::Yolo));
+        assert_eq!(draft.agent.permissions, Some(LaunchPermission::Yolo));
+        let applied = fixture
+            .apply(&mut draft, &[first, agent_template(last, None)])
+            .unwrap();
+        assert_eq!(draft.agent.permissions, Some(expected));
+        assert_eq!(applied.escalation, None);
+        assert_eq!(applied.notice, Some(None));
+    }
+}
+
+/// A reset does not choose the mode a later switch supplies. The red banner
+/// still covers the net escalation even when the notice has nothing to say.
+#[test]
+fn an_earlier_reset_does_not_hide_a_later_escalation() {
+    let fixture = Fixture::new();
+    let mut draft = goose_on_approve(&fixture);
+    let applied = fixture
+        .apply(
+            &mut draft,
+            &[
+                permission_reset(),
+                agent_template(LaunchHarness::Codex, None),
+            ],
+        )
+        .unwrap();
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+    assert_eq!(
+        applied.escalation.unwrap().message(),
+        "Permissions changed: Approve → Guarded - Codex doesn't support Approve."
+    );
+    assert_eq!(applied.notice, Some(None));
+}
+
+/// A same-tier fallback raises no banner. The notice alone explains why an
+/// unavailable Smart approve became Guarded, even if a template repeated it.
+#[test]
+fn an_unavailable_mode_is_reported_without_an_escalation() {
+    let fixture = Fixture::new();
+    for repeat in [false, true] {
+        let mut draft = goose_on_approve(&fixture);
+        draft.choose_permissions(Some(LaunchPermission::SmartApprove));
+        assert_eq!(
+            draft.agent.permissions,
+            Some(LaunchPermission::SmartApprove)
+        );
+        let mut batch = Vec::new();
+        if repeat {
+            batch.push(agent_template(
+                LaunchHarness::Goose,
+                Some(LaunchPermission::SmartApprove),
+            ));
+        }
+        batch.push(agent_template(LaunchHarness::Codex, None));
+        let applied = fixture.apply(&mut draft, &batch).unwrap();
+        assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+        assert_eq!(applied.escalation, None);
+        assert_eq!(
+            applied.notice.flatten().as_deref(),
+            Some(
+                "Permissions switched to Guarded (this agent's default) because the previous mode isn't available."
+            )
+        );
+    }
+}
+
+/// Losing a typed model on the Codex to Claude switch (R-TZYXB) tells us nothing about whether Claude accepts that spelling.
+#[test]
+fn a_typed_model_lost_on_a_switch_is_not_reported_as_unsupported() {
+    let fixture = Fixture::new();
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Codex, Some(&fixture.catalog), None);
+    draft.choose_custom_model("private-model", Some(&fixture.catalog));
+    assert_eq!(draft.agent.model.as_deref(), Some("private-model"));
+    assert_eq!(draft.agent.model_owner, Some(LaunchHarness::Codex));
+    let applied = fixture
+        .apply(&mut draft, &[agent_template(LaunchHarness::Claude, None)])
+        .unwrap();
+    assert_eq!(draft.agent.model, None);
+    assert_eq!(
+        applied.notice.flatten().as_deref(),
+        Some("Cleared model when the agent changed.")
+    );
+}
+
+/// A mode the new agent offers can still be lost. Custom flags belong to
+/// one agent and choosing Goose's own default doesn't pin it on Codex.
+#[test]
+fn a_switch_reports_a_lost_permission_even_if_the_new_agent_offers_it() {
+    let fixture = Fixture::new();
+    for (from, permission, to, expected) in [
+        (
+            LaunchHarness::Codex,
+            LaunchPermission::Custom,
+            LaunchHarness::Claude,
+            "Permissions switched to Guarded because Custom flags didn't carry over when the agent changed.",
+        ),
+        (
+            LaunchHarness::Goose,
+            LaunchPermission::Yolo,
+            LaunchHarness::Codex,
+            "Permissions switched to Guarded because YOLO didn't carry over when the agent changed.",
+        ),
+    ] {
+        let mut draft = new_draft();
+        draft.choose_harness(from, None, None);
+        draft.choose_permissions(Some(permission));
+        if permission == LaunchPermission::Custom {
+            draft.edit_permission_flags("--some-flag".into());
+        }
+        assert_eq!(draft.agent.permissions, Some(permission));
+        assert!(draft.agent.permissions_chosen);
+        assert!(to.offers_permission(permission));
+        let applied = fixture
+            .apply(&mut draft, &[agent_template(to, None)])
+            .unwrap();
+        assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+        assert!(draft.agent.permission_flags.is_empty());
+        assert_eq!(applied.escalation, None);
+        assert_eq!(applied.notice.flatten().as_deref(), Some(expected));
+    }
+}
+
+/// A fallback can outlive the deliberate choice that led to it. The next
+/// template shouldn't report that automatic YOLO as a choice the user lost.
+#[test]
+fn a_switch_silently_drops_a_previous_fallback() {
+    let fixture = Fixture::new();
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Guarded));
+    draft.choose_harness(LaunchHarness::Goose, None, None);
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Yolo));
+    assert!(draft.agent.permissions_explicit);
+    assert!(!draft.agent.permissions_chosen);
+    let applied = fixture
+        .apply(&mut draft, &[agent_template(LaunchHarness::Codex, None)])
+        .unwrap();
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+    assert_eq!(applied.escalation, None);
+    assert_eq!(applied.notice, Some(None));
+}
+
+/// A model and effort Codex supports can disappear on the way back to Codex.
+/// Attribute the loss to the earlier template without calling Bash an agent.
+#[test]
+fn a_round_trip_reports_lost_choices_for_the_final_agent() {
+    let fixture = Fixture::new();
+    for via in [LaunchHarness::Claude, LaunchHarness::Bash] {
+        let mut draft = new_draft();
+        draft.choose_catalog_model(
+            LaunchHarness::Codex,
+            "gpt-6-luna",
+            Some(&fixture.catalog),
+            None,
+        );
+        draft.choose_effort(Some(LaunchEffort::Low));
+        assert_eq!(draft.agent.model.as_deref(), Some("gpt-6-luna"));
+        assert_eq!(draft.agent.effort, Some(LaunchEffort::Low));
+        let applied = fixture
+            .apply(
+                &mut draft,
+                &[
+                    agent_template(via, None),
+                    agent_template(LaunchHarness::Codex, None),
+                ],
+            )
+            .unwrap();
+        assert_eq!(draft.agent.harness, Some(LaunchHarness::Codex));
+        assert_eq!((draft.agent.model, draft.agent.effort), (None, None));
+        assert_eq!(
+            applied.notice.flatten().as_deref(),
+            Some("Cleared model and effort because an earlier template changed your settings.")
+        );
+    }
+}
+
+/// Goose's default doesn't follow the user back to Codex. Codex does offer YOLO,
+/// so a notice claiming it doesn't would give the wrong remedy.
+#[test]
+fn a_round_trip_explains_the_loss_of_an_explicit_permission() {
+    let fixture = Fixture::new();
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Yolo));
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Yolo));
+    let applied = fixture
+        .apply(
+            &mut draft,
+            &[
+                agent_template(LaunchHarness::Goose, None),
+                agent_template(LaunchHarness::Codex, None),
+            ],
+        )
+        .unwrap();
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+    assert_eq!(
+        applied.notice.flatten().as_deref(),
+        Some(
+            "Permissions switched to Guarded (this agent's default) because an earlier template changed your settings."
+        )
+    );
+}
+
+/// Even when the round trip drops a remembered YOLO, the user didn't choose it
+/// for this draft. There should be no notice claiming their permission was lost.
+#[test]
+fn a_round_trip_silently_drops_a_passive_permission() {
+    let fixture = Fixture::new();
+    let mut draft = LaunchDraft::new(Some(1), "~".into(), Some(LaunchPermission::Yolo));
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Yolo));
+    assert!(!draft.agent.permissions_explicit);
+    let applied = fixture
+        .apply(
+            &mut draft,
+            &[
+                agent_template(LaunchHarness::Goose, None),
+                agent_template(LaunchHarness::Codex, None),
+            ],
+        )
+        .unwrap();
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+    assert_eq!(applied.notice, Some(None));
+}
+
+/// The model step used to overwrite the agent switch's notice. Keep the loss of Low
+/// unless the template itself asked for the default effort.
+#[test]
+fn a_templates_model_does_not_hide_the_effort_its_agent_cleared() {
+    let fixture = Fixture::new();
+    for clear in [false, true] {
+        let mut draft = new_draft();
+        draft.choose_harness(LaunchHarness::Codex, Some(&fixture.catalog), None);
+        draft.choose_effort(Some(LaunchEffort::Low));
+        assert_eq!(draft.agent.effort, Some(LaunchEffort::Low));
+        let mut claude = agent_template(LaunchHarness::Claude, None);
+        claude.fields.model = Some(Some("claude-fable-5-2".into()));
+        claude.fields.effort = clear.then_some(None);
+        let applied = fixture.apply(&mut draft, &[claude]).unwrap();
+        assert_eq!(draft.agent.model.as_deref(), Some("claude-fable-5-2"));
+        assert_eq!(draft.agent.effort, None);
+        assert_eq!(
+            applied.notice.unwrap().as_deref(),
+            (!clear).then_some("Cleared effort when the agent changed.")
+        );
+    }
+}
+
+/// When another model still offers Low, the new model alone explains the loss.
+/// A later return to the original model changes that explanation. So does a
+/// switch to another agent that offers Low, where blaming the switch would be false.
+#[test]
+fn an_effort_lost_on_a_model_change_is_explained_for_the_final_model() {
+    let mut fixture = Fixture::new();
+    let claude = fixture
+        .catalog
+        .iter_mut()
+        .find(|model| model.offered_by(LaunchHarness::Claude))
+        .unwrap();
+    claude.efforts.push(LaunchEffort::Low);
+    fixture.catalog.push(LaunchCatalogModel {
+        id: "high-only".into(),
+        family: "other".into(),
+        latest: true,
+        harness: LaunchHarness::Codex,
+        efforts: vec![LaunchEffort::High],
+    });
+    let model = |id: &str| {
+        template(
+            id,
+            TemplateFields {
+                model: Some(Some(id.into())),
+                ..TemplateFields::default()
+            },
+        )
+    };
+    // A direct switch would preserve Low. Only the intervening model can cost us the effort.
+    let mut direct = new_draft();
+    direct.choose_catalog_model(
+        LaunchHarness::Codex,
+        "gpt-6-luna",
+        Some(&fixture.catalog),
+        None,
+    );
+    direct.choose_effort(Some(LaunchEffort::Low));
+    direct.choose_harness(LaunchHarness::Claude, Some(&fixture.catalog), None);
+    assert_eq!(direct.agent.effort, Some(LaunchEffort::Low));
+    for (batch, expected) in [
+        (
+            vec![model("high-only")],
+            "Cleared effort because that model doesn't support it.",
+        ),
+        (
+            vec![model("high-only"), model("gpt-6-luna")],
+            "Cleared effort because an earlier template changed your settings.",
+        ),
+        (
+            vec![
+                model("high-only"),
+                agent_template(LaunchHarness::Claude, None),
+            ],
+            "Cleared model when the agent changed. Cleared effort because an earlier template changed your settings.",
+        ),
+    ] {
+        let mut draft = new_draft();
+        draft.choose_catalog_model(
+            LaunchHarness::Codex,
+            "gpt-6-luna",
+            Some(&fixture.catalog),
+            None,
+        );
+        draft.choose_effort(Some(LaunchEffort::Low));
+        assert_eq!(draft.agent.effort, Some(LaunchEffort::Low));
+        let applied = fixture.apply(&mut draft, &batch).unwrap();
+        assert_eq!(draft.agent.effort, None);
+        assert_eq!(applied.notice.flatten().as_deref(), Some(expected));
+    }
+}
+
+/// The view treats Some(None) as an instruction to erase the old notice. An edit
+/// outside the Agent controls must leave that notice alone, even on a tab change.
+#[test]
+fn unrelated_templates_leave_an_existing_notice_alone() {
+    let fixture = Fixture::new();
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    for fields in [
+        TemplateFields {
+            destination: Some(TemplateDestination::Folder("/other".into())),
+            ..Default::default()
+        },
+        TemplateFields {
+            name: Some("name".into()),
+            ..Default::default()
+        },
+        TemplateFields {
+            wrapper_prefix: Some(None),
+            ..Default::default()
+        },
+        TemplateFields {
+            prompt: Some("prompt".into()),
+            ..Default::default()
+        },
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            agent: Some(LaunchHarness::Claude),
+            ..Default::default()
+        },
+    ] {
+        let applied = fixture
+            .apply(&mut draft, &[template("edit", fields)])
+            .unwrap();
+        assert_eq!(applied.notice, None);
+    }
+    assert_eq!(draft.tab, Tab::Command);
+    assert_eq!(draft.agent.harness, Some(LaunchHarness::Codex));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -87,10 +87,12 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-8RFZD: Switching agents in a launcher draft clears incompatible choices and a permission equal to the previous
   agent's default; the Templates editor keeps explicit saved fields visible until changed or removed, and
   `agent template edit` keeps fields it was not told to change or clear and refuses the edit if they no longer fit.
-- R-2456G: When an agent switch automatically makes the shown permission more dangerous, a red banner names both modes,
-  with Undo and dismiss (timing and motion in detail).
+- R-2456G: When an agent switch or a template's reset to an agent's default makes the shown permission more dangerous, a
+  red banner names both modes and why they changed, with Undo and dismiss (timing and motion in detail).
 - R-5RZZ4: Danger order is chat/approve, then smart approve/Guarded, then YOLO/custom; only a move to a later group
-  triggers the banner, never a direct permission choice (first-agent and template-batch rules in detail).
+  triggers the banner, never a direct permission choice or a final mode a template names explicitly. A template's reset
+  to default is not a direct choice and can trigger it even without an agent switch (first-agent and template-batch
+  rules in detail).
 
 **What is remembered**
 
@@ -461,17 +463,22 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retai
 
 ### R-2456G: The danger banner
 
-When an agent switch automatically makes the shown permission more dangerous, a red banner slides down across the top of
-the launcher, naming both modes and explaining that the new agent does not support the previous mode. When templates
-applied together end on an agent that does support the previous mode, the first agent included, the banner says instead
-that an earlier template switched agents or changed permissions. Undo restores the draft before the switch, or before
-all the templates when several were applied together; dismiss closes the banner. The banner lasts about eight seconds,
-paused while hovered or focused, and is announced to screen readers. The permission control gets a thick red outline
-that fades after about two and a half seconds. Under reduced motion the banner does not slide, and the outline stays,
-without fading, for as long as the banner shows.
+When an agent switch automatically makes the shown permission more dangerous, or a template resets permissions to a more
+dangerous agent default (with or without an agent switch), a red banner slides down across the top of the launcher
+naming both modes and why they changed: that a template reset permissions to that agent's default when a default reset
+produced the final permission; else that an earlier template switched agents or changed permissions when templates
+applied together end on an agent that still supports the previous mode (the first agent included); else that the new
+agent does not support the previous mode. Undo restores the draft before the switch, or before applying the template or
+template batch; dismiss closes the banner. The banner lasts about eight seconds, paused while hovered or focused, and is
+announced to screen readers. The permission control gets a thick red outline that fades after about two and a half
+seconds. Under reduced motion the banner does not slide, and the outline stays, without fading, for as long as the
+banner shows.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::an_escalating_switch_shows_the_banner_and_undo_restores_the_draft,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_template_reset_warns_and_undo_restores_the_original_tab,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::the_last_reset_compares_with_the_start_of_the_batch,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_reset_warns_even_in_restart_with,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::the_banner_shows_eight_seconds_unless_hovered_or_focused,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::dismiss_keeps_the_switch,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::under_reduced_motion_the_outline_lasts_as_long_as_the_banner,
@@ -481,14 +488,25 @@ test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::templates_that_end_on_
 ### R-5RZZ4: The danger order
 
 Chat and approve are safest, then smart approve and Guarded, then YOLO and custom flags. Only a move to a later group
-triggers the banner, and choosing a permission directly never does. When templates applied together switch agents, only
-a permission set by the template that makes the last switch, or by a later one, counts as chosen directly; one an
-earlier template set can raise the banner. Choosing the first agent triggers it only when a permission was explicitly
-chosen before that agent; a displayed default or a remembered permission alone does not.
+triggers the banner, and choosing a permission directly never does. During template application, a template that resets
+permissions to the agent's default (`permissions: null`) is not a direct choice and triggers the banner whenever the net
+move from before the template or batch to that default crosses to a later danger group, including for a single reset
+template without an agent switch; only a template that explicitly names the final permission mode (on the template that
+makes the last agent switch or a later template, with no subsequent default reset) suppresses the banner, while an
+explicit mode set by an earlier template before the last switch or a reset can still raise it. A template or batch
+applied while the Command tab is open is compared with the permission the Agent tab kept (R-RCSSY). Choosing the first
+agent triggers it only when a permission was explicitly chosen before that agent; a displayed default or a remembered
+permission alone does not.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::an_equally_safe_switch_raises_no_banner_but_reports_the_switch,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_direct_permission_choice_raises_no_banner,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_template_switch_compares_the_agent_draft_kept_on_command,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::an_earlier_reset_does_not_hide_a_later_escalation,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_template_reset_warns_and_undo_restores_the_original_tab,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_harmless_reset_is_not_an_agent_switch,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::the_last_reset_compares_with_the_start_of_the_batch,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::unchanged_permissions_and_explicit_modes_raise_no_banner,
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::the_first_agent_escalates_only_a_deliberate_choice,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_permission_an_earlier_template_set_raises_the_banner_and_the_last_ones_does_not,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_permission_only_template_after_the_last_switch_raises_no_banner

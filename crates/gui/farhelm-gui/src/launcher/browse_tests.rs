@@ -8,6 +8,8 @@
 //! `24bc0580`.
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
+use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
+use farhelm_proto::{LaunchHarness, LaunchPermission};
 use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
@@ -202,6 +204,95 @@ fn an_edit_of_the_folder_forgets_the_listing(cx: &mut TestAppContext) {
         name_of(cx, "launcher-browse-use"),
         None,
         "and undoing the edit does not bring it back"
+    );
+}
+
+/// Leave Browse outstanding under a permission warning whose Undo keeps the
+/// host and folder. A destination change would drop the request on its own.
+fn browse_after_reset(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, FakeCommand) {
+    let mut start = LaunchDraft::new(Some(1), "/tmp".into(), None);
+    start.choose_harness(LaunchHarness::Goose, None, None);
+    start.choose_permissions(Some(LaunchPermission::Approve));
+    let (mut helm, cx) = super::search_view_tests::launcher_with_these_templates(
+        cx,
+        CollectionState {
+            collection: Collection::Templates,
+            meta: test_support::meta(&["reset"]),
+            entries: vec![KeyedEntry {
+                key: "reset".into(),
+                value: json!({"name": "reset", "fields": {"permissions": null}}),
+            }],
+        },
+        start,
+    );
+    super::view_tests::answer_catalog(&mut helm, cx, Some(json!([])));
+    cx.update(|_, cx| crate::ticker::set_reduced_motion(true, cx));
+    assert!(super::view_tests::search_focused(cx));
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Approve));
+    cx.simulate_input("tl:reset");
+    settle(cx);
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.permissions, None);
+    assert!(super::escalation_tests::banner(cx).is_some());
+    test_support::click(cx, "launcher-browse");
+    let request = browse_request(&mut helm, cx).expect("Browse asked the host");
+    assert_eq!(request.body.as_ref().unwrap()["cwd"], "/tmp");
+    (helm, cx, request)
+}
+
+/// Undo retires a pending Browse even when the draft goes back to the same
+/// path. Asking again before the first answer mustn't revive it (R-VWK8B).
+#[gpui::test]
+fn undo_retires_a_pending_browse_even_for_the_same_folder(cx: &mut TestAppContext) {
+    for repeat in [false, true] {
+        let (mut helm, cx, first) = browse_after_reset(cx);
+        test_support::click(cx, "launcher-escalation-undo");
+        let restored = draft(cx);
+        assert_eq!(restored.agent.permissions, Some(LaunchPermission::Approve));
+        assert_eq!(restored.host, Some(1));
+        assert_eq!(restored.folder.value(), "/tmp");
+        let second = repeat.then(|| {
+            test_support::click(cx, "launcher-browse");
+            let second = browse_request(&mut helm, cx).expect("Browse asked again");
+            assert_eq!(second.body, first.body);
+            second
+        });
+        // Replies arrive in order. Check the frame between them, since the
+        // second answer would hide a listing shown too early.
+        helm.reply(first.id, 200, Some(tmp_listing()));
+        settle(cx);
+        assert_eq!(
+            name_of(cx, "launcher-browse-use"),
+            None,
+            "repeat = {repeat}"
+        );
+        if let Some(second) = second {
+            helm.reply(second.id, 200, Some(tmp_listing()));
+            settle(cx);
+            assert_eq!(
+                name_of(cx, "launcher-browse-use").as_deref(),
+                Some("Use /tmp")
+            );
+        }
+    }
+}
+
+/// A completed listing still describes the destination after undoing a
+/// permission-only reset. There's no pending request to invalidate.
+#[gpui::test]
+fn undo_keeps_a_completed_listing_for_the_same_folder(cx: &mut TestAppContext) {
+    let (mut helm, cx, request) = browse_after_reset(cx);
+    helm.reply(request.id, 200, Some(tmp_listing()));
+    settle(cx);
+    assert_eq!(
+        name_of(cx, "launcher-browse-use").as_deref(),
+        Some("Use /tmp")
+    );
+    test_support::click(cx, "launcher-escalation-undo");
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Approve));
+    assert_eq!(
+        name_of(cx, "launcher-browse-use").as_deref(),
+        Some("Use /tmp")
     );
 }
 
