@@ -108,6 +108,15 @@ pub fn validate_named_conversation(value: &str) -> Result<(), String> {
     check_selector("conversation ID", value, MAX_CONVERSATION_ID_LEN)
 }
 
+/// A peer-supplied ID behind a fixed Copy label needs a narrower alphabet
+/// than an argument Farhelm quotes itself. The user may paste it into a shell.
+pub fn copyable_conversation_id(id: &str) -> bool {
+    validate_named_conversation(id).is_ok()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 /// Check a selector where the agent is not known, with the larger limit of the two.
 ///
 /// It keeps a value from reading as an option or a placeholder, but lets an ID over its own limit pass. Whoever knows the

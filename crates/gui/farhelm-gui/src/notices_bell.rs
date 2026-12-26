@@ -11,8 +11,8 @@
 //!   ([`is_unread`]: unresolved and above the helm's read mark); its accessible name and hover help say how many are
 //!   unread, since a screen reader cannot hear the red.
 //! - **Everything is read from the store, every frame.** The bell and the list draw from the session's pushed entry
-//!   (its `notifications` and `notifications_read_through`), never from a copy. What the open list keeps of its own is
-//!   only what its close needs: the newest sequence number the last frame drew ([`NotificationList::shown`]). So an
+//!   (its `notifications` and `notifications_read_through`), never from a copy. For marking read, the open list keeps
+//!   only the newest sequence number the last frame drew ([`NotificationList::shown`]). So an
 //!   entry pushed while the list is open is marked read by the close only once a frame has shown it; one that lands in
 //!   the same moment as the close, before any frame drew it, stays unread and makes the bell loud again.
 //! - **The bell is its own control inside the row.** It sits inside the row's open control, before the age, and keeps
@@ -23,7 +23,7 @@
 //!   beside the bell as the old flyout was (left edge 10 pixels past the bell, so it reaches past the sidebar rather
 //!   than being clipped by it), in the row menu's surface and header look, 288 pixels wide. Focus starts on the list
 //!   itself, not on Clear all, so a stray Enter clears nothing; Tab walks its entries ([`entries_stop`], which the
-//!   scroll keys then scroll), their links and Clear all as if they stood right after the bell and goes on out of it,
+//!   scroll keys then scroll), their controls and Clear all as if they stood right after the bell and goes on out of it,
 //!   which closes it, as the old list closed when focus left it. Escape and the bell again close it, returning focus to
 //!   where it was before the list opened (R-DK175, R-0NJM3): the bell only if it held focus then.
 //! - **Every close ends in one read mark.** However the list closes (Escape, a press outside it, the bell again, focus
@@ -388,7 +388,7 @@ fn toggle(
     let container = view.read(cx).container.clone();
     // The layer holds the view's only strong handle, so the view is released exactly when the list closes, which is
     // what sends the read mark ([`NotificationList::mark_read`]). Focus starts on the list itself, as the old panel
-    // took focus, so a stray Enter cannot clear anything; Tab walks the list's entries, their links and Clear all after
+    // took focus, so a stray Enter clears nothing. Tab walks the entries, their controls and Clear all after
     // the bell and goes on out of it, closing it, as the old list closed when focus left it for anything but its bell.
     let popover = Popover::menu(view, container.clone(), anchor.clone(), container)
         .returns_to(focus::ReturnTo::Control(bell.clone()))
@@ -400,7 +400,7 @@ fn toggle(
 // ---- The list ------------------------------------------------------------------------------------------------------
 
 /// The open list of one session's notifications. Drawn from the store every frame, so it follows pushes while it is
-/// open; what it keeps is only what its close and its clear need.
+/// open. Local feedback belongs to the list and goes away with it.
 pub(crate) struct NotificationList {
     /// The session's key, as the store and the routes name it.
     key: String,
@@ -411,6 +411,9 @@ pub(crate) struct NotificationList {
     /// The newest sequence number the last drawn frame showed: what the close marks read and Clear all clears through.
     /// `None` until a frame has drawn an entry, and then nothing is marked.
     shown: Option<u64>,
+    /// Tie confirmation to the entry even when a push moves it. Replacing
+    /// the feedback cancels its deadline, so only the last click shows.
+    last_copied: Option<(u64, Entity<components::CopyFeedback>)>,
     /// Whether Clear all's request is waiting for its answer; the button is busy meanwhile.
     clearing: bool,
     /// The helm's words for the last refused clear, shown under the button until the next try.
@@ -429,6 +432,7 @@ impl NotificationList {
             container: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             shown: None,
+            last_copied: None,
             clearing: false,
             refusal: None,
             _clock: ticker::clock(cx),
@@ -558,6 +562,10 @@ impl Render for NotificationList {
                 now,
                 zone,
                 palette,
+                self.last_copied.as_ref().is_some_and(|(seq, feedback)| {
+                    *seq == notification.seq && feedback.read(cx).confirming()
+                }),
+                cx.weak_entity(),
             ));
         }
         let clear = Button::new(
@@ -609,7 +617,7 @@ impl Render for NotificationList {
     }
 }
 
-/// One entry of the list (`.session-bell-entry`): its marks and age on a line, then its text. A new entry has a red
+/// One entry of the list (`.session-bell-entry`): its marks and age, its text and any Copy button. A new entry has a red
 /// edge at its left and the word New, so the distinction does not rest on color alone; a resolved one is greyed and
 /// says Resolved, and is never new. `now` is the viewer's clock in seconds, from which the age is counted; with no
 /// usable clock or no stamp there is no age, as on a row. `zone` is the viewer's, for the age's full stamp.
@@ -619,6 +627,8 @@ fn entry(
     now: Option<i64>,
     zone: Zone,
     palette: &Palette,
+    copied: bool,
+    list: gpui::WeakEntity<NotificationList>,
 ) -> impl IntoElement {
     let seq = notification.seq;
     // [`is_unread`] already passes over a resolved entry, so a resolved one is never also new.
@@ -675,8 +685,91 @@ fn entry(
             .flex()
             .flex_col()
             .child(meta)
-            .child(entry_text(notification, ink)),
+            .child(entry_text(notification, ink))
+            .children(copy_details(notification).map(|(label, help, text)| {
+                let text = SharedString::from(text);
+                let button = components::copy_button_then(
+                    format!("notification-copy-{seq}"),
+                    label,
+                    HoverHelp::tooltip(help).beside_menu(),
+                    text.clone(),
+                    move |cx| {
+                        let _ = list.update(cx, |list, cx| {
+                            let feedback = cx.new(|_| components::CopyFeedback::default());
+                            feedback.update(cx, |feedback, cx| feedback.confirm(&text, cx));
+                            list.last_copied = Some((seq, feedback));
+                            cx.notify();
+                        });
+                    },
+                )
+                .compact()
+                .keeps_focus_on_press()
+                // Scrolling leaves focus on Copy. Bring a hidden button back before
+                // letting another press overwrite the clipboard (R-G9KB0).
+                .on_key_down(|event, window, cx| {
+                    if components::activates_a_button(event)
+                        && let Some(focused) = window.focused(cx)
+                        && focus::fully_clipped(&focused, window, cx)
+                    {
+                        cx.stop_propagation();
+                        focus::reveal_control(&focused, window, cx);
+                    }
+                });
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .mt(px(4.))
+                    .gap(px(6.))
+                    .text_size(metrics::TEXT_SM)
+                    .child(button)
+                    .when(copied, |line| {
+                        line.child(
+                            HostSentence::new(format!("notification-copied-{seq}"))
+                                .text("Copied")
+                                .announced(gpui::accesskit::Live::Polite),
+                        )
+                    })
+            })),
     )
+}
+
+/// The button's label, hover help and clipboard text. Only the last comes from the peer.
+/// The first two hide the bytes a user may paste into a shell, so accept only one unambiguous,
+/// validated set of IDs. Never extract a value from prose, even for a notification saved without IDs.
+fn copy_details(
+    notification: &SessionNotification,
+) -> Option<(&'static str, &'static str, String)> {
+    match (
+        notification.dropped_conversation_id.as_deref(),
+        notification.podman_container_ids.as_slice(),
+    ) {
+        (Some(id), []) if farhelm_proto::conversation::copyable_conversation_id(id) => Some((
+            "Copy conversation ID",
+            "Copy the conversation ID to the clipboard",
+            id.to_owned(),
+        )),
+        (None, ids)
+            if (1..=farhelm_proto::PODMAN_NOTICE_LIMIT).contains(&ids.len())
+                && ids
+                    .iter()
+                    .all(|id| farhelm_proto::is_podman_container_id(id.as_bytes())) =>
+        {
+            let (label, help) = if ids.len() == 1 {
+                (
+                    "Copy container ID",
+                    "Copy the full container ID to the clipboard",
+                )
+            } else {
+                (
+                    "Copy container IDs",
+                    "Copy the listed container IDs, separated by spaces",
+                )
+            };
+            Some((label, help, ids.join(" ")))
+        }
+        _ => None,
+    }
 }
 
 // ---- Pieces the rail's notices panel shares ------------------------------------------------------------------------

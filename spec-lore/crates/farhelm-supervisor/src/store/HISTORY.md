@@ -124,3 +124,9 @@ retired: R-BB46B
 - 2026-12-23 (R-BPV4V, R-W79B6): supervisor schema 45 dropped `sessions.parent`, and the recorded parents of existing
   sessions with it. The planning page told the maintainer that they would be deleted. Source: the
   `remove-session-parent-tracking` plan.
+
+## IDs in session notifications
+
+- 2026-12-26 (R-1WTF6): supervisor schema 46 added separate fields for a dropped conversation's ID and the Podman
+  container IDs a warning names. Earlier rows kept their text alone so Copy would never depend on parsing a message.
+  Source: the TODO entry on copying the conversation ID and plan `delete-trash-and-bell-notices`.

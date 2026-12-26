@@ -1666,7 +1666,6 @@ pub(crate) struct StoredSessionNotification {
 /// Gate a notification at the same commit that assigns its sequence. Most
 /// kinds describe one condition for a launch. Podman can report a different
 /// container for each cleanup, even while the previous warning is unresolved.
-#[derive(Clone, Copy)]
 pub(crate) enum NotificationAdmission {
     Once {
         unless_captured: bool,
@@ -1674,7 +1673,11 @@ pub(crate) enum NotificationAdmission {
     /// Refused for a launch that has ended, whatever ended it: its agent can
     /// report nothing any more (R-C7QWK).
     HookSilent,
-    RefreshChanged,
+    /// Once for this launch. Keep the ID even though the launch itself
+    /// no longer has the conversation.
+    ConversationDropped(String),
+    /// Refresh when the warning changes, including the IDs it names.
+    PodmanStopFailed(Vec<String>),
 }
 
 /// Bring the database up to [`SCHEMA_VERSION`], creating it from scratch
@@ -1820,6 +1823,8 @@ pub(crate) enum NotificationAdmission {
 ///   from, is dropped with whatever it held. Nothing reads or records it any
 ///   more. The steps below 45 still add and copy the column, because each
 ///   one works on the table as it was then.
+/// - 46: keep the IDs the session bell offers to copy. Older rows have
+///   no reliable source for those IDs (R-1WTF6).
 ///
 /// `may_migrate` is the caller's assertion that it holds this state
 /// directory's exclusivity (see `service::StateDirOwnership`). Upgrading a
@@ -1947,6 +1952,8 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  recorded_at INTEGER NOT NULL,
                  text        TEXT NOT NULL,
                  resolved_at INTEGER,
+                 dropped_conversation_id TEXT,
+                 podman_container_ids TEXT,
                  PRIMARY KEY (session_id, seq),
                  UNIQUE (session_id, generation, kind)
              ) STRICT;
@@ -1958,7 +1965,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  generation INTEGER NOT NULL,
                  PRIMARY KEY (session_id, generation)
              ) STRICT;
-             PRAGMA user_version = 45;
+             PRAGMA user_version = 46;
              COMMIT;",
         )
         .context("creating schema")?;
@@ -2856,6 +2863,28 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
         tx.commit()
             .context("migrating schema from version 44 to 45")?;
         version = 45;
+    }
+    if version == 45 {
+        let tx = conn.unchecked_transaction()?;
+        // Like step 42, allow fixtures that rewind only the version stamp.
+        // A real schema 45 has neither column.
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_notifications')
+                           WHERE name = 'dropped_conversation_id')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute_batch(
+                "ALTER TABLE session_notifications ADD COLUMN dropped_conversation_id TEXT;
+                 ALTER TABLE session_notifications ADD COLUMN podman_container_ids TEXT;",
+            )
+            .context("adding IDs to session notifications")?;
+        }
+        tx.pragma_update(None, "user_version", 46)?;
+        tx.commit()
+            .context("migrating schema from version 45 to 46")?;
+        version = 46;
     }
     if version == SCHEMA_VERSION {
         return Ok(());
@@ -6724,7 +6753,8 @@ impl SessionStore {
                 "session notification read task panicked",
                 move |conn: &mut Connection| -> anyhow::Result<Vec<StoredSessionNotification>> {
                     let mut statement = conn.prepare_cached(
-                        "SELECT seq, recorded_at, text, resolved_at IS NOT NULL, generation, kind FROM session_notifications \
+                        "SELECT seq, recorded_at, text, resolved_at IS NOT NULL, generation, kind, \
+                                dropped_conversation_id, podman_container_ids FROM session_notifications \
                          WHERE session_id = ?1 ORDER BY seq DESC",
                     )?;
                     let rows = statement
@@ -6735,6 +6765,14 @@ impl SessionStore {
                                     at: row.get(1)?,
                                     text: row.get(2)?,
                                     resolved: row.get(3)?,
+                                    dropped_conversation_id: row.get(6)?,
+                                    podman_container_ids: row.get::<_, Option<String>>(7)?
+                                        .map(|json| serde_json::from_str(&json).map_err(|error| {
+                                            rusqlite::Error::FromSqlConversionFailure(
+                                                7, rusqlite::types::Type::Text, Box::new(error),
+                                            )
+                                        }))
+                                        .transpose()?.unwrap_or_default(),
                                 },
                                 generation: row.get(4)?,
                                 kind: row.get(5)?,
@@ -7382,21 +7420,33 @@ fn record_notification_within(
     recorded_at: i64,
     admission: NotificationAdmission,
 ) -> anyhow::Result<bool> {
+    // Each write replaces the text and its copy targets together. In
+    // particular a refresh must never leave the previous container IDs.
+    let mut dropped = None;
+    let mut containers = None;
     let (unless_captured, refresh_changed, unless_ended) = match admission {
         NotificationAdmission::Once { unless_captured } => (unless_captured, false, false),
         NotificationAdmission::HookSilent => (true, false, true),
-        NotificationAdmission::RefreshChanged => (false, true, false),
+        NotificationAdmission::ConversationDropped(id) => {
+            dropped = Some(id);
+            (false, false, false)
+        }
+        NotificationAdmission::PodmanStopFailed(ids) => {
+            containers = Some(serde_json::to_string(&ids)?);
+            (false, true, false)
+        }
     };
     let reopened = tx.execute(
                         "UPDATE session_notifications SET \
                          seq = (SELECT MAX(seq) + 1 FROM session_notifications WHERE session_id = ?1), \
-                         recorded_at = ?4, text = ?5, resolved_at = NULL \
+                         recorded_at = ?4, text = ?5, resolved_at = NULL, \
+                         dropped_conversation_id = ?9, podman_container_ids = ?10 \
                          WHERE session_id = ?1 AND generation = ?2 AND kind = ?3 \
                          AND (resolved_at IS NOT NULL OR (?7 AND text <> ?5)) \
                          AND EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND generation = ?2 \
                                      AND (?6 = 0 OR captured_conversation IS NULL) \
                                      AND (?8 = 0 OR outcome_state IN ('launching', 'running', 'stop_requested')))",
-                        rusqlite::params![id, generation, kind, recorded_at, text, unless_captured, refresh_changed, unless_ended],
+                        rusqlite::params![id, generation, kind, recorded_at, text, unless_captured, refresh_changed, unless_ended, dropped, containers],
                     ).context("refreshing a session notification")?;
     // Reopening adds no row, so it must not trim history.
     if reopened > 0 {
@@ -7405,11 +7455,11 @@ fn record_notification_within(
     let added = tx
         .execute(
             "INSERT OR IGNORE INTO session_notifications \
-                             (session_id, seq, kind, generation, recorded_at, text) \
+                             (session_id, seq, kind, generation, recorded_at, text, dropped_conversation_id, podman_container_ids) \
                              SELECT ?1, \
                                     COALESCE((SELECT MAX(seq) FROM session_notifications \
                                               WHERE session_id = ?1), 0) + 1, \
-                                    ?3, ?2, ?4, ?5 \
+                                    ?3, ?2, ?4, ?5, ?8, ?9 \
                              WHERE EXISTS (SELECT 1 FROM sessions \
                                            WHERE id = ?1 AND generation = ?2 \
                                            AND (?6 = 0 OR captured_conversation IS NULL) \
@@ -7421,7 +7471,9 @@ fn record_notification_within(
                 recorded_at,
                 text,
                 unless_captured,
-                unless_ended
+                unless_ended,
+                dropped,
+                containers
             ],
         )
         .context("recording a session notification")?;
@@ -14481,7 +14533,7 @@ mod tests {
                     "kind_11",
                     "late",
                     301,
-                    NotificationAdmission::RefreshChanged,
+                    NotificationAdmission::PodmanStopFailed(vec!["a".repeat(64)]),
                 )
                 .await
                 .expect("refresh a listed kind for the earlier launch"),
@@ -14503,6 +14555,114 @@ mod tests {
                 .is_empty(),
             "deleting a session deletes its notifications"
         );
+    }
+
+    /// An upgrade cannot reliably recover the IDs a warning was about
+    /// from its prose. Keep the original warning, without a copy target.
+    #[farhelm_testtrace::test]
+    async fn schema_46_keeps_older_notifications_text_only() {
+        let (dir, store) = fresh_store().await;
+        insert_running(&store, "s1").await;
+        assert!(
+            store
+                .record_session_notification(
+                    "s1",
+                    0,
+                    "conversation_dropped",
+                    "Lost abc-123",
+                    100,
+                    false
+                )
+                .await
+                .unwrap()
+        );
+        let before = store.session_notifications("s1").await.unwrap();
+        assert_eq!(before[0].text, "Lost abc-123");
+        drop(store);
+        let path = dir.path().join("supervisor.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "ALTER TABLE session_notifications DROP COLUMN dropped_conversation_id;
+                 ALTER TABLE session_notifications DROP COLUMN podman_container_ids;
+                 PRAGMA user_version = 45;",
+            )
+            .unwrap();
+            assert!(
+                conn.prepare("SELECT dropped_conversation_id FROM session_notifications")
+                    .is_err()
+            );
+            assert!(
+                conn.prepare("SELECT podman_container_ids FROM session_notifications")
+                    .is_err()
+            );
+        }
+        let migrated = SessionStore::open(&path, true).await.unwrap();
+        let rows = migrated.session_notifications("s1").await.unwrap();
+        assert_eq!(rows, before);
+        assert_eq!(rows[0].dropped_conversation_id, None);
+        assert!(rows[0].podman_container_ids.is_empty());
+    }
+
+    /// A second cleanup must not leave Copy pointing at the first set
+    /// of containers. The replacement and the conversation ID both
+    /// survive a restart, with only the changed warning ringing again.
+    #[farhelm_testtrace::test]
+    async fn notification_ids_follow_the_warning_across_refresh_and_reopen() {
+        let (dir, store) = fresh_store().await;
+        insert_running(&store, "s1").await;
+        assert!(
+            store
+                .record_notification_with_admission(
+                    "s1",
+                    0,
+                    "conversation_dropped",
+                    "Lost abc-123",
+                    100,
+                    NotificationAdmission::ConversationDropped("abc-123".into())
+                )
+                .await
+                .unwrap()
+        );
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        for (ids, changed) in [
+            (vec![a.clone()], true),
+            (vec![a.clone()], false),
+            (vec![b.clone(), a.clone()], true),
+        ] {
+            let text = format!("Failed to stop {}", ids.join(", "));
+            assert_eq!(
+                store
+                    .record_notification_with_admission(
+                        "s1",
+                        0,
+                        "podman_stop_failed",
+                        &text,
+                        101,
+                        NotificationAdmission::PodmanStopFailed(ids.clone())
+                    )
+                    .await
+                    .unwrap(),
+                changed
+            );
+            let rows = store.session_notifications("s1").await.unwrap();
+            assert_eq!(rows[0].text, text);
+            assert_eq!(rows[0].podman_container_ids, ids);
+        }
+        drop(store);
+        let reopened = SessionStore::open(&dir.path().join("supervisor.db"), true)
+            .await
+            .unwrap();
+        let rows = reopened.session_notifications("s1").await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].seq, 3);
+        assert_eq!(rows[0].text, format!("Failed to stop {b}, {a}"));
+        assert_eq!(rows[0].podman_container_ids, [b, a]);
+        assert_eq!(rows[0].dropped_conversation_id, None);
+        assert_eq!(rows[1].seq, 1);
+        assert_eq!(rows[1].dropped_conversation_id.as_deref(), Some("abc-123"));
+        assert!(rows[1].podman_container_ids.is_empty());
     }
 
     /// Resolution must preserve old warnings across schema 27 -> 28 and a

@@ -29,12 +29,33 @@ use tracing::{debug, info, warn};
 #[cfg(target_os = "linux")]
 mod podman;
 
+/// Keep the full ID with its display label through sorting and truncation.
+/// A name alone can refer to different containers in different stores.
+#[derive(Debug)]
+struct PodmanFailure {
+    label: String,
+    id: String,
+}
+
+impl PodmanFailure {
+    /// Keep the label short when discovery already used the ID as the name.
+    #[cfg(any(target_os = "linux", test))]
+    fn new(name: &str, id: String) -> Self {
+        let label = if name == id {
+            id.clone()
+        } else {
+            format!("{name} ({id})")
+        };
+        Self { label, id }
+    }
+}
+
 /// Podman failures are advisory even when the ordinary process reap
 /// succeeds. Keep the same report on a reap error so a lifecycle caller
 /// can warn the user about both failures.
 #[derive(Debug)]
 pub(crate) struct Reaped {
-    podman_failures: Vec<String>,
+    podman_failures: Vec<PodmanFailure>,
 }
 
 impl Reaped {
@@ -47,17 +68,40 @@ impl Reaped {
         }
     }
 
+    /// Both the warning and Copy use this prefix of the sorted report.
+    fn named_containers(&self) -> &[PodmanFailure] {
+        let shown = self
+            .podman_failures
+            .len()
+            .min(farhelm_proto::PODMAN_NOTICE_LIMIT);
+        &self.podman_failures[..shown]
+    }
+
+    /// Copy only the containers the user can see, in display order (R-1E79V).
+    pub(crate) fn podman_container_ids(&self) -> Vec<String> {
+        self.named_containers()
+            .iter()
+            .map(|failure| failure.id.clone())
+            .collect()
+    }
+
     /// Use the original storage settings and full IDs because a session
     /// can use several private Podman stores with colliding names.
     pub(crate) fn podman_notice(&self) -> Option<String> {
         if self.podman_failures.is_empty() {
             return None;
         }
-        const SHOWN: usize = 4;
-        let mut containers =
-            self.podman_failures[..self.podman_failures.len().min(SHOWN)].join(", ");
-        if self.podman_failures.len() > SHOWN {
-            containers.push_str(&format!(" and {} more", self.podman_failures.len() - SHOWN));
+        let named = self.named_containers();
+        let mut containers = named
+            .iter()
+            .map(|failure| failure.label.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if self.podman_failures.len() > named.len() {
+            containers.push_str(&format!(
+                " and {} more",
+                self.podman_failures.len() - named.len()
+            ));
         }
         Some(format!(
             "Farhelm could not confirm that Podman stopped {containers}, so they may still be \
@@ -2399,6 +2443,27 @@ pub(crate) async fn stop_live_agent(
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// A cleanup can span several stores. Copying a name or an unseen fifth
+    /// ID could direct the user's manual cleanup at the wrong container.
+    /// Return exactly the four displayed IDs, in order, even if names collide.
+    #[farhelm_testtrace::test]
+    fn podman_warning_copies_only_the_four_ids_it_names() {
+        let ids = ["a", "b", "c", "d", "e"].map(|digit| digit.repeat(64));
+        let report = Reaped {
+            podman_failures: ids
+                .iter()
+                .map(|id| PodmanFailure::new("job", id.clone()))
+                .collect(),
+        };
+        let text = report.podman_notice().unwrap();
+        assert!(text.contains(&format!(
+            "job ({}), job ({}), job ({}), job ({}) and 1 more",
+            ids[0], ids[1], ids[2], ids[3]
+        )));
+        assert!(!text.contains(&ids[4]));
+        assert_eq!(report.podman_container_ids(), ids[..4]);
+    }
 
     /// A recycled parent number must not turn the replacement process's
     /// children into members of the session being swept.
