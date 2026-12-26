@@ -1231,3 +1231,81 @@ fn a_refused_save_keeps_a_waiting_close_open_on_the_editor(cx: &mut TestAppConte
     );
     assert!(drawn(cx, "recipe-save"));
 }
+
+/// Start both Discard cases with the same recipe edit and unanswered Delete. Only confirming Delete should
+/// exclude the recipe from the list of drafts the user agrees to discard.
+fn recipe_delete_with_save_panel(
+    cx: &mut TestAppContext,
+) -> (
+    FakeHelm,
+    farhelm_helm_client::fake::transfers::FakeTransfers,
+    &mut VisualTestContext,
+) {
+    use super::recipe_place_tests::{account_place, places_state};
+    let recipe = entry("rust-dev", idle(), Value::Null);
+    let collections = vec![
+        places_state(vec![account_place(&recipe)]),
+        super::recipe_tests::catalog(vec![recipe]),
+    ];
+    let (fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
+    let (mut helm, cx, _) =
+        super::tests::open_rail_serving(cx, &Default::default(), collections, Some(served));
+    open_settings(cx);
+    super::transfer_tests::hold_save_panel(cx);
+    super::tests::click_section(cx, Section::Recipes);
+    answer_account(&mut helm, cx, true);
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
+    change_and_ask_delete(cx);
+    (helm, fake, cx)
+}
+
+/// An unanswered Delete belongs to the recipe editor. Discarding its draft must drop both, even when an unseen
+/// export failure keeps Settings open and the user can go back to Recipes.
+#[gpui::test]
+fn discard_drops_a_listed_recipe_and_its_delete_question(cx: &mut TestAppContext) {
+    let (mut helm, mut fake, cx) = recipe_delete_with_save_panel(cx);
+    ask_over_delete(cx, Over::Close);
+    assert_eq!(
+        label_of(cx, "settings-close-unsaved").as_deref(),
+        Some("Unsaved: Recipe")
+    );
+    super::transfer_tests::fail_under_question(&mut fake, cx);
+    click(cx, "prompt-alternative-0");
+    super::transfer_tests::assert_export_shown(cx);
+    assert_eq!(sent(&mut helm), [], "nothing saved or deleted");
+    super::tests::click_section(cx, Section::Recipes);
+    assert!(drawn(cx, "recipes-list"));
+    assert!(!drawn(cx, "recipe-editor"));
+    assert!(!drawn(cx, "prompt"));
+    click(cx, "settings-close");
+    assert!(!any_open(cx));
+}
+
+/// A recipe whose Delete is out was never listed for Discard. If the export keeps Settings open and Delete fails,
+/// its editor must still have the user's draft and be able to show why Delete failed.
+#[gpui::test]
+fn discard_leaves_a_recipe_being_deleted_alone_after_an_export_failure(cx: &mut TestAppContext) {
+    use super::transfer_tests::{assert_export_shown, fail_under_question};
+    let (mut helm, mut fake, cx) = recipe_delete_with_save_panel(cx);
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    assert_eq!(delete.method, Method::Delete);
+    assert_eq!(draft(cx).disk_gb, "30");
+    super::tests::click_section(cx, Section::AddCustomAgent);
+    fill(cx, "custom-agent-name", "Fixture Agent");
+    super::tests::ask_to_close_over_a_draft(cx);
+    assert_eq!(
+        label_of(cx, "settings-close-unsaved").as_deref(),
+        Some("Unsaved: Add custom agent")
+    );
+    fail_under_question(&mut fake, cx);
+    click(cx, "prompt-alternative-0");
+    assert_export_shown(cx);
+    assert_eq!(draft(cx).disk_gb, "30");
+    let reason = "recipe is still in use";
+    helm.reply(delete.id, 409, Some(json!(reason)));
+    settle(cx);
+    super::tests::click_section(cx, Section::Recipes);
+    assert_eq!(label_of(cx, "recipe-editor-error").as_deref(), Some(reason));
+    assert_eq!(draft(cx).disk_gb, "30");
+}

@@ -4885,15 +4885,15 @@ impl Render for Card {
 
 /// What a test holds of the [`Card`] it installed: Allow's focus handle, the switch that hides the card, and its count
 /// of answers.
-struct Installed {
+pub(crate) struct Installed {
     allow: FocusHandle,
-    shown: Rc<Cell<bool>>,
-    answers: Rc<Cell<u32>>,
+    pub(crate) shown: Rc<Cell<bool>>,
+    pub(crate) answers: Rc<Cell<u32>>,
 }
 
 /// Install a shown [`Card`] placed by `place` as the window's approval region, as the approvals feature does at window
 /// start, and settle.
-fn install_card(cx: &mut VisualTestContext, place: Place) -> Installed {
+pub(crate) fn install_card(cx: &mut VisualTestContext, place: Place) -> Installed {
     let (allow, shown, answers) = (handle(cx), Rc::new(Cell::new(true)), Rc::new(Cell::new(0)));
     let card = Card {
         allow: allow.clone(),

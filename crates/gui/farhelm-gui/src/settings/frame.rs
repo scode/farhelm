@@ -365,15 +365,16 @@ impl SettingsDialog {
 
     /// The shared button keeps the platform's focus, tooltip and selection behavior for both ordinary and search rows.
     ///
-    /// A row says what its page holds: search matches, unsaved changes (the dot), and a refused save nobody has seen
-    /// yet (a red mark, R-6EQWQ). The accessible name says all of them in words, since the marks alone say nothing to
+    /// A row shows search matches, unsaved changes (the dot), and a failed save or export nobody has seen yet
+    /// (a red mark, R-6EQWQ). The accessible name says all of them in words, since the marks alone say nothing to
     /// a screen reader, and the red mark also takes over the hover help, to say what it means ([`Section::nav_help`]).
     fn section_button(&self, section: Section, count: Option<usize>, cx: &Context<Self>) -> Button {
         let weak = cx.weak_entity();
         let palette = theme::palette(cx);
         let selected = count.is_none() && section == self.shown;
         let edited = self.section_edited(&section, cx);
-        let failed = self.has_unseen_refusal(&section);
+        let export_failed = section == Section::Transfer && self.unseen_export_failure;
+        let failed = export_failed || self.has_unseen_refusal(&section);
         let display = section.display_label(cx);
         let label = display.accessible_text();
         // The button is named with a custom agent's name, so the name drawn inside is no label of its own.
@@ -414,7 +415,14 @@ impl SettingsDialog {
                 format!("{count} {matches}")
             }),
             edited.then(|| "unsaved changes".into()),
-            failed.then(|| "save failed".into()),
+            failed.then(|| {
+                if export_failed {
+                    "export failed"
+                } else {
+                    "save failed"
+                }
+                .into()
+            }),
         ]
         .into_iter()
         .flatten()
@@ -435,6 +443,10 @@ impl SettingsDialog {
             let _ = weak.update(cx, |dialog, cx| {
                 dialog.search.clear(window, cx);
                 dialog.show(section.clone(), window, cx);
+                if section == Section::Transfer && dialog.unseen_export_failure {
+                    // show clears the old page's pending scroll, so ask for this one afterwards.
+                    dialog.show_transfer_outcome(super::transfer::Control::Export, cx);
+                }
             });
         })
     }

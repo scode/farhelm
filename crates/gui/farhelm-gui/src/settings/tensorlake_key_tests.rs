@@ -325,7 +325,8 @@ fn an_import_waits_for_the_key_question(cx: &mut TestAppContext) {
             click(cx, super::transfer::IMPORT_ID);
             settle(cx);
             assert!(!cx.did_prompt_for_paths(), "no panel opens");
-            let line = label_of(cx, super::transfer::OUTCOME_ID).expect("the refusal's line");
+            let line =
+                label_of(cx, super::transfer::IMPORT_OUTCOME_ID).expect("the refusal's line");
             assert!(
                 line.starts_with("Not imported: a new Tensorlake key is waiting for your answer."),
                 "{line}"
@@ -373,4 +374,48 @@ fn a_close_waits_for_the_check_and_stops_at_its_question(cx: &mut TestAppContext
             .all(|command| command.method == Method::Get),
         "only the new key's reads follow"
     );
+}
+
+/// Discarding a replacement key has to release both editors' shared hold. Otherwise the unanswered question can
+/// still offer to save the discarded key or leave the other editor locked for the rest of this opening.
+#[gpui::test]
+fn discard_drops_the_key_question_before_showing_an_export_failure(cx: &mut TestAppContext) {
+    use super::transfer_tests::{assert_export_shown, fail_under_question, hold_save_panel};
+    let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
+    let (mut helm, cx, _) = open_rail_serving(cx, &Preferences::default(), vec![], Some(served));
+    let read = show_tensorlake(&mut helm, cx);
+    helm.reply(read.id, 200, Some(account(true, false)));
+    settle(cx);
+    for read in sent(&mut helm) {
+        assert_eq!(read.path, "/api/tensorlake/orphans");
+        helm.reply(
+            read.id,
+            200,
+            Some(super::tensorlake_sandbox_tests::leftover_list(&[], &[])),
+        );
+    }
+    hold_save_panel(cx);
+    click_section(cx, Section::Tensorlake);
+    fill(cx, "tensorlake-key", "fictional-replacement");
+    click(cx, TENSORLAKE_SAVE);
+    let (check, _) = one_key_check(&mut helm);
+    ask(&mut helm, cx, check);
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some(QUESTION));
+    click_section(cx, Section::Credentials);
+    answer_credentials(&mut helm, cx);
+    assert!(busy(cx, "tensorlake-key-clear"));
+    click(cx, "settings-close");
+    assert!(painted(cx).contains("Save changes before closing?"));
+    fail_under_question(&mut fake, cx);
+    click(cx, "prompt-alternative-0");
+    assert_export_shown(cx);
+    assert_eq!(sent(&mut helm), [], "the key was not saved");
+    for section in [Section::Tensorlake, Section::Credentials] {
+        click_section(cx, section);
+        assert!(!drawn(cx, "prompt"));
+        assert!(!drawn(cx, "tensorlake-key-working"));
+        assert_eq!(pressable(cx, "tensorlake-key-clear"), Some(true));
+    }
+    click(cx, "settings-close");
+    assert!(!any_open(cx), "the discarded key leaves no draft");
 }

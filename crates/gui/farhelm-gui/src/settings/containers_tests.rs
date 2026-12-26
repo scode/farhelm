@@ -1102,7 +1102,7 @@ fn a_closing_save_keeps_settings_open_under_a_question_left_on_another_page(
 /// R-818J3 and R-2805S: an import drops the leftover lists' pages, so one that went ahead while a leftover's Delete
 /// question waited would dismiss that question unanswered, though the container it asks about is still there; the
 /// import is refused instead, as a closing Save waits for the question (R-56SP9). Specified: with a leftover's Delete
-/// question opened on Containers, Import configuration… on Export & import says on the line under the buttons that a
+/// question opened on Containers, Import configuration… on Export & import says in the Import card that a
 /// Delete is still open and sends nothing; showing Containers again finds the question still waiting for its answer.
 #[gpui::test]
 fn an_import_is_refused_while_a_leftover_delete_question_is_open(cx: &mut TestAppContext) {
@@ -1121,7 +1121,7 @@ fn an_import_is_refused_while_a_leftover_delete_question_is_open(cx: &mut TestAp
     click(cx, section_button(Section::Transfer));
     click(cx, super::transfer::IMPORT_ID);
     settle(cx);
-    let line = label_of(cx, super::transfer::OUTCOME_ID).expect("the refusal's line");
+    let line = label_of(cx, super::transfer::IMPORT_OUTCOME_ID).expect("the refusal's line");
     assert!(
         line.starts_with(
             "Not imported: a container or sandbox deletion is still waiting for confirmation or running."

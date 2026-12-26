@@ -18,6 +18,11 @@ reason = "module file beside its directory"
 
 [[allowance]]
 file = "INTERNALS.md"
+kind = "size"
+reason = "what counts as seeing a failed export, and how each close route treats it (R-6EQWQ), took the file just past the 20 KB budget; one reviewable promise per rule, not folded to fit"
+
+[[allowance]]
+file = "INTERNALS.md"
 kind = "summary"
 reason = "dialog, footer and shared-key rule summaries exceed the 3.0 KB summary cap for a module INTERNALS; some govern several of this module's children, which the parent's INTERNALS reaches without extra edges"
 +++

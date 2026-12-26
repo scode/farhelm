@@ -1771,3 +1771,99 @@ fn the_tensorlake_key_waits_for_the_account_read(cx: &mut TestAppContext) {
     assert_eq!(key_typed(cx), "fictional-tensorlake-key");
     assert_eq!(available(cx, super::tests::CREDENTIALS_SAVE), Some(true));
 }
+
+/// Discard can leave Settings open. Drop the form and Add custom agent drafts, and take the credential editor and
+/// its pending Delete with them only if the replacement was one of the listed edits.
+#[gpui::test]
+fn discard_drops_only_listed_drafts_before_showing_an_export_failure(cx: &mut TestAppContext) {
+    use super::transfer_tests::{assert_export_shown, fail_under_question, hold_save_panel};
+    for replace in [false, true] {
+        let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
+        let (mut helm, cx, _) =
+            super::tests::open_rail_serving(cx, &Preferences::default(), vec![], Some(served));
+        show_credentials(
+            &mut helm,
+            cx,
+            json!([entry("free", "endpoint_token", 1, &[])]),
+        );
+        press(cx, "credential-edit-free");
+        if replace {
+            fill(cx, "credential-secret", "fictional-replacement");
+        }
+        press(cx, "credential-delete");
+        assert_eq!(label_of(cx, "prompt").as_deref(), Some(DELETE_ASKED));
+        let before = editor(cx).downgrade();
+        hold_save_panel(cx);
+        super::tests::type_a_checkout_draft(&mut helm, cx);
+        click_section(cx, Section::AddCustomAgent);
+        fill(cx, "custom-agent-name", "Fixture Agent");
+        super::tests::ask_to_close_over_a_draft(cx);
+        let listed = label_of(cx, "settings-close-unsaved").expect("the listed edits");
+        assert!(
+            listed.contains("Checkout settings") && listed.contains("Add custom agent"),
+            "{listed}"
+        );
+        assert_eq!(listed.contains("Credential"), replace, "{listed}");
+        fail_under_question(&mut fake, cx);
+        click(cx, "prompt-alternative-0");
+        assert_export_shown(cx);
+        assert_eq!(sent(&mut helm), [], "nothing saved or deleted");
+        click_section(cx, Section::Checkouts);
+        assert_eq!(super::tests::text(cx, super::tests::Field::PostClone), "");
+        click_section(cx, Section::AddCustomAgent);
+        assert!(super::tests::add_draft(cx).display_name.is_empty());
+        click_section(cx, Section::Credentials);
+        assert_eq!(drawn(cx, "credential-editor"), !replace);
+        assert_eq!(
+            label_of(cx, "prompt").as_deref(),
+            (!replace).then_some(DELETE_ASKED)
+        );
+        if !replace {
+            assert_eq!(
+                editor(cx),
+                before.upgrade().expect("the same unedited editor")
+            );
+        }
+        click(cx, "settings-close");
+        assert!(!any_open(cx), "nothing left to ask about");
+    }
+}
+
+/// A failed credential delivery needs the overview even when an export also failed. The warning takes precedence,
+/// and the export remains marked for the next Close.
+#[gpui::test]
+fn missed_hosts_take_precedence_over_an_unseen_export_failure(cx: &mut TestAppContext) {
+    use super::transfer_tests::{
+        assert_export_shown, assert_marked, fail_under_question, hold_save_panel,
+    };
+    let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
+    let (mut helm, cx, _) =
+        super::tests::open_rail_serving(cx, &Preferences::default(), vec![], Some(served));
+    let catalog = json!([entry("ci-token", "github_token", 1, &[])]);
+    show_credentials(&mut helm, cx, catalog.clone());
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-replacement");
+    hold_save_panel(cx);
+    super::tests::ask_to_close_over_a_draft(cx);
+    let reads = sent(&mut helm);
+    answer(&mut helm, reads, &catalog);
+    settle(cx);
+    fail_under_question(&mut fake, cx);
+    click(cx, "prompt-confirm");
+    let (save, method, path, _) = one_command(&mut helm);
+    assert_eq!(
+        (method, path.as_str()),
+        (Method::Put, "/api/credentials/ci-token")
+    );
+    helm.reply(save, 200, Some(missed_example_host()));
+    settle(cx);
+    assert_eq!(super::tests::heading(cx).as_deref(), Some("Credentials"));
+    assert!(super::tests::shows_whole(
+        cx,
+        "credentials-undelivered-0",
+        super::tests::DIALOG_BODY
+    ));
+    assert_marked(cx);
+    click(cx, "settings-close");
+    assert_export_shown(cx);
+}

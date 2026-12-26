@@ -39,6 +39,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   host stripped of its identity for matching this computer could otherwise send a template's launch to the next machine
   answering at that address. Source: plan `container-host-and-lifecycle-follow-ups`.
 
+- 2026-12-26 (R-5YFKT, R-NS0X3, R-MBG7X, R-2805S) A failed export that nobody has seen keeps Settings open, whether the
+  user closes, discards or saves. The other edits are still discarded or saved. Until then only a failure met by a
+  waiting close was shown, and it could be missed. A notice outside Settings was considered and left out, because
+  Settings already waits for a running export. Failed import checks keep their old behavior. Because Discard can now
+  leave Settings open, R-2805S says which open questions go with the discarded edits. From plan
+  `config-transfer-follow-ups`, following the review of plan `config-transfer-is-safe`.
+
 - 2026-12-26 (R-CC2S1, R-818J3): The import refusal over this machine's changed or duplicate identity now outlasts a
   failed Retry and ends only when the host connects or its new identity is adopted. It does not outlast a restart. A
   report from a host on another protocol version does not start it (R-NEN0F). The maintainer authorized the change with
