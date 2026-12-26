@@ -31,5 +31,5 @@ Confidence: confirmed from source, and still so on the main branch checked while
 
 Possible cover: R-0Z07M specifies the route and its bound, not these words. The queued
 `slow-machine-deletion-reported-as-refused.md` concerns the Hosts panel's lead-in 'Couldn't remove this host' for the
-same reply; its planned fix closes that question and does not change this page or the helm's words. The message that
-stays after a Refresh is in `leftover-cleanup-message-never-clears.md`.
+same reply; its planned fix closes that question and does not change this page or the helm's words. That the message
+stayed after a Refresh is fixed (the triage outcome `leftover-cleanup-message-never-clears.md`).

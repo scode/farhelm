@@ -45,8 +45,11 @@
 //!   goes to `DELETE /api/container-orphans` with its place and canonical id, which the helm checks for ownership again
 //!   before removing anything. While a Delete is out, Refresh and every Delete are busy: they take no press, and the
 //!   Delete that was confirmed gets focus back from the question and keeps it (R-7P3DR). A done Delete drops its row,
-//!   which sends that focus to Refresh, and reads the leftovers again; a refusal, or the helm's answer that the host did not answer within its
-//!   bound, shows under the section with the helm's words and leaves the list as it was, so Delete can be tried again.
+//!   which sends that focus to Refresh, and reads the leftovers again; a refusal, or the helm's answer that the host did
+//!   not answer within its bound, shows under the section with the helm's words and leaves the list as it was, so Delete
+//!   can be tried again.
+//! - **A Delete's reason goes with its container.** It stays while the container may still be there, and ends once a
+//!   listing sent after the helm's answer proves it gone (R-DNXMR, [`Failure::settled_by`]).
 //! - **Focus follows the container.** A leftover's ids come from its place and container id, so its Delete keeps focus
 //!   when a read moves the row (R-SAMRN, R-ZQ9X6). When a read drops the row, focus goes to Refresh instead of the
 //!   closest control, which can be another container's Delete ([`choices::RefreshFocus`]).
@@ -62,7 +65,7 @@
 //! new until its checks were asked for and its second read answered.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use farhelm_proto::environment::{ContainerLeftoverView, ContainerLeftoversView};
+use farhelm_proto::environment::{ContainerLeftoverView, ContainerLeftoversView, Place};
 use farhelm_proto::ui_channel::{Availability, Collection, ContainerCheckView, HostView};
 use gpui::{
     AnyWindowHandle, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
@@ -117,6 +120,36 @@ struct Refused {
     reason: HostText,
 }
 
+/// Why the last Delete did not finish, with what it takes to tell when that is over. A refused container has no other
+/// sign in the list, so the reason has to stay for as long as the container does.
+struct Failure {
+    /// The helm's words.
+    reason: HostText,
+    /// The container it is about, as its row names it.
+    container: (Place, String),
+    /// The newest listing sent by the time the Delete was answered. That one, or an older one, may have looked while
+    /// the Delete was still running, so its answer settles nothing.
+    listing: u64,
+}
+
+impl Failure {
+    /// Whether the successful listing number `number` shows that the container is gone: it was sent later, does not
+    /// have the container, and does not name the container's host as one it did not ask. A host that was removed from
+    /// Farhelm is not named, so its container's reason ends too.
+    fn settled_by(&self, number: u64, listed: &ContainerLeftoversView) -> bool {
+        let (place, id) = &self.container;
+        number > self.listing
+            && !listed
+                .containers
+                .iter()
+                .any(|row| row.place == *place && row.id == *id)
+            && !listed
+                .not_asked
+                .iter()
+                .any(|host| Some(host.id) == place.container_host())
+    }
+}
+
 /// The Containers section, a view of its own that Settings makes the first time Containers shows in an opening and
 /// keeps until the dialog closes (see the module docs).
 pub(super) struct Containers {
@@ -145,9 +178,10 @@ pub(super) struct Containers {
     question: Option<Inline<ContainerLeftoverView>>,
     /// Whether a Delete is out: Refresh and every Delete are busy meanwhile.
     deleting: bool,
-    /// Why the last Delete did not finish, in the helm's words, until the next Delete is asked.
-    failure: Option<HostText>,
-    /// Refresh, where focus goes when a read drops the row whose Delete held it.
+    /// Why the last Delete did not finish, until a later listing settles it ([`Failure::settled_by`]) or the next
+    /// Delete is asked.
+    failure: Option<Failure>,
+    /// Refresh, where focus goes when a read or a done Delete drops the row whose Delete held it.
     refresh_focus: choices::RefreshFocus,
     /// Follows the store, to check the hosts that need it and end a superseded refusal ([`Containers::follow`]).
     _following: ObservingCurrent,
@@ -307,6 +341,13 @@ impl Containers {
                         section.checking = false;
                         match answer {
                             Ok(listed) => {
+                                if section
+                                    .failure
+                                    .as_ref()
+                                    .is_some_and(|failure| failure.settled_by(listing, &listed))
+                                {
+                                    section.failure = None;
+                                }
                                 section.leftovers = Some(listed);
                                 section.listed_hosts = match container_hosts(cx) {
                                     Hosts::Listed(hosts) => {
@@ -332,10 +373,16 @@ impl Containers {
         let Some(listed) = &self.leftovers else {
             return Vec::new();
         };
-        let mut names = listed.not_asked.clone();
+        let mut names: Vec<String> = listed
+            .not_asked
+            .iter()
+            .map(|host| host.name.clone())
+            .collect();
         if let (Some(known), Hosts::Listed(hosts)) = (&self.listed_hosts, container_hosts(cx)) {
             for (host, _) in hosts {
-                if !known.contains(&address(host)) && !names.contains(&host.name) {
+                if !known.contains(&address(host))
+                    && !listed.not_asked.iter().any(|skipped| skipped.id == host.id)
+                {
                     names.push(host.name.clone());
                 }
             }
@@ -405,7 +452,7 @@ impl Containers {
         let request = match delete_request(&row) {
             Ok(request) => request,
             Err(error) => {
-                self.failure = Some(HostText::from_host(error.to_string()));
+                self.failed(&row, HostText::from_host(error.to_string()));
                 cx.notify();
                 return;
             }
@@ -435,7 +482,7 @@ impl Containers {
                             section.refresh_focus.take_over(cx);
                             section.read_leftovers(cx);
                         }
-                        Err(reason) => section.failure = Some(reason),
+                        Err(reason) => section.failed(&row, reason),
                     }
                     cx.notify();
                 });
@@ -444,6 +491,16 @@ impl Containers {
         self.deleting = sent;
         cx.notify();
     }
+
+    /// Keep `reason` as why the Delete of `row` did not finish ([`Failure`]).
+    fn failed(&mut self, row: &ContainerLeftoverView, reason: HostText) {
+        self.failure = Some(Failure {
+            reason,
+            container: (row.place, row.id.clone()),
+            listing: self.listing,
+        });
+    }
+
     /// One container host's row: its name, its state as its pushed check says ([`state`]), and "· Refreshing…" while
     /// a check of it runs (`.recipe-row`). Under them, the warning that sessions there may end at logout, if the check
     /// found that ([`lingering::warning`]).
@@ -645,8 +702,9 @@ impl Render for Containers {
                             .cloned()
                             .map(IntoElement::into_any_element),
                     )
-                    .chain(self.failure.as_ref().map(|reason| {
-                        Self::failure_line("containers-delete-error", reason, cx).into_any_element()
+                    .chain(self.failure.as_ref().map(|failure| {
+                        Self::failure_line("containers-delete-error", &failure.reason, cx)
+                            .into_any_element()
                     })),
                 cx,
             ))

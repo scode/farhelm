@@ -39,7 +39,7 @@
 //!   Cleaning up…. Both come from the helm's list, so they survive closing Settings. A refused Delete shows the helm's
 //!   words under the list, and the helm's answer at its bound (the cleanup carries on) is such a refusal; either way the
 //!   list is read again, which shows how the cleanup stands, unless the key changed meanwhile ("A key change retires
-//!   the old key's list").
+//!   the old key's list"). The words go once a later read shows that the sandbox is gone (R-VB603, [`DeleteFailure`]).
 //! - **Focus follows the sandbox.** A row's ids come from its sandbox's id, so its Delete keeps focus when a read moves
 //!   the row (R-SAMRN, R-ZQ9X6). When a Delete goes away or becomes Cleaning up…, focus goes to Refresh instead of the
 //!   closest control, which can be another sandbox's Delete ([`choices::RefreshFocus`]).
@@ -103,6 +103,18 @@ type KeyState = (bool, u64);
 /// The pushed fleet's Tensorlake hosts, by id in the helm's order: a change reads the list again (the module docs).
 type Sandboxed = Vec<i64>;
 
+/// Why the last Delete did not finish, with what it takes to tell when that is over.
+struct DeleteFailure {
+    /// The helm's words.
+    reason: HostText,
+    /// The id of the sandbox they are about.
+    sandbox: String,
+    /// The round of the read that the Delete's own answer started, or the newest one if it started none. That read
+    /// never ends the reason: some refusals are about a sandbox that then leaves the list, such as one a host of this
+    /// helm now owns, and the words would go before anyone could read them.
+    round: u64,
+}
+
 /// The list, a view of its own that the Tensorlake section makes with itself and keeps for the opening.
 pub(super) struct Sandboxes {
     account: Entity<TensorlakeAccount>,
@@ -130,8 +142,9 @@ pub(super) struct Sandboxes {
     asked: Option<String>,
     /// Whether a Delete is out.
     deleting: bool,
-    /// The helm's words for the last refused Delete, until the next Delete is asked.
-    delete_failure: Option<HostText>,
+    /// Why the last Delete did not finish, until a later read shows its sandbox gone
+    /// ([`Sandboxes::settle_delete_failure`]), the next Delete is asked or the key changes.
+    delete_failure: Option<DeleteFailure>,
     /// Refresh, where focus goes when an answer takes away the Delete that held it.
     refresh_focus: choices::RefreshFocus,
     _account: Subscription,
@@ -288,6 +301,7 @@ impl Sandboxes {
                 discovery,
                 cleanups,
             }) => {
+                let discovered = matches!(discovery, OrphanDiscovery::Ok { .. });
                 match discovery {
                     OrphanDiscovery::Ok { sandboxes } => {
                         self.last_discovered = sandboxes;
@@ -300,11 +314,27 @@ impl Sandboxes {
                 }
                 self.forget_discoveries_in_cleanup(&cleanups);
                 self.cleanups = cleanups;
+                if discovered {
+                    self.settle_delete_failure();
+                }
             }
             Err(reason) => self.discovery_error = Some(reason),
         }
         self.refresh_focus.take_over(cx);
         cx.notify();
+    }
+
+    /// The current round's read listed the account: drop the last Delete's reason if that read is newer than the one the
+    /// Delete's answer started and has the sandbox neither among the discovered ones nor in cleanup. A failed discovery
+    /// proves nothing, so it never gets here.
+    fn settle_delete_failure(&mut self) {
+        let Some(failure) = &self.delete_failure else {
+            return;
+        };
+        let mut rows = self.last_discovered.iter().chain(&self.cleanups);
+        if self.round > failure.round && !rows.any(|row| row.id == failure.sandbox) {
+            self.delete_failure = None;
+        }
     }
 
     /// A cleanup row supersedes the matching cached discovery until discovery succeeds again. Even a superseded
@@ -399,7 +429,11 @@ impl Sandboxes {
         let path = match path(&["orphans", &id]) {
             Ok(path) => path,
             Err(error) => {
-                self.delete_failure = Some(HostText::from_host(error.to_string()));
+                self.delete_failure = Some(DeleteFailure {
+                    reason: HostText::from_host(error.to_string()),
+                    sandbox: id,
+                    round: self.round,
+                });
                 cx.notify();
                 return;
             }
@@ -415,6 +449,7 @@ impl Sandboxes {
             move |answer, cx| {
                 let _ = list.update(cx, |list, cx| {
                     list.deleting = false;
+                    let mut refused = None;
                     if list.key == key {
                         match answer {
                             Ok(_) => {
@@ -422,11 +457,19 @@ impl Sandboxes {
                                 list.cleanups.retain(|row| row.id != id);
                                 list.refresh_focus.take_over(cx);
                             }
-                            Err(reason) => list.delete_failure = Some(reason),
+                            Err(reason) => refused = Some(reason),
                         }
                     }
                     if list.key_saved() {
                         list.read(cx);
+                    }
+                    // After the read, whose round the reason has to outlive.
+                    if let Some(reason) = refused {
+                        list.delete_failure = Some(DeleteFailure {
+                            reason,
+                            sandbox: id,
+                            round: list.round,
+                        });
                     }
                     cx.notify();
                 });
@@ -654,10 +697,10 @@ impl Render for Sandboxes {
                         .cloned()
                         .map(IntoElement::into_any_element),
                 )
-                .chain(self.delete_failure.as_ref().map(|reason| {
+                .chain(self.delete_failure.as_ref().map(|failure| {
                     choices::host_failure_line(
                         DELETE_ERROR_ID,
-                        HostSentence::new(DELETE_ERROR_ID).host(reason),
+                        HostSentence::new(DELETE_ERROR_ID).host(&failure.reason),
                         cx,
                     )
                     .into_any_element()
@@ -687,9 +730,13 @@ pub(crate) fn cleanup_key_refusal_for_golden(cx: &mut App) -> gpui::AnyView {
                 reason: "snapshot cleanup blocked".into(),
             }),
         });
-        list.delete_failure = Some(HostText::from_host(
-            "This cleanup belongs to a different Tensorlake API key. Restore the key that started it to retry.",
-        ));
+        list.delete_failure = Some(DeleteFailure {
+            reason: HostText::from_host(
+                "This cleanup belongs to a different Tensorlake API key. Restore the key that started it to retry.",
+            ),
+            sandbox: "sb-3".into(),
+            round: list.round,
+        });
         list
     }).into()
 }

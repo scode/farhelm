@@ -2629,7 +2629,7 @@ async fn a_leftover_delete_answers_at_the_reply_bound_and_its_removal_finishes_a
 /// "None found" is only true if every container host was asked, so the listing
 /// must name each one it skipped. Specified: a host whose check has not run,
 /// one whose check got no answer and one whose Podman does not work are named,
-/// in the hosts list's order and by the name the user gave them, and none of
+/// in the hosts list's order, by ID and by the name the user gave them, and none of
 /// them is sent a command. A host whose check found Podman working is asked and
 /// not named, until its check is dropped: having recorded its machine earlier
 /// does not make it asked. A host that a recipe's recorded image or a container
@@ -2672,10 +2672,16 @@ async fn a_leftover_listing_names_every_container_host_it_did_not_ask() {
         listings.count()
     };
 
+    let names = |listed: farhelm_proto::environment::ContainerLeftoversView| -> Vec<String> {
+        listed.not_asked.into_iter().map(|host| host.name).collect()
+    };
+
     let listed = list().await;
     assert!(listed.containers.is_empty());
+    let ids: Vec<HostId> = listed.not_asked.iter().map(|host| host.id).collect();
+    assert_eq!(ids[1..], skipped, "each name comes with its host's ID");
     assert_eq!(
-        listed.not_asked,
+        names(listed),
         [
             "this machine",
             "unchecked.example",
@@ -2697,7 +2703,7 @@ async fn a_leftover_listing_names_every_container_host_it_did_not_ask() {
     );
     provider.0.places.invalidate_check(place);
     assert_eq!(
-        list().await.not_asked,
+        names(list().await),
         ["this machine", "place.example", "quiet box", "bare.example"]
     );
     assert_eq!(asked(), 2, "only the host the recipe refers to was asked");
@@ -2719,7 +2725,7 @@ async fn a_leftover_listing_names_every_container_host_it_did_not_ask() {
         })
         .await
         .unwrap();
-    assert_eq!(list().await.not_asked, ["this machine", "bare.example"]);
+    assert_eq!(names(list().await), ["this machine", "bare.example"]);
     assert_eq!(asked(), 5, "each of the three hosts referred to was asked");
 }
 

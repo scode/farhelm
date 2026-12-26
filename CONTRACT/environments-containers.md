@@ -156,8 +156,10 @@ credentials in the environments-credentials part.
 
 - R-DNXMR: Settings → Containers shows probe status per host and a refreshable **Containers not on this helm** list with
   confirmed Delete and retryable failure; an error reading the list names a container host that failed. The list names
-  the container hosts it did not ask. When a refresh or a finished Delete drops the container whose Delete has focus (or
-  would get it back when a dialog or Delete question closes), focus goes to Refresh.
+  the container hosts it did not ask. A failed Delete's reason stays until a successful listing sent after it no longer
+  has the container and does not name the container's host as not asked (other ends in detail). When a refresh or a
+  finished Delete drops the container whose Delete has focus (or would get it back when a dialog or Delete question
+  closes), focus goes to Refresh.
 - R-TV9YX: The leftovers list asks at once every container host whose latest Podman check since Farhelm started found it
   working, or that a container, recipe image or helper on record refers to (R-DNXMR covers the rest); a listing waiting
   over 20 seconds names the hosts that did not answer, and a Delete waiting that long says its host did not answer and
@@ -718,13 +720,18 @@ refresh or a finished Delete drops a container (R-F17SX). It says that none were
 container host. A host is not asked, and so is named, if no Podman check has found it working since Farhelm started or
 its latest check failed, and no container, recipe image or helper on record refers to it. When a container host cannot
 be listed, the error names it; when several cannot, it names the first to fail (R-TV9YX covers hosts that do not answer
-in time). A failed Delete's reason in this list lasts only for the current Settings opening; Hosts keeps its own reason
-and Retry for a known sealed host (R-0Z07M). The sandbox counterpart, in Settings → Tensorlake, is in the
+in time). A failed or slow Delete's reason stays in this list while the container is still listed, after a listing that
+failed, after one that names the container's host as not asked, and after one that was already out when the Delete was
+answered. It goes once a later successful listing no longer has the container and does not name its host as not asked (a
+host removed from Farhelm is not named), when the next Delete is asked, or when Settings closes. Hosts keeps its own
+reason and Retry for a known sealed host (R-0Z07M). The sandbox counterpart, in Settings → Tensorlake, is in the
 environments-recipes part.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_checks_each_host,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_failed_deletes_reason_stays_until_a_later_listing_shows_the_container_gone,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_failed_deletes_reason_ends_after_its_host_was_removed,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::focus_follows_a_container_and_goes_to_refresh_when_it_is_gone,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_confirmed_delete_keeps_focus_on_its_row_until_the_container_is_gone,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::hosts_the_listing_did_not_ask_show_instead_of_none_found,
