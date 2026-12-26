@@ -29,15 +29,17 @@ the test in R-8E0C9.
   except a result the user sat and waited for (R-DJG9G), the SSH question exceptions in R-2A0B1 and R-AMC9A, a direct
   agent's form, which can open under an idle prompt editor (R-YC4WY), and keyboard focus moving from one waiting
   approval card to the next (R-613A0).
-- R-8E0C9: Something the user started that finishes later first asks whether the user has moved on since starting it:
-  any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too.
+- R-8E0C9: New terminal selects the pending tab at the request. Typing there before readiness gets an explanation and is
+  discarded, never forwarded, saved or replayed. For later results, first ask whether the user has moved on since
+  starting the work: any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too.
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
   R-9K1CK, R-REG31, the pause before a permission request takes an answer (R-N40W8) and the later clicks of a
   double-click, which answer no question, agent permission request, agent form action or approval card (R-45WFZ,
   R-N40W8, R-6DGH0), close no further tab (R-Z8SP5), cancel no further download (R-XWERQ), press no Discard, Continue or
   Send on a kept recording's bar or notice (R-3J7J9) and reach nothing under the file status line or refused-click
   explanation that the first click put away (R-GJ3JZ).
-- R-V4P1S: Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
+- R-V4P1S: New terminal immediately selects and focuses the opening tab. Its completion never takes the user back after
+  a switch. Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open
   session, group, marked-session or host menu closes and returns focus when the result changes its items (R-2805S).
 - R-JEQ5E: A launch that fails or needs a follow-up answer after the user moved on shows a notice naming the session
@@ -286,6 +288,9 @@ test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_focused_button_keeps_fo
 
 ### R-8E0C9: The moved-on test
 
+New terminal takes the keyboard when the request starts. Until the shell is ready, explain that typing is discarded.
+Never pass it to the previous tab, save it or replay it.
+
 Something the user started that finishes later (a launch's reply, a terminal that finishes loading, a question that
 arrives after a reply) first asks whether the user has moved on since starting it. Moving on means any key press or any
 click inside Farhelm. Auto-repeat, a lone modifier, scrolling, pointer movement, and switching to another app and back
@@ -323,6 +328,9 @@ test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_on_the_message_
 
 ### R-V4P1S: A result the user moved on from waits
 
+The opening tab already owns focus. The shell replaces it once the reply names a listed tab, in either order. After the
+user switches away, neither success nor failure takes focus back (R-7KJS4).
+
 The result shows up where it belongs (the session's row, a question card on its session) or as a notice the user can
 click. A launch the user moved on from leaves their typing where it was: its new session appears in the list with a
 brief **Started** report.
@@ -334,6 +342,8 @@ host's menu, whose items the result changes closes (R-2805S), which returns focu
 Why: for the Replace exception, the session the user was looking at is gone.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_moved_on_from_moves_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_failure_waits_for_dismissal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_discards_early_typing,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_that_does_not_open_reports_started,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replace_after_the_user_moved_on_opens_its_replacement_without_focus,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_after_the_user_moved_on_waits_without_focus,

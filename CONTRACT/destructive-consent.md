@@ -31,7 +31,8 @@ bulk bar and marks in the session-list part.
   confirmations is on).
 - R-7KJS4: Where the session list showed open tabs, Stop, Delete or Replace also closes a tab opened too recently for
   the list to show it or between the prompt and the click (accepted). The prompt need not name the exact tabs. This
-  includes Stop with the prompt skipped.
+  includes Stop with the prompt skipped. The opening tab takes focus immediately and discards early typing. A failure
+  keeps focus until dismissal or departure.
 - R-A4QZ1: Once the main program has exited, consent for Stop, Delete or Replace also covers its leftover background
   jobs, reaped within the containment limits.
 - R-2SRFP: Only what a destructive action or a launch is shown and fenced against has to be current.
@@ -217,8 +218,9 @@ into a tab while the question holds the keyboard.
 
 The same gap is accepted when the session list shows another open tab but hasn't yet shown a newly opened one. Stop,
 Delete or Replace closes the new tab too, even though the question didn't count it. This also applies when Skip session
-confirmations skips the Stop question (R-CR7XB). The app only shows a new tab once the session list includes it, so the
-user couldn't have typed in it yet.
+confirmations skips the Stop question (R-CR7XB). The app selects the opening tab immediately, but the user cannot type
+into it before it is listed and ready. Early typing is discarded and explained. If opening fails, the error keeps
+keyboard focus until the user dismisses it or moves away. A late failure never takes focus back.
 
 enforced_by: review
 

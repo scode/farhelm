@@ -282,20 +282,6 @@
   subsequent typing and the terminating Enter or Escape out of the underlying terminal.
 - Execution: planned in `plans/queue/invalid-template-keys.md`
 
-## typing-after-new-terminal-goes-to-agent.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. Opening a shell leaves focus behind while it starts.
-  Typing can cancel the focus change and answer an agent instead. Actual accidental approvals were not measured. No live
-  reproduction during triage.
-- Decision: On 2026-12-26, “If a terminal isn’t ready yet, where should your typing go?” settled 4 items. The maintainer
-  chose “Protect all four — Keep expired sign-in open until dismissed. Keep typing inside template shortcuts, even when
-  refused, until Enter or Escape. Select a new terminal immediately and tell you when it’s too early to type. Medium to
-  large change.” A newly requested shell must own keyboard focus immediately. Update R-V4P1S, R-8E0C9, R-5NHH8.
-- Completion criteria: Select the opening tab immediately. Explain when it is too early to type. Do not forward early
-  keys to the previous session, retain a draft or replay them later.
-- Execution: planned in `plans/queue/new-tab-focus.md`
-
 ## restart-replace-discards-sessions-unasked.md
 
 - Outcome: `fix spec+code`

@@ -4491,6 +4491,12 @@ fn late_tab_after_error(cx: &mut TestAppContext, status: u16) {
         .helm
         .reply(request, status, Some(json!({"error": "no answer"})));
     settle(window.cx);
+    // The shell may be running, so the opening tab must not say that it failed (R-W9SPS).
+    let words = test_support::label(window.cx, "terminal-opening").expect("the opening tab stays");
+    assert!(
+        words.starts_with("The terminal may not have opened."),
+        "{words}"
+    );
     window.push_tabs(&["t1", "t2"]);
     assert_disarmed_slot(&mut window, at);
     window.cx.simulate_click(at, Modifiers::none());
@@ -4686,14 +4692,7 @@ fn new_terminal_preserves_agent_input_after_moving_on(cx: &mut TestAppContext, r
     click(window.cx, super::ADD_ID);
     let sent = tab_requests(&mut window.helm);
     assert_eq!(sent.len(), 1, "the open request is pending");
-    let agent_grid = test_support::frame(window.cx)
-        .into_iter()
-        .find(|node| node.element_id.as_deref() == Some("terminal-grid"))
-        .expect("the agent terminal is drawn")
-        .bounds;
-    window
-        .cx
-        .simulate_click(agent_grid.center(), gpui::Modifiers::none());
+    click(window.cx, AGENT_TAB_ID);
     assert!(test_support::terminal_focused(window.cx));
     keys(window.cx, "x");
     assert!(window.typed_into(agent), "typing resumed in the agent");
@@ -4731,6 +4730,232 @@ fn new_terminal_preserves_agent_input_after_moving_on(cx: &mut TestAppContext, r
 
     click(window.cx, T1_TAB);
     assert_eq!(window.chosen().as_deref(), Some("t1"));
+}
+
+/// A command started immediately after New terminal can answer a waiting agent. Check both
+/// orders of the helm messages, then type again before the shell's first screen. Nothing
+/// typed early should reach either program, even once the new shell accepts fresh input.
+#[gpui::test]
+fn new_terminal_discards_early_typing(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    let agent = window.stream_of(None);
+    window.go_live(agent, "agent");
+    tab_requests(&mut window.helm);
+    for (id, row_first) in [("t1", true), ("t2", false)] {
+        if row_first {
+            click(window.cx, super::ADD_ID);
+        } else {
+            keys(window.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+        }
+        let sent = tab_requests(&mut window.helm);
+        assert_eq!(sent.len(), 1);
+        keys(window.cx, "y tab enter shift-tab");
+        assert_opening_focused(&mut window);
+        assert!(
+            test_support::label(window.cx, "terminal-opening")
+                .unwrap()
+                .contains("discarded")
+        );
+        if row_first {
+            window.push_tabs(&["t1"]);
+        }
+        window
+            .helm
+            .reply(sent[0].0, 200, Some(json!({"tab":{"id":id}})));
+        settle(window.cx);
+        if !row_first {
+            keys(window.cx, "a enter");
+            window.push_tabs(&["t1", "t2"]);
+        }
+        assert_eq!(window.chosen().as_deref(), Some(id));
+        let shell = window.stream_of(Some(id));
+        keys(window.cx, "b enter");
+        assert!(
+            test_support::label(window.cx, "terminal-connecting")
+                .unwrap()
+                .contains("discarded")
+        );
+        window.go_live(shell, "shell");
+        assert!(!window.typed_into(agent));
+        assert!(!window.typed_into(shell));
+        keys(window.cx, "x");
+        assert!(window.typed_into(shell));
+        click(window.cx, AGENT_TAB_ID);
+    }
+}
+
+/// An opening tab has no shell id, but is the selected tab in the overflow menu too.
+/// A tick on the agent instead could suggest the next keys would go there.
+#[gpui::test]
+fn new_terminal_is_selected_in_all_tabs(cx: &mut TestAppContext) {
+    let ids = tab_ids(20);
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let window = open(cx, snapshot(&refs));
+    click(window.cx, super::ADD_ID);
+    click(window.cx, super::ALL_TABS_ID);
+    let nodes = test_support::frame(window.cx);
+    let pressed: Vec<_> = nodes
+        .iter()
+        .filter(|node| node.toggled == Some(gpui::Toggled::True))
+        .filter_map(|node| node.element_id.as_deref())
+        .filter(|id| id.starts_with("session-terminal-all-tabs-"))
+        .collect();
+    assert_eq!(pressed, ["session-terminal-all-tabs-opening"]);
+}
+
+/// The local selection cannot keep an empty strip alive after the agent disappears.
+/// A real sibling, however, lets the opening tab stay beside the recovery card.
+#[gpui::test]
+fn new_terminal_respects_the_recovery_card(cx: &mut TestAppContext) {
+    for tabs in [vec![], vec!["t1"]] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, snapshot(&tabs));
+        click(window.cx, super::ADD_ID);
+        assert!(drawn(window.cx, "terminal-opening"));
+        window.push_missing(&tabs);
+        assert_eq!(drawn(window.cx, CARD), tabs.is_empty());
+        assert_eq!(drawn(window.cx, "terminal-opening"), !tabs.is_empty());
+    }
+}
+
+/// R-M0DN7: the opening tab has no shell to close yet, and a Mac's Cmd+W must not fall through to deleting the
+/// session behind it. Specified: with confirmations skipped, Cmd+W on the opening tab asks nothing, sends nothing and
+/// leaves the tab.
+#[gpui::test]
+fn the_close_chord_does_nothing_on_the_opening_tab(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&[]));
+    click(window.cx, super::ADD_ID);
+    test_support::show_next_frame(window.cx);
+    deletes_sent(&mut window);
+    type_mac_cmd_w(&mut window);
+    assert_eq!(window.questions(), (None, 0));
+    assert_eq!(deletes_sent(&mut window), [""; 0]);
+    assert!(drawn(window.cx, "terminal-opening"));
+}
+
+/// Even one letter can answer a permission request. Exercise the chord with a live
+/// chat whose permission buttons have already been shown long enough to take input.
+#[gpui::test]
+fn new_terminal_takes_input_away_from_a_permission_request(cx: &mut TestAppContext) {
+    use crate::direct_agent::{tests::three_way_ask, view::ASK_GUARD};
+    use farhelm_proto::direct_agent::DirectAgentOutput;
+
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let view = window
+        .cx
+        .update(|_, cx| set.read(cx).main().direct_agent().cloned().unwrap());
+    choose_direct(&mut window, &view);
+    let request = DirectAgentOutput::PermissionRequested(three_way_ask("r1", None));
+    agent_says(&mut window, &agents, 0, vec![request]);
+    test_support::show_next_frame(window.cx);
+    test_support::advance(window.cx, ASK_GUARD * 2);
+    assert!(
+        window
+            .cx
+            .update(|_, cx| view.read(cx).rendered_request().is_some())
+    );
+    assert_eq!(sent_inputs(&agents, 0), []);
+    keys(window.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+    keys(window.cx, "y a enter");
+    assert!(window.cx.debug_bounds("terminal-opening").is_some());
+    assert_eq!(sent_inputs(&agents, 0), []);
+}
+
+/// A failed open keeps swallowing shell input until dismissal. A refusal after an
+/// explicit switch must leave the agent's keyboard alone instead.
+#[gpui::test]
+fn new_terminal_failure_waits_for_dismissal(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    let agent = window.stream_of(None);
+    window.go_live(agent, "agent");
+    tab_requests(&mut window.helm);
+    for leave in [false, true] {
+        click(window.cx, super::ADD_ID);
+        let sent = tab_requests(&mut window.helm);
+        if leave {
+            click(window.cx, AGENT_TAB_ID);
+        }
+        window
+            .helm
+            .reply(sent[0].0, 409, Some(json!({"error":"No shell"})));
+        settle(window.cx);
+        if !leave {
+            keys(window.cx, "y tab enter a enter");
+            assert_opening_focused(&mut window);
+            assert!(!window.typed_into(agent));
+            click(window.cx, "terminal-opening-dismiss");
+        }
+        assert!(window.cx.debug_bounds("terminal-opening").is_none());
+        keys(window.cx, "x");
+        assert!(window.typed_into(agent));
+    }
+}
+
+/// No input at the agent isn't enough: Tab completion could have moved the next
+/// keystroke to a page button or a filter instead.
+#[track_caller]
+fn assert_opening_focused(window: &mut Window<'_>) {
+    let set = window.set();
+    assert!(
+        window
+            .cx
+            .update(|w, cx| set.read(cx).opening.as_ref().unwrap().focus.is_focused(w))
+    );
+}
+
+/// A transient host drop covers the tab, but must not send focus back to the agent
+/// on recovery. Exercise both a pending request and one refused under the card.
+#[gpui::test]
+fn new_terminal_survives_the_unavailable_card(cx: &mut TestAppContext) {
+    for failed in [false, true] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, snapshot(&[]));
+        let agent = window.stream_of(None);
+        window.go_live(agent, "agent");
+        tab_requests(&mut window.helm);
+        click(window.cx, super::ADD_ID);
+        let sent = tab_requests(&mut window.helm);
+        window.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").stale()],
+            &[],
+        ));
+        settle(window.cx);
+        assert!(drawn(window.cx, "session-unavailable"));
+        if failed {
+            window
+                .helm
+                .reply(sent[0].0, 409, Some(json!({"error":"No shell"})));
+            settle(window.cx);
+        }
+        window.push_tabs(&[]);
+        assert!(!drawn(window.cx, "session-unavailable"));
+        keys(window.cx, "y tab enter");
+        assert_opening_focused(&mut window);
+        assert!(!window.typed_into(agent));
+    }
+}
+
+/// A shell can exit before it ever reaches the session list. The user can dismiss
+/// the wait without treating an absent row as proof that the shell has exited.
+#[gpui::test]
+fn new_terminal_can_leave_a_wait_for_a_missing_row(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    tab_requests(&mut window.helm);
+    click(window.cx, super::ADD_ID);
+    let sent = tab_requests(&mut window.helm);
+    window
+        .helm
+        .reply(sent[0].0, 200, Some(json!({"tab":{"id":"t1"}})));
+    settle(window.cx);
+    window.push_tabs(&[]);
+    assert_opening_focused(&mut window);
+    click(window.cx, "terminal-opening-dismiss");
+    window.push_tabs(&["t1"]);
+    assert_eq!(window.chosen(), None);
+    assert!(window.cx.debug_bounds("terminal-opening").is_none());
 }
 
 /// R-DEXZZ: a pending request refuses "another lifecycle action, New terminal or Clone on that
@@ -5572,8 +5797,9 @@ fn push_late_close(window: &mut Window<'_>) {
     settle(window.cx);
 }
 
-/// Even with no intervening input, a late open only adds the shell to the strip. Typing still goes to the
-/// agent. The roster alone could have come from another open, so only the success number clears the line.
+/// A late open only adds the shell to the strip, since no reply says which tab it is. Until the user dismisses the
+/// opening tab, which must not claim that the open failed, their typing reaches neither the agent nor the shell.
+/// The roster alone could have come from another open, so only the success number clears the header's line (R-Z6GFB).
 #[gpui::test]
 fn a_tab_that_opens_late_leaves_focus_and_selection_alone(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&[]));
@@ -5587,6 +5813,12 @@ fn a_tab_that_opens_late_leaves_focus_and_selection_alone(cx: &mut TestAppContex
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].2, "/api/sessions/a/tabs");
     still_waiting(&mut window, sent[0].0);
+    let words = test_support::label(window.cx, "terminal-opening").expect("the opening tab stays");
+    assert!(
+        words.contains("didn't confirm the new terminal in time"),
+        "{words}"
+    );
+    assert!(!words.contains("Couldn't"), "{words}");
     window.push_tabs(&["t1"]);
     let header = "session-header-outcome-a";
     assert_eq!(
@@ -5597,6 +5829,12 @@ fn a_tab_that_opens_late_leaves_focus_and_selection_alone(cx: &mut TestAppContex
     updated.value["late_successes"] = json!({"open_tab": 1});
     window.push_row(updated);
     assert_eq!(test_support::label(window.cx, header), None);
+    assert_opening_focused(&mut window);
+    keys(window.cx, "z tab enter");
+    assert_opening_focused(&mut window);
+    assert!(!window.typed_into(agent));
+    click(window.cx, "terminal-opening-dismiss");
+    assert!(!drawn(window.cx, "terminal-opening"));
     assert_eq!(window.strip_labels(), ["Agent", "Terminal 1"]);
     assert_eq!(window.chosen(), None);
     let shell = window.stream_of(Some("t1"));
@@ -11248,6 +11486,30 @@ fn cmd_w_asks_when_the_shown_tab_goes_just_before_the_agents_terminal(cx: &mut T
     assert!(!drawn(window.cx, CARD), "the premise: the main terminal");
     window.push_missing(&[]);
     assert_card_alone_asks(&mut window);
+}
+
+/// R-X3S14: the opening tab is what the user sees as the shown shell tab, so a Cmd+W aimed at it can also land on the
+/// recovery card that replaces it. Specified: with confirmations skipped, New terminal is pressed with no shell or with
+/// t1 listed; the agent's terminal goes missing, then t1 does; Cmd+W on the card asks and sends nothing.
+#[gpui::test]
+fn cmd_w_asks_when_the_opening_tab_goes_with_the_agents_terminal(cx: &mut TestAppContext) {
+    for tabs in [vec![], vec!["t1"]] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, skipping(&tabs));
+        click(window.cx, super::ADD_ID);
+        test_support::show_next_frame(window.cx);
+        assert!(drawn(window.cx, "terminal-opening"), "the premise");
+        deletes_sent(&mut window);
+        if !tabs.is_empty() {
+            window.push_missing(&tabs);
+            assert!(
+                drawn(window.cx, "terminal-opening"),
+                "t1 keeps the strip beside the card"
+            );
+        }
+        window.push_missing(&[]);
+        assert_card_alone_asks(&mut window);
+    }
 }
 
 /// The recovery card stands alone, and Cmd+W on it asks before deleting.
