@@ -240,7 +240,7 @@ impl Surface {
     }
 
     /// Put a recording in this surface's upload queue. An error leaves it as it was. `guard` is
-    /// this surface's snapshot from Send, or `None` if the recording ended without one.
+    /// this surface's snapshot from Send, or `None` if the surface was unavailable at Send.
     fn attach(
         self,
         id: RecordingId,
@@ -1307,11 +1307,17 @@ impl Controller {
             Report::Finished { samples, capped } => {
                 capture.stream = None;
                 capture.hear(samples, cx);
+                // The last buffer can fill the recording during a microphone switch or while Send
+                // drains it. Only Send authorizes an upload.
+                if capped && capture.intent != Intent::Send {
+                    self.stop_and_keep(capture, Stopped::Microphone(Stopped::LIMIT.into()), cx);
+                    return;
+                }
                 let Some(surface) = surface else {
                     self.stop_and_keep(capture, Stopped::Switched, cx);
                     return;
                 };
-                if capture.intent == Intent::Switch && !capped {
+                if capture.intent == Intent::Switch {
                     capture.intent = Intent::Record;
                     self.open(capture, window.window_handle(), cx);
                 } else if let Some(id) = capture.recording {

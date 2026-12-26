@@ -1990,8 +1990,8 @@ impl AttachedTerminal {
     }
 
     /// Queue a recording for upload once [`Self::voice_accepts_kept`] has agreed to it. Pass the `guard` taken at
-    /// Send. At the ten-minute limit there was no Send, so `None` starts watching here, before joining the queue. Time
-    /// spent waiting behind a file upload counts either way. Text being composed right now also leaves Enter to the
+    /// Send. Without a snapshot, start watching here, before joining the queue. Time spent waiting
+    /// behind a file upload counts either way. Text being composed right now also leaves Enter to the
     /// user, even if they had not started it at Send (R-D30DP). The agent can start asking a question at any point, so
     /// check its status only when deciding what to type.
     pub(crate) fn voice_attach(

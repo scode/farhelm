@@ -181,21 +181,6 @@
   uninstalling and mention retained copies in the result. Keep existing retention behavior.
 - Execution: planned in `plans/queue/uninstall-retained-keys.md`
 
-## stray-tap-records-and-sends.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. A quick tap can start continuous recording. With permission and an eligible
-  session, the ten-minute limit can send audio even in the background. Accidental tap frequency is unknown. No live
-  reproduction.
-- Decision: On 2026-12-26, “Should a recording ever be sent just because ten minutes passed?” settled this item. The
-  maintainer chose “Wait for Send — At ten minutes stop recording and keep the audio on this computer until you send or
-  discard it. Keep intentional stop-and-send gestures. Medium change.” A recording time limit is not permission to send
-  audio. Update R-6VHWT, R-MC1DX.
-- Completion criteria: At ten minutes stop recording and keep the audio locally available for Send or Discard. Never
-  transmit because time elapsed, including in the background. Preserve intentional stop-and-send gestures. No new menu
-  bar integration or automatic stop on switching apps.
-- Execution: planned in `plans/queue/voice-send.md`
-
 ## agent-endpoint-loses-to-host-settings.md
 
 - Outcome: `fix spec+code`

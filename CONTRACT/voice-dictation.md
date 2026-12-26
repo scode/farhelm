@@ -16,7 +16,8 @@ connection for dictation.
   clears any refusal or microphone error it left. Consume the key that cancels an active hold and its repeats in
   Farhelm. This takes precedence over ordinary Farhelm shortcuts and editing, after armed capture and Escape’s existing
   priorities (R-2P4J5). Mouse presses pass through. See detail for system and input method limits. Leave a prompt
-  already being sent alone. Keep typing live in hands-free mode. Refuse shell tabs.
+  already being sent alone. Keep typing live in hands-free mode. Refuse shell tabs. At the audio limit, keep the
+  recording locally even if the shortcut is still held.
 - R-AM5N4: Rebind in Settings to a side-specific modifier, modifier chord or F5–F12, excluding fixed shortcuts. Escape
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
 - R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
@@ -47,20 +48,19 @@ connection for dictation.
   missing. While that isn't shown, a window notice names it and gives the same warning. Hide notice lasts until the
   recording stops again (including a cancelled continuation) or Farhelm restarts, unless the session is gone. If the
   session is gone, the notice still warns and offers to send it to the open session. A kept recording is never sent
-  unasked. One that is recording again still sends itself at ten minutes (R-MC1DX). It is saved privately on this
-  computer until then.
+  unasked. A continued recording also stays local at ten minutes of audio, with no further continuation (R-MC1DX).
+  Farhelm saves it privately on this computer until delivery or discard.
 - R-MC1DX: Send closes the microphone and uploads a WAV as a session attachment. If a listening microphone doesn't close
   within ten seconds of Send, send nothing, keep the recording and say so (R-3J7J9). If the upload fails, keep the
   recording with the reason, Send to retry and Discard. If the upload may have arrived, warn of a possible second copy
   even after later failures until audio is added and kept or the recording goes to another session. At ten minutes of
-  audio send automatically and tell the user. Never upload empty audio.
+  audio stop and keep the recording locally for Send or Discard, even in the background. Never upload empty audio.
 - R-D30DP: Type nothing for a reported Waiting or ended status at delivery or after a switch, detach or inert state. An
   upload goes on after a switch. Keep the recording at its session, where a new Send inserts the uploaded path without
   uploading again unless audio was added to the recording since. Otherwise paste the preamble and shell-safe path into
-  the live terminal it was sent to. Skip Enter for unknown status, or if from Send (or the automatic send's handoff)
-  through upload any terminal input but buttonless pointer motion arrives, a focus-taking layer is ever open, or marked
-  text is present at either end or when the audio is handed over for upload. A missed permission prompt can still get
-  Enter.
+  the live terminal it was sent to. Skip Enter for unknown status, or if from Send through upload any terminal input but
+  buttonless pointer motion arrives, a focus-taking layer is ever open, or marked text is present at either end or when
+  the audio is handed over for upload. A missed permission prompt can still get Enter.
 - R-27FD6: For a directly integrated agent, check the attachment limit before recording. Preserve drafts and IME
   composition. Attach the WAV as a removable chip, or keep the recording if the agent has ended, the chat isn't shown or
   is inert, or no slot is left (R-3J7J9). Insert the preamble literally even for a later Enter, except during
@@ -79,8 +79,9 @@ there could run a shell command. On Linux Farhelm cannot recognize a lone modifi
 Only a configured key or chord shows the message that dictation requires macOS (R-VZAZZ).
 
 Start opening the microphone on the press. Hold for about 300 ms or longer and release to stop and send. Release sooner
-to keep recording hands-free until the next press or a click on Send. Ignore held repeats. The default distinguishes
-Right Option from Left Option.
+to keep recording hands-free until the next stop-and-send gesture or Send. At the audio limit stop and keep the
+recording locally (R-MC1DX). A later release of the original hold cannot send it. Ignore held repeats. The default
+distinguishes Right Option from Left Option.
 
 If another key or a press on the terminal grid joins a lone modifier before release, immediately discard any recording
 started by that press. When that key cancels an active hold, consume the cancelling press and its repeats in Farhelm,
@@ -287,7 +288,8 @@ the oldest first, with how many there are. A new dictation starts another one.
 Send and Continue need a running agent on a connected host. Until then disable them and say what to do. Continue adds to
 the same recording within its ten minutes. Choosing a microphone on its bar continues it too, but only if a microphone
 problem stopped it (R-PPJJJ). Otherwise only Continue opens a microphone. At the limit there is nothing left to add, so
-offer neither Continue nor the microphone choice.
+offer neither Continue nor the microphone choice. Reaching the limit during Continue keeps the combined recording here
+too.
 
 While another session or tab is open, a card stands in for the agent, or the recording indicator (R-EF4P7) or a message
 about recording has its place, that status isn't shown. A window notice then names the session and gives the length and
@@ -365,13 +367,17 @@ seconds after Send, treat it as a microphone that failed: nothing is sent, anyth
 record again. The last moment of speech may be missing (accepted). The automatic stop at ten minutes of audio has no
 such limit (known gap). Its controls stay, and Send there starts the ten seconds. Send during opening keeps the
 opening's limit (R-2P4J5). Hand the audio to the ordinary attachment queue as `voice-<n>.wav` (16 kHz mono 16-bit PCM,
-encoded in memory). At ten minutes of audio stop and send what was recorded with a brief notice. Never upload an empty
-recording. The usual file lifetime on the host applies (R-3N6VC, R-A24HN, R-FGZ0Q). A failed or interrupted upload keeps
-the recording (R-3J7J9) instead of leaving a notice. Nothing retries it but the user's own Send. Give the host's own
-reason if there is one. When the outcome is unknown, say that sending again may add a second copy. Keep saying so if a
-later attempt fails too, until audio is added and kept (R-2P4J5) or the recording goes to another session.
+encoded in memory). At ten minutes of audio stop recording and keep it locally for Send or Discard (R-3J7J9), even in
+the background. Reaching the limit never initiates an upload or submission. If the user already chose Send, finish that
+Send even if the last buffer fills the recording. Never upload an empty recording. The usual file lifetime on the host
+applies (R-3N6VC, R-A24HN, R-FGZ0Q). A failed or interrupted upload keeps the recording (R-3J7J9) instead of leaving a
+notice. Nothing retries it but the user's own Send. Give the host's own reason if there is one. When the outcome is
+unknown, say that sending again may add a second copy. Keep saying so if a later attempt fails too, until audio is added
+and kept (R-2P4J5) or the recording goes to another session.
 
 enforced_by: test:crates/gui/farhelm-gui/src/voice/tests.rs::ten_minute_limit,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cap_ends_the_hold_without_sending,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cap_keeps_a_continued_recording_in_the_background,
 test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_restores_the_previous_take_and_upload_warning,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_gives_up_on_a_microphone_that_never_closes,
@@ -402,12 +408,11 @@ and a window reset (R-EYM56) end the upload instead.
 
 Otherwise paste the preamble, a space, the shell-safe host path and a trailing space in one ordinary terminal paste,
 bracketed when enabled. If the status is unknown, stop there. Follow the paste with Enter (`\r`) only if the status is
-known, and from when Send stops capture (including draining the final audio buffer, or from handoff on the ten-minute
-automatic send) through upload completion, no terminal input arrived, no focus-taking layer was open or opened and no
-marked text was present at either end or when the audio was handed over for upload. Send on a kept recording (R-3J7J9)
-starts the same checks, which last until the path is inserted, also when nothing has to upload again. If the microphone
-fails after Send, nothing is sent and the recording is kept. Only the next Send counts, or the handoff if a continued
-recording reaches the ten-minute limit.
+known, and from when Send stops capture (including draining the final audio buffer) through upload completion, no
+terminal input arrived, no focus-taking layer was open or opened and no marked text was present at either end or when
+the audio was handed over for upload. Send on a kept recording (R-3J7J9) starts the same checks, which last until the
+path is inserted, also when nothing has to upload again. If the microphone fails after Send, nothing is sent and the
+recording is kept. Only the next Send counts.
 
 Pointer motion with no button held does not count as terminal input, also when the program asked to hear about it. The
 pointer can cross a terminal that the user is not using (R-KAMR0).
@@ -430,7 +435,7 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_typing_while_the_la
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_dialog_while_the_last_audio_drains_suppresses_enter,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_composition_at_send_suppresses_enter,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_composition_at_the_handover_suppresses_enter,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cap_watches_for_input_from_the_handoff,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cap_watches_for_input_from_the_later_send,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_retry_after_a_failed_send_watches_from_the_new_send,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_never_types_through_a_reconnect,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_continued_recording_uploads_again,
@@ -454,11 +459,12 @@ new Send (R-3J7J9). A `/clear` that Farhelm runs between Send and delivery count
 delivers its last audio. The prompt then waits in the draft, so that it doesn't open the new conversation by itself. A
 fresh conversation also makes the surface attach again. That stops a recording whose microphone is still open or closing
 and keeps it for a new Send (R-3J7J9), while an upload already under way still ends in the draft. A `/clear` that opens
-no new conversation leaves an open recording alone, with its ordinary Send. The ten-minute automatic send counts from
-its handoff. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and attachment bounds. If the user
-started composing marked text during upload, leave the composition intact and explain that only the WAV was attached.
-Submit directly as a user prompt. Even a preamble of `/clear` must never dispatch a built-in command (R-QHC43, R-P8XKC).
-When the preamble supplies the first word, the draft counts as a message until the user edits that word (R-51AQN).
+no new conversation leaves an open recording alone, with its ordinary Send. The ten-minute cap initiates no handoff. A
+later Send starts the usual checks. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and
+attachment bounds. If the user started composing marked text during upload, leave the composition intact and explain
+that only the WAV was attached. Submit directly as a user prompt. Even a preamble of `/clear` must never dispatch a
+built-in command (R-QHC43, R-P8XKC). When the preamble supplies the first word, the draft counts as a message until the
+user edits that word (R-51AQN).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_dictated_prompt_stays_a_draft_while_a_form_waits,

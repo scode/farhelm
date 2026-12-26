@@ -52,6 +52,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   left out the risk of losing the last copies. On the local host both removals remain best effort. Source is the triage
   outcome `take-over-deletes-delivered-credentials.md`.
 
+- 2026-12-26 (R-6VHWT, R-3J7J9, R-MC1DX, R-D30DP, R-27FD6) A stray tap can start recording while the user moves on to
+  another app. In #6855 the maintainer chose to keep the audio on this computer when the ten minutes run out. Only a
+  deliberate Send or stop-and-send gesture may start an upload.
+
 - 2026-12-25 (R-2P4J5, R-3J7J9, R-D30DP, R-27FD6, R-MC1DX) The maintainer adopted the council's reserved recommendation
   in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md`. This narrows the 2026-12-24 decision “Only
   Escape, Cancel or Discard throws speech away.” After Continue or a microphone choice that resumes recording, Escape

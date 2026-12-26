@@ -84213,3 +84213,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   and distinguish these from the retained data folder on the host. Make no promise of restoration.
 - Execution: Implemented in `uummuylouxokxqmqrknppkxzouprpvvk` on `plan/uninstall-local-loss/01-outcome`
   [#6904](https://github.com/scode/farhelm/pull/6904/changes).
+
+## stray-tap-records-and-sends.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. A quick tap can start continuous recording. With permission and an eligible
+  session, the ten-minute limit can send audio even in the background. Accidental tap frequency is unknown. No live
+  reproduction.
+- Decision: On 2026-12-26, “Should a recording ever be sent just because ten minutes passed?” settled this item. The
+  maintainer chose “Wait for Send — At ten minutes stop recording and keep the audio on this computer until you send or
+  discard it. Keep intentional stop-and-send gestures. Medium change.” A recording time limit is not permission to send
+  audio. Update R-6VHWT, R-MC1DX.
+- Completion criteria: At ten minutes stop recording and keep the audio locally available for Send or Discard. Never
+  transmit because time elapsed, including in the background. Preserve intentional stop-and-send gestures. No new menu
+  bar integration or automatic stop on switching apps.
+- Execution: change `tukxmoprzqklkpoxyltwsykqqoruvotv`, bookmark `plan/voice-send/01-outcome`,
+  [#6905](https://github.com/scode/farhelm/pull/6905/changes).
