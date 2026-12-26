@@ -1509,27 +1509,6 @@
   change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## dot-lookalikes-missing-from-table.md
-
-- Outcome: `fix spec`
-- Assessment: A malicious program writes a well-known site's name with a foreign character that resembles a full stop,
-  on a link that goes elsewhere. Hovering it gives no warning about the mismatch, but still shows the real destination.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. fold.rs lookalike() maps only U+3002,
-  U+FF0E, U+FF61 and U+2024 to a dot. U+A4F8 is a letter, so the whole text is one label without a dot; U+0701, U+0702
-  and U+06D4 split it into plain words. qualify() then finds no address and nothing is compared. With a scheme in front
-  the address is found and warns. Not verified: How much each character resembles a full stop in the app's font. Bucket:
-  `other`. other fits: the hover shows the real host.
-- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
-  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
-  and add one sentence so the link ones stop coming back". For this finding that means `fix spec`. The finding itself is
-  dropped like the others; its entry carries the one sentence that the option adds to the rule on link warnings. Rules
-  to change: R-6KVKF.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add one
-  sentence to the rule on link warnings: it catches common disguises only, it will sometimes miss one or warn about an
-  honest link, and reports of further ones aren't wanted, because the address shown on hover is what counts. No
-  characters are added to the table. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## suspended-card-golden-readiness-check-inert.md
 
 - Outcome: `fix code`

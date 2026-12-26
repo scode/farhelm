@@ -2462,6 +2462,11 @@ retired: R-M5WZD
   `clipboard-write-naming-two-selections-lost.md`, `wide-character-over-erased-half-vanishes.md`,
   `cut-wide-character-blanks-left-neighbor.md` and `insert-mode-blanks-character-before-cursor.md`, plan
   `rules-terminal-and-agents`.
+- 2026-12-24 (R-6KVKF): the maintainer decided, in the words "Go with the council.", to stop collecting disguises that
+  the link warning misses and honest links it warns about. The council had advised dropping the reported ones and adding
+  one sentence to the rule, so that they stop coming back. The plan limited this to the warning: the address shown on
+  hover must still be right, and reports that it is wrong stay welcome. Source: triage outcome
+  `dot-lookalikes-missing-from-table.md`, plan `rules-terminal-and-agents`.
 
 ## Attachments, file links and downloads
 
