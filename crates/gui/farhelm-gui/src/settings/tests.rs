@@ -4466,7 +4466,7 @@ fn trust_agents_are_listed_at_their_own_numbers() {
 
 /// Which of Checkouts' two text fields.
 #[derive(Clone, Copy)]
-enum Field {
+pub(super) enum Field {
     Folder,
     PostClone,
 }
@@ -5535,6 +5535,250 @@ fn a_draft_discarded_during_a_closing_save_is_skipped_and_the_close_goes_on(
     settle(cx);
     assert_eq!(sent(&mut helm), [], "the discarded command was not sent");
     assert!(!any_open(cx), "every draft is settled, so Settings closed");
+}
+
+// ---- A page Save refused after the user moved on -------------------------------------------------------------------
+
+/// The Checkouts row's name while its page holds a refused save nobody has seen.
+pub(super) const CHECKOUTS_FAILED: &str = "Checkouts (save failed)";
+
+/// What the helm says when it refuses the save in these tests.
+const CHECKOUT_REFUSED: &str = "fixture: checkout setting refused";
+
+/// Save an edit of `field` with the Checkouts page's own Save, run `meanwhile` while the save is out, then have the
+/// helm refuse it and answer the read back that follows a refusal. The field drops the refused text (R-8YPQ2), so
+/// Checkouts has no unsaved-changes dot for it. Starts from an open Settings showing Checkouts, already read.
+pub(super) fn refuse_after(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    field: Field,
+    meanwhile: impl FnOnce(&mut VisualTestContext),
+) {
+    let stored = match field {
+        Field::Folder => json!({ "root": null }),
+        Field::PostClone => json!({ "command": null }),
+    };
+    fill(cx, field.selector(), "refused-text");
+    click(cx, CHECKOUTS_SAVE);
+    let (save, _) = one_put(helm, field.path());
+    meanwhile(cx);
+    helm.reply(save, 400, Some(json!(CHECKOUT_REFUSED)));
+    settle(cx);
+    let reads = sent_reads(helm);
+    let paths: Vec<&str> = reads.iter().map(|(_, path)| path.as_str()).collect();
+    assert_eq!(paths, [field.path()], "the premise: a read back");
+    helm.reply(reads[0].0, 200, Some(stored));
+    settle(cx);
+}
+
+/// Open Settings on Checkouts with both its settings and Notifications' read. The helm answers in the order it was
+/// asked, so Notifications could not load behind a folder save that is still out.
+fn show_checkouts_with_ntfy_read(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    show_checkouts(helm, cx, Value::Null, Value::Null, true);
+    turn_to_ntfy(
+        helm,
+        cx,
+        ntfy("https://ntfy.sh", "stored", "default", false),
+    );
+    click_section(cx, Section::Checkouts);
+}
+
+/// Go to Notifications, already read, and type "typing" as the ntfy topic, which leaves focus there and an unsaved
+/// draft.
+fn type_a_topic(cx: &mut VisualTestContext) {
+    click_section(cx, Section::Notifications);
+    fill(cx, "ntfy-topic", "typing");
+    assert!(test_support::focus_in(cx, "ntfy-topic"), "the premise");
+}
+
+/// Type `query` in Settings' search.
+fn search_for(cx: &mut VisualTestContext, query: &str) {
+    click(cx, "settings-search-field");
+    crate::test_support::select_all_text(cx);
+    cx.simulate_input(query);
+    settle(cx);
+    assert!(drawn(cx, "settings-search-heading"), "the premise");
+}
+
+/// The Checkouts row's accessible name, or nothing while a search leaves the row out.
+pub(super) fn checkouts_row(cx: &mut VisualTestContext) -> Option<String> {
+    label_of(cx, section_button(Section::Checkouts))
+}
+
+/// Checkouts is shown with `field`'s error wholly in view, as the helm worded it, and its row in the list is no longer
+/// marked.
+fn assert_refusal_seen(cx: &mut VisualTestContext, field: Field) {
+    let error = match field {
+        Field::Folder => "checkout-folder-error",
+        Field::PostClone => "checkout-post-clone-error",
+    };
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    assert_eq!(label_of(cx, error).as_deref(), Some(CHECKOUT_REFUSED));
+    assert!(shows_whole(cx, error, DIALOG_BODY));
+    assert_eq!(checkouts_row(cx).as_deref(), Some("Checkouts"));
+}
+
+/// R-6EQWQ: a refusal used to switch the page and take focus from whatever the user had moved on to, so the next keys
+/// went into the wrong field. The refused folder is dropped and leaves no unsaved-changes dot, so its row says instead
+/// that a save failed. Specified: a folder saved with the page's Save, Notifications opened and a topic typed, then the
+/// save refused: the page, focus and typed text stay and typing goes on in the topic; the Checkouts row says "save
+/// failed", also in its hover help; opening Checkouts shows the helm's reason and takes the mark away.
+#[gpui::test]
+fn a_page_save_refused_after_moving_on_leaves_the_user_there_and_marks_its_row(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_checkouts_with_ntfy_read(&mut helm, cx);
+    refuse_after(&mut helm, cx, Field::Folder, type_a_topic);
+
+    assert_eq!(heading(cx).as_deref(), Some("Notifications"));
+    assert!(test_support::focus_in(cx, "ntfy-topic"));
+    cx.simulate_input("-on");
+    settle(cx);
+    let (_, body) = save_ntfy(&mut helm, cx);
+    assert_eq!(body["topic"], "typing-on", "typing went on in the topic");
+
+    assert_eq!(checkouts_row(cx).as_deref(), Some(CHECKOUTS_FAILED));
+    let row = bounds(cx, section_button(Section::Checkouts)).center();
+    cx.simulate_mouse_move(row, None, gpui::Modifiers::none());
+    test_support::advance(cx, layers::HOVER_DELAY);
+    let help = cx.update(|window, cx| layers::shown_tooltip(window, cx));
+    assert_eq!(
+        help.map(|shown| shown.text.to_string()).as_deref(),
+        Some("A save on the Checkouts page failed. Open it to see why.")
+    );
+
+    click_section(cx, Section::Checkouts);
+    assert_refusal_seen(cx, Field::Folder);
+}
+
+/// R-6EQWQ and R-X1F3D: search results cover the page without changing which one is selected, so a refusal on the
+/// selected page is just as unseen as one on another page. Specified: a folder saved, then a search that Checkouts
+/// matches typed before the refusal: the search and its focus stay and the Checkouts row says "save failed". Opening a
+/// result on another page keeps the mark until Checkouts is opened; clearing the search with Escape instead brings
+/// Checkouts back with the reason, and the mark is gone.
+#[gpui::test]
+fn a_refusal_covered_by_search_results_marks_its_row_until_the_page_is_drawn(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    for open_another_page in [true, false] {
+        refuse_after(&mut helm, cx, Field::Folder, |cx| search_for(cx, "clone"));
+        assert!(drawn(cx, "settings-search-heading"), "the search stays");
+        assert!(test_support::focus_in(cx, "settings-search-field"));
+        let row = checkouts_row(cx).expect("Checkouts matches the search");
+        assert!(
+            row.starts_with("Checkouts (") && row.ends_with(", save failed)"),
+            "{row}"
+        );
+        if open_another_page {
+            search_for(cx, "idle auto-suspend");
+            keys(cx, "enter");
+            assert_eq!(heading(cx).as_deref(), Some("Hosts"), "the premise");
+            assert_eq!(checkouts_row(cx).as_deref(), Some(CHECKOUTS_FAILED));
+            click_section(cx, Section::Checkouts);
+        } else {
+            keys(cx, "escape");
+        }
+        assert_refusal_seen(cx, Field::Folder);
+    }
+}
+
+/// R-6EQWQ: someone who pressed Save and waited is shown what went wrong, wherever the page went by itself. Specified:
+/// a folder saved, another page shown without any key or click, then the save refused: Checkouts is shown with the
+/// reason and no mark.
+#[gpui::test]
+fn a_page_save_refused_with_no_input_since_shows_its_page(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    refuse_after(&mut helm, cx, Field::Folder, |cx| {
+        cx.update(|window, cx| {
+            let dialog =
+                layers::last_opened::<super::SettingsDialog>(cx).expect("Settings is open");
+            dialog.update(cx, |dialog, cx| dialog.show(Section::Sessions, window, cx));
+        });
+        settle(cx);
+        assert_eq!(heading(cx).as_deref(), Some("Sessions"), "the premise");
+    });
+    assert_refusal_seen(cx, Field::Folder);
+}
+
+/// R-6EQWQ and R-FCTN5: moving on spares the user a jump, but a close they asked for afterwards still has to say why it
+/// did not happen. Specified: a folder saved, Sessions opened and Close pressed while the save is out, then the save
+/// refused: Settings stays open on Checkouts with the reason, unmarked, and the next Close closes it.
+#[gpui::test]
+fn a_close_waiting_on_a_refused_page_save_still_shows_it(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    refuse_after(&mut helm, cx, Field::Folder, |cx| {
+        click_section(cx, Section::Sessions);
+        click(cx, "settings-footer-close");
+        assert!(any_open(cx), "the premise: the close waits for the save");
+    });
+    assert_refusal_seen(cx, Field::Folder);
+    click(cx, "settings-footer-close");
+    assert!(!any_open(cx));
+}
+
+/// R-6EQWQ: the mark and the unsaved-changes dot say different things and can both hold for one page. Specified: a
+/// folder and a post-clone command edited, the page's Save sends the folder first, and its refusal, after Sessions was
+/// opened, leaves the command unsaved: the row names both.
+#[gpui::test]
+fn a_page_with_an_unsaved_edit_and_an_unseen_refusal_says_both(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    fill(cx, Field::PostClone.selector(), "make setup");
+    refuse_after(&mut helm, cx, Field::Folder, |cx| {
+        click_section(cx, Section::Sessions)
+    });
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+    assert_eq!(
+        checkouts_row(cx).as_deref(),
+        Some("Checkouts (unsaved changes, save failed)")
+    );
+}
+
+/// R-6EQWQ and R-0GZCQ: a search that does not match Checkouts takes its marked row away, so a close there would end
+/// Settings with nobody told that the command was not saved, and the command's error is below the fold in a small
+/// window. Specified: at 720x560, with Sessions or a typed topic left for such a search before the command is refused,
+/// Close pressed twice before a frame is drawn clears the search and shows Checkouts scrolled to the reason; the next
+/// Close closes Settings, or asks as usual when another page holds an unsaved edit.
+#[gpui::test]
+fn a_close_shows_an_unseen_refusal_before_it_closes_or_asks(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    for unsaved_elsewhere in [false, true] {
+        show_checkouts_with_ntfy_read(&mut helm, cx);
+        assert!(
+            bounds(cx, Field::PostClone.selector()).bottom() > bounds(cx, DIALOG_BODY).bottom(),
+            "the premise: from its top, Checkouts ends above the command field"
+        );
+        refuse_after(&mut helm, cx, Field::PostClone, |cx| {
+            if unsaved_elsewhere {
+                type_a_topic(cx);
+            } else {
+                click_section(cx, Section::Sessions);
+            }
+            search_for(cx, "idle auto-suspend");
+        });
+        assert_eq!(checkouts_row(cx), None, "the premise: the row is hidden");
+
+        let close = bounds(cx, "settings-footer-close").center();
+        cx.update(|window, cx| {
+            test_support::click_before_redraw(close, window, cx);
+            test_support::click_before_redraw(close, window, cx);
+        });
+        settle(cx);
+        assert!(any_open(cx), "this close shows the refusal instead");
+        assert!(!drawn(cx, "prompt"), "and asks nothing yet");
+        assert!(!drawn(cx, "settings-search-heading"));
+        assert_refusal_seen(cx, Field::PostClone);
+
+        click(cx, "settings-footer-close");
+        assert_eq!(drawn(cx, "prompt"), unsaved_elsewhere);
+        assert_eq!(any_open(cx), unsaved_elsewhere);
+    }
 }
 
 // ---- Closing while work is out -------------------------------------------------------------------------------------

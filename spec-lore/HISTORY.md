@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-NS0X3): a close first shows a refused page Save that nobody has seen. The maintainer decided that a
+  refusal does not pull the user back to its page and stays there; the plan added this step, because a refused checkout
+  value leaves no unsaved edit and Settings could otherwise close with the failure unseen (R-0GZCQ). Source: triage
+  outcome `refused-page-save-steals-page-and-focus.md`, plan `settings-pages-keep-edits`.
 - 2026-12-24 (R-7HPJ6): the maintainer decided that Farhelm always uses what the user typed or chose last, so a draft
   discarded during a closing Save is not saved. The outcome allowed skipping a draft with nothing left to save or
   counting a discard as an edit. The plan chose to skip, which needs no new meaning for the edit counter. Until then a

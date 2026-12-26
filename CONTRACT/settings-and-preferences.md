@@ -92,7 +92,8 @@ error rule and its full list of best-effort exceptions are in the global part.
   Test, Clear or Delete, or a configuration export or import inspection; a refusal keeps it open, and any input
   meanwhile cancels the close (exceptions in detail).
 - R-NS0X3: Closing Settings with unsaved changes asks once (again only if Discard had to wait for work, in detail),
-  naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown in detail).
+  naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown, and a failed page Save that is
+  shown first, in detail).
 - R-MBG7X: A saving close sends saves one at a time; the first failure, a credential replacement that missed hosts while
   closing, two different unsaved Tensorlake keys, or a Tensorlake key whose save has to ask first (R-QAZZH) keep
   Settings open (details).
@@ -458,13 +459,16 @@ review
 
 ### R-NS0X3: The unsaved-changes question
 
-After any outstanding work (R-NR1D5), closing with unsaved changes asks once. It names the affected forms, each custom
-agent draft by its own name. When the affected forms are on one page, that page is shown behind the question; otherwise
-the shown page stays. If **Discard** is pressed while an export started under the question is still out, closing waits
-for it (R-NR1D5) and asks again once it has succeeded.
+After any outstanding work (R-NR1D5), closing with unsaved changes asks once. One thing comes before the question: when
+a page's Save was refused after the user moved on, its form kept no unsaved edit and the page has not been on screen
+since, a close shows that page with its error instead of asking or closing. The next close goes on as usual. The
+question names the affected forms, each custom agent draft by its own name. When the affected forms are on one page,
+that page is shown behind the question; otherwise the shown page stays. If **Discard** is pressed while an export
+started under the question is still out, closing waits for it (R-NR1D5) and asks again once it has succeeded.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_close_question_names_each_custom_agent_draft_and_stays_put,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_close_shows_an_unseen_refusal_before_it_closes_or_asks,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_credentials_show_that_page_behind_the_close_question,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::discard_waits_for_an_export_started_under_the_close_question
 

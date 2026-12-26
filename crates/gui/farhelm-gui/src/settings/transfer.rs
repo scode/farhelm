@@ -745,7 +745,7 @@ fn come_back(page: &Entity<Transfer>, window: &mut Window, cx: &mut App) -> bool
 }
 
 /// Show Export & import again for what came of a chosen file (R-818J3). A save that was out when the file was chosen
-/// can have been refused since, and a refused save shows its own page.
+/// can have been refused since, and a refused save can show its own page (R-6EQWQ, R-MBG7X).
 fn show_again(dialog: &WeakEntity<SettingsDialog>, cx: &mut App) {
     let Ok(window) = dialog.read_with(cx, |dialog, _| dialog.window) else {
         return;

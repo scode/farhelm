@@ -668,6 +668,8 @@ linux/settings-recipes-places--dark.png 9fe1ade2e8a3e889402c10668187e3e920c4cc13
 linux/settings-recipes-places--light.png 60fdce4d60e06f4cada8a46205a10758bd868cb1
 linux/settings-recipes-rows--dark.png f540f1ccbcd3091762bb063b01718c7c3945c99f
 linux/settings-recipes-rows--light.png 544300931e3c3f18973c793c86f44b6eaae99fdc
+linux/settings-save-failed-unseen--dark.png 20461e09032409935660ec3e2f4ee60d2962524e
+linux/settings-save-failed-unseen--light.png a257519cb1458184d639c8ed124e9959a0c12af0
 linux/settings-search--dark.png cedc046ba710d9590cf4c245b459aca043c5a543
 linux/settings-search--light.png b0e023901508abbc39f93f2b31d28534b6ad792e
 linux/settings-search-custom-agents--dark.png dee5bc237bfc8d5f874a76ebc717918242340399

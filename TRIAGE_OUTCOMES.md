@@ -3849,24 +3849,6 @@
   change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## refused-page-save-steals-page-and-focus.md
-
-- Outcome: `fix code`
-- Assessment: You save a Settings page, then move on to another page or start searching. If the save is then refused,
-  Settings jumps back to the first page, clears your search and takes the keyboard away from what you were typing in.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/editing.rs, edit_finished
-  (:909-935), reveals the failure by clearing the search and showing the section without asking whether the user has
-  moved on. close_settled in the same file does ask. R-V4P1S: 'Once the user has moved on, a later result moves no
-  focus…The result shows up where it belongs'. Not verified: Which control ends up with the keyboard, and whether a key
-  typed at that moment could flip a switch that saves at once. Bucket: `other`. other is right: interrupted typing, and
-  the refused edit is kept.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
-- Completion criteria: Note the press that started a page's save and don't jump when the user has done something since.
-  The error stays on its page; optionally mark that page in the list. About 70 lines, tests included.
-- Execution: planned in `plans/queue/settings-pages-keep-edits.md`
-
 ## undelivered-credential-wording-drift.md
 
 - Outcome: `fix spec`

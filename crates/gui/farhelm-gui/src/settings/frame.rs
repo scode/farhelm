@@ -364,11 +364,16 @@ impl SettingsDialog {
     }
 
     /// The shared button keeps the platform's focus, tooltip and selection behavior for both ordinary and search rows.
+    ///
+    /// A row says what its page holds: search matches, unsaved changes (the dot), and a refused save nobody has seen
+    /// yet (a red mark, R-6EQWQ). The accessible name says all of them in words, since the marks alone say nothing to
+    /// a screen reader, and the red mark also takes over the hover help, to say what it means ([`Section::nav_help`]).
     fn section_button(&self, section: Section, count: Option<usize>, cx: &Context<Self>) -> Button {
         let weak = cx.weak_entity();
         let palette = theme::palette(cx);
         let selected = count.is_none() && section == self.shown;
         let edited = self.section_edited(&section, cx);
+        let failed = self.has_unseen_refusal(&section);
         let display = section.display_label(cx);
         let label = display.accessible_text();
         // The button is named with a custom agent's name, so the name drawn inside is no label of its own.
@@ -392,29 +397,39 @@ impl SettingsDialog {
                         .child(count.to_string()),
                 )
             })
-            .children(edited.then(|| super::editing::dot(selected, palette)));
+            .children(edited.then(|| super::editing::dot(selected, palette)))
+            .children(failed.then(|| {
+                // A character rather than a second dot, so the two marks differ in more than their color.
+                div()
+                    .flex_none()
+                    .text_size(theme::metrics::TEXT_MD)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme::color(palette.danger))
+                    .child("!")
+            }));
+        let help = section.nav_help(&label, failed, cx);
+        let states: Vec<String> = [
+            count.map(|count| {
+                let matches = if count == 1 { "match" } else { "matches" };
+                format!("{count} {matches}")
+            }),
+            edited.then(|| "unsaved changes".into()),
+            failed.then(|| "save failed".into()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         Button::new(
             section.nav_button_id(),
             label.clone(),
-            section.nav_help(&label, cx).beside_list(false),
+            help.beside_list(false),
             Role::Button,
         )
         .tier(Tier::Nav)
         .pressed(selected)
         .content(content)
-        .when_some(count, |button, count| {
-            let matches = if count == 1 { "match" } else { "matches" };
-            button.accessible_name(format!("{label} ({count} {matches})"))
-        })
-        .when(edited, |button| {
-            let name = count.map_or_else(
-                || format!("{label} (unsaved changes)"),
-                |count| {
-                    let matches = if count == 1 { "match" } else { "matches" };
-                    format!("{label} ({count} {matches}, unsaved changes)")
-                },
-            );
-            button.accessible_name(name)
+        .when(!states.is_empty(), |button| {
+            button.accessible_name(format!("{label} ({})", states.join(", ")))
         })
         .on_click(move |_, window, cx| {
             let _ = weak.update(cx, |dialog, cx| {

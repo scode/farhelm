@@ -35,6 +35,8 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
 - R-2JC9M: A page's footer Save and Discard (custom agent pages included) act only on that page and the draft versions
   they were shown offering, with per-page element ids (Delete included) so a press held across a page change cannot hit
   the next page's buttons.
+- R-6EQWQ: A page Save refused after the user moved on moves no page, search or focus unless a waiting close shows it.
+  If its form is clean, the unseen page is marked and a close shows it first.
 - R-JT9J7: Settings pages hold their own card bodies so rows, pending questions and outcomes stay with their controls;
   the recipe editor uses that layout only in Settings.
 
@@ -134,6 +136,7 @@ test:tests.rs::a_refused_switch_mid_page_is_scrolled_into_view_when_it_stops_a_c
 test:tests.rs::a_refused_link_choice_is_scrolled_into_view_when_it_stops_a_close,
 test:tests.rs::idle_auto_suspend_refusal_reveals_the_restored_custom_duration,
 test:tests.rs::a_refused_checkout_command_is_scrolled_into_view_when_it_stops_a_close,
+test:tests.rs::a_close_waiting_on_a_refused_page_save_still_shows_it,
 test:tests.rs::a_waiting_close_shows_the_refused_sounds_switch_not_an_older_ntfy_error,
 test:transfer_tests.rs::a_failed_export_that_stops_a_close_is_scrolled_into_view,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_closing_save_stops_at_the_key_question, review
@@ -161,6 +164,28 @@ test:tests.rs::a_footer_drawn_but_not_yet_shown_takes_no_press,
 test:tests.rs::a_press_held_across_custom_agent_pages_saves_and_discards_nothing,
 test:tests.rs::a_custom_agent_footer_drawn_but_not_yet_shown_takes_no_press,
 test:credential_tests.rs::deleting_a_credential_asks_first_even_with_confirmations_skipped
+
+### R-6EQWQ: A refused page Save does not pull the user back
+
+Beyond R-V4P1S: moving on is judged from the press of that Save (R-8E0C9). With no input since, the refused form's page
+is shown. This rule covers page Saves only; which page a refusal that stops a close shows is in R-MBG7X and R-FCTN5, and
+a close that waited for the page Save shows its refusal too.
+
+A form that keeps its refused draft has its unsaved-changes dot; a refused checkout value is dropped (R-8YPQ2) and
+leaves none, so Settings could close with the failure unseen (R-0GZCQ). When the form kept no unsaved edit and the page
+is not on screen, the page's row in the section list is therefore marked until the page is drawn, and a close asked
+before then shows the page instead of closing. The mark alone is not enough: a search lists only matching sections
+(R-JTDBW) and can hide it. The stopped close scrolls to the refusal like R-FCTN5, and comes before the question about
+unsaved edits; the next close goes on as usual. A page covered by search results is not on screen. Drawing the page
+takes the mark away, and so does an import.
+
+enforced_by: test:tests.rs::a_page_save_refused_after_moving_on_leaves_the_user_there_and_marks_its_row,
+test:tests.rs::a_refusal_covered_by_search_results_marks_its_row_until_the_page_is_drawn,
+test:tests.rs::a_page_save_refused_with_no_input_since_shows_its_page,
+test:tests.rs::a_close_waiting_on_a_refused_page_save_still_shows_it,
+test:tests.rs::a_page_with_an_unsaved_edit_and_an_unseen_refusal_says_both,
+test:tests.rs::a_close_shows_an_unseen_refusal_before_it_closes_or_asks,
+test:transfer_tests.rs::a_successful_import_takes_an_unseen_refusals_mark_away
 
 ### R-JT9J7: Pages hold their own card bodies
 
