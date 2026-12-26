@@ -2,7 +2,7 @@
 summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size and prompt-queue bounds, attachments as host paths, how a viewer draws a diff."
 depends = ["crates/farhelm-proto", "crates/farhelm-proto/src/grid"]
 implements = ["checkouts","direct-agents","durability-and-upgrades","security","session-view","sessions-restart"]
-implements_rules = ["R-MC1DX"]
+implements_rules = ["R-MC1DX", "R-7SXR6"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/direct_agent.rs"
@@ -86,17 +86,17 @@ than a grid is R-HJEGZ.
 
 The vocabulary is what agent protocols share: text and thought deltas, tool calls with a coarse kind and a diff or text
 body, a plan, permission requests with option IDs and labels, questions that ask the user to fill in a form, turns with
-a stop reason, the session's advertised modes, configuration options (model, effort and others) and commands, whether
-the agent takes a prompt while a turn is open, notices (checkout preparation, information, warnings, errors, and the
-refusal of any other input of a viewer that has no ID to name), an output gap, the user's prompt as sent or as a load
-replays it, the refusal of a prompt or of a `/clear` a viewer sent, the prompts waiting for the agent with each change
-to them (a queue update), what the supervisor waits for between turns (an unanswered mode or setting change, or a
-conversation clear) with each change of it, the agent's exit, and the phase of its protocol session with each change of
-it. The experimental callout is the viewer's own, not an event. Whether the agent takes a prompt mid-turn is the
-supervisor's answer for that agent, not something its protocol reports, and the session metadata carries it as a neutral
-flag. Each live metadata update replaces the optional context reading. It holds the agent's reported tokens used and
-capacity as unsigned 64-bit counts. Reject a zero capacity or usage above capacity on decode. Absence clears the
-reading. Omit the pair for space before displacing any other data.
+a stop reason (including `superseded` when a newer prompt overtakes an open turn), the session's advertised modes,
+configuration options (model, effort and others) and commands, whether the agent takes a prompt while a turn is open,
+notices (checkout preparation, information, warnings, errors, and the refusal of any other input of a viewer that has no
+ID to name), an output gap, the user's prompt as sent or as a load replays it, the refusal of a prompt or of a `/clear`
+a viewer sent, the prompts waiting for the agent with each change to them (a queue update), what the supervisor waits
+for between turns (an unanswered mode or setting change, or a conversation clear) with each change of it, the agent's
+exit, and the phase of its protocol session with each change of it. The experimental callout is the viewer's own, not an
+event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not something its protocol
+reports, and the session metadata carries it as a neutral flag. Each live metadata update replaces the optional context
+reading. It holds the agent's reported tokens used and capacity as unsigned 64-bit counts. Reject a zero capacity or
+usage above capacity on decode. Absence clears the reading. Omit the pair for space before displacing any other data.
 
 A viewer learns what became of its prompts from the record on attach and from live events. `PromptsSaved` names the
 prompts first saved as waiting or sent and gives the number accepted at that checkpoint (R-650Q4). It also names a
@@ -133,10 +133,11 @@ Duplicate finishes never revise the measured duration. `PermissionRequest.reques
 `QuestionRequest.requested_at_ms` and `QuestionResolved.resolved_at_ms` date a question the same way, are live
 observations only, and never identify it: its `request_id` does.
 
-`TurnUncertain` names the open turn whose continuity was lost. From then on the turn has no measurable duration. Even a
-live completion, cancellation or supersession leaves `TurnFinished.finished_at_ms` absent for that turn. The
-`OutputLost` warning marks the loss in history so a viewer can distinguish earlier activity from later reports. An
-ordinary warning carries no such meaning.
+The supervisor ends an overtaken turn (`superseded`) itself, without waiting for the agent's answer, and always leaves
+`TurnFinished.finished_at_ms` absent, even live. `TurnUncertain` names an open turn whose continuity was lost; from then
+on the turn has no measurable duration, and even a live completion or cancellation leaves `TurnFinished.finished_at_ms`
+absent for that turn. The `OutputLost` warning marks the loss in history so a viewer can distinguish earlier activity
+from later reports. An ordinary warning carries no such meaning.
 
 The phase is where the agent's protocol session stands, whatever protocol it speaks: starting (prompts are held until it
 is ready, though any sent as it becomes ready are relayed before the move is told: R-6A50T), ready, failed (the run
@@ -161,6 +162,7 @@ open. If the prompt waits instead, `if_waiting` says to take it back or to stop 
 `if_waiting`, a waiting prompt and the older turn are both left alone.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::every_stop_reason_has_a_pinned_wire_tag,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_additive_in_snapshots_and_live_metadata,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_checked_on_both_metadata_paths,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,

@@ -42,10 +42,10 @@ refusal before the first successful turn gives COULD NOT RUN. After a successful
   label in a new reply.
 - `acp_mid_turn_prompt` runs two YOLO sessions with two prompts each. In each, the agent starts a background command
   that waits for the test. The first prompt must stay open for 15 seconds with the command running. After the second
-  prompt, the agent itself must answer the first with `end_turn` while the command keeps running. Farhelm can show a
-  finished turn before that reply arrives, so the test watches both directions of the protocol. In the first session it
-  releases the command and checks that the agent reports the code the command printed. In the second it cancels the new
-  turn and checks that the same command process exits before the test deletes the session.
+  prompt, the agent itself must answer the first with `end_turn` while the command keeps running. Farhelm ends the first
+  turn as overtaken before that reply arrives, so the test watches both directions of the protocol. In the first session
+  it releases the command and checks that the agent reports the code the command printed. In the second it cancels the
+  new turn and checks that the same command process exits before the test deletes the session.
 
 Use `--harness grok` for Grok Build 2.x. This is the drift runner's name. Farhelm's launch choice is
 `--agent grok-build`. To check all Grok cases on the installed version, run

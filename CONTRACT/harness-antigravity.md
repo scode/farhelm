@@ -64,8 +64,8 @@ part.
   protocol waits for the user, and its conversation is captured and resumed natively over the protocol.
 - R-C30Z4: Antigravity (Farhelm) receives Farhelm's instructions through `_meta.antigravity.systemPrompt.append`; it
   gets no persistent hooks and no `--settings` trust, and Settings offers no switch for either.
-- R-7SXR6: Antigravity (Farhelm) takes a prompt while a turn is open: the prompt ends the open turn as finished, and
-  commands the agent left running keep running into the new turn (exceptions in detail).
+- R-7SXR6: Antigravity (Farhelm) takes a prompt while a turn is open: the prompt ends the open turn as overtaken (not
+  normally finished), and commands the agent left running keep running into the new turn (exceptions in detail).
 
 ## Rules
 
@@ -239,6 +239,7 @@ waits as for any agent.
 
 enforced_by:
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
+test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_cannot_report_supersession,
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::prompts_wait_behind_a_form_and_follow_its_answer,
 test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over,
