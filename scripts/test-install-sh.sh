@@ -2760,9 +2760,10 @@ check "P1: Info.plist is 0644 despite the umask" \
 # under the installation lock (FARHELM_INSTALL_EXPECT: id, generation,
 # Installed version). Why: between the app's check and its installer taking
 # the lock, another install or an uninstall can change the installation; the
-# installer must then change nothing and exit 75, which the app treats as
-# "look again later" rather than a failure, and must go ahead when nothing
-# changed. The record is read field by field because it is NUL-separated.
+# installer must then change nothing beyond clearing an interrupted run's
+# leftovers (none here) and exit 75, which the app treats as "look again
+# later" rather than a failure, and must go ahead when nothing changed. The
+# record is read field by field because it is NUL-separated.
 # ===========================================================================
 echo
 echo "== the app's updater: the expectation =="

@@ -703,10 +703,11 @@ pub fn read_contents(contents: BorrowedFd<'_>) -> Snapshot {
 /// to still be when its installer takes the lock: the record's id (none for
 /// a two-field record), its generation, and the Installed version. If any
 /// of them changed (another install, an uninstall, a Terminal run), the
-/// installer changes nothing and reports that the state changed, and the
-/// updater looks again later. An expectation of "no id" matches only a
-/// two-field record; the installer then gives the installation its id, so
-/// the id is never minted before the comparison.
+/// installer changes nothing beyond clearing an interrupted run's leftovers
+/// and reports that the state changed, and the updater looks again later. An
+/// expectation of "no id" matches only a two-field record; the installer
+/// then gives the installation its id, so the id is never minted before the
+/// comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expectation {
     pub id: Option<String>,

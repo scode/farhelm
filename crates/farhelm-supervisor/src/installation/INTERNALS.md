@@ -12,8 +12,8 @@ and durability, the leftovers of a killed run, and the rebuild of a fresh app.
 
 **The locked update**
 
-- R-792JG: Under the lock the installer opens `~/Applications`, the app and its folders without following links and
-  works only through them, following an app Finder moves.
+- R-792JG: Under the lock the installer opens `~/Applications`, which may itself be a link the user made, and below it
+  the app and its folders without following links, and works only through them, following an app Finder moves.
 - R-7G5AM: A locked update runs its steps in a fixed durable order, from the record's "installing" generation to its
   "complete" one (order in detail).
 - R-JKRCD: An existing version folder whose `farhelm` matches the download byte for byte is reused, never rewritten; any
@@ -50,19 +50,23 @@ test:crates/farhelm-supervisor/src/app_bundle.rs::other_shapes_are_not_the_versi
 
 ### R-792JG: Work through opened folders
 
-Under the lock the installer opens `~/Applications`, the app and its folders without following links and reaches
-everything inside the app through those open folders, so if Finder moves the app on the same disk meanwhile, the work
-follows the app it checked.
+Under the lock the installer opens `~/Applications`, following a link if the user made that folder one. It opens the app
+and its folders below it without following links and reaches everything inside the app through those open folders, so if
+Finder moves the app on the same disk meanwhile, the work follows the app it checked. Everything that takes the
+installation lock opens `~/Applications` the same way, so all of it locks the folder the link leads to.
 
-enforced_by: test:install/tests.rs::the_update_follows_the_app_it_checked_when_finder_moves_it
+Why: refusing the link would lock out people who keep that folder on another disk.
+
+enforced_by: test:install/tests.rs::the_update_follows_the_app_it_checked_when_finder_moves_it, review
 
 ### R-7G5AM: The order of an update
 
-An update, each step durable before the next depends on it:
+Before the installer inspects the installation, it clears the staging and trash folders a killed earlier run left beside
+the app (R-1172X, R-3BARK). An update then follows these steps, each durable before the next depends on it:
 
-1. writes the ownership record's next "installing" generation, durably, before anything else;
-2. repairs what a killed earlier run left (a missing `MacOS/` or `Resources/`, regular `.farhelm-new.*` files, and its
-   own staging and trash folders beside the app);
+1. writes the ownership record's next "installing" generation, durably, before any other step;
+2. repairs what a killed earlier run left inside the app (a missing `MacOS/` or `Resources/`, and regular
+   `.farhelm-new.*` files);
 3. stages the new version's folder beside the app and renames it into `Versions/`;
 4. renames a complete copy of `farhelm-desktop`, the icon and the forwarder (the forwarder only when its text changed)
    over the old ones;
@@ -72,7 +76,8 @@ An update, each step durable before the next depends on it:
 8. flushes the folders whose names changed;
 9. writes the record's "complete" generation.
 
-enforced_by: test:install/tests.rs::an_update_stopped_after_each_step_starts_and_a_rerun_finishes_it
+enforced_by: test:install/tests.rs::an_update_stopped_after_each_step_starts_and_a_rerun_finishes_it,
+test:install/tests.rs::cleanup_touches_only_this_modules_own_leftovers
 
 ### R-JKRCD: Reusing or replacing a version folder
 

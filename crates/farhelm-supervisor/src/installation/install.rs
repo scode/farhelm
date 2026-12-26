@@ -11,12 +11,13 @@
 //! `~/Applications` and the app through held descriptors, and from then on
 //! changes the app only through them (the design's sections 2 to 5 and 7).
 //!
-//! The order of an update, each step durable before the next depends on it:
+//! Trash and staging folders that a killed earlier run left beside the app
+//! are cleared before the installation is inspected (`Context::run`). The
+//! order of an update, each step durable before the next depends on it:
 //!
 //! 1. the ownership record's next "installing" generation;
-//! 2. repair of what a killed earlier run left (missing `MacOS/` or
-//!    `Resources/`, stray `.farhelm-new.*` files, trash and staging folders
-//!    beside the app);
+//! 2. repair of what a killed earlier run left inside the app (missing
+//!    `MacOS/` or `Resources/`, stray `.farhelm-new.*` files);
 //! 3. the new version's folder, staged beside the app and renamed into
 //!    `Versions/`, then `Versions/` flushed (an existing folder for the same
 //!    version whose `farhelm` is byte for byte the verified download is
@@ -92,8 +93,9 @@ pub struct InstallRequest {
     pub lock_wait: Duration,
     /// What this release's app's updater read under the lock when it
     /// decided to update (`FARHELM_INSTALL_EXPECT`); a run whose
-    /// installation no longer matches changes nothing and reports
-    /// [`STATE_CHANGED`]. Absent for Terminal runs and older apps' updaters.
+    /// installation no longer matches changes nothing beyond clearing an
+    /// interrupted run's leftovers and reports [`STATE_CHANGED`]. Absent for
+    /// Terminal runs and older apps' updaters.
     pub expect: Option<super::Expectation>,
 }
 
@@ -108,8 +110,9 @@ pub struct Installed {
 }
 
 /// The exit status of a run that found the installation no longer what the
-/// updater's expectation said: nothing was changed, and the updater simply
-/// looks again later. 75 is `EX_TEMPFAIL`; ordinary refusals exit 1.
+/// updater's expectation said: nothing was changed beyond clearing an
+/// interrupted run's leftovers, and the updater simply looks again later.
+/// 75 is `EX_TEMPFAIL`; ordinary refusals exit 1.
 pub const STATE_CHANGED: i32 = 75;
 
 /// The exit status of a run that found the installation lock held by
@@ -304,10 +307,11 @@ impl Context<'_> {
         // at its place when the run decides what is there.
         self.remove_own_leftovers()?;
         let found = self.inspect()?;
-        // The updater's expectation is compared before anything changes,
-        // through the very folder the update then works in (the inspected
-        // `Contents/`), so a different installation Finder put at the place
-        // can never be updated on another one's say-so.
+        // The updater's expectation is compared before anything changes
+        // beyond clearing an interrupted run's leftovers (above), through the
+        // very folder the update then works in (the inspected `Contents/`),
+        // so a different installation Finder put at the place can never be
+        // updated on another one's say-so.
         if let Some(expect) = &self.request.expect {
             let now = match &found {
                 Found::Ours { contents, .. } => Some(super::read_contents(contents.as_fd())),
