@@ -33,7 +33,8 @@ when the split was made.
 `lore/` is not read at all (`lore/AGENTS.md` says no tooling processes its contents). Broken citations in other
 historical records (`TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, plan reports, council decisions) and in every
 queued plan are warnings, never failures: those files must not be rewritten to follow a rename, and a queue command can
-move a landed plan back to pending without anyone editing it.
+move a landed plan back to pending without anyone editing it. These records also cite summary labels and quote
+the opening words of a passage. Keep those conventions local to records so new instructions need exact headings.
 
 Run from anywhere; `--self-test` runs the fixtures and touches nothing outside a temporary directory.
 """
@@ -123,6 +124,25 @@ def warn_only(path: str) -> bool:
     if path in HISTORICAL_FILES or path.startswith(HISTORICAL_PREFIXES):
         return True
     return path.startswith("plans/queue/") and path.endswith(".md")
+
+
+def record_citation_matches(text: str, heading: str) -> bool:
+    """Recognize a record's shorthand only when it points to one place outside code examples.
+
+    Specs group rules under bold labels. Instructions also use bold run-in labels and put example invocations
+    in parentheses after a role name. A label takes precedence over paragraphs that start with the same words.
+    Only fall back to prose for a quote of at least three opening words.
+    """
+    body = strip_fences(text)
+    labels = re.findall(r"^\*\*([^*\n]+?)\.?\*\*(?=\s|$)", body, re.M)
+    labels += re.findall(r"^#{1,6} (.+?) \(.*\) *$", body, re.M)
+    matches = labels.count(heading)
+    if matches:
+        return matches == 1
+    if len(heading.split()) < 3:
+        return False
+    starts = rf"(?:\A|\n\n|^- ){re.escape(heading)}(?=\s|[.,:]|$)"
+    return len(re.findall(starts, body, re.M)) == 1
 
 
 def is_definite_path(ref: str) -> bool:
@@ -241,7 +261,7 @@ def check(root: pathlib.Path, files: list[str]) -> tuple[list[str], list[str]]:
         if "/.agents/" in f"/{f}" and f not in reachable:
             errors.append(f"{f}: no instruction file reachable from AGENTS.md points at it")
 
-    # Citations anywhere must name an existing file and heading; relative heading references must stay in-file.
+    # Relative heading references must stay in-file. Only records can abbreviate a citation across files.
     heading_cache: dict[str, set[str]] = {}
     root_headings = headings(texts.get("AGENTS.md", ""))
     old_names = old_section_names(texts.get(".agents/old-sections.md", ""))
@@ -260,6 +280,11 @@ def check(root: pathlib.Path, files: list[str]) -> tuple[list[str], list[str]]:
             target = resolve(root, f, path, top_level)
             if target is None:
                 continue
+            if historical and not target.exists() and "/" in path:
+                # Plans often drop the crate prefix. Never guess between modules with the same suffix.
+                candidates = [name for name in texts if name.endswith("/" + path)]
+                if len(candidates) == 1:
+                    target = root / candidates[0]
             problem = None
             if not target.is_file():
                 problem = f"cites `{path}`, which does not exist"
@@ -268,7 +293,13 @@ def check(root: pathlib.Path, files: list[str]) -> tuple[list[str], list[str]]:
                 if key not in heading_cache:
                     heading_cache[key] = headings(target.read_text(errors="replace"))
                 heading = cited_heading(body, m.end(), heading_cache[key])
-                if heading not in heading_cache[key]:
+                # A planned edit of the form '"old" becomes "new"' quotes text that can disappear on
+                # landing. The file must still resolve, but neither string purports to name a section.
+                if historical and re.match(r'[^"\n]+"\s+becomes\s+"[^"\n]+"', body[m.end():m.end() + 300]):
+                    continue
+                if heading not in heading_cache[key] and not (
+                    historical and record_citation_matches(target.read_text(errors="replace"), heading)
+                ):
                     problem = f'cites `{path}`, "{heading}", which has no such heading'
             if problem:
                 (warnings if historical else errors).append(f"{f}: {problem}")
@@ -369,6 +400,38 @@ def self_test() -> int:
     case("queued plan citations only warn, whatever the plan's state",
          {**good, "plans/queue/INDEX.md": "- [pending] `p.md` — x\n",
           "plans/queue/p.md": '# P\n\nSee `sub/AGENTS.md`, "Gone".\n'}, None, "plans/queue/p.md: cites")
+
+    # A plan can outlive the edit it describes. Keep checking the pointer after landing, including when
+    # a second crate makes a once-unambiguous abbreviation unsafe.
+    record = "plans/queue/p.md"
+    spec = "crate/view/CONTRACT.md"
+    sections = '## Executor ("run")\n\n**Fields**\n\n**Ownership.** One writer.\n\n- Bound polling time and output.\n'
+    labels = ("Fields", "Executor", "Ownership", "Bound polling time")
+    case("record cites labels, a role and a bullet by their opening words",
+         {**good, spec: sections, record: "".join(f'`view/CONTRACT.md`, "{label}".\n' for label in labels)}, None)
+    case("a section label wins even when a paragraph starts with the same words",
+         {**good, spec: "**The quick switcher**\n\nThe quick switcher opens here.",
+          record: f'`{spec}`, "The quick switcher".'}, None)
+    case("repeated opening words alone are ambiguous",
+         {**good, spec: "The quick switcher opens.\n\nThe quick switcher closes.",
+          record: f'`{spec}`, "The quick switcher".'}, None, "no such heading")
+    case("a paragraph opening identifies a passage in an archive",
+         {**good, spec: "The command line carries no secrets.", "TRIAGE_OUTCOMES_ARCHIVE.md":
+          f'`{spec}`, "The command line".'}, None)
+    case("an edit quotes the old text after it has gone",
+         {**good, spec: "85 rules", record: '`view/CONTRACT.md`, "84 rules" becomes "85 rules".'}, None)
+    case("an edit still needs its file",
+         {**good, record: '`view/CONTRACT.md`, "old" becomes "new".'}, None, "does not exist")
+    case("ambiguous suffix cannot resolve a record",
+         {**good, spec: sections, "other/" + spec: sections, record: '`view/CONTRACT.md`, "Fields".'},
+         None, "does not exist")
+    case("repeated labels cannot resolve a record",
+         {**good, spec: sections * 2, record: f'`{spec}`, "Fields".'}, None, "no such heading")
+    case("examples and mid-sentence matches cannot resolve a record",
+         {**good, spec: "A note. The command line matters.\n```\n**The command line**\n```\n",
+          record: f'`{spec}`, "The command line".'}, None, "no such heading")
+    case("live instructions still need an exact heading",
+         {**good, spec: sections, ".agents/a.md": f'`{spec}`, "Fields".'}, "no such heading")
     case("lore is not read at all",
          {**good, "lore/old.md": '# Old\n\nSee `sub/AGENTS.md`, "Gone".\n'}, None)
     case("typo in a definite path is an error",
@@ -407,7 +470,7 @@ def self_test() -> int:
             base = pathlib.Path(tmp)
             errors, warnings = check(base, _tree(base, files))
         ok = (any(expect_error in e for e in errors) if expect_error else not errors)
-        ok = ok and (any(expect_warning in w for w in warnings) if expect_warning else True)
+        ok = ok and (any(expect_warning in w for w in warnings) if expect_warning else not warnings)
         if not ok:
             failed += 1
             print(f"FAIL {name}: errors={errors} warnings={warnings}")

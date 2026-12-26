@@ -114,7 +114,8 @@ second clippy run on floating stable is needed.
 - `python3 -B deflake/test-deflake.py` (deflake tooling, including state-root ownership and sweep base ancestry). The
   recorder's own tests are listed below.
 - `python3 scripts/check-agents-md.py` and `python3 scripts/check-agents-md.py --self-test` (includes both Claude
-  instruction-file names in the repository inventory and mixed-case specification pointers)
+  instruction-file names in the repository inventory, mixed-case specification pointers and the distinction between
+  exact instruction citations and shorthand in plans and historical records)
 - `python3 -B scripts/spec-for check` (the module spec tree's structural checks on the real tree) and
   `python3 -B scripts/test-spec-for.py` (the routing tool's and the checks' self-test)
 - `cd website && bun install --frozen-lockfile && bun run build`, and `cd website/feedback-tests && node --test`
@@ -238,28 +239,28 @@ second clippy run on floating stable is needed.
 - The long comparison of a transcript drawn whole with one that leaves rows out, from `.agents/validation.md`, in
   release. The workspace batteries skip it and run its short version.
 - The recorded portable brick-test helper suite from `.agents/validation.md`, including parallel boot and shutdown,
-  per-guest inference forwarding, signed-out Codex configuration and relay teardown,
-  quiet inventory checks, ASIF startup probe ordering, Skydive historical selection, disk reservations and headless
-  peers, operator window limits, foreground owner handoff, progress reports, host and supervision timing, concurrent
-  release input downloads, native-runtime and Codex model selection, shared guest update selection, manual restart
-  readiness and automatic remote upgrade continuity, with process-group inspection available; this exercises Rust/Python
-  upgrade-floor agreement, fixed-floor baseline selection, compiled task contracts, fixed operations,
-  fresh-versus-update installer entrypoints, fixed command-only execution and provenance, bounded pre-action provider
-  recovery with checkpoint floors, attempt-local continuity exports on deferral, same-attempt quit and launch evidence
-  for reopen continuity, bounded read-only readiness deferrals and evidence-checked retries of legacy pre-action
-  sampling failures, retained unavailable-fixture retries excluding product failures and feedback, retryable P0 outcomes
-  that preserve independent and legacy skips, structured native actions, restart handoff failures, durable update
-  evidence, exact native update-channel readouts, normal Finder readiness, conditional product confirmations, remote
-  menu Remove/re-add and Uninstall with independent effect receipts, old-session survival and Restart onto a new
-  terminal host, calibrated window gesture traces, settled Skydive samples at every marker, bonus ordering with gestures
-  after independent coverage, RC and dev discovery skip continuation, stable discovery failure, consent-checked scope
-  restoration, signed-announcement launch isolation and missing-feed reporting, remote launcher visibility, retained
-  permission blocks and scoped cleanup evidence, including cleanup of the prepared untested remote Mac pair after
-  stopping at P0. The same suite checks restored guest windows, Uninstall notice guidance, absolute guest helper paths
-  and formal Skydive assignment counts across scopes and releases, evidence and feedback gates, owner loss, interrupted
-  collection, cleanup refusal during an assignment and the separate operator trial with fictional guests, including
-  bounded monitoring, redaction, whole-pair assignments, ordered guest commands, consolidated replies, failed exports
-  and retained disks. The guest-only Swift helper separately needs SDK type-check and read-only runtime validation in an
+  per-guest inference forwarding, signed-out Codex configuration and relay teardown, quiet inventory checks, ASIF
+  startup probe ordering, Skydive historical selection, disk reservations and headless peers, operator window limits,
+  foreground owner handoff, progress reports, host and supervision timing, concurrent release input downloads,
+  native-runtime and Codex model selection, shared guest update selection, manual restart readiness and automatic remote
+  upgrade continuity, with process-group inspection available; this exercises Rust/Python upgrade-floor agreement,
+  fixed-floor baseline selection, compiled task contracts, fixed operations, fresh-versus-update installer entrypoints,
+  fixed command-only execution and provenance, bounded pre-action provider recovery with checkpoint floors,
+  attempt-local continuity exports on deferral, same-attempt quit and launch evidence for reopen continuity, bounded
+  read-only readiness deferrals and evidence-checked retries of legacy pre-action sampling failures, retained
+  unavailable-fixture retries excluding product failures and feedback, retryable P0 outcomes that preserve independent
+  and legacy skips, structured native actions, restart handoff failures, durable update evidence, exact native
+  update-channel readouts, normal Finder readiness, conditional product confirmations, remote menu Remove/re-add and
+  Uninstall with independent effect receipts, old-session survival and Restart onto a new terminal host, calibrated
+  window gesture traces, settled Skydive samples at every marker, bonus ordering with gestures after independent
+  coverage, RC and dev discovery skip continuation, stable discovery failure, consent-checked scope restoration,
+  signed-announcement launch isolation and missing-feed reporting, remote launcher visibility, retained permission
+  blocks and scoped cleanup evidence, including cleanup of the prepared untested remote Mac pair after stopping at P0.
+  The same suite checks restored guest windows, Uninstall notice guidance, absolute guest helper paths and formal
+  Skydive assignment counts across scopes and releases, evidence and feedback gates, owner loss, interrupted collection,
+  cleanup refusal during an assignment and the separate operator trial with fictional guests, including bounded
+  monitoring, redaction, whole-pair assignments, ordered guest commands, consolidated replies, failed exports and
+  retained disks. The guest-only Swift helper separately needs SDK type-check and read-only runtime validation in an
   owned disposable guest. None establishes live release product checks. Report platform skips. Check Skydive reconnect
   guidance during automatic Linux updates with the same suite. Include the panel tests for assignment binding, explicit
   fallback, center press instructions, interruption and trigger counts, monitor tests for warming Swift imports without

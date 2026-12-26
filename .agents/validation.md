@@ -1142,9 +1142,13 @@ systemd or SSH substrate ran.
   the rest silently) and ending with its truncation sentinel, every path an instruction file names and every
   `` `file`, "Heading" `` citation resolvable (including mixed-case specification filenames), every `.agents/` file
   reachable from the root, and no inventoried `CLAUDE.md` or `CLAUDE.local.md` (either disables default native
-  `AGENTS.md` loading). Run it whenever an instruction file changes or a Markdown heading is renamed or a file moved;
-  the self-test when the script changes. Seconds, no network. CI runs it in the dprint job, which, unlike the formatting
-  job, also runs for docs-only changes.
+  `AGENTS.md` loading). Queued plans and historical records get warnings for unresolved citations. The checker also
+  recognizes unambiguous path suffixes, labels and opening words there. In new work use the full repository path and
+  exact heading. For a rule cite its ID. When quoting prose, introduce the quote with words like “the sentence starting
+  with” so it can't be mistaken for a heading. Resolve warnings your draft introduces before submitting it. Run it
+  whenever an instruction file changes or a Markdown heading is renamed or a file moved; the self-test when the script
+  changes. Seconds, no network. CI runs it in the dprint job, which, unlike the formatting job, also runs for docs-only
+  changes.
 - `python3 -B scripts/spec-for check` — the structural checks of the module spec tree, on the checkout as it stands:
   module and manifest shape, claims that name tracked files (or, for a test fixture or asset set, a directory that holds
   no module, spec file or Rust source) and give each file one owner unless every claimer, a directory claim above it
