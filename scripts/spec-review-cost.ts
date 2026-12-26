@@ -9,9 +9,11 @@
  * See .agents/spec-review-measurement.md for the recording protocol and the limits of the totals.
  */
 type Usage = { input: number; cached: number; written: number | null; output: number };
-type Sample = { model: string; start: number; end: number; usage: Usage };
+// Old v1 rows have no trace. Keep them in token totals without treating them as uncompacted reviews.
+type Trace = { compactions: number; afterChars: number; repeatedChars: number; peakInput: number | null };
+type Sample = { model: string; start: number; end: number; usage: Usage; trace?: Trace };
 const stages = ["planning", "execution", "landing", "cross"];
-const scopes = ["full", "delta", "retry", "skip"];
+const scopes = ["full", "delta", "packed", "single", "targeted", "audit", "retry", "skip"];
 const results = ["clean", "fix", "decision", "incomplete", "failed", "skipped"];
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const claudeId = /^a[\da-f]{6,40}$/i;
@@ -38,9 +40,33 @@ function total(rows: Usage[]): Usage {
   return sum;
 }
 
+/**
+ * Estimate rereading across context resets. Match long lines exactly, counting each later occurrence. A line first
+ * seen twice in the same context doesn't count until it crosses a boundary. This measures repeated tool text, not
+ * token charges or whether reading the line again was necessary. Only the counters leave this function's caller.
+ */
+function observer() {
+  const trace: Trace = { compactions: 0, afterChars: 0, repeatedChars: 0, peakInput: null };
+  const first = new Map<string, number>();
+  function read(value: unknown) {
+    if (Array.isArray(value)) {
+      for (const block of value) read(block?.text);
+    } else if (typeof value === "string") {
+      for (const line of value.split("\n")) {
+        if (line.length < 40) continue;
+        if (!first.has(line)) first.set(line, trace.compactions);
+        if (trace.compactions) trace.afterChars += line.length;
+        if (first.get(line)! < trace.compactions) trace.repeatedChars += line.length;
+      }
+    }
+  }
+  return { trace, read };
+}
+
 /** Only a completed child is a measurement. A cancelled child still counts as an assignment in the denominator. */
 function measure(id: string, lines: Iterable<string>): Sample {
   const codex = uuid.test(id);
+  const { trace, read } = observer();
   let start = Infinity, end = -Infinity, model = "", complete = false, matched = false;
   let latest: Usage | undefined;
   const messages = new Map<string, Usage>();
@@ -53,6 +79,10 @@ function measure(id: string, lines: Iterable<string>): Sample {
       end = Math.max(end, t);
     }
     if (codex) {
+      if (e.type === "compacted") trace.compactions++;
+      if (e.type === "response_item" && ["custom_tool_call_output", "function_call_output"].includes(p.type)) {
+        read(p.output);
+      }
       if (e.type === "session_meta") {
         if (p.id !== id || !p.parent_thread_id) throw Error("wrong thread");
         matched = true;
@@ -62,6 +92,8 @@ function measure(id: string, lines: Iterable<string>): Sample {
       if (e.type === "event_msg" && p.type === "task_complete") complete = true;
       // The per-turn events also carry cumulative counts. The last thread total includes every earlier request.
       if (e.type === "token_usage_record" && p.thread_id === id) {
+        const input = p.usage?.input_tokens;
+        if (Number.isSafeInteger(input) && input > 0) trace.peakInput = Math.max(trace.peakInput ?? 0, input);
         const u = p.thread_token_usage;
         model = p.model;
         latest = checked({
@@ -71,6 +103,11 @@ function measure(id: string, lines: Iterable<string>): Sample {
           output: u.output_tokens,
         });
       }
+    } else if (e.type === "system" && e.subtype === "compact_boundary") {
+      trace.compactions++;
+    } else if (e.type === "user" && Array.isArray(e.message?.content)) {
+      // API request snapshots can contain the entire history again. Count only actual tool replies.
+      for (const block of e.message.content) if (block?.type === "tool_result") read(block.content);
     } else if (e.type === "assistant") {
       const m = e.message, u = m.usage;
       if (e.agentId !== id || !m.id || !m.model || m.model === "<synthetic>") throw Error("unknown message");
@@ -90,7 +127,8 @@ function measure(id: string, lines: Iterable<string>): Sample {
     }
   }
   if (!matched || !complete || !model || !(start <= end) || (codex && !latest)) throw Error("missing terminal usage");
-  return { model, start, end, usage: latest ?? total([...messages.values()]) };
+  if (!codex) { for (const u of messages.values()) trace.peakInput = Math.max(trace.peakInput ?? 0, u.input); }
+  return { model, start, end, usage: latest ?? total([...messages.values()]), trace };
 }
 
 /** Restrict reads to exact child IDs. Never guess from which session is newest on a shared host. */
@@ -171,7 +209,11 @@ async function record([dir, stage, subject, pass, scope, ...agents]: string[]) {
   try {
     await Deno.writeTextFile(file, data, { createNew: true, mode: 0o600 });
   } catch (e) {
-    if (!(e instanceof Deno.errors.AlreadyExists) || await Deno.readTextFile(file) !== data) {
+    if (!(e instanceof Deno.errors.AlreadyExists)) throw Error("Cannot save pass");
+    // A resumed round may have recorded this exact pass before trace counters shipped. Preserve that original
+    // evidence. Only accept an exact match or the same rows with the optional diagnostics entirely absent.
+    const saved = await Deno.readTextFile(file);
+    if (saved !== data && saved !== JSON.stringify(rows, (k, v) => k === "trace" ? undefined : v) + "\n") {
       throw Error("Cannot save pass or pass name already used");
     }
   }
@@ -187,6 +229,8 @@ function stats(rows: Row[]) {
     until = Math.max(until, s.end);
   }
   const skipped = rows.filter((r) => r.scope === "skip").length;
+  const traces = samples.flatMap((s) => s.trace ? [s.trace] : []);
+  const peaks = traces.flatMap((t) => t.peakInput ?? []);
   return {
     assignments: rows.length - skipped,
     skipped,
@@ -194,6 +238,16 @@ function stats(rows: Row[]) {
     measured: samples.length,
     activeSeconds: ms / 1000,
     tokens: samples.length ? total(samples.map((s) => s.usage)) : null,
+    trace: traces.length
+      ? {
+        measured: traces.length,
+        compacted: traces.filter((t) => t.compactions > 0).length,
+        compactions: traces.reduce((n, t) => n + t.compactions, 0),
+        afterChars: traces.reduce((n, t) => n + t.afterChars, 0),
+        repeatedChars: traces.reduce((n, t) => n + t.repeatedChars, 0),
+        peakInput: peaks.length ? Math.max(...peaks) : null,
+      }
+      : null,
   };
 }
 
@@ -260,8 +314,68 @@ Deno.test("Claude combines distinct messages and includes cache writes once", ()
       },
     });
   const first = line("first", "tool_use");
-  const u = measure("a123456", [first, first, line("second", "end_turn")]).usage;
+  const content = "x".repeat(50);
+  const reply = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content }] } });
+  const sample = measure("a123456", [
+    first,
+    first,
+    reply,
+    '{"type":"system","subtype":"compact_boundary"}',
+    reply,
+    line("second", "end_turn"),
+  ]);
+  const u = sample.usage;
+  if (
+    sample.trace?.peakInput !== 42 || sample.trace.repeatedChars !== 50 || sample.trace.afterChars !== 50 ||
+    sample.trace.compactions !== 1
+  ) throw Error("wrong Claude trace");
   if (u.input !== 84 || u.cached !== 60 || u.written !== 20 || u.output !== 8) throw Error("double counting");
+});
+
+/** Multiple compactions must preserve earlier matches without counting same-context repetition or leaking text. */
+Deno.test("Codex tool output across two resets", () => {
+  const id = crypto.randomUUID(), a = "a".repeat(40), b = "b".repeat(41);
+  const reset = { type: "compacted" };
+  const reply = (text: string) => ({
+    type: "response_item",
+    payload: { type: "custom_tool_call_output", output: [{ text }] },
+  });
+  const sample = measure(
+    id,
+    [
+      { type: "session_meta", payload: { id, parent_thread_id: "parent" }, timestamp: "2026-01-02T00:00:00Z" },
+      reply(a),
+      reset,
+      reply(b),
+      reply(b),
+      reset,
+      reply([a, b, "short"].join("\n")),
+      {
+        type: "token_usage_record",
+        payload: {
+          thread_id: id,
+          model: "codex",
+          usage: { input_tokens: 23 },
+          thread_token_usage: { input_tokens: 100, cached_input_tokens: 10, output_tokens: 2 },
+        },
+      },
+      {
+        type: "token_usage_record",
+        payload: {
+          thread_id: id,
+          model: "codex",
+          usage: { input_tokens: 10 },
+          thread_token_usage: { input_tokens: 110, cached_input_tokens: 10, output_tokens: 3 },
+        },
+      },
+      { type: "event_msg", payload: { type: "task_complete" } },
+    ].map((x) => JSON.stringify(x)),
+  );
+  const t = sample.trace;
+  if (
+    t?.compactions !== 2 || t.afterChars !== 163 || t.repeatedChars !== 81 || t.peakInput !== 23 ||
+    JSON.stringify(sample).includes(a)
+  ) throw Error("wrong Codex trace");
 });
 
 /** Only a completed child has a usable thread total. The parent's unrelated work must not enter this sample. */
@@ -297,7 +411,10 @@ Deno.test("Codex uses the last cumulative count and refuses partial and parent t
   }
 });
 
-/** Concurrent shards add tokens but share time. Skipping by policy differs from losing usage for a launched reviewer. */
+/**
+ * Concurrent shards add tokens but share time. Skips, missing samples and old samples without context diagnostics
+ * each have their own denominator so the rollout can't make the compaction rate look artificially low.
+ */
 Deno.test("overlap and missing coverage", () => {
   const row: Row = {
     stage: "landing",
@@ -316,8 +433,22 @@ Deno.test("overlap and missing coverage", () => {
   const s = stats([...samples, row, { ...row, scope: "skip" }]);
   if (
     s.activeSeconds !== 9 || s.tokens?.output !== 8 || s.missing !== 1 || s.skipped !== 1 || s.assignments !== 5 ||
-    stats([row]).tokens !== null
+    stats([row]).tokens !== null || s.trace !== null
   ) throw Error("wrong coverage");
+  const withTrace = (compactions: number) => ({
+    ...row,
+    scope: "single",
+    sample: {
+      ...samples[0].sample,
+      trace: { compactions, afterChars: compactions * 80, repeatedChars: compactions * 40, peakInput: 1 },
+    },
+  });
+  const mixed = stats([...samples, withTrace(2), withTrace(0)]);
+  const t = mixed.trace;
+  if (
+    mixed.measured !== 6 || t?.measured !== 2 || t.compacted !== 1 || t.compactions !== 2 || t.afterChars !== 160 ||
+    t.repeatedChars !== 80 || t.peakInput !== 1
+  ) throw Error("wrong mixed cohort");
 });
 
 /** A resume may repeat a command. Counting a different draft or the same pass twice would distort the cohort. */

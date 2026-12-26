@@ -24,12 +24,21 @@ scripts/spec-review-cost.ts record DIR STAGE SUBJECT PASS SCOPE ID=RESULT ...
   digits and hyphens. Record each routing command's group separately when it has separate reviewers. Count each reviewer
   once, including when one covers multiple commands. Use the same label and arguments after a resume for a pass already
   recorded.
-- SCOPE is `full`, `delta` (scoped follow-up) or `retry` (replacement for missing coverage). A new attempt gets a new
-  label. For a policy skip use `skip none=skipped` and log why. A local correction with no new reviewer needs no row.
+- SCOPE is `full` (ordinary review, including cross-plan and escalation), `delta` (ordinary scoped follow-up), `packed`
+  (the 60K delta exception), `single` (one independent landing reader after delivery), `targeted` (additional
+  interaction review), `audit` (sampled full pass alongside a single reader), or `retry` (replacement for missing
+  coverage). Use separate pass labels for different scopes, even when concurrent. A new attempt gets a new label. For a
+  policy skip use `skip none=skipped` and log why. A local correction with no new reviewer needs no row.
 - Give one ID=RESULT argument per reviewer, including the lead. RESULT is the reviewer's headline outcome, one of
   `clean`, `fix`, `decision`, `incomplete` or `failed`. If the ID is unavailable use `unknown=RESULT`. Do not guess. For
   fixes, note in the existing private log which came from integration and which were already in the plan, where known.
   Note the times of concurrent validation and any wait on review alone, so we can tell what held up landing.
+
+For landing and delta assignments add one line to the private log per pass from the routing already done:
+`PASS bytes=N shards=N scope=S reason=... replaces=PASS-or-none`. Give the default listing's must-read plus legacy bytes
+and default shard count, and link retries and fallbacks to the earlier pass. Use `unknown` for missing data. For a
+single reader or specialist include the actual selected shard numbers and ranges. The recorder numbers assignments in
+argument order. Its first row need not be routing shard 1.
 
 The script reads only the named child logs on this host. Run it promptly while the logs are available. A missing count
 means the tool could not get reliable usage for that many reviewers. Leave it missing. If recording fails, note the gap
@@ -47,3 +56,10 @@ Input includes cached reads and writes. Output includes reasoning where the harn
 measured children, exclude parent work, and are token counts, not prices. Active seconds count overlapping reviewer
 lifetimes once within each reported group. Do not sum group times. Compare with queue timestamps and the monitor's
 validation and wait notes to estimate how much time a change could actually save.
+
+`trace.measured` counts samples with diagnostics. Older samples still contribute tokens and time. `compacted` counts
+reviewers with at least one logged context reset, `compactions` counts resets and `peakInput` is the largest observed
+single request's input including cache reads. `afterChars` counts characters (UTF-16 units) in tool output lines at
+least 40 characters long after the first reset. `repeatedChars` counts the subset matching a line from any earlier
+context exactly, including repeated copies. These are proxies for rereading. They miss reformatted text and unlogged
+events, and include necessary rereads. Do not convert them into token savings.
