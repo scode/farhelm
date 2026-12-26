@@ -21,8 +21,8 @@
 //!   host that asks before YOLO launches refuses a YOLO launch's Replace without it, and that refusal asks the
 //!   question. Every other refusal shows on the row as described below.
 //! - **A host change comes first.** Replace waits for one ([`menu::launch_wait`]).
-//! - **A long wait says so.** After two seconds the row shows "Replacing on <host>… <n> s", the host as the helm names
-//!   it and the whole seconds since the request went out, moved on once a second ([`super::outcome`]'s clock and its
+//! - **A long wait says so.** After two seconds the row shows "Replacing on <host>… <n> s", the host's display name
+//!   and the whole seconds since the request went out, moved on once a second ([`super::outcome`]'s clock and its
 //!   [`super::outcome::row_wait_line`], which a Restart shares); a quick reply adds nothing.
 //! - **The replacement opens only where the source was open.** On success the replacement is selected only if the
 //!   source is still the selected session when the reply lands, and its terminal takes focus only if the user has not

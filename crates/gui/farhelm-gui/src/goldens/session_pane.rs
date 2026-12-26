@@ -790,6 +790,7 @@ fn draw_unavailable_cards(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    use crate::host_text::HostText;
     use crate::session_list::status::HostLookup;
     use crate::session_pane::unavailable::{Band, Drawn, draw, notice};
     use farhelm_proto::ui_channel::SessionRow;
@@ -801,7 +802,7 @@ fn draw_unavailable_cards(
             .unwrap_or_else(|error| panic!("a session row: {error}"));
         let zone = local_time::zone(cx);
         let notice = notice(
-            &row.host_name,
+            Some(&HostText::from_host(row.host_name.as_str())),
             &row.info.status,
             HostLookup::Known(&host),
             None,

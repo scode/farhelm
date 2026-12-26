@@ -3,7 +3,7 @@ summary = "Launcher submission, wake, YOLO/sandbox/hook questions, escalation no
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher/model","crates/gui/farhelm-gui/src/launcher/search","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
 implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","destructive-consent","keyboard-focus","desktop-chrome-and-ui","harness-custom","harness-grok","tensorlake-hosts","templates-quick-launch","agent-integration","direct-agents","session-view","helm-connection"]
-implements_rules = ["R-07RYQ","R-R541Y","R-3PHWN","R-1Q83D","R-9BKQW","R-HPYP7","R-WQSFF","R-4VP47","R-7H7DZ"]
+implements_rules = ["R-07RYQ","R-R541Y","R-3PHWN","R-1Q83D","R-9BKQW","R-HPYP7","R-WQSFF","R-4VP47","R-7H7DZ","R-TNNA4","R-SD8RV"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/launcher/launch.rs"

@@ -161,7 +161,6 @@ use gpui::{
 use super::bulk_environment::AskedEnv;
 use super::environment::{Environment, StopDisposition, Verb, stop_disposition};
 use super::environment_delete::{self, Lane};
-use super::row_marks::{self, Locality};
 use super::status::{self, EndedWords, Live};
 use super::{SessionList, delete, marking, menu, outcome, replace, restart, retired, stop};
 use crate::components::{HoverHelp, Tier};
@@ -345,11 +344,8 @@ pub(super) struct Target {
 /// one in [`super::bulk_environment`] both use it, so one session never reads as being on two different hosts
 /// (R-MVW5B).
 pub(super) fn host_name(row: &SessionRow, collections: &Collections) -> HostText {
-    if row.host_name.is_empty() {
-        return HostText::from_host("Unknown host");
-    }
-    let local = row_marks::locality(row, collections) == Some(Locality::Local);
-    identity::named(&row.host_name, local)
+    identity::row_host_name(row, Some(collections))
+        .unwrap_or_else(|| HostText::from_host("Unknown host"))
 }
 
 /// What a target's status says in the question: a live word, an ended status's words, or "Unknown" for one nobody

@@ -40,6 +40,7 @@ use super::{
 use crate::actions::{QUICK_SWITCHER_CHORD, TEMPLATE_LIST_CHORD};
 use crate::agent_startup::StagedValues;
 use crate::focus::{self, TabReach};
+use crate::hosts::identity::{LOCAL_NAME, row_host_name};
 use crate::launcher::launch_tests::{HostChange, creates_answering, start_host_change};
 use crate::launcher::view_tests::fixture_hosts;
 use crate::layers;
@@ -162,7 +163,7 @@ fn title_matches_come_first_and_each_group_ranks_by_tier() {
         row(session("folder").title("last").cwd("/api"), "build"),
     ];
     let keys = |query| -> Vec<&str> {
-        ranked(&sessions, query)
+        ranked(&sessions, None, query)
             .into_iter()
             .map(|index| sessions[index].info.id.as_str())
             .collect()
@@ -172,7 +173,7 @@ fn title_matches_come_first_and_each_group_ranks_by_tier() {
     assert_eq!(keys("   "), ["host", "scattered", "contiguous", "folder"]);
     assert_eq!(keys("absent"), Vec::<&str>::new());
     let empty = [row(session("empty").title("").cwd("/work"), "build")];
-    assert_eq!(ranked(&empty, "empty"), Vec::<usize>::new());
+    assert_eq!(ranked(&empty, None, "empty"), Vec::<usize>::new());
 }
 
 /// Ties within a tier must keep the helm's activity order, or two equally good matches would swap places for no reason
@@ -200,7 +201,7 @@ fn ties_keep_activity_order_and_the_second_group_takes_the_better_value() {
         row(session("host").title("y").cwd("/work/rapid"), "api-host"),
         row(session("dir").title("z").cwd("/srv/api"), "rapid-host"),
     ];
-    let keys: Vec<&str> = ranked(&sessions, "api")
+    let keys: Vec<&str> = ranked(&sessions, None, "api")
         .into_iter()
         .map(|index| sessions[index].info.id.as_str())
         .collect();
@@ -228,8 +229,8 @@ fn matching_reads_raw_values_not_their_escaped_spelling() {
         session("peer").title("left\u{200B}right").cwd("/work"),
         "build",
     )];
-    assert_eq!(ranked(&sessions, "\u{200B}"), [0]);
-    assert_eq!(ranked(&sessions, "<U+200B>"), Vec::<usize>::new());
+    assert_eq!(ranked(&sessions, None, "\u{200B}"), [0]);
+    assert_eq!(ranked(&sessions, None, "<U+200B>"), Vec::<usize>::new());
 }
 
 /// The marks show the user which characters matched, so they are found on what the user sees, the escaped spelling,
@@ -356,7 +357,7 @@ fn a_folder_is_found_and_marked_as_it_is_shown() {
         })
         .collect();
     let found = |query| -> Vec<&str> {
-        ranked(&sessions, query)
+        ranked(&sessions, None, query)
             .into_iter()
             .map(|index| folders[index])
             .collect()
@@ -811,7 +812,7 @@ fn a_staged_reply_draws_and_matches_the_scenarios_folders(cx: &mut TestAppContex
     ];
     let real = rows.clone().map(|fixture| row(fixture, "buildbox"));
     assert!(
-        ranked(&real, "quartz").is_empty(),
+        ranked(&real, None, "quartz").is_empty(),
         "the real rows do not match"
     );
     let mut main = open_main(cx, fleet());
@@ -2786,4 +2787,73 @@ fn an_unplaced_host_draws_no_mark_and_keeps_its_name(cx: &mut TestAppContext) {
             .any(|text| text.text.as_ref() == "buildbox"),
         "a's row still names its host"
     );
+}
+
+/// R-TNNA4 and R-KBCWJ: the rest of the app calls the helm's own machine "Local (this machine)", so someone looking for a
+/// session there types "local", which the name the helm sends ("this machine") does not hold. Matching and drawing must
+/// use the same name, or the row would list a session without showing why. Specified: over a on the local host, b on a
+/// remote host whose own name is `this machine` and c on another remote, with no titles or folders that match:
+/// - `local` lists a alone, whose row draws "Local (this machine)";
+/// - `machine` lists a and b, and b's row draws the name as sent;
+/// - with the local host aliased `workbench`, `workbench` lists a, whose row draws the alias, and `local` nothing.
+#[gpui::test]
+fn the_local_host_is_found_by_the_name_its_rows_draw(cx: &mut TestAppContext) {
+    let mut plain = fleet();
+    plain.push(hosts(&[
+        local(),
+        remote(3, "this machine"),
+        remote(4, "builder"),
+    ]));
+    let on = |key, host, name: &str| session(key).title("x").cwd("/w").host(host).host_name(name);
+    let rows = |local: &str| {
+        [
+            on("a", 1, local),
+            on("b", 3, "this machine"),
+            on("c", 4, "builder"),
+        ]
+    };
+    let draws = |main: &mut Main<'_>, key: &str, name: &str| {
+        texts_within(&frame(main.cx), &format!("quick-switcher-row-{key}"))
+            .iter()
+            .any(|text| text.text.as_ref() == name)
+    };
+    let search = |main: &mut Main<'_>, query: &str| {
+        test_support::select_all_text(main.cx);
+        type_query(main.cx, query);
+    };
+    let mut main = open_main(cx, plain);
+    let read = main.open_switcher();
+    main.answer(read, &rows(LOCAL_NAME), false);
+    search(&mut main, "local");
+    assert_eq!(drawn_rows(&frame(main.cx)), ["a"]);
+    assert!(draws(&mut main, "a", "Local (this machine)"));
+    search(&mut main, "machine");
+    assert_eq!(drawn_rows(&frame(main.cx)), ["a", "b"]);
+    assert!(draws(&mut main, "b", "this machine"));
+
+    let mut cx = main.cx.new_app();
+    let mut aliased = fleet();
+    aliased.push(hosts(&[local().alias("workbench"), remote(4, "builder")]));
+    let mut main = open_main(&mut cx, aliased);
+    let read = main.open_switcher();
+    main.answer(read, &rows("workbench"), false);
+    search(&mut main, "workbench");
+    assert_eq!(drawn_rows(&frame(main.cx)), ["a"]);
+    assert!(draws(&mut main, "a", "workbench"));
+    search(&mut main, "local");
+    assert_eq!(drawn_rows(&frame(main.cx)), Vec::<&str>::new());
+}
+
+/// R-5Z8ZW: the marked letters are those that matched, so they must be found in the display name rather than in the one
+/// the helm sent, where `local` has none. Colors are not in the frame's record, so this checks the positions; the row
+/// takes them from the same value it draws. Specified: in the local host's name `local` marks "Local" and `this
+/// machine` marks the words in the parentheses.
+#[test]
+fn the_local_hosts_name_is_marked_where_it_matched() {
+    let row = row(session("a").host(1), LOCAL_NAME);
+    let store = crate::session_list::tests::collections(vec![hosts(&[local()])]);
+    let name = row_host_name(&row, Some(&store)).expect("the row names its host");
+    let marked = |query| mark_positions(name.raw(), name.raw(), query);
+    assert_eq!(marked("local"), (0..5).collect::<Vec<_>>());
+    assert_eq!(marked("this machine"), (7..19).collect::<Vec<_>>());
 }

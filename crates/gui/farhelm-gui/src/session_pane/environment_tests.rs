@@ -22,6 +22,7 @@ use super::unavailable::{
     DETAIL_ID, EXPLANATION_ID, HEADING_ID, Notice, RESUME_FAILURE_ID, RESUME_ID, notice,
 };
 use crate::actions::DELETE_SESSION_CHORD;
+use crate::host_text::HostText;
 use crate::local_time::Zone;
 use crate::operations::{OpKey, Work};
 use crate::session as ui_session;
@@ -431,7 +432,7 @@ fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
 fn the_cards_words_and_resume_follow_the_host() {
     let words = |host| {
         let notice: Notice = notice(
-            "buildbox",
+            Some(&HostText::from_host("buildbox")),
             &SessionStatus::Running,
             HostLookup::Known(&host),
             None,

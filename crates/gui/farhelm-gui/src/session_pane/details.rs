@@ -13,8 +13,8 @@
 //!   the session's host cannot be placed, and a hidden `Local` or `Remote` as its name. The age is the row's
 //!   ([`age::of`]), with the full stamp as hover help. A second copy of any of these would let the bar describe a
 //!   session differently from its row.
-//! - **The host is the helm's full name**, never the row's short one, as the session sent it ([`identity::named`]): the
-//!   local host under the registry's own name reads `Local (this machine)`, and a session that names no host shows none
+//! - **The host is the helm's full name**, never the row's short one, from the session ([`identity::row_host_name`]):
+//!   the local host under the registry's own name reads `Local (this machine)`, and a session that names no host shows none
 //!   rather than an invented one. A session in its own environment names it as its row does ("dev sandbox"), with its
 //!   provider's mark for the host mark (`session_list::environment`), and while that environment is suspended the bar
 //!   says "Suspended" with the pause glyph where the age would be, as the old bar did. While it is being deleted, the
@@ -83,7 +83,7 @@ use crate::local_time::Zone;
 use crate::session_list::abbreviate_home;
 use crate::session_list::age::{self, Age};
 use crate::session_list::environment::{Deleting, Environment};
-use crate::session_list::row_marks::{self, HelpPlace, HostMark, Locality};
+use crate::session_list::row_marks::{self, HelpPlace, HostMark};
 use crate::session_list::status::{self, EndedWords, Live};
 use crate::theme::{self, Palette, metrics};
 
@@ -276,17 +276,10 @@ impl Details {
     ) -> Details {
         let status = if row.stale { None } else { Status::of(row) };
         let environment = Environment::of(row, collections);
-        let host = (!row.host_name.is_empty()).then(|| {
-            let mark = HostMark::of(row, collections, None);
-            let local = mark.is_some_and(|mark| mark.locality == Locality::Local);
-            Host {
-                mark,
-                environment: environment.map(|environment| environment.ui),
-                name: environment.map_or_else(
-                    || identity::named(&row.host_name, local),
-                    |environment| HostText::from_host(environment.label()),
-                ),
-            }
+        let host = identity::row_host_name(row, Some(collections)).map(|name| Host {
+            mark: HostMark::of(row, collections, None),
+            environment: environment.map(|environment| environment.ui),
+            name: environment.map_or(name, |environment| HostText::from_host(environment.label())),
         });
         let deleting = environment.and_then(Environment::deleting);
         let age = if row.stale || deleting.is_some() {

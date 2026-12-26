@@ -84,6 +84,7 @@ use crate::components::{
 use crate::drafts::DraftInput;
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
+use crate::hosts::identity;
 use crate::layers::{self, Dialog, DismissHook, Dismissal, LayerId, MainAction};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::store::HelmStore;
@@ -737,9 +738,10 @@ fn session_context(subject: &Subject, palette: &Palette, cx: &App) -> Option<Any
     };
     let host = HostMark::of(row, collections, None)
         .map(|mark| row_marks::host_mark("rename-context", mark, palette, HelpPlace::Ordinary));
+    let name = identity::row_host_name(row, Some(collections));
     let path = HostText::from_host(format!(
         "{}:{}",
-        row.host_name,
+        name.as_ref().map_or("", HostText::raw),
         super::abbreviate_home(&row.info.cwd)
     ));
     let badge = status::badge(row, "rename-context-status".into());

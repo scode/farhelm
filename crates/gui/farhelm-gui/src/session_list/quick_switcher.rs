@@ -18,15 +18,15 @@
 //!   on it but this dialog. Until it answers the switcher says "Loading sessions…" and Enter picks nothing; a refusal
 //!   says "Couldn't load sessions:" and the helm's words.
 //! - **Matching.** Which sessions match is the old matcher's rule ([`matching_positions`]): the trimmed query as a
-//!   case-insensitive subsequence (lowercase mapping, not full case folding) of the title, the row's `host_name` or
-//!   its working directory, in full or as the row shows it, with the home folder as `~`. The order ([`ranked`]) puts
-//!   title matches first, then matches only in the host or the directory, and within each group ranks a row by how
-//!   well it matched ([`Tier`]): the query at a word start, then the query as an unbroken substring, then scattered.
-//!   In the second group the best of the host and the directory's two spellings counts. The helm's activity order
-//!   breaks ties. The tiers exist because activity order alone lists a scattered title match from a recently active
-//!   session above a title holding exactly what the user typed, which is usually the one they are looking for.
-//!   Matching reads the values before display escaping, so how a value is escaped on screen never changes which
-//!   sessions match or how they rank.
+//!   case-insensitive subsequence (lowercase mapping, not full case folding) of the title, the host's display name
+//!   ([`row_host_name`]) or the working directory, in full or as the row shows it, with the home folder as `~`. The
+//!   order ([`ranked`]) puts title matches first, then matches only in the host or the directory, and within each group
+//!   ranks a row by how well it matched ([`Tier`]): the query at a word start, then the query as an unbroken substring,
+//!   then scattered. In the second group the best of the host and the directory's two spellings counts. The helm's
+//!   activity order breaks ties. The tiers exist because activity order alone lists a scattered title match from a
+//!   recently active session above a title holding exactly what the user typed, which is usually the one they are
+//!   looking for. Matching reads the values before display escaping, so how a value is escaped on screen never changes
+//!   which sessions match or how they rank.
 //! - **Marks.** A value whose raw form matched has its matched characters drawn in the accent at weight 600 (the old
 //!   `mark`; the fill's ink on the selected row): the occurrence that earned the value its tier, found again on the
 //!   escaped spelling the user sees ([`mark_positions`], [`host_text::marked`]). Each drawn value (title, host,
@@ -133,7 +133,7 @@ mod template_list_tests;
 #[cfg(test)]
 mod tests;
 
-use farhelm_helm_client::ApiPath;
+use farhelm_helm_client::{ApiPath, Collections};
 use farhelm_proto::ui_channel::{SessionList, SessionRow};
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, HighlightStyle,
@@ -154,6 +154,7 @@ use crate::components::{
 };
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
+use crate::hosts::identity::row_host_name;
 use crate::launcher::entry;
 use crate::layers::{self, Dialog, DialogPlacement, LayerId};
 use crate::session;
@@ -361,16 +362,23 @@ fn abbreviated_path_marks(raw: &str, shown: &str, query: &str) -> Vec<usize> {
 /// equally good matches the most recently active comes first. A scattered title match still comes before an exact
 /// match in a folder: the group outranks the tier.
 ///
+/// The host's name is the one the rows draw ([`row_host_name`]), so what the user reads there is what they can type;
+/// `collections` holds the registry it needs.
+///
 /// The directory is matched in both spellings the user may know it by: the full path, and the one the row shows, with
 /// the home folder as `~` ([`super::abbreviate_home`]). Matching only the full path would leave `~/src` finding
 /// nothing beside rows that all read `~/src/…`.
 ///
-/// The query is trimmed first. Matching reads the listing's title, `host_name` and `cwd` before display escaping,
-/// so a hidden character in a title is found by typing it, and typing its escaped spelling (`<U+200B>`) finds nothing
-/// (unlike the launcher's editable fields, where a typed spelling stands for its character). A staged capture supplies
-/// its display folders in that listing.
+/// The query is trimmed first. Matching reads the title, the host's name and the listing's `cwd` before display
+/// escaping, so a hidden character in a title is found by typing it, and typing its escaped spelling (`<U+200B>`) finds
+/// nothing (unlike the launcher's editable fields, where a typed spelling stands for its character). A staged capture
+/// supplies its display folders in that listing.
 /// An empty query matches every row in one tier, which leaves the helm's order as it is.
-pub(crate) fn ranked(sessions: &[SessionRow], query: &str) -> Vec<usize> {
+pub(crate) fn ranked(
+    sessions: &[SessionRow],
+    collections: Option<&Collections>,
+    query: &str,
+) -> Vec<usize> {
     /// Which group a row is in, title matches first; the derived `Ord` is the group order.
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Group {
@@ -384,15 +392,18 @@ pub(crate) fn ranked(sessions: &[SessionRow], query: &str) -> Vec<usize> {
         .enumerate()
         .filter_map(|(index, row)| match tier(&row.info.title) {
             Some(title) => Some((Group::Title, title, index)),
-            None => [
-                tier(&row.host_name),
-                tier(&row.info.cwd),
-                tier(&super::abbreviate_home(&row.info.cwd)),
-            ]
-            .into_iter()
-            .flatten()
-            .min()
-            .map(|elsewhere| (Group::Elsewhere, elsewhere, index)),
+            None => {
+                let host = row_host_name(row, collections);
+                [
+                    tier(host.as_ref().map_or("", HostText::raw)),
+                    tier(&row.info.cwd),
+                    tier(&super::abbreviate_home(&row.info.cwd)),
+                ]
+                .into_iter()
+                .flatten()
+                .min()
+                .map(|elsewhere| (Group::Elsewhere, elsewhere, index))
+            }
         })
         .collect();
     // Stable, so the helm's activity order survives within each (group, tier).
@@ -669,7 +680,11 @@ impl QuickSwitcher {
     /// The matches for the field's text now, as indices into the listing; none until it has loaded.
     fn matches(&self, cx: &App) -> Vec<usize> {
         match &self.read {
-            Read::Loaded(list) => ranked(&list.sessions, &self.input.text(cx)),
+            Read::Loaded(list) => {
+                let store = session::current_store(cx);
+                let collections = store.as_ref().map(|store| store.read(cx).collections());
+                ranked(&list.sessions, collections, &self.input.text(cx))
+            }
             Read::Loading | Read::Failed(_) => Vec::new(),
         }
     }
@@ -1139,8 +1154,8 @@ impl Render for QuickSwitcher {
                     let empty = matches.is_empty().then(|| {
                         announced("quick-switcher-empty", Role::Status, "No sessions match")
                     });
-                    // The host marks come from the registry as the store holds it when the frame is drawn, as the
-                    // templates do, not from the switcher's read, which names each host only by id.
+                    // The host marks, and whether a host is the local one, come from the registry as the store holds
+                    // it when the frame is drawn, as the templates do. The switcher's read says neither.
                     let store = session::current_store(cx);
                     let catalog = store.as_ref().map(|store| store.read(cx).collections());
                     let term = query.trim();
@@ -1723,7 +1738,7 @@ fn result_row(
     row: &SessionRow,
     query: &str,
     selected: bool,
-    collections: Option<&farhelm_helm_client::Collections>,
+    collections: Option<&Collections>,
     context: &RowContext,
     palette: &Palette,
 ) -> OptionRow {
@@ -1740,10 +1755,14 @@ fn result_row(
         font_weight: Some(FontWeight::SEMIBOLD),
         ..Default::default()
     };
-    let marked = |raw: &str, value: &HostText| {
-        host_text::marked(value, |shown| mark_positions(raw, shown, query), style)
+    let marked = |value: &HostText| {
+        host_text::marked(
+            value,
+            |shown| mark_positions(value.raw(), shown, query),
+            style,
+        )
     };
-    let host_name = row.host_name.as_str();
+    let host_name = row_host_name(row, collections).unwrap_or_else(|| HostText::from_host(""));
     let cwd = row.info.cwd.as_str();
     let destination = div()
         .flex()
@@ -1759,7 +1778,7 @@ fn result_row(
         }))
         .font_family(assets::TERMINAL_FONT)
         .child(
-            marked(host_name, &HostText::from_host(host_name))
+            marked(&host_name)
                 .flex_none()
                 .max_w(gpui::relative(0.4))
                 .truncate(),
@@ -1839,7 +1858,7 @@ fn result_row(
         Some(div().mt(px(3.)).child(agent)),
         Some(text_width),
         [
-            marked(row.info.title.as_str(), &title)
+            marked(&title)
                 .truncate()
                 .font_weight(FontWeight::MEDIUM)
                 .into_any_element(),

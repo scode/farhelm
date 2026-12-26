@@ -60,7 +60,8 @@ pins and drags under the display hold, the attention list, and the quick switche
 
 **Quick switcher and naming dialogs**
 
-- R-GKGJR: The quick switcher draws host marks from the registry the store holds, while keeping its own session listing.
+- R-GKGJR: The quick switcher takes host marks, and whether a host is the local one for the name it draws and searches,
+  from the registry the store holds, while keeping its own session listing.
 - R-VWVKA: Quick switcher rows reuse the sidebar's harness mark, status mark and activity-age formatter.
 - R-W1Z0F: The quick switcher holds the ticker's wall clock only while an activity age is visible.
 - R-XDDVD: The quick switcher and the template list share the dialog frame's control header and footer; the frame's
@@ -69,7 +70,8 @@ pins and drags under the display hold, the attention list, and the quick switche
   template list do.
 - R-XTJN0: In naming dialogs the field and Close are laid out in reversed child order, so Close is drawn at the field's
   right and the keyboard keeps its Close-first traversal (Close, field, Cancel, Save).
-- R-Q7T27: Session Rename reads its context line from the current store row and draws it in the header's detail slot.
+- R-Q7T27: Session Rename reads its context line from the current store row, with the host's display name completed from
+  the host registry, and draws it in the header's detail slot.
 - R-NNG26: A naming dialog's body appears only for an escaped current title (when escaping changes it), unavailability,
   or a refusal, and scrolls that content.
 - R-4THBT: A naming dialog opened before its session row arrives shows the supplied draft at once and adds the context
@@ -266,12 +268,14 @@ under one sparse write key per group, so a second click can change the displayed
 enforced_by: test:groups_tests.rs::grouped_layout_and_collapse_queue_follow_the_latest_choice,
 test:groups_tests.rs::row_menu_can_move_to_a_group_with_no_displayed_members, review
 
-### R-GKGJR: Quick switcher host marks come from the store
+### R-GKGJR: Quick switcher host marks and which host is local come from the store
 
 Beyond R-KBCWJ and R-SXMET: The quick switcher (`quick_switcher.rs`) draws each session's host mark from the host
-registry the GUI store holds as pushed, while keeping its own session listing (its one read per opening).
+registry the GUI store holds as pushed, while keeping its own session listing (its one read per opening). The same
+registry says whether a row's host is the local one, so the name it draws and matches is the display name (R-TNNA4).
 
-enforced_by: test:quick_switcher/tests.rs::a_row_draws_its_hosts_chosen_mark_to_the_right_of_the_destination
+enforced_by: test:quick_switcher/tests.rs::a_row_draws_its_hosts_chosen_mark_to_the_right_of_the_destination,
+test:quick_switcher/tests.rs::the_local_host_is_found_by_the_name_its_rows_draw
 
 ### R-VWVKA: Quick switcher rows reuse the sidebar's marks
 
@@ -308,9 +312,10 @@ enforced_by: test:rename/tests.rs::tab_walks_close_the_field_cancel_and_save_and
 ### R-Q7T27: Rename's context line comes from the store row
 
 Beyond R-HT9A2: Session Rename reads its context line (agent, host, directory, status) from the current store row and
-draws it in the control header's detail slot.
+draws it in the control header's detail slot. The registry says whether the host is the local one, which decides its
+display name (R-TNNA4, R-Y12FT).
 
-enforced_by: review
+enforced_by: test:rename/tests.rs::rename_names_the_local_host_as_the_rest_of_the_app_does, review
 
 ### R-NNG26: A naming dialog's body is only for an escaped title, unavailability or a refusal
 

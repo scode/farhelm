@@ -83,7 +83,7 @@ use crate::components::{
 };
 use crate::focus::{self, Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText, Line};
-use crate::hosts::identity::{display_name, phase};
+use crate::hosts::identity::{display_name, phase, row_host_name};
 use crate::layers::{self, Dialog, DialogPlacement, LayerId, MainAction};
 use crate::operations::OpKey;
 use crate::prompt::{ActionFrame, ShownAction};
@@ -2402,7 +2402,8 @@ impl Launcher {
         let source = match &self.draft.mode {
             Mode::RestartWith(restart) => {
                 collections.get::<SessionRow>(&restart.source).map(|row| {
-                    let name = HostText::from_host(row.host_name.as_str());
+                    let name = row_host_name(row, Some(collections))
+                        .unwrap_or_else(|| HostText::from_host(""));
                     match chosen {
                         Some(host) => with_phase(name, host),
                         None => name,

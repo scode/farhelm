@@ -76,7 +76,10 @@ use crate::assets::Icon;
 use crate::components::{self, Button, HoverHelp, Ring, Tier, spinner_icon};
 use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
-use crate::hosts::{self, identity::phase};
+use crate::hosts::{
+    self,
+    identity::{self, phase},
+};
 use crate::local_time::Zone;
 use crate::operations::Work;
 use crate::prompt::ActionFrame;
@@ -204,7 +207,7 @@ impl Notice {
         // A duplicate's lines name the entry that holds the same machine as its own row shows it.
         let twin = |id: i64| collections.get::<HostView>(&HostView::key(id));
         notice(
-            &row.host_name,
+            identity::row_host_name(row, Some(collections)).as_ref(),
             &row.info.status,
             HostLookup::of(collections, row.host),
             failure,
@@ -223,14 +226,15 @@ impl Notice {
     }
 }
 
-/// The notice for a session last seen as `last` on the host the helm calls `host_name`, which the registry places as
-/// `lookup`; `failure` is the helm's words for a host list it could not read, and `twin` finds another host by id, as a
-/// duplicate's lines need; `zone` is the viewer's, for the times the host's evidence gives. The cases started
-/// as the old `stale_session_notice`'s, but that one said of every session that it was still running, and what this one
-/// says of the session depends on `last`. A session that names no host is "This
-/// session's host" ("this session's host" inside a sentence), and the name is the helm's as sent, as the old card's was.
+/// The notice for a session last seen as `last` on the host the app calls `host_name` ([`identity::row_host_name`]),
+/// which the registry places as `lookup`; `failure` is the helm's words for a host list it could not read, and `twin`
+/// finds another host by id, as a duplicate's lines need; `zone` is the viewer's, for the times the host's evidence
+/// gives. The cases started as the old `stale_session_notice`'s, but that one said of every session that it was still
+/// running, and what this one says of the session depends on `last`; it also called the local host by the helm's own
+/// name for it. A session whose host has no name, or a blank one, is on "This session's host" ("this session's host"
+/// inside a sentence).
 pub(crate) fn notice<'a>(
-    host_name: &str,
+    host_name: Option<&HostText>,
     last: &SessionStatus,
     lookup: HostLookup<'_>,
     failure: Option<&str>,
@@ -239,16 +243,14 @@ pub(crate) fn notice<'a>(
 ) -> Notice {
     let cause = status::cause(lookup);
     let live = last.is_live();
-    let named = |line: HostSentence, inside: bool| {
-        if host_name.trim().is_empty() {
-            line.text(if inside {
-                "this session's host"
-            } else {
-                "This session's host"
-            })
+    let host_name = host_name.filter(|name| !name.raw().trim().is_empty());
+    let named = |line: HostSentence, inside: bool| match host_name {
+        Some(name) => line.host(name),
+        None => line.text(if inside {
+            "this session's host"
         } else {
-            line.host(&HostText::from_host(host_name))
-        }
+            "This session's host"
+        }),
     };
     let explanation = HostSentence::new(EXPLANATION_ID);
     let detail = HostSentence::new(DETAIL_ID);

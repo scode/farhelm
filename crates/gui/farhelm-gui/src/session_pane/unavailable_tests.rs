@@ -33,6 +33,8 @@ use super::unavailable::{
     HOST_SETTINGS_ID, Notice, notice as notice_in,
 };
 use crate::actions::{DELETE_SESSION_CHORD, FocusPreviousControl};
+use crate::host_text::HostText;
+use crate::hosts::identity::LOCAL_NAME;
 use crate::hosts::tests::{LOCAL_DIAL_FAILURE, start_work};
 use crate::layers;
 use crate::local_time::{self, Zone};
@@ -945,7 +947,8 @@ fn notice<'a>(
     failure: Option<&str>,
     twin: impl Fn(i64) -> Option<&'a HostView>,
 ) -> Notice {
-    notice_in(host_name, last, lookup, failure, twin, Zone::UTC)
+    let host_name = HostText::from_host(host_name);
+    notice_in(Some(&host_name), last, lookup, failure, twin, Zone::UTC)
 }
 
 /// The card's words for a session last seen running, with `state` on the host named `buildbox` and a duplicate's twin
@@ -961,6 +964,27 @@ fn words_for(state: HostStateView) -> (String, String, Option<String>) {
         None,
         |_| Some(&twin),
     ))
+}
+
+/// R-TNNA4: the card and the details bar above it name the same host, so they must not call the local one two different
+/// things. Specified: with the local host's supervisor away, the evidence line of a session there starts with
+/// "Local (this machine)", and a remote host that calls itself `this machine` keeps that name.
+#[gpui::test]
+fn the_card_names_the_local_host_as_the_details_bar_does(cx: &mut TestAppContext) {
+    for (kind, start) in [
+        ("local", "Local (this machine): "),
+        ("ssh", "this machine: "),
+    ] {
+        let mut app = cx.new_app();
+        let row = a(true).host_name(LOCAL_NAME);
+        let mut snapshot = fleet(&[row, session("b")], unreachable());
+        let hosts = snapshot.last_mut().expect("the hosts collection");
+        hosts.entries[0].value["kind"] = json!(kind);
+        hosts.entries[0].value["name"] = json!(LOCAL_NAME);
+        let (main, _) = open(&mut app, snapshot);
+        let detail = label_of(main.cx, DETAIL_ID).expect("the card gives its evidence");
+        assert!(detail.starts_with(start), "{kind}: {detail}");
+    }
 }
 
 /// A stopped machine need not have preserved its processes. The card names its provider's machine and says

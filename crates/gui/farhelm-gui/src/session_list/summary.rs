@@ -53,7 +53,7 @@ use gpui::{
 use super::age;
 use super::menu;
 use super::row::Steps;
-use super::row_marks::{self, HostMark, Locality};
+use super::row_marks::{self, HostMark};
 use super::status::{self, Ended, Live};
 use crate::assets;
 use crate::host_text::{self, HostSentence, HostText};
@@ -197,8 +197,7 @@ impl Summary {
             .or_else(|| status::ended_words(row, false).map(|ended| CardStatus::Ended(ended.kind)));
         let mut facts = Vec::new();
         let mark = HostMark::of(row, collections, None);
-        let local = mark.is_some_and(|mark| mark.locality == Locality::Local);
-        let name = (!row.host_name.is_empty()).then(|| identity::named(&row.host_name, local));
+        let name = identity::row_host_name(row, Some(collections));
         if mark.is_some() || name.is_some() {
             facts.push(Fact::Host { mark, name });
         }

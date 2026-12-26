@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use super::RenameEditor;
 use crate::actions::RENAME_SESSION_CHORD;
 use crate::focus::{self, TabReach};
+use crate::hosts::identity::LOCAL_NAME;
 use crate::layers;
 use crate::main_view::MainView;
 use crate::operations::OpKey;
@@ -750,6 +751,30 @@ fn an_ordinary_title_gets_no_escaped_line_or_body(cx: &mut TestAppContext) {
     assert_eq!(field(cx), "old", "the premise: Rename is open on a");
     assert!(node(&frame(cx), "rename-current-title").is_none());
     assert!(cx.debug_bounds("rename-body").is_none(), "no body");
+}
+
+/// R-Q7T27 and R-TNNA4: the context line tells sessions with similar titles apart by where they run, so the local host
+/// must have the name the session's details give it. Specified: the line of a session on the local host reads
+/// "Local (this machine)" before its directory, and on a remote host that calls itself `this machine` it keeps that name.
+#[gpui::test]
+fn rename_names_the_local_host_as_the_rest_of_the_app_does(cx: &mut TestAppContext) {
+    use crate::session_list::host_rail::tests::{hosts, local, remote, texts_within};
+    for (host, path) in [(1, "Local (this machine):/work"), (3, "this machine:/work")] {
+        let mut app = cx.new_app();
+        let a = session("a").cwd("/work").host(host).host_name(LOCAL_NAME);
+        let fleet = vec![
+            listing(&["a"], &[a]),
+            hosts(&[local(), remote(3, LOCAL_NAME)]),
+            preferences(&["a"], None),
+        ];
+        let (_helm, cx) = open_main(&mut app, fleet);
+        keys(cx, RENAME);
+        let drawn = texts_within(&frame(cx), "rename-session-context");
+        assert!(
+            drawn.iter().any(|text| text.text.as_ref() == path),
+            "{path}: {drawn:?}"
+        );
+    }
 }
 
 // ---- The session going away ----------------------------------------------------------------------------------------

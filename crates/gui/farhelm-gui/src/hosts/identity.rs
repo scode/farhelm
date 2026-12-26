@@ -1,6 +1,6 @@
-//! How a host is named and marked: the one home of a registered host's display name ([`display_name`], and [`named`]
-//! for a name the helm sent with a session), its identity mark, its chosen shape in its chosen color ([`host_mark`]),
-//! and what its phase is called ([`phase`]).
+//! How a host is named and marked: the one home of a registered host's display name ([`display_name`], and
+//! [`row_host_name`] for the name the helm sent with a session), its identity mark, its chosen shape in its chosen
+//! color ([`host_mark`]), and what its phase is called ([`phase`]).
 //!
 //! The rail, the Hosts panel, Add host, the launcher, and the host menu and settings read these from here, so that no
 //! area reaches into another's private module. Hosts and attention share a recipe label for session-owned
@@ -17,8 +17,9 @@ pub(crate) mod phase;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use farhelm_helm_client::Collections;
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
-use farhelm_proto::ui_channel::HostView;
+use farhelm_proto::ui_channel::{HostView, SessionRow};
 use gpui::{Pixels, Styled, Svg, svg};
 
 use crate::assets::Icon;
@@ -99,11 +100,32 @@ pub(crate) fn short_name(host: &HostView) -> HostText {
     }
 }
 
-/// [`display_name`]'s rule applied to a name the helm sent elsewhere than in the registry: `name` is the helm's name
-/// for a host, and `is_local` whether the registry places that host on the helm's own machine. The session pane's
-/// details bar names a session's host this way, from the name the helm sent with the session (the old app's
-/// `gui_host_name`), so it still names a host the registry does not list, while the local host reads the same as
-/// everywhere else. A name that only matches [`LOCAL_NAME`] on a host not known to be local stays as it is.
+/// The display name of the host `row`'s session runs on, or `None` when the helm sent no name with it; each caller has
+/// its own words for that. A surface that names a session's host in full from its row takes it from here, because the row
+/// calls the helm's own machine [`LOCAL_NAME`], and drawing that as sent would give the same computer a second name
+/// (R-TNNA4). The tunnel views (`terminal::tunnels`) and Replace's YOLO question use the registry's name for the host
+/// instead, so that a rename shows there at once.
+///
+/// The name is the row's, so a host the registry no longer lists still has one. The registry, `collections`, only says
+/// whether the host is the local one. Without a registry, or before it lists the host, the name stays as sent.
+pub(crate) fn row_host_name(
+    row: &SessionRow,
+    collections: Option<&Collections>,
+) -> Option<HostText> {
+    if row.host_name.is_empty() {
+        return None;
+    }
+    let local = collections
+        .and_then(|collections| collections.get::<HostView>(&HostView::key(row.host)))
+        .is_some_and(HostView::is_local);
+    Some(named(&row.host_name, local))
+}
+
+/// The rule [`display_name`] and [`row_host_name`] share: `name` is the helm's name for a host, and `is_local`
+/// whether the registry places that host on the helm's own machine. A name that only matches [`LOCAL_NAME`] on a host
+/// not known to be local stays as it is.
+///
+/// For a session's host use [`row_host_name`], which looks up whether the host is local.
 pub(crate) fn named(name: &str, is_local: bool) -> HostText {
     if is_local && name == LOCAL_NAME {
         HostText::from_host("Local (this machine)")
