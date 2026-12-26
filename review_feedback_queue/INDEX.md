@@ -1387,10 +1387,6 @@ consequences.
   are being copied, `read_capped` (`farhelm-helm-client/src/transfers.rs`) reports a lost connection to the helm, which
   is fine, instead of the host (`R-0GZCQ`).
 
-- [`tunnel-port-survives-lost-session-delete.md`](tunnel-port-survives-lost-session-delete.md) — Only an acknowledged
-  Delete closes a session's tunnels (`sessions.rs:4396`), so a lost or late Delete answer, or adopting a new
-  installation, leaves the Mac port open with no Close button until quit.
-
 - [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) —
   `farhelm helm checkout-config` names its settings differently from the app and does not say that checkouts are refused
   while no folder is set.

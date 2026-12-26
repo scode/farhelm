@@ -135,6 +135,9 @@ pub(crate) struct HostScript {
     /// list's length, because what the REST tests pin is the flag's journey
     /// to the reply body, not the supervisor's arithmetic.
     pub(crate) truncated: bool,
+    /// Refuse the list instead of answering it, so that the refresh fails while
+    /// the connection stays up.
+    pub(crate) list_failure: bool,
     /// The `sealed` flag that reply carries: the supervisor saying a Delete
     /// sealed it (its environment's last session went), which the helm
     /// answers by destroying the environment.
@@ -169,6 +172,7 @@ impl Default for HostScript {
             tailscale_peer: None,
             sessions: Vec::new(),
             truncated: false,
+            list_failure: false,
             sealed: false,
             peer: None,
             peer_sees_credential_files: false,
@@ -246,11 +250,12 @@ struct ListGate {
 }
 
 /// What one host's `SessionList` reply is built from: the rows and the
-/// cap flag, mirrored out of its [`HostScript`] together so an edit to
+/// flags, mirrored out of its [`HostScript`] together so an edit to
 /// either lands on the running peer at the same moment.
 struct ScriptedList {
     sessions: Vec<SessionInfo>,
     truncated: bool,
+    failure: bool,
     sealed: bool,
 }
 
@@ -259,6 +264,7 @@ impl ScriptedList {
         Arc::new(ScriptedList {
             sessions: script.sessions.clone(),
             truncated: script.truncated,
+            failure: script.list_failure,
             sealed: script.sealed,
         })
     }
@@ -567,12 +573,19 @@ impl PeerBehavior {
     }
 
     /// This host's whole session list, exactly as a real supervisor
-    /// answers: one reply, never cut. The cap and its `truncated` flag are
-    /// pinned in `manager.rs` against a scripted peer; nothing at the REST
-    /// layer depends on them, so an uncut reply keeps these tests about the
-    /// merge rather than about the drain.
+    /// answers, or its refusal ([`HostScript::list_failure`]): one reply, cut
+    /// only when the script says so ([`HostScript::truncated`]). How the drain
+    /// treats the cap is pinned in `manager.rs` against a scripted peer.
     fn list_reply(&self, gate: &ListGate, host: HostId, req_id: u64) -> ControlMsg {
         let list = gate.lists.lock().expect("list mutex").get(&host).cloned();
+        if list.as_ref().is_some_and(|l| l.failure) {
+            return ControlMsg::Error {
+                req_id,
+                kind: farhelm_proto::ErrorKind::Internal,
+                message: "the fixture refuses its session list".into(),
+                create_unaccepted: false,
+            };
+        }
         ControlMsg::SessionList {
             sealed: list.as_ref().is_some_and(|l| l.sealed),
             req_id,

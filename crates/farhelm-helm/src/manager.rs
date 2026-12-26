@@ -1095,6 +1095,21 @@ struct ActorStatus {
     /// identity-less supervisor, whose whole list lives here and vanishes
     /// with the connection, flag included.
     list_truncated: bool,
+    /// The connection ([`Self::incarnation`]) whose latest accepted list was
+    /// complete, or `None` if the latest accepted one was cut or there was none
+    /// yet. It proves that a session missing from the recorded list is gone, only
+    /// while it equals the current incarnation: see [`HostStatus::list_complete`].
+    ///
+    /// Neither of the obvious signs would do. A host without an identity
+    /// publishes an empty list as soon as it connects, before it was asked, and
+    /// `RefreshHealth::Ok` can outlive a refresh that was thrown away. Kept as a
+    /// token rather than a flag so that everything that withdraws or replaces a
+    /// connection also withdraws the proof, without having to know about it.
+    ///
+    /// Its change needs no wake of its own for the tunnel watcher. A connection's
+    /// first complete list also turns its health from `Pending` or `Failed` to `Ok`,
+    /// or clears [`Self::list_truncated`], and either one wakes the feed.
+    complete_list_of: Option<u64>,
     /// Which CONNECTION this status describes, as a token drawn from a
     /// MANAGER-WIDE counter that is never reused.
     ///
@@ -1673,6 +1688,15 @@ pub struct HostStatus {
     /// Whether this host's last successful drain hit the wire's cap — see
     /// [`ActorStatus::list_truncated`].
     pub list_truncated: bool,
+    /// Whether the latest session list that the helm accepted from the current
+    /// connection was complete. While it is not, a session missing from
+    /// [`Self::live_sessions`] or from the cache may still exist on the host. A
+    /// later failed or discarded refresh takes nothing back, and a cut list does.
+    ///
+    /// Not enough by itself to call a missing session gone. A create past the cap
+    /// pushes the oldest session out of the recorded list without a new list from
+    /// the host, so check [`Self::list_truncated`], or the cache's own word, too.
+    pub(crate) list_complete: bool,
     /// Which CONNECTION this status describes — see
     /// [`ActorStatus::incarnation`]. Read from the same borrow as everything
     /// above, so a mutation can capture it alongside the client it is about
@@ -2470,6 +2494,7 @@ impl ConnectionManager {
             incarnation: 0,
             refusal_attempt: 0,
             list_truncated: false,
+            complete_list_of: None,
             hold: None,
             parked: None,
         }));
@@ -2739,6 +2764,7 @@ impl ConnectionManager {
             dialed_peer: published.dialed_peer.clone(),
             live_sessions: published.live_sessions.clone(),
             list_truncated: published.list_truncated,
+            list_complete: published.complete_list_of == Some(published.incarnation),
             incarnation: published.incarnation,
             refusal_attempt: published.refusal_attempt,
         })
@@ -7709,6 +7735,9 @@ impl HostActor {
             let published_truncated = status.list_truncated;
             if let Some(truncated) = truncated {
                 status.list_truncated = truncated;
+                // After the incarnation settled above, so this names the
+                // connection that delivered the list.
+                status.complete_list_of = (!truncated).then_some(status.incarnation);
             }
             // A question or a fresh retry ladder can erase last_error. Keep
             // the completed attempt separate from that progress. A settled

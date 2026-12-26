@@ -1723,6 +1723,7 @@ async fn serve_with_ready(
             args.announcements_path.as_deref(),
         ) => unreachable!("announcement watcher runs until serving ends"),
         () = environment::auto_suspend::run(&state, &mut idle_checks) => unreachable!("the idle timer runs until shutdown"),
+        () = tunnels::watch(&state) => unreachable!("the tunnel watcher runs until serving ends"),
         () = requested_shutdown => Ok(())
     };
     // No expiry check may outlive the host connections it was judging.

@@ -16707,9 +16707,15 @@ mod tests {
     /// [`environment_fleet`], also returning its stand-in provider, whose one
     /// container place is the local host with a verified store claim.
     async fn container_fleet() -> (Harness, HostId, HostId, Arc<RunningContainers>) {
+        container_fleet_from(FleetBuilder::new().await).await
+    }
+
+    /// [`container_fleet`] on a builder that a test has already set up further.
+    async fn container_fleet_from(
+        builder: FleetBuilder,
+    ) -> (Harness, HostId, HostId, Arc<RunningContainers>) {
         let containers = Arc::new(RunningContainers::default());
-        let (builder, remote) = FleetBuilder::new()
-            .await
+        let (builder, remote) = builder
             .podman(Arc::clone(&containers) as Arc<dyn crate::environment::EnvironmentProvider>)
             .local(HostScript {
                 identity: Some("identity-local".to_string()),
@@ -22192,9 +22198,11 @@ mod tests {
         /// changed: the session listed, nothing destroyed. Once the answer is
         /// released, a `Deleted` stops listing the session and keeps the
         /// environment, with the reported checkout path in the notice feed.
-        /// A `Deleted` that arrives after the inner reply deadline still
-        /// gives the bell its checkout notice, even though the helm released
-        /// the host's Delete turn and provisioning lock. A timely inner
+        /// A `Deleted` that arrives after the inner reply deadline ends the
+        /// same way, with or without a checkout notice, even though the helm
+        /// released the host's Delete turn and provisioning lock: the session
+        /// is no longer listed, its tunnel's port is closed, and a notice
+        /// reaches the bell (R-05VEM). A timely inner
         /// `Sealed` shows the host as being deleted during destruction.
         #[farhelm_testtrace::test]
         async fn an_environment_delete_answers_at_the_bound_and_its_late_answer_lands() {
@@ -22207,8 +22215,15 @@ mod tests {
                     Answer::DeletedWithNotice(CHECKOUT_NOTICE),
                     true,
                 ),
+                (
+                    "Deleted without a notice after inner deadline",
+                    Answer::Deleted(1),
+                    true,
+                ),
             ] {
-                let (h, _, _, containers) = container_fleet().await;
+                let opener: crate::LinkOpener = Arc::new(|_| Ok(()));
+                let (h, _, _, containers) =
+                    container_fleet_from(FleetBuilder::new().await.link_opener(opener)).await;
                 let destruction = hold_destruction(&containers);
                 let release = Arc::new(tokio::sync::Notify::new());
                 let (client_side, peer) = tokio::io::duplex(64 * 1024);
@@ -22221,6 +22236,18 @@ mod tests {
                     vec![session("one", 50), session("two", 51)],
                 )
                 .await;
+                h.store
+                    .update_preferences(crate::store::PreferencePatch {
+                        tunnel_consent: Some(Some(true)),
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+                let key = SessionKey::new(owned, "one");
+                let tunnel = crate::tunnels::open_url(&h.state, &key, "http://localhost:3000/")
+                    .await
+                    .unwrap()
+                    .tunnel;
 
                 tokio::time::pause();
                 let started = tokio::time::Instant::now();
@@ -22266,13 +22293,20 @@ mod tests {
                     await_unregistered(&h, owned).await;
                     assert_eq!(destroys(&containers), 1, "{label}: destroyed exactly once");
                 } else {
-                    // The expired waiter only receives notices. The real
-                    // supervisor refreshes the list through its own hint.
-                    if !expired {
-                        await_unlisted(&h, owned, "one").await;
-                    }
+                    // The scripted list still holds the session and is not
+                    // asked again, so only the answer itself can end it here.
+                    await_unlisted(&h, owned, "one").await;
+                    assert!(h.state.tunnels.list(&key).is_empty(), "{label}");
+                    let port = (std::net::Ipv4Addr::LOCALHOST, tunnel.local_port);
+                    assert!(
+                        tokio::net::TcpStream::connect(port).await.is_err(),
+                        "{label}: the tunnel's port is closed"
+                    );
                     assert!(registered(&h, owned).await, "the environment stays");
                     assert_eq!(destroys(&containers), 0);
+                    if let Answer::Deleted(_) = late {
+                        continue;
+                    }
                     poll_until(
                         || async {
                             let notices = h.store.notices().await.unwrap().notices;

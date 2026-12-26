@@ -4753,14 +4753,19 @@ async fn delete_session_teardown(
 /// from the window. Replace uses the same tail after inheriting its pin.
 /// Tunnel cancellation is awaited before cache forgetting, under the creation
 /// gate, so successful teardown cannot leave a newly published listener behind.
+/// Closing a tunnel wakes the feed by itself: a late answer can find the session
+/// already dropped from the cache, and forgetting it then wakes nobody.
 async fn forget_deleted_session(state: &AppState, claim: &manager::SessionClaim, id: &str) {
     // Creation and cache forgetting are one local transaction: a create cannot
     // publish after deletion closed the old listener but before ownership vanishes.
     let _tunnel_mutation = state.tunnels.mutation.lock().await;
-    state
+    if state
         .tunnels
         .close_session_locked(&store::SessionKey::new(claim.host, id))
-        .await;
+        .await
+    {
+        state.manager.events().bump();
+    }
     // The completed delete's claim owns this cleanup even if another host
     // now reports the same bare ID. Never resolve fleet ownership again here.
     let key = store::SessionKey::new(claim.host, id);
