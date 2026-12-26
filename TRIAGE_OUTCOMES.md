@@ -1,16 +1,5 @@
 # Triage outcomes
 
-## dialogs-hide-that-more-follows.md
-
-- Outcome: `discard`
-- Assessment: Partly verified. Scrollable bodies have no cue. A bulk deletion title warns of whole environments but the
-  target list may be below the fold. Frequency at ordinary sizes is unknown. Exceptional sizes alone would be filtered.
-  No runtime reproduction.
-- Decision: “Should Farhelm tell screen reader users when it’s their turn, and show when there’s more to read?” settled
-  three reports on 2026-12-26. The maintainer chose “Drop these reports”. Remove this report without changing Farhelm.
-- Completion criteria: Remove only the report and its index entry. No code, specification or follow-up task.
-- Execution: planned in `plans/queue/close-dialog-scroll.md`
-
 ## permission-request-cut-off-unmarked.md
 
 - Outcome: `discard`
