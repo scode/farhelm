@@ -36,8 +36,8 @@ The header, menus, cards and Delete shortcut share session action availability w
 **Attention signals**
 
 - R-0Y33Y: Report interaction only in the active window while the open row reads as waiting. Count key-downs inside the
-  pane, including fresh dictation presses but ignoring swallowed dictation repeats, and pointer presses and wheel steps
-  over the pane's own last-drawn hitbox.
+  pane, including fresh presses taken by dictation or the guard after a menu closes itself (R-REG31), and pointer
+  presses and wheel steps over the pane's own last-drawn hitbox. Ignore swallowed repeats.
 - R-11XY6: Interaction signals are throttled per session to one per two seconds on a trailing edge, so a withdrawal is
   delayed but not swallowed (it is dropped only once the session no longer reads as waiting).
 
@@ -97,7 +97,12 @@ The pane's key listener never sees a key the dictation shortcut consumes or a lo
 through the same throttle when dictation handles them, including Escape to cancel. Ignore swallowed repeats. Check the
 pane's key context at the press. Cancelling a recording from the sidebar says nothing about attention inside the pane.
 
+The interceptor also reports a fresh Enter or Escape the guard takes after a menu closes itself (R-B6QNX). The press
+counts once for attention (R-8XZ82) even though the program never sees it. Neither a held repeat nor a second Escape
+swallowed after the user dismissed a menu gives new evidence.
+
 enforced_by: test:interaction_tests.rs::acting_inside_a_waiting_open_session_tells_the_helm,
+test:interaction_tests.rs::auto_close_reports_only_fresh_presses_in_a_waiting_pane,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::panning_a_reply_table_counts_as_attending_to_the_session,
 test:tests.rs::voice_keys_report_attention_only_inside_the_waiting_pane,
 test:interaction_tests.rs::no_interaction_signal_outside_a_waiting_session_or_an_active_window, review

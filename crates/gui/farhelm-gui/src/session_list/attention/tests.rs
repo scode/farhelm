@@ -1735,6 +1735,50 @@ fn details_opens_hosts_at_the_host_with_its_toggle_focused(cx: &mut TestAppConte
     assert!(in_view(cx, "host-menu-toggle-41"));
 }
 
+/// Both menus sit below the attention list. A new problem or a disappearing one closes them and guards the program
+/// behind them. A progress tick leaves the user in control, including the Enter right after dismissing the menu.
+#[gpui::test]
+fn a_changed_attention_list_guards_the_session_below(cx: &mut TestAppContext) {
+    let listed = [remote(5, "busy", connected())];
+    let mut state =
+        crate::session_list::menu_tests::snapshot(&[(session("a"), 0), (session("b"), 0)], false);
+    state.extend([hosts(&listed), progress(&[setup_run(5, 0)])]);
+    let mut main = test_support::open_main(cx, state);
+    main.terminal_live();
+    let terminal = test_support::focused_handle(main.cx);
+    main.cx
+        .update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    test_support::click(main.cx, "session-menu-b");
+    assert!(any_open(main.cx));
+    push_run(&mut main.helm, setup_run(5, 1), main.cx);
+    assert!(any_open(main.cx));
+    test_support::keys(main.cx, "escape escape enter");
+    assert!(test_support::terminal_focused(main.cx));
+    assert_eq!(main.program_input(), 1);
+
+    test_support::click(main.cx, "session-menu-b");
+    assert!(any_open(main.cx));
+    let mut grown = listed.to_vec();
+    grown.push(remote(9, "down", unreachable()));
+    push_hosts(&mut main.helm, &grown, &[], main.cx);
+    main.assert_menu_guard();
+
+    let at = test_support::center(main.cx, "session-row-b");
+    main.cx.simulate_click(
+        at,
+        Modifiers {
+            control: true,
+            ..Modifiers::default()
+        },
+    );
+    test_support::settle(main.cx);
+    test_support::request_focus(main.cx, &terminal);
+    test_support::click(main.cx, MENU_TOGGLE_ID);
+    assert!(drawn(main.cx, MENU_ID));
+    push_hosts(&mut main.helm, &listed, &[9], main.cx);
+    main.assert_menu_guard();
+}
+
 /// Why this matters: the list sits above the sessions, so a row coming or going moves every session menu's button,
 /// while progress repaints in place (R-M37S7: changes in what it draws close the session menus below it, while a
 /// progress tick does not; old cases "progress-only publications preserve an open session menu", "attention insertion
