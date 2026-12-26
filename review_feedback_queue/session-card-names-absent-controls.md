@@ -20,11 +20,11 @@ The card (`crates/gui/farhelm-gui/src/session_pane/unavailable.rs`, drawing code
 Sign in, and Open Host settings, the last for a changed identity on an editable SSH host only (`fixed_in_settings`,
 `crates/gui/farhelm-gui/src/hosts/identity/phase.rs`, line 674).
 
-One further sentence of this kind, for a failed deletion, is already queued as
-`deletion-failed-card-names-missing-retry.md` and is not repeated here. The plan
-`plans/queue/host-settings-keep-edits.md` (PR 2) rewords the identity and duplicate advice but keeps "from this host's
-menu". R-9BKQW lists messages that get a button and names only the changed identity here; it doesn't say that the others
-are fine without one.
+One further sentence of this kind, for a failed deletion of a session's own sandbox or container, was fixed by the plan
+`session-pane-cards-offer-help`. For a sandbox or container that stands on its own in Hosts, the card still says "Choose
+Retry to try deleting it again". The plan `plans/queue/host-settings-keep-edits.md` (PR 2) rewords the identity and
+duplicate advice but keeps "from this host's menu". R-9BKQW lists messages that get a button and names only the changed
+identity here; it doesn't say that the others are fine without one.
 
 A fix: give the card one button that opens Hosts at this host whenever the remedy names something there, and name the
 place in every such sentence. Confidence: confirmed from source.

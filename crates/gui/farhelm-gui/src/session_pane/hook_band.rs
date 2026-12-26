@@ -163,7 +163,11 @@ pub(super) fn draw(
     let dismiss = Button::new(
         "hook-setup-band-dismiss",
         "Don't show again",
-        HoverHelp::tooltip("Don't show this reminder again for this agent").below(),
+        HoverHelp::tooltip(
+            "Hide this hint and the session launcher's setup prompt for this agent. \
+             You can turn them back on in Settings.",
+        )
+        .below(),
         Role::Button,
     )
     .tier(Tier::Neutral)
@@ -205,7 +209,7 @@ pub(super) fn draw(
         trust_band::strip(ID, palette)
             .child(trust_band::copy(
                 "hook-setup-band-copy",
-                "Farhelm couldn't track this session's conversation automatically. ",
+                "Conversation tracking isn't turned on for this session. ",
                 "Restart won't be available until Farhelm knows which conversation to resume.",
                 palette,
             ))
@@ -241,6 +245,7 @@ mod tests {
 
     use super::ID;
     use crate::session;
+    use crate::session_list::host_rail::tests::hover_help;
     use crate::session_list::menu_tests::{push, snapshot};
     use crate::session_list::tests::session;
     use crate::test_support::{click, frame, open_main, settle};
@@ -254,7 +259,9 @@ mod tests {
 
     /// The hint is bound to a run's missing setup while it waits for a capture. A pushed capture closes the
     /// occurrence, even after a local dismissal. A failed install leaves the session usable and has no hint.
-    /// The visible explanation is also the value provided to screen readers for announcements.
+    /// The visible explanation is also the value provided to screen readers for announcements. It says that tracking is
+    /// off, since nothing failed, and "Don't show again" says that it also ends the prompt at launch (R-DWXAQ): both
+    /// follow one saved preference, so a user must not lose the prompt without being told.
     #[gpui::test]
     fn hook_setup_hint_follows_the_reported_run_without_a_settings_read(cx: &mut TestAppContext) {
         let grok = session("a").grok_agent("grok-build");
@@ -274,8 +281,15 @@ mod tests {
         assert_eq!(
             copy.value.as_deref(),
             Some(
-                "Farhelm couldn't track this session's conversation automatically. \
+                "Conversation tracking isn't turned on for this session. \
                   Restart won't be available until Farhelm knows which conversation to resume."
+            )
+        );
+        assert_eq!(
+            hover_help(main.cx, "hook-setup-band-dismiss").as_deref(),
+            Some(
+                "Hide this hint and the session launcher's setup prompt for this agent. \
+                 You can turn them back on in Settings."
             )
         );
         assert!(

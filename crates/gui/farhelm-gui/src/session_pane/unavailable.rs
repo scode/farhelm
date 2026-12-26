@@ -21,12 +21,15 @@
 //!   stylesheet hid the terminal's banner and reconnect surface under it: "Session unavailable — reconnecting" under a
 //!   card that already says why would only say it twice.
 //! - **What it says** ([`Notice`]): the heading names the cause in the session list's own words (`status::cause`), so
-//!   the row and the card cannot disagree on it; under it the explanation, which is the host's remedy where waiting
-//!   will not help and otherwise says what is known: that the host isn't responding and Farhelm keeps trying, that it
-//!   isn't connected, that it is suspended or changing, or that it is being deleted; then the smaller diagnostics, the
-//!   host's evidence line from the Hosts panel. For a failed sign-in this includes SSH's own error when available. The
-//!   remedy and the evidence come from the host's phase lines (`hosts::identity::phase`), so the card and the host's
-//!   row say the same thing.
+//!   the row and the card cannot disagree on it, except that after a failed deletion it says "delete failed", as Hosts
+//!   does, where the row still says that the host is being deleted; under it the explanation, which is the host's
+//!   remedy where waiting will not help and otherwise says what is known: that the host isn't responding and Farhelm
+//!   keeps trying, that it isn't connected, that it is suspended or changing, or that it is being deleted; then the
+//!   smaller diagnostics, the host's evidence line from the Hosts panel. For a failed sign-in this includes SSH's own
+//!   error when available. The remedy and the evidence come from the host's phase lines (`hosts::identity::phase`), so
+//!   the card and the host's row say the same thing. A session's own environment is the exception while it is
+//!   suspended, starting or being deleted: the card then uses the provider's words (`environment_ui`). After a failed
+//!   deletion they send the reader to Hosts, where Retry is (R-4S0RT).
 //! - **It claims nothing about the session beyond its last status.** Nobody can ask the host whether the session still
 //!   runs there, and the row may have been listed long after its session ended. So the card says that the session was
 //!   running when last seen, or that it will continue, only where that last status was a live one
@@ -150,7 +153,8 @@ pub(crate) fn shows(key: &str, cx: &App) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Notice {
     /// The session list's cause, as its row names it (`status::cause`): "Waiting for supervisor", say; or the card's
-    /// own for a session's environment ("Suspended", "Starting environment", the old card's).
+    /// own for a failed deletion ("Delete failed") and for a session's environment ("Suspended", "Starting environment",
+    /// the old card's).
     pub(crate) cause: &'static str,
     pub(crate) explanation: HostSentence,
     pub(crate) detail: Option<HostSentence>,
@@ -241,7 +245,16 @@ pub(crate) fn notice<'a>(
     twin: impl Fn(i64) -> Option<&'a HostView>,
     zone: Zone,
 ) -> Notice {
-    let cause = status::cause(lookup);
+    let cause = match lookup {
+        // The row's cause says that the host is being deleted, which the explanation of a failed deletion would
+        // contradict right below it. The heading takes the words Hosts has for that phase, "Delete failed".
+        HostLookup::Known(host)
+            if matches!(host.state, HostStateView::Deleting { failure: Some(_) }) =>
+        {
+            phase::words(&host.state)
+        }
+        _ => status::cause(lookup),
+    };
     let live = last.is_live();
     let host_name = host_name.filter(|name| !name.raw().trim().is_empty());
     let named = |line: HostSentence, inside: bool| match host_name {
@@ -371,7 +384,8 @@ pub(crate) fn notice<'a>(
 
 /// The changes to an unavailable notice for a session's own environment, including which offers Resume and what
 /// the card says while the environment is suspended, starting or being deleted. A stale cached row can still be
-/// visible during deletion, so its card must describe that phase.
+/// visible during deletion, so its card must describe that phase, including a deletion that failed: its Retry is in
+/// Hosts (R-4S0RT) and not on this card, so the sentence written for the Hosts panel would name a button that isn't here.
 fn environment_notice(mut notice: Notice, host: &HostView) -> Notice {
     let environment = Environment::of_host(host).map(|environment| environment.ui);
     notice.resume = crate::hosts::offers::resumable(&host.state).then_some(Offer {
@@ -398,6 +412,10 @@ fn environment_notice(mut notice: Notice, host: &HostView) -> Notice {
             explanation: HostSentence::new(EXPLANATION_ID)
                 .text(ui.session_deleting_help(false))
                 .text("."),
+            ..notice
+        },
+        HostStateView::Deleting { failure: Some(_) } => Notice {
+            explanation: HostSentence::new(EXPLANATION_ID).text(ui.session_deleting_help(true)),
             ..notice
         },
         _ => notice,
