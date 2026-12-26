@@ -83673,3 +83673,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   2 and 3 to the plan and finding that fix those defects. About 12 lines, tests included.
 - Execution: Fixed as decided. Change `xqyvzvuy`, bookmark `plan/keep-typed-messages/06-keep-undelivered`,
   [#6773](https://github.com/scode/farhelm/pull/6773/changes).
+
+## recalled-agent-clear-runs-farhelm-clear.md
+
+- Outcome: `fix spec+code`
+- Assessment: You pick the agent's own /clear from the menu, cancel with Ctrl+C, then bring the line back with Up and
+  press Enter. Farhelm's /clear runs instead. Partly correct: the box says /clear and that runs. No agent offering its
+  own /clear was checked. Checked on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: Looks like
+  `other`.
+- Decision: One question settled 7 findings: "Are these seven acceptable as they are, and should Farhelm's rules say
+  so?" The maintainer chose "Accept six, fix the outdated approval" on 2026-12-24: Six stay as they are, with the reason
+  written into the rules. For the last one (an outdated approval after an update), Farhelm withholds Allow when an older
+  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-51AQN. Replaced later on
+  2026-12-24, when the maintainer approved the redesign in `efforts/direct-agent-slash-and-clear.md`: a draft now
+  records which command was picked, which covers this case without extra work, so it is fixed instead of accepted.
+- Completion criteria: The agent's own `/clear`, picked, set aside with Ctrl+C and brought back with Up, runs as the
+  agent's. Covered by a test. The rule states the behavior.
+- Execution: change `yqtnlzqrpyuswtmmolprvkvsylnuyqxn`, bookmark `plan/slash-menu-keeps-the-pick/01-what-a-draft-is`,
+  [#6812](https://github.com/scode/farhelm/pull/6812/changes).

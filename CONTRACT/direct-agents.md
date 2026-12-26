@@ -143,16 +143,17 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   Labels and controls keep the size of the app's controls (detail). The surface counts as an open terminal for the text
   size shortcut.
 - R-QHC43: Typing `/` at the start of a single-line prompt opens a non-focusing menu above the editor and ask bar with
-  built-ins (`/clear`, `/model`, `/effort`) and agent commands (navigation, `/model`/`/effort` in detail), visibly and
-  accessibly distinguished by origin (Farhelm's mark vs. the session's harness mark, quiet section headers,
-  truncation-safe origin labels, and screen-reader origin prefixes); on duplicate names such as `/clear`, Farhelm's
-  built-in always lists first and runs on a typed name plus Enter unless an agent command was explicitly picked,
-  completed, or recalled. Farhelm's `/clear` starts a fresh conversation only when the agent is ready and idle, no
-  message waits and the connected conversation has been on screen. Opening one removes the old conversation's
-  undelivered messages from Up (R-ATSYP). Otherwise it changes nothing, keeps the draft where the app can tell, and says
-  what is in the way. The app can ask for a clear after Escape targeted a message on its way (the host still checks). If
-  a reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). A strip on the editor's top edge
-  shows the settings the agent reports, as Model, Effort and Permissions, and never what the launch asked for (detail).
+  built-ins (`/clear`, `/model`, `/effort`) and agent commands (excluded names, Escape, fragment reopening and setting
+  choices in detail), visibly and accessibly distinguished by origin (Farhelm's mark vs. the session's harness mark,
+  quiet section headers, truncation-safe origin labels, and screen-reader origin prefixes); on duplicate names such as
+  `/clear`, Farhelm's built-in always lists first and runs on a typed name plus Enter unless an agent command was
+  explicitly picked, completed or recalled. A picked agent command or choice the agent isn't listing is refused, never
+  replaced. Farhelm's `/clear` starts a fresh conversation only when the agent is ready and idle, no message waits and
+  the connected conversation has been on screen. Opening one removes the old conversation's undelivered messages from Up
+  (R-ATSYP). Otherwise it changes nothing, keeps the draft where the app can tell, and says what is in the way. The app
+  can ask for a clear after Escape targeted a message on its way (the host still checks). If a reconnect leaves delivery
+  uncertain, say so and keep the text under Up (R-A70GF). The prompt strip shows a pill naming a pick when the menu
+  isn't drawn. Its Model, Effort and Permissions are what the agent reports, never what the launch asked for (detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) shows the last available context reading for
   this run, conversation and model on the prompt strip, even when idle or waiting for an answer (resets and size limits
   in detail). Use spare space only, dropping the eight segments before the percentage (rounding in detail). Use dim fill
@@ -960,7 +961,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_shows_th
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
-review
+test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::a_returned_draft_discloses_hidden_arguments, review
 
 ### R-Q52B9: The surface follows the terminal text size
 
@@ -994,15 +995,21 @@ get or may not have got (R-ATSYP). A refused or failed clear that opens nothing 
 command on a guess. Uploaded files stay on the host, and chips still in the editor stay there. If a reconnect leaves a
 message's fate unknown, the app says so and keeps its text under Up (R-A70GF).
 
+An agent command whose name holds a space, a control character or an invisible or direction-changing character isn't
+listed. It can still be typed, as far as its characters can be (accepted gap).
+
 In the menu, Up and Down move the highlight, Tab completes the highlighted command or choice into the editor, and Enter
-runs it. Esc closes the menu without clearing the draft or cancelling a turn. During voice dictation, Esc cancels
+runs it. Esc closes the menu without clearing the draft or cancelling a turn. Esc gives up a pick only if Tab didn't
+write it into the draft. Any other close keeps the pick, even when the draft is brought back later. If the agent isn't
+listing the picked agent command or choice, Enter says so and sends nothing. During voice dictation, Esc cancels
 dictation and leaves the menu open (R-Y35VV).
 
-The prompt strip on the editor's top edge shows the settings the agent reports now, in the order **Model**, **Effort**,
-**Permissions**, each under that word. One the agent doesn't report is left out with its separator. What the launch
-asked for never stands in for it, and the permissions are never inferred from the session's shield. The agent's mode
-counts as **Permissions** only where its modes are about permissions. A harness whose modes mean something else has to
-say what they are through its adapter. The strip only shows. Nothing on it is a button or a Tab stop.
+While the draft is a picked command and the menu isn't drawn, the strip on the editor's top edge starts with a pill
+naming the command and whose it is. The strip shows the settings the agent reports now, in the order **Model**,
+**Effort**, **Permissions**, each under that word. One the agent doesn't report is left out with its separator. What the
+launch asked for never stands in for it, and the permissions are never inferred from the session's shield. The agent's
+mode counts as **Permissions** only where its modes are about permissions. A harness whose modes mean something else has
+to say what they are through its adapter. The strip only shows. Nothing on it is a button or a Tab stop.
 
 On one row each label stands before its value. In a pane 430 px wide or less, or where the settings don't fit on one
 row, each label goes above its value, in the same order. A label is never cut, since `Default` alone doesn't say which
@@ -1011,27 +1018,31 @@ editor's place, or the agent takes no more prompts, the same strip stands once a
 
 `/model` and `/effort` change the session's advertised configuration options. While a form waits for the user, they and
 a mode change are refused with that reason: the agent could drop what it was doing and leave the user answering nobody.
-An unrecognized `/command` submitted with `Enter` is forwarded as a normal prompt. An accepted `/model` or `/effort`
-choice persists for that session across `/clear` and plain Restart (including after a host reboot, where no live agent
-process remains) while the new or restarted conversation still offers that choice; if it does not, Farhelm warns, leaves
-the agent's own setting in place, and updates the persisted choice to what the agent kept. Replace, Replace with, Clone,
-and launcher defaults still use the session's original launch settings, never mid-session `/model` or `/effort` choices.
-Restart with opens on the session's launch settings and, when submitted, clears any persisted `/model` or `/effort`
-choices.
+An unrecognized `/command` submitted with `Enter` goes to the agent as a normal prompt, except that Enter over a typed
+part of a command whose menu went away without Escape reopens it where there is room and no form waits (R-51AQN). An
+accepted `/model` or `/effort` choice persists for that session across `/clear` and plain Restart (including after a
+host reboot, where no live agent process remains) while the new or restarted conversation still offers that choice; if
+it does not, Farhelm warns, leaves the agent's own setting in place, and updates the persisted choice to what the agent
+kept. Replace, Replace with, Clone, and launcher defaults still use the session's original launch settings, never
+mid-session `/model` or `/effort` choices. Restart with opens on the session's launch settings and, when submitted,
+clears any persisted `/model` or `/effort` choices.
 
 The command menu separates Farhelm's built-in commands from commands the agent advertises with quiet section headers,
 Farhelm's mark versus the session's harness mark, truncation-safe origin pills that stay visible even when long command
 descriptions clip, and screen-reader origin prefixes. When an agent advertises a command sharing a built-in's name (such
 as `/clear`), Farhelm's built-in always lists first and is highlighted by default, so typing the name and pressing Enter
-(with the menu open or closed) runs Farhelm's built-in; explicitly picking, Tab-completing, or recalling the agent's
-command keeps it as an agent prompt.
+(with the menu open or closed) runs Farhelm's built-in. Picking the agent's command runs only that command. A submitted
+prompt that comes back stays a message until its first word is edited (R-51AQN).
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_steps_over_a_prompt_already_asked_to_stop,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::agent_names_with_spaces_or_hidden_characters_are_not_listed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::a_pick_waits_for_the_agent_to_list_it_again,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::enter_reopens_a_partial_command_after_an_outside_press,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_the_host_refuses_comes_back,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_agent_clear_described_as_farhelms_is_told_apart_by_its_origin,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises,

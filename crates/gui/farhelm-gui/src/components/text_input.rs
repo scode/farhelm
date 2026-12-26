@@ -491,8 +491,9 @@ pub(crate) const GROWING_MAX_ROWS: usize = 12;
 /// submission reads or clears it. They also share how many of the state's subscriptions are kept, since a state takes
 /// only one at a time ([`TextInputState::subscribe`]), the field's paste revision ([`PasteTarget`]) and the one
 /// handed-back Paste the field's interceptor lets through to Kit, named by the revision it was handed back at
-/// ([`PasteTarget::paste_via_kit`]). The last flag is the pending reveal shared by all edits before the next draw
-/// (`request_edit_reveal`).
+/// ([`PasteTarget::paste_via_kit`]). The last two fields hold the pending reveal shared by all edits before the
+/// next draw (`request_edit_reveal`) and whether Kit is reporting a programmatic completion
+/// ([`TextInputState::subscribe_composer_edits`]).
 #[derive(Clone)]
 pub struct TextInputState(
     Field,
@@ -502,6 +503,7 @@ pub struct TextInputState(
     Rc<Cell<usize>>,
     Rc<Cell<u64>>,
     Rc<Cell<Option<u64>>>,
+    Rc<Cell<bool>>,
     Rc<Cell<bool>>,
 );
 
@@ -522,13 +524,6 @@ pub(crate) struct PasteTarget {
 }
 
 impl PasteTarget {
-    /// The active selection the paste replaces, as a UTF-8 byte range of the text as it stood when the user pasted
-    /// (empty at the caret). While the target holds, it is also the active selection Kit's paste replaces once the
-    /// paste is handed back ([`PasteTarget::paste_via_kit`]).
-    pub(crate) fn selection(&self) -> &std::ops::Range<usize> {
-        &self.selection
-    }
-
     /// Whether text for this paste would still land: the field is editable and focused, no input method is composing
     /// in it, and nothing has edited it, moved its selection or superseded the paste since. An owner that is about to
     /// close the field asks this first, to tell a paste the closing cuts off from one the user had already given up
@@ -668,6 +663,7 @@ impl TextInputState {
             revision,
             Rc::new(Cell::new(None)),
             reveal,
+            Rc::new(Cell::new(false)),
         )
     }
 
@@ -839,9 +835,8 @@ impl TextInputState {
         }
     }
 
-    /// The active selection as a UTF-8 byte range of [`Self::text`], empty at the caret. Read before an edit lands
-    /// (a paste's target, [`PasteTarget::selection`]), it says which part of the text the edit replaces, which the
-    /// text before and after cannot: pasting the very characters a selection holds leaves the text unchanged.
+    /// The active selection as a UTF-8 byte range of [`Self::text`], empty at the caret. A pending paste checks
+    /// this range again before handing the text back to Kit ([`PasteTarget::holds`]).
     pub(crate) fn selected_range(&self, cx: &App) -> std::ops::Range<usize> {
         match &self.0 {
             Field::Line(input) => input.read(cx).selected_range(),
@@ -949,6 +944,10 @@ impl TextInputState {
     /// [`TextInputEvent::Changed`], since its owner (the slash-command menu) treats a change event as the user editing,
     /// which would drop the very pick the completion made (R-51AQN).
     ///
+    /// In the composer an append must undo as an edit of the suffix alone. Undoing a voice preamble appended
+    /// to a message reading `/clear` would otherwise report a replacement of the first word and make Enter
+    /// run Farhelm's command (R-51AQN).
+    ///
     /// Not [`Self::set_text`], which suits a restored draft: that goes through Kit's `set_value`, which clears the
     /// whole undo history (even when the text did not change, as for `/clear` and Tab, so the user's next Undo did
     /// nothing at all), and Kit's multi-line fields put the caret at the start there, which would send the next
@@ -961,8 +960,9 @@ impl TextInputState {
     ) {
         self.7.set(false);
         let text: SharedString = text.into();
-        if self.text(cx) != text {
-            // Kit's `replace_all` records an undo step but emits its change event. GPUI delivers the event once the
+        let before = self.text(cx);
+        if before != text {
+            // Kit's `replace_all` and `insert` record an undo step and emit a change event. GPUI delivers it once the
             // update in progress finishes, and the subscription drops it there because it reports the text recorded as
             // last seen. That record is taken from the field after the replacement, not from `text`: a single-line
             // field strips line breaks, so the two can differ.
@@ -970,8 +970,28 @@ impl TextInputState {
                 Field::Line(input) => {
                     input.update(cx, |state, cx| state.replace_all(text, window, cx))
                 }
-                Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                Field::Row(area) | Field::Area(area) => {
                     area.update(cx, |state, cx| state.replace_all(text, window, cx))
+                }
+                Field::Composer(area) => {
+                    // The composer counts even replacements with the same bytes. GPUI delivers effects in order,
+                    // so bracket just this replacement's events, leaving any user edits queued around it alone.
+                    let begin = self.8.clone();
+                    let end = self.8.clone();
+                    cx.defer(move |_| begin.set(true));
+                    area.update(cx, |state, cx| {
+                        if let Some(suffix) = text.strip_prefix(&*before) {
+                            // Capture all original selections before moving to the end. Undo restores them,
+                            // and an append with several cursors still inserts just one copy.
+                            state.begin_undo_group();
+                            state.set_selected_range(before.len()..before.len(), cx);
+                            state.insert(suffix.to_owned(), window, cx);
+                            state.end_undo_group();
+                        } else {
+                            state.replace_all(text, window, cx);
+                        }
+                    });
+                    cx.defer(move |_| end.set(false));
                 }
             }
             self.1.replace(self.text(cx));
@@ -1127,6 +1147,51 @@ impl TextInputState {
                 area.update(cx, |state, cx| state.set_placeholder(text, window, cx))
             }
         }
+    }
+
+    /// Report each user edit to the composer, even a paste of exactly the selected text (R-51AQN).
+    /// The earliest byte edited across all cursors tells the caller whether a replacement touched a name.
+    /// A clipboard read that Kit drops has no edits. The ordinary [`TextInputEvent::Changed`] drops equal
+    /// replacements too, so use this in its place and keep [`Self::subscribe`] for Enter.
+    pub(crate) fn subscribe_composer_edits<V: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        on_edit: impl Fn(&mut V, Option<usize>, &mut Window, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        let Field::Composer(area) = &self.0 else {
+            return Subscription::new(|| {});
+        };
+        // Kit reports a committed composition as a replacement of the entire document. Let the owner compare
+        // the text in that case. Taking byte zero literally would turn an argument edit into a command edit.
+        let composing = Rc::new(Cell::new(false));
+        let marked = composing.clone();
+        let observe = cx.observe(area, move |_, area, cx| {
+            marked.set(area.read(cx).is_composing());
+        });
+        let completing = self.8.clone();
+        let edits = cx.subscribe_in(
+            area,
+            window,
+            move |view, _, event: &input::InputEditsEvent, window, cx| {
+                if completing.get() {
+                    return;
+                }
+                let first = event
+                    .edits()
+                    .iter()
+                    .map(|(edit, _)| edit)
+                    .filter(|edit| {
+                        edit.old_end_byte != edit.start_byte || edit.new_end_byte != edit.start_byte
+                    })
+                    .map(|edit| edit.start_byte)
+                    .min();
+                if let Some(first) = first {
+                    on_edit(view, (!composing.get()).then_some(first), window, cx);
+                }
+            },
+        );
+        Subscription::join(observe, edits)
     }
 
     /// Call `on_event` for what happens in this input, for as long as the returned subscription is kept: the view that

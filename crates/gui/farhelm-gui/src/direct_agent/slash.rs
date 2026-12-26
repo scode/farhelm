@@ -1,33 +1,14 @@
 //! The slash-command menu: what typing `/` at the start of a one-line prompt offers, and what each command does
 //! (R-QHC43, R-51AQN).
 //!
-//! ## The draft is the state
+//! The draft carries its meaning ([`DraftKind`]). The editor can show the same `/clear`
+//! for a built-in, an agent command and a recalled message. Only the first may clear
+//! the conversation. Picking a row records it even when the draft is still a fragment.
 //!
-//! What the menu shows is derived from the editor's text alone, every time it is drawn ([`query`]), never kept as a
-//! stage of its own: `/`, `/mo` or `/model` list the commands, built-ins first (`/clear`, `/model`, `/effort`) and then
-//! the ones the agent advertises, filtered by what follows the slash; `/model ` or `/effort ` with a space, optionally
-//! followed by more text, lists that setting's advertised choices in the same menu, the active one marked. So
-//! Backspace, undo, a paste or a draft restored from an earlier view can never leave the menu showing something the
-//! text does not say. The only state besides the text is whether the menu is open, which row is highlighted, whether
-//! the user dismissed it, a pick it lost when it closed otherwise ([`LostPick`]), and which agent command name Farhelm
-//! last wrote into the draft (Tab's completion, or the leading name of a recalled or put-back prompt) while the draft
-//! still holds it ([`Slash`], [`Completed`]).
-//!
-//! The arrows are the one exception to reading the rows afresh: they step over the rows the user was last shown for
-//! this draft ([`Frames`]), not the rows as the agent advertises them now. The agent can withdraw a row between a
-//! frame going up and the next key, and GPUI draws a dirty frame to dispatch a key before anyone sees it (R-TS3VJ), so
-//! stepping over the live rows could move the highlight onto a row the user never saw there, Farhelm's `/clear`
-//! included. An arrow's pick the agent withdraws before any shown frame has drawn it highlighted (already gone at the
-//! key, or gone just after) stays the pick, withdrawn, and Enter refuses it rather than reading the draft
-//! ([`Slash::unseen_pick`], R-51AQN): the user pressed the arrow to reach a command, never to send the filter they
-//! typed, and never saw where it landed.
-//!
-//! The highlight the user did not choose (the default for the draft) is also held to what was shown: the wheel scrolls
-//! the list without moving it, so Enter runs it and Tab completes it only while its row is wholly in view, both in the
-//! last frame shown and in the frame drawn for the key ([`Frame`], [`Slash::in_view`]). A row the user chose (the
-//! arrows, Tab onto an agent command or a choice, a recalled prompt's own name) is their explicit pick, run scrolled
-//! out of view too (R-51AQN; for the arrows, R-P2EH0). Tab onto a built-in keeps no pick, so what the menu then
-//! highlights is a default again.
+//! The menu reads the live rows for its query. An arrow steps over the ones the user
+//! saw ([`Frames`]), including a row withdrawn just before the key. Enter refuses
+//! that pick until the agent lists it again. For an automatic highlight the wheel
+//! can scroll offscreen, Enter and Tab first check [`Slash::in_view`].
 //!
 //! A click is held to what was shown more strictly, since it goes by place: it runs a row only if the rows have not
 //! moved, nor the menu been hidden, in any frame drawn since the one on screen ([`Slash::press`],
@@ -38,13 +19,8 @@
 //! A row the user runs (Enter, a click) becomes a [`Run`]. Farhelm's `/clear` asks the supervisor for a new
 //! conversation, or is refused while anything runs or waits (R-QHC43). `/model` and `/effort` either fill the editor so
 //! the menu drills down to the choices or, on a choice, set the advertised option. An agent's own command is a prompt.
-//! With the menu closed, Enter reads the typed text the same way ([`typed`]): a recognized built-in runs, and any other
-//! `/something` (an unadvertised command, a pasted path such as `/etc/hosts`) is a prompt like any other text. An
-//! advertised command named as a built-in is therefore reachable only through the menu, where it is a row of its own
-//! after the built-ins: a click or Enter on its row, or Tab on it, whose completion Enter then sends as the agent's
-//! prompt even once the menu has closed ([`Completed`]). A prompt that went out and comes back (a history walk, a
-//! prompt put back after a reattach) is no typed text either: until its leading name is edited, Enter sends it as a
-//! prompt again, even when it reads as a built-in ([`put_back`]).
+//! Only typed drafts are parsed as built-ins ([`typed`]). Once a message has gone to the agent,
+//! it comes back as a message ([`message`]), whatever commands the agent advertises now.
 //!
 //! ## Whose command a row is
 //!
@@ -59,7 +35,7 @@
 //! Precedence on a shared name comes from how the rows are read, not how they are drawn: [`entries`] lists the
 //! built-ins first, so a built-in is the default highlight on a typed name ([`default_highlight`]), and [`typed`] runs
 //! the built-in for the name with the menu closed. The agent's row of that name runs only when the user picks it
-//! explicitly (the arrows, a click, Tab, or a recalled prompt, [`Completed`]).
+//! explicitly (the arrows, a click or Tab).
 //!
 //! Section headers sit among the list's children, so a row's place in the list is not its index among the rows: the
 //! scroll and the frame record go by [`Rows::children`], never the row index. Scrolling brings the highlighted row,
@@ -76,25 +52,19 @@
 //! [`Anchor::capped_to_room_above`] with [`MENU_MIN_ROOM`] as the least room: the layer manager lays the menu out at
 //! prepaint against the anchor's bounds in the frame being drawn, no taller than the room above it, and draws it not at
 //! all where one row does not fit (R-JARBF). The view only asks
-//! ([`Slash::lacks_room`]) when a key arrives. The view opens it from the editor's `TextInputEvent::Changed`, the one
-//! event a user's edit sends and `set_text` does not, and catches Tab as `actions::FocusNext` on its way down.
+//! ([`Slash::lacks_room`]) when a key arrives. A user's edit or Enter over a fragment can
+//! open the menu. The view catches Tab as `actions::FocusNext` on its way down.
 //!
 //! ## Host text
 //!
 //! Command names and descriptions and choice names and IDs are the agent's, so every row draws them through a host
-//! sentence, escaped, and names the row by that sentence (R-67S0N). The raw values go back to the agent only: in the
-//! prompt an agent command sends and in a `SetConfigOption`'s IDs. Tab puts a command or choice in the editor in its
-//! escaped spelling ([`farhelm_proto::text::escaped`]), never raw, since the editor draws its text as it is and a
-//! direction override or an invisible character there would hide what the draft says (R-TVR0D). Sending reads a choice
-//! back by its escaped ID as well as its raw one. A command's name goes back raw only through the view's record of a
-//! name Farhelm itself wrote into the draft ([`Completed`]); text the user typed or pasted goes out as written, even
-//! when it looks exactly like an escaped name. The editor cannot tell the two apart by their text: a literal `<U+202E>`
-//! typed by the user is not escaped again when shown, so it reads the same as the escaped spelling of a real U+202E.
-//! For an ordinary name the two spellings are the same and nothing changes.
+//! sentence, escaped, and names the row by that sentence (R-67S0N). Tab writes an eligible
+//! command name literally, even if it contains `<U+`. Choice IDs have no such restrictions,
+//! so Tab writes those escaped. The pick supplies the agent's raw IDs on Enter (R-3K9DF).
 
 use farhelm_proto::SessionLaunch;
 use farhelm_proto::direct_agent::{
-    ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_ID_BYTES, SessionMeta,
+    CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, SessionMeta,
 };
 use farhelm_proto::text::{escaped, needs_spelling_out};
 use std::cell::{Cell, RefCell};
@@ -110,6 +80,7 @@ use gpui::{
 use super::view::{ASK_GUARD, DirectAgentView};
 use crate::assets::Icon;
 use crate::components::{HoverHelp, OptionRow, Role, Vertical, command_glyph, option_heading};
+use crate::drafts::Kept;
 use crate::focus::Mark;
 use crate::harness;
 use crate::host_text::{HostSentence, HostText};
@@ -157,7 +128,7 @@ const MENU_MAX_HEIGHT: f32 = 260.;
 /// the pane's height, and the menu stays out of the way. Even hidden, an explicit pick still prevents Enter
 /// from substituting the destructive built-in (R-51AQN). The layer manager does the hiding, against the frame being drawn
 /// ([`Anchor::capped_to_room_above`]); Escape and a press outside still close the hidden layer (R-RWZ0K), as they do a
-/// drawn one: Escape dismisses its pick, a press outside leaves it as a lost one ([`Closed`]).
+/// drawn one. Only Escape dismisses a pick the user hasn't written into the draft.
 pub(crate) const MENU_MIN_ROOM: f32 = 44.;
 
 /// The list's padding and the gap between rows, the launcher's floating lists'.
@@ -353,12 +324,21 @@ fn option_for(command: Builtin, meta: &SessionMeta) -> Option<&ConfigOption> {
         .find(|option| option.category == category)
 }
 
+/// Tab must be able to put the whole name into the draft as one visible word (R-QHC43).
+/// Use the same word boundary as [`query`], including nonbreaking spaces.
+/// Test the name as a whole so a selector in a real emoji survives. Comparing against
+/// the escaped spelling would reject a literal `<U+`, which needs no such protection.
+fn listed_commands(meta: &SessionMeta) -> impl Iterator<Item = &CommandInfo> {
+    meta.commands.iter().filter(|command| {
+        !command.name.contains(char::is_whitespace) && !needs_spelling_out(&command.name)
+    })
+}
+
 /// The rows `query` lists against what the agent advertises, in the menu's order.
 ///
-/// Commands match by name prefix, ignoring case, as a command line completes; built-ins come first. An advertised
-/// command that shares a built-in's name is listed too, after the built-ins, as the agent's: R-QHC43 promises every
-/// command the agent advertises, and the menu is the one place it can be reached, since the name typed with the menu
-/// closed runs the built-in ([`typed`]). Its row id differs from the built-in's ([`row_id`]). Choices match where their
+/// Commands match by name prefix, ignoring case. A command from [`listed_commands`] that
+/// shares a built-in's name follows it in the menu. Only a pick can name that agent command
+/// since typing it runs the built-in. Choices match where their
 /// name or ID contains the filter, ignoring case, since a model's name may start with its family (`Gemini 4 Neon`).
 /// Advertised entries keep the agent's order, each name or ID once (the rows' ids are made from them, R-SAMRN).
 pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
@@ -371,7 +351,7 @@ pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
                 .filter(|builtin| builtin.name().starts_with(&filter))
                 .map(Entry::Builtin);
             let mut entries: Vec<Entry> = builtins.collect();
-            for command in &meta.commands {
+            for command in listed_commands(meta) {
                 if seen.contains(&command.name.as_str())
                     || !command.name.to_lowercase().starts_with(&filter)
                 {
@@ -701,23 +681,12 @@ impl Entry {
         }
     }
 
-    /// The raw agent command name the prompt this row runs goes out under ([`Sent::Command`], which the view records for
-    /// every prompt it sends); `None` for Farhelm's own rows and for choices, which send no prompt.
-    pub(crate) fn command_name(&self) -> Option<&str> {
-        match self {
-            Entry::Agent { name, .. } => Some(name.raw()),
-            Entry::Builtin(_) | Entry::Choice { .. } => None,
-        }
-    }
-
     /// What plain Tab puts in the editor for this row: the command, with a space after one that takes more (a value
-    /// command, an agent's command), or a choice spelled as the command and its ID. The agent's parts are in their
-    /// escaped spelling, never raw (see "Host text" in the module docs); sending reads them back.
+    /// command, an agent's command), or a choice spelled as the command and its escaped ID.
     ///
     /// An agent's command named as a built-in is the exception: without a space the menu stays open over the same
     /// rows, with the agent's row still picked, so the user sees which `/clear` Enter will run. Enter sends what Tab
-    /// completed while that row stays picked, and once the menu has closed over it ([`Completed`]); a menu a later edit
-    /// opens again over the intact name has that row picked again ([`Completed::row_id`]).
+    /// completed even if the user closes the menu with Escape.
     pub(crate) fn completion(&self) -> String {
         match self {
             Entry::Builtin(Builtin::Clear) => "/clear".to_owned(),
@@ -725,7 +694,7 @@ impl Entry {
             Entry::Agent { name, .. } if Builtin::named(name.raw()).is_some() => {
                 format!("/{}", name.raw())
             }
-            Entry::Agent { name, .. } => format!("/{} ", escaped(name.raw())),
+            Entry::Agent { name, .. } => format!("/{} ", name.raw()),
             Entry::Choice { command, id, .. } => {
                 format!("/{} {}", command.name(), escaped(id.raw()))
             }
@@ -744,9 +713,7 @@ impl Entry {
 ///
 /// A prompt goes out exactly as written, even when its first word is the escaped spelling of an advertised command:
 /// typed or pasted text is the user's, and reading such a word back to the raw name would let the agent's choice of
-/// name put characters the user never saw into what they send (R-P8XKC, R-TVR0D). Only a name Farhelm itself put in
-/// the editor is read back, and the view does that through the record it keeps of it ([`Completed`]), before ever
-/// calling this.
+/// name put characters the user never saw into what they send (R-P8XKC, R-TVR0D).
 pub(crate) fn typed(text: &str, meta: &SessionMeta) -> Run {
     let prompt = || Run::Prompt(text.to_owned());
     if text.contains(breaks_line) {
@@ -784,462 +751,218 @@ pub(crate) fn typed(text: &str, meta: &SessionMeta) -> Run {
     }
 }
 
-/// What the view recorded about a prompt when it sent it, which says where the prompt's leading command name ends
-/// ([`put_back`]). The view records it for every prompt it sends and keeps the most recent ones for the UI session
-/// (`drafts::note_sent`), keyed by the exact text sent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Sent<'a> {
-    /// It went out as the agent's command of this raw name, followed by the rest of the text: a click on the
-    /// command's row, Tab's completion, or a recalled or put-back prompt read back to the raw name.
-    Command(&'a str),
-    /// It went out as the user typed or pasted it, with no agent command name Farhelm wrote: every character in it is
-    /// the user's own.
+/// What Enter means when no menu is drawn. This travels with the text through every draft
+/// store and history walk. A menu's initial highlight alone never changes it (R-51AQN).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum DraftKind {
+    #[default]
     Typed,
-    /// Nothing recorded: a prompt from before this UI session, from another viewer, or one too old to be kept.
-    Unknown,
+    /// An arrow or click can pick a row over a fragment. Only Tab writes its name into the editor,
+    /// so only Tab lets a command survive Escape or an edit to its arguments.
+    Picked { row: Entry, written: bool },
+    /// A submitted prompt or a voice preamble. Even a literal `/clear` here goes to the agent.
+    Message,
 }
 
-/// `prompt` as the editor shows it when the view puts a prompt that went out (one the user submitted: sent, on its way
-/// or still queued) back in the editor (a history walk, a prompt put back after a reattach), with the record that keeps
-/// it a prompt: until its leading name is edited, Enter sends it to the agent again, never as one of Farhelm's own
-/// commands (R-P8XKC, R-51AQN). Without the record an agent's own `/clear`, sent as a prompt and then recalled or put
-/// back after a lost connection, would read as typed text, and Enter would run Farhelm's `/clear` and leave the
-/// conversation where the user meant to send it again. The record is `None` only for a prompt that does not start
-/// with `/` and a name, which Enter reads as a prompt anyway.
-///
-/// ## Where the name ends
-///
-/// A command name can hold spaces, so the first word is not the name: an agent command named `review`, a space, U+202E
-/// and `all` sends that whole name after the slash, and escaping only `review` would leave the direction override raw
-/// in the editor (a trailing review found exactly that). The whole name is written in its escaped spelling, as Tab
-/// writes an advertised command's name, so no invisible or direction-changing character the agent chose sits in the
-/// editor unseen (R-TVR0D, R-67S0N), and a name spelled with literal escape notation keeps the escape the escaping
-/// gives its `<U+`, so it never reads as another command's escaped name. What follows the name is the user's and
-/// stays as it was: a joined emoji or a right-to-left mark in the arguments is text, not a spoof, and goes out again
-/// byte for byte. Both come from one reading of the prompt, because the record holds only while the editor's text
-/// starts with exactly the spelling written here ([`Completed::intact`]).
-///
-/// The prompt alone does not say where the name ends, so `sent`, what the view recorded when it sent the prompt,
-/// decides first. [`Sent::Command`] names the command, whether or not the agent still advertises it, which covers a
-/// command withdrawn since. [`Sent::Typed`] says no agent wrote any of it: the prompt comes back exactly as it went,
-/// with a record over its first word that reads back to the same bytes (or over all of it where it reads as one of
-/// Farhelm's choice queries, below), so Enter still sends it as a prompt.
-///
-/// With nothing recorded ([`Sent::Unknown`]), the commands the agent advertises now decide: the longest one the prompt
-/// starts with, followed by whitespace or nothing, is the name ([`advertised_name`]). That proves the boundary only
-/// while nothing hidden follows it in [`possible_name`]: the agent may have withdrawn a longer command that shared its
-/// first words (`review` and `review <U+202E>all`), and the hidden character may then be part of that name, not text
-/// the user typed after `review`. Without such proof (no advertised command fits, or something hidden follows the one
-/// that does), a prompt with nothing hidden in that stretch has nothing to show escaped and gets the first-word reading
-/// a cleared draft gets ([`put_back_draft`]): the record of its first word keeps it a prompt even after its arguments
-/// are edited away, so an old `/clear the cache` cut back to `/clear` still goes out as text rather than as Farhelm's
-/// own /clear. When something in the stretch is hidden, the name is taken to run as far as any name could
-/// ([`possible_name`]). That stretch is shown escaped as a whole, arguments included, and recorded as the name, so
-/// nothing hidden sits unseen and no command is assumed. The
-/// record then reads back to the raw text only if the agent advertises a command spelled as that whole stretch, which
-/// sends exactly the prompt that went out ([`Completed::run`]); otherwise the escaped spelling goes out as shown. This
-/// is the one case where the user's own hidden characters (a joined emoji's U+200D, say) come back escaped and go out
-/// as notation, and only for prompts this UI session holds no record of.
-///
-/// Since the stretch runs over the arguments, editing any of them ends its record, and the draft would then read as
-/// typed: an old `/clear` and a joined emoji, its escaped emoji deleted, would run Farhelm's /clear. So that record
-/// carries a fallback ([`Completed::fallback`]): the first-word reading the prompt would get with nothing hidden,
-/// taken over the text as shown. Its name is the first word's shown spelling, so it keeps the prompt a prompt
-/// through edits after that word and never reads an escaped spelling back to a raw name (R-3K9DF).
-///
-/// A prompt that reads as one of Farhelm's choice queries once shown (`/model pro`, which only an agent command whose
-/// name holds a space sends) is recorded whole, name and value: a record of a shorter name would end as soon as the
-/// view saw the query ([`Completed::tail`]), and Enter would set the model rather than send the prompt. So is one whose
-/// escaped stretch was cut at a name's longest length inside a word: a record of the stretch alone would never be
-/// intact, since text runs on from it, and the draft would then read as typed (`/model x` U+202E and a long value would
-/// set the model).
-///
-/// ## Escaped exactly once
-///
-/// The escaping is not idempotent (a literal `<U+` gains an escape of its own), so it must meet each name exactly once.
-/// `prompt` is always the raw text of a prompt that went out: entries already in the editor's spelling, such as a draft
-/// cleared with Ctrl+C after Tab completed a command, never come here, but keep the record they were cleared with or go
-/// through [`put_back_draft`], which escapes a first word only when it holds a hidden character. So a name this reading
-/// places, from a record or an advertised command, is escaped in full, literal openers included: an agent may advertise
-/// both `evil` U+202E `cmd` and the literal `evil<U+202E>cmd`, and only that keeps the second from showing as the
-/// first's escaped spelling (R-3K9DF). A prompt sent as shown once its command was withdrawn (`/evil<U+202E>cmd x`) is
-/// raw text too, and is recorded as typed, so within the UI session that sent it it comes back as it went; only as
-/// older history without that record, while the agent advertises a command spelled exactly so, is it read as that
-/// command's prompt and shown as Tab writes that command. The
-/// first-word reading escapes nothing, for [`Sent::Typed`] and for a prompt with no record whose name nothing proves
-/// and nothing in which is hidden: that text is the user's own, or at least not shown to be the agent's, and it goes
-/// out again as it went.
-pub(crate) fn put_back(
-    prompt: &str,
-    sent: Sent<'_>,
-    meta: &SessionMeta,
-) -> (String, Option<Completed>) {
-    let Some(rest) = prompt.strip_prefix('/') else {
-        return (prompt.to_owned(), None);
+/// Include leading whitespace. Deleting it can turn an ordinary prompt into a built-in.
+fn leading_word(text: &str) -> &str {
+    let rest = text.trim_start();
+    let tail = rest.find(char::is_whitespace).map_or("", |i| &rest[i..]);
+    &text[..text.len() - tail.len()]
+}
+
+/// A returned prompt may have come from the agent's replay. Spell out hidden characters in
+/// a leading slash word once, on its way into the editor. Everything else, including joined
+/// emoji in the user's arguments, goes back byte for byte (R-67S0N).
+pub(crate) fn message(text: &str) -> Kept {
+    let word = leading_word(text);
+    let text = if word.trim_start().starts_with('/') && needs_spelling_out(word.trim_start()) {
+        let start = word.len() - word.trim_start().len();
+        format!(
+            "{}{}{}",
+            &word[..start],
+            escaped(&word[start..]),
+            &text[word.len()..]
+        )
+    } else {
+        text.to_owned()
     };
-    match sent {
-        Sent::Command(name) if rest.strip_prefix(name).is_some_and(ends_name) => {
-            reading(rest, name.len())
+    Kept {
+        text,
+        kind: DraftKind::Message,
+        reopen: false,
+    }
+}
+
+impl Entry {
+    /// Descriptions, labels and the current marker can change independently of the action.
+    /// A choice's ID is local to its setting, so matching just the ID could change another option.
+    pub(crate) fn same_action(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Builtin(a), Self::Builtin(b)) => a == b,
+            (Self::Agent { name: a, .. }, Self::Agent { name: b, .. }) => a == b,
+            (
+                Self::Choice {
+                    command: a,
+                    option_id: ao,
+                    id: ai,
+                    ..
+                },
+                Self::Choice {
+                    command: b,
+                    option_id: bo,
+                    id: bi,
+                    ..
+                },
+            ) => a == b && ao == bo && ai == bi,
+            _ => false,
         }
-        Sent::Typed => first_word(prompt, rest, false),
-        Sent::Command(_) | Sent::Unknown => {
-            let possible = possible_name(rest);
-            // `/` alone names no command. `/ x` might, since a name may itself start with a space, so the advertised
-            // commands are asked first. Where none fits and nothing is hidden, `first_word` finds no word and leaves the
-            // prompt as it is, with no record.
-            if rest.is_empty() {
-                return (prompt.to_owned(), None);
+    }
+
+    /// The user may have chosen this row before a reconnect. A missing list refuses it
+    /// just like a withdrawal. The next Enter checks again, with the same pick.
+    pub(crate) fn offered(&self, meta: &SessionMeta) -> bool {
+        match self {
+            Self::Builtin(_) => true,
+            Self::Agent { name, .. } => listed_commands(meta).any(|c| c.name == name.raw()),
+            Self::Choice {
+                command,
+                option_id,
+                id,
+                ..
+            } => option_for(*command, meta).is_some_and(|option| {
+                option.id == *option_id && option.choices.iter().any(|c| c.id == id.raw())
+            }),
+        }
+    }
+}
+
+impl DraftKind {
+    /// History distinguishes commands by what they run. Even on the same row,
+    /// a Tab completion and an arrow pick react differently to an edit or Escape.
+    pub(crate) fn same_meaning(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Picked {
+                    row: a,
+                    written: aw,
+                },
+                Self::Picked {
+                    row: b,
+                    written: bw,
+                },
+            ) => aw == bw && a.same_action(b),
+            _ => self == other,
+        }
+    }
+
+    /// The strip and the menu must identify the same row, even if it has since been withdrawn.
+    pub(crate) fn pick(&self) -> Option<&Entry> {
+        if let Self::Picked { row, .. } = self {
+            Some(row)
+        } else {
+            None
+        }
+    }
+
+    /// A completed setting command opens its choices. None of those choices has been picked yet.
+    pub(crate) fn highlight(&self, query: Query<'_>) -> Option<&Entry> {
+        self.pick()
+            .filter(|row| !matches!((row, query), (Entry::Builtin(_), Query::Choices { .. })))
+    }
+
+    /// A message never invites completion. Arguments to the agent's own `/model` or
+    /// `/effort` mustn't bring up Farhelm's settings either.
+    pub(crate) fn query<'a>(&self, text: &'a str) -> Option<Query<'a>> {
+        let query = query(text)?;
+        match (self, query) {
+            (Self::Message, _)
+            | (
+                Self::Picked {
+                    row: Entry::Agent { .. },
+                    ..
+                },
+                Query::Choices { .. },
+            ) => None,
+            _ => Some(query),
+        }
+    }
+
+    /// The edit belongs to the old draft only while its protected text survives.
+    /// When the editor reports where the edit began, use that too. Pasting a word
+    /// over itself leaves the same bytes but gives up the pick (R-51AQN).
+    pub(crate) fn edit(&mut self, before: &str, after: &str, start: Option<usize>) {
+        let preserves = |word: &str| {
+            start.is_none_or(|start| start >= word.len())
+                && after
+                    .strip_prefix(word)
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
+        };
+        let keep = match self {
+            Self::Typed => return,
+            Self::Message => {
+                preserves(leading_word(before)) && leading_word(before) == leading_word(after)
             }
-            let advertised = advertised_name(rest, meta).filter(|name| {
-                possible
-                    .get(name.len()..)
-                    .is_some_and(|after| !hidden(after))
-            });
-            match advertised {
-                Some(name) => reading(rest, name.len()),
-                // Nothing to show escaped: the first word's record keeps it a prompt through edits after it.
-                None if !hidden(possible) => first_word(prompt, rest, false),
-                None => {
-                    let (shown, record) = reading(rest, possible.len());
-                    // The stretch's record ends at any edit inside it, arguments included; the first-word reading of
-                    // the text as shown then takes over, so the prompt stays one while its first word is intact.
-                    let fallback = shown
-                        .strip_prefix('/')
-                        .and_then(|shown_rest| first_word(&shown, shown_rest, false).1)
-                        .map(Box::new);
-                    let record = record.map(|record| Completed { fallback, ..record });
-                    (shown, record)
+            Self::Picked {
+                row: Entry::Agent { name, .. },
+                written: true,
+            } => preserves(&format!("/{}", name.raw())),
+            Self::Picked {
+                row: Entry::Builtin(command),
+                written: true,
+            } => {
+                let name = format!("/{}", command.name());
+                preserves(&name) && after[name.len()..].trim_matches(' ').is_empty()
+            }
+            Self::Picked { .. } => false,
+        };
+        if !keep {
+            *self = Self::Typed;
+        }
+    }
+
+    /// What the draft sends once the caller has checked availability. An arrow can choose
+    /// `/review` over `/re`, so only Tab's completion can have arguments to carry along.
+    pub(crate) fn run(&self, text: &str, meta: &SessionMeta) -> Run {
+        match self {
+            Self::Typed => typed(text, meta),
+            Self::Message => Run::Prompt(text.to_owned()),
+            Self::Picked {
+                row: Entry::Agent { name, .. },
+                written: true,
+            } => {
+                // The editor already holds the literal name. Drop Tab's separator
+                // only when there is no argument to send with it.
+                let name_end = 1 + name.raw().len();
+                if text[name_end..].trim().is_empty() {
+                    Run::Prompt(text[..name_end].to_owned())
+                } else {
+                    Run::Prompt(text.to_owned())
                 }
             }
+            Self::Picked { row, .. } => row.run(meta),
         }
     }
 }
 
-/// A prompt as the editor shows it with its leading name the first `name_len` bytes of `rest` (the prompt without its
-/// slash), and the record over that name: [`put_back`]'s reading once it knows where the name ends.
-///
-/// The name is written exactly as Tab writes it, [`escaped`] in full, literal `<U+` openers included; `rest` is always
-/// raw, so that escapes it exactly once ([`put_back`], "Escaped exactly once").
-fn reading(rest: &str, name_len: usize) -> (String, Option<Completed>) {
-    let (name, tail) = rest.split_at(name_len);
-    let spelled = format!("/{}", escaped(name));
-    let shown = format!("{spelled}{tail}");
-    let choices = |text: &str| matches!(query(text), Some(Query::Choices { .. }));
-    let record = if (choices(&shown) && !choices(&spelled)) || !ends_name(tail) {
-        Completed {
-            name: rest.to_owned(),
-            spelled: shown.clone(),
-            restored: true,
-            fallback: None,
+/// Enter over a fragment can bring back a menu the user never dismissed. A complete
+/// agent command always goes out on the first Enter, even if it also prefixes another.
+pub(crate) fn incomplete(run: &Run, text: &str, meta: &SessionMeta) -> bool {
+    match run {
+        Run::Prompt(_) => {
+            !listed_commands(meta).any(|c| text.strip_prefix('/') == Some(c.name.as_str()))
         }
-    } else {
-        Completed {
-            name: name.to_owned(),
-            spelled,
-            restored: true,
-            fallback: None,
-        }
-    };
-    (shown, Some(record))
-}
-
-/// The reading by the prompt's first whitespace-delimited word, for text the user wrote: a prompt sent as typed
-/// ([`Sent::Typed`], `escape` false, so it comes back byte for byte), an old prompt with nothing hidden whose name
-/// nothing proves (also `escape` false), and a draft cleared with Ctrl+C ([`put_back_draft`], `escape` true, as before
-/// multiword names were read). With `escape`, only a first word holding a hidden character is escaped: a cleared draft
-/// is already in the editor's spelling, and escaping a literal `<U+` the user sees there would change their text. A
-/// prompt that reads as one of Farhelm's choice queries is recorded whole and left as it is.
-fn first_word(prompt: &str, rest: &str, escape: bool) -> (String, Option<Completed>) {
-    let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-    let (word, tail) = rest.split_at(word_end);
-    if word.is_empty() {
-        return (prompt.to_owned(), None);
-    }
-    if matches!(query(prompt), Some(Query::Choices { .. })) {
-        let record = Completed {
-            name: rest.to_owned(),
-            spelled: prompt.to_owned(),
-            restored: true,
-            fallback: None,
-        };
-        return (prompt.to_owned(), Some(record));
-    }
-    let spelled = if escape && hidden(word) {
-        format!("/{}", escaped(word))
-    } else {
-        format!("/{word}")
-    };
-    let shown = format!("{spelled}{tail}");
-    let record = Completed {
-        name: word.to_owned(),
-        spelled,
-        restored: true,
-        fallback: None,
-    };
-    (shown, Some(record))
-}
-
-/// Whether `text` holds an invisible or direction-changing character the editor must not show raw: exactly what
-/// [`escaped`] would spell out, a literal `<U+` aside, so the two never disagree about a name (R-51AQN).
-fn hidden(text: &str) -> bool {
-    needs_spelling_out(text)
-}
-
-/// Whether `after`, what follows a command name in a prompt, ends the name there: nothing, or whitespace.
-fn ends_name(after: &str) -> bool {
-    after.is_empty() || after.starts_with(char::is_whitespace)
-}
-
-/// The longest command the agent advertises that `rest` (a prompt without its slash) starts with, ended by whitespace
-/// or the prompt's end, as `rest`'s own slice; `None` when no advertised command fits. [`put_back`] trusts it as the
-/// name only when nothing hidden follows it in [`possible_name`].
-fn advertised_name<'a>(rest: &'a str, meta: &SessionMeta) -> Option<&'a str> {
-    meta.commands
-        .iter()
-        .map(|command| command.name.as_str())
-        .filter(|name| rest.strip_prefix(name).is_some_and(ends_name))
-        .max_by_key(|name| name.len())
-        .map(|name| &rest[..name.len()])
-}
-
-/// The longest stretch at the start of `rest` (a prompt without its slash) that some command's name could fill. The
-/// proto crate refuses a command name of more than [`DIRECT_AGENT_MAX_ID_BYTES`] or one holding a control character
-/// (R-77XBE), so the stretch ends at that many bytes (on a character boundary) or at the first tab or control line
-/// break (line feed, carriage return and the like), whichever comes first. U+2028 and U+2029 break lines without
-/// being controls, so a name may hold them and the stretch runs through them. A control that is not whitespace cannot
-/// be in a name either, but it is hidden, so leaving it inside the stretch shows it escaped rather than raw.
-fn possible_name(rest: &str) -> &str {
-    let end = rest
-        .find(|ch: char| ch.is_control() && ch.is_whitespace())
-        .unwrap_or(rest.len())
-        .min(DIRECT_AGENT_MAX_ID_BYTES);
-    &rest[..rest.floor_char_boundary(end)]
-}
-
-/// `text` as the editor shows a draft cleared with Ctrl+C that comes back with no record of its own: one the user
-/// typed, rather than one whose name Farhelm wrote. A draft never went out, so it stays typed text, which Enter reads
-/// as typed: a `/clear` the user typed and cleared still runs Farhelm's `/clear` when recalled (R-51AQN). It is read
-/// by its first word, as [`put_back`] read every prompt before it learned where multiword names end: the user's own
-/// arguments stay as they were, and only a first word that had to be escaped keeps its record, so that a raw invisible
-/// character pasted into the draft goes out as it was, rather than in the spelling the editor shows, while the agent
-/// advertises a command of that name. No agent text reaches a draft without a record of the name Farhelm wrote there,
-/// so nothing here needs the multiword reading.
-pub(crate) fn put_back_draft(text: &str) -> (String, Option<Completed>) {
-    let Some(rest) = text.strip_prefix('/') else {
-        return (text.to_owned(), None);
-    };
-    let (shown, record) = first_word(text, rest, true);
-    (
-        shown,
-        record.filter(|record| record.spelled[1..] != record.name),
-    )
-}
-
-// ---- A command name Farhelm wrote into the draft -------------------------------------------------------------------
-
-/// The agent command name Farhelm last wrote into the draft itself, kept because the draft's text alone cannot say
-/// what the user picked. It is the only way a name in the editor's escaped spelling goes back to the agent raw: text
-/// the user typed or pasted is sent exactly as written, even when it spells an advertised command the way Tab would
-/// (R-P8XKC, R-TVR0D). Two things write such a name.
-///
-/// Plain Tab on an agent command ([`Completed::of`]), so that Enter sends what the user picked even after the menu has
-/// closed (R-51AQN). Most agent commands close the menu as they complete, since the space after the name makes the
-/// draft no menu query, and that drops the highlighted row. Without this record Enter would read the draft as typed,
-/// and the agent's choice of name decides what that means: an advertised `clear ` (spaces are legal in a name)
-/// completes to `/clear  `, which trimming reads as Farhelm's `/clear`, leaving the conversation where the user picked
-/// a prompt for the agent.
-///
-/// The leading name of a prompt that went out and that the view puts back in the editor (a history walk, a prompt put
-/// back after a reattach, [`put_back`]): the prompt went to the agent, and sending it again sends it the same way,
-/// with the raw name while the agent still advertises the command and as shown once it does not, but never as one of
-/// Farhelm's own commands, whatever its text reads as.
-///
-/// For a name the escaping had to change, a paste over any part of it, or of text that spells it anywhere in the draft,
-/// ends the record even when it puts back the very same characters ([`Completed::pasted_over`]): the name is then the
-/// user's text, and typed or pasted text goes out as written. Typing over it ends it as any edit of the name does,
-/// except a key that replaces a selected character with itself, which leaves the text as it was and reports no change
-/// at all.
-///
-/// The record holds while the draft still starts with the name exactly as it was written, followed by whitespace or
-/// nothing ([`Completed::tail`]). Typing arguments after it keeps it, unless they turn the draft into one of
-/// Farhelm's own choice queries (after an agent's `model`, `/model pro`, or `/model ` with only a space typed); any edit
-/// inside the name ends it for good, since the view drops a record the draft no longer bears out as soon as it sees the
-/// change, so the same text typed again later is the user's own and goes out literally. The one record that hands over
-/// rather than ending is an old prompt's whose name [`put_back`] could not place: its first word, as shown, takes over
-/// ([`Completed::fallback`]).
-///
-/// While it holds, the record is also the menu's pick: an edit that opens the menu again over the intact name (a
-/// Backspace over the space after it) highlights the command's row ([`Completed::row_id`]), and an arrow that leaves
-/// the highlight on that row (in a menu of that one row) keeps it. Otherwise the reopened menu's default highlight
-/// could be Farhelm's own `/clear`, and Enter would run that while the menu is drawn and send the agent's prompt when
-/// it is hidden or dismissed. A name that itself reads as one of Farhelm's choice queries keeps the menu closed instead
-/// ([`Completed::keeps_menu_closed`]), since that menu could not list its row. A record that came back with a prompt
-/// survives any arrow: it is the prompt the user sent, not a pick, and only an edit or a Tab completion (which leaves
-/// the completed agent row's own record, or none for Farhelm's rows) ends it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Completed {
-    /// The command's raw name, as the agent advertised it: what a click on its row sends. For a restored prompt whose
-    /// name [`put_back`] could not place, the raw stretch a name could fill, or the whole prompt after its slash where
-    /// that prompt reads as one of Farhelm's choice queries or the stretch was cut inside a word (at a name's longest
-    /// length, so the prompt's text runs on from it); either reads back to exactly the text that went out. For that
-    /// record's fallback ([`Completed::fallback`]), the first word as shown, which reads back to the editor's own text.
-    name: String,
-    /// What Farhelm wrote for the name: `/` and the name's escaped spelling, without any space Tab added after it (for a
-    /// prompt recorded whole, the whole prompt as shown).
-    spelled: String,
-    /// Whether the name came back with a prompt rather than from Tab. Whitespace after a restored name is the prompt's
-    /// own and is sent with it; after a Tab completion it is Tab's space, and goes, as a click on the row sends none.
-    /// A restored prompt also stays a prompt once the agent withdraws the command, where Tab's pick of a row is gone.
-    restored: bool,
-    /// The record that takes over once an edit or a paste ends this one ([`Completed::fallback`]). Only a restored
-    /// prompt whose name [`put_back`] could not place has one: the first-word reading of the prompt as shown. Its name
-    /// is its own shown spelling, so it reads back to the very text in the editor, and no paste ends it
-    /// ([`Completed::pasted_over`]). It has no fallback of its own.
-    fallback: Option<Box<Completed>>,
-}
-
-impl Completed {
-    /// The record for `entry`'s completion; `None` for a built-in or a choice, whose rows say all Enter needs.
-    pub(crate) fn of(entry: &Entry) -> Option<Completed> {
-        match entry {
-            Entry::Agent { name, .. } => Some(Completed {
-                name: name.raw().to_owned(),
-                spelled: format!("/{}", escaped(name.raw())),
-                restored: false,
-                fallback: None,
-            }),
-            Entry::Builtin(_) | Entry::Choice { .. } => None,
-        }
-    }
-
-    /// What follows the completed name in `draft`, or `None` once the name is no longer there as Tab wrote it, or runs
-    /// on into other text (`/foox` after completing `/foo`, which names some other command).
-    ///
-    /// Also `None` once the user's typing turns the draft into one of Farhelm's choice queries: an agent command named
-    /// `model` completes to `/model`, and a space or a value typed after it (`/model pro`) brings up Farhelm's model
-    /// choices. That menu owns the draft from then on, so Enter does what its rows show whether or not they fit on
-    /// screen, rather than running Farhelm's choice when the menu is drawn and the agent's prompt when it is not. A
-    /// command whose own name already reads as such a query (an agent's `model x`, completed as `/model x `) is not
-    /// affected: Tab wrote that query, and the user picked the agent's command.
-    fn tail<'a>(&self, draft: &'a str) -> Option<&'a str> {
-        let choices = |text: &str| matches!(query(text), Some(Query::Choices { .. }));
-        if choices(draft) && !choices(&self.spelled) {
-            return None;
-        }
-        let rest = draft.strip_prefix(self.spelled.as_str())?;
-        (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest)
-    }
-
-    /// Whether `draft` still holds the completed name as Tab wrote it.
-    pub(crate) fn intact(&self, draft: &str) -> bool {
-        self.tail(draft).is_some()
-    }
-
-    /// Whether the menu must stay closed over `draft`: the name as Farhelm wrote it already reads as one of Farhelm's
-    /// choice queries (an agent's `model pro`, written `/model pro`), and Enter sends the agent's command on the
-    /// strength of this record ([`Completed::run`]). The menu would list Farhelm's choices, never the agent's row, so
-    /// it would show rows Enter does not run (R-51AQN). Once Enter would read the draft as typed instead (Tab's pick
-    /// of a command the agent withdrew), the menu shows those choices again, since Enter then runs them.
-    pub(crate) fn keeps_menu_closed(&self, draft: &str, meta: &SessionMeta) -> bool {
-        matches!(query(&self.spelled), Some(Query::Choices { .. }))
-            && self.run(draft, meta).is_some()
-    }
-
-    /// Whether pasting `pasted` over `selection` (the active selection, a byte range of the draft, empty at the caret)
-    /// may put the user's own text where Farhelm wrote the name, so that the record no longer says who wrote it. The
-    /// text alone cannot say: a paste of the same characters over the name leaves a draft that still starts with it,
-    /// though the name in it is then the user's (R-3K9DF).
-    ///
-    /// True when the selection starts inside the name, and also whenever the pasted text holds the name's spelling,
-    /// wherever it lands. The editor reports only its active selection, while the composer can carry further cursors
-    /// (Alt+click) that a paste writes at too, so a paste before the slash at a second cursor would otherwise go
-    /// unseen. The second test errs toward sending the draft literally, never toward the raw name; a paste after the
-    /// name that does not spell it, such as an argument after Tab, leaves the record as it was.
-    ///
-    /// Always false for a name the escaping leaves as it is (`clear`, `review`): reading it back changes nothing that
-    /// is sent, so a paste cannot smuggle anything in, and the record is then only the user's pick of the agent's
-    /// command, or a prompt that went out, which typing after the name leaves alone too. Ending it there would be
-    /// worse than useless: paste an argument naming `clear` after the agent's `clear ` and delete it again, and the
-    /// draft would read as Farhelm's own `/clear` (R-P8XKC). So a paste that puts the same name back over it (select
-    /// all, paste `/clear`) keeps the record where typing the same text ends it; Enter then sends the agent's prompt,
-    /// never Farhelm's command in its place.
-    ///
-    /// One multi-cursor case stays unseen: a paste at a second cursor of the very characters it replaces inside the
-    /// name, which leaves the name as Farhelm wrote it. The pasted text itself is always known by then, since the
-    /// editor's owner reads the clipboard before any text goes in ([`TextInput::on_paste`]).
-    ///
-    /// [`TextInput::on_paste`]: crate::components::TextInput::on_paste
-    pub(crate) fn pasted_over(&self, selection: &std::ops::Range<usize>, pasted: &str) -> bool {
-        // `spelled` is `/` and the escaped name; the escaped name without its slash is what a paste can repeat.
-        let name = &self.spelled[1..];
-        if name == self.name {
-            return false;
-        }
-        selection.start < self.spelled.len() || pasted.contains(name)
-    }
-
-    /// Whether the record came back with a prompt that went out (a history walk, a reattach) rather than from Tab.
-    pub(crate) fn restored(&self) -> bool {
-        self.restored
-    }
-
-    /// The record that stands in once the draft no longer bears this one out, or a paste ended it; `None` for every
-    /// record but an unplaced restored name's. The caller still checks it against the draft ([`Completed::intact`]):
-    /// a first word edited too leaves no record, and the draft reads as typed.
-    ///
-    /// The stretch [`put_back`] records for a prompt whose name it could not place runs over the user's arguments, so
-    /// without this an edit to them would end the prompt's intent while its first word still stood, and Enter could
-    /// run Farhelm's /clear where the user meant to send the prompt again (R-P8XKC, R-51AQN).
-    pub(crate) fn fallback(self) -> Option<Completed> {
-        self.fallback.map(|fallback| *fallback)
-    }
-
-    /// The id of the command's menu row ([`row_id`]), which the menu highlights while the record holds.
-    pub(crate) fn row_id(&self) -> SharedString {
-        agent_row_id(&self.name)
-    }
-
-    /// What Enter does with `draft` on the strength of this record: the agent's prompt with the raw name, as a click on
-    /// the command's row sends it when nothing but Tab's whitespace follows the name, or with the rest of the draft
-    /// after it. Once the agent no longer advertises the command, a restored prompt goes out as the editor shows it, as
-    /// any name no command claims does (R-3K9DF): it was a prompt, and stays one. `None` once the name was edited, or
-    /// for Tab's completion of a withdrawn command; the caller then reads the draft as typed, which sends the escaped
-    /// spelling as shown, but must still never let that become Farhelm's `/clear` in place of this pick (R-51AQN).
-    pub(crate) fn run(&self, draft: &str, meta: &SessionMeta) -> Option<Run> {
-        let tail = self.tail(draft)?;
-        if !meta
-            .commands
-            .iter()
-            .any(|command| command.name == self.name)
-        {
-            return self.restored.then(|| Run::Prompt(draft.to_owned()));
-        }
-        let tail = if !self.restored && tail.trim().is_empty() {
-            ""
-        } else {
-            tail
-        };
-        Some(Run::Prompt(format!("/{}{tail}", self.name)))
-    }
-
-    /// The raw name the prompt [`Completed::run`] sends goes out under, for the record the view keeps of what it sent
-    /// ([`Sent::Command`]): this record's name while the agent advertises it, `None` once the prompt goes out as shown.
-    pub(crate) fn sent_name(&self, meta: &SessionMeta) -> Option<&str> {
-        meta.commands
-            .iter()
-            .any(|command| command.name == self.name)
-            .then_some(self.name.as_str())
+        Run::Fill(_) | Run::Refuse(Refusal::NoChoice(..)) => true,
+        Run::Refuse(_) | Run::NewConversation | Run::SetConfig { .. } => false,
     }
 }
 
 // ---- The open menu's state -----------------------------------------------------------------------------------------
 
-/// The menu's state besides the draft: its layer, its anchor, the frames it last drew and showed ([`Frames`]), the
-/// highlighted row, the agent command name Farhelm wrote into the draft ([`Completed`]), whether the user dismissed the
-/// menu, and a pick it lost when it closed without that ([`LostPick`]). Owned by the view; none of it outlives the
-/// view except the completed command and the pick (open or lost), which the kept draft carries (`drafts::PromptDraft`).
+/// The editor's current draft, and the menu's layer, anchor and frame records.
 #[derive(Default)]
 pub(crate) struct Slash {
+    pub(crate) draft: Kept,
     /// The open menu's layer, as last opened. The layer manager closes it on its own (Escape, a press outside, its
     /// anchor no longer drawn) without telling the view, so [`Slash::is_open`] asks it rather than trusting this.
     layer: Option<LayerId>,
@@ -1250,8 +973,8 @@ pub(crate) struct Slash {
     presented: Frames,
     /// How many times a key has refused a row of the open menu as no longer shown, asking the user to choose again
     /// ([`Slash::note_refusal`]). Every menu frame is stamped with this count when it is drawn ([`Frame::refusals`]),
-    /// so a shown frame tells by its own stamp whether it was drawn after the latest refusal, which is what a refused
-    /// pick or moved default needs to count as shown again ([`Slash::shown_again`]). The stamp dates the draw, not the
+    /// so a frame tells by its own stamp whether it was drawn after the latest refusal. A moved
+    /// default needs this to count as shown again ([`Slash::shown_again`]). The stamp dates the draw, not the
     /// moment the frame was admitted as shown: a frame drawn before the refusal and admitted after it still carries the
     /// older count. A new cell for every menu opened, starting at zero, since every frame a new menu draws postdates a
     /// refusal made before it opened. Shared with the menu's view, which stamps its frames ([`SlashMenu::recorder`]).
@@ -1280,50 +1003,14 @@ pub(crate) struct Slash {
     /// The open menu's list scroll, shared with its view so that a key can bring a row it must not act on unseen into
     /// view ([`Slash::bring_into_view`]).
     scroll: ScrollHandle,
-    /// Whether Escape closed the menu last opened, set by its dismissal hook ([`Popover::on_dismiss`]) and read by
-    /// [`Slash::follow`]. A new cell for every menu opened, so one menu's Escape never counts against the next.
-    dismissed_by_escape: Rc<Cell<bool>>,
-    /// The row the user moved the highlight to, by its row id ([`row_id`]: what it shows, never its place); `None`
-    /// until they move it, when [`default_highlight`] decides. An identity rather than an index, because the agent can
-    /// change its advertised rows while the menu is open: an index would then point at another command or value, and
-    /// Enter would run what the user never picked. If the row is withdrawn, nothing is highlighted until they pick
-    /// again ([`Shown::highlighted`]). Every edit drops it, since the rows change with the text, except that a menu an
-    /// edit opens over an intact completed agent command highlights that command ([`Completed`]).
-    pub(crate) highlighted: Option<SharedString>,
-    /// The row an arrow last moved the highlight to, until a shown frame ([`Frames`]) draws it highlighted. If the
-    /// agent withdraws it before then, whether it was already gone when the arrow stepped onto it or went just after,
-    /// Enter refuses the pick ([`Slash::unseen_pick_held`]) rather than reading the draft as it does for a pick the
-    /// user saw highlighted and the agent withdrew later (R-51AQN): the user never saw where the arrow landed, and
-    /// pressed it to reach a command, not to send the filter they typed. It counts only while [`Slash::highlighted`]
-    /// is still that row. Whatever moves or drops the highlight other than an arrow clears it, and so does a shown
-    /// frame drawing it highlighted ([`Slash::note_seen`]). A close that loses the pick ([`Slash::lose`]) clears it
-    /// too, and the kept draft does not carry it: the lost pick then follows the rule for any lost pick.
-    pub(crate) unseen_pick: Option<SharedString>,
     /// The default highlight Enter or Tab refused because it moved after the frame on screen ([`MovedDefault`]): the
     /// agent replaced or reordered its commands, or moved a value command's current choice, before a frame drawing the
     /// new default went up, so the user saw another row highlighted. While it stands, the view keeps up the note asking
     /// them to choose again (R-51AQN), which would otherwise go at the next draw for want of a pick of theirs. It goes
-    /// with whatever moves or drops the highlight ([`Slash::close`], [`Slash::follow`], [`Slash::lose`], an edit, an
+    /// with whatever moves or drops the highlight (a close, an edit, an
     /// arrow, Tab, a click) and once the live default is again the row the user saw and a frame drawn since the refusal
     /// has shown it ([`Slash::moved_default_held`]), so it never outlives the draft and menu it was refused over.
     pub(crate) moved_default: Option<MovedDefault>,
-    /// The agent command name Farhelm last wrote into the draft (Tab's completion, or the leading name of a prompt that
-    /// went out and was recalled or put back, [`put_back`]), while the draft still bears it out. Unlike the highlight
-    /// it survives the menu closing (by the completion itself, Escape, or anything else) and edits after the name, and
-    /// is kept with the draft when the view is made again (`drafts::PromptDraft`); it goes when the name is edited or
-    /// another row is completed or, for Tab's pick, chosen with the arrows or clicked, and a history walk or put-back replaces it
-    /// with the new draft's own record.
-    pub(crate) completed: Option<Completed>,
-    /// The user dismissed the menu over this draft with Escape: its pick is gone, and it stays closed until their next
-    /// edit. A press outside also closes it until then (only an edit opens it), but keeps the pick ([`Slash::lost`]).
-    pub(crate) dismissed: bool,
-    /// The highlighted row and its draft when the editor went away (an unavailable host, a pane no longer shown),
-    /// a press outside closed the menu, or a history walk closed the hidden menu. During a walk the set-aside draft
-    /// holds the pick so it can't affect a recalled prompt. Nobody dismissed the menu, so Enter refuses to let the draft
-    /// stand in for it until the user edits the draft (R-51AQN), unless it is the command [`Slash::completed`] sends.
-    /// Like the completed command it is kept with the draft (`drafts::PromptDraft::pick`), so a view made again (a
-    /// session switch, the pane dropped while the host is lost) opens on it too.
-    pub(crate) lost: Option<LostPick>,
     /// What a press on the open menu was made over, until its release: a click runs its row only while this press is on
     /// record, the menu is still open, the draft is still this text (R-51AQN) and the transcript still shows this
     /// connection's state (R-G9KB0). GPUI hands a release to the listeners of the frame last drawn and keeps a press pending
@@ -1334,35 +1021,14 @@ pub(crate) struct Slash {
     pub(crate) pressed: Option<DrawnIn>,
 }
 
-/// A pick the menu lost to a close other than Escape ([`Slash::lost`]): the row it highlighted, by its row id
-/// ([`row_id`]), and the draft it was picked over. It counts only while the draft is still that text. The view also
-/// drops it where a draft it replaces could come back reading the same (a sent prompt, Ctrl+C) and sets it aside for
-/// a history walk, so a recalled or cleared draft that happens to read the same never meets it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LostPick {
-    pub(crate) row: SharedString,
-    pub(crate) draft: String,
-}
-
 /// A default highlight Enter or Tab refused as moved since the frame on screen ([`Slash::moved_default`]): the draft
 /// it was refused over, and the row that frame drew highlighted, the one the user saw. That row can be `None` (a frame
 /// that drew nothing highlighted, the live default since appearing), and it need not be listed any more. It counts only
-/// while the draft is still that text, like [`LostPick`].
+/// while the draft is still that text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MovedDefault {
     pub(crate) draft: String,
     pub(crate) seen: Option<SharedString>,
-}
-
-/// Why the menu closed without the view closing it ([`Slash::follow`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Closed {
-    /// The user closed it with Escape: a dismissal, which holds until their next edit.
-    ByEscape,
-    /// Anything else closed it: a press outside, or its anchor going (the editor was not drawn in some frame). No
-    /// dismissal: the view records the pick it showed as lost ([`Slash::lose`]). A press outside belongs here because
-    /// it is also how a click on another session or a shell tab starts, and leaving is no answer to the pick (R-51AQN).
-    WithoutDismissal,
 }
 
 impl Slash {
@@ -1416,12 +1082,12 @@ impl Slash {
             drawn: self.drawn.clone(),
             scroll: self.scroll.clone(),
         };
-        let menu = cx.new(|cx| SlashMenu::new(view, frames, cx));
+        let menu = cx.new(|cx| SlashMenu::new(view.clone(), frames, cx));
         let container = cx.focus_handle();
-        self.dismissed_by_escape = Rc::default();
-        let by_escape = self.dismissed_by_escape.clone();
-        let hook: DismissHook = Rc::new(move |_, _| {
-            by_escape.set(true);
+        // Escape alone calls the dismissal hook. Save before a session switch can
+        // drop this view, even if no more frames draw it.
+        let hook: DismissHook = Rc::new(move |_, cx| {
+            let _ = view.update(cx, |view, cx| view.dismiss_slash(cx));
             Dismissal::CloseMenu
         });
         self.layer = layers::open_popover(
@@ -1430,10 +1096,11 @@ impl Slash {
             window,
             cx,
         );
+        self.draft.reopen = self.layer.is_some();
     }
 
     /// Whether the view opened the menu and has not yet seen it closed: open as far as the view's own state goes, drawn
-    /// or hidden for want of room, without asking the window. The menu's highlight is a pick only while this holds.
+    /// or hidden for want of room, without asking the window.
     pub(crate) fn opened(&self) -> bool {
         self.layer.is_some()
     }
@@ -1461,110 +1128,34 @@ impl Slash {
         }
     }
 
-    /// Close the menu if it is open, and drop the highlight. Not a dismissal: the next edit may open it again.
+    /// Close the layer. The draft keeps its meaning when the menu goes away.
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) {
         if let Some(layer) = self.layer.take()
             && layers::is_open(layer, window, cx)
         {
             layers::close(layer, window, cx);
         }
-        self.highlighted = None;
-        self.unseen_pick = None;
         self.moved_default = None;
         self.pressed = None;
     }
 
-    /// Notice a menu the layer manager closed on its own, and say why. Called as the view draws, so the first frame
-    /// drawn after the close sees it.
-    ///
-    /// The layer manager closes the menu on Escape, on a press outside it and when its anchor is no longer drawn
-    /// (R-RWZ0K), and tells the view of none of them, except that Escape alone runs the dismissal hook
-    /// ([`Slash::dismissed_by_escape`]). After Escape the pick is given up: the close is recorded as the user's
-    /// dismissal and the highlight dropped. After any other close the highlight is left for the view to read the pick
-    /// from and hand to [`Slash::lose`], since the row a menu showed without an arrow pick (the default) depends on the
-    /// draft and the agent's rows, which the view holds.
-    ///
-    /// The view learns of the close only here, at its next draw. If Escape is followed by a switch that drops the view
-    /// before then, the kept draft still carries the pick, and the view made again refuses a conflicting Enter until an
-    /// edit. That errs on the safe side: it costs an edit, never a `/clear` the user did not choose.
-    pub(crate) fn follow(&mut self, window: &Window, cx: &App) -> Option<Closed> {
-        if self.layer.is_none() || self.is_open(window, cx) {
-            return None;
-        }
-        self.layer = None;
-        if !self.dismissed_by_escape.get() {
-            return Some(Closed::WithoutDismissal);
-        }
-        self.highlighted = None;
-        self.unseen_pick = None;
-        self.moved_default = None;
-        self.dismissed = true;
-        Some(Closed::ByEscape)
-    }
-
-    /// Keep the highlighted row with its draft when the menu closes without a dismissal: with its anchor, on a press
-    /// outside it, or as a history walk starts. A closed menu has no highlight of its own.
-    pub(crate) fn lose(&mut self, pick: Option<SharedString>, draft: String) {
-        self.lost = pick.map(|row| LostPick { row, draft });
-        self.highlighted = None;
-        self.unseen_pick = None;
-        self.moved_default = None;
-    }
-
-    /// Whether the highlight is an arrow's pick that no shown frame for `draft` has drawn highlighted
-    /// ([`Slash::unseen_pick`]): once the agent has withdrawn it, a pick Enter refuses whatever the draft reads as. It
-    /// does not look at the live rows, so the caller checks the withdrawal itself; a live pick in a menu hidden for want
-    /// of room is no such pick and follows the hidden-menu rules. An admitted shown frame that highlights it answers
-    /// no at once, before the view's next draw retires the marker ([`Slash::note_seen`]), so a key in between never
-    /// refuses a pick such a frame showed (a frame that went up but was not admitted is another matter: [`Frames`]).
-    /// The check that the highlight is still the marked row is a backstop: every write to [`Slash::highlighted`] sets
-    /// or clears the marker with it.
-    pub(crate) fn unseen_pick_held(&self, draft: &str) -> bool {
-        self.unseen_pick.is_some()
-            && self.unseen_pick == self.highlighted
-            && !self.shown_highlighted(draft, self.unseen_pick.as_ref())
-    }
-
-    /// Retire the arrow's unseen mark once a shown frame for `draft` has drawn its pick highlighted. Called on every
-    /// draw: a frame that drops the row again is drawn before its own rows are admitted, so the draw in between always
-    /// sees the frame that showed the pick, and a later withdrawal is then an ordinary one.
-    pub(crate) fn note_seen(&mut self, draft: &str) {
-        if self.unseen_pick.is_some() && self.shown_highlighted(draft, self.unseen_pick.as_ref()) {
-            self.unseen_pick = None;
+    /// Retire frame-specific state once the layer manager closes the menu.
+    pub(crate) fn follow(&mut self, window: &Window, cx: &App) {
+        if self.layer.is_some() && !self.is_open(window, cx) {
+            self.layer = None;
+            self.moved_default = None;
+            self.pressed = None;
         }
     }
 
-    /// Whether the latest shown frame for `draft` drew `row` highlighted. Borrows the shown rows rather than copying
-    /// them, since the view asks on every draw while an unseen pick stands.
-    fn shown_highlighted(&self, draft: &str, row: Option<&SharedString>) -> bool {
-        row.is_some()
-            && self.presented.0.borrow().as_ref().is_some_and(|frame| {
-                frame.rows.draft == draft && frame.rows.highlighted.as_ref() == row
-            })
-    }
-
-    /// Note that a key has just refused a row as no longer shown (the choose-again note), so that a pick counts as
-    /// shown again only on a frame drawn from now on and shown ([`Slash::shown_again`]). The view calls this wherever
-    /// it puts that note up.
+    /// A moved default only counts as back when shown on a frame drawn after this refusal.
     pub(crate) fn note_refusal(&mut self) {
         self.refusals.set(self.refusals.get() + 1);
     }
 
-    /// Whether a frame drawn after the last choose-again refusal ([`Slash::note_refusal`]), and shown, drew `row`
-    /// highlighted for `draft`: the test for a pick Enter refused as gone, which the agent has listed again, and for
-    /// the default the user saw before a refused one took its place, being back on screen (R-51AQN, R-TS3VJ). The agent
-    /// listing it, or a draw listing it, is not enough, and neither is a frame drawn before the refusal that drew it
-    /// highlighted: such a frame can still be the latest admitted while a newer one, showing the note over a menu
-    /// without the row, is already on screen (its admission refused because the agent relisted the row before its
-    /// callback), or the menu was hidden for want of room in between, which records nothing and can let the older
-    /// frame's pending callback admit it after the refusal. Requiring the shown frame's own stamp ([`Frame::refusals`])
-    /// to be the current count answers all of these alike, at the cost of one more Enter in the case where the screen
-    /// did still show the older frame.
-    ///
-    /// "Shown" is as exact as the admission is ([`Frames`]): a frame drawn after the refusal that a redraw hiding the
-    /// menu replaced before it went up is still admitted, so the pick counts as shown though only the hidden menu was
-    /// on screen. That needs a resize to hide the menu within a frame of the refusal's redraw and another to bring it
-    /// back before the next key.
+    /// Whether the default from before the refusal is back on screen. The last frame
+    /// may still be one drawn before the refusal, even if admitted afterwards (R-TS3VJ).
+    /// Its own stamp distinguishes that from a frame showing the same row again.
     ///
     /// `None` asks the same of a menu that highlights nothing, which the agent leaves open by withdrawing the last
     /// matching row: a moved default refused over that view has no row to wait for ([`MovedDefault::seen`]).
@@ -1783,15 +1374,6 @@ impl Slash {
             self.scroll.scroll_to_item(shown.child(row));
         }
     }
-
-    /// The row a menu lost when it closed without a dismissal ([`Slash::lost`]), if `draft` is still the text it was
-    /// picked over.
-    pub(crate) fn lost_pick(&self, draft: &str) -> Option<&SharedString> {
-        self.lost
-            .as_ref()
-            .filter(|lost| lost.draft == draft)
-            .map(|lost| &lost.row)
-    }
 }
 
 // ---- The open menu's view ------------------------------------------------------------------------------------------
@@ -1805,6 +1387,9 @@ impl Slash {
 pub(crate) struct Rows {
     draft: String,
     pub(crate) ids: Vec<SharedString>,
+    /// An arrow can reach a row the agent has already withdrawn. Keep its setting
+    /// and label as shown so the draft can still identify it and explain a refusal.
+    pub(crate) entries: Vec<Entry>,
     /// Each row's index among the list's children, which the section headers shift ([`child_indexes`]): what the
     /// list's laid-out bounds are looked up by ([`Frame::laid_out`]).
     children: Vec<usize>,
@@ -1817,6 +1402,7 @@ impl Rows {
         Rows {
             draft: shown.draft.clone(),
             ids: shown.entries.iter().map(row_id).collect(),
+            entries: shown.entries.clone(),
             children: child_indexes(&shown.entries),
             highlighted: shown.selected().map(row_id),
         }
@@ -1841,10 +1427,8 @@ pub(crate) struct Frame {
     /// move on screen when that area changes height (a request raising the ask bar, say), which makes another placement
     /// ([`Frame::places_rows_like`]).
     viewport: Bounds<Pixels>,
-    /// [`Slash::refusals`] when the frame was drawn. A frame drawn after a refusal differs from every frame drawn
-    /// before it even when it draws the same rows, so the recorder never takes it for a repeat and always learns when
-    /// it is shown, and a shown frame tells by this alone whether it can show a refused pick or a restored default
-    /// back ([`Slash::shown_again`]).
+    /// A restored default can look exactly like a frame drawn before the refusal.
+    /// The stamp distinguishes them so the recorder admits the new frame ([`Slash::shown_again`]).
     refusals: u64,
     /// [`Slash::placement`] for this frame. Like the refusal stamp it is part of the comparison with the last frame, so a
     /// menu whose rows are back where the shown frame has them, after moving or being hidden, still learns when it is
@@ -1950,8 +1534,7 @@ impl Frame {
 /// "Equal rows and offset at the callback" stands in for "this frame, or one drawing the same, went up", and it errs
 /// both ways at the edges. A frame that did go up is not admitted when the agent changed its rows, or a reconnect
 /// replaced the transcript, within the frame before its callback, so the frame held can be older than the last frame
-/// shown and an arrow's pick withdrawn in that window stays unseen (Enter refuses it, the safe side). Enter and Tab on a
-/// default are not always on the safe side of this: with no earlier shown frame for the draft, a default the agent moves
+/// shown. With no earlier shown frame for the draft, a default the agent moves
 /// in that window is judged by the drawn frame alone ([`Slash::in_view`], R-5NHH8). A frame replaced in the same request
 /// by a redraw that hides the menu for want of room is admitted though nothing went up, since the callback runs before
 /// that redraw and cannot know it will draw no menu. Both need the agent, a reconnect or a resize to land within one
@@ -1999,8 +1582,7 @@ impl DrawnIn {
 
 /// What the open menu draws, read from the view's draft and the agent's advertised state at this draw: the draft, its
 /// rows, and the index of the highlighted one. `None` when there are no rows, or when the row the user picked has been
-/// withdrawn since. Enter usually reads the typed text then. It must never substitute Farhelm's `/clear` for the user's
-/// pick.
+/// withdrawn since. Enter refuses a withdrawn pick even when other rows still match.
 pub(crate) struct Shown {
     pub(crate) draft: String,
     pub(crate) entries: Vec<Entry>,
@@ -2063,11 +1645,9 @@ impl SlashMenu {
     /// one did. It is also stamped with `connection`, read in the render that listed `rows`, so the stamp and the rows
     /// come from the same state of the view.
     ///
-    /// Every admission redraws the [`DirectAgentView`]. Its render retires a note once the frame on screen agrees with it
-    /// again (R-51AQN: a moved default's note and a relisted pick's both end when a frame drawn after the refusal and
-    /// shown draws the row highlighted again), and a frame going up is not itself a change GPUI redraws for, so without
-    /// this the note stood until unrelated input or output redrew the window. A turn's once-a-second redraw adds
-    /// nothing to this: its menu frame repeats the one recorded, asks for no callback, and so admits nothing.
+    /// Redraw the [`DirectAgentView`] on admission so it can retire a moved default's note
+    /// as soon as the user sees that row back. GPUI would otherwise wait for unrelated input
+    /// or output. A repeat of the same frame asks for no callback and admits nothing.
     fn recorder(
         &self,
         rows: Rows,
@@ -2118,8 +1698,8 @@ impl SlashMenu {
             // drawn but not to the shown one still asks: the callback below can have refused that frame (the wheel
             // moved first, even past an edge the redraw clamps back), and a redraw equal to it is then the only frame
             // left to admit it. Skipping it left the shown frame stale for good, and Enter refusing a default in plain
-            // view. The refusal stamp is part of the comparison: the frame that shows a refused pick or a restored
-            // default back can draw the same rows as one from before the refusal (a menu hidden for want of room, then
+            // view. The refusal stamp matters because a restored default can draw the
+            // same rows as before the refusal (a menu hidden for want of room, then
             // shown again unchanged), and taking it for a repeat left the note up and Enter refusing a row in view.
             if drawn.0.borrow().as_ref() == Some(&frame)
                 && presented.0.borrow().as_ref() == Some(&frame)
@@ -2186,7 +1766,7 @@ impl SlashMenu {
                 // GPUI draws only a window something changed, and nothing else changes when a frame goes up: without
                 // this the view never re-reads the record, and a note it retires on a shown frame stays beside a row it
                 // no longer applies to until unrelated input or output redraws the window. Every admission asks, not
-                // only one that changes the shown draft or highlight: a relisted pick's or a restored default's note
+                // only one that changes the shown draft or highlight. A restored default's note
                 // also ends on a shown frame stamped after its refusal ([`Slash::shown_again`]), which can repeat the
                 // highlight of a frame from before the refusal. The redraw does not loop: the menu frame it draws
                 // repeats this one, so it either asks nothing more (equal to both records) or, after a wheel-narrowed
@@ -2295,12 +1875,25 @@ pub(crate) fn row_id(entry: &Entry) -> SharedString {
     match entry {
         Entry::Builtin(builtin) => format!("{MENU_ID}-{}", builtin.name()).into(),
         Entry::Agent { name, .. } => agent_row_id(name.raw()),
-        Entry::Choice { id, .. } => format!("{MENU_ID}-choice-{}", id.raw()).into(),
+        // A replacement setting can reuse a choice ID. Include the whole action in
+        // the frame and element ID so neither a key nor a press can cross that change.
+        // Length-prefix the option because both IDs can contain the separator.
+        Entry::Choice {
+            command,
+            option_id,
+            id,
+            ..
+        } => format!(
+            "{MENU_ID}-choice-{}-{}-{option_id}-{}",
+            command.name(),
+            option_id.len(),
+            id.raw()
+        )
+        .into(),
     }
 }
 
-/// [`row_id`] for the agent command `name`, which [`Completed`] needs without the row's description, and the view
-/// needs for the agent's `/clear` without building a row for it.
+/// The stable row ID of an advertised command, independent of its description.
 pub(crate) fn agent_row_id(name: &str) -> SharedString {
     format!("{MENU_ID}-command-{name}").into()
 }
@@ -2500,7 +2093,7 @@ fn pill_slot(width: f32, pill: impl IntoElement) -> impl IntoElement {
 /// `sentence` followed by a choice: its name, then its ID in parentheses when the two differ, both as the agent's
 /// escaped parts (R-67S0N). The row and its hover help name a choice alike through this, so the help shows exactly
 /// what the row would if it were not cut.
-fn choice_words(sentence: HostSentence, id: &HostText, name: &HostText) -> HostSentence {
+pub(crate) fn choice_words(sentence: HostSentence, id: &HostText, name: &HostText) -> HostSentence {
     let sentence = sentence.host(name);
     if id.raw() == name.raw() {
         sentence

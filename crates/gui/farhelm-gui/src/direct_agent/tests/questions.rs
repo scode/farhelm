@@ -388,7 +388,7 @@ impl<'a> Harness<'a> {
 
     /// Hide the surface as a tab in front of it does, or bring it back with focus in the same frame, as a click on its
     /// tab does.
-    fn show_tab(&mut self, shown: bool) {
+    pub(super) fn show_tab(&mut self, shown: bool) {
         let (view, pane) = (self.view.clone(), self.pane.clone());
         self.cx.update(|window, cx| {
             if !shown {
