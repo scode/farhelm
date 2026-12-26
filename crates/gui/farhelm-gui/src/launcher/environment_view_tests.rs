@@ -600,6 +600,62 @@ fn without_a_recipe_the_note_gives_only_the_hosts_reason(cx: &mut TestAppContext
     assert_eq!(name_of(cx, "launcher-place-note").as_deref(), Some(BROKEN));
 }
 
+/// A host whose Podman check fails while it prepares a recipe has two things to say, and the user needs both: the work
+/// they wait for is under way, and a launch there will be refused (R-CWJ7Q). Specified: with `web` being prepared on
+/// host1 and its image outdated, the note says only "Preparing…". Once host1's Podman check fails, the note gives the
+/// check's reason after it, once, also when the recipe's place repeats that reason. A place that names a reason its host
+/// does not have gives its own.
+#[gpui::test]
+fn the_note_gives_a_running_preparation_before_why_the_host_is_unusable(cx: &mut TestAppContext) {
+    const OLD: &str = "Preparation is more than 24 hours old. It runs again at next launch";
+    const REFUSAL: &str = "Podman is not installed on this host";
+    let places = CollectionState {
+        collection: Collection::RecipePlaces,
+        meta: meta(&[]),
+        entries: Vec::new(),
+    };
+    let (mut helm, cx) = window_with_more(
+        cx,
+        command_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![places],
+    );
+    answer_except(&mut helm, cx, |_| false);
+    pick_host_menu_row(cx, "launcher-host-option-New container");
+    let preparing = |unavailable: Option<&str>| RecipePlaceView {
+        building: true,
+        reason: Some(OLD.into()),
+        unavailable_reason: unavailable.map(Into::into),
+        ..web_place(false)
+    };
+    let note = |cx: &mut gpui::VisualTestContext| name_of(cx, "launcher-place-note");
+    push_place(&mut helm, cx, preparing(None));
+    assert_eq!(note(cx).as_deref(), Some("Preparing…"));
+
+    push_place(&mut helm, cx, preparing(Some("the place's own reason")));
+    assert_eq!(
+        note(cx).as_deref(),
+        Some("Preparing… · the place's own reason")
+    );
+
+    let mut hosts = fixture_hosts(&[0, 1, 2]);
+    let check = &mut hosts.entries[0].value["container_check"];
+    check["usable"] = json!(false);
+    check["reason"] = json!(REFUSAL);
+    helm.push(CollectionChanges {
+        collection: hosts.collection,
+        meta: hosts.meta,
+        upsert: hosts.entries,
+        remove: Vec::new(),
+    });
+    test_support::settle(cx);
+    for unavailable in [None, Some(REFUSAL), Some("the place's own reason")] {
+        push_place(&mut helm, cx, preparing(unavailable));
+        assert_eq!(note(cx), Some(format!("Preparing… · {REFUSAL}")));
+    }
+}
+
 /// R-1Q83D: an edit to a recipe reaches no container until its image is rebuilt, and the launcher is where a user would
 /// otherwise start one believing the new packages are in it. Specified: with `web` changed since host1's image was
 /// built, the note says so after "Ready on host1", after an old image's text and after a failed rebuild's, and Launch
