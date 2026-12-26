@@ -11935,11 +11935,14 @@ mod tests {
     }
 
     /// Spec: `farhelm agent clone` of a legacy source (created before
-    /// launch kinds) is refused with a remedy and dispatches nothing.
+    /// launch kinds) is refused with a remedy and dispatches nothing. The
+    /// remedy names Clone and never Replace with.
     ///
     /// Why: a legacy launch has no YOLO answer and was never classified, so
     /// an agent copying it would start an unclassified launch on its own
-    /// authority; the remedy names what a person can do instead.
+    /// authority; the remedy names what a person can do instead. Replace with
+    /// deletes the original session, so advice to use it would steer the user
+    /// from a copy toward a destructive action (R-EY4Z6).
     #[farhelm_testtrace::test]
     async fn clone_of_a_legacy_source_is_refused_with_a_remedy() {
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
@@ -11972,6 +11975,8 @@ mod tests {
             AgentOutcome::Err { kind, message } => {
                 assert_eq!(kind, ErrorKind::InvalidRequest);
                 assert!(message.contains("before launch kinds"), "{message}");
+                assert!(message.contains("with Clone"), "{message}");
+                assert!(!message.contains("Replace with"), "{message}");
             }
             other => panic!("expected a refusal, got {other:?}"),
         }

@@ -133,10 +133,12 @@ container and sandbox specifics are in the environments parts.
 - R-TXQH8: A legacy session is restartable only if its stored resume command can resume a captured conversation; one
   relying on a fresh restart cannot be restarted.
 - R-EY4Z6: Plain Replace, `farhelm agent clone`, `farhelm spawn --inherit-agent` and Restart with refuse a legacy
-  session, with a remedy naming Replace with or a new launch.
+  session, with a remedy: Clone alone for `agent clone`, a new launch for `spawn --inherit-agent`, Replace with for the
+  others.
 - R-92RSQ: For a legacy session, Clone and Replace with open the launcher on the command launch kind with only the
   stored command filled in.
-- R-C6P0Z: An interrupted legacy session that cannot be restarted offers Replace with in place of Replace.
+- R-C6P0Z: An interrupted legacy session that cannot be restarted offers Replace with in place of Replace; so does every
+  other interrupted legacy session (R-2DFP2).
 - R-YCPM5: A legacy session has no YOLO assertion and carries the unclassified permission mark.
 
 **The terminal kind**
@@ -617,9 +619,13 @@ enforced_by: review
 
 ### R-EY4Z6: What a legacy session refuses
 
+Why: Replace with deletes the original session, so naming it to an agent that asked for a copy would steer the user
+toward a destructive action (R-33S1Z).
+
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_of_a_legacy_session_is_refused_with_its_remedy,
-test:crates/farhelm-helm/src/agent_requests.rs::clone_of_a_legacy_source_is_refused_with_a_remedy, review
+test:crates/farhelm-helm/src/agent_requests.rs::clone_of_a_legacy_source_is_refused_with_a_remedy,
+test:crates/farhelm-supervisor/src/service/core.rs::restart_with_keeps_kind_and_type_and_needs_a_resume_command, review
 
 ### R-92RSQ: Clone and Replace with of a legacy session
 
