@@ -311,14 +311,15 @@ async fn import_bundle(
     bytes: Vec<u8>,
     query: ImportQuery,
 ) -> Result<ConfigImportResult, ImportFailure> {
-    // Before any lock: a bundle other than the confirmed one is refused
-    // here, and so is a malformed one, without stalling anyone.
+    // Check the confirmed digest before taking any lock (R-TV26A).
+    // Loading then locks the scratch registry to create and remove the
+    // private copy. A malformed bundle never takes a lock on live state.
     let loaded = state
         .store
         .load_config_bundle(bytes, Some(query.expected_sha256))
         .await?;
-    // `apply_config_bundle` refuses the same thing; checking here too keeps
-    // a refused mismatch from taking locks or reporting unrelated blockers.
+    // `apply_config_bundle` checks the version too. Refuse a mismatch here
+    // before locking live state or reporting unrelated blockers (R-TV26A).
     if loaded.manifest().farhelm_version != farhelm_proto::BUILD_VERSION
         && !query.allow_version_mismatch
     {

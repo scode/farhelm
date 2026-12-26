@@ -85,12 +85,12 @@ reason = "stays in crates/farhelm-helm/src"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "23 rule summaries come to 3.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "24 rule summaries come to 3.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "the upload outcome in R-YFS7C's list, which has to name every signal in one place, takes the file about 0.3 KB past 15.0 KB"
+reason = "the upload outcome in R-YFS7C's list of signals and the embedding app's quit duty in R-TV26A take the file about 0.7 KB past 15.0 KB"
 +++
 
 # The helm
@@ -165,7 +165,8 @@ requests, the store and so on) has its own contract.
 **Configuration export and import**
 
 - R-TV26A: `/api/config/*` are device-authenticated UI routes with no agent verb; export and inspect are cancellable,
-  import is owned and checks the confirmed digest and version before any lock; bundle bodies are capped at 64 MiB.
+  import is owned and checks the confirmed digest and version before any live-state lock; bundle bodies are capped at 64
+  MiB; the embedding app's quit path must remove active private transfer copies and refuse new ones (detail).
 
 ## Rules
 
@@ -370,12 +371,16 @@ test:crates/farhelm-helm/src/feedback.rs::a_failed_send_logs_without_the_message
 
 The routes are `POST /api/config/export`, `/api/config/import/inspect` (changes nothing) and
 `/api/config/import?expected_sha256=<hex>&allow_version_mismatch=<bool>` (R-GTD84). Import is owned (R-97TAW, R-DRTZS)
-and refuses a digest other than `expected_sha256` (R-D49ES) and an unaccepted version mismatch before any lock. Refusals
-are plain text: 400 for an unreadable request, 422 for a file this build cannot import or an export it could not import
-again, 409 for an unconfirmed digest or version or named blockers, 500 for storage (fixed text, R-TD045), a non-UTF-8
-state folder (R-039HR) or a commit not yet reconciled (R-DRTZS).
+and refuses a digest other than `expected_sha256` (R-D49ES) and an unaccepted version mismatch before any live-state
+lock. Refusals are plain text: 400 for an unreadable request, 422 for a file this build cannot import or an export it
+could not import again, 409 for an unconfirmed digest or version or named blockers, 500 for storage (fixed text,
+R-TD045), a non-UTF-8 state folder (R-039HR) or a commit not yet reconciled (R-DRTZS).
 
-enforced_by:
+A hard exit runs no destructors, so the app embedding the helm calls `cleanup_config_bundle_scratch` when it quits. That
+removes the private copies of an export, inspection or import still running, which may hold credentials, and refuses new
+ones (R-JVDBW, R-NVVVC).
+
+enforced_by: test:crates/farhelm-desktop/src/lib.rs::desktop_quit_closes_configuration_bundle_scratch,
 test:crates/farhelm-helm/src/config_routes_tests.rs::the_configuration_routes_need_the_desktop_apps_session,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_of_a_file_other_than_the_inspected_one_is_refused_before_any_lock,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it,

@@ -247,22 +247,7 @@ pub unsafe fn run() -> anyhow::Result<()> {
                 std::future::pending::<()>().await;
             }
         }),
-        // The second-launch socket first, so no launch hands over to an app that is going away; then the helm, since
-        // only its stop takes time; then the partial downloads' staging directories, which a hard exit would otherwise
-        // leave in Downloads for good (it closes admission first, so no new save starts in one), and the temporary file
-        // of a configuration export still being written, which may hold credentials (R-BX66A);
-        // then the frame change still pending, one small file.
-        on_quit: Box::new(move || {
-            if SECOND_LAUNCH_FORWARDS {
-                second_launch::retire(&quit_socket);
-            }
-            helm_shutdown.request();
-            farhelm_helm::cleanup_native_downloads();
-            farhelm_helm_client::cleanup_partial_exports();
-            if let Ok(mut frame) = quit_frame.try_borrow_mut() {
-                frame.flush();
-            }
-        }),
+        on_quit: desktop_on_quit(quit_socket, helm_shutdown, quit_frame),
         // Exits the process: no window opened, so the refusal is the only way the user hears why (a machine with no
         // usable graphics driver is the realistic case). The helm dies with the process, as on any other refusal.
         on_startup_failure: Box::new(|error| {
@@ -293,6 +278,31 @@ pub unsafe fn run() -> anyhow::Result<()> {
     drop(desktop);
     tracing::info!("the embedded helm stopped");
     Ok(())
+}
+
+/// Build the app's quit handler for the work that must finish before a hard exit (R-NVVVC).
+/// GPUI runs it on the main thread. It must not panic (R-PYF94), and all quit handlers together
+/// get only 200 ms (R-345Y1). Retire the socket first so no second launch hands over to an app
+/// that's going away, then give the helm a head start on shutdown without waiting for it.
+/// Both sides of a configuration transfer can have credentials on disk (R-TV26A, R-JVDBW, R-BX66A).
+/// The last pending window frame costs one small write (R-345Y1).
+fn desktop_on_quit(
+    quit_socket: PathBuf,
+    helm_shutdown: HelmShutdown,
+    quit_frame: Rc<RefCell<window_state::FrameKeeper>>,
+) -> Box<dyn FnOnce()> {
+    Box::new(move || {
+        if SECOND_LAUNCH_FORWARDS {
+            second_launch::retire(&quit_socket);
+        }
+        helm_shutdown.request();
+        farhelm_helm::cleanup_native_downloads();
+        farhelm_helm::cleanup_config_bundle_scratch();
+        farhelm_helm_client::cleanup_partial_exports();
+        if let Ok(mut frame) = quit_frame.try_borrow_mut() {
+            frame.flush();
+        }
+    })
 }
 
 /// The window's side of the running updater: its readouts as a feed and its commands as closures, so the GUI crate
@@ -4011,6 +4021,135 @@ mod tests {
             "the child is still running"
         );
         end(supervisor.child);
+    }
+
+    /// Quit must close the helm's private bundle directories even when the process skips destructors.
+    /// Prove the actual callback reaches that registry by repeating two successful transfers against a
+    /// still-serving helm. Closing admission lasts for the process, so run this in its own child even
+    /// when the test runner shares one process among tests.
+    #[farhelm_testtrace::test]
+    async fn desktop_quit_closes_configuration_bundle_scratch() {
+        use window_state::{
+            FrameKeeper, LoadedWindowState, Observed, WindowRect, load_window_state,
+        };
+
+        const CHILD: &str = "FARHELM_TEST_BUNDLE_QUIT_CHILD";
+        const STEP: Duration = Duration::from_secs(60);
+        if std::env::var_os(CHILD).is_none() {
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "tests::desktop_quit_closes_configuration_bundle_scratch",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1");
+            let limits = farhelm_teststate::process::CommandRunLimits::new(
+                STEP * 2,
+                Duration::from_secs(1),
+                16 * 1024,
+                16 * 1024,
+                32 * 1024,
+            )
+            .unwrap();
+            let output = farhelm_teststate::process::run_bounded(&mut child, &limits).unwrap();
+            assert!(
+                output.direct_child_reaped
+                    && !output.timed_out
+                    && output.status.is_some_and(|status| status.success())
+                    && output.errors.is_empty()
+                    && String::from_utf8_lossy(&output.stdout.prefix).contains("1 passed"),
+                "the child must run and pass the quit test: {output:?}"
+            );
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut args = embedded_helm_args(dir.path().join("state"), None, None, false, None);
+        args.check_announcements = false;
+        let (ready_tx, ready) = mpsc::channel();
+        let (shutdown, shutdown_rx) = tokio::sync::oneshot::channel();
+        let helm = std::thread::spawn(move || {
+            farhelm_helm::run_embedded(args, None, None, ready_tx, shutdown_rx)
+        });
+        let ready = ready
+            .recv_timeout(STEP)
+            .expect("the embedded helm became ready");
+        let client = loopback_client().unwrap();
+        let request = |method, path: &str| {
+            client
+                .request(method, format!("http://{}/api/{path}", ready.addr))
+                .bearer_auth(&ready.native_device_secret)
+                .timeout(STEP)
+        };
+        let export = || {
+            request(reqwest::Method::POST, "config/export")
+                .json(&farhelm_proto::gui_api::config_bundle::ExportConfigRequest::default())
+        };
+        let reply = export().send().await.unwrap();
+        assert_eq!(reply.status(), reqwest::StatusCode::OK);
+        let bundle = reply.bytes().await.unwrap();
+        let inspect =
+            || request(reqwest::Method::POST, "config/import/inspect").body(bundle.clone());
+        assert_eq!(
+            inspect().send().await.unwrap().status(),
+            reqwest::StatusCode::OK
+        );
+
+        // Send the quit request to a separate receiver. Losing the real server would hide whether
+        // cleanup ran, as would checking only that the transfer failed.
+        let (sender, mut receiver) = tokio::sync::oneshot::channel();
+        let stop = HelmShutdown {
+            shutdown: Some(sender),
+            expected: Arc::new(AtomicBool::new(false)),
+        };
+        let path = dir.path().join(window_state::WINDOW_STATE_FILE);
+        let mut keeper = FrameKeeper::load(path.clone());
+        let frame = WindowRect {
+            x: 0,
+            y: 0,
+            width: 900,
+            height: 650,
+        };
+        keeper.observe(
+            Observed {
+                frame,
+                maximized: false,
+                fullscreen: false,
+            },
+            &[frame],
+            true,
+        );
+        assert!(!path.try_exists().unwrap());
+        let quit = desktop_on_quit(
+            dir.path().join(second_launch::SOCKET_FILE),
+            stop,
+            Rc::new(RefCell::new(keeper)),
+        );
+        quit();
+        assert_eq!(receiver.try_recv(), Ok(()));
+        assert!(
+            matches!(load_window_state(&path), LoadedWindowState::Valid(state) if state.normal == frame)
+        );
+        assert_eq!(
+            request(reqwest::Method::GET, "hosts")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            reqwest::StatusCode::OK
+        );
+        for (request, message) in [
+            (export(), "the configuration could not be exported"),
+            (inspect(), "the configuration could not be read or written"),
+        ] {
+            let reply = request.send().await.unwrap();
+            assert_eq!(reply.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(reply.text().await.unwrap(), message);
+        }
+        drop(client);
+        shutdown.send(()).unwrap();
+        helm.join().unwrap().expect("the helm shut down cleanly");
     }
 
     /// A helm stop requester dropped without `request` still marks the stop
