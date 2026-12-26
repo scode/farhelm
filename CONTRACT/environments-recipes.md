@@ -394,12 +394,16 @@ review
 
 Saving a replacement commits its value first, then waits at most the helm's 20-second host reply bound, counted from the
 start of the save and including lock waits, rather than the SSH timeout. It reports
-`Saved, but couldn't deliver to <host>: <reason>` when delivery to a selected slot failed or could not start. A host
-still being delivered to when the bound passes is reported as not delivered because it did not answer in time, while its
-delivery carries on until it finishes or meets the SSH timeout and shows its outcome only in the host's warning.
+`Saved, but couldn't deliver to <host>: <reason>` when delivery to a selected slot failed or could not start. On a
+sandbox or container, a new file that is in place while an old temporary copy of it could not be removed counts as a
+failure here, and the reason says the new file is in place (R-42X20). A host still being delivered to when the bound
+passes is reported as not delivered because it did not answer in time, while its delivery carries on until it finishes
+or meets the SSH timeout and shows its outcome only in the host's warning.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::the_save_route_answers_at_the_reply_bound_while_a_host_is_held,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_setup_waits_for_copy_cleanup_on_install_and_rotation,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_copy_check_reports_the_confirmed_install,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_host_is_reported_at_the_reply_bound_while_its_delivery_carries_on,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacement_deadline_includes_waiting_for_the_host_lock,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach

@@ -68,7 +68,30 @@ use tracing::warn;
 /// hosts waiting for a slot. Provisioning uses the same four-host work budget.
 const PUSH_CONCURRENCY: usize = 4;
 const STORAGE: &str = "could not read or record the host's credential delivery state";
+const LAUNCH_STORAGE: &str = "could not save Farhelm's local record for the agent API credentials";
+const GITHUB_STORAGE: &str = "could not read or save Farhelm's local record for the GitHub token";
 const TIMED_OUT: &str = "credential delivery did not finish within the SSH timeout";
+const LAUNCH_TIMEOUT: &str = "updating the agent API credentials timed out";
+const GITHUB_TIMEOUT: &str = "updating the GitHub token timed out";
+
+/// Each blocking write holds its own reference so cancellation cannot release the
+/// host early. The pass keeps another so even a failed write leaves it locked.
+type DeliveryGuard = Arc<OwnedMutexGuard<()>>;
+
+/// A slot can exhaust its share while SQLite runs. Tokio polls even a future
+/// whose timeout has expired, so check before starting another remote step.
+async fn remote_step<T, E: From<&'static str>>(
+    deadline: Instant,
+    timeout: &'static str,
+    step: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    if Instant::now() >= deadline {
+        return Err(timeout.into());
+    }
+    timeout_at(deadline, step)
+        .await
+        .unwrap_or_else(|_| Err(timeout.into()))
+}
 
 /// The reason a replacement's or host save's reply gives a host still being
 /// delivered to when the reply was due (see [`CredentialDelivery::push_with_manager`] and
@@ -140,6 +163,11 @@ enum DeliveryTransport {
 /// [`CredentialDelivery::apply`].
 #[derive(Debug)]
 enum StepError {
+    /// No row matched the guarded update. Neither slot may send again.
+    Gone,
+    /// The row may still exist. Report the storage failure for this file
+    /// and let the other slot try its own guarded update.
+    Storage,
     /// The pass can report this message directly, including on a save.
     Failed(String),
     /// The supervisor answered [`CredentialFileSync::Replaced`]: a helm
@@ -184,7 +212,9 @@ struct FileWording {
     temporary: &'static str,
     prepare: &'static str,
     install: &'static str,
+    leftover: &'static str,
     remove: &'static str,
+    timeout: &'static str,
 }
 
 impl FileWording {
@@ -194,13 +224,17 @@ impl FileWording {
                 temporary: ".agent-credentials.farhelm-tmp-",
                 prepare: "could not prepare the folder for launch credentials",
                 install: "could not install the managed launch credentials",
+                leftover: "the new agent API credentials are in place, but Farhelm could not confirm that old temporary copies are gone",
                 remove: "could not remove the managed launch credentials",
+                timeout: LAUNCH_TIMEOUT,
             },
             CredentialFileSlot::GithubToken => Self {
                 temporary: ".github-token.farhelm-tmp-",
                 prepare: "could not prepare the folder for the GitHub token",
                 install: "could not install the GitHub token",
+                leftover: "the new GitHub token is in place, but Farhelm could not confirm that old temporary copies are gone",
                 remove: "could not remove the managed GitHub token",
+                timeout: GITHUB_TIMEOUT,
             },
         }
     }
@@ -323,7 +357,7 @@ enum GithubStamp {
 /// Decoding ignores unknown fields, so a record that still carries the
 /// `codex_auth` stamp of a removed Codex login reads fine; schema 107 drops
 /// that field anyway.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 struct Record {
     home: Option<PathBuf>,
     /// Last legacy settings stamp. A cleared stamp settles migration for
@@ -373,8 +407,8 @@ impl Record {
     }
 }
 
-/// A clean pass can have skipped every file. Keep track of what it sent
-/// separately from the warnings, which can affect just one agent.
+/// Each file can fail independently (R-0FYHC). Host details keep both
+/// failures and the warnings that preceded them (R-RACCN).
 #[derive(Debug, Default)]
 struct DeliveryReport {
     /// At least one file was synchronized (including a removal) in this pass.
@@ -389,30 +423,27 @@ struct DeliveryReport {
     claude: Option<String>,
     /// Codex's reason, read the same way as `claude`.
     codex: Option<String>,
+    /// A failure sending or recording the combined file affects both agents.
+    /// Lookup and cleanup reasons stay with the agent above.
+    launch: Option<String>,
+    /// A failure resolving, sending or recording the token, including gh setup.
+    github: Option<String>,
 }
 
-/// The first delivery slot a hard failure leaves unfinished. Earlier slots may already have written their credentials.
-#[derive(Debug)]
-enum UnfinishedFrom {
-    LaunchEnvironment,
-    Github,
-}
-
-/// A hard failure ends the pass. Host details show the whole failure, while a save reports the selected slots that
-/// failed or could not run. Earlier cleanup or lookup warnings still explain any affected launch credentials.
+/// The pass ended before both slots could run (R-0FYHC). Even a GitHub
+/// save reports a refusal that prevented it from running (R-T15QW).
+/// Host details retain earlier warnings as well (R-RACCN).
 #[derive(Debug)]
 struct DeliveryError {
     reason: String,
-    unfinished_from: UnfinishedFrom,
-    warnings: DeliveryReport,
+    warnings: Box<DeliveryReport>,
 }
 
 impl From<String> for DeliveryError {
     fn from(reason: String) -> Self {
         Self {
             reason,
-            unfinished_from: UnfinishedFrom::LaunchEnvironment,
-            warnings: DeliveryReport::default(),
+            warnings: Box::default(),
         }
     }
 }
@@ -435,18 +466,22 @@ impl DeliveryError {
 impl DeliveryReport {
     /// Host details and setup errors can report all affected slots from one pass.
     fn message(&self) -> Option<String> {
-        match (&self.claude_onboarding, self.message_for(true, true)) {
+        match (&self.claude_onboarding, self.push_failure(true, true, true)) {
             (Some(onboarding), Some(credentials)) => Some(format!("{onboarding}. {credentials}")),
             (Some(onboarding), None) => Some(onboarding.clone()),
             (None, credentials) => credentials,
         }
     }
 
-    /// The host and save reply share wording, but a save selects only the slots it needed.
-    fn message_for(&self, claude: bool, codex: bool) -> Option<String> {
+    /// A failed lookup withholds both agents' entries. Legacy cleanup only
+    /// withholds its own, and neither prevents delivery to GitHub (R-T15QW).
+    fn push_failure(&self, claude: bool, codex: bool, github: bool) -> Option<String> {
+        let shared_blocked = self.lookup_aborted && (claude || codex);
         let mut reasons = [
-            self.claude.as_deref().filter(|_| claude),
-            self.codex.as_deref().filter(|_| codex),
+            self.claude.as_deref().filter(|_| claude || shared_blocked),
+            self.codex.as_deref().filter(|_| codex || shared_blocked),
+            self.launch.as_deref().filter(|_| claude || codex),
+            self.github.as_deref().filter(|_| github),
         ]
         .into_iter()
         .flatten();
@@ -456,13 +491,6 @@ impl DeliveryReport {
             message.push_str(reason);
         }
         Some(message)
-    }
-
-    /// A push for either entry depends on publication of the whole file if a lookup fails.
-    /// A GitHub push depends on its own slot.
-    fn push_failure(&self, uses_claude: bool, uses_codex: bool) -> Option<String> {
-        let shared_blocked = self.lookup_aborted && (uses_claude || uses_codex);
-        self.message_for(shared_blocked || uses_claude, shared_blocked || uses_codex)
     }
 }
 
@@ -1297,7 +1325,9 @@ impl CredentialDelivery {
         let guard = Arc::clone(&entry.serial).lock_owned().await;
         let mut record = self.read_record(row).await?;
         record.home = Some(home);
-        self.write_record(row, &record, guard).await?;
+        self.write_record(row, &record, guard.into())
+            .await
+            .map_err(|_| STORAGE.to_owned())?;
         Ok(())
     }
 
@@ -1569,16 +1599,11 @@ impl CredentialDelivery {
                     Ok(None) => None,
                     Ok(Some(warnings)) => Some((
                         warnings.message(),
-                        warnings.push_failure(uses_claude, uses_codex),
+                        warnings.push_failure(uses_claude, uses_codex, uses_github),
                     )),
                     Err(error) => {
-                        let earlier = error.warnings.push_failure(uses_claude, uses_codex);
-                        let blocked = match error.unfinished_from {
-                            UnfinishedFrom::LaunchEnvironment => true,
-                            UnfinishedFrom::Github => uses_github,
-                        };
-                        let failure = if blocked { Some(error.with_warning(earlier)) } else { earlier };
-                        Some((Some(error.message()), failure))
+                        let earlier = error.warnings.push_failure(uses_claude, uses_codex, uses_github);
+                        Some((Some(error.message()), Some(error.with_warning(earlier))))
                     }
                 }
             }) => result.unwrap_or_else(|_| Some((Some(TIMED_OUT.into()), Some(TIMED_OUT.into())))),
@@ -1752,8 +1777,8 @@ impl CredentialDelivery {
 
     /// Resolve revisions under the host lock and record each successful file
     /// before attempting the next. Settled steps avoid further remote work.
-    /// A lookup or legacy cleanup warning can leave launch credentials pending
-    /// while the independent GitHub delivery finishes.
+    /// Keep the same lock through both files even if the first fails (R-0FYHC).
+    /// Report each file's result alongside any earlier warnings (R-RACCN).
     ///
     /// The one pipeline for both [`CredentialSource`]s: only the resolved
     /// [`DeliveryTransport`] differs, and the steps that edit vendor-owned
@@ -1784,14 +1809,17 @@ impl CredentialDelivery {
         home: Option<PathBuf>,
         phase: DeliveryPhase,
         deadline: Instant,
-        mut guard: OwnedMutexGuard<()>,
+        guard: OwnedMutexGuard<()>,
     ) -> Result<Option<DeliveryReport>, DeliveryError> {
+        let guard = Arc::new(guard);
         let mut record = self.read_record(row).await?;
         if let Some(home) = home
             && record.home.as_ref() != Some(&home)
         {
             record.home = Some(home);
-            guard = self.write_record(row, &record, guard).await?;
+            self.write_record(row, &record, guard.clone())
+                .await
+                .map_err(|_| STORAGE.to_owned())?;
         }
         let Some(transport) = self.transport(row, entry).await? else {
             return Ok(None);
@@ -1820,7 +1848,9 @@ impl CredentialDelivery {
             match seed {
                 Ok(()) => {
                     record.claude_onboarding_seeded = true;
-                    guard = self.write_record(row, &record, guard).await?;
+                    self.write_record(row, &record, guard.clone())
+                        .await
+                        .map_err(|_| STORAGE.to_owned())?;
                 }
                 Err(reason) => {
                     claude_onboarding =
@@ -1829,11 +1859,11 @@ impl CredentialDelivery {
             }
         }
         let delivery_failure = |reason: String| DeliveryError {
-            warnings: DeliveryReport {
+            warnings: Box::new(DeliveryReport {
                 claude_onboarding: claude_onboarding.clone(),
                 ..DeliveryReport::default()
-            },
-            ..reason.into()
+            }),
+            reason,
         };
         let bindings = bindings.map_err(delivery_failure)?;
         // Endpoint values are resolved inside the same lease and lock as the snapshot they replace.
@@ -1851,7 +1881,19 @@ impl CredentialDelivery {
             claude_onboarding,
             ..DeliveryReport::default()
         };
-        let next_guard = match self
+        // Leave 5% of the original budget to return the report before the
+        // outer timeout. Even a token with the same name might have changed
+        // revision. Only known absence lets launch use all the time.
+        let github_deadline = deadline - self.budget / 20;
+        let now = Instant::now();
+        let launch_deadline = if bindings.github_token_credential.is_none()
+            && record.github == Some(GithubStamp::Absent)
+        {
+            github_deadline
+        } else {
+            now + github_deadline.saturating_duration_since(now) / 2
+        };
+        match self
             .apply_agent_environment(
                 row,
                 &transport,
@@ -1859,69 +1901,64 @@ impl CredentialDelivery {
                 claude,
                 codex,
                 &mut warnings,
-                guard,
+                launch_deadline,
+                &guard,
             )
             .await
         {
-            Ok(guard) => guard,
-            // The report travels with the failure: a legacy cleanup may have failed before the write did. The user
-            // still has to repair the named agent's settings, and a failed write doesn't change that (R-5QXB1,
-            // R-RACCN).
+            Ok(()) => (),
+            Err(StepError::Storage) => warnings.launch = Some(LAUNCH_STORAGE.into()),
+            Err(StepError::Failed(reason)) => warnings.launch = Some(reason),
             Err(error) => {
-                return match self.step_failure(entry, &transport, error) {
-                    Some(reason) => Err(DeliveryError {
-                        reason,
-                        unfinished_from: UnfinishedFrom::LaunchEnvironment,
-                        warnings,
-                    }),
-                    None => Ok(None),
+                let Some(reason) = Self::stopped(entry, &transport, error) else {
+                    return Ok(None);
                 };
+                return Err(DeliveryError {
+                    reason,
+                    warnings: Box::new(warnings),
+                });
             }
-        };
+        }
         match self
             .apply_github_token(
                 row,
                 &transport,
                 &mut record,
                 bindings.github_token_credential,
-                next_guard,
+                github_deadline,
+                guard,
             )
             .await
         {
-            Ok(github_synced) => {
-                warnings.synced |= github_synced;
-                Ok(Some(warnings))
+            Ok(github_synced) => warnings.synced |= github_synced,
+            Err(StepError::Storage) => warnings.github = Some(GITHUB_STORAGE.into()),
+            Err(error) => {
+                // Even a Replaced answer here can't have prevented the
+                // earlier launch delivery. Keep its result for saves (R-T15QW).
+                let Some(reason) = Self::stopped(entry, &transport, error) else {
+                    return Ok(None);
+                };
+                warnings.github = Some(reason);
             }
-            Err(error) => match self.step_failure(entry, &transport, error) {
-                Some(reason) => Err(DeliveryError {
-                    reason,
-                    unfinished_from: UnfinishedFrom::Github,
-                    warnings,
-                }),
-                None => Ok(None),
-            },
         }
+        Ok(Some(warnings))
     }
 
     /// What a pass that stopped at `error` reports: its reason, or `None`
     /// when it reports nothing because a lease newer than the one it
     /// delivered on is live and will deliver for the host
     /// ([`Self::apply`]). Only a Replaced answer can be left to that lease.
-    fn step_failure(
-        &self,
-        entry: &Entry,
-        transport: &DeliveryTransport,
-        error: StepError,
-    ) -> Option<String> {
-        match (error, transport) {
-            (StepError::Failed(reason), _) => Some(reason),
-            (StepError::Replaced { failed }, DeliveryTransport::Supervisor { lease, .. }) => {
-                (!entry.has_newer_route(*lease)).then_some(failed)
+    fn stopped(entry: &Entry, transport: &DeliveryTransport, error: StepError) -> Option<String> {
+        let reason = match (error, transport) {
+            (StepError::Gone | StepError::Storage, _) => STORAGE.to_owned(),
+            (StepError::Replaced { .. }, DeliveryTransport::Supervisor { lease, .. })
+                if entry.has_newer_route(*lease) =>
+            {
+                return None;
             }
-            // Only a supervisor connection is answered Replaced; a
-            // provisioning pass never sees one, and reports it plainly.
-            (StepError::Replaced { failed }, DeliveryTransport::Provisioning(_)) => Some(failed),
-        }
+            (StepError::Replaced { failed }, _) | (StepError::Failed(failed), _) => failed,
+        };
+        Some(reason)
     }
 
     /// Resolve how this pass reaches `row`, or `None` when an ordinary SSH
@@ -1973,6 +2010,9 @@ impl CredentialDelivery {
     /// supervisor writes into its own state directory, so no directory needs
     /// to be known here. Only the upload sends secrets to the provisioning
     /// backend. Directory creation and removal retain stderr (R-JP9V3).
+    /// The install and the subsequent copy check share one deadline. Once
+    /// the install succeeds, even a timeout must say the file is in place
+    /// (R-GS2BM).
     /// A Replaced answer comes back as [`StepError::Replaced`] for the pass to judge.
     async fn sync_file(
         &self,
@@ -1980,6 +2020,7 @@ impl CredentialDelivery {
         transport: &DeliveryTransport,
         slot: CredentialFileSlot,
         content: Option<&[u8]>,
+        deadline: Instant,
     ) -> Result<(), StepError> {
         let wording = FileWording::of(slot);
         match transport {
@@ -2003,39 +2044,58 @@ impl CredentialDelivery {
                     .as_ref()
                     .ok_or("credential delivery is unavailable")?;
                 if let Some(bytes) = content {
-                    backend
-                        .ensure_directories(
-                            target,
-                            &[DirectorySpec {
-                                path: state_dir.to_path_buf(),
-                                mode: 0o700,
-                                shared: true,
-                            }],
-                        )
-                        .await
-                        .map_err(|error| format!("{} — {}", wording.prepare, error.rendered()))?;
-                    let temporary = path.with_file_name(format!(
-                        "{}{}",
-                        wording.temporary,
-                        uuid::Uuid::new_v4()
-                    ));
-                    backend
-                        .install_bytes(target, bytes, &path, &temporary, 0o600)
-                        .await
-                        .map_err(|error| error.redacted_reason(wording.install))?;
+                    remote_step(deadline, wording.timeout, async {
+                        backend
+                            .ensure_directories(
+                                target,
+                                &[DirectorySpec {
+                                    path: state_dir.to_path_buf(),
+                                    mode: 0o700,
+                                    shared: true,
+                                }],
+                            )
+                            .await
+                            .map_err(|error| {
+                                format!("{} — {}", wording.prepare, error.rendered())
+                            })?;
+                        let temporary = path.with_file_name(format!(
+                            "{}{}",
+                            wording.temporary,
+                            uuid::Uuid::new_v4()
+                        ));
+                        backend
+                            .install_bytes(target, bytes, &path, &temporary, 0o600)
+                            .await
+                            .map_err(|error| error.redacted_reason(wording.install))
+                    })
+                    .await?;
+                    // The install's own sweep only logs failures. Check again
+                    // before recording delivery or configuring gh (R-42X20).
+                    // Add the confirmed install outside the timeout so it
+                    // survives a stalled sweep as well as a returned error.
+                    remote_step(deadline, "the cleanup timed out", async {
+                        backend
+                            .remove_temporary_copies(target, state_dir, wording.temporary)
+                            .await
+                            .map_err(|error| error.rendered())
+                    })
+                    .await
+                    .map_err(|reason| format!("{} — {reason}", wording.leftover))?;
                 } else {
                     // An install cut off halfway leaves the credential in a
                     // temporary copy, so removing the file alone would not
                     // withdraw it (R-42X20). A failed sweep does not keep the
-                    // file: that is what new sessions read. An install
-                    // needs no such step, since it sweeps these copies itself.
-                    let swept = backend
-                        .remove_temporary_copies(target, state_dir, wording.temporary)
-                        .await;
-                    let removed = backend.remove_owned_file(target, &path).await;
-                    removed
-                        .and(swept)
-                        .map_err(|error| format!("{} — {}", wording.remove, error.rendered()))?;
+                    // file: that is what new sessions read.
+                    remote_step(deadline, wording.timeout, async {
+                        let swept = backend
+                            .remove_temporary_copies(target, state_dir, wording.temporary)
+                            .await;
+                        let removed = backend.remove_owned_file(target, &path).await;
+                        removed
+                            .and(swept)
+                            .map_err(|error| format!("{} — {}", wording.remove, error.rendered()))
+                    })
+                    .await?;
                 }
                 Ok(())
             }
@@ -2057,8 +2117,12 @@ impl CredentialDelivery {
                             .map_err(|_| StepError::from(failed))
                     })
                     .transpose()?;
-                self.sync_over_connection(row.id, client, slot, content, failed)
-                    .await
+                remote_step(
+                    deadline,
+                    wording.timeout,
+                    self.sync_over_connection(row.id, client, slot, content, failed),
+                )
+                .await
             }
         }
     }
@@ -2171,12 +2235,12 @@ impl CredentialDelivery {
         row: &HostRow,
         record: &mut Record,
         slot: CredentialFileSlot,
-        guard: OwnedMutexGuard<()>,
-    ) -> Result<OwnedMutexGuard<()>, String> {
+        guard: &DeliveryGuard,
+    ) -> Result<(), StepError> {
         if record.forget_slot(slot) {
-            return self.write_record(row, record, guard).await;
+            self.write_record(row, record, guard.clone()).await?;
         }
-        Ok(guard)
+        Ok(())
     }
 
     /// Use the login's physical home for the disposable host's inherited trust key.
@@ -2226,23 +2290,39 @@ impl CredentialDelivery {
         transport: &DeliveryTransport,
         record: &mut Record,
         credential: Option<String>,
-        guard: OwnedMutexGuard<()>,
+        deadline: Instant,
+        guard: DeliveryGuard,
     ) -> Result<bool, StepError> {
         let github = self
             .resolve_github(credential, CredentialSource::of(row)?.owner())
             .await?;
         if record.github.as_ref() != Some(&github.stamp) {
+            // A pass can acquire the lock during the reserve for reporting.
+            // Forgetting a token then would force gh setup on a later
+            // rotation even though we already know we won't send (R-210AQ).
+            if Instant::now() >= deadline {
+                return Err(GITHUB_TIMEOUT.into());
+            }
             // Read before the send forgets it: only a known token stamp says
             // the helper is already set up (R-210AQ).
             let helper_done = matches!(record.github, Some(GithubStamp::Token { .. }));
-            let guard = self
-                .forget_before_send(row, record, CredentialFileSlot::GithubToken, guard)
-                .await?;
+            if record.github.is_none() {
+                // A failed launch send may have spent its entire share of
+                // the deadline without another guarded write. Check that
+                // the host still exists even when there's no stamp to clear.
+                self.read_record(row)
+                    .await
+                    .map_err(|_| StepError::Storage)?;
+            } else {
+                self.forget_before_send(row, record, CredentialFileSlot::GithubToken, &guard)
+                    .await?;
+            }
             self.sync_file(
                 row,
                 transport,
                 CredentialFileSlot::GithubToken,
                 github.token.as_deref().map(str::as_bytes),
+                deadline,
             )
             .await?;
             if github.token.is_some()
@@ -2253,10 +2333,13 @@ impl CredentialDelivery {
                     .backend
                     .as_ref()
                     .ok_or("credential delivery is unavailable")?;
-                backend
-                    .setup_github_git(target)
-                    .await
-                    .map_err(|error| error.rendered())?;
+                remote_step(deadline, GITHUB_TIMEOUT, async {
+                    backend
+                        .setup_github_git(target)
+                        .await
+                        .map_err(|error| error.rendered())
+                })
+                .await?;
             }
             record.github = Some(github.stamp);
             self.write_record(row, record, guard).await?;
@@ -2284,21 +2367,22 @@ impl CredentialDelivery {
         claude: Result<Slot, String>,
         codex: Option<Result<Slot, String>>,
         warnings: &mut DeliveryReport,
-        mut guard: OwnedMutexGuard<()>,
-    ) -> Result<OwnedMutexGuard<()>, StepError> {
+        deadline: Instant,
+        guard: &DeliveryGuard,
+    ) -> Result<(), StepError> {
         let (claude, codex) = match (claude, codex.transpose()) {
             (Ok(claude), Ok(codex)) => (claude, codex),
             (claude, codex) => {
                 warnings.lookup_aborted = true;
                 warnings.claude = claude.err();
                 warnings.codex = codex.err();
-                return Ok(guard);
+                return Ok(());
             }
         };
         if codex.is_none() && record.codex_environment.is_some() {
             // A reconnect owns the next write to a previously installed combined snapshot. Setup has neither
             // verified the supervisor's protocol nor resolved the Codex entry to carry forward.
-            return Ok(guard);
+            return Ok(());
         }
         let mut credentials = super::agent_endpoints::claude_environment(claude.endpoint);
         let mut claude_stamp = Some(claude.stamp);
@@ -2313,10 +2397,16 @@ impl CredentialDelivery {
         // Check the largest candidate before clearing legacy keys, even if a cleanup later omits an entry.
         let mut bytes = encode_agent_environment(&credentials)?;
         let mut withheld = false;
-        let (next_guard, warning) = self
-            .retire_legacy_settings(row, transport, record, LegacySettings::Claude, guard)
+        let warning = self
+            .retire_legacy_settings(
+                row,
+                transport,
+                record,
+                LegacySettings::Claude,
+                deadline,
+                guard,
+            )
             .await?;
-        guard = next_guard;
         if let Some(reason) = warning {
             warnings.claude = Some(reason);
             claude_stamp = None;
@@ -2326,10 +2416,16 @@ impl CredentialDelivery {
             withheld = true;
         }
         if codex_stamp.is_some() {
-            let (next_guard, warning) = self
-                .retire_legacy_settings(row, transport, record, LegacySettings::Codex, guard)
+            let warning = self
+                .retire_legacy_settings(
+                    row,
+                    transport,
+                    record,
+                    LegacySettings::Codex,
+                    deadline,
+                    guard,
+                )
                 .await?;
-            guard = next_guard;
             if let Some(reason) = warning {
                 warnings.codex = Some(reason);
                 codex_stamp = None;
@@ -2347,32 +2443,39 @@ impl CredentialDelivery {
             if withheld {
                 bytes = encode_agent_environment(&credentials)?;
             }
+            if Instant::now() >= deadline {
+                return Err(LAUNCH_TIMEOUT.into());
+            }
             if record.codex_environment.is_none() && codex_stamp.is_some() {
                 // Codex's stamp is unknown: no connection has sent this file yet, or the stamp was forgotten or
                 // withheld since. If this send's reply is lost, Setup may run before the next connection, and only a
-                // known Codex stamp tells it that the file is no longer its own to write (R-WPGZ2). Claude's stamp, cleared in the same write, keeps the slot unknown until the send is
-                // confirmed.
-                record.claude_environment = None;
-                record.codex_environment.clone_from(&codex_stamp);
-                guard = self.write_record(row, record, guard).await?;
+                // known Codex stamp tells it that the file is no longer its own to write (R-WPGZ2).
+                // Clearing Claude's stamp in the same write keeps the slot unknown until confirmation.
+                self.update_launch_record(row, record, guard, |next| {
+                    next.claude_environment = None;
+                    next.codex_environment.clone_from(&codex_stamp);
+                })
+                .await?;
             }
-            guard = self
-                .forget_before_send(row, record, CredentialFileSlot::AgentCredentials, guard)
+            self.forget_before_send(row, record, CredentialFileSlot::AgentCredentials, guard)
                 .await?;
             self.sync_file(
                 row,
                 transport,
                 CredentialFileSlot::AgentCredentials,
                 bytes.as_deref(),
+                deadline,
             )
             .await?;
-            record.claude_environment = claude_stamp;
-            record.codex_environment = codex_stamp;
-            guard = self.write_record(row, record, guard).await?;
+            self.update_launch_record(row, record, guard, |next| {
+                next.claude_environment = claude_stamp;
+                next.codex_environment = codex_stamp;
+            })
+            .await?;
             warnings.synced = true;
         }
 
-        Ok(guard)
+        Ok(())
     }
 
     /// Clear only a settings file for which a prior Farhelm left a stamp. Record each success before attempting the
@@ -2386,11 +2489,12 @@ impl CredentialDelivery {
         transport: &DeliveryTransport,
         record: &mut Record,
         agent: LegacySettings,
-        mut guard: OwnedMutexGuard<()>,
-    ) -> Result<(OwnedMutexGuard<()>, Option<String>), String> {
+        deadline: Instant,
+        guard: &DeliveryGuard,
+    ) -> Result<Option<String>, StepError> {
         let stamp = agent.stamp(record);
         if *stamp == Some(EndpointStamp::Cleared) {
-            return Ok((guard, None));
+            return Ok(None);
         }
         // Only unreleased builds between #3081 and #3086 wrote a Codex Absent stamp without clearing anything; no
         // release did. Released Farhelm records a managed Codex settings write only as Endpoint, so settings found under
@@ -2405,13 +2509,21 @@ impl CredentialDelivery {
                 LegacySettings::Codex => ("Codex", ".codex", "config.toml"),
             };
             if record.home.is_none() {
-                match self.settings_home(target).await {
+                match remote_step(
+                    deadline,
+                    "finding the home folder timed out",
+                    self.settings_home(target),
+                )
+                .await
+                {
                     Ok(home) => {
-                        record.home = Some(home);
-                        guard = self.write_record(row, record, guard).await?;
+                        self.update_launch_record(row, record, guard, |next| {
+                            next.home = Some(home)
+                        })
+                        .await?;
                     }
                     Err(reason) => {
-                        return Ok((guard, Some(cleanup_pending(name, &reason))));
+                        return Ok(Some(cleanup_pending(name, &reason)));
                     }
                 }
             }
@@ -2420,16 +2532,21 @@ impl CredentialDelivery {
                 LegacySettings::Claude => super::agent_endpoints::clear_claude,
                 LegacySettings::Codex => super::agent_endpoints::clear_codex,
             };
-            if let Err(reason) = self
-                .merge_settings(target, &directory, file, false, merge)
-                .await
+            if let Err(reason) = remote_step(
+                deadline,
+                "clearing old settings timed out",
+                self.merge_settings(target, &directory, file, false, merge),
+            )
+            .await
             {
-                return Ok((guard, Some(cleanup_pending(name, &reason))));
+                return Ok(Some(cleanup_pending(name, &reason)));
             }
         }
-        *agent.stamp(record) = Some(EndpointStamp::Cleared);
-        guard = self.write_record(row, record, guard).await?;
-        Ok((guard, None))
+        self.update_launch_record(row, record, guard, |next| {
+            *agent.stamp(next) = Some(EndpointStamp::Cleared);
+        })
+        .await?;
+        Ok(None)
     }
 
     /// Recover the login home for vendor-owned settings.
@@ -2709,32 +2826,56 @@ impl CredentialDelivery {
             .map_err(|_| STORAGE.into())
     }
 
-    /// Db::call's blocking closure survives cancellation. Move serialization
-    /// into it, and return it only after the write finishes; a timed-out caller
-    /// cannot let a later operation overtake its still-queued record update.
+    /// GitHub writes the whole record too. On a failed launch write keep only
+    /// committed state and mark the file unknown (R-0FYHC). In particular, a
+    /// failed pre-send write must not leave Setup trusting a new Codex stamp.
+    async fn update_launch_record(
+        &self,
+        row: &HostRow,
+        record: &mut Record,
+        guard: &DeliveryGuard,
+        change: impl FnOnce(&mut Record),
+    ) -> Result<(), StepError> {
+        let mut next = record.clone();
+        change(&mut next);
+        self.write_record(row, &next, guard.clone())
+            .await
+            .inspect_err(|_| {
+                record.claude_environment = None;
+            })?;
+        *record = next;
+        Ok(())
+    }
+
+    /// The blocking closure survives cancellation, so it owns a reference to
+    /// the guard until SQLite returns (R-MPQRS). A failed statement leaves
+    /// the other slot free to try. A missing row ends the pass even when the
+    /// next slot is unknown and would send without another guarded update.
     async fn write_record(
         &self,
         row: &HostRow,
         record: &Record,
-        guard: OwnedMutexGuard<()>,
-    ) -> Result<OwnedMutexGuard<()>, String> {
+        guard: DeliveryGuard,
+    ) -> Result<(), StepError> {
         let (id, identity) = (row.id, row.entry_uuid.clone());
-        let json = serde_json::to_string(record).map_err(|_| STORAGE.to_string())?;
+        let json = serde_json::to_string(record).map_err(|_| StepError::Storage)?;
         let sql = format!(
             "UPDATE hosts SET tensorlake_credential_delivery = ?3 WHERE id = ?1 AND entry_uuid = ?2 AND {}",
             CredentialSource::of(row)?.row_guard()
         );
-        self.store
+        let updated = self
+            .store
             .conn()
             .call("record credential delivery", move |conn| {
-                let guard = guard;
-                anyhow::ensure!(
-                    conn.execute(&sql, params![id, identity, json])? == 1,
-                    "host no longer exists"
-                );
-                Ok(guard)
+                let _guard = guard;
+                Ok(conn.execute(&sql, params![id, identity, json])?)
             })
             .await
-            .map_err(|_| STORAGE.into())
+            .map_err(|_| StepError::Storage)?;
+        if updated == 1 {
+            Ok(())
+        } else {
+            Err(StepError::Gone)
+        }
     }
 }

@@ -17,9 +17,9 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 - R-Q6YPE: The delivery record holds the known home and per-slot stamps (legacy cleanup and launch environment per
   agent, GitHub token) identifying name, revision and creation UUID (list in detail); the local host's holds only the
   take-over cleanup mark.
-- R-0FYHC: Commit each slot's stamp before starting the next (unknown slots retry); mark a changed slot unknown before
-  every send, on every transport; over the supervisor connection, send with a strictly increasing in-memory order,
-  retrying `Behind` once and stopping on `Replaced` unless a newer lease is live.
+- R-0FYHC: Mark slots unknown before sending. Retry unknowns. Commit each success before the next slot. Try GitHub
+  despite launch failures. Supervisor orders strictly increase in memory. Retry `Behind` once. `Replaced` stops the pass
+  and fails unless a newer lease is live.
 - R-FXK33: Delivery reconciles the combined launch environment, then GitHub, resolving each name at its own slot.
 - R-210AQ: On an environment host a successful GitHub token stamp implies helper setup succeeded or gh was missing, so
   ordinary token replacements do not rerun it; on an ordinary SSH host it covers only the token file.
@@ -30,8 +30,8 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 **Serializing deliveries to a host**
 
 - R-MPQRS: A per-host mutex serializes setup, connect, replacement, take-over cleanup and an ordinary SSH host's
-  credentials save; its guard moves through each noncancellable `Db::call` write, so a cancelled caller cannot let later
-  work overtake.
+  credentials save; each noncancellable `Db::call` write holds its guard until it finishes, so a cancelled caller cannot
+  let later work overtake.
 - R-7JGF0: Legacy hosts recover their home with a bounded read-only backend query, without rerunning user-manager
   preparation.
 
@@ -82,20 +82,32 @@ review
 ### R-0FYHC: Stamps commit file by file
 
 Beyond R-64NN4 (each host remembers successes per setting, and a later failure does not undo an earlier success): each
-successful file's stamp commits before the next file is attempted. Unknown slots retry.
+successful file's stamp commits before the next file is attempted. Unknown slots retry. A launch slot that fails,
+whether at its write, at cleaning up its temporary copies, at its share of the deadline or at recording its state, does
+not keep the GitHub slot from running in the same pass, and the host's delivery mutex is held across both (R-MPQRS). If
+recording the launch slot's state failed, the GitHub slot's own write leaves the launch file unknown. Only a failure
+before either slot, a host row that is gone, a Replaced answer, or the pass deadline or the end of the lease ends the
+pass early.
 
 A slot whose stamp differs from what the pass will send is set unknown and committed before the send, on every
-transport; the new stamp is written only after the send is confirmed and any gh setup the slot needs has succeeded
-(R-GEKT5). For the launch credentials file only Claude's stamp is cleared: that alone makes the shared file unknown, and
-the Codex stamp stays because Setup reads it to leave an installed file alone (R-WPGZ2). When a connection sends that
-file while the Codex stamp is unknown, the same write records the Codex stamp it is about to send, so Setup leaves the
-file alone even if the reply is lost. A change can take effect on the host without the helm hearing of it. The
-connection can drop before the reply. Over the supervisor connection, the helm also gives up on a request at the pass
-deadline or when the connection's lease ends, but the supervisor may still apply it, unless a helm connection admitted
-after the one it was sent on has delivered first or a newer request for the slot was tried first (R-4FXJF in the
-supervisor service contract). Had the slot kept its earlier stamp, a later save back to that value would compare equal
-and send nothing, leaving the abandoned content (a withdrawn token, say) on the host. A connection treats an unknown
-slot as it does one on a NULL record or after a take-over: its pass sends the slot whatever its value.
+transport; the new stamp is written only after the send is confirmed, the file's temporary copies are gone (R-42X20) and
+any gh setup the slot needs has succeeded (R-GEKT5). On an environment host, delivery checks for leftover copies after
+the new file is in place and before gh setup, so a cleanup that keeps failing never reruns that setup. For the launch
+credentials file only Claude's stamp is cleared: that alone makes the shared file unknown, and the Codex stamp stays
+because Setup reads it to leave an installed file alone (R-WPGZ2). When a connection sends that file while the Codex
+stamp is unknown, the same write records the Codex stamp it is about to send, so Setup leaves the file alone even if the
+reply is lost. A change can take effect on the host without the helm hearing of it. The connection can drop before the
+reply. Over the supervisor connection, the helm also gives up on a request at the slot's or the pass's deadline or when
+the connection's lease ends, but the supervisor may still apply it, unless a helm connection admitted after the one it
+was sent on has delivered first or a newer request for the slot was tried first (R-4FXJF in the supervisor service
+contract). Had the slot kept its earlier stamp, a later save back to that value would compare equal and send nothing,
+leaving the abandoned content (a withdrawn token, say) on the host. A connection treats an unknown slot as it does one
+on a NULL record or after a take-over: its pass sends the slot whatever its value.
+
+Each slot's remote steps end before the pass deadline, so a stalled one is reported as that slot's failure beside the
+other slot's result. Unless the host has no GitHub token chosen and none recorded, the launch slot gets only a share of
+the remaining time, so it cannot use up the GitHub slot's. Record writes are never cut off by a slot's deadline, since
+they carry the mutex guard.
 
 Each request over the supervisor connection carries the helm's order for its host and slot, which the supervisor
 compares with the last order it tried there (R-4FXJF): the greater of the last order issued there plus one and the wall
@@ -124,7 +136,8 @@ depends on whether a lease of the host newer than the one the pass delivered on 
 - Otherwise the pass's connection is the host's newest, and a newer connection that has since ended (one that ended
   first while the leases overlapped, R-XVWGW) or another helm's connection after a take-over has fenced it out. Nothing
   else will deliver the slot, so it fails as a refused push does: the stamp stays unknown, a save reports the slot's
-  failure, and the host warns until a later pass on a newer connection delivers it.
+  failure (a GitHub save too when the launch slot was the one refused, since its own slot then did not run), and the
+  host warns until a later pass on a newer connection delivers it.
 
 Whoever delivers on a new connection can start below the slot's tried order, since the supervisor keeps its orders
 across connections: a different helm that took the supervisor over, or this helm restarted with a clock that stepped
@@ -143,6 +156,13 @@ provisioning command that is still running can finish on the host after a newer 
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_succeeds_despite_a_failed_launch_write,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_launch_copy_left_behind_does_not_prevent_github_removal,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_refused_launch_does_not_prevent_github_removal_on_ssh,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_reports_a_pass_stopped_by_replaced,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_launch_record_write_leaves_no_codex_stamp_after_github,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_host_removed_during_launch_gets_no_github_request,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_launch_upload_leaves_time_for_github,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::none_removes_a_token_whose_gh_setup_failed,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_change_whose_reply_was_lost_is_undone_when_the_earlier_choice_returns,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns,
@@ -183,8 +203,8 @@ enforced_by: review
 ### R-MPQRS: The per-host delivery mutex
 
 Beyond R-64NN4 (each host serializes its credential deliveries): a per-host mutex serializes setup, connect,
-replacement, take-over cleanup (R-VFXDK) and an ordinary SSH host's credentials save. Its owned guard moves through each
-noncancellable `Db::call` write, so cancelling the caller cannot let later work overtake a queued SQLite update.
+replacement, take-over cleanup (R-VFXDK) and an ordinary SSH host's credentials save. Each noncancellable `Db::call`
+write holds its guard until it finishes, so cancelling the caller cannot let later work overtake a queued SQLite update.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_cancelled_record_write_keeps_serialization_until_sqlite_finishes,

@@ -529,9 +529,9 @@ pub(crate) trait ProvisioningBackend: Send + Sync {
     /// Remove the temporary copies that interrupted installs left in
     /// `directory`: the regular files named `prefix` and a canonical UUID.
     ///
-    /// Every install already sweeps its destination's copies, but as well as
-    /// it can, only logging a failure. Withdrawing a credential needs the
-    /// answer: it is not done while a copy of the secret is still there
+    /// An install's own sweep only logs a failure. Credential delivery needs
+    /// the result on replacement as well as removal, since a temporary copy
+    /// can still hold a token the user withdrew
     /// (R-42X20). The caller must own the prefix and keep installs of that file
     /// out meanwhile.
     async fn remove_temporary_copies(
@@ -2937,9 +2937,7 @@ impl ProvisioningBackend for SystemBackend {
         directory: &Path,
         prefix: &str,
     ) -> Result<(), BackendFailure> {
-        // The same words as for the file itself: a failure ends up in the host's warning, where which of its files
-        // could not be removed makes no difference to what the user does next.
-        let context = "removing the file on the host";
+        let context = "removing temporary copies on the host";
         let script = orphan_cleanup_script(directory, prefix)
             .map_err(|error| BackendFailure::own(context, error.to_string()))?;
         self.require_shell(target, &script, context).await?;

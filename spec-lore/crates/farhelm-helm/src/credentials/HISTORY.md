@@ -33,6 +33,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   run once more there follows from it, and is the plan's choice: preventing it would need a new marker. Source: planning
   page of `removed-credentials-stay-removed`.
 
+- 2026-12-26 (R-GEKT5, R-0FYHC): the maintainer chose to defer gh's Git setup until old copies of the token are gone.
+  This delays setup even for a first token, but keeps it out of repeated cleanup attempts. Source is decision 3 in
+  `credential-delivery-follow-ups`.
+
+- 2026-12-26 (R-0FYHC, R-T15QW, R-RACCN, R-5QXB1): the same plan separates the two files' failures. The maintainer chose
+  to give launch at most half the remaining time when GitHub might need work. A slow upload can time out sooner so a
+  GitHub token can still be withdrawn. Host details keep both results, including a stalled cleanup's agent, and a
+  credential replacement reports only the failures that affected it.
+
 - 2026-12-24 (R-VFXDK): the maintainer decided "Record that cleanup is due before taking over". Until then the helm
   remembered the cleanup in memory after a successful hello, so quitting or crashing at that moment lost it. Source:
   triage outcome `take-over-credential-cleanup-lost-on-restart.md`. The plan `removed-credentials-stay-removed` chose
