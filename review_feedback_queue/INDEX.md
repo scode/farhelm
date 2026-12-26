@@ -1304,10 +1304,6 @@ consequences.
   `session_pane_unready` waits for an enabled Resume by reading a `disabled` field nothing ever sets, so an early frame
   passes (`goldens/session_pane.rs:308`).
 
-- [`launcher-failure-text-not-keyboard-scrollable.md`](launcher-failure-text-not-keyboard-scrollable.md) — A long launch
-  failure in New session shows its first lines in a small scrolling area that the keyboard cannot reach
-  (`launcher/view.rs:3348`; `R-A06TZ`; overflow estimated).
-
 - [`quick-launch-pill-silent-to-screen-readers.md`](quick-launch-pill-silent-to-screen-readers.md) — The quick-launch
   sequence pill gives screen readers an empty status: not the queued templates, the typed word, an unbound key or which
   keys work (`components/sequence_pill.rs:238`; `R-R6TZG`).

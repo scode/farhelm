@@ -38,7 +38,7 @@
 //!   ([`placement::reread_account`]). Hosts, sessions and the remembered permission are read from the store while
 //!   drawing, and the remembered wrapper prefixes when an agent type is chosen.
 //!
-//! The creation question opts into keyboard scrolling in the notices region. Other notices keep their existing keys.
+//! The notices region scrolls from the keyboard whatever it shows, a question or a long failure (R-73S9R, R-4QMTF).
 //! `checkout` says which parts of managed checkouts remain. Launch text holding invisible characters is spelled out
 //! by `shown_text`. The model field is
 //! `model_field`, the host picker
@@ -3651,11 +3651,16 @@ impl Render for Launcher {
         if let Some(notices) = notices {
             // Under the actions row: the refusal, the Replace and Restart warnings and the YOLO question follow it.
             frame = frame.notices(notices).notices_below();
-            // Focus reveals Cancel at the bottom. Let the user page back
-            // through the terms without leaving the question or answering it.
-            if self.sandbox_inline(cx).is_some() {
-                frame = frame.notices_stop("Creation confirmation");
-            }
+            // The region is bounded, so a tall question or a long failure runs out of view. From an answer inside, the
+            // stop lets the user page back through what they are asked without answering it: focus reveals Cancel at
+            // the bottom of the sandbox question. A message without a control is a stop itself, or its end could not be
+            // read from the keyboard at all. Scrolling away from an answer is safe: the question ignores Enter and
+            // Space on an answer that is out of view (`prompt.rs`).
+            frame = frame.notices_stop(if self.sandbox_inline(cx).is_some() {
+                "Creation confirmation"
+            } else {
+                "Launch messages"
+            });
         }
         if let Some(escalation) = escalation {
             frame = frame.top_band(escalation);

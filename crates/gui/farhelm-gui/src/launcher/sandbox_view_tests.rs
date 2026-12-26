@@ -1808,7 +1808,8 @@ fn a_launcher_behind_its_notice_keeps_the_refusal_through_settings(cx: &mut Test
 
 /// R-E3V4R: the refusal is drawn below the footer, so its button has to come after the footer's in the Tab order, or a
 /// keyboard user would jump past it and back. Specified: with a refusal that has a button, Tab from Launch, the last
-/// footer action, reaches the button next, and Shift+Tab returns to Launch.
+/// footer action, reaches the button next, and Shift+Tab returns to Launch. The messages are no stop of their own then
+/// (R-A06TZ): Tab from the button wraps to the command field.
 #[gpui::test]
 fn tab_reaches_a_refusals_button_after_the_footer(cx: &mut TestAppContext) {
     let keyless = account(true, SshKeyStatus::NotCreated);
@@ -1832,6 +1833,12 @@ fn tab_reaches_a_refusals_button_after_the_footer(cx: &mut TestAppContext) {
     assert_eq!(focused_id(cx).as_deref(), Some(FIX));
     test_support::keys(cx, "shift-tab");
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    test_support::keys(cx, "tab tab");
+    assert!(
+        super::view_tests::search_focused(cx),
+        "no stop after the button, but {:?}",
+        focused_id(cx)
+    );
 }
 
 /// R-9BKQW, R-DHHS2: the setup line's button says which page it opens, and while a key is missing the user should not

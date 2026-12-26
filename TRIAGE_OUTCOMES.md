@@ -686,26 +686,6 @@
   included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## launcher-failure-text-not-keyboard-scrollable.md
-
-- Outcome: `fix code`
-- Assessment: A launch fails with a long error, which appears in a small scrolling area of the launcher. With only the
-  keyboard you cannot move into that area, so the rest of the message is out of reach. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. components/dialog.rs about :640-656 limits the notices area to 24%
-  of the height (:71) and gives it a keyboard stop only when asked. launcher/view.rs asks for one only while the inline
-  sandbox question shows; the refusal is plain text. The Trash dialog asks for it (trash/dialog.rs:738). R-A06TZ: "A
-  scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name." R-R42A3 lists
-  only the bell list as a gap, and R-4QMTF does not accept this one. Not verified: That real errors are long enough to
-  overflow; nothing was rendered. Bucket: `other`. `other` is right: only long errors for keyboard-only users.
-- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
-  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
-  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
-  `fix code`.
-- Completion criteria: Ask for the notices stop whenever the launcher shows a failure, or have every dialog add it when
-  its notices overflow. The queued plan questions-need-a-fresh-click (its PR 6) reworks the nearby question check, so do
-  this after it. About 60 lines, tests included.
-- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
-
 ## quick-launch-pill-silent-to-screen-readers.md
 
 - Outcome: `fix code`

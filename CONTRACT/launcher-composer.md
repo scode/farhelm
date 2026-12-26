@@ -34,8 +34,9 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
   stays open while a field inside needs attention.
 - R-A646P: Footer actions sit right: Cancel, quiet Reset and Save as template, then the main action with a Return key
   cap and an operation-and-target name.
-- R-E3V4R: Launcher Tab order is command field, Close, the field's messages, body, footer, then any button in a refusal
-  below the footer; New, Clone and Replace with open in the command field, Restart with on Cancel.
+- R-E3V4R: Launcher Tab order is command field, Close, the field's messages, body, footer, then the messages below the
+  footer (their controls, or the messages themselves when they hold none); New, Clone and Replace with open in the
+  command field, Restart with on Cancel.
 - R-169ME: Refusals, destructive warnings and the YOLO question stay next to the actions in a bounded scroll region so
   long content cannot displace them (the save-as-template panel, its Escape order and hover help in detail).
 - R-QXVGM: In the launcher, input refusals, request errors, and experimental-agent badges and callouts use yellow
@@ -200,12 +201,13 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_footer_actions_follo
 ### R-E3V4R: Tab order and starting focus
 
 Tab visits the command field, Close, the command field's messages when present, the visible body controls, then the
-footer actions. A button in a refusal below the footer comes after the footer actions. More options is a Tab stop, with
-its editors following it when expanded. New, Clone and Replace with open with focus in the command field; Restart with
-opens on Cancel.
+footer actions. The messages below the footer come after the footer actions: their controls, or the message area itself
+when it holds none, so that the keyboard can scroll it (R-A06TZ). More options is a Tab stop, with its editors following
+it when expanded. New, Clone and Replace with open with focus in the command field; Restart with opens on Cancel.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::tab_reaches_a_refusals_button_after_the_footer,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_long_launch_failure_can_be_read_from_the_keyboard,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::tab_follows_the_launch_groups_when_all_placements_are_offered,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::clone_and_replace_with_start_focus_in_the_search_box,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::restart_with_starts_on_cancel_and_says_restart_error

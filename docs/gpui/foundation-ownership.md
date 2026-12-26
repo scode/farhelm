@@ -201,12 +201,12 @@ Extension points: reported, the whole directory. An area may add, without a requ
   scrolls takes a `ScrollBox` or a dialog's `DialogFrame::scroll_stop` instead, and one that scrolls, may hold no
   control and is also where focus rests, as the session pane's unavailable card is, takes `scroll_stop_on` with a handle
   the area owns);
-- or keyboard scrolling for a dialog's notices region that holds a question, through `DialogFrame::notices_stop` and a
-  label: the region is a stop of its own whenever it holds no tab stop, as a body given `DialogFrame::scroll_stop` is,
-  and Page Up, Page Down, Home and End scroll it from a control inside it (`scroll_from_controls`), as the old Trash
-  dialog's global confirmation was scrolled around its focused answer. A dialog's body takes those keys the same way by
-  default, and so does an anchored question's capped host-value line from its answers (the prompt's
-  `scroll_from_controls` on the question's card); R-4QMTF has the rule and its exceptions;
+- or keyboard scrolling for a dialog's notices region whose question or message can outgrow it, through
+  `DialogFrame::notices_stop` and a label: the region is a stop of its own whenever it holds no tab stop, as a body
+  given `DialogFrame::scroll_stop` is, and Page Up, Page Down, Home and End scroll it from a control inside it
+  (`scroll_from_controls`), as the old Trash dialog's global confirmation was scrolled around its focused answer. A
+  dialog's body takes those keys the same way by default, and so does an anchored question's capped host-value line from
+  its answers (the prompt's `scroll_from_controls` on the question's card); R-4QMTF has the rule and its exceptions;
 - or Page Up, Page Down, Home and End for its own region that scrolls around controls, through `scroll_from_controls` on
   the scrolling element and its scroll handle. Taking keys from a control inside a region any other way (a listener of
   its own, other keys, going on to the region outside) is a request.

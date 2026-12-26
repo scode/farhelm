@@ -404,7 +404,8 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_press_focuses_
 ### R-73S9R: The notices region can take the stop
 
 A dialog's notices region can take the body's stop too (`DialogFrame::notices_stop`); the Trash dialog's global
-confirmation does. Its ring reaches out to the card's sides, since the notices sit inside the footer's padding.
+confirmation, the launcher's notices, the save results in host settings and the reason a centered question's answer
+failed do. Its ring reaches out to the card's sides, since the notices sit inside the footer's padding.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_the_notices_through_their_stop
@@ -417,13 +418,15 @@ notices region once given its stop, an anchored question's capped host-value lin
 region drawn through it.
 
 Exceptions: a control keeps a key it uses itself (a text field its Home and End, a multi-line box Page Up and Page Down
-too, a tab strip its Home and End), and notices without the stop take none of the keys. The launcher's sandbox creation
-question (R-1FQYB) opts in so the user can scroll the disclosure from Cancel.
+too, a tab strip its Home and End), and notices without the stop take none of the keys. The launcher's notices opt in
+whatever they show, so the user can read a long failure and can scroll the sandbox question's disclosure (R-1FQYB) from
+Cancel.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::page_keys_scroll_a_dialog_body_from_a_button_inside_it,
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_text_field_in_a_dialog_body_keeps_the_keys_it_uses,
-test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::notices_without_the_opt_in_take_no_keys_from_their_answers
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::notices_without_the_opt_in_take_no_keys_from_their_answers,
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_yolo_warning_can_be_read_from_cancel_in_a_small_window
 
 ### R-8AQQD: The control keeps its arrows and Space
 
