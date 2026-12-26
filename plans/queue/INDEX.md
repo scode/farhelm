@@ -60,7 +60,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `confirm-retry-replace.md` — Ask again when retrying would replace a session. (after `ended-drafts.md`)
 - [pending] `confirm-interrupted.md` — Ask before deleting interrupted sessions. (after `delete-jobs.md`, `ended-drafts.md`)
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
-- [in-flight 4d1b9b] `sandbox-origin.md` — Show where a sandbox came from before deletion.
+- [complete] `sandbox-origin.md` — Show where a sandbox came from before deletion.
 - [pending] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
 - [complete] `linux-survivors.md` — Keep sessions running after a command runs out of memory.
 - [complete] `checkout-lifetime.md` — Specify how long managed resources last.
