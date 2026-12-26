@@ -1320,7 +1320,7 @@ pub const FROM_HOST: &str = "Always allow from ";
 pub const OWN_HOST_HELP: [&str; 3] = [
     "Let agents on ",
     " start, stop, restart, rename, and delete sessions on ",
-    " without asking. Requests for other hosts still ask.",
+    " without asking. This doesn't cover other hosts or launch templates. Some session actions still need approval.",
 ];
 
 /// An answer button's hover help.
@@ -1407,17 +1407,46 @@ fn answers(approval: &PendingApproval, tunnel_offered: bool) -> Vec<Answer> {
     answers
 }
 
-/// Always allow's help: a link card's grant covers only its category of link, never a broader host permission.
+impl Answer {
+    /// Keep the explanation tied to the actual offer. A one-time answer never changes a host setting.
+    pub fn grant_note(&self) -> Option<(&'static str, String)> {
+        match (&self.answer, &self.help) {
+            (ApprovalAnswer::AlwaysAllowOwnHost, _) => Some(("local-grant",
+                "“Always allow on … only” — Agents can manage sessions on the requesting host. This doesn't cover other hosts \
+                 or launch templates. Some actions still need approval. To undo this, turn off “Manage sessions on this host without asking” \
+                 under Permissions in that host's settings.".to_owned())),
+            (ApprovalAnswer::AlwaysAllow, AnswerHelp::Words(help)) => {
+                Some(("grant", format!("“Always allow from …” — {help}")))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// What Always allow leaves on and where to turn it off. Link permissions cover only their own category.
+/// We build the card from the request alone, which names the host but doesn't give its kind. The same-host
+/// offer can't tell us either (R-P5Y0N), so describe confinement conditionally.
 fn always_allow_help(action: &ApprovalAction) -> &'static str {
     match action {
         ApprovalAction::OpenUrl {
             local_network: true,
             ..
-        } => "Stop asking about local-network links from this host",
+        } => {
+            "Agents on the requesting host can open local-network links in your browser without asking. This covers only local-network links. \
+             To undo this, turn off “Open local-network links without asking” under Permissions in that host's settings."
+        }
         ApprovalAction::OpenUrl {
             local_network: false,
             ..
-        } => "Stop asking about public links from this host",
-        _ => "Stop asking about Farhelm commands from this host",
+        } => {
+            "Agents on the requesting host can open public links in your browser without asking. This covers only public links. \
+             To undo this, turn off “Open links without asking” under Permissions in that host's settings."
+        }
+        _ => {
+            "Agents on the requesting host can manage sessions on any host and change or delete launch templates without asking. \
+              Agents in a session's own sandbox or container can only manage sessions there. Some actions still need approval. \
+              To undo this, turn off “Run farhelm commands without asking” under Permissions \
+              in the requesting host's settings."
+        }
     }
 }

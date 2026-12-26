@@ -158,6 +158,21 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
     parts.extend(boxes.map(IntoElement::into_any_element));
     parts.extend(lead.map(IntoElement::into_any_element));
     parts.extend(notes.map(IntoElement::into_any_element));
+    // Follow the actual offers so a direct Allow never appears to change a setting. Bare notes don't reach
+    // assistive technology. Keep these consequences in the reading order before the answers (R-R6TZG).
+    for (part, words) in card.answers.iter().filter_map(Answer::grant_note) {
+        parts.push(
+            div()
+                .id(ElementId::Name(id(part)))
+                .role(Role::Label)
+                .aria_label(words.clone())
+                .text_size(metrics::TEXT_SM)
+                .line_height(SMALL_LINE)
+                .flex_none()
+                .child(words)
+                .into_any_element(),
+        );
+    }
     // The refusal comes last, directly above what is pinned with the answers, so that it is beside the button just
     // pressed when the region scrolls as a whole and the body doesn't (R-ZGZWJ). The old card announced it
     // (`role="alert"`): it arrives after the user pressed, away from the button.
@@ -208,8 +223,8 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
         .border_color(theme::color(palette.warn))
         .rounded(metrics::RADIUS_MD)
         .shadow(crate::layers::menu_shadow(palette))
-        // The page's default size (16 pixels), which the old card inherited; only the From line, the badge, the count
-        // and the chips are smaller.
+        // Use the page's default size for the request. The From line, badge, count, chips and grant
+        // explanations use smaller type to leave more room for the text being approved.
         .text_size(BODY_TEXT)
         .line_height(BODY_LINE)
         .text_color(theme::color(palette.fg_0))
@@ -950,7 +965,7 @@ const MORE_BELOW_HEIGHT: gpui::Pixels = px(19.);
 /// region takes the whole window, there the whole body shows, so the line goes and the region moves back.
 ///
 /// The body's rows have different heights, so the number counts lines of the card's text and is approximate. It is
-/// never zero while a pixel or more is hidden. In a window where the region scrolls as a whole, the body has its full
+/// never zero while more than a pixel is hidden. In a window where the region scrolls as a whole, the body has its full
 /// height and the line stays blank: the answers then come after all of the card's text (R-AVDHZ).
 #[derive(IntoElement)]
 struct MoreBelow {

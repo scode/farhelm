@@ -1807,10 +1807,9 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
             ApprovalAnswer::Deny
         ]
     );
-    assert_eq!(
-        public.answers[1].help,
-        AnswerHelp::Words("Stop asking about public links from this host")
-    );
+    assert!(matches!(public.answers[1].help, AnswerHelp::Words(help)
+        if help.contains("covers only public links") && help.contains("“Open links without asking”")
+            && help.contains("Permissions") && !help.contains("templates")));
     assert_eq!(public.lead_note, None);
 
     let local = Card::of(
@@ -1819,10 +1818,9 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
     );
     assert_eq!(local.lead_note, Some(LeadNote::LocalNetwork));
     assert!(LeadNote::LOCAL_NETWORK.contains("needs separate permission"));
-    assert_eq!(
-        local.answers[1].help,
-        AnswerHelp::Words("Stop asking about local-network links from this host")
-    );
+    assert!(matches!(local.answers[1].help, AnswerHelp::Words(help)
+        if help.contains("covers only local-network links") && help.contains("“Open local-network links without asking”")
+            && help.contains("Permissions") && !help.contains("templates")));
 
     let preapproved = Card::of(
         &link("https://example.com/", false, true, false),
@@ -1992,10 +1990,8 @@ fn session_cards_offer_the_own_host_grant_only_when_eligible() {
                 card.answers[own + 1].label,
                 AnswerLabel::FromHost(HostText::from_host(host))
             );
-            assert_eq!(
-                card.answers[own + 1].help,
-                AnswerHelp::Words("Stop asking about Farhelm commands from this host")
-            );
+            assert!(matches!(card.answers[own + 1].help, AnswerHelp::Words(help)
+                if help.contains("sessions on any host") && help.contains("sandbox or container")));
         }
         assert_eq!(
             answers.last(),
@@ -2486,7 +2482,7 @@ fn old_notes(kind: &str) -> Vec<&'static str> {
     }
 }
 
-/// The wording the drawing puts around host values is the old app's, kept here so the drawing cannot retype it: the
+/// Pin the wording around host values so the drawing cannot retype it. This covers the
 /// narrow grant's label and help (the host named twice in the help, so it is clear the grant covers that host alone),
 /// the fleet-wide label, the tunnel note, the From line's ID label and Copy ID, and every copy button's help, which
 /// says the raw reference is what gets copied.
@@ -2497,7 +2493,7 @@ fn the_wording_around_host_values_is_the_old_apps() {
     assert_eq!(
         OWN_HOST_HELP.join("<host>"),
         "Let agents on <host> start, stop, restart, rename, and delete sessions on <host> \
-         without asking. Requests for other hosts still ask."
+         without asking. This doesn't cover other hosts or launch templates. Some session actions still need approval."
     );
     let (before, after) = LeadNote::tunnel_words(8123);
     assert_eq!(

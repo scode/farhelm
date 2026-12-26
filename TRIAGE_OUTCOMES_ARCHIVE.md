@@ -83963,3 +83963,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   still starts from the same base.
 - Execution: `oxntkossskuqvpoznxvtuzvlzzunovlu`, `plan/fresh-template-base/01-outcome`,
   https://github.com/scode/farhelm/pull/6884/changes
+
+## always-allow-hides-fleet-reach.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. The button names the source host. Ordinary hosts can gain lasting authority
+  over eligible operations across machines. Settings explains this, the decision itself does not. No live reproduction.
+- Decision: On 2026-12-26, “Should Farhelm make these three small changes to settings?” settled 3 items. The maintainer
+  chose “Make all three — Explain Always allow and the template checkbox, and keep explanatory paragraphs from changing
+  settings. Small to medium changes.” Explain the reach of a lasting grant before the user chooses Always allow. Update
+  R-Q0PSB, R-J5RH7.
+- Completion criteria: For an ordinary host, explain that agents there can manage sessions across machines and manage
+  templates. Say where to revoke access. Describe narrower link and sandbox grants accurately. Keep permissions
+  unchanged.
+- Execution: change `rqlvlslowmvwyyqzoouzyllruvsnlxxm`, bookmark `plan/grant-reach/01-outcome`,
+  https://github.com/scode/farhelm/pull/6893/changes.
