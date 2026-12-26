@@ -8,7 +8,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `recent-agent-views.md` — Keep the five most recently visited Farhelm conversations attached so switching back skips replay. (after `keep-typed-messages.md`)
 - [pending] `active-downloads-list.md` — Compact active-downloads list with progress, Cancel, and unseen finished results. (after `file-transfer-errors-and-banners.md`)
 - [pending] `background-file-uploads.md` — Let ordinary file uploads finish across session switches.
-- [landing 34cf90] `atomic-template-rename.md` — Make template renames a single atomic operation on the helm.
 - [complete] `launcher-and-template-form-polish.md` — Launcher name escaping, Save as template guards, permission-reset banner, and template form notices.
 - [in-flight 882b3e] `dictation-kept-recording-follow-ups.md` — Kept dictation recording mic-menu, double-click, missing-audio, Quit deletion, and Continue-cancel follow-ups.
 - [in-flight 457670] `delete-trash-and-bell-notices.md` — Persist Delete/Replace and sandbox notices in Notifications, Checkout Trash real errors, slow-delete notice, and bell Copy ID.

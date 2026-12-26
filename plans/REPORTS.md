@@ -74,3 +74,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`config-transfer-follow-ups`](reports/config-transfer-follow-ups.report.md) landed 2026-12-26 in #6780, #6793, #6804: Config export/import quit cleanup, identity-conflict refusal persistence, and Settings card outcomes.
 - [`file-transfer-errors-and-banners`](reports/file-transfer-errors-and-banners.report.md) landed 2026-12-26 in #6785, #6794, #6803, #6806: File download/upload errors, neutral completion banner, upload strip controls, and remote copy notices.
 - [`template-validation-and-stacking`](reports/template-validation-and-stacking.report.md) landed 2026-12-26 in #6801, #6807, #6810: Unified template save-time validation, resume-only YOLO answers, and stacking safety.
+- [`atomic-template-rename`](reports/atomic-template-rename.report.md) landed 2026-12-26 in #6805, #6809: Make template renames a single atomic operation on the helm.
