@@ -171,6 +171,15 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   SSH’s actual error even after a sign-in question. Preserve the other protections for secrets. A user’s own script can
   print sensitive text in its errors. Farhelm does not try to infer every secret in arbitrary text. Keep the new command
   details out of agent replies and logs. The existing SSH log relay is unchanged.
+- R-XTWEW: Farhelm ignores ordinary text a remote shell's startup files print, up to a fixed limit, during setup,
+  updates, uninstall, container checks and session connections. When that text still breaks communication the error
+  explains it and advises silencing startup output for commands run over SSH, except that setup, Update, uninstall and
+  container commands that time out keep their ordinary timeout error. Farhelm never quotes its own marker or status
+  lines as host output or calls a supported operating system unsupported because of a greeting. Hosts, setup, Update and
+  uninstall of ordinary SSH hosts, and container host checks except reads of the user manager's environment also quote a
+  short excerpt. Other failures explain without quoting. Secret-bearing uploads keep their fixed error. Logs and agent
+  replies never contain the excerpt (R-H3RQE). A login forced to run a fixed command cannot connect (accepted gap in
+  detail).
 - R-72Z0W: Hosts replaces the session content with the complete host management surface; each host row and its rail
   avatar share one actions menu.
 - R-Q9DND: Leaving or hiding Hosts never stops a running host operation or hides its confirmation dialog.
@@ -834,6 +843,29 @@ every secret in arbitrary text. Keep the new command details out of agent replie
 is unchanged.
 
 enforced_by: review
+
+### R-XTWEW: Remote shell startup output
+
+A connection or login failure and a container host's SSH session limit take precedence. Text printed after Farhelm's
+command starts is reported as unexpected text. Setup inside environments, container commands other than host checks
+(such as Delete, start and the leftovers list) and session refusals leave out the excerpt because agents and logs can
+receive their errors. A setup, Update, uninstall or container command that times out keeps its ordinary timeout error
+even after a greeting. A session connection that times out reports the greeting instead (R-WAPH7). Settings and the
+launcher explain unexpected text in a `uname -m` reply without quoting it.
+
+Successfully skipped text never appears in a later failure's report. A cut excerpt is marked as cut. Hosts shows the
+actual command, including its marker.
+
+Accepted gap: an SSH server that forces a fixed command for this login never runs Farhelm's start marker. Farhelm cannot
+connect even to a login set up by hand to run its proxy (R-HNJRC). On receiving such a proxy's binary reply, Farhelm
+says the host didn't run its command (R-EF0DR) without advising changes to shell startup files.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::startup_output_without_a_marker_belongs_to_the_shell,
+test:crates/farhelm-helm/src/manager.rs::a_forced_proxy_without_the_start_marker_cannot_connect,
+test:crates/farhelm-helm/src/manager.rs::an_overlong_greeting_has_two_bounded_private_excerpts,
+test:crates/farhelm-helm/src/transport.rs::direct_and_nested_ssh_skip_a_greeting_before_the_first_frame,
+test:crates/farhelm-helm/src/provisioning/backend.rs::startup_output_is_private_on_upload_and_environment_failures,
+test:crates/farhelm-helm/src/environment/podman_probe.rs::greetings_precede_both_the_place_check_and_its_proof, review
 
 ### R-72Z0W: The Hosts surface
 

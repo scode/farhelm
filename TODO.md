@@ -355,18 +355,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   already-open Save as template panel anchored to the machine identity and folder it captured when it opened. From plan
   `folders-stay-with-their-machine`. Plan: `plans/queue/launcher-and-template-form-polish.md`.
 
-- **Ignore ordinary remote shell startup banners and explain remaining startup noise cleanly.** Ignore ordinary text
-  printed by a remote host's shell startup files across host setup, updates, container-runtime checks, and ongoing
-  session connections (for example by printing a per-invocation start marker before Farhelm's command and skipping a
-  bounded prefix of stdout without changing the binary wire protocol). When startup output still breaks communication,
-  strip Farhelm's own internal control text from the error, never misreport a supported OS as unsupported, quote a short
-  excerpt of what the host printed, and advise silencing startup output for non-interactive SSH commands. If handling
-  ongoing session connections proves unexpectedly involved, ship the clearer errors first rather than holding everything
-  back. Closes `review_feedback_queue/host-setup-probe-hides-hello-error.md`,
-  `review_feedback_queue/startup-file-output-gives-protocol-error.md`, and
-  `review_feedback_queue/shell-greeting-reported-as-not-linux.md`. From plan `host-updates-land-safely`. Plan:
-  `plans/queue/ignore-remote-shell-startup-banners.md`.
-
 - **Fix dangling colons and incomplete consequence wording in bulk confirmation rows and two titleless prompts.**
   Rewrite bulk Restart/Replace, Delete, and Stop confirmation rows together so every row is a complete sentence stating
   what happens to that session—with no dangling colons (such as "Delete anyway:" or "Restarting resumes the

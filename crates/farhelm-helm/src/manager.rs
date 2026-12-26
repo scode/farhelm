@@ -64,6 +64,7 @@
 //! refresh was in flight, never leave one half-applied.
 
 pub use crate::feed::FleetEvents;
+use crate::ssh::startup_banner::StartupBannerError;
 pub use crate::transport::{
     HostTransport, LocalSupervisorNotRunning, SystemTransport, TransportConnection, TransportPair,
 };
@@ -5917,8 +5918,10 @@ impl HostActor {
                 // Snapshot now, with no settlement after the deadline. The
                 // timeout has already dropped the attempt and its pipes, but
                 // this outer owner still holds any natural exit evidence.
-                let context = progress
-                    .timeout_detail(row, progress.ssh.as_ref().map(SshDiagnostics::snapshot));
+                let context = progress.timeout_detail(
+                    row,
+                    progress.ssh.as_ref().map(SshDiagnostics::timeout_snapshot),
+                );
                 self.connection_timeout(row, context)
             }
         };
@@ -5958,13 +5961,15 @@ impl HostActor {
                     detail.detail = format!("{unavailable} · {}", detail.detail);
                 }
             }
-            if let Some(command) = progress.ssh.as_ref().and_then(|ssh| ssh.command_failure()) {
+            if let Some(ssh) = progress.ssh.as_ref()
+                && let Some(command) = ssh.command_failure()
+            {
                 // The public diagnosis already includes the bounded stderr
                 // tail and (when exact) the start command. Keep the private
                 // invocation and unexpected stdout out of that error.
                 *diagnostic = Some(ConnectionFailure {
                     sign_in: None,
-                    detail: format!("{} · {error}", command.detail()),
+                    detail: format!("{}{} · {error}", ssh.stdout_lead(), command.detail()),
                 });
             } else if diagnostic.is_none() {
                 *diagnostic = Some(failure_summary(
@@ -7875,6 +7880,9 @@ fn handshake_termination(error: &anyhow::Error) -> bool {
 fn refused_input_deadline(row: &HostRow, snapshot: &SshSnapshot) -> bool {
     row.kind.environment_provider().is_none()
         && !snapshot.connected_marker_seen
+        // A shell that printed and exited before the command could have
+        // returned 2 itself. No older helper refused the option (R-18MN3).
+        && matches!(snapshot.stdout_failure, None | Some(StartupBannerError::Unexpected))
         && matches!(&snapshot.exit, Some(SshExit::Status(status)) if status.code() == Some(2))
 }
 
@@ -7939,10 +7947,10 @@ fn remote_supervisor_remedy(row: &HostRow) -> String {
 /// the original error gets 320, with its root first so EPIPE cannot be hidden
 /// behind an outer context. Retention's 512-byte parser cap is independent.
 ///
-/// Numeric process exits classify only an otherwise unsettled hello. Marker or
-/// successful-hello evidence outranks them. Signals, wait failure and absent
-/// status never manufacture an ordinary exit code, and protocol errors request
-/// only literal status context rather than a remote-command diagnosis.
+/// Numeric process exits classify only an otherwise unsettled hello.
+/// SSH exit 255 also explains startup noise before hello (R-18MN3).
+/// Signals, wait failure and absent status never manufacture an ordinary
+/// exit code. A protocol error keeps the literal status as context.
 /// The captured route keeps a local exec's 255 from claiming an SSH failure,
 /// and a nested channel refusal names the place host whose sshd refused it.
 fn ssh_failure_detail(
@@ -7962,8 +7970,25 @@ fn ssh_failure_detail(
         Some(SshExit::Status(status)) => status.code(),
         _ => None,
     };
-    let can_classify = classify_exit && stage == ConnectionStage::ConnectingToHost;
-    let mut detail = match (&snapshot.process_route, can_classify, code) {
+    let startup = snapshot.stdout_failure.filter(|_| {
+        snapshot.process_route.runs_ssh()
+            && matches!(
+                stage,
+                ConnectionStage::ConnectingToHost | ConnectionStage::WaitingForHello
+            )
+    });
+    let can_classify = (classify_exit && stage == ConnectionStage::ConnectingToHost)
+        || (startup.is_some() && code == Some(255));
+    // A broken hello write may be the first failure, with a diagnosis of
+    // its own. Once the frame reader has rejected text, only SSH failure
+    // can supersede it. Before the start marker even a 75 can be the
+    // shell's own exit, unrelated to Farhelm (R-V5KSH).
+    let mut detail = match (startup, code) {
+        (_, Some(255)) | (None, _) => None,
+        (Some(StartupBannerError::Unexpected), Some(code)) if can_classify && code != 0 => None,
+        (Some(failure), _) => Some(failure.to_string()),
+    }
+    .unwrap_or_else(|| match (&snapshot.process_route, can_classify, code) {
         (ProcessRoute::LocalPodman, true, Some(code)) => {
             format!("container execution failed (exit status {code})")
         }
@@ -8016,14 +8041,23 @@ fn ssh_failure_detail(
         (ProcessRoute::DirectSsh | ProcessRoute::NestedSsh { .. }, _, _) => {
             stage_failure_context(stage).to_string()
         }
-    };
+    });
     let process = match &snapshot.process_route {
         ProcessRoute::DirectSsh | ProcessRoute::NestedSsh { .. } => "SSH",
         ProcessRoute::LocalPodman => "container exec",
     };
 
-    append_process_detail(&mut detail, snapshot, process, can_classify);
-    if let Some(error) = error {
+    // The reader reports an oversized banner as an I/O error. Omit the
+    // cause only when the lead already gives the whole error, so a broken
+    // hello write or any outer context still shows up.
+    let cause = error.filter(|error| startup.is_none() || format!("{error:#}") != detail);
+    append_process_detail(
+        &mut detail,
+        snapshot,
+        process,
+        can_classify && startup.is_none(),
+    );
+    if let Some(error) = cause {
         detail.push_str("; cause: ");
         detail.push_str(&diagnostic_excerpt(
             &format!("{}; {error:#}", error.root_cause()),
@@ -8053,14 +8087,21 @@ fn append_process_detail(
             .iter()
             .any(|line| line.bytes == refusal.bytes)
     {
-        detail.push_str(&format!(". Earlier {process} refusal "));
+        if !detail.ends_with('.') {
+            detail.push('.');
+        }
+        detail.push_str(&format!(" Earlier {process} refusal "));
         detail.push_str(&diagnostic_excerpt(
             &String::from_utf8_lossy(&refusal.bytes),
             128,
         ));
     }
+    // Startup advice ends in a full stop. Begin a fresh sentence for
+    // the first piece of evidence, then group stderr and status as usual.
+    let mut separator = if detail.ends_with('.') { " " } else { "; " };
     if !snapshot.stderr_tail.is_empty() {
-        detail.push_str(&format!("; {process} stderr: "));
+        detail.push_str(&format!("{separator}{process} stderr: "));
+        separator = "; ";
         for (index, line) in snapshot.stderr_tail.iter().enumerate() {
             if index != 0 {
                 detail.push_str(" / ");
@@ -8077,15 +8118,20 @@ fn append_process_detail(
     match &snapshot.exit {
         Some(SshExit::Status(status)) if code.is_none() => {
             detail.push_str(&format!(
-                "; {process} terminated without an exit code ({status})"
+                "{separator}{process} terminated without an exit code ({status})"
             ));
         }
-        Some(SshExit::WaitFailed) => {
-            detail.push_str(&format!("; {process} exit status could not be read"))
-        }
-        None => detail.push_str(&format!("; {process} exit status is not yet known")),
+        Some(SshExit::WaitFailed) => detail.push_str(&format!(
+            "{separator}{process} exit status could not be read"
+        )),
+        None => detail.push_str(&format!(
+            "{separator}{process} exit status is not yet known"
+        )),
         Some(SshExit::Status(_)) if !can_classify => {
-            detail.push_str(&format!("; {process} exited with status {}", code.unwrap()));
+            detail.push_str(&format!(
+                "{separator}{process} exited with status {}",
+                code.unwrap()
+            ));
         }
         _ => {}
     }
@@ -8300,6 +8346,7 @@ mod tests {
         let row = diagnostic_ssh_row();
         let snapshot = SshSnapshot {
             process_route: ProcessRoute::LocalPodman,
+            stdout_failure: Some(StartupBannerError::Unexpected),
             session_refusal: Some(crate::transport::SshStderrLine {
                 bytes: b"Session open refused by peer".to_vec(),
                 truncated: false,
@@ -8326,11 +8373,13 @@ mod tests {
         assert!(text.contains("container exec stderr"), "{text}");
         assert!(text.contains("fixture podman exec failure"), "{text}");
         assert!(!text.contains("SSH"), "{text}");
+        assert!(!text.contains("startup"), "{text}");
     }
 
     /// A nested exec consumes a session on the place host's shared SSH
     /// connection. A refused channel must name that host and the session limit,
-    /// keep the underlying diagnostic, and yield to a reached-Farhelm marker.
+    /// keep the underlying diagnostic, and take precedence over startup noise.
+    /// With no startup noise, a connected marker rules out that diagnosis.
     /// Every sentence about that host uses its alias and never its address
     /// (R-SD8RV), since the text also stands on session cards and reaches agents.
     #[farhelm_testtrace::test]
@@ -8412,6 +8461,13 @@ mod tests {
         let text = render(&snapshot);
         assert!(!text.contains("SSH session limit"), "{text}");
         assert!(text.contains("SSH exited with status 255"), "{text}");
+        // With startup noise, SSH's own failure wins even over the
+        // connected line. A failed fallback still names the place.
+        snapshot.stdout_failure = Some(StartupBannerError::Ended);
+        let text = render(&snapshot);
+        assert!(text.contains("SSH session limit"), "{text}");
+        assert!(text.contains("SSH exited with status 255"), "{text}");
+        assert!(!text.contains("startup"), "{text}");
     }
 
     /// SSH owns only 255; all other ordinary statuses came from the remote
@@ -9101,6 +9157,62 @@ mod tests {
         });
     }
 
+    /// A hung shell leaves the scan in flight. Cancelling the read must
+    /// retain the greeting for Hosts and the reason alone for the actor.
+    /// The child signals readiness after writing its whole greeting.
+    #[farhelm_testtrace::test]
+    async fn a_timeout_during_shell_startup_keeps_the_private_excerpt() {
+        use tokio::io::AsyncReadExt as _;
+        let directory = tempfile::tempdir_in("/tmp").unwrap();
+        // The idle writer below keeps cat waiting on stdin. Leave stdout
+        // connected to the reader too. Redirecting it would deliver EOF
+        // before cancellation even though the child is still alive.
+        let program = diagnostic_ssh_program(
+            directory.path(),
+            "printf 'stalled greeting'; echo 'fixture ready' >&2; exec cat",
+        );
+        let row = diagnostic_ssh_row();
+        let connection = SystemTransport::with_ssh_program(directory.path(), program)
+            .connect(&row)
+            .await
+            .unwrap();
+        let ssh = connection.ssh.unwrap();
+        let (mut reader, _writer) = connection.io;
+        let observation = ssh.observation();
+        let mut buf = [0; 256];
+        tokio::select! {
+            biased;
+            result = reader.read(&mut buf) => panic!("the reader must still be waiting: {result:?}"),
+            () = async {
+                wait_for_ssh_line(&observation, b"fixture ready").await;
+                // The pipes have independent readiness. Cancel only after
+                // the pending read has consumed the entire greeting.
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !ssh.stdout_lead().contains("stalled greeting") {
+                        tokio::task::yield_now().await;
+                    }
+                }).await.unwrap_or_else(|_| panic!("greeting never arrived: {:?}", ssh.snapshot()));
+            } => {}
+        }
+        drop(reader);
+        let snapshot = ssh.timeout_snapshot();
+        assert_eq!(snapshot.stdout_failure, Some(StartupBannerError::Timeout));
+        let error = ssh_failure_detail(
+            &row,
+            ConnectionStage::ConnectingToHost,
+            true,
+            &snapshot,
+            true,
+            None,
+        );
+        assert!(
+            error.contains(&StartupBannerError::Timeout.to_string()),
+            "{error}"
+        );
+        assert!(!error.contains("stalled greeting"), "{error}");
+        assert!(ssh.stdout_lead().contains("stalled greeting"));
+    }
+
     /// Live progress must come from the marker, and that proof must survive
     /// timeout into the next attempt's older-remote decision. OS children reach
     /// their own stderr readiness before each clock pause, so scheduler delay
@@ -9293,6 +9405,26 @@ mod tests {
         /// Start dialing a host with one saved tunnel, so that a connection wrongly kept would claim its port. `hello`
         /// is the protocol version and the build a supervisor greets with, for a script that prints `$here/hello`.
         async fn start(with_deadline: &str, without: &str, hello: (u32, &str)) -> Self {
+            Self::start_with_shell(
+                with_deadline,
+                without,
+                hello,
+                &format!(
+                    "printf 'ordinary greeting'\n{}",
+                    crate::transport::PRINT_DIAL_MARKER
+                ),
+            )
+            .await
+        }
+
+        /// Record each dial before the shell runs. A startup file can exit
+        /// before the proxy, so counting proxy invocations would miss retries.
+        async fn start_with_shell(
+            with_deadline: &str,
+            without: &str,
+            hello: (u32, &str),
+            shell: &str,
+        ) -> Self {
             let directory = tempfile::tempdir_in("/tmp").unwrap();
             let mut greeting = Vec::new();
             FrameWriter::new(&mut greeting)
@@ -9312,7 +9444,7 @@ mod tests {
             let program = diagnostic_ssh_program(
                 directory.path(),
                 &format!(
-                    "here={}\ncase \"$*\" in\n*--stdin-idle-limit-secs*)\necho with >> \"$here/dials\"\n{with_deadline}\n;;\n*)\necho without >> \"$here/dials\"\n{without}\n;;\nesac",
+                    "here={}\ncase \"$*\" in\n*--stdin-idle-limit-secs*)\necho with >> \"$here/dials\"\n{shell}\n{with_deadline}\n;;\n*)\necho without >> \"$here/dials\"\n{shell}\n{without}\n;;\nesac",
                     crate::ssh::shell_quote(directory.path().to_str().unwrap()),
                 ),
             );
@@ -9356,6 +9488,18 @@ mod tests {
                 .collect()
         }
 
+        /// The full private report from the same actor that supplied
+        /// `first_error`. Only this surface can quote stdout (R-H3RQE).
+        fn report(&self) -> String {
+            self.manager
+                .snapshots()
+                .into_iter()
+                .find(|row| row.id == self.host)
+                .and_then(|row| row.connection_failure)
+                .expect("the failed attempt has a detail")
+                .detail
+        }
+
         /// Wait for the host's first settled answer: a refusal, a connection, or a failed attempt's error.
         async fn first_answer(&self) -> HostState {
             tokio::time::timeout(
@@ -9383,6 +9527,184 @@ mod tests {
                     ..
                 } => error,
                 other => panic!("expected a failed attempt, not {other:?}"),
+            }
+        }
+    }
+
+    /// A login shell can exit with a status that has a Farhelm meaning
+    /// (R-V5KSH). Until it prints the marker, only SSH's own failure
+    /// explains the exit. The shell's stdout is private even then.
+    /// Its stderr starts a new sentence after the startup advice.
+    #[farhelm_testtrace::test]
+    async fn startup_output_without_a_marker_belongs_to_the_shell() {
+        for code in [2, 75, 127, 255] {
+            let host = DeadlineHost::start_with_shell(
+                "exit 99",
+                "exit 99",
+                (68, "unused"),
+                &format!(r"printf 'private banner\033'; echo 'shell diagnostic' >&2; exit {code}"),
+            )
+            .await;
+            let error = host.first_error().await;
+            let report = host.report();
+            host.manager.shutdown();
+            assert!(error.contains("shell diagnostic"), "{error}");
+            assert!(
+                error.contains(&format!("SSH exited with status {code}")),
+                "{error}"
+            );
+            assert!(!error.contains("private banner"), "{error}");
+            assert!(
+                report.starts_with("The host printed \"private banner"),
+                "{report}"
+            );
+            assert!(!report.contains('\x1b'), "{report}");
+            assert!(report.contains("stdout: \"private banner"), "{report}");
+            if code == 255 {
+                assert!(error.contains("SSH could not connect"), "{error}");
+                assert!(!error.contains("startup"), "{error}");
+            } else {
+                assert!(
+                    error.contains(&format!("{} SSH stderr:", StartupBannerError::Ended)),
+                    "{error}"
+                );
+                assert!(
+                    !error.contains("supervisor run") && !error.contains("could not be found"),
+                    "{error}"
+                );
+            }
+            assert!(host.dials().iter().all(|dial| dial == "with"));
+        }
+    }
+
+    /// A forced proxy can answer in frames without ever running the
+    /// requested command. Its bytes must neither count as a hello nor
+    /// turn into shell advice or a quoted frame in Hosts.
+    #[farhelm_testtrace::test]
+    async fn a_forced_proxy_without_the_start_marker_cannot_connect() {
+        let host = DeadlineHost::start_with_shell(
+            "exit 0",
+            "exit 0",
+            (68, "private-build"),
+            "cat \"$here/hello\"",
+        )
+        .await;
+        let error = host.first_error().await;
+        let report = host.report();
+        host.manager.shutdown();
+        assert!(
+            error.contains(&StartupBannerError::ForcedCommand.to_string()),
+            "{error}"
+        );
+        assert!(
+            !report.contains("startup") && !report.contains("private-build"),
+            "{report}"
+        );
+        assert!(report.contains("stdout [truncated]"), "{report}");
+    }
+
+    /// A wrapper can speak first. Read the helm's hello before closing
+    /// stdin so this exercises a rejected frame,
+    /// never a broken write with its own exit diagnosis (R-18MN3).
+    #[farhelm_testtrace::test]
+    async fn unexpected_text_after_the_marker_keeps_its_protocol_diagnosis() {
+        for output in [r"private wrapper\000hidden", r"\001\000\000\000"] {
+            let host = DeadlineHost::start(
+                &format!(
+                    "dd bs=65536 count=1 of=/dev/null 2>/dev/null; printf '{output}'; exit 75"
+                ),
+                "exit 99",
+                (68, "unused"),
+            )
+            .await;
+            let error = host.first_error().await;
+            let report = host.report();
+            host.manager.shutdown();
+            assert!(error.contains("frame length"), "{error}");
+            assert!(
+                !error.contains("supervisor run") && !error.contains("private wrapper"),
+                "{error}"
+            );
+            assert!(
+                !report.contains("hidden") && !report.contains("ordinary greeting"),
+                "{report}"
+            );
+            if output.starts_with("private") {
+                assert!(
+                    error.contains(&StartupBannerError::Unexpected.to_string()),
+                    "{error}"
+                );
+                assert!(
+                    error.contains("SSH exited with status 75; cause: "),
+                    "{error}"
+                );
+                assert!(
+                    report.starts_with("The host printed \"private wrapper\" [truncated]"),
+                    "{report}"
+                );
+            } else {
+                assert!(!error.contains("startup"), "{error}");
+            }
+        }
+    }
+
+    /// Overflow is terminal even if the shell keeps stdout open. The
+    /// short excerpt and command evidence have independent byte limits.
+    /// The reader's error and the diagnosis have identical advice, which
+    /// the host row should show only once.
+    #[farhelm_testtrace::test]
+    async fn an_overlong_greeting_has_two_bounded_private_excerpts() {
+        let host = DeadlineHost::start_with_shell(
+            "exit 99",
+            "exit 99",
+            (68, "unused"),
+            "printf '%65537s' '' | tr ' ' x; exec /bin/sleep 60",
+        )
+        .await;
+        let error = host.first_error().await;
+        let report = host.report();
+        host.manager.shutdown();
+        assert_eq!(
+            error
+                .matches(&StartupBannerError::Overflow.to_string())
+                .count(),
+            1,
+            "{error}"
+        );
+        assert!(!error.contains("xxxx"), "{error}");
+        assert!(report.starts_with(&format!(
+            "The host printed \"{}\" [truncated]",
+            "x".repeat(128)
+        )));
+        assert!(report.contains(&format!("stdout: \"{}\" [truncated]", "x".repeat(1024))));
+    }
+
+    /// Neither a connected line nor a previous attempt's capability proof
+    /// explains away observed text. Only a completed hello does (R-9T0QR).
+    /// Without stderr, the status sentence immediately follows the advice.
+    #[farhelm_testtrace::test]
+    fn startup_noise_outranks_connected_lines_until_hello() {
+        let row = diagnostic_ssh_row();
+        for connected_marker_seen in [true, false] {
+            for failure in [
+                StartupBannerError::Overflow,
+                StartupBannerError::Ended,
+                StartupBannerError::Timeout,
+                StartupBannerError::Unexpected,
+            ] {
+                let snapshot = SshSnapshot {
+                    connected_marker_seen,
+                    stdout_failure: Some(failure),
+                    ..Default::default()
+                };
+                let render = |stage| ssh_failure_detail(&row, stage, true, &snapshot, true, None);
+                let error = render(ConnectionStage::ConnectingToHost);
+                assert!(
+                    error.starts_with(&format!("{failure} SSH exit status is not yet known")),
+                    "{error}"
+                );
+                let setup = render(ConnectionStage::SettingUp);
+                assert!(setup.contains("supervisor answered"), "{setup}");
             }
         }
     }
@@ -9455,6 +9777,7 @@ mod tests {
             .await;
             let error = host.first_error().await;
             assert!(error.contains(diagnosis), "status {status}: {error}");
+            assert!(!host.report().contains("ordinary greeting"));
             host.manager.shutdown();
             let dials = host.dials();
             assert!(
@@ -9509,14 +9832,7 @@ mod tests {
             asked.contains(r#""answers_agent_requests":false"#),
             "{asked}"
         );
-        let detail = host
-            .manager
-            .snapshots()
-            .into_iter()
-            .find(|row| row.id == host.host)
-            .and_then(|row| row.connection_failure)
-            .expect("the failed attempt has a detail")
-            .detail;
+        let detail = host.report();
         assert!(detail.contains("--stdin-idle-limit-secs"), "{detail}");
         assert!(status_client(&host.manager, host.host).is_none());
         assert!(host.manager.host_tunnel_view(host.host).is_none());

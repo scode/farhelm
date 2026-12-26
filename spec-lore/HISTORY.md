@@ -1998,6 +1998,9 @@ retired: R-976QA
 
 ## Host setup and provisioning
 
+- 2026-12-26 (R-XTWEW): The maintainer accepted that a login forced to run Farhelm's proxy can no longer connect. The
+  SSH server skips the requested command, so the helm has no start marker to distinguish the proxy's reply from shell
+  startup output. Source is the `ignore-remote-shell-startup-banners` plan.
 - 2026-09-28 (R-PQN2N, R-HNJRC, R-CAMDZ, R-JHYJ3, R-TXR86): the maintainer confirmed the hosts panel's setup, Update and
   uninstall as the supported way to manage a remote supervisor, every other setup as best effort, the desktop-app Mac
   refusal without a workaround, setup owning its layout, and steps judged by the results their commands report; source:

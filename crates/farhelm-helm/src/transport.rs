@@ -2,7 +2,9 @@
 
 use crate::access::{HostAccess, ProcessCommand, RemoteRoute};
 use crate::diagnostic::CommandFailure;
-use crate::ssh::startup_banner::PreNulExcerpt;
+use crate::ssh::startup_banner::{
+    EXCERPT_LIMIT, PreNulExcerpt, StartupBannerError, StartupState, StartupStdoutReader,
+};
 use crate::store::{HelmStore, HostId, HostRow};
 use anyhow::Context as _;
 use std::{
@@ -282,7 +284,6 @@ impl SystemTransport {
                         ),
                         crate::access::RemoteCommand::Argv(&argv),
                         prepared.as_ref(),
-                        None,
                     )
                     .await?;
                 if lowered.program == std::path::Path::new("ssh") {
@@ -561,7 +562,7 @@ impl Drop for ProcessLifetime {
 /// The reader keeps successful connections alive after the actor drops its
 /// diagnostics owner. Failure diagnosis temporarily holds the other anchor.
 struct ProcessChannel {
-    stdout: Option<tokio::process::ChildStdout>,
+    stdout: Option<StartupStdoutReader<tokio::process::ChildStdout>>,
     capture: Option<Arc<Mutex<DialOutput>>>,
     _lifetime: Arc<ProcessLifetime>,
 }
@@ -571,7 +572,9 @@ struct ProcessChannel {
 #[derive(Default)]
 struct DialOutput {
     text: PreNulExcerpt,
-    remaining: Option<tokio::process::ChildStdout>,
+    // A broken hello write may hand off a pipe midway through the marker.
+    // Keep the scanner so the final drain can recognize the rest of it.
+    remaining: Option<StartupStdoutReader<tokio::process::ChildStdout>>,
 }
 
 impl Drop for ProcessChannel {
@@ -664,7 +667,7 @@ impl ProcessRoute {
     /// Whether this route's process is, or runs through, an SSH client.
     /// Exhaustive so that a new route has to decide what a failed dial on
     /// it says about SSH, instead of silently counting as SSH (R-48XTJ).
-    fn runs_ssh(&self) -> bool {
+    pub(crate) fn runs_ssh(&self) -> bool {
         match self {
             Self::DirectSsh | Self::NestedSsh { .. } => true,
             Self::LocalPodman => false,
@@ -731,6 +734,9 @@ pub(crate) fn nested_session_failure(
 /// text. EOF and a read error are distinct, and neither implies child exit.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SshSnapshot {
+    /// Only the diagnosis can cross into the logged failure. The excerpt
+    /// stays with the attempt's private command evidence (R-H3RQE).
+    pub stdout_failure: Option<StartupBannerError>,
     pub process_route: ProcessRoute,
     /// Retain the first capped mux refusal even when later fallback errors
     /// displace it from the ordinary two-line diagnostic tail.
@@ -817,6 +823,7 @@ impl SshObservation {
             tail.remove(0);
         }
         SshSnapshot {
+            stdout_failure: None,
             process_route: state.process_route.clone(),
             session_refusal: state.session_refusal.clone(),
             connected_marker_seen: state.connected_marker_seen,
@@ -911,10 +918,42 @@ pub struct SshDiagnostics {
     lifetime: Arc<ProcessLifetime>,
     observation: SshObservation,
     command: Option<Arc<ProcessCommand>>,
+    startup: StartupState,
     output: Arc<Mutex<DialOutput>>,
 }
 
 impl SshDiagnostics {
+    /// A matched marker makes everything before it ordinary startup output.
+    /// Until then, nothing the host printed belongs to the command.
+    fn stdout(&self, timed_out: bool) -> (Option<StartupBannerError>, PreNulExcerpt) {
+        if !self.startup.matched() {
+            return (self.startup.failure(timed_out), self.startup.excerpt());
+        }
+        let text = self.output.lock().expect("dial stdout").text.clone();
+        let failure = text.readable().then_some(StartupBannerError::Unexpected);
+        (failure, text)
+    }
+
+    /// Only Hosts and Copy get this short lead ahead of the full invocation.
+    /// Cut before decoding so even malformed text has the same raw byte cap.
+    pub(crate) fn stdout_lead(&self) -> String {
+        if !self.observation.snapshot().process_route.runs_ssh() {
+            return String::new();
+        }
+        let (_, text) = self.stdout(false);
+        if !text.readable() {
+            return String::new();
+        }
+        let bytes = text.bytes();
+        let excerpt = String::from_utf8_lossy(&bytes[..bytes.len().min(EXCERPT_LIMIT)]);
+        let cut = if text.truncated() || bytes.len() > EXCERPT_LIMIT {
+            " [truncated]"
+        } else {
+            ""
+        };
+        format!("The host printed {excerpt:?}{cut} · ")
+    }
+
     /// The manager already includes stderr in the diagnosis with the
     /// applicable remote remedy. Add only the private command evidence.
     pub(crate) fn command_failure(&self) -> Option<CommandFailure> {
@@ -924,13 +963,22 @@ impl SshDiagnostics {
             Some(SshExit::Status(status)) => Some(status),
             _ => None,
         };
-        let output = self.output.lock().expect("dial stdout");
-        let failure = dial_command(
+        let (_, text) = self.stdout(false);
+        let mut failure = dial_command(
             command,
             snapshot.process_route.runs_ssh(),
             status,
-            output.text.bytes(),
+            text.bytes(),
         );
+        // The formatter marks a byte over its own cap. A NUL can cut a
+        // shorter excerpt. A leading NUL counts as omitted output only
+        // before the marker. In the protocol it starts every valid frame.
+        if text.bytes().len() < PreNulExcerpt::LIMIT
+            && text.truncated()
+            && (!text.bytes().is_empty() || !self.startup.matched())
+        {
+            failure = failure.stdout_truncated();
+        }
         Some(if snapshot.earlier_lines_omitted {
             failure.stderr_truncated()
         } else {
@@ -952,11 +1000,13 @@ impl SshDiagnostics {
 
     /// Read only after the protocol reader relinquishes the pipe, and
     /// publish each chunk so the outer deadline can snapshot a partial line.
-    async fn finish_stdout(&self) {
+    /// An overflow cancels the wait for natural exit. A child still writing
+    /// a banner could otherwise keep the attempt waiting for the full grace.
+    async fn finish_stdout(&self) -> Result<(), StartupBannerError> {
         use tokio::io::AsyncReadExt as _;
 
         let Some(mut stdout) = self.output.lock().expect("dial stdout").remaining.take() else {
-            return;
+            return Ok(());
         };
         let mut buf = [0; PreNulExcerpt::LIMIT];
         while let Ok(n) = stdout.read(&mut buf).await {
@@ -971,6 +1021,10 @@ impl SshDiagnostics {
                 break;
             }
         }
+        if self.startup.failure(false) == Some(StartupBannerError::Overflow) {
+            return Err(StartupBannerError::Overflow);
+        }
+        Ok(())
     }
 
     /// Retain historical evidence without retaining a process lifetime.
@@ -990,7 +1044,21 @@ impl SshDiagnostics {
                 Ok(None) => {}
             }
         }
-        self.observation.snapshot()
+        let mut snapshot = self.observation.snapshot();
+        if snapshot.process_route.runs_ssh() {
+            snapshot.stdout_failure = self.stdout(false).0;
+        }
+        snapshot
+    }
+
+    /// Either the attempt deadline or the shorter settle allowance can
+    /// interrupt a pending scan. A prior EOF keeps its own diagnosis.
+    pub(crate) fn timeout_snapshot(&self) -> SshSnapshot {
+        let mut snapshot = self.snapshot();
+        if snapshot.process_route.runs_ssh() {
+            snapshot.stdout_failure = self.stdout(true).0;
+        }
+        snapshot
     }
 
     /// Wait for natural child exit and both pipes under one allowance.
@@ -1017,12 +1085,16 @@ impl SshDiagnostics {
                 }
                 finished.await;
             }
+            Ok(())
         };
-        let _ = tokio::time::timeout(Duration::from_secs(2), async {
-            tokio::join!(settle_child, self.finish_stdout());
+        match tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::try_join!(settle_child, self.finish_stdout())
         })
-        .await;
-        self.snapshot()
+        .await
+        {
+            Ok(_) => self.snapshot(),
+            Err(_) => self.timeout_snapshot(),
+        }
     }
 
     /// Remain pending until the first exact connected line. EOF is not
@@ -1051,6 +1123,8 @@ fn process_connection(
     watchdog_enabled: bool,
 ) -> TransportConnection {
     let stdout = child.stdout.take().expect("piped stdout");
+    let (stdout, startup) =
+        StartupStdoutReader::new(stdout, command.as_ref().and_then(|cmd| cmd.marker.as_ref()));
     let stdin = child.stdin.take().expect("piped stdin");
     let stderr = child.stderr.take().expect("piped stderr");
     let observation = SshObservation::new();
@@ -1084,6 +1158,7 @@ fn process_connection(
             lifetime,
             observation,
             command: command.map(Arc::new),
+            startup,
             output,
         }),
         watchdog_enabled,
@@ -1215,6 +1290,17 @@ pub(crate) fn classify_local_dial(error: anyhow::Error) -> anyhow::Error {
         error
     }
 }
+
+/// Let the stand-in SSH process run the real outer-shell prefix, then
+/// substitute the test peer for the proxy. Refuse a missing separator so
+/// the fixture can never accidentally run the configured proxy.
+#[cfg(test)]
+pub(crate) const PRINT_DIAL_MARKER: &str = r#"
+for remote do :; done
+prefix=${remote%% && exec *}
+[ "$prefix" != "$remote" ] || exit 99
+sh -c "$prefix" || exit 98
+"#;
 
 #[cfg(test)]
 mod tests {
@@ -1359,7 +1445,7 @@ mod tests {
 
     /// A tiny POSIX executable controls descriptor order and blocks on its
     /// own stdin, so tests observe a real readiness boundary instead of sleep.
-    /// The script ignores SSH argv; only this transport instance uses it.
+    /// Only this transport instance uses the script.
     /// Its random state path fits both SSH control sockets and has no SSH wildcards.
     fn fake_ssh(body: &str) -> (tempfile::TempDir, PathBuf) {
         use std::os::unix::fs::PermissionsExt as _;
@@ -1401,6 +1487,87 @@ mod tests {
         }
     }
 
+    /// A container's marker belongs to the outer login shell. An ordinary
+    /// greeting without a newline must leave the same binary stream on a
+    /// direct dial and on a container dial through its place (R-A4PAR).
+    /// If the connection then fails, neither the greeting nor the frame
+    /// counts as unexpected or truncated stdout in Hosts (R-H3RQE).
+    #[farhelm_testtrace::test]
+    async fn direct_and_nested_ssh_skip_a_greeting_before_the_first_frame() {
+        use crate::access::{ConnectionPolicy, ContainerUser, RemoteCommand, base_route};
+        use farhelm_proto::{Frame, FrameKind, io::FrameReader};
+
+        let (directory, program) = fake_ssh(&format!(
+            r"printf 'ordinary greeting'
+            {PRINT_DIAL_MARKER}
+            printf '\000\000\000\006\001\000\000\000\001X'"
+        ));
+        let row = ssh_row();
+        let direct = SystemTransport::with_ssh_program(directory.path(), &program)
+            .connect(&row)
+            .await
+            .unwrap();
+        let route = RemoteRoute::PodmanExec {
+            via: base_route(&row).unwrap(),
+            podman: "/usr/bin/podman".into(),
+            container: "a".repeat(64),
+            user: ContainerUser {
+                name: "developer".into(),
+                home: "/home/developer".into(),
+                uid: 1000,
+            },
+        };
+        let (argv, watchdog) = HostAccess::Remote(route.clone()).stdio_argv("farhelm", None);
+        let mut command = route
+            .command(
+                directory.path(),
+                ConnectionPolicy::OneShot,
+                RemoteCommand::Argv(&argv),
+            )
+            .await
+            .unwrap();
+        assert_eq!(command.program, std::path::Path::new("ssh"));
+        command.program = program;
+        let child = command
+            .command()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let nested = process_connection(
+            child,
+            row.id,
+            route.destination().to_owned(),
+            ProcessRoute::for_route(&route),
+            Some(command),
+            watchdog,
+        );
+        for connection in [direct, nested] {
+            assert!(connection.watchdog_enabled);
+            let mut reader = FrameReader::new(connection.io.0);
+            let frame = reader.read_frame().await.unwrap().unwrap();
+            assert_eq!(
+                frame,
+                Frame {
+                    kind: FrameKind::Data,
+                    channel: 1,
+                    body: vec![b'X']
+                }
+            );
+            assert!(reader.read_frame().await.unwrap().is_none());
+            drop(reader);
+            let diagnostics = connection.ssh.unwrap();
+            diagnostics.settle().await;
+            assert!(diagnostics.stdout_lead().is_empty());
+            let failure = diagnostics.command_failure().unwrap();
+            let detail = failure.detail();
+            // The invocation itself contains "farhelm-stdout-start-v1".
+            assert!(!detail.contains(" · stdout"), "{detail}");
+        }
+    }
+
     /// A frame decoder can reject four bytes before the rest of the
     /// wrapper's message arrives. A failed hello write can skip even those.
     /// Both cases must retain the unexpected text, stopping at the first
@@ -1408,9 +1575,11 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn failed_dial_keeps_text_but_never_the_following_frame() {
         for read_prefix in [true, false] {
-            let (directory, program) = fake_ssh(
-                r"printf 'Unexpected wrapper failure\000\000\000\016\000\000\000\000\000sensitive'",
-            );
+            let (directory, program) = fake_ssh(&format!(
+                r"printf 'ordinary greeting'
+                {PRINT_DIAL_MARKER}
+                printf 'Unexpected wrapper failure\000\000\000\016\000\000\000\000\000sensitive'",
+            ));
             let transport = SystemTransport::with_ssh_program(directory.path(), program);
             let connection = transport.connect(&ssh_row()).await.unwrap();
             let diagnostics = connection.ssh.unwrap();
@@ -1426,6 +1595,8 @@ mod tests {
             let failure = diagnostics.command_failure().unwrap();
             let detail = failure.detail();
             assert!(detail.contains("Unexpected wrapper failure"));
+            assert!(detail.contains("stdout [truncated]"), "{detail}");
+            assert!(!detail.contains("ordinary greeting"));
             assert!(!detail.contains("sensitive"));
             assert!(detail.contains("Exit status: 0"));
             assert!(detail.contains("ssh-fixture"));
@@ -1622,6 +1793,7 @@ mod tests {
         ));
         let diagnostics = SshDiagnostics {
             command: None,
+            startup: Default::default(),
             output: Default::default(),
             lifetime: Arc::new(ProcessLifetime {
                 child: tokio::sync::Mutex::new(child),
@@ -1682,7 +1854,7 @@ mod tests {
     /// which the connection's reader returns.
     #[farhelm_testtrace::test]
     async fn a_tensorlake_row_is_dialed_with_farhelms_key() {
-        let (directory, program) = fake_ssh("printf '%s\\n' \"$@\"");
+        let (directory, program) = fake_ssh(&format!("{PRINT_DIAL_MARKER}\nprintf '%s\\n' \"$@\""));
         let transport = SystemTransport::with_ssh_program(directory.path(), program);
         let argv = |row: HostRow| {
             let transport = &transport;
