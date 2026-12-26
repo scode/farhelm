@@ -26,6 +26,5 @@ Confidence: confirmed from source, not run. Suggested bucket: other; it needs te
 the session shows its real settings to a user who looks. A change to YOLO is mostly caught, because hosts ask before a
 YOLO launch by default. Possible cover: R-8RFZD and R-DSP39 specify that incompatible choices are cleared, not that it
 goes unsaid. `stacked-templates-raise-permission-unwarned.md` is about the missing red banner in New.
-`template-model-step-hides-cleared-effort.md` is about one step overwriting the message.
 
 Source: the whole-product user-experience review of the commit above; source analysis only.

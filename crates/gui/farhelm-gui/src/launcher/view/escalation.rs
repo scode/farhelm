@@ -1,31 +1,12 @@
-//! The permission-escalation banner: the red band across the top of the launcher when an agent switch made the shown
-//! permission more dangerous by itself, with Undo and Dismiss, and the permission control's red outline beside it.
+//! The launcher's permission banner and outline (R-2456G, R-V6FWR), ported from the old
+//! `.permission-escalation-banner` at reference commit `24bc0580`.
 //!
-//! R-2456G: "When an agent switch automatically makes the shown permission more dangerous, a red banner slides down
-//! across the top of the launcher, naming both modes and explaining that the new agent does not support the previous
-//! mode. When templates applied together end on an agent that does support the previous mode, the first agent included,
-//! the banner says instead that an earlier template switched agents or changed permissions. Undo restores the draft
-//! before the switch, or before all the templates when several were applied together; dismiss closes the banner. The
-//! banner lasts about eight seconds, paused while hovered or focused, and is announced to screen readers. The
-//! permission control gets a thick red outline that fades after about two and a half seconds. Under reduced motion the
-//! banner does not slide, and the outline stays, without fading, for as long as the banner shows."
-//! Ported from the old launcher's `.permission-escalation-banner` (`list/create_form.rs` and `assets/app.css` at
-//! reference commit `24bc0580`). Here's the TLDR:
+//! Hand edits and template batches supply the comparison and the draft Undo needs. Keep
+//! that snapshot separate from the note beside the agent controls. A later edit can change
+//! the note while the banner still offers to restore the whole draft.
 //!
-//! - **What raises it** is the draft's to say ([`Edit::escalation`], and a template batch's, judged once per batch):
-//!   only an agent switch the user did not aim at the permission, and only a move to a more dangerous group. The view
-//!   shows what it is handed. Any agent switch takes an earlier banner away, since its Undo would restore a draft from
-//!   before a switch that is no longer the last one.
-//! - **It is its own state**, not the launcher's note: other edits leave it up (a name typed after the switch), so Undo
-//!   still restores the whole draft from before the switch, as the old one did. Undo, Dismiss, another agent switch and
-//!   its time running out take it away.
-//! - **Its time** is eight seconds of being shown, counted by a ticker deadline. Hovering it, or focus on its Undo or
-//!   Dismiss, stops the count; the rest of the eight seconds resumes when both end. Unlike the old one it does not stop
-//!   while the window is inactive: the ticker's deadlines fire on time whether or not the window is active (R-2HHWP; a
-//!   recorded deviation).
-//! - **Its motion** goes through the component layer's one-shot transitions, keyed on the banner's generation, so a new
-//!   banner plays both again: the slide down, and the outline's fade. Under reduced motion there is no slide, and the
-//!   outline stays, unfaded, for as long as the banner shows.
+//! The generation identifies both transitions and guards clicks and the ticker's deadline. Hover or
+//! focus pauses the deadline, but window inactivity doesn't (R-2HHWP).
 
 use std::time::{Duration, Instant};
 
@@ -54,11 +35,11 @@ const EDGE: f32 = 3.;
 
 /// The banner while it shows. One at most; a new one replaces it.
 pub(super) struct EscalationBanner {
-    /// Counts banners in this launcher, so each one's slide and outline fade play afresh (their transition ids carry
-    /// it).
+    /// Identifies the banner drawn for this frame. The transitions use it to
+    /// start afresh and the buttons use it to ignore clicks after replacement.
     generation: u64,
     escalation: Escalation,
-    /// The note beside the agent choices before the switch, which Undo puts back with the draft, as the old Undo did.
+    /// Undo puts this note back with the draft, even if the batch cleared it.
     notice_before: Option<String>,
     /// The source that filled the draft Undo restores. A template can change both the agent and the source at once.
     source_before: Option<SetupSource>,
@@ -74,8 +55,7 @@ pub(super) struct EscalationBanner {
 }
 
 impl Launcher {
-    /// An agent-choice edit happened (a hand switch, a model of another agent, a search row, a recent setup, a template
-    /// batch): an agent switch takes the banner away, and an escalation it carries puts up a new one, counting from now.
+    /// A switch retires the previous banner. A reset alone replaces it only on escalation.
     /// Call before replacing the source mark. Undo puts it back with the old draft and `notice_before`.
     pub(super) fn follow_escalation(
         &mut self,
@@ -129,13 +109,7 @@ impl Launcher {
         let generation = banner.generation;
         let deadline = ticker::after(banner.remaining, cx, move |cx| {
             let _ = launcher.update(cx, |launcher, cx| {
-                // Only this banner's own deadline takes it away; a newer banner has its own.
-                if launcher
-                    .escalation
-                    .as_ref()
-                    .is_some_and(|banner| banner.generation == generation)
-                {
-                    launcher.escalation = None;
+                if launcher.take_escalation(generation).is_some() {
                     cx.notify();
                 }
             });
@@ -171,20 +145,29 @@ impl Launcher {
         }
     }
 
-    /// Undo: put back the draft from before the switch, whatever was edited since, and go on in the search box, where
+    /// A template shortcut can replace the banner before the previous frame's
+    /// buttons stop taking clicks. Only retire the banner that owned the callback (R-188T6).
+    fn take_escalation(&mut self, generation: u64) -> Option<EscalationBanner> {
+        self.escalation
+            .take_if(|banner| banner.generation == generation)
+    }
+
+    /// Undo: put back the draft from before the action, whatever was edited since, and go on in the search box, where
     /// the old launcher put focus. Not while an answer's setting is being saved ([`Self::answer_saving`]), since the
     /// earlier draft would take the place of the launch the user has just confirmed.
-    fn undo_escalation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn undo_escalation(&mut self, generation: u64, window: &mut Window, cx: &mut Context<Self>) {
         if self.answer_saving(cx) {
             return;
         }
-        let Some(banner) = self.escalation.take() else {
+        let Some(banner) = self.take_escalation(generation) else {
             return;
         };
         let mark = Mark::take(cx);
         // Behind a new environment `~` shows either way, and the host's folder is the one set aside.
         let folders = |draft: &LaunchDraft| (draft.folder.clone(), draft.folder_aside.clone());
         let before = folders(&self.draft);
+        // A pending listing belongs to the discarded draft even if the folder stays the same.
+        self.browse.forget_pending();
         self.draft = *banner.escalation.undo;
         if folders(&self.draft) != before {
             self.drop_folder_highlight();
@@ -199,9 +182,9 @@ impl Launcher {
         focus::focus_in_layer(&self.search.focus_handle(cx), &mark, window, cx);
     }
 
-    /// Dismiss: take the banner away, keeping the switch, and go on in the search box.
-    fn dismiss_escalation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.escalation.take().is_none() {
+    /// Dismiss keeps the new settings and puts focus back in the search box.
+    fn dismiss_escalation(&mut self, generation: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.take_escalation(generation).is_none() {
             return;
         }
         let mark = Mark::take(cx);
@@ -210,7 +193,7 @@ impl Launcher {
     }
 
     /// The banner's band, for the dialog frame's top band, while it shows: the warning glyph, the message, then Undo
-    /// and Dismiss with the old tooltips. `holding` is the YOLO question's host write being out, while which Undo, like
+    /// and Dismiss. `holding` is the YOLO question's host write being out, while which Undo, like
     /// every edit, waits.
     ///
     /// The message interrupts a screen reader (R-2456G), since Undo is offered for a few seconds only. The band's alert
@@ -280,13 +263,16 @@ impl Launcher {
                 Button::new(
                     "launcher-escalation-undo",
                     "Undo",
-                    HoverHelp::tooltip("Revert to your settings from before switching agents"),
+                    HoverHelp::tooltip(banner.escalation.undo_help()),
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
                 .focus(&banner.undo_focus)
                 .busy(holding)
-                .on_click(on_launcher(cx.weak_entity(), Launcher::undo_escalation)),
+                .on_click(on_launcher(
+                    cx.weak_entity(),
+                    move |launcher, window, cx| launcher.undo_escalation(generation, window, cx),
+                )),
             )
             .child(
                 Button::new(
@@ -297,7 +283,10 @@ impl Launcher {
                 )
                 .tier(Tier::Neutral)
                 .focus(&banner.dismiss_focus)
-                .on_click(on_launcher(cx.weak_entity(), Launcher::dismiss_escalation)),
+                .on_click(on_launcher(
+                    cx.weak_entity(),
+                    move |launcher, window, cx| launcher.dismiss_escalation(generation, window, cx),
+                )),
             );
         Some(slide_down(
             SharedString::from(format!("launcher-escalation-slide-{generation}")),

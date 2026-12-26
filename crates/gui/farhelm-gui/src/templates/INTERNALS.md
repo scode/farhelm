@@ -112,7 +112,12 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-04NHW: Switching the launch type keeps an omitted initial prompt in the draft; only a supported final launch can
   send it.
 - R-4XYRN: The permission-escalation banner is judged once per batch, comparing the draft after the batch's last agent
-  switch with the draft before the batch, unless that template or a later one chose the permission itself.
+  switch or default-permission reset (`permissions: null`) with the draft before the batch, unless that template or a
+  later one explicitly named the final permission mode.
+- R-N3XR3: A template batch computes the launcher's changed-settings notice once, from the net difference between the
+  Agent draft before the batch and after it; it omits the permission sentence when the red escalation banner already
+  explains it, and leaves an existing notice alone when no template edited the agent type, custom agent, model, effort,
+  permissions or permission flags.
 - R-6BFEX: A template's GitHub destination is parsed as `owner/repo` before anything applies (else the whole batch is
   refused) and is chosen as a repository suggestion pick is; saving in the app refuses text that does not parse.
 - R-7G3WV: The snapshot reads a chosen managed-checkout repository as the destination, an unchosen repository query as
@@ -562,11 +567,43 @@ enforced_by: test:apply_tests.rs::an_unrelated_template_leaves_a_dormant_prompt_
 
 ### R-4XYRN: The escalation banner is judged once per batch
 
-The escalation banner is judged once per batch: the draft right after the batch's last agent switch against the draft
-from before the batch, and not when the template that made that switch, or a later one, chose the permission itself.
+The escalation banner is judged once per batch (R-2456G, R-5RZZ4): the Agent-tab draft right after the batch's last
+agent switch or explicit default-permission reset (`permissions: Some(None)`) is compared with the Agent-tab choices
+from before the batch, also when the batch started on the Command tab, and suppressed only when that template or a later
+one explicitly named a permission mode (`permissions: Some(Some(_))`). Later edits that switch to the Command tab keep
+the earlier Agent-tab snapshot.
 
 enforced_by: test:apply_tests.rs::escalation_is_judged_once_for_the_batch,
+test:apply_tests.rs::a_template_switch_compares_the_agent_draft_kept_on_command,
+test:apply_tests.rs::an_earlier_reset_does_not_hide_a_later_escalation,
+test:apply_tests.rs::the_last_reset_compares_with_the_start_of_the_batch,
+test:apply_tests.rs::a_harmless_reset_is_not_an_agent_switch, test:apply_tests.rs::a_reset_warns_even_in_restart_with,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_template_reset_warns_and_undo_restores_the_original_tab,
 test:apply_tests.rs::a_permission_chosen_after_the_last_switch_raises_no_banner,
+test:apply_tests.rs::templates_that_return_to_the_first_agent_still_raise_the_banner
+
+### R-N3XR3: The notice explains only the net change
+
+Intermediate edits during replay (R-P14BV) report nothing. Folder-only, name-only, prompt-only, wrapper-only and
+Command-tab templates leave the notice alone. A batch that edits one of the fields above replaces or clears it, also
+when the batch ends on the Command tab, where the notice waits with the Agent draft. What a template cleared or chose on
+purpose is not reported as lost, and neither is a permission nobody had chosen. A real net loss of model, effort or
+permission is explained for the final agent, without calling a shell an agent (R-6PA0Z).
+
+enforced_by: test:apply_tests.rs::a_template_naming_approve_never_reports_the_intermediate_yolo,
+test:apply_tests.rs::a_later_switch_can_keep_a_templates_permission_choice,
+test:apply_tests.rs::an_unavailable_mode_is_reported_without_an_escalation,
+test:apply_tests.rs::a_switch_reports_a_lost_permission_even_if_the_new_agent_offers_it,
+test:apply_tests.rs::a_switch_silently_drops_a_previous_fallback,
+test:apply_tests.rs::a_typed_model_lost_on_a_switch_is_not_reported_as_unsupported,
+test:apply_tests.rs::custom_agent_template_replays_the_saved_registration_and_effort,
+test:apply_tests.rs::a_round_trip_reports_lost_choices_for_the_final_agent,
+test:apply_tests.rs::a_round_trip_explains_the_loss_of_an_explicit_permission,
+test:apply_tests.rs::a_round_trip_silently_drops_a_passive_permission,
+test:apply_tests.rs::a_templates_model_does_not_hide_the_effort_its_agent_cleared,
+test:apply_tests.rs::an_effort_lost_on_a_model_change_is_explained_for_the_final_model,
+test:apply_tests.rs::unrelated_templates_leave_an_existing_notice_alone,
+test:apply_tests.rs::a_later_edit_after_the_switch_keeps_the_switchs_banner,
 test:apply_tests.rs::templates_that_return_to_the_first_agent_still_raise_the_banner
 
 ### R-6BFEX: A GitHub destination is parsed first

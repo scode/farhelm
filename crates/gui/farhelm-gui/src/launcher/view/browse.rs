@@ -15,10 +15,12 @@
 //!   again on the taken folder, as before.
 //! - **Latest wins.** A listing is about the host, the connection and the folder it was asked for; any change to them
 //!   (an edit, a host change, a reconnect) forgets it and its request, so a late answer is dropped and an undone edit
-//!   does not bring the listing back. GPUI runs the
-//!   handlers in order against the current draft, so the old click-time recheck and its counters do not come back.
+//!   does not bring the listing back. Undo also retires a pending request when the folder stays the same (R-VWK8B).
+//!   Browsing the same path again asks for a fresh listing.
 //! - **Not offered** where the folder cannot change or is not a folder: a managed checkout, and Restart with, which
 //!   holds its destination.
+
+use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::session_requests::{BrowseDirectoryBody, BrowseDirectoryReply};
@@ -36,7 +38,7 @@ use crate::operations;
 use crate::theme::{self, metrics};
 
 /// What one listing is about: the host, the connection the launcher saw it on, and the folder as typed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 struct BrowseKey {
     host: i64,
     incarnation: u64,
@@ -46,10 +48,21 @@ struct BrowseKey {
 /// The launcher's browse: what it last asked about, and the answer for it.
 #[derive(Default)]
 pub(super) struct Browse {
-    /// The key the last request is about; an answer for any other is dropped.
-    asked: Option<BrowseKey>,
-    /// The last answer, with its key: the listing, or the host's words refusing it.
-    answered: Option<(BrowseKey, Result<BrowseDirectoryReply, HostText>)>,
+    /// Compare the value with the draft, but the allocation with the reply.
+    /// Two presses for the same path mustn't accept one another's answers.
+    asked: Option<Rc<BrowseKey>>,
+    /// The answer to `asked`, if it arrived.
+    answered: Option<Result<BrowseDirectoryReply, HostText>>,
+}
+
+impl Browse {
+    /// Undo retires outstanding work even for a permission-only reset. A
+    /// completed listing still follows its destination through `follow_browse`.
+    pub(super) fn forget_pending(&mut self) {
+        if self.answered.is_none() {
+            self.asked = None;
+        }
+    }
 }
 
 impl Launcher {
@@ -91,7 +104,8 @@ impl Launcher {
         let Ok(body) = serde_json::to_value(&body) else {
             return;
         };
-        self.browse.asked = Some(key.clone());
+        let key = Rc::new(key);
+        self.browse.asked = Some(Rc::clone(&key));
         self.browse.answered = None;
         let launcher = cx.weak_entity();
         operations::send(
@@ -110,8 +124,13 @@ impl Launcher {
                     Err(words) => Err(words),
                 };
                 let _ = launcher.update(cx, |launcher, cx| {
-                    if launcher.browse.asked.as_ref() == Some(&key) {
-                        launcher.browse.answered = Some((key, listing));
+                    if launcher
+                        .browse
+                        .asked
+                        .as_ref()
+                        .is_some_and(|asked| Rc::ptr_eq(asked, &key))
+                    {
+                        launcher.browse.answered = Some(listing);
                         cx.notify();
                     }
                 });
@@ -124,7 +143,9 @@ impl Launcher {
     /// answer for it is dropped and an earlier listing never comes back when the user returns to its folder. Called
     /// while drawing, since a connection changes by a push with no edit of the launcher's.
     pub(super) fn follow_browse(&mut self, cx: &App) {
-        if self.browse.asked.is_some() && self.browse.asked != self.browse_key(cx) {
+        if self.browse.asked.is_some()
+            && self.browse.asked.as_deref() != self.browse_key(cx).as_ref()
+        {
             self.browse = Browse::default();
         }
     }
@@ -182,12 +203,10 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let key = self.browse_key(cx)?;
-        let (_, answer) = self
-            .browse
-            .answered
-            .as_ref()
-            .filter(|(answered, _)| *answered == key)?;
+        let answer = self.browse.answered.as_ref()?;
+        if self.browse.asked.as_deref()? != &self.browse_key(cx)? {
+            return None;
+        }
         let listing = match answer {
             Err(words) => {
                 // The host's words, escaped, in the old error line's warning ink.

@@ -2668,6 +2668,9 @@ retired: R-M5WZD
   banner also when they end on the agent they began with, and also when an earlier one of them chose the more dangerous
   permission itself; source: triage outcome `stacked-templates-raise-permission-unwarned.md` and the maintainer's answer
   while it was planned.
+- 2026-12-26 (R-2456G, R-5RZZ4): the maintainer confirmed that a template's reset to a more dangerous default warrants
+  the red banner and Undo even without an agent switch. Only naming the final mode counts as choosing it directly.
+  Source: plan `launcher-and-template-form-polish`.
 - 2026-12-24 (R-NRR41, R-RJXBB): a template name completed with Tab matches only exactly at Enter and is refused when it
   is gone. Until then it was matched again like a typed word, on purpose, so it could start a longer-named template;
   source: triage outcome `completed-name-launches-longer-named-template.md`.

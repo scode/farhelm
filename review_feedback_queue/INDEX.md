@@ -3022,10 +3022,6 @@ consequences.
   which launcher tab was open without listing it, so a folder-only template can hide a command and stop a sequence from
   launching.
 
-- [`template-model-step-hides-cleared-effort.md`](template-model-step-hides-cleared-effort.md) — Applying a template
-  that sets both agent and model to a filled-in form can reset the effort or permission mode without the message that
-  picking the same agent by hand shows.
-
 - [`digit-first-template-name-untypable.md`](digit-first-template-name-untypable.md) — Typing a template name such as
   `3d-viewer` in a sequence queues whatever template is on key 3; on French keyboards names starting with é, è, ç or à
   do the same, and the editor accepts such names without a word.

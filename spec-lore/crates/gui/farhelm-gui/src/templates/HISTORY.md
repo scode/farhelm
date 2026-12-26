@@ -73,6 +73,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   when they end on the agent they began with, and also when an earlier one of them chose the more dangerous permission
   itself; source: triage outcome `stacked-templates-raise-permission-unwarned.md` and the maintainer's answer while it
   was planned.
+- 2026-12-26 (R-4XYRN): the maintainer confirmed that a template resetting permissions to a riskier default must warn
+  even on the same agent. A batch compares against the Agent choices kept when the user switched to Command. Source:
+  plan `launcher-and-template-form-polish`.
 - 2026-12-24 (R-S2VJ4, R-6TN6J, R-NX9XK): a template name completed with Tab matches only exactly at Enter and is
   refused when it is gone. Until then it was matched again like a typed word, on purpose, so it could start a
   longer-named template; source: triage outcome `completed-name-launches-longer-named-template.md`.
