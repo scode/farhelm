@@ -75,6 +75,16 @@ pub enum NoticeContent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<LateProblem>,
     },
+    /// Cleanup removed the environment before the helm saved this app-wide notice.
+    /// Keep the place as it was named at launch. Even the container host
+    /// can be gone by the time the user reads the notice.
+    AgentEnvironmentLaunchFailed {
+        recipe: String,
+        provider: crate::ProviderKind,
+        place_name: Option<String>,
+        /// The bounded error without the progress report's "Not launched." lead.
+        reason: String,
+    },
     // `agent_blocked`, the notice `farhelm agent notify` once raised, is gone: a blocked agent now marks its session
     // blocked in the session list instead (`SessionRow::blocked`). The helm deletes the old rows when it upgrades its
     // database and skips any it still finds, so no client meets the kind.

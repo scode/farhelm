@@ -70,7 +70,9 @@
 //! task: pending row, progress, private artifact, durable admission, credentials,
 //! attachment and ordinary session creation. ProviderHandle's exhaustive
 //! registration/admission methods preserve each provider's durable facts.
-//! Public wording and marks remain the UI's exhaustive provider home. Text the
+//! The UI owns public wording and marks, including the destination and
+//! removal wording in a failed launch notice (R-6Y7V6). The task saves
+//! the provider and the place name it used for progress. Text the
 //! helm writes itself is decided here instead, per provider: refusals over the
 //! handle, [`plain_stop_refusal`], [`suspended_refusal`],
 //! [`agent_removal_refusal`], a failed launch whose cleanup failed too

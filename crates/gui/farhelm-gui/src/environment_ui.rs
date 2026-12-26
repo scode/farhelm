@@ -618,6 +618,29 @@ pub(crate) struct WakeWords {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl ProviderUi {
+    /// The environment has already gone, so name its destination from
+    /// the saved launch even if the container host has since been renamed.
+    pub(crate) fn agent_launch_failed(
+        self,
+        line: HostSentence,
+        recipe: &HostText,
+        place: Option<&HostText>,
+    ) -> HostSentence {
+        let line = line
+            .text("An agent couldn't launch a session from recipe ")
+            .host(recipe);
+        match self.0 {
+            ProviderKind::Tensorlake => line.text(" on Tensorlake. Farhelm removed the sandbox."),
+            ProviderKind::Podman => {
+                let line = match place {
+                    Some(host) => line.text(" on ").host(host),
+                    None => line.text(" on an unknown host"),
+                };
+                line.text(". Farhelm removed the container.")
+            }
+        }
+    }
+
     /// Add the machine the environment runs on to Hosts details. An
     /// account-backed environment has no separate place host to identify.
     pub(crate) fn place_detail(self, line: HostSentence, place: &HostText) -> HostSentence {

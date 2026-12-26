@@ -3,7 +3,7 @@ summary = "The helm's top of the agent relay: every verb an agent may ask, confi
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm/src/agent"]
 implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","templates-quick-launch","open-url-and-tunnels","session-creation","session-identity","launcher-flow","launch-agent-options","notifications-alerts","session-status-row","harness-cursor","harness-grok","environments-containers"]
-implements_rules = ["R-EY4Z6","R-7S8S4","R-MNKMN","R-XR5J9","R-ZKT83","R-06X43"]
+implements_rules = ["R-EY4Z6","R-7S8S4","R-MNKMN","R-XR5J9","R-ZKT83","R-06X43","R-W070H"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_launch.rs"
@@ -162,8 +162,9 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   an older UI fails to decode.
 - R-4K56R: An agent's environment launch answer waits for the launch task's result.
 - R-GX2TV: The helm waits for an approved environment launch's task until `ENVIRONMENT_LAUNCH_WAIT` (thirty minutes)
-  after Allow, or until a user's Delete or a Replace of the asking session needs its fence (R-XMMNT), then answers
-  `Timeout` saying the launch carries on; no end of this wait, nor of the relay's, cancels the helm-owned task.
+  after Allow, until a user's Delete or a Replace of the asking session needs its fence (R-XMMNT), or until the asking
+  connection ends. The first two answer `Timeout` saying the launch carries on. No end of this wait, nor of the relay's,
+  cancels the helm-owned task.
 - R-YJGJ9: Templates hold a recipe separately from the install-identity host field; both together make the Host field
   inapplicable.
 
@@ -641,7 +642,11 @@ environment launches (`ENVIRONMENT_LAUNCH_WAIT`), so the agent normally hears th
 gives up. A user's Delete or a Replace's removal of the asking session ends the wait early with the same `Timeout` kind.
 An agent's Delete does not.
 
+When the asking connection ends, nobody is left to answer. The wait ends there too, so that a later failure of the
+launch counts as one nobody heard and reaches the notices bell (R-6Y7V6).
+
 enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::retiring_the_asking_connection_ends_the_wait_for_an_environment_launch,
 test:crates/farhelm-helm/src/agent_requests.rs::a_users_delete_or_replace_ends_the_wait_for_an_environment_launch,
 test:crates/farhelm-helm/src/agent_requests.rs::an_agents_delete_leaves_the_wait_for_an_environment_launch_running,
 test:crates/farhelm-helm/src/approvals.rs::only_a_mark_that_ends_launch_waits_ends_one, review

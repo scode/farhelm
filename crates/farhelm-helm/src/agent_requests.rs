@@ -1161,11 +1161,17 @@ pub(crate) struct ReadOnlyPhase(pub(crate) &'static str);
 /// too — which is right: there is then no live connection this request
 /// could have come from, so whatever forwarded it is a corpse.
 pub(crate) fn origin_is_live(state: &AppState, origin: AgentOrigin) -> bool {
+    origin_client(state, origin).is_some()
+}
+
+/// A reconnect gives the host a new client. Waiting for that one to close
+/// would miss the loss of the connection that can carry this reply.
+fn origin_client(state: &AppState, origin: AgentOrigin) -> Option<Arc<crate::SupervisorClient>> {
     state
         .manager
         .status(origin.host)
         .and_then(|status| status.client)
-        .is_some_and(|client| client.connection_id() == origin.connection)
+        .filter(|client| client.connection_id() == origin.connection)
 }
 
 /// Original request bytes with an established nonempty-field contract.
@@ -4860,8 +4866,9 @@ async fn clone_environment_for_agent(
 /// agent-allowed variant, which only an Allow here produces.
 /// `own_host_session_action` is false and the kind requires the user's
 /// direct Allow, so no host setting skips it. The task belongs to the helm:
-/// if this request's relay gives up first, or the user deletes or replaces
-/// the asking session meanwhile, the launch carries on.
+/// losing the asking connection or deleting or replacing the session
+/// ends only our wait for a reply. A relay giving up on its own is
+/// invisible here (R-6Y7V6).
 async fn launch_environment_for_agent(
     state: &Arc<AppState>,
     origin: AgentOrigin,
@@ -5000,12 +5007,9 @@ async fn launch_environment_for_agent(
         recipe = escape_for_log(&recipe).as_str(),
         "an agent is launching a session in a new environment"
     );
-    // Registration runs on a helm-owned task, as the user's REST route does.
-    // This handler runs on the asking connection's agent task, which the
-    // client aborts when that connection drops; aborted between registering
-    // the row and spawning the provisioning task, it would leave a row that
-    // nothing creates or cleans up, or a host held busy until the helm
-    // restarts. Once the work is owned, a drop only loses the reply.
+    // Like the REST route, keep registration and task startup together on
+    // a helm-owned task. The client lets this mutation finish on disconnect
+    // (R-Y967T), so we have to end the reply wait ourselves.
     let (accepted, result) =
         crate::run_owned(Arc::clone(&state.provisioning).start_session_environment(
             Arc::clone(state),
@@ -5026,6 +5030,7 @@ async fn launch_environment_for_agent(
     // answers, and a user's Delete or a Replace of that session waits behind
     // the fence. So the wait also ends when one of those begins (R-GX2TV).
     let asker = SessionKey::new(origin.host, asking_session);
+    let client = origin_client(state, origin);
     let waited = tokio::time::timeout(farhelm_proto::approvals::ENVIRONMENT_LAUNCH_WAIT, async {
         tokio::select! {
             // A launch that has already ended is still answered with its own
@@ -5033,6 +5038,12 @@ async fn launch_environment_for_agent(
             biased;
             ended = result => Some(ended),
             () = state.approvals.launch_wait_ended(&asker) => None,
+            () = async {
+                // Already gone at registration's end also counts (R-GX2TV).
+                if let Some(client) = client {
+                    client.closed().await;
+                }
+            } => None,
         }
     })
     .await;
@@ -5042,7 +5053,7 @@ async fn launch_environment_for_agent(
             "the launch task ended without a result; check farhelm agent sessions and the host \
              list before launching again"
         ),
-        // One text for both endings of the wait, so it names neither.
+        // The same answer covers every early end of the wait.
         Ok(None) | Err(_) => {
             return Err(anyhow::Error::new(crate::SupervisorError::helm(
                 ErrorKind::Timeout,
@@ -17741,6 +17752,7 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn an_allowed_environment_launch_runs_the_launch_task() {
         let (h, local, _, containers) = container_fleet().await;
+        let ended = h.state.provisioning.observe_launch_end();
         let mut save = crate::environment::recipes::tests_support::save();
         save.base = farhelm_proto::recipes::RecipeBase::ContainerImage {
             reference: "example.test/team/dev".into(),
@@ -17785,6 +17797,9 @@ mod tests {
         let (_, message) = refused(task.await.unwrap());
         assert!(message.contains("Not launched."), "{message}");
         assert!(message.contains(STAND_IN_BUILD_REFUSAL), "{message}");
+        // The agent got the reason directly. No duplicate in the bell.
+        ended.await;
+        assert!(h.store.notices().await.unwrap().notices.is_empty());
         assert_eq!(
             containers.builds.load(std::sync::atomic::Ordering::SeqCst),
             1,
@@ -17986,6 +18001,73 @@ mod tests {
         }
     }
 
+    /// The asking agent missed this failure and the environment host is
+    /// gone. The single app-wide entry has to stand on its own.
+    async fn assert_failed_launch_notice(h: &Harness) {
+        let notices = h.store.notices().await.unwrap().notices;
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        let notice = &notices[0];
+        assert!(notice.host.is_none() && !notice.read && !notice.resolved);
+        let farhelm_proto::notices::NoticeContent::AgentEnvironmentLaunchFailed {
+            recipe,
+            provider,
+            place_name,
+            reason,
+        } = &notice.content
+        else {
+            panic!("expected the agent launch failure, got {notice:?}");
+        };
+        assert_eq!(recipe, "dev");
+        assert_eq!(*provider, farhelm_proto::ProviderKind::Podman);
+        let place = listed_name(h, local_id(&h.store).await).await;
+        assert_eq!(place_name.as_ref(), Some(&place));
+        assert!(reason.contains(STAND_IN_BUILD_REFUSAL), "{reason}");
+        assert!(!reason.contains("Not launched."), "{reason}");
+    }
+
+    /// A lost connection leaves the mutation running. Retire it during
+    /// the build and require the wait to end before allowing that build
+    /// to fail. Only clean removal leaves the bell to report the failure.
+    #[farhelm_testtrace::test]
+    async fn retiring_the_asking_connection_ends_the_wait_for_an_environment_launch() {
+        for cleanup_fails in [false, true] {
+            let (h, _, remote, containers) = container_fleet().await;
+            let _gui = h.manager.ui_seat().hold();
+            let HeldLaunch {
+                supervisor: _supervisor,
+                request,
+                build,
+                rows_before,
+            } = hold_environment_launch(&h, remote, &containers).await;
+            containers
+                .fail_destroy
+                .store(cleanup_fails, std::sync::atomic::Ordering::SeqCst);
+            let ended = h.state.provisioning.observe_launch_end();
+            h.manager.status(remote).unwrap().client.unwrap().retire();
+            let outcome = tokio::time::timeout(std::time::Duration::from_secs(20), request)
+                .await
+                .expect("retirement ends the wait with the build held")
+                .unwrap();
+            assert_eq!(refused(outcome).0, ErrorKind::Timeout);
+            assert_eq!(owned_rows(&h).await.len(), rows_before.len() + 1);
+            build.release.notify_one();
+            ended.await;
+            assert_eq!(
+                containers
+                    .destroys
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                1
+            );
+            if cleanup_fails {
+                assert_eq!(owned_rows(&h).await.len(), rows_before.len() + 1);
+                assert!(h.store.notices().await.unwrap().notices.is_empty());
+            } else {
+                assert_eq!(owned_rows(&h).await, rows_before);
+                assert_failed_launch_notice(&h).await;
+            }
+        }
+    }
+
     /// Why: the supervisor makes a user's Delete wait until the helm answers
     /// the command the session's agent has in flight, and an environment can
     /// take half an hour to set up. A user who deletes or replaces the session
@@ -17998,7 +18080,8 @@ mod tests {
     /// hears an unknown outcome (`Timeout`) that says the launch carries on and
     /// names no number of minutes. The launch does carry on: its environment
     /// stays registered, and once the build is let go the launch task runs to
-    /// its own end (here a failure, which removes the environment).
+    /// its own end (here a failure, which removes the environment and
+    /// leaves the reason in the bell).
     #[farhelm_testtrace::test]
     async fn a_users_delete_or_replace_ends_the_wait_for_an_environment_launch() {
         use farhelm_proto::ControlMsg;
@@ -18080,12 +18163,11 @@ mod tests {
                 axum::http::StatusCode::OK,
                 "replace {replace}"
             );
+            let ended = h.state.provisioning.observe_launch_end();
             build.release.notify_one();
-            poll_until(
-                || async { (owned_rows(&h).await == rows_before).then_some(()) },
-                || format!("replace {replace}: the launch task did not run to its end"),
-            )
-            .await;
+            ended.await;
+            assert_eq!(owned_rows(&h).await, rows_before);
+            assert_failed_launch_notice(&h).await;
             assert_eq!(
                 containers.builds.load(std::sync::atomic::Ordering::SeqCst),
                 1,
