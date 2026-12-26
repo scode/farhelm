@@ -219,19 +219,63 @@ pub fn within_link_limit(line: &str) -> bool {
 /// This is recognition only, as everywhere in this crate: a web range still passes [`crate::web_target`] before a click
 /// opens it, and a path still needs the session's host to say what it names (R-F53V8).
 pub fn text_links(text: &str) -> Vec<(LinkKind, std::ops::Range<usize>)> {
+    text_links_in_excerpt(text, 0..text.len())
+}
+
+/// Recognize a transcript line as a whole, but withhold links that may continue beyond a cut.
+/// `kept` is the byte range between any cut markers, extending to the line edge
+/// on each uncut side. The markers still count toward the length limit.
+pub fn text_links_in_excerpt(
+    text: &str,
+    kept: std::ops::Range<usize>,
+) -> Vec<(LinkKind, std::ops::Range<usize>)> {
     if !within_link_limit(text) {
         return Vec::new();
     }
-    let web = crate::links::text_web_ranges(text);
+    let Some(content) = text.get(kept.clone()) else {
+        return Vec::new();
+    };
+    // A missing scheme can turn part of a URL into a path. Wait for a whole new chunk
+    // before accepting a path, even if a quote or parenthesis would split a path token.
+    let (path_start, url_start) = if kept.start == 0 {
+        (0, 0)
+    } else {
+        let first = |boundary: fn(char) -> bool| {
+            kept.start + content.find(boundary).unwrap_or(content.len())
+        };
+        (
+            first(ends_chunk),
+            first(|ch| {
+                ends_chunk(ch)
+                    || ('\u{2500}'..='\u{259f}').contains(&ch)
+                    || "\"{}|\\^<>`".contains(ch)
+            }),
+        )
+    };
+    // A diagnostic suffix alone doesn't settle the end of a filename. For an address
+    // only the URL recognizer can tell a closer from punctuation at the cut (R-D3RVW).
+    let cut = (kept.end < text.len()).then_some(kept.end);
+    let path_end = if cut.is_some() {
+        kept.start + content.rfind(separates).unwrap_or(0)
+    } else {
+        text.len()
+    };
+    let web = crate::links::text_web_ranges(text, cut);
     let paths = path_tokens(text);
     let mut found: Vec<(LinkKind, std::ops::Range<usize>)> = paths
         .into_iter()
+        .filter(|&(start, end)| start >= path_start && end <= path_end)
         .filter(|&(start, end)| {
             !web.iter()
                 .any(|range| start < range.end && range.start < end)
         })
         .map(|(start, end)| (LinkKind::Path, start..end))
-        .chain(web.iter().cloned().map(|range| (LinkKind::Text, range)))
+        .chain(
+            web.iter()
+                .filter(|r| r.start >= url_start)
+                .cloned()
+                .map(|range| (LinkKind::Text, range)),
+        )
         .collect();
     found.sort_by_key(|(_, range)| range.start);
     found

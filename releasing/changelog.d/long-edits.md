@@ -2,10 +2,10 @@
 kind: fixed
 ---
 
-In the Farhelm interface, an edit to a large file shows only the lines the agent changed. It could show untouched lines
-as removed and added, or no change at all. If the change itself is too long, its first lines are shown, and a line below
-says that some changes are missing.
+In chat, Farhelm marks shortened edits beside their line counts. If an older conversation records that an edit was
+shortened but has no full counts, the summary says “partial”.
 
-Edits recorded before the update stay as they were cut.
+Large edits could show untouched lines as removed and added, or no change at all. Edits recorded before the update
+stay as they were cut.
 
-(Finding `cut-diff-shows-untouched-lines-changed`, plan `direct-transcript-reads-right`.)
+(Finding `cut-diff-shows-untouched-lines-changed`, plans `direct-transcript-reads-right` and `chat-shortened-file-edits`.)

@@ -54,7 +54,8 @@ const CLOSERS: [&str; 4] = ["](", "';", "','", "*;"];
 ///
 /// [`CLOSERS`] covers the marks that opened further back, as in `'See https://a.test/x';`, where nothing next to the
 /// address says so. Without it the address would take the closing mark and everything after it up to the next space.
-fn url_end(before: Option<char>, matched: &str) -> usize {
+/// The second result says whether a closer settles the end even if the line continues beyond a cut.
+fn url_end(before: Option<char>, matched: &str) -> (usize, bool) {
     let mut end = matched.len();
     if let Some(mark @ ('\'' | '*')) = before {
         end = matched.find(mark).unwrap_or(end);
@@ -80,24 +81,36 @@ fn url_end(before: Option<char>, matched: &str) -> usize {
             _ => {}
         }
     }
+    // More text could balance an opening parenthesis or turn trailing punctuation into an
+    // interior character. Neither is proof that the whole address survived an excerpt.
+    let closed = end < matched.len();
     if open > 0 {
         end = open_at;
     }
     // A `)` left at the end closes a pair, so it is not among these. Trimming stops at the scheme's slashes at the
     // latest.
-    matched[..end]
+    let length = matched[..end]
         .trim_end_matches(['\'', ':', ',', '.', '!', '?', '~', '[', ']', '*'])
-        .len()
+        .len();
+    (length, closed)
 }
 
 /// The printed web addresses in `text`, as byte ranges in order. The search for the next one goes on from where an
 /// address ended, not from where the pattern stopped, so two addresses in one unbroken run of text both count.
-fn web_addresses(text: &str) -> Vec<std::ops::Range<usize>> {
+/// At a transcript cut, the space before the marker came from the viewer, so a match reaching that space
+/// needs a closer of its own. Grid lines and whole transcript lines pass no cut.
+fn web_addresses(text: &str, cut: Option<usize>) -> Vec<std::ops::Range<usize>> {
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(matched) = URLS.find_at(text, from) {
         let start = matched.start();
-        let end = start + url_end(text[..start].chars().next_back(), matched.as_str());
+        let (length, closed) = url_end(text[..start].chars().next_back(), matched.as_str());
+        let end = start + length;
+        // Don't restart inside an unfinished address. The cut may have removed a closing
+        // parenthesis, turning part of the path into an apparent link to another host.
+        if !closed && cut.is_some_and(|at| matched.end() >= at) {
+            break;
+        }
         if host_prefixed(&text[start..end]) {
             found.push(start..end);
         }
@@ -231,8 +244,8 @@ pub fn tunnel_port(uri: &str) -> Option<u16> {
 /// Only recognition: a range here is a candidate, and [`web_target`] with `plain` set still decides whether a click
 /// may open it. There are no hyperlinks, hidden runs or soft wraps in plain text, so none of the grid's ownership or
 /// continuation rules apply.
-pub(crate) fn text_web_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
-    web_addresses(text)
+pub(crate) fn text_web_ranges(text: &str, cut: Option<usize>) -> Vec<std::ops::Range<usize>> {
+    web_addresses(text, cut)
 }
 
 /// ECMAScript whitespace for the pinned policy, without locale or process state.
@@ -533,7 +546,7 @@ impl GridModel {
         // Where the last address ended, in bytes and in cells. Counting on from there, rather than from the start for
         // each address, keeps a window full of addresses cheap to read.
         let (mut byte, mut cell) = (0, 0);
-        for matched in web_addresses(&text) {
+        for matched in web_addresses(&text, None) {
             let start = cell + text[byte..matched.start].encode_utf16().count();
             let uri = &text[matched.clone()];
             let end = start + uri.encode_utf16().count();
