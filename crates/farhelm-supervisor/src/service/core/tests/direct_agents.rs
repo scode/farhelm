@@ -329,6 +329,132 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
     assert!(peer.detached.is_empty(), "{:?}", peer.detached);
 }
 
+/// A redial can leave the old connection delivering input while the new
+/// one waits for room to reply. Both the send and the take-back must be
+/// in the new snapshot. A later live update is too late for the viewer
+/// deciding which messages to give back on reconnect (R-ZE9PQ).
+/// If the runtime refuses the attach, the old viewer can still send.
+#[farhelm_testtrace::test]
+async fn a_reattach_sees_input_accepted_while_waiting_to_take_over() {
+    let (_state, sup, _handle, _host) = direct_fixture().await;
+    let mut old = attached_viewer(&sup, "s1").await;
+    let request = || ControlMsg::Attach {
+        req_id: 1,
+        session_id: "s1".into(),
+        channel: 3,
+        cols: 80,
+        rows: 24,
+        terminal: TerminalSelector::default(),
+        lease: "replacement".into(),
+        if_unowned: false,
+        stream: farhelm_proto::StreamKind::DirectAgent,
+    };
+    // Make the replacement find a runtime still connecting, without
+    // actually breaking the old viewer's connection to its agent.
+    let mut connecting = entry_with(None, LastOutcome::Running);
+    connecting.snapshot.kind = AgentKind::AntigravityAcp;
+    connecting.info.agent_kind = AgentKind::AntigravityAcp;
+    connecting.direct = Some(DirectAgentHandle::reporting(link_only(
+        crate::direct_agent::runtime::Link::Connecting,
+    )));
+    let original = sup
+        .sessions
+        .lock()
+        .await
+        .insert("s1".into(), Arc::new(connecting))
+        .unwrap();
+    assert!(matches!(
+        super::host_terminals::control_reply(&sup, request()).await,
+        ControlMsg::Error {
+            kind: farhelm_proto::ErrorKind::Unavailable,
+            ..
+        }
+    ));
+    sup.sessions.lock().await.insert("s1".into(), original);
+    let prompt = |text: &str| DirectAgentInput::SendPrompt {
+        text: text.into(),
+        prompt_id: text.into(),
+        attachments: vec![],
+        recordings: vec![],
+    };
+    old.input(2, &prompt("ask")).await;
+    old.until("permission request to hold subsequent prompts", |p| {
+        p.on(2)
+            .iter()
+            .any(|e| matches!(e, DirectAgentOutput::PermissionRequested(_)))
+    })
+    .await;
+    old.input(2, &prompt("first")).await;
+    let first = |p: &DirectPeer| {
+        p.on(2).iter().find_map(|e| match e {
+            DirectAgentOutput::QueueUpdated { prompts, .. }
+                if prompts.len() == 1 && prompts[0].text == "first" =>
+            {
+                Some(prompts[0].id)
+            }
+            _ => None,
+        })
+    };
+    old.until("first prompt queued", |p| first(p).is_some())
+        .await;
+    let id = first(&old).unwrap();
+
+    // Give the handler its slot but leave it unpolled. A pending
+    // future alone wouldn't prove it got as far as the reservation.
+    let (tx, mut rx) = mpsc::channel(1);
+    let slot = tx.try_reserve().unwrap();
+    let mut channels = ConnectionChannels::default();
+    let mut tasks = tokio::task::JoinSet::new();
+    let panics = mpsc::channel(1).0;
+    let mut attach = std::pin::pin!(handle_control(
+        &sup,
+        request(),
+        ConnectionCtx {
+            panics: &panics,
+            tx: &tx,
+            priority: &tx,
+            channels: &mut channels,
+            tasks: &mut tasks,
+        }
+    ));
+    tokio::select! {
+        biased;
+        _ = &mut attach => panic!("attached without a writer slot"),
+        _ = std::future::ready(()) => {}
+    }
+    drop(slot);
+    assert_eq!(tx.capacity(), 0, "the attach must be waiting for the slot");
+    old.input(2, &prompt("second")).await;
+    old.input(2, &DirectAgentInput::RetractQueued { id }).await;
+    old.until("saved take-back leaving just the second prompt", |p| {
+        p.on(2).iter().any(|e| {
+            matches!(e, DirectAgentOutput::QueueUpdated { prompts, retracted: Some(taken) }
+                if *taken == id && prompts.len() == 1 && prompts[0].text == "second")
+        })
+    })
+    .await;
+
+    tokio::time::timeout(WAIT, async {
+        attach.await;
+        assert!(matches!(
+            parse_control(&rx.recv().await.unwrap()).unwrap(),
+            ControlMsg::Attached { channel: 3, .. }
+        ));
+        let frame = rx.recv().await.unwrap();
+        let DirectAgentOutput::Snapshot(snapshot) = DirectAgentOutput::decode(&frame.body).unwrap()
+        else {
+            panic!("expected snapshot");
+        };
+        assert_eq!(snapshot.queued_prompts.len(), 1);
+        assert_eq!(
+            snapshot.queued_prompts[0].prompt_id.as_deref(),
+            Some("second")
+        );
+    })
+    .await
+    .expect("replacement snapshot");
+}
+
 /// Why: a permission request outlives a change of viewer (R-2G0T3), so the
 /// viewer that was taken over still knows the open request's ID. If its
 /// answer got through, someone who no longer sees the session could approve
@@ -4717,8 +4843,7 @@ fn write_waiting_launch_record(
 }
 
 /// A viewer of session `id`'s agent, attached on channel 2 and caught up,
-/// for a test that checks a refused Restart left it attached.
-#[cfg(target_os = "linux")]
+/// so the test can send input on a live attachment.
 async fn attached_viewer(sup: &Arc<Supervisor>, id: &str) -> DirectPeer {
     let mut peer = DirectPeer::connect(sup).await;
     assert!(matches!(

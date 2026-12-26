@@ -17,10 +17,6 @@ consequences.
   When a direct agent ends with prompts unanswered, `DirectAgentView::drop_unsendable` names the first and counts the
   others, but keeps the text of none of them (`direct_agent/view.rs:3092`).
 
-- [`trailing-reattach-snapshot-before-old-link-removed.md`](trailing-reattach-snapshot-before-old-link-removed.md) —
-  After a helm restart or a redialed host link, input on the old connection is accepted after the new snapshot is taken
-  (`service/handlers.rs:1891`): a prompt runs after being handed back as not received, and a take-back loses its text.
-
 - [`trailing-bind-run-clears-retracting-on-replacement.md`](trailing-bind-run-clears-retracting-on-replacement.md) —
   `DirectAgentView::bind_run` unconditionally clears `self.retracting = None` on replacement runs, silently losing a
   prompt if the host retracted it before Restart (so Restart emits no dropped-prompt warning).
