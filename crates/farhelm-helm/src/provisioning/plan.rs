@@ -617,9 +617,16 @@ impl ProvisioningPlan {
             self.host_arch,
         );
         let kept = (self.operation == ProvisioningOperation::Uninstall).then(|| {
+            // The host may have missed a removal. Its current settings cannot
+            // tell us which files are still in the data folder (R-42X20).
             let mut kept = format!(
                 "Farhelm data, including session data, stays on the host in {}. Deleting that folder by hand \
-                 removes the data too.",
+                 removes the data too. That folder may still contain your GitHub token (github-token) and \
+                 Claude Code or Codex API tokens (agent-credentials). To clear them first, cancel. While \
+                 connected, set GitHub token, Claude Code and Codex to None in Host settings → \
+                 Credentials. Save and look for “Credentials saved and sent to this host”. If you can’t \
+                 save or confirm delivery, check the folder on the host and remove any remaining copies by \
+                 hand.",
                 self.state_dir.display()
             );
             for (kind, path) in &self.kept_hooks {

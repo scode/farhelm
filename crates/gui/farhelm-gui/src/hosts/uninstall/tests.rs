@@ -95,7 +95,13 @@ pub(crate) fn reference_steps() -> PlanSteps {
             },
         ],
         kept: Some(format!(
-            "Farhelm data, including session data, stays on the host in {KEPT}. Deleting that folder by hand removes the data too."
+            "Farhelm data, including session data, stays on the host in {KEPT}. Deleting that folder by hand \
+             removes the data too. That folder may still contain your GitHub token (github-token) and \
+             Claude Code or Codex API tokens (agent-credentials). To clear them first, cancel. While \
+             connected, set GitHub token, Claude Code and Codex to None in Host settings → \
+             Credentials. Save and look for “Credentials saved and sent to this host”. If you can’t \
+             save or confirm delivery, check the folder on the host and remove any remaining copies by \
+             hand."
         )),
     }
 }
@@ -217,9 +223,10 @@ fn work(cx: &mut VisualTestContext) -> Option<Work> {
     })
 }
 
-/// The full notice must name both the surviving folder and the local losses.
-const NOTICE: &str = "Farhelm was removed from build-box. Its data is still in \
-                      /home/dev/.local/state/farhelm on that host. This includes session data.\n\n\
+/// The result must distinguish forgotten choices from credentials that may still be on the host.
+const NOTICE: &str = "Farhelm was removed from build-box. Its data, including session data, is still in \
+                      /home/dev/.local/state/farhelm on that host. That folder may still contain your \
+                      GitHub token (github-token) and Claude Code or Codex API tokens (agent-credentials).\n\n\
                       Farhelm forgot the host's name, icon, color, permissions, checkout settings, \
                       credential choices, tunnels, recent folders and recent setups. Its sessions (including \
                       ended ones) left the session list and lost their groups, pins, mutes and read marks. \
@@ -263,7 +270,19 @@ fn enter_on_a_late_host_question_changes_nothing(cx: &mut TestAppContext) {
 /// Copy puts the kept path on the clipboard and × hides the notice.
 #[gpui::test]
 fn the_menus_uninstall_plans_asks_runs_and_leaves_a_notice(cx: &mut TestAppContext) {
-    let (mut helm, cx) = panel(cx);
+    // Even for a configured host, the notice can describe only possible copies.
+    // The client knows the choices, not what the last delivery left on disk.
+    let mut views = reference_hosts();
+    let host = views.iter_mut().find(|host| host.id == 2).unwrap();
+    host.credentials = Some(farhelm_proto::ui_channel::HostCredentialsView {
+        github_token_credential: Some("ci-token".into()),
+        claude: Some(farhelm_proto::recipes::EndpointView {
+            base_url: "https://api.example".into(),
+            token_credential: Some("work-endpoint".into()),
+        }),
+        codex: None,
+    });
+    let (mut helm, cx) = panel_over(cx, vec![hosts(&views), progress(&[])]);
     click(cx, "host-menu-toggle-2");
     assert_eq!(
         label(cx, "host-menu-uninstall").as_deref(),

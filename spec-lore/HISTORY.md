@@ -2379,6 +2379,8 @@ retired: R-976QA
 
 ## Host setup and provisioning
 
+- 2026-12-26 (R-D9RM5, R-8E8F5): the maintainer chose to say at uninstall which credential files may stay on the host
+  and how to clear them first, rather than remove them. Source: triage outcome `uninstall-leaves-tokens-unmentioned.md`.
 - 2026-12-26 (R-D9RM5, R-8E8F5): the uninstall question and notice say what this Farhelm forgets as well as what stays
   on the host, because "data kept" could be read as keeping the host's settings and ended sessions in the app. They make
   no promise of restoration. Source: triage outcome `uninstall-hides-lost-settings-and-sessions.md`.

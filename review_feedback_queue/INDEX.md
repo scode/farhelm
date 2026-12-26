@@ -33,10 +33,6 @@ consequences.
   arrives while the user types an answer into its question form, the form goes away, the next letters go to the prompt
   or answer the request, and the form does not come back afterwards.
 
-- [`uninstall-leaves-tokens-unmentioned.md`](uninstall-leaves-tokens-unmentioned.md) — Uninstalling Farhelm from an SSH
-  host leaves the GitHub token and API credentials it delivered there, and the question calls them only "the host's
-  Farhelm data".
-
 - [`restart-to-update-drops-unsent-prompts.md`](restart-to-update-drops-unsent-prompts.md) — Restart to update says
   'Your sessions keep running' and quits at once. Prompts typed but not sent to agents Farhelm runs directly,
   half-filled answers to their questions and open tunnels are gone, with no question or mention.

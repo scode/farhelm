@@ -1550,7 +1550,7 @@ class Smoke(unittest.TestCase):
         host = gui_agent.helm_request(RUN, "POST", "/api/hosts/provision", {"probe_id": probe["probe_id"]})["host_id"]
         refused = "Couldn't complete this action"
         plan = f"Farhelm will uninstall from {destination}"
-        notice = f"Farhelm was removed from {destination}. Its data is still in"
+        notice = f"Farhelm was removed from {destination}. Its data, including session data, is still in"
 
         def listed() -> bool:
             """Whether the helm still lists the fake host."""
