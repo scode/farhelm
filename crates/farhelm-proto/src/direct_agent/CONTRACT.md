@@ -2,6 +2,7 @@
 summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size and prompt-queue bounds, attachments as host paths, how a viewer draws a diff."
 depends = ["crates/farhelm-proto", "crates/farhelm-proto/src/grid"]
 implements = ["checkouts","direct-agents","durability-and-upgrades","security","session-view","sessions-restart"]
+implements_rules = ["R-MC1DX"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/direct_agent.rs"
