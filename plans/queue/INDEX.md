@@ -55,7 +55,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
 - [in-flight 517263] `hold-yolo-to-checkout.md` — Check the original checkout folder before saving launch approval and again before launching.
 - [in-flight 5038fd] `invisible-chars-and-undo.md` — Keep edited wrapper prefixes editable and preserve Undo when pasting invisible characters.
-- [pending] `ssh-signin-service-wait.md` — Give the host service 30 seconds to connect after prompted SSH sign-in finishes.
+- [in-flight 7f6afd] `ssh-signin-service-wait.md` — Give the host service 30 seconds to connect after prompted SSH sign-in finishes.
 - [pending] `hooks-quiet-after-uninstall.md` — Keep Grok and Antigravity hooks quiet when Farhelm is gone.
 - [pending] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
