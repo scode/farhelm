@@ -883,3 +883,22 @@ their view and citing the plan.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-26 (claim fe8fc2).
+
+When an upload finishes while you're on another session or tab, should the path have the same Copy button as other paths
+Farhelm shows without typing? Either way, Farhelm would never type the path later.
+
+The background upload plan says “Waiting paths use the existing passive upload strip. No Copy or Insert buttons, no new
+layout.” Both plans were queued together. The file transfer change has since landed. The current rule for a path the
+terminal can't take says “the path is shown instead of typed and stays until dismissed, with a Copy button except while
+the terminal is dimmed as unavailable” (R-FSQB0). The strip also promises “An uploaded path that was shown rather than
+typed has a Copy button and stays until dismissed” (R-QGTVP).
+
+I recommend keeping the existing strip unchanged, including Copy and Dismiss. Add “or the user is on another session or
+tab” to the reasons to show a path in the first rule and keep the second rule as written. This gives you the same way to
+recover a long path however it got there. The alternative is to add “except for paths that arrived while the user was
+elsewhere” to both Copy guarantees. That honors the plan's literal wording but leaves those paths to be transcribed by
+hand. Neither option adds an Insert button.
