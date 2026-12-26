@@ -5,7 +5,7 @@
 //! instead tracks the current screen. Relayout and resets invalidate old numbers.
 //!
 //! Line `n` starts at position `n + POSITION_PREFIX`, leaving room above line
-//! zero for a recovery notice and up to a grid's worth of blank rows. This
+//! zero for a loss notice and up to a grid's worth of blank rows. This
 //! lets the view scroll its oldest content past the rows clipped by a lift.
 
 use crate::{Damage, GridModel};
@@ -56,7 +56,7 @@ impl Viewport {
     }
 
     /// The first content position. Primary history is hidden on a live
-    /// alternate screen. When recovery lost some history, that is the notice line's
+    /// alternate screen. When earlier output was lost, that is the notice line's
     /// ([`Viewport::notice`]), one before the oldest retained line.
     fn first_content(&self, model: &GridModel) -> u64 {
         if model.hides_primary_history() {
@@ -97,7 +97,7 @@ impl Viewport {
         position_of(model.screen_base())
     }
 
-    /// The notice line's position when there is a recovery gap above reachable output.
+    /// The notice line's position when there is missing history above reachable output.
     pub fn notice(&self, model: &GridModel) -> Option<u64> {
         let trimmed = !model.hides_primary_history()
             && model.state().is_some_and(|state| state.history_trimmed);

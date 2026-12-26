@@ -62,8 +62,17 @@
 //! | a full title stack of maximal titles and an OSC left open | 94 MiB | 0 |
 //! | a wide character's head erased on every other cell (a snapshot of fixups) | 56 MiB | 0 |
 //!
+//! These figures describe the reference workload. A narrow grid needs
+//! more row headers for the same text. History stores one default cell
+//! for each run of trailing defaults, so wrapping just the last character
+//! does not add a full row of padding. The memory tests also measure a
+//! resize to 199 columns and back and 201-cell lines printed at 200.
+//!
 //! The bound is the sum of what each cap allows:
 //!
+//! - History accounting keeps two machine words per logical line (under
+//!   256 KiB for 12,000 entries on a 64-bit host). Reflow rebuilds these
+//!   counts from the grid without retaining another copy of the text.
 //! - The grid: 24 bytes a cell, 55 MiB at that size (56 MiB measured,
 //!   with each row's own allocation). Ordinary output costs about this.
 //! - Cell extras, the allocations that hold a cell's combining marks,

@@ -28,7 +28,9 @@
 //! - **History** ([`HistoryCursor`]): history lines are numbered by the
 //!   vendored counter of lines scrolled into history, so lines that entered
 //!   history since the last read are an appended range, however many
-//!   screen frames were skipped meanwhile. When the history changed in a
+//!   screen frames were skipped meanwhile. Each append also gives the
+//!   oldest line still retained, so evicting lines already delivered
+//!   costs no resend. When the history changed in a
 //!   way an append cannot express (a resize or a restored emulator, which
 //!   the runtime counts as resizes and rebuilds; an erasure, which the
 //!   emulator counts; a palette entry the program redefined, which changes
@@ -55,9 +57,9 @@
 use std::collections::HashMap;
 
 use farhelm_proto::grid::{
-    ClipboardTarget, Color, Cursor, CursorShape, GRID_MAX_CLIPBOARD_BYTES,
-    GRID_MAX_CLIPBOARD_PART_BYTES, GRID_MAX_LINKS, GRID_MAX_MESSAGE, GridOutput, Link, MouseMode,
-    Row, Run, ScreenRow, Style, TerminalState, style_flags,
+    ClipboardTarget, Color, Cursor, CursorShape, GRID_HISTORY_HEADER_BYTES,
+    GRID_MAX_CLIPBOARD_BYTES, GRID_MAX_CLIPBOARD_PART_BYTES, GRID_MAX_LINKS, GRID_MAX_MESSAGE,
+    GridOutput, Link, MouseMode, Row, Run, ScreenRow, Style, TerminalState, style_flags,
 };
 use farhelm_terminal_emulator::alacritty_terminal::grid::{Dimensions, Grid, Row as TermRow};
 use farhelm_terminal_emulator::alacritty_terminal::index::{Column, Line};
@@ -555,6 +557,7 @@ pub fn terminal_state(emulator: &Emulator) -> TerminalState {
         default_fg: colors[NamedColor::Foreground].map(rgb_color),
         default_bg: colors[NamedColor::Background].map(rgb_color),
         history_trimmed: emulator.history_trimmed(),
+        history_limited: emulator.history_limited(),
         exit: None,
     }
 }
@@ -653,6 +656,10 @@ pub struct HistoryBatch {
     pub reset: Option<HistoryReset>,
     /// The number of the first line in `lines`.
     pub first: u64,
+    /// The oldest line still held at this read, even for a partial batch.
+    /// A client can't infer this from the number of rows appended. One
+    /// new line may displace several short ones or many wrapped rows.
+    pub oldest: u64,
     /// The width the lines are written at.
     pub cols: u16,
     /// Lines `first`, `first + 1`, ..., oldest first.
@@ -776,6 +783,7 @@ impl HistoryCursor {
         HistoryBatch {
             reset,
             first,
+            oldest,
             cols: cols as u16,
             lines,
             end,
@@ -983,18 +991,20 @@ pub fn rows_messages(rows: &[(u16, &CellRow)]) -> Vec<GridOutput> {
 }
 
 /// History lines `first`, `first + 1`, ..., written at width `cols`, as
-/// `history` messages of about [`MESSAGE_TARGET`] bytes each. No message
+/// `history` messages of about [`MESSAGE_TARGET`] bytes each. All packs
+/// report the same `oldest` since they come from one read. No message
 /// for no lines, which is why a sender goes through [`batch_messages`]: a
 /// viewer that doesn't know the numbering yet needs one then too.
-pub fn history_messages(first: u64, cols: u16, lines: &[CellRow]) -> Vec<GridOutput> {
+pub fn history_messages(oldest: u64, first: u64, cols: u16, lines: &[CellRow]) -> Vec<GridOutput> {
     let mut messages = Vec::new();
-    let mut pack: Pack<Row> = Pack::new(18, 4);
+    let mut pack: Pack<Row> = Pack::new(GRID_HISTORY_HEADER_BYTES, 4);
     let mut pack_first = first;
     for line in lines {
         if !pack.takes(line) {
-            let full = std::mem::replace(&mut pack, Pack::new(18, 4));
+            let full = std::mem::replace(&mut pack, Pack::new(GRID_HISTORY_HEADER_BYTES, 4));
             let count = full.rows.len() as u64;
             messages.push(GridOutput::History {
+                oldest,
                 first: pack_first,
                 cols,
                 rows: full.rows,
@@ -1007,6 +1017,7 @@ pub fn history_messages(first: u64, cols: u16, lines: &[CellRow]) -> Vec<GridOut
     }
     if !pack.is_empty() {
         messages.push(GridOutput::History {
+            oldest,
             first: pack_first,
             cols,
             rows: pack.rows,
@@ -1037,13 +1048,19 @@ pub fn batch_messages(batch: &HistoryBatch, unnumbered: bool) -> Vec<GridOutput>
     }
     if batch.lines.is_empty() && batch.first > 0 && (unnumbered || reset) {
         messages.push(GridOutput::History {
+            oldest: batch.oldest,
             first: batch.first,
             cols: batch.cols,
             rows: Vec::new(),
             links: Vec::new(),
         });
     }
-    messages.extend(history_messages(batch.first, batch.cols, &batch.lines));
+    messages.extend(history_messages(
+        batch.oldest,
+        batch.first,
+        batch.cols,
+        &batch.lines,
+    ));
     messages
 }
 

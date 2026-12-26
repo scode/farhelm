@@ -298,7 +298,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_123` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_124` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -309,7 +309,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 123;
+pub const PROTOCOL_VERSION: u32 = 124;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -7632,6 +7632,8 @@ mod tests {
     /// left in the transcript as though it had the whole edit.
     /// Version 123 adds the cache clear request and reply. Older peers
     /// cannot decode either tag.
+    /// Version 124 adds the oldest retained line to grid history batches,
+    /// which a viewer can no longer work out from a row count.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7642,8 +7644,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_123() {
-        assert_eq!(PROTOCOL_VERSION, 123);
+    fn protocol_version_is_pinned_at_124() {
+        assert_eq!(PROTOCOL_VERSION, 124);
     }
 
     /// An edit omits empty clears and carries only the requested removals.

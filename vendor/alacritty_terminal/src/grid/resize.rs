@@ -1,5 +1,5 @@
-// Modified for Farhelm: blanks a wide character that a reflow to one column
-// cannot hold. See vendor/README.md in the Farhelm repository.
+// Modified for Farhelm: keep history through reflow and blank wide characters that
+// cannot fit in one column. See vendor/README.md in the Farhelm repository.
 
 //! Grid resize and reflow.
 
@@ -22,6 +22,12 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Use empty template cell for resetting cells due to resize.
         let template = mem::take(&mut self.cursor.template);
 
+        // Farhelm patch: changing height calls scroll_up too. Neither that movement nor
+        // rewrapping is output. Keep the content, even if a smaller screen put us over
+        // budget, and leave the output counter alone for the checkpoint loss notice.
+        let budget = self.budget.take();
+        let scrolled = self.lines_scrolled_into_history;
+
         match self.lines.cmp(&lines) {
             Ordering::Less => self.grow_lines(lines),
             Ordering::Greater => self.shrink_lines(lines),
@@ -29,13 +35,24 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         }
 
         match self.columns.cmp(&columns) {
-            Ordering::Less => self.grow_columns(reflow, columns),
-            Ordering::Greater => self.shrink_columns(reflow, columns),
+            Ordering::Less => self.grow_columns(reflow, columns, budget.is_some()),
+            Ordering::Greater => self.shrink_columns(reflow, columns, budget.is_some()),
             Ordering::Equal => (),
         }
 
         // Restore template cell.
         self.cursor.template = template;
+        if let Some(mut budget) = budget {
+            // History pulled into the viewport must be writable over its entire width.
+            for i in 0..lines {
+                self.raw[Line(i as i32)].grow(columns);
+            }
+            self.lines_scrolled_into_history = scrolled;
+            budget.lengths.clear();
+            budget.continuing = false;
+            budget.used = 0;
+            self.account_history(budget, self.history_size(), usize::MAX);
+        }
     }
 
     /// Add lines to the visible area.
@@ -101,7 +118,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     }
 
     /// Grow number of columns in each row, reflowing if necessary.
-    fn grow_columns(&mut self, reflow: bool, columns: usize) {
+    fn grow_columns(&mut self, reflow: bool, columns: usize, compact: bool) {
+        let old_columns = self.columns;
         // Check if a row needs to be wrapped.
         let should_reflow = |row: &Row<T>| -> bool {
             let len = Column(row.len());
@@ -130,6 +148,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                     continue;
                 },
             };
+
+            // Farhelm patch: only expand a compact input when it is actually joined.
+            // Rows with omitted default cells end in a blank, so can't wrap onward.
+            row.grow(old_columns);
 
             // Remove wrap flag before appending additional cells.
             if let Some(cell) = last_row.last_mut() {
@@ -209,6 +231,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                 cell.flags_mut().insert(Flags::WRAPLINE);
             }
 
+            if compact && i >= self.lines {
+                row.compact();
+            }
             reversed.push(row);
         }
 
@@ -235,6 +260,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             if row.len() < columns {
                 row.grow(columns);
             }
+            if compact && new_raw.len() >= self.lines {
+                row.compact();
+            }
+            row.finish_reflow();
             new_raw.push(row);
         }
 
@@ -245,7 +274,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     }
 
     /// Shrink number of columns in each row, reflowing if necessary.
-    fn shrink_columns(&mut self, reflow: bool, columns: usize) {
+    fn shrink_columns(&mut self, reflow: bool, columns: usize, compact: bool) {
+        let old_columns = self.columns;
         self.columns = columns;
 
         // Remove the linewrap special case, by moving the cursor outside of the grid.
@@ -259,6 +289,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         let mut rows = self.raw.take_all();
         for (i, mut row) in rows.drain(..).enumerate().rev() {
+            // Farhelm patch: materialize one input row at a time for reflow.
+            row.grow(old_columns);
             // Append lines left over from the previous row.
             if let Some(buffered) = buffered.take() {
                 // Add a column for every cell added before the cursor, if it goes beyond the new
@@ -283,6 +315,12 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                             Vec::new()
                         } else {
                             // Since it fits, just push the existing line without any reflow.
+                            // Release each short continuation here. Waiting for the entire
+                            // grid to finish would briefly double its footprint at 200 -> 199.
+                            if compact {
+                                row.compact();
+                                row.finish_reflow();
+                            }
                             new_raw.push(row);
                             break;
                         }

@@ -89,7 +89,7 @@
 //!
 //! After the discriminator, rows carries its link table, u32 row count,
 //! then u16 y and a prefixed row for each entry. History carries u64 first,
-//! u16 cols, link table, u32 row count, then prefixed rows. Frame carries
+//! u16 cols, u64 oldest, link table, u32 row count, then prefixed rows. Frame carries
 //! u64 revision, u16 cols/rows/shift/cursor-x/cursor-y, then u8 flags:
 //! bit 0 visible, bit 1 blink, bits 2/3 shape (0 block, 1 underline, 2 bar).
 //! Shape 3 and bits 4..7 are refused. A complete frame is 21 bytes.
@@ -106,8 +106,8 @@
 //! ## `hello`: first message of every attachment, exactly once
 //!
 //! `{"t":"hello","cols":C,"rows":R,"history_cap":N}`: the grid's size at
-//! attach and the most history lines the client keeps (the supervisor's
-//! scrollback cap; the client drops the oldest lines past it).
+//! attach and an upper bound on retained display rows. The supervisor
+//! budgets content, so the actual row count varies even at a fixed width.
 //!
 //! ## Rows and runs, shared by screen and history
 //!
@@ -210,7 +210,7 @@
 //! that have ever scrolled into the emulator's history, from the vendored
 //! counter).
 //!
-//! - `{"t":"history","first":L,"cols":C,"rows":[row, ...],"links":[...]}`:
+//! - `{"t":"history","first":L,"cols":C,"oldest":O,"rows":[row, ...],"links":[...]}`:
 //!   append rows as lines `L`, `L+1`, ..., written at width `C` (every run
 //!   ends at or before `C`). The client keeps each history line's width, so
 //!   joining soft-wrapped lines for selection keeps their trailing blanks
@@ -220,8 +220,10 @@
 //!   number of the screen's top line. The first `history` after a
 //!   `hello` or `history_reset` may start at any `L`; every later one starts
 //!   exactly where the previous one ended, and a discontinuity is a protocol
-//!   error. The client keeps at most `history_cap` lines, dropping the
-//!   oldest.
+//!   error. Drop lines below `oldest`, the first line still held when the
+//!   sender read this batch. It cannot exceed `first` or move backwards
+//!   without a reset. Also keep at most `history_cap` lines and apply
+//!   [`history_row_limit`] at the append's width.
 //! - `{"t":"history_reset"}`: the client discards its history and the next
 //!   `history` messages rebuild it. Sent when history changed in a way an
 //!   append cannot express: a resize that reflowed it, a program erasing
@@ -254,10 +256,10 @@
 //!
 //! ## `state`: on attach after `hello`, then whenever it changes
 //!
-//! `{"t":"state", ...}` with every field present ([`TerminalState`] has the
+//! `{"t":"state", ...}` with every field except a false `history_limited` present ([`TerminalState`] has the
 //! meaning of each): the mouse reporting mode, focus reporting, whether the
-//! alternate screen shows, the redefined default colors, whether recovery
-//! trimmed history, and the program's exit.
+//! alternate screen shows, the redefined default colors, whether history
+//! was trimmed, and the program's exit.
 //!
 //! ## Ordering
 //!
@@ -355,7 +357,7 @@
 //! | supervisor-to-client message | [`GRID_MAX_MESSAGE`], 1 MiB encoded |
 //! | client-to-supervisor message | [`GRID_MAX_INPUT_MESSAGE`], 64 KiB of JSON |
 //! | `cols`, `rows` (also `history` `cols`) | `1..=`[`GRID_MAX_DIMENSION`] (1000) |
-//! | `history_cap` | at most [`GRID_MAX_HISTORY_CAP`] (100000) |
+//! | `history_cap` | at most [`GRID_MAX_HISTORY_CAP`] (4000000) |
 //! | links per message | [`GRID_MAX_LINKS`] (256) |
 //! | link id / uri | 250 / 2083 bytes |
 //! | run end (`col + width`) | the row's width (see "Rows and runs") |
@@ -434,7 +436,23 @@ pub const GRID_MAX_INPUT_MESSAGE: usize = 64 * 1024;
 pub const GRID_MAX_DIMENSION: u16 = 1000;
 
 /// Largest `history_cap` a `hello` may announce.
-pub const GRID_MAX_HISTORY_CAP: u32 = 100_000;
+pub const GRID_MAX_HISTORY_CAP: u32 = 4_000_000;
+
+/// Upper bound on the display rows the viewer keeps after an append.
+///
+/// Reflow may turn 2.4 million history cells and a million screen cells
+/// into very narrow rows. Don't let that allowance buy millions of full
+/// 1000-column rows too. Each continuation costs at least `cols - 1`
+/// cells (a wide wrap can leave one unused). Allow an additional short
+/// or blank row per logical line, including lines from the screen.
+pub fn history_row_limit(cols: u16) -> usize {
+    let max = GRID_MAX_HISTORY_CAP as usize;
+    max.min(20_000 + max / usize::from(cols.saturating_sub(1).max(1)))
+}
+
+/// Fixed fields of a binary history message, including both counts.
+/// The sender's packer and the codec must charge the same envelope.
+pub const GRID_HISTORY_HEADER_BYTES: usize = 26;
 
 /// Most entries in one message's `links`.
 pub const GRID_MAX_LINKS: usize = 256;
@@ -1118,9 +1136,9 @@ pub enum ExitState {
 /// The terminal's modes and status that are not cells: sent after `hello`
 /// and again whenever any of it changes, always whole.
 ///
-/// Every field must be present when decoded, `null` ones included: the
-/// message is small, and a sender that left one out is broken rather than
-/// saying "unchanged".
+/// A missing history_limited means false, as in recorded grids from before
+/// the two notices had different explanations. Every other field, even a
+/// null one, is required. A state always replaces the previous one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalState {
     pub mouse: MouseMode,
@@ -1140,9 +1158,13 @@ pub struct TerminalState {
     /// with OSC 11. Never a palette index or `-1`.
     #[serde(deserialize_with = "present")]
     pub default_bg: Option<Color>,
-    /// Recovery lost some history (a journal gap); the client says that
-    /// history was trimmed.
+    /// Show the loss notice when output displaced older history or
+    /// recovery couldn't keep it all. A reflow alone doesn't set this.
     pub history_trimmed: bool,
+    /// The content limit displaced older output. A journal gap takes precedence
+    /// because it can also affect the visible screen and the program's modes.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub history_limited: bool,
     /// `None` while the program runs.
     #[serde(deserialize_with = "present")]
     pub exit: Option<ExitState>,
@@ -1200,6 +1222,10 @@ pub enum GridOutput {
     History {
         first: u64,
         cols: u16,
+        /// Drop all previously sent lines below this number. The default
+        /// is for JSON fixture descriptions. Binary history always carries it.
+        #[serde(default)]
+        oldest: u64,
         rows: Vec<Row>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         links: Vec<Link>,
@@ -1317,9 +1343,15 @@ impl GridOutput {
             GridOutput::History {
                 first,
                 cols,
+                oldest,
                 rows,
                 links,
             } => {
+                if oldest > first {
+                    return Err(bound!(
+                        "history oldest line {oldest} exceeds first line {first}"
+                    ));
+                }
                 if !(1..=GRID_MAX_DIMENSION).contains(cols) {
                     return Err(bound!(
                         "history cols is {cols}, outside 1..={GRID_MAX_DIMENSION}"
@@ -1415,6 +1447,8 @@ pub struct GridStreamCheck {
     /// The line number the next `history` must start at, or `None` right
     /// after `hello` or `history_reset`, when any start is allowed.
     next_history_line: Option<u64>,
+    /// The sender cannot bring back evicted lines with an append.
+    oldest_history_line: u64,
     /// The clipboard write whose last part has not arrived: its target and
     /// the bytes of text so far. Only its next part may come while it is
     /// open.
@@ -1484,7 +1518,12 @@ impl GridStreamCheck {
                 self.update_open = false;
                 self.last_rev = Some(*rev);
             }
-            GridOutput::History { first, rows, .. } => {
+            GridOutput::History {
+                first,
+                oldest,
+                rows,
+                ..
+            } => {
                 if let Some(expected) = self.next_history_line
                     && *first != expected
                 {
@@ -1493,9 +1532,16 @@ impl GridStreamCheck {
                          line {expected}"
                     ));
                 }
+                if *oldest < self.oldest_history_line {
+                    return Err(bound!("history oldest line moved backwards to {oldest}"));
+                }
+                self.oldest_history_line = *oldest;
                 self.next_history_line = Some(first.saturating_add(rows.len() as u64));
             }
-            GridOutput::HistoryReset => self.next_history_line = None,
+            GridOutput::HistoryReset => {
+                self.next_history_line = None;
+                self.oldest_history_line = 0;
+            }
             GridOutput::State(_) => {}
             GridOutput::Clipboard { target, text, last } => {
                 let so_far = match self.clipboard {

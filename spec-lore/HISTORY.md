@@ -95,6 +95,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   maintainer chose to repeat the origin and last known state in the Delete question if straightforward. The existing tag
   can indicate another helm without naming a computer. Source: triage outcome
   `delete-question-hides-other-computers-sandbox.md`, plan `sandbox-origin`.
+- 2026-12-26 (R-KXZG3, R-1Q9ZE, R-1S5V7) The maintainer chose a content budget so narrowing a window no longer discards
+  older output. Very long lines can leave room for fewer than 10,000 lines. The landing monitor approved applying the
+  same limit to existing terminals on upgrade with a loss notice. Source: triage outcome
+  `narrowing-window-deletes-old-history.md` and the Decisions in plan `resize-history`.
 - 2026-12-25 (R-2P4J5, R-3J7J9, R-D30DP, R-27FD6, R-MC1DX) The maintainer adopted the council's reserved recommendation
   in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md`. This narrows the 2026-12-24 decision “Only
   Escape, Cancel or Discard throws speech away.” After Continue or a microphone choice that resumes recording, Escape

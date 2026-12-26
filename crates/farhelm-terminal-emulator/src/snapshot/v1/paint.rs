@@ -1491,8 +1491,7 @@ mod budget_tests {
             painter.w.raw(&"x".repeat(stream_len));
             assert!(painter.w.keeping, "premise: the payload fits exactly");
             assert_eq!(painter.w.out.capacity(), max_bytes);
-            let encoded =
-                super::super::container(&emulator.term, 0, 0, 0, painter.finish(), max_bytes);
+            let encoded = super::super::container(&emulator, 0, 0, 0, painter.finish(), max_bytes);
             assert_eq!(encoded.len, max_bytes);
             assert_eq!(encoded.blob.len(), max_bytes);
             assert_eq!(encoded.blob.capacity(), max_bytes);

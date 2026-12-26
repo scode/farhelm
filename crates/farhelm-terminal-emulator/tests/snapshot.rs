@@ -3,7 +3,7 @@
 //! character width table, and the Restart seeds.
 //!
 //! The round trip itself is `snapshot_roundtrip.rs`; the frozen bytes of
-//! version 1 are `snapshot_golden.rs`. The layout tests here build version 1
+//! both versions are in `snapshot_golden.rs`. The layout tests here build version 1
 //! blobs by hand from the layout table in `src/snapshot/v1/mod.rs`, so they
 //! check the decoder against the documented layout rather than against the
 //! encoder.
@@ -93,14 +93,14 @@ fn restoring_has_no_side_effects() {
 
 /// A blob without the magic bytes, or too short for them and the version,
 /// is not a snapshot; one of a version this build does not know is refused
-/// as such; and the encoder writes version 1.
+/// as such. Version 2 is the latest version this reader understands.
 ///
 /// Why: the supervisor shows such a terminal as unavailable, and must be
 /// able to tell a newer supervisor's blob (after a downgrade) from garbage.
 /// Spec: `SnapshotError`.
 #[test]
 fn foreign_blobs_and_unknown_versions_are_refused() {
-    assert_eq!(FORMAT_VERSION, 1);
+    assert_eq!(FORMAT_VERSION, 2);
     for blob in [&b""[..], b"FHT", b"FHTS\x00", b"XXXX\x00\x01\x00"] {
         assert_eq!(
             Emulator::restore(blob, 10).err(),
@@ -108,7 +108,7 @@ fn foreign_blobs_and_unknown_versions_are_refused() {
             "{blob:?}"
         );
     }
-    for version in [0u16, 2, 0xFFFF] {
+    for version in [0u16, 3, 0xFFFF] {
         let mut blob = b"FHTS".to_vec();
         blob.extend_from_slice(&version.to_be_bytes());
         blob.extend_from_slice(&[0; 40]);
@@ -1033,6 +1033,140 @@ fn an_encode_stops_once_its_cancel_fires_and_is_unchanged_until_then() {
         open.snapshot_until(MAX, &Cancel::never()).map(|_| ()),
         Err(SnapshotStopped::NotClean)
     );
+}
+
+// ---------------------------------------------------------------------------
+// Upgrading stored history.
+
+/// A wrapped line in a version 1 snapshot can have more rows than the new budget's
+/// nominal line count. Restoring to that row count first would silently
+/// discard history that fits. Keep the old reader's literal limit too.
+#[test]
+fn an_upgrade_keeps_all_the_short_lines_that_fit() {
+    let mut old = emulator(12, 2);
+    feed(&mut old, b"abcdefghijklmnopqrstuvwxy\r\nD\r\nscreen");
+    assert_eq!(old.term().grid().history_size(), 3);
+    let blob = old.snapshot(MAX).unwrap().blob;
+    assert_eq!(&blob[..6], b"FHTS\x00\x01");
+    let legacy = Emulator::restore(&blob, 2).unwrap().emulator;
+    assert_eq!(legacy.term().grid().history_size(), 2);
+
+    let upgraded = Emulator::restore_with_content_budget(&blob, 2)
+        .unwrap()
+        .emulator;
+    let changes = diff(&old, &upgraded);
+    assert!(changes.is_empty(), "{changes:?}");
+    assert!(!upgraded.history_trimmed());
+    assert_eq!(&upgraded.snapshot(MAX).unwrap().blob[..6], b"FHTS\x00\x02");
+}
+
+/// Charge a legacy snapshot after its fixups. The second row looks blank
+/// until its last cell is restored. It then fills the entire budget, so
+/// the older row has to go and the loss must show before any new output.
+#[test]
+fn an_upgrade_counts_the_fixed_up_history_and_marks_loss() {
+    let blob = V1::header(0, 400, 1, 2, 0, b"A\x1b[1G\n\nscreen")
+        .u32(1)
+        .u8(0)
+        .i32(-1)
+        .u32(399)
+        .cell('Z')
+        .u32(0)
+        .u8(0)
+        .blob;
+    let old = restore(&blob).emulator;
+    assert_eq!(old.term().grid().history_size(), 2);
+    assert_eq!(old.term().grid()[Line(-2)][Column(0)].c, 'A');
+    assert!(!old.history_trimmed());
+
+    let upgraded = Emulator::restore_with_content_budget(&blob, 2)
+        .unwrap()
+        .emulator;
+    assert_eq!(upgraded.term().grid().history_size(), 1);
+    assert_eq!(upgraded.term().grid()[Line(-1)][Column(399)].c, 'Z');
+    assert_eq!(upgraded.screen_text(), old.screen_text());
+    assert!(upgraded.history_trimmed());
+    let checkpoint = upgraded.snapshot(MAX).unwrap();
+    let again = Emulator::restore_with_content_budget(&checkpoint.blob, 2)
+        .unwrap()
+        .emulator;
+    assert!(again.history_limited());
+    assert_eq!(again.trim_remaining(), upgraded.trim_remaining());
+}
+
+/// Even a partly full history can exceed the checkpoint byte limit. The
+/// recovery notice must last a full allowance across resizes and restores
+/// because the missing rows could still fit after twenty new lines.
+#[test]
+fn partly_full_snapshots_count_down_a_full_allowance() {
+    let mut live = Emulator::with_content_budget(
+        Size {
+            columns: 12,
+            lines: 2,
+        },
+        50,
+    );
+    feed(&mut live, &b"a\r\n".repeat(21));
+    assert_eq!(live.term().grid().history_size(), 20);
+    assert!(!live.history_trimmed());
+    let full = live.snapshot(MAX).unwrap();
+    let cut = live.snapshot(full.blob.len() - 1).unwrap();
+    assert_eq!(cut.dropped_history_lines, 1);
+    let mut restored = Emulator::restore_with_content_budget(&cut.blob, 50)
+        .unwrap()
+        .emulator;
+    assert_eq!(restored.trim_remaining(), Some(50));
+    common::resize(&mut restored, 12, 1);
+    common::resize(&mut restored, 12, 2);
+    assert_eq!(restored.trim_remaining(), Some(50));
+    feed(&mut restored, &b"x\r\n".repeat(5));
+    assert_eq!(restored.trim_remaining(), Some(45));
+    let checkpoint = restored.snapshot(MAX).unwrap();
+    let mut again = Emulator::restore(&checkpoint.blob, 50).unwrap().emulator;
+    assert_eq!(again.trim_remaining(), Some(45));
+    feed(&mut again, &b"x\r\n".repeat(45));
+    assert_eq!(again.trim_remaining(), None);
+    assert!(again.history_limited());
+}
+
+/// A height reduction moves part of the current screen into history.
+/// A checkpoint taken then must preserve it across supervisor restarts.
+/// Restart of the program itself still starts with a blank screen.
+#[test]
+fn restoring_a_resized_screen_does_not_charge_it_as_new_output() {
+    let mut live = Emulator::with_content_budget(
+        Size {
+            columns: 200,
+            lines: 4,
+        },
+        2,
+    );
+    for c in ['A', 'B', 'C'] {
+        feed(
+            &mut live,
+            format!("{}\r\n", c.to_string().repeat(200)).as_bytes(),
+        );
+    }
+    feed(&mut live, b"screen");
+    assert_eq!(live.term().grid().history_size(), 0);
+    common::resize(&mut live, 200, 1);
+    assert_eq!(live.term().grid().history_size(), 3);
+    assert!(!live.history_trimmed());
+
+    let checkpoint = live.snapshot(MAX).unwrap();
+    let restored = Emulator::restore_with_content_budget(&checkpoint.blob, 2)
+        .unwrap()
+        .emulator;
+    let changes = diff(&live, &restored);
+    assert!(changes.is_empty(), "{changes:?}");
+    assert!(!restored.history_trimmed());
+    let seed = live.history_seed(MAX);
+    assert_eq!(&seed.blob[..6], b"FHTS\x00\x02");
+    let restarted = Emulator::restore_with_content_budget(&seed.blob, 2)
+        .unwrap()
+        .emulator;
+    assert_eq!(restarted.term().grid().history_size(), 3);
+    assert_eq!(restarted.screen_text().trim(), "");
 }
 
 // ---------------------------------------------------------------------------
@@ -2410,4 +2544,75 @@ fn both_mouse_encodings_set_round_trip() {
         feed(&mut restored, b"\x1b[?1006l");
         assert_eq!(encoding(&restored), MouseEncoding::Utf8, "{set:?}");
     }
+}
+
+/// A short checkpoint and a full scrollback can coexist. Recovery loss takes priority
+/// until turnover, then the viewer should explain the remaining boundary accurately.
+#[test]
+fn checkpoint_and_output_loss_survive_together() {
+    let mut live = Emulator::with_content_budget(
+        Size {
+            columns: 10,
+            lines: 1,
+        },
+        3,
+    );
+    feed(&mut live, b"a\r\nb\r\nc\r\nd\r\n");
+    assert!(live.history_limited());
+    let full = live.snapshot(MAX).unwrap();
+    let cut = live.snapshot(full.blob.len() - 1).unwrap();
+    assert_eq!(cut.dropped_history_lines, 1);
+    let mut restored = Emulator::restore_with_content_budget(&cut.blob, 3)
+        .unwrap()
+        .emulator;
+    assert_eq!(restored.trim_remaining(), Some(3));
+    assert!(!restored.history_limited());
+    feed(&mut restored, b"e\r\nf\r\ng\r\n");
+    assert_eq!(restored.trim_remaining(), None);
+    assert!(restored.history_limited());
+    feed(&mut restored, b"\x1b[3J");
+    assert!(!restored.history_trimmed());
+}
+
+/// A header can claim that millions of independent blank lines came from a resize.
+/// Keep at most the budget and one maximum viewport so widening cannot multiply
+/// such a claim into millions of full-width rows.
+#[test]
+fn restored_resize_surplus_has_a_ceiling() {
+    let mut blob = V1::header(0, 1, 1, 5010, 0, &b"\n".repeat(5010))
+        .u32(0)
+        .u32(0)
+        .u8(0)
+        .blob;
+    blob[5] = 2;
+    let restored = Emulator::restore_with_content_budget(&blob, 1)
+        .unwrap()
+        .emulator;
+    assert_eq!(restored.term().grid().history_size(), 5001);
+    assert!(restored.history_limited());
+}
+
+/// Many short display rows can come from a single logical line. Running out of
+/// rows on the countdown alone must not hide a checkpoint gap that still shows.
+#[test]
+fn a_wrapped_line_cannot_expire_a_checkpoint_gap_by_itself() {
+    let mut em = Emulator::with_content_budget(
+        Size {
+            columns: 10,
+            lines: 1,
+        },
+        3,
+    );
+    feed(&mut em, b"a\r\nb\r\nc\r\nd\r\n");
+    let full = em.snapshot(MAX).unwrap();
+    let cut = em.snapshot(full.blob.len() - 1).unwrap();
+    assert_eq!(cut.dropped_history_lines, 1);
+    let mut em = Emulator::restore(&cut.blob, 3).unwrap().emulator;
+    feed(&mut em, &[b'x'; 100]);
+    assert_eq!(em.trim_remaining(), Some(1));
+    let saved = em.snapshot(MAX).unwrap();
+    let mut em = Emulator::restore(&saved.blob, 3).unwrap().emulator;
+    assert_eq!(em.trim_remaining(), Some(1));
+    feed(&mut em, &[b'x'; 120]);
+    assert!(em.history_limited());
 }

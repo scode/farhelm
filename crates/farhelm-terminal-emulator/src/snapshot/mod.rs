@@ -3,9 +3,9 @@
 //!
 //! A terminal host outlives supervisors. It keeps the latest snapshot blob a
 //! supervisor gave it plus the raw output since, and a restarted supervisor
-//! rebuilds the terminal's emulator from the two: [`Emulator::restore`] on
-//! the blob, then the output fed as usual. The host drops raw output once it
-//! accepts a snapshot, so there is no falling back to replaying everything.
+//! calls [`Emulator::restore_with_content_budget`] on the blob and feeds
+//! the output as usual. The host drops raw output once it accepts a
+//! snapshot, so there is no falling back to replaying everything.
 //!
 //! # Compatibility
 //!
@@ -14,8 +14,9 @@
 //! blob for as long as it runs, across any number of updates, so:
 //!
 //! - A blob starts with the magic bytes `FHTS` and a format version.
-//!   [`Emulator::snapshot`] writes the newest version ([`FORMAT_VERSION`]);
-//!   [`Emulator::restore`] reads every version this module has ever had.
+//!   A content-budgeted emulator writes [`FORMAT_VERSION`]. An emulator
+//!   with a literal row limit still writes version 1. Both restore methods
+//!   read every version this module has ever had.
 //! - A version, once shipped, never changes: not its layout, not what its
 //!   fields mean, not how its stream is read. A change of format is a new
 //!   version in a module of its own beside the old ones, whose decoders stay.
@@ -28,7 +29,10 @@
 //!   [`SnapshotError`]. The supervisor then treats the terminal as
 //!   unavailable; it never guesses at a state.
 //!
-//! Version 1's layout and reading rules are in the `v1` module.
+//! Both versions use the layout and replay rules in the `v1` module.
+//! Version 2 marks history that has already been through the content
+//! budget. See [`Emulator::restore_with_content_budget`] for why that
+//! distinction survives a restart.
 //!
 //! # When a snapshot can be taken
 //!
@@ -53,9 +57,10 @@
 //! 2. With no titles left, the oldest history lines, as few as it must. The
 //!    history is then marked trimmed: [`Emulator::history_trimmed`] says so
 //!    after a restore, so that the viewer can tell the user history was
-//!    trimmed, until as many new lines as the history held have entered it
-//!    (the blob carries how many are left, across any number of restores) or
-//!    the program clears it.
+//!    trimmed, until new rows cover both the configured allowance and the
+//!    number of rows held at the cut. In a budgeted terminal, output must
+//!    also have displaced history since that cut. The blob carries the
+//!    remaining count across restores. Clearing history ends the mark.
 //! 3. With no history left either, the screens' contents, keeping as many
 //!    titles as then fit, marked ([`Restored::screens_dropped`]): the
 //!    supervisor then asks the program to redraw, as after a gap in the
@@ -71,8 +76,8 @@
 //! keeps no more history than fits beside the two screens, and refuses a
 //! blob whose screens alone need more, before allocating anything. The
 //! encoder drops the history a restore could not hold, so that its blobs
-//! restore whole (only a very wide terminal at full scrollback has any:
-//! past about 1,380 columns at 12,000 lines).
+//! restore whole. There is also a ceiling of four million history rows
+//! since each row has overhead even in a one-column terminal.
 //!
 //! # Character widths
 //!
@@ -150,8 +155,32 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::emulator::Emulator;
 
-/// The snapshot format version [`Emulator::snapshot`] writes.
-pub const FORMAT_VERSION: u16 = v1::VERSION;
+/// The newest format, written by [`Emulator::with_content_budget`] terminals.
+pub const FORMAT_VERSION: u16 = v2::VERSION;
+
+/// Version 2 changes only what a reader knows about retention. The stream
+/// still paints physical rows and the fixups still address those rows.
+mod v2 {
+    pub(super) const VERSION: u16 = 2;
+
+    /// Bit 2 distinguishes normal scrollback turnover from a recovery gap.
+    /// Both can occur together. Only the latter has a countdown.
+    pub(super) const FLAG_LIMITED: u8 = 1 << 2;
+}
+
+/// Even a one-column grid has row and allocation overhead per cell. Bound
+/// that separately on restore. The encoder observes both bounds so a
+/// checkpoint reports any loss when it is taken.
+const MAX_RESTORE_ROWS: usize = 4_000_000;
+
+/// The stream paints into a temporary row-limited grid. Only the completed
+/// grid includes everything that counts against a content budget.
+#[derive(Clone, Copy)]
+enum History {
+    Rows,
+    Upgrade,
+    Budgeted,
+}
 
 /// The bytes every snapshot blob starts with.
 const MAGIC: [u8; 4] = *b"FHTS";
@@ -569,21 +598,49 @@ impl Emulator {
         })
     }
 
-    /// A fresh emulator in the state `blob` holds, keeping up to
-    /// `scrollback_lines` lines of history (the same as [`Emulator::new`]'s),
-    /// or why the blob cannot be restored.
+    /// Restore with the policy the writer used. For version 1,
+    /// `scrollback_lines` is a literal row limit like [`Emulator::new`]'s.
+    /// For version 2 it sets the same budget as [`Emulator::with_content_budget`].
     ///
     /// Restoring has no side effects: nothing is answered or reported for
     /// the sequences that rebuild the state.
     pub fn restore(blob: &[u8], scrollback_lines: usize) -> Result<Restored, SnapshotError> {
+        Self::restore_as(blob, History::Rows, scrollback_lines)
+    }
+
+    /// Restore a host checkpoint or Restart seed with the current history
+    /// budget. An upgrade from version 1 can displace older output. Charge
+    /// that history once, after replay and cell fixups. Version 2 may also
+    /// hold part of a former screen that a resize moved into history. Keep
+    /// it until new output arrives, just as uninterrupted execution would.
+    pub fn restore_with_content_budget(
+        blob: &[u8],
+        lines: usize,
+    ) -> Result<Restored, SnapshotError> {
+        Self::restore_as(blob, History::Upgrade, lines)
+    }
+
+    /// Only a version 1 blob needs the caller to choose a retention policy.
+    fn restore_as(blob: &[u8], legacy: History, lines: usize) -> Result<Restored, SnapshotError> {
         if blob.len() < MAGIC.len() + 2 || blob[..MAGIC.len()] != MAGIC {
             return Err(SnapshotError::NotASnapshot);
         }
         let version = u16::from_be_bytes([blob[MAGIC.len()], blob[MAGIC.len() + 1]]);
         let body = &blob[MAGIC.len() + 2..];
-        match version {
-            v1::VERSION => v1::decode(body, scrollback_lines),
-            other => Err(SnapshotError::UnknownVersion(other)),
+        let policy = match version {
+            v1::VERSION => legacy,
+            v2::VERSION => History::Budgeted,
+            other => return Err(SnapshotError::UnknownVersion(other)),
+        };
+        v1::decode(body, policy, lines)
+    }
+
+    /// Restart seeds and checkpoints must agree about prior budgeting.
+    fn snapshot_version(&self) -> u16 {
+        if self.uses_content_budget() {
+            v2::VERSION
+        } else {
+            v1::VERSION
         }
     }
 
@@ -594,14 +651,21 @@ impl Emulator {
         restorable_history(size.columns, size.lines)
     }
 
-    /// What a snapshot records as how long its history stays trimmed: what is
-    /// left of an earlier trim, or, when this snapshot drops history itself,
-    /// a whole scrollback's worth of lines (the dropped lines would have
-    /// left history after that many anyway). 0 when not trimmed.
+    /// Preserve progress toward clearing an earlier mark. A fresh cut must
+    /// last at least one turnover. Version 1 counts the configured rows.
+    /// With a content budget the row count varies, so use the history at
+    /// the time of the cut or the configured allowance, whichever is larger.
     fn trimmed_for(&self, dropping: bool) -> u32 {
         let left = self.trim_remaining().unwrap_or(0);
         let left = if dropping {
-            left.max(self.scrollback_lines as u64).max(1)
+            let rows = if self.uses_content_budget() {
+                self.primary_grid()
+                    .history_size()
+                    .max(self.scrollback_lines)
+            } else {
+                self.scrollback_lines
+            };
+            left.max(rows as u64).max(1)
         } else {
             left
         };
@@ -623,7 +687,9 @@ const HISTORY_STEP: u64 = 1000;
 pub(crate) fn restorable_history(columns: u16, lines: u16) -> usize {
     let rows = MAX_RESTORE_CELLS / u64::from(columns.max(1));
     let history = rows.saturating_sub(2 * u64::from(lines));
-    usize::try_from(history / HISTORY_STEP * HISTORY_STEP).unwrap_or(usize::MAX)
+    usize::try_from(history / HISTORY_STEP * HISTORY_STEP)
+        .unwrap_or(usize::MAX)
+        .min(MAX_RESTORE_ROWS)
 }
 
 /// What each title stack entry, oldest first, adds to a snapshot: the title

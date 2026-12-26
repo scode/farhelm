@@ -3562,3 +3562,79 @@ async fn checkpoint_now_rechecks_the_tail_after_an_automatic_encode() {
     assert_eq!(terminal.status().checkpoint, Some(position));
     assert_eq!(terminal.exit_checkpoint_tail(), None);
 }
+
+/// The host, not just a standalone decoder, must upgrade saved history before
+/// it receives any new output. An old three-row snapshot exceeds this two-line
+/// allowance. Rewrapping the two survivors must then keep every character.
+/// A later gap is a separate loss and takes precedence in the viewer.
+#[farhelm_testtrace::test]
+async fn adoption_applies_the_history_budget_before_live_output() {
+    use farhelm_terminal_emulator::alacritty_terminal::grid::Dimensions;
+    use farhelm_terminal_emulator::alacritty_terminal::index::{Column, Line};
+
+    let stand_in = StandIn::new();
+    let mut content = b"first\r\nsecond\r\nthird\r\n".to_vec();
+    content.extend_from_slice(&b"\r\n".repeat(23));
+    let record = seed_record(&content);
+    let (terminal, mut server, _) = adopt_with(
+        &stand_in,
+        Adoption::Recovered,
+        &info(0),
+        HostTerminalOptions {
+            scrollback_lines: 2,
+            ..options()
+        },
+        &[record],
+    )
+    .await;
+    let terminal = terminal.unwrap();
+    assert_eq!(
+        terminal.try_read(|em| {
+            let grid = em.term().grid();
+            (
+                em.history_limited(),
+                grid.history_size(),
+                grid[Line(-2)][Column(0)].c,
+            )
+        }),
+        Some((true, 2, 's'))
+    );
+    server
+        .send(&HostMessage::Resized {
+            offset: 0,
+            index: 0,
+            size: Size { cols: 3, rows: 24 },
+        })
+        .await;
+    wait_until(&terminal, "the narrow grid", |t| {
+        t.status().position.resizes == 1
+    })
+    .await;
+    assert_eq!(
+        terminal.try_read(|em| {
+            let grid = em.term().grid();
+            (
+                grid.history_size(),
+                grid[Line(-4)][Column(0)].c,
+                grid[Line(-1)][Column(1)].c,
+            )
+        }),
+        Some((4, 's', 'd'))
+    );
+    server
+        .send(&HostMessage::Gap {
+            from: 0,
+            to: 10,
+            resizes: 1,
+            size: Size { cols: 3, rows: 24 },
+        })
+        .await;
+    wait_until(&terminal, "the recovery gap", |t| {
+        t.status().position.offset == 10
+    })
+    .await;
+    assert_eq!(
+        terminal.try_read(|em| (em.history_trimmed(), em.history_limited())),
+        Some((true, false))
+    );
+}

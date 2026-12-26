@@ -196,6 +196,14 @@ use crate::hosts::{
     Unavailability,
 };
 
+// A viewer must fit every row the host can send, including the largest viewport
+// a resize can move into history. Keep this in step with history_row_limit.
+const _: () = {
+    let cells = crate::hosts::terminal::DEFAULT_SCROLLBACK_LINES * 200 + 1_000_000;
+    assert!(cells <= GRID_MAX_HISTORY_CAP as usize);
+    assert!(cells / 200 <= 20_000);
+};
+
 /// How long an attach waits for the viewer's size to take effect before it
 /// reads the screen it starts with. A resize takes a round trip to the host
 /// (the emulator takes a size from the host's resize record); without the
@@ -465,13 +473,14 @@ impl GridStream {
             .await;
         self.history = history;
         let ((screen, state, first), status) = read?;
-        // The client keeps as much history as the supervisor holds; a
-        // scrollback past the format's bound would leave the client with
-        // less, which no terminal is configured for.
-        let history_cap = u32::try_from(self.host.scrollback_lines())
-            .map_or(GRID_MAX_HISTORY_CAP, |lines| {
-                lines.min(GRID_MAX_HISTORY_CAP)
-            });
+        // The host budgets logical content. A resize can turn one of
+        // those lines into many rows without another hello. Each append
+        // supplies the actual retention boundary for that layout.
+        let history_cap = if self.host.scrollback_lines() == 0 {
+            0
+        } else {
+            GRID_MAX_HISTORY_CAP
+        };
         self.send(GridOutput::Hello {
             cols: screen.cols,
             rows: screen.rows,
@@ -924,6 +933,7 @@ fn relayouts(emulator: &EmulatorRef<'_>) -> u64 {
 fn state_of(emulator: &EmulatorRef<'_>) -> TerminalState {
     TerminalState {
         history_trimmed: emulator.history_trimmed(),
+        history_limited: emulator.history_limited(),
         ..grid_output::terminal_state(emulator)
     }
 }

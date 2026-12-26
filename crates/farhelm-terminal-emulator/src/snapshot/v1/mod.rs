@@ -2,7 +2,7 @@
 //! writes and every rule it reads by stays as it is, because hosts keep
 //! version 1 blobs for as long as they run, and every later supervisor must
 //! restore them (`super` module docs, "Compatibility"). A change goes into a
-//! new version beside this one.
+//! new version beside this one. Version 2 uses this same body unchanged.
 //!
 //! # Layout
 //!
@@ -54,8 +54,8 @@
 //! 2. Allocation, before anything is allocated. Two screens of this size
 //!    over `super::MAX_RESTORE_CELLS` cells are refused as too large. The
 //!    history is cut to what fits that bound beside them
-//!    (`super::restorable_history`) and to the caller's scrollback,
-//!    whichever is less, the oldest lines dropped; history cut by the bound
+//!    (`super::restorable_history`) and to any literal row limit the caller
+//!    sets. The oldest lines go first. History cut by the bound
 //!    is marked trimmed, as the encoder marks history it drops. The bound is
 //!    the reading build's own policy, not part of this version: a build with
 //!    a lower one restores the same blob with less history, so lowering it
@@ -70,8 +70,9 @@
 //!    pieces of at most about 64 KiB (`replay::FEED_PIECE`) so that the
 //!    effects a piece queues before they are dropped stay small, and must
 //!    leave it at a clean boundary with exactly that much history. Then the
-//!    emulator gets the caller's full scrollback. Emoji and text variation
-//!    selectors only attach marks during this replay, as in the emulator
+//!    emulator gets the caller's full scrollback after the fixups. Emoji
+//!    and text variation selectors only attach marks during this replay,
+//!    as in the emulator
 //!    version 1 was written for; they must not change the painted widths.
 //!    The stream also keeps the original REP bookkeeping, where a printed
 //!    selector or combining mark becomes the character REP repeats.
@@ -117,7 +118,7 @@ pub(super) use paint::Content;
 use wire::{Extras, Reader, Writer, malformed};
 
 use super::{
-    Cancel, MAGIC, MAX_RESTORE_CELLS, MAX_SIDE, Restored, SnapshotError, WidthTable,
+    Cancel, History, MAGIC, MAX_RESTORE_CELLS, MAX_SIDE, Restored, SnapshotError, WidthTable,
     restorable_history,
 };
 use crate::effects::{Collected, FeedMode, Listener};
@@ -229,14 +230,7 @@ pub(super) fn encode(
             0
         }
     };
-    container(
-        &emulator.term,
-        flags,
-        history,
-        trimmed_for,
-        painted,
-        max_bytes,
-    )
+    container(emulator, flags, history, trimmed_for, painted, max_bytes)
 }
 
 /// Encode only `emulator`'s primary history, without its `skip` oldest
@@ -257,14 +251,7 @@ pub(super) fn encode_history(
         0
     };
     let history = emulator.primary_grid().history_size().saturating_sub(skip);
-    container(
-        &emulator.term,
-        flags,
-        history,
-        trimmed_for,
-        painted,
-        max_bytes,
-    )
+    container(emulator, flags, history, trimmed_for, painted, max_bytes)
 }
 
 /// Finish sizing with cursor and REP fixups, retaining a blob only if it fits.
@@ -272,7 +259,7 @@ pub(super) fn encode_history(
 /// still turn a retained paint into a measurement here. A fitting stream's
 /// allocation becomes the blob, so ordinary output never needs a second copy.
 fn container(
-    term: &Term<Listener>,
+    emulator: &Emulator,
     flags: u8,
     history: usize,
     trimmed_for: u32,
@@ -327,11 +314,20 @@ fn container(
     let mut w = Writer::default();
     w.buf.reserve_exact(HEADER_BYTES);
     w.buf.extend_from_slice(&MAGIC);
-    w.u16(VERSION);
-    w.u8(flags);
+    w.u16(emulator.snapshot_version());
+    // A new cut supersedes any earlier eviction. Only a later eviction shows
+    // that output has crossed this checkpoint's new boundary.
+    let limited = emulator.uses_content_budget()
+        && history == emulator.primary_grid().history_size()
+        && emulator.primary_grid().history_evicted();
+    w.u8(if limited {
+        flags | super::v2::FLAG_LIMITED
+    } else {
+        flags
+    });
     // The grid's size came from a `Size`, so it fits in `u16`.
-    w.u16(term.columns() as u16);
-    w.u16(term.screen_lines() as u16);
+    w.u16(emulator.term.columns() as u16);
+    w.u16(emulator.term.screen_lines() as u16);
     w.len(history);
     w.u32(trimmed_for);
     let widths = WidthTable::current();
@@ -375,12 +371,22 @@ fn grid_number(grid: GridSel) -> u8 {
     }
 }
 
-/// Restore an emulator from the part of a version 1 blob after its version,
-/// keeping up to `scrollback_lines` lines of history.
-pub(super) fn decode(body: &[u8], scrollback_lines: usize) -> Result<Restored, SnapshotError> {
+/// Restore the common body. Only the literal row policy can cut the stream
+/// to the caller's history limit before the final cell fixups are in place.
+pub(super) fn decode(
+    body: &[u8],
+    policy: History,
+    scrollback_lines: usize,
+) -> Result<Restored, SnapshotError> {
     let mut r = Reader::new(body);
     let flags = r.u8()?;
-    if flags & !(FLAG_HISTORY_TRIMMED | FLAG_SCREENS_DROPPED) != 0 {
+    // Version 1 still rejects every flag outside its original pair.
+    let extra = if matches!(policy, History::Budgeted) {
+        super::v2::FLAG_LIMITED
+    } else {
+        0
+    };
+    if flags & !(FLAG_HISTORY_TRIMMED | FLAG_SCREENS_DROPPED | extra) != 0 {
         return Err(malformed(format!("unknown flags {flags:#x}")));
     }
     let columns = r.u16()?;
@@ -404,12 +410,20 @@ pub(super) fn decode(body: &[u8], scrollback_lines: usize) -> Result<Restored, S
     if screens > MAX_RESTORE_CELLS {
         return Err(SnapshotError::TooLarge { cells: screens });
     }
-    let wanted_history = history.min(scrollback_lines);
+    let wanted_history = match policy {
+        History::Rows => history.min(scrollback_lines),
+        History::Upgrade | History::Budgeted => history,
+    };
     let kept_history = wanted_history.min(restorable_history(columns, lines));
     let stream = r.bytes()?;
     replay::check(stream, columns, lines, history)?;
 
     let mut emulator = Emulator::new(Size { columns, lines }, kept_history);
+    if !matches!(policy, History::Rows) {
+        // Keep the literal restore bound during paint. A wrapped continuation
+        // may need just one cell, even before the final accounting pass.
+        emulator.term.grid_mut().begin_compact_replay();
+    }
     // Version 1 paints narrow hearts with FE0F and wide watches with FE0E
     // directly. Applying today's selector widths would silently change
     // those saved cells before their neighbors are painted. The switch also
@@ -463,6 +477,8 @@ pub(super) fn decode(body: &[u8], scrollback_lines: usize) -> Result<Restored, S
             )));
         }
         if line >= -(target.history_size() as i32) {
+            // A fixup can turn an omitted blank into a styled or wrapped cell.
+            target[Line(line)].grow(usize::from(columns));
             target[Line(line)][Column(column)] = cell;
         }
     }
@@ -505,15 +521,30 @@ pub(super) fn decode(body: &[u8], scrollback_lines: usize) -> Result<Restored, S
         return Err(malformed("bytes after the last field"));
     }
 
-    emulator.set_scrollback(scrollback_lines);
-    // The lost lines would have left this emulator's history after as many
-    // new lines as it holds, if that is fewer than the blob says. History this
-    // build could not allocate is lost the same way.
-    let scrollback = scrollback_lines.max(1) as u64;
-    let remaining = if kept_history < wanted_history {
-        scrollback
-    } else {
-        u64::from(trimmed_for).min(scrollback)
+    // A literal row limit bounds the time to turnover. The content budget
+    // says nothing about that count, so carry progress through unchanged.
+    let remaining = match policy {
+        History::Rows => {
+            emulator.set_scrollback(scrollback_lines);
+            let scrollback = scrollback_lines.max(1) as u64;
+            if kept_history < wanted_history {
+                scrollback
+            } else {
+                u64::from(trimmed_for).min(scrollback)
+            }
+        }
+        History::Upgrade | History::Budgeted => {
+            emulator.enable_content_budget(
+                scrollback_lines,
+                matches!(policy, History::Budgeted),
+                kept_history == wanted_history && flags & super::v2::FLAG_LIMITED != 0,
+            );
+            if kept_history < wanted_history {
+                u64::from(trimmed_for).max(kept_history.max(scrollback_lines).max(1) as u64)
+            } else {
+                u64::from(trimmed_for)
+            }
+        }
     };
     emulator.mark_trimmed(remaining);
     emulator.term.set_emoji_width(true);
@@ -579,16 +610,16 @@ mod tests {
                     cancelled: false,
                 }
             };
-            let full = container(&emulator.term, 0, 0, 0, painted(), usize::MAX);
+            let full = container(&emulator, 0, 0, 0, painted(), usize::MAX);
             assert!(
                 full.len > HEADER_BYTES + 9,
                 "premise: final fixups add overhead"
             );
             assert_eq!(full.blob.len(), full.len);
-            let measured = container(&emulator.term, 0, 0, 0, painted(), full.len - 1);
+            let measured = container(&emulator, 0, 0, 0, painted(), full.len - 1);
             assert_eq!(measured.len, full.len);
             assert!(measured.blob.is_empty());
-            let exact = container(&emulator.term, 0, 0, 0, painted(), full.len);
+            let exact = container(&emulator, 0, 0, 0, painted(), full.len);
             assert_eq!(exact.blob, full.blob);
         }
     }

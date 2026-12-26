@@ -323,7 +323,7 @@ struct PaintPiece {
 }
 
 /// What one row of the view shows: a line of the program's (on the screen or in history), the notice that some
-/// earlier output could not be recovered, or nothing (a line the view reaches that is not there yet).
+/// earlier output was lost, or nothing (a line the view reaches that is not there yet).
 #[derive(Clone)]
 enum ShownRow {
     Line(Rc<CachedRow>),
@@ -335,6 +335,15 @@ enum ShownRow {
 /// reference commit; R-RVW58).
 pub(crate) const TRIMMED_TEXT: &str = "Some earlier output could not be recovered";
 
+/// The painted row and the text exposed to automation must name the same cause.
+fn notice_text(state: Option<TerminalState>) -> &'static str {
+    if state.is_some_and(|state| state.history_limited) {
+        "Earlier output was dropped to fit the scrollback limit"
+    } else {
+        TRIMMED_TEXT
+    }
+}
+
 /// The local selection's opacity over the terminal's white (`SELECTION_COLOR`, `rgba(255, 255, 255, 0.3)`, in
 /// grid-terminal.js at the reference commit).
 const SELECTION_ALPHA: f32 = 0.3;
@@ -344,7 +353,7 @@ const SELECTION_ALPHA: f32 = 0.3;
 /// ## Scrollback
 ///
 /// The view is a window of the screen's height onto one list of lines: the history the model holds, then the screen,
-/// with the notice line on top when recovery lost some history, as in the old app (grid-terminal.js's "Scrollback"
+/// with the notice line on top when earlier output was lost, as in the old app (grid-terminal.js's "Scrollback"
 /// at the reference commit). Following the bottom, the rows are the screen; scrolled back, the window is anchored to
 /// the number of its top line ([`Viewport`]), so it stays on the same text while output continues and while the
 /// oldest history is dropped. A resize, a history reset or switching screens lets go of the anchor. A live alternate
@@ -504,7 +513,7 @@ impl TerminalView {
                 .iter()
                 .map(|row| match row {
                     ShownRow::Line(r) => r.row.text(0, self.cols).trim_end_matches(' ').to_owned(),
-                    ShownRow::Notice => TRIMMED_TEXT.to_owned(),
+                    ShownRow::Notice => notice_text(self.state).to_owned(),
                     ShownRow::Blank => String::new(),
                 })
                 .collect::<Vec<_>>()
@@ -1081,6 +1090,13 @@ fn cache_row(row: GridRow) -> Rc<CachedRow> {
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_count::record("terminal", cx);
+        self.element()
+    }
+}
+
+impl TerminalView {
+    /// Snapshot the same rows and state for paint and the accessibility tree.
+    fn element(&self) -> TerminalElement {
         TerminalElement {
             rows: self.shown.clone(),
             cursor_row: self.cursor_row(),
@@ -1131,6 +1147,12 @@ struct TerminalElement {
 }
 
 impl TerminalElement {
+    /// A notice is painted directly on the grid, so no label element supplies its
+    /// accessible text. Expose it only while this tab actually shows that row.
+    fn visible_notice(&self) -> bool {
+        self.visible && self.rows.iter().any(|row| matches!(row, ShownRow::Notice))
+    }
+
     /// The glyph rows' placement for this frame's cell, inside a grid whose top edge is `top`.
     fn baselines(&self, top: Pixels, window: &Window) -> Baselines {
         let scale = window.scale_factor();
@@ -1236,7 +1258,18 @@ impl Element for TerminalElement {
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
-        None
+        self.visible_notice()
+            .then(|| "terminal-history-notice".into())
+    }
+
+    fn a11y_role(&self) -> Option<gpui::Role> {
+        self.visible_notice().then_some(gpui::Role::Status)
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
+        if self.visible_notice() {
+            node.set_label(notice_text(self.state));
+        }
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -1284,17 +1317,17 @@ impl Element for TerminalElement {
                     row.shaped.replace(Some(self.shape(row, window)));
                 }
             }
-            if self.rows.iter().any(|row| matches!(row, ShownRow::Notice)) {
+            if self.visible_notice() {
                 // The terminal's background color: the notice is drawn reversed (`paint_notice`).
                 let (_, bg) = style::defaults(self.state);
                 let runs = [TextRun {
-                    len: TRIMMED_TEXT.len(),
+                    len: notice_text(self.state).len(),
                     font: font(TERMINAL_FONT),
                     color: bg.hsla(1.),
                     ..Default::default()
                 }];
                 self.notice = Some(window.text_system().shape_line(
-                    TRIMMED_TEXT.into(),
+                    notice_text(self.state).into(),
                     self.metrics.font_size(),
                     &runs,
                     None,

@@ -220,20 +220,6 @@
   report that it fell outside the approved scope.
 - Execution: planned in `plans/queue/sandbox-reconnect.md`
 
-## narrowing-window-deletes-old-history.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed in code. Wrapping the same text into more rows can exceed the 12,000-row terminal history limit.
-  Older output then disappears permanently even without new output. Hidden tabs can also be affected. No live
-  reproduction.
-- Decision: On 2026-12-26, “What should Farhelm keep when you resize a terminal?” settled two items. The maintainer
-  chose “Fix both resize problems — Limit stored content by size and preserve the final screen after a crash. Indicate
-  when new output exceeds the budget. Larger change.” Limit the size of stored content independently of how many display
-  rows it takes. Update R-KXZG3 and R-1Q9ZE.
-- Completion criteria: Narrowing, widening or changing font size alone must not evict history, including in hidden tabs.
-  Bound stored content by size. Indicate when new output displaces older content. Keep Restart behavior unchanged.
-- Execution: planned in `plans/queue/resize-history.md`
-
 ## resize-cuts-ended-agents-screen.md
 
 - Outcome: `fix spec+code`

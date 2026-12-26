@@ -19,18 +19,84 @@ index f0266e1..f3767be 100644
      "dep:serde",
      "bitflags/serde",
 diff --git a/alacritty_terminal/src/grid/mod.rs b/alacritty_terminal/src/grid/mod.rs
-index 4e394d9..62b822c 100644
+index 4e394d9..7cfd8ca 100644
 --- a/alacritty_terminal/src/grid/mod.rs
 +++ b/alacritty_terminal/src/grid/mod.rs
 @@ -1,3 +1,7 @@
-+// Modified for Farhelm: counts the lines scrolled into history and the times
++// Modified for Farhelm: budgets logical history, counts scrolls and the times
 +// history was erased (`Grid::lines_scrolled_into_history`,
 +// `Grid::history_clears`). See vendor/README.md in the Farhelm repository.
 +
  //! A specialized 2D grid implementation optimized for use in a terminal.
  
  use std::cmp::{max, min};
-@@ -135,6 +139,20 @@ pub struct Grid<T> {
+@@ -19,6 +23,65 @@ mod tests;
+ pub use self::row::Row;
+ use self::storage::Storage;
+ 
++/// Farhelm patch: price a logical line once even when it wraps across thousands of rows.
++/// Only the two ends change on a scroll. Reflow already visits the whole grid, so rebuild
++/// the lengths there instead of keeping a second, unwrapped copy of the cells.
++#[derive(Clone, Debug, Default)]
++struct HistoryBudget {
++    limit: usize,
++    minimum: usize,
++    used: usize,
++    /// (cells, rows). A blank final row contributes no cells but still ends a wrap.
++    lengths: std::collections::VecDeque<(usize, usize)>,
++    continuing: bool,
++    evicted: bool,
++}
++
++impl HistoryBudget {
++    /// A wrapped row contributes its spaces too, except the unused cell before a wide glyph.
++    /// Hard lines pay for their content, not the blank cells used to draw them at this width.
++    fn measure<T: GridCell>(row: &Row<T>) -> (usize, bool) {
++        let flags = row.last().map(|cell| *cell.flags()).unwrap_or_else(Flags::empty);
++        if flags.contains(Flags::WRAPLINE) {
++            let padding = usize::from(row.len() > 1 && flags.contains(Flags::LEADING_WIDE_CHAR_SPACER));
++            (row.len() - padding, true)
++        } else {
++            (row[..].iter().rposition(|cell| !cell.is_empty()).map_or(0, |i| i + 1), false)
++        }
++    }
++
++    /// The minimum charges blank lines and bounds the number of independent allocations.
++    fn push<T: GridCell>(&mut self, row: &Row<T>) {
++        let (width, wraps) = Self::measure(row);
++        let (previous, rows) = if self.continuing {
++            let entry = self.lengths.pop_back().unwrap();
++            self.used -= entry.0.max(self.minimum);
++            entry
++        } else {
++            (0, 0)
++        };
++        let cells = previous + width;
++        self.lengths.push_back((cells, rows + 1));
++        self.used += cells.max(self.minimum);
++        self.continuing = wraps;
++    }
++
++    /// Remove only as much of a long, possibly still growing line as necessary. Dropping
++    /// the whole line could empty a terminal whose program never prints a newline.
++    fn remove<T: GridCell>(&mut self, row: &Row<T>) {
++        let (width, _) = Self::measure(row);
++        let (cells, rows) = self.lengths.pop_front().unwrap();
++        self.used -= cells.max(self.minimum);
++        if rows > 1 {
++            self.lengths.push_front((cells - width, rows - 1));
++            self.used += (cells - width).max(self.minimum);
++        } else if self.lengths.is_empty() {
++            self.continuing = false;
++        }
++        self.evicted = true;
++    }
++}
++
+ pub trait GridCell: Sized {
+     /// Check if the cell contains any content.
+     fn is_empty(&self) -> bool;
+@@ -135,6 +198,30 @@ pub struct Grid<T> {
  
      /// Maximum number of lines in history.
      max_scroll_limit: usize,
@@ -48,16 +114,28 @@ index 4e394d9..62b822c 100644
 +    /// out of `PartialEq` for the same reasons as the field above.
 +    #[cfg_attr(feature = "serde", serde(skip))]
 +    history_clears: u64,
++
++    /// Farhelm patch: an opt-in retention policy. Neither this cache nor the embedding
++    /// application's chosen limit is part of the upstream serialized grid.
++    #[cfg_attr(feature = "serde", serde(skip))]
++    budget: Option<HistoryBudget>,
++
++    /// Farhelm patch: save space while painting a checkpoint under its literal row
++    /// cap. Pricing the rows has to wait until cell fixups restore their wrap flags.
++    #[cfg_attr(feature = "serde", serde(skip))]
++    compact_replay: bool,
  }
  
  impl<T: GridCell + Default + PartialEq> Grid<T> {
-@@ -147,9 +165,44 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -147,9 +234,99 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
              cursor: Cursor::default(),
              lines,
              columns,
 +            // Farhelm patch: the history counters start at zero.
 +            lines_scrolled_into_history: 0,
 +            history_clears: 0,
++            budget: None,
++            compact_replay: false,
          }
      }
  
@@ -72,7 +150,7 @@ index 4e394d9..62b822c 100644
 +    ///
 +    /// Every line `scroll_up` moves into history counts, whatever moved it:
 +    /// output scrolling a region that starts at the top of the screen, `CSI S`,
-+    /// clearing a screen with content, and the scrolling a resize does. A grid
++    /// clearing a screen with content, and, only in row-limited mode, a resize. A grid
 +    /// without history (the alternate screen) never counts. The count does NOT
 +    /// reflect lines dropped from the far end once history is full, history
 +    /// erased by `CSI 3 J` or `clear_history`, lines a taller resize pulls back
@@ -93,10 +171,63 @@ index 4e394d9..62b822c 100644
 +        self.history_clears
 +    }
 +
++    /// Farhelm patch: compact rows during checkpoint replay. Callers must grow a
++    /// short row before applying a cell fixup, then install the content budget.
++    pub fn begin_compact_replay(&mut self) {
++        self.compact_replay = true;
++    }
++
++    /// Farhelm patch: opt into a content limit instead of a fixed number of display rows.
++    /// A restored old grid needs an immediate cut. A new checkpoint can contain extra rows
++    /// moved out of the viewport by resizing, which stay until output next scrolls.
++    pub fn set_history_budget(&mut self, limit: usize, minimum: usize, surplus: usize, evicted: bool) {
++        assert!(minimum > 0 && limit >= minimum);
++        self.compact_replay = false;
++        self.max_scroll_limit = i32::MAX as usize;
++        let budget = HistoryBudget { limit, minimum, evicted, ..Default::default() };
++        self.account_history(budget, self.history_size(), limit.saturating_add(surplus));
++    }
++
++    /// Farhelm patch: history may be compact and already sent to the viewer.
++    /// Editing the first screen row can't change its predecessor's padding.
++    pub(crate) fn can_edit_above(&self, line: Line) -> bool {
++        // During legacy paint a short row ends in default blanks, so there is no
++        // leading wide-character spacer to remove at the right margin.
++        line > Line(0)
++            || (self.budget.is_none()
++                && line != self.topmost_line()
++                && self.raw[line - 1i32].len() == self.columns)
++    }
++
++    /// Farhelm patch: whether the content limit has displaced output since the last erase.
++    pub fn history_evicted(&self) -> bool {
++        self.budget.as_ref().is_some_and(|budget| budget.evicted)
++    }
++
++    /// Bill the newest rows after rotation, so the same path handles a restored grid and
++    /// partial scroll regions. Shrink once even when one scroll discards many narrow rows.
++    fn account_history(&mut self, mut budget: HistoryBudget, added: usize, ceiling: usize) {
++        for i in (1..=added).rev() {
++            let row = &mut self.raw[Line(-(i as i32))];
++            budget.push(row);
++            row.compact();
++        }
++        if budget.used > ceiling {
++            let held = self.history_size();
++            let mut keep = held;
++            while budget.used > ceiling {
++                budget.remove(&self.raw[Line(-(keep as i32))]);
++                keep -= 1;
++            }
++            self.decrease_scroll_limit(held - keep);
++        }
++        self.budget = Some(budget);
++    }
++
      /// Update the size of the scrollback history.
      pub fn update_history(&mut self, history_size: usize) {
          let current_history_size = self.history_size();
-@@ -270,6 +323,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -270,6 +447,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
  
          // Only rotate the entire history if the active region starts at the top.
          if region.start == 0 {
@@ -108,28 +239,172 @@ index 4e394d9..62b822c 100644
              // Create scrollback for the new lines.
              self.increase_scroll_limit(positions);
  
-@@ -381,6 +439,9 @@ impl<T> Grid<T> {
+@@ -293,6 +475,15 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+             for i in (region.end.0..screen_lines).rev().map(Line::from) {
+                 self.raw.swap(i, i - positions);
+             }
++            // Farhelm patch: account for actual output only. Resize takes the budget out.
++            if let Some(budget) = self.budget.take() {
++                let limit = budget.limit;
++                self.account_history(budget, positions, limit);
++            } else if self.compact_replay {
++                for i in 1..=positions.min(self.history_size()) {
++                    self.raw[Line(-(i as i32))].compact();
++                }
++            }
+         } else {
+             // Rotate lines without moving anything into history.
+             for i in (region.start.0..region.end.0 - positions as i32).map(Line::from) {
+@@ -302,6 +493,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+ 
+         // Ensure all new lines are fully cleared.
+         for i in (region.end.0 - positions as i32..region.end.0).map(Line::from) {
++            // Farhelm patch: a recycled slot may still hold compact history.
++            self.raw[i].grow(self.columns);
+             self.raw[i].reset(&self.cursor.template);
+         }
+     }
+@@ -381,6 +574,15 @@ impl<T> Grid<T> {
  
      #[inline]
      pub fn clear_history(&mut self) {
 +        // Farhelm patch: see `history_clears`.
 +        self.history_clears += 1;
++        if let Some(budget) = &mut self.budget {
++            budget.lengths.clear();
++            budget.used = 0;
++            budget.continuing = false;
++            budget.evicted = false;
++        }
 +
          // Explicitly purge all lines from history.
          self.raw.shrink_lines(self.history_size());
  
 diff --git a/alacritty_terminal/src/grid/resize.rs b/alacritty_terminal/src/grid/resize.rs
-index 37f9369..db73526 100644
+index 37f9369..ec48253 100644
 --- a/alacritty_terminal/src/grid/resize.rs
 +++ b/alacritty_terminal/src/grid/resize.rs
 @@ -1,3 +1,6 @@
-+// Modified for Farhelm: blanks a wide character that a reflow to one column
-+// cannot hold. See vendor/README.md in the Farhelm repository.
++// Modified for Farhelm: keep history through reflow and blank wide characters that
++// cannot fit in one column. See vendor/README.md in the Farhelm repository.
 +
  //! Grid resize and reflow.
  
  use std::cmp::{Ordering, max, min};
-@@ -286,6 +289,17 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -19,6 +22,12 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+         // Use empty template cell for resetting cells due to resize.
+         let template = mem::take(&mut self.cursor.template);
+ 
++        // Farhelm patch: changing height calls scroll_up too. Neither that movement nor
++        // rewrapping is output. Keep the content, even if a smaller screen put us over
++        // budget, and leave the output counter alone for the checkpoint loss notice.
++        let budget = self.budget.take();
++        let scrolled = self.lines_scrolled_into_history;
++
+         match self.lines.cmp(&lines) {
+             Ordering::Less => self.grow_lines(lines),
+             Ordering::Greater => self.shrink_lines(lines),
+@@ -26,13 +35,24 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+         }
+ 
+         match self.columns.cmp(&columns) {
+-            Ordering::Less => self.grow_columns(reflow, columns),
+-            Ordering::Greater => self.shrink_columns(reflow, columns),
++            Ordering::Less => self.grow_columns(reflow, columns, budget.is_some()),
++            Ordering::Greater => self.shrink_columns(reflow, columns, budget.is_some()),
+             Ordering::Equal => (),
+         }
+ 
+         // Restore template cell.
+         self.cursor.template = template;
++        if let Some(mut budget) = budget {
++            // History pulled into the viewport must be writable over its entire width.
++            for i in 0..lines {
++                self.raw[Line(i as i32)].grow(columns);
++            }
++            self.lines_scrolled_into_history = scrolled;
++            budget.lengths.clear();
++            budget.continuing = false;
++            budget.used = 0;
++            self.account_history(budget, self.history_size(), usize::MAX);
++        }
+     }
+ 
+     /// Add lines to the visible area.
+@@ -98,7 +118,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+     }
+ 
+     /// Grow number of columns in each row, reflowing if necessary.
+-    fn grow_columns(&mut self, reflow: bool, columns: usize) {
++    fn grow_columns(&mut self, reflow: bool, columns: usize, compact: bool) {
++        let old_columns = self.columns;
+         // Check if a row needs to be wrapped.
+         let should_reflow = |row: &Row<T>| -> bool {
+             let len = Column(row.len());
+@@ -128,6 +149,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+                 },
+             };
+ 
++            // Farhelm patch: only expand a compact input when it is actually joined.
++            // Rows with omitted default cells end in a blank, so can't wrap onward.
++            row.grow(old_columns);
++
+             // Remove wrap flag before appending additional cells.
+             if let Some(cell) = last_row.last_mut() {
+                 cell.flags_mut().remove(Flags::WRAPLINE);
+@@ -206,6 +231,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+                 cell.flags_mut().insert(Flags::WRAPLINE);
+             }
+ 
++            if compact && i >= self.lines {
++                row.compact();
++            }
+             reversed.push(row);
+         }
+ 
+@@ -232,6 +260,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+             if row.len() < columns {
+                 row.grow(columns);
+             }
++            if compact && new_raw.len() >= self.lines {
++                row.compact();
++            }
++            row.finish_reflow();
+             new_raw.push(row);
+         }
+ 
+@@ -242,7 +274,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+     }
+ 
+     /// Shrink number of columns in each row, reflowing if necessary.
+-    fn shrink_columns(&mut self, reflow: bool, columns: usize) {
++    fn shrink_columns(&mut self, reflow: bool, columns: usize, compact: bool) {
++        let old_columns = self.columns;
+         self.columns = columns;
+ 
+         // Remove the linewrap special case, by moving the cursor outside of the grid.
+@@ -256,6 +289,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+ 
+         let mut rows = self.raw.take_all();
+         for (i, mut row) in rows.drain(..).enumerate().rev() {
++            // Farhelm patch: materialize one input row at a time for reflow.
++            row.grow(old_columns);
+             // Append lines left over from the previous row.
+             if let Some(buffered) = buffered.take() {
+                 // Add a column for every cell added before the cursor, if it goes beyond the new
+@@ -280,12 +315,29 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+                             Vec::new()
+                         } else {
+                             // Since it fits, just push the existing line without any reflow.
++                            // Release each short continuation here. Waiting for the entire
++                            // grid to finish would briefly double its footprint at 200 -> 199.
++                            if compact {
++                                row.compact();
++                                row.finish_reflow();
++                            }
+                             new_raw.push(row);
+                             break;
+                         }
                      },
                  };
  
@@ -148,17 +423,62 @@ index 37f9369..db73526 100644
                  if row.len() >= columns
                      && row[Column(columns - 1)].flags().contains(Flags::WIDE_CHAR)
 diff --git a/alacritty_terminal/src/grid/row.rs b/alacritty_terminal/src/grid/row.rs
-index 040f724..f1b2dc1 100644
+index 040f724..a456ab5 100644
 --- a/alacritty_terminal/src/grid/row.rs
 +++ b/alacritty_terminal/src/grid/row.rs
 @@ -1,3 +1,6 @@
-+// Modified for Farhelm: growing a row keeps its old cells within `occ`. See
-+// vendor/README.md in the Farhelm repository.
++// Modified for Farhelm: keep old cells within `occ` on growth and release spare
++// capacity on shrink. See vendor/README.md in the Farhelm repository.
 +
  //! Defines the Row type which makes up lines in the grid.
  
  use std::cmp::{max, min};
-@@ -62,6 +65,14 @@ impl<T: Default> Row<T> {
+@@ -17,7 +20,9 @@ use crate::term::cell::ResetDiscriminant;
+ pub struct Row<T> {
+     inner: Vec<T>,
+ 
+-    /// Maximum number of occupied entries.
++    /// Maximum number of occupied entries. Farhelm uses the original width here when
++    /// it exceeds the stored length on a compact history row. Such rows are read by
++    /// column. Slices and iteration cover the stored prefix only. Grow before editing.
+     ///
+     /// This is the upper bound on the number of elements in the row, which have been modified
+     /// since the last reset. All cells after this point are guaranteed to be equal.
+@@ -55,6 +60,33 @@ impl<T: Default> Row<T> {
+         Row { inner, occ: 0 }
+     }
+ 
++    /// Farhelm patch: keep just one copy of a run of default cells at the end.
++    /// Even a linked space or tab must survive, so GridCell::is_empty is too broad.
++    /// Reuse occ to preserve the four-word representation required by Storage::swap.
++    pub(super) fn compact(&mut self)
++    where
++        T: PartialEq,
++    {
++        let width = self.inner.len();
++        let blank = T::default();
++        let keep = self.inner.iter().rposition(|c| *c != blank).map_or(1, |i| i + 2);
++        if keep < width {
++            // Shrinking in place leaves holes just too small to reuse for full rows.
++            // Move the prefix so the next scroll can reuse the entire allocation.
++            self.inner.truncate(keep);
++            let mut prefix = Vec::with_capacity(keep);
++            prefix.append(&mut self.inner);
++            self.inner = prefix;
++            self.occ = width;
++        }
++    }
++
++    /// Farhelm patch: joining many fragments can leave a vector nearly twice as large
++    /// as the finished row. Release this space once, after all appends are done.
++    pub(super) fn finish_reflow(&mut self) {
++        self.inner.shrink_to_fit();
++    }
++
+     /// Increase the number of columns in the row.
+     #[inline]
+     pub fn grow(&mut self, columns: usize) {
+@@ -62,6 +94,15 @@ impl<T: Default> Row<T> {
              return;
          }
  
@@ -169,10 +489,89 @@ index 040f724..f1b2dc1 100644
 +        // with another background, say), which would let a later reset skip
 +        // them and leave their old background showing; so count the old cells
 +        // as occupied.
-+        self.occ = max(self.occ, self.inner.len());
++        self.occ = self.inner.len();
++        self.inner.reserve_exact(columns - self.inner.len());
          self.inner.resize_with(columns, T::default);
      }
  
+@@ -78,6 +119,9 @@ impl<T: Default> Row<T> {
+ 
+         // Split off cells for a new row.
+         let mut new_row = self.inner.split_off(columns);
++        // Farhelm patch: a content-limited grid keeps every fragment. Without releasing
++        // the suffix here, splitting a long row into narrow rows retains quadratic capacity.
++        self.inner.shrink_to_fit();
+         let index = new_row.iter().rposition(|c| !c.is_empty()).map_or(0, |i| i + 1);
+         new_row.truncate(index);
+ 
+@@ -139,6 +183,8 @@ impl<T> Row<T> {
+         T: GridCell,
+     {
+         self.occ += vec.len();
++        // Rejoining a nearly full row with one cell must not double its allocation.
++        self.inner.reserve_exact(vec.len());
+         self.inner.append(vec);
+     }
+ 
+@@ -195,6 +241,10 @@ impl<T> Index<Column> for Row<T> {
+ 
+     #[inline]
+     fn index(&self, index: Column) -> &T {
++        // Farhelm patch: omitted cells all equal the final stored blank.
++        if index.0 >= self.inner.len() && index.0 < self.occ {
++            return self.inner.last().unwrap();
++        }
+         &self.inner[index.0]
+     }
+ }
+diff --git a/alacritty_terminal/src/grid/storage.rs b/alacritty_terminal/src/grid/storage.rs
+index 6d7984d..ffcb421 100644
+--- a/alacritty_terminal/src/grid/storage.rs
++++ b/alacritty_terminal/src/grid/storage.rs
+@@ -1,3 +1,6 @@
++// Modified for Farhelm: retain spare slots across multi-row evictions.
++// See vendor/README.md in the Farhelm repository.
++
+ use std::cmp::max;
+ use std::mem;
+ use std::mem::MaybeUninit;
+@@ -109,7 +112,11 @@ impl<T> Storage<T> {
+ 
+         // Free memory.
+         if self.inner.len() > self.len + MAX_CACHE_SIZE {
+-            self.truncate();
++            // Farhelm patch: a short line can displace two wrapped rows on every
++            // scroll. Releasing all slots would allocate and free a thousand more
++            // on the next scroll. Keep half without exceeding the restore allowance.
++            self.rezero();
++            self.inner.truncate(self.len + MAX_CACHE_SIZE / 2);
+         }
+     }
+ 
+@@ -299,6 +306,23 @@ mod tests {
+         assert_eq!(storage.visible_lines, 3);
+     }
+ 
++    /// Replacing two rows with one repeatedly should reuse the first batch of
++    /// spare slots, even when starting with no slack immediately after reflow.
++    #[test]
++    fn multi_row_evictions_reuse_spare_slots() {
++        let mut storage = Storage::<char>::with_capacity(1, 1);
++        storage.initialize(MAX_CACHE_SIZE, 1);
++        storage.initialize(1, 1);
++        storage.shrink_lines(2);
++        let slots = storage.inner.len();
++        assert!(slots > storage.len());
++        for _ in 0..100 {
++            storage.initialize(1, 1);
++            storage.shrink_lines(2);
++            assert_eq!(storage.inner.len(), slots);
++        }
++    }
++
+     #[test]
+     fn indexing() {
+         let mut storage = Storage::<char>::with_capacity(3, 1);
 diff --git a/alacritty_terminal/src/term/cell.rs b/alacritty_terminal/src/term/cell.rs
 index 484eabe..e3b299c 100644
 --- a/alacritty_terminal/src/term/cell.rs
@@ -492,7 +891,7 @@ index 484eabe..e3b299c 100644
      fn cell_size_is_below_cap() {
          // Expected cell size on 64-bit architectures.
 diff --git a/alacritty_terminal/src/term/mod.rs b/alacritty_terminal/src/term/mod.rs
-index 8eb6797..8e33305 100644
+index 8eb6797..16a8688 100644
 --- a/alacritty_terminal/src/term/mod.rs
 +++ b/alacritty_terminal/src/term/mod.rs
 @@ -1,23 +1,35 @@
@@ -506,7 +905,7 @@ index 8eb6797..8e33305 100644
 +// keeps the UTF-8 (1005) and SGR (1006) mouse encodings independent, and
 +// bounds the storage one terminal's cell extras (combining characters,
 +// underline colors, hyperlinks) take, and sizes emoji variation sequences
-+// using Ghostty's rule. See vendor/README.md in the Farhelm
++// using Ghostty's rule. Keeps budgeted history immutable. See vendor/README.md in the Farhelm
 +// repository.
 +
  //! Exports the `Term` type which is a high-level API for the Grid.
@@ -873,7 +1272,7 @@ index 8eb6797..8e33305 100644
      /// Insert a linebreak at the current cursor position.
      #[inline]
      fn wrapline(&mut self)
-@@ -998,7 +1307,9 @@ impl<T> Term<T> {
+@@ -998,11 +1307,13 @@ impl<T> Term<T> {
              if wide && point.column < self.last_column() {
                  self.grid[point.line][point.column + 1].flags.remove(Flags::WIDE_CHAR_SPACER);
              } else if point.column > 0 {
@@ -884,6 +1283,11 @@ index 8eb6797..8e33305 100644
              }
  
              // Remove leading spacers.
+-            if point.column <= 1 && point.line != self.topmost_line() {
++            if point.column <= 1 && self.grid.can_edit_above(point.line) {
+                 let column = self.last_column();
+                 self.grid[point.line - 1i32][column].flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
+             }
 @@ -1017,6 +1328,36 @@ impl<T> Term<T> {
          cursor_cell.extra = extra;
      }

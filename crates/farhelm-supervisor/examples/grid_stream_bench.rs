@@ -203,6 +203,7 @@ fn generate(directory: &Path, workload: Workload) -> anyhow::Result<Input> {
         default_fg: None,
         default_bg: None,
         history_trimmed: false,
+        history_limited: false,
         exit: None,
     }))?;
     let screen: Vec<_> = (0..SCREEN_ROWS)
@@ -239,7 +240,7 @@ fn generate(directory: &Path, workload: Workload) -> anyhow::Result<Input> {
         for row in &rows {
             check_row(workload, row)?;
         }
-        for message in history_messages(first as u64, COLS, &rows) {
+        for message in history_messages(0, first as u64, COLS, &rows) {
             stream.send(message)?;
         }
         emitted += rows.len();

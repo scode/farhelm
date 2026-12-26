@@ -44,7 +44,8 @@ pub(super) fn encode(message: &GridOutput) -> Result<Option<Vec<u8>>, GridError>
                     .sum::<usize>()
         }
         GridOutput::History { rows, links, .. } => {
-            18 + links.iter().map(Link::binary_len).sum::<usize>()
+            GRID_HISTORY_HEADER_BYTES
+                + links.iter().map(Link::binary_len).sum::<usize>()
                 + rows.iter().map(|row| 4 + row.binary_len()).sum::<usize>()
         }
         GridOutput::Frame { .. } => 21,
@@ -65,12 +66,14 @@ pub(super) fn encode(message: &GridOutput) -> Result<Option<Vec<u8>>, GridError>
         GridOutput::History {
             first,
             cols,
+            oldest,
             rows,
             links,
         } => {
             out.extend_from_slice(&[0, HISTORY]);
             out.extend_from_slice(&first.to_le_bytes());
             out.extend_from_slice(&cols.to_le_bytes());
+            out.extend_from_slice(&oldest.to_le_bytes());
             write_links(&mut out, links);
             out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
             for row in rows {
@@ -383,6 +386,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<GridOutput, GridError> {
             if !(1..=GRID_MAX_DIMENSION).contains(&cols) {
                 return Err(bound!("binary history cols {cols} is outside grid bounds"));
             }
+            let oldest = input.counter()?;
+            if oldest > first {
+                return Err(bound!("binary history oldest line exceeds first line"));
+            }
             let links = input.links()?;
             let count = input.count(7)?;
             if first + count as u64 > GRID_MAX_LINE_NUMBER + 1 {
@@ -395,6 +402,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<GridOutput, GridError> {
             GridOutput::History {
                 first,
                 cols,
+                oldest,
                 rows,
                 links,
             }

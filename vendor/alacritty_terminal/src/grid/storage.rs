@@ -1,3 +1,6 @@
+// Modified for Farhelm: retain spare slots across multi-row evictions.
+// See vendor/README.md in the Farhelm repository.
+
 use std::cmp::max;
 use std::mem;
 use std::mem::MaybeUninit;
@@ -109,7 +112,11 @@ impl<T> Storage<T> {
 
         // Free memory.
         if self.inner.len() > self.len + MAX_CACHE_SIZE {
-            self.truncate();
+            // Farhelm patch: a short line can displace two wrapped rows on every
+            // scroll. Releasing all slots would allocate and free a thousand more
+            // on the next scroll. Keep half without exceeding the restore allowance.
+            self.rezero();
+            self.inner.truncate(self.len + MAX_CACHE_SIZE / 2);
         }
     }
 
@@ -297,6 +304,23 @@ mod tests {
         assert_eq!(storage.len, 3);
         assert_eq!(storage.zero, 0);
         assert_eq!(storage.visible_lines, 3);
+    }
+
+    /// Replacing two rows with one repeatedly should reuse the first batch of
+    /// spare slots, even when starting with no slack immediately after reflow.
+    #[test]
+    fn multi_row_evictions_reuse_spare_slots() {
+        let mut storage = Storage::<char>::with_capacity(1, 1);
+        storage.initialize(MAX_CACHE_SIZE, 1);
+        storage.initialize(1, 1);
+        storage.shrink_lines(2);
+        let slots = storage.inner.len();
+        assert!(slots > storage.len());
+        for _ in 0..100 {
+            storage.initialize(1, 1);
+            storage.shrink_lines(2);
+            assert_eq!(storage.inner.len(), slots);
+        }
     }
 
     #[test]

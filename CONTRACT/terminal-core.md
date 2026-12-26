@@ -103,16 +103,17 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-XSEK7: Every terminal runs in its own terminal host process on the host, and a directly integrated agent in an agent
   host of its own; either keeps its program running across supervisor restarts and updates, and its session keeps its
   state.
-- R-1S5V7: A terminal keeps its scrollback (to the floor) across supervisor restarts, updates and client disconnects,
-  except for the losses of R-GMR3K, R-K2MDD, R-VFYDK and R-MJMRJ; its terminal host holds output, in memory only and up
-  to a bound, while no supervisor reads it.
+- R-1S5V7: A terminal keeps scrollback up to the content budget across supervisor restarts, updates and client
+  disconnects, except for the losses of R-GMR3K, R-K2MDD, R-VFYDK and R-MJMRJ. Show when an update drops older output
+  beyond the budget. While no supervisor reads it, the terminal host holds bounded output in memory only.
 - R-6F2BJ: An attaching or reconnecting viewer gets the current screen, then the whole scrollback once (oldest first),
   then only changes: the current screen and appended lines.
 - R-DQE5Y: Scrollback stays while a full-screen program shows and after it exits, but cannot be scrolled to while a
   running program shows its full-screen display; how the program ended shows below the last row; otherwise every
   retained line and the lost-output notice can be scrolled to.
-- R-1Q9ZE: When scrollback changes in a way an append can't show, the viewer gets the whole scrollback again once the
-  change settles, not at every step of a resize drag.
+- R-1Q9ZE: Changing width, height or font size alone never evicts history, including in hidden tabs. Show when new
+  output displaces older content. When an append cannot show a change, resend all retained history once it settles, not
+  at every step of a resize drag.
 
 **Gaps in a terminal's output**
 
@@ -484,11 +485,16 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_
 
 ### R-1S5V7: Scrollback across restarts and updates
 
-The floor is R-KXZG3's: the current screen plus 10,000 lines. The terminal host holds the program's output while no
-supervisor reads it, up to the bound of R-Z3D04, and the next supervisor rebuilds the terminal from it. That output is
-held in memory only, never on disk.
+The replay floor is the current screen and the history within R-KXZG3's content budget. The number of lines that fit
+varies with their contents. On upgrade, the same budget applies to previously retained history. If it no longer fits,
+show that earlier output was lost even when no new output arrived.
+
+The terminal host holds the program's output while no supervisor reads it, up to the bound of R-Z3D04, and the next
+supervisor rebuilds the terminal from it. That output is held in memory only, never on disk.
 
 enforced_by: test:crates/farhelm/tests/terminal_host_runtime.rs::a_recovered_runtime_rebuilds_the_screen,
+test:crates/farhelm-terminal-emulator/tests/snapshot.rs::an_upgrade_keeps_all_the_short_lines_that_fit,
+test:crates/farhelm-terminal-emulator/tests/snapshot.rs::an_upgrade_counts_the_fixed_up_history_and_marks_loss,
 test:crates/farhelm/tests/e2e/host_restarts.rs::a_crash_recovers_a_host_terminal_from_its_snapshot_and_tail, review
 
 ### R-6F2BJ: What a viewer is sent
@@ -510,11 +516,13 @@ test:crates/gui/farhelm-grid-model/tests/model.rs::lifted_rows_leave_the_oldest_
 
 ### R-1Q9ZE: Sending the scrollback again
 
-Such changes: a resize rewraps it, the program erases it or redefines one of the terminal's palette colors, or lines the
-viewer was still owed fell off the scrollback's far end. A window dragged to a new size sends the scrollback once, or
-for a long drag once during it and once when it stops.
+The viewer drops the same oldest rows as the host when output displaces them. It can do this on an append. It needs the
+whole history again when a resize rewraps it, the program erases it or redefines one of the terminal's palette colors,
+or lines the viewer was still owed fell off the scrollback's far end. A window dragged to a new size sends the
+scrollback once, or for a long drag once during it and once when it stops.
 
-enforced_by:
+enforced_by: test:crates/farhelm-supervisor/src/grid_output/tests.rs::a_resize_preserves_history_across_reattachment,
+test:crates/farhelm-supervisor/src/grid_output/tests.rs::a_partial_append_drops_only_the_evicted_prefix,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_resize_drag_resets_history_once_it_settles,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::eviction_at_the_cap_resets_the_viewers_history,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_erasure_and_a_restore_reset_the_viewers_history,

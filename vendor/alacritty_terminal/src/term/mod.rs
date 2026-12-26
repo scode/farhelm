@@ -8,7 +8,7 @@
 // keeps the UTF-8 (1005) and SGR (1006) mouse encodings independent, and
 // bounds the storage one terminal's cell extras (combining characters,
 // underline colors, hyperlinks) take, and sizes emoji variation sequences
-// using Ghostty's rule. See vendor/README.md in the Farhelm
+// using Ghostty's rule. Keeps budgeted history immutable. See vendor/README.md in the Farhelm
 // repository.
 
 //! Exports the `Term` type which is a high-level API for the Grid.
@@ -1313,7 +1313,7 @@ impl<T> Term<T> {
             }
 
             // Remove leading spacers.
-            if point.column <= 1 && point.line != self.topmost_line() {
+            if point.column <= 1 && self.grid.can_edit_above(point.line) {
                 let column = self.last_column();
                 self.grid[point.line - 1i32][column].flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
             }

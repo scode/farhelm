@@ -69,10 +69,6 @@ consequences.
   digit, an arrow or Shift+Backspace ends the sequence without a word; that key, the rest of the typing and Enter go to
   the agent in the open terminal.
 
-- [`narrowing-window-deletes-old-history.md`](narrowing-window-deletes-old-history.md) — In a terminal with a nearly
-  full history of long lines, narrowing the window or enlarging the text deletes the oldest lines for good. Going back
-  does not restore them, and nothing says so.
-
 - [`resize-cuts-ended-agents-screen.md`](resize-cuts-ended-agents-screen.md) — After a full-screen agent dies without
   leaving full screen, narrowing the window or enlarging the text cuts off the right side of its last screen for good,
   though that screen is the only copy of its last words.

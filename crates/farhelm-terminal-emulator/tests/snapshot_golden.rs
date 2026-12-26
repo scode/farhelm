@@ -1,5 +1,5 @@
-//! Golden fixtures of snapshot format version 1: blobs made from scripted
-//! terminal states, checked in under `tests/fixtures/snapshots/v1/` as hex
+//! Golden snapshots made from scripted terminal states, checked in
+//! under `tests/fixtures/snapshots/v<N>/` as hex
 //! text (`<name>.hex`, sixteen bytes a line, like the terminal host's protocol
 //! fixtures) beside a description of the state each restores to
 //! (`<name>.state.txt`, from `common::describe`).
@@ -41,12 +41,12 @@ use farhelm_terminal_emulator::alacritty_terminal::term::TermMode;
 use farhelm_terminal_emulator::alacritty_terminal::term::cell::Flags;
 use farhelm_terminal_emulator::{Collected, Emulator, FeedMode, Size, Snapshot, WidthTable};
 
-/// Where version 1's fixtures live.
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/snapshots/v1")
+/// Each version has its own permanent directory, even when it shares a body.
+fn fixtures(version: u16) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/snapshots/v{version}"))
 }
 
-/// Where in a version 1 blob the width table (Unicode version and
+/// Where in either version the width table (Unicode version and
 /// fingerprint) sits: after the magic (4), version (2), flags (1), columns
 /// and lines (2 + 2), history (4) and trimmed count (4).
 const WIDTH_TABLE: std::ops::Range<usize> = 19..30;
@@ -71,6 +71,8 @@ enum Step {
 enum Take {
     /// `Emulator::snapshot` with the host's limit.
     Full,
+    /// A full version 2 snapshot with the given history budget.
+    Budgeted(usize),
     /// `Emulator::snapshot` with a small limit, to trim.
     Limited(usize),
     /// `Emulator::history_seed`.
@@ -87,6 +89,17 @@ struct Script {
     lines: u16,
     steps: &'static [Step],
     take: Take,
+}
+
+impl Script {
+    /// A script keeps targeting its original writer as new formats arrive.
+    fn path(&self) -> PathBuf {
+        let version = match self.take {
+            Take::Budgeted(_) => 2,
+            Take::Full | Take::Limited(_) | Take::Seed | Take::LimitedSeed(_) => 1,
+        };
+        fixtures(version).join(format!("{}.hex", self.name))
+    }
 }
 
 use Step::{Feed, FeedBytes, FeedMade, LegacyMade, LegacyStream, Resize};
@@ -125,6 +138,30 @@ fn saved_titles() -> String {
 /// zero-width, and as a fixup), the title-first size cuts, the trimmed and
 /// dropped flags, and both whole and trimmed seeds.
 const SCRIPTS: &[Script] = &[
+    // One extra line before the short-lines script must change only the version 2
+    // loss flag. The retained text and the rest of the state are identical.
+    Script {
+        name: "limited",
+        columns: 12,
+        lines: 4,
+        steps: &[
+            Feed("old\r\nitem 1\r\nitem 2\r\nitem 3\r\nitem 4\r\nitem 5\r\nitem 6\r\n"),
+            Feed("this line wraps across two rows\r\n"),
+            Feed("last x\x1b[2b"),
+        ],
+        take: Take::Budgeted(6),
+    },
+    Script {
+        name: "short-lines",
+        columns: 12,
+        lines: 4,
+        steps: &[
+            Feed("item 1\r\nitem 2\r\nitem 3\r\nitem 4\r\nitem 5\r\nitem 6\r\n"),
+            Feed("this line wraps across two rows\r\n"),
+            Feed("last x\x1b[2b"),
+        ],
+        take: Take::Budgeted(6),
+    },
     Script {
         name: "history",
         columns: 12,
@@ -481,13 +518,14 @@ fn legacy_stream(columns: u16, lines: u16, stream: &str) -> Emulator {
 /// Run a script and take its snapshot. Ordinary feeds are live and ask
 /// nothing; explicit legacy seeds retain states live input no longer makes.
 fn run(script: &Script) -> (Emulator, Snapshot) {
-    let mut emulator = Emulator::new(
-        Size {
-            columns: script.columns,
-            lines: script.lines,
-        },
-        1000,
-    );
+    let size = Size {
+        columns: script.columns,
+        lines: script.lines,
+    };
+    let mut emulator = match script.take {
+        Take::Budgeted(lines) => Emulator::with_content_budget(size, lines),
+        _ => Emulator::new(size, 1000),
+    };
     for step in script.steps {
         match *step {
             LegacyStream(stream) => {
@@ -525,7 +563,7 @@ fn run(script: &Script) -> (Emulator, Snapshot) {
         }
     }
     let snapshot = match script.take {
-        Take::Full => emulator.snapshot(16 * 1024 * 1024),
+        Take::Full | Take::Budgeted(_) => emulator.snapshot(16 * 1024 * 1024),
         Take::Limited(max) => emulator.snapshot(max),
         Take::Seed => Ok(emulator.history_seed(16 * 1024 * 1024)),
         Take::LimitedSeed(max) => Ok(emulator.history_seed(max)),
@@ -573,7 +611,7 @@ fn read_blob(path: &Path) -> Vec<u8> {
         .collect()
 }
 
-/// Every version 1 blob in the fixture directory restores to the state
+/// Every blob in each version's fixture directory restores to the state
 /// described beside it.
 ///
 /// Why: this is "formats are forever": a blob a host may still hold must
@@ -583,7 +621,10 @@ fn read_blob(path: &Path) -> Vec<u8> {
 #[test]
 fn golden_blobs_restore_to_their_recorded_state() {
     let mut checked = 0;
-    for entry in std::fs::read_dir(fixtures()).expect("the fixture directory") {
+    for entry in [1, 2]
+        .into_iter()
+        .flat_map(|version| std::fs::read_dir(fixtures(version)).expect("the fixture directory"))
+    {
         let path = entry.expect("a fixture entry").path();
         if path.extension().is_some_and(|extension| extension == "hex") {
             let expected = String::from_utf8(read(&path.with_extension("state.txt"))).unwrap();
@@ -607,7 +648,7 @@ fn golden_blobs_restore_to_their_recorded_state() {
 #[test]
 fn scripts_still_encode_to_their_golden_blobs() {
     for script in SCRIPTS {
-        let path = fixtures().join(format!("{}.hex", script.name));
+        let path = script.path();
         let mut golden = read_blob(&path);
         let (emulator, snapshot) = run(script);
         golden[WIDTH_TABLE].copy_from_slice(&snapshot.blob[WIDTH_TABLE]);
@@ -618,7 +659,7 @@ fn scripts_still_encode_to_their_golden_blobs() {
             snapshot.blob.escape_ascii(),
             golden.escape_ascii()
         );
-        if let Take::Full = script.take {
+        if let Take::Full | Take::Budgeted(_) = script.take {
             let expected = String::from_utf8(read(&path.with_extension("state.txt"))).unwrap();
             let live = format!("screens dropped false\n{}", describe(&emulator));
             assert!(
@@ -646,6 +687,18 @@ fn scripts_exercise_their_feature() {
         let (live, snapshot) = run(script);
         let restored = Emulator::restore(&snapshot.blob, 1000).unwrap();
         match script.name {
+            "limited" => {
+                assert!(live.history_limited());
+                assert!(restored.emulator.history_limited());
+                assert_eq!(snapshot.dropped_history_lines, 0);
+            }
+            "short-lines" => {
+                // All six ordinary lines fit the budget exactly.
+                assert_eq!(live.term().grid().history_size(), 6);
+                let restored = Emulator::restore(&snapshot.blob, 6).unwrap().emulator;
+                assert_eq!(restored.term().grid().history_size(), 6);
+                assert!(!restored.history_trimmed());
+            }
             "trimmed-history" => {
                 assert!(snapshot.dropped_history_lines > 0);
                 assert!(!snapshot.dropped_screens);
@@ -854,9 +907,9 @@ fn scripts_exercise_their_feature() {
 #[test]
 #[ignore = "writes fixtures; run by hand for a new script"]
 fn write_missing_golden_fixtures() {
-    std::fs::create_dir_all(fixtures()).unwrap();
     for script in SCRIPTS {
-        let path = fixtures().join(format!("{}.hex", script.name));
+        let path = script.path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         if path.exists() {
             continue;
         }

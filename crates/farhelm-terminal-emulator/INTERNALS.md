@@ -51,7 +51,7 @@ test:tests/snapshot_golden.rs::scripts_still_encode_to_their_golden_blobs, revie
 
 Replaying with the rule and its changed REP policy off preserves the layout and repetition state old streams described.
 Widened and narrowed cells travel in the existing cell fixups; the encoder's bytes and the per-character width
-fingerprint stay unchanged.
+fingerprint stay unchanged. Version 2 uses the same width and REP rules during replay.
 
 Why: it preserves the layout and repetition state old streams described.
 
@@ -62,7 +62,7 @@ test:vendor/alacritty_terminal/src/term/mod.rs::emoji_selector_legacy_switch_and
 ### R-VT1NV: Checking a stream before replay
 
 The work is counted with grid-wide operations and scrolls. This is how R-4QTDA's bound on work holds for a forged
-stream.
+stream. Both versions use the same stream grammar and work limit.
 
 enforced_by: test:tests/snapshot.rs::streams_with_sequences_version_1_never_writes_are_refused,
 test:tests/snapshot.rs::streams_that_would_take_too_much_work_are_refused,
@@ -74,7 +74,7 @@ The limits are in `src/snapshot/v1/mod.rs`, "Layout" and "Reading"; where "Readi
 make, it means only the cases it lists. The reader does not check whether live output could store the characters it
 reads or combine the flags. A corrupt or forged blob with such a cell is therefore restored instead of costing R-4QTDA's
 typed error, and the emulator must survive it. Farhelm writes no such cell, and version 1's reading rules are frozen
-(R-N3SAM).
+(R-N3SAM). Version 2 uses the same fixup limits.
 
 enforced_by: test:tests/snapshot.rs::fixups_at_version_1_s_limits_restore_whole,
 test:tests/snapshot.rs::malformed_v1_blobs_are_refused, test:tests/snapshot_fuzz.rs::crafted_fixup_blobs_never_panic

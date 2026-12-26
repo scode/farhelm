@@ -73,8 +73,11 @@ pub struct Emulator {
     /// for DECRQM 2026 (see `QueryHandler::sync_open`). Always false when the
     /// emulator is clean, so a snapshot need not record it.
     pub(crate) sync_open: bool,
-    /// The most lines of history this emulator keeps, as created.
+    /// Ordinary 200-column lines for hosts, literal rows for the V1 paint pass.
     pub(crate) scrollback_lines: usize,
+    /// A checkpoint must distinguish rows moved off screen by resize from V1 history
+    /// that has never been subject to the content limit.
+    content_budget: bool,
     /// Set when this emulator was restored from a snapshot whose history had
     /// been cut short to fit the size limit; see
     /// [`Emulator::history_trimmed`].
@@ -106,6 +109,42 @@ fn config(scrollback_lines: usize) -> Config {
 }
 
 impl Emulator {
+    /// A terminal host budgets logical content. Resizing can temporarily move part of a full
+    /// screen into an already full history, so only a scroll caused by output enforces the limit.
+    /// The primary grid owns the accounting even when a full-screen application hides it.
+    pub fn with_content_budget(size: Size, lines: usize) -> Self {
+        let mut emulator = Self::new(size, lines);
+        emulator.enable_content_budget(lines, false, false);
+        emulator
+    }
+
+    /// Install the policy after any snapshot fixups have restored wrap flags and styled cells.
+    /// Old snapshots need a one-time trim. A zero allowance keeps history disabled.
+    pub(crate) fn enable_content_budget(&mut self, lines: usize, resized: bool, evicted: bool) {
+        self.content_budget = true;
+        self.scrollback_lines = lines;
+        let primary = if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            self.term.inactive_grid_mut()
+        } else {
+            self.term.grid_mut()
+        };
+        if lines == 0 {
+            primary.update_history(0);
+        } else {
+            const ORDINARY: usize = 200;
+            // A previous viewport can contribute at most 1,000 rows of 1,000 cells
+            // at the grid protocol's largest geometry. Never give an untrusted
+            // checkpoint unlimited credit for blank lines that could later widen.
+            let surplus = if resized { 1_000_000 } else { 0 };
+            primary.set_history_budget(lines.saturating_mul(ORDINARY), ORDINARY, surplus, evicted);
+        }
+    }
+
+    /// Only content-budget checkpoints can legitimately restore a resize surplus.
+    pub(crate) fn uses_content_budget(&self) -> bool {
+        self.content_budget
+    }
+
     /// An emulator in the state of a fresh terminal of `size`, keeping up to
     /// `scrollback_lines` lines of history above the screen.
     ///
@@ -126,6 +165,7 @@ impl Emulator {
             listener,
             sync_open: false,
             scrollback_lines,
+            content_budget: false,
             trimmed: None,
         }
     }
@@ -325,33 +365,36 @@ impl Emulator {
         self.parser.preceding_char()
     }
 
-    /// Whether this terminal's history is shorter than it should be because a
-    /// snapshot it was restored from had to drop its oldest lines to fit the
-    /// host's size limit (`snapshot` module docs, "Size"), so that the viewer
-    /// can say history was trimmed.
-    ///
-    /// It stays true across further snapshots and restores, and turns false
-    /// once the loss no longer shows: when the program clears its history
-    /// (`CSI 3 J`, a full reset), or once as many lines as the history held
-    /// when it was trimmed have entered it since, counted across restores,
-    /// which would have pushed the lost lines out anyway. A Restart seed made
-    /// from more lines than the scrollback holds is trimmed the same way.
+    /// The viewer needs a notice for either kind of loss. Reaching the content limit
+    /// leaves a boundary until the program clears history. An incomplete checkpoint
+    /// needs its own explanation only until those missing lines would have aged out.
     pub fn history_trimmed(&self) -> bool {
-        self.trim_remaining().is_some()
+        self.primary_grid().history_evicted() || self.trim_remaining().is_some()
     }
 
-    /// While [`Emulator::history_trimmed`], how many more lines must enter
-    /// history before it no longer is; `None` when it is not trimmed. A
-    /// snapshot carries this count, so it goes on counting down across
-    /// restores.
+    /// Reaching the content limit and restoring a lossy checkpoint occupy the same notice
+    /// row but have different explanations.
+    pub fn history_limited(&self) -> bool {
+        self.primary_grid().history_evicted() && self.trim_remaining().is_none()
+    }
+
+    /// How much of the checkpoint countdown is left. Narrow rows can use up
+    /// the count while the oldest line still fits. Keep the last tick until
+    /// actual output displaces it, even across another checkpoint.
     pub fn trim_remaining(&self) -> Option<u64> {
-        let mark = self.trimmed?;
         let primary = self.primary_grid();
+        let mark = self.trimmed?;
         let scrolled = primary
             .lines_scrolled_into_history()
             .saturating_sub(mark.lines_scrolled);
-        (primary.history_clears() == mark.history_clears && scrolled < mark.remaining)
-            .then(|| mark.remaining - scrolled)
+        if primary.history_clears() != mark.history_clears {
+            return None;
+        }
+        let left = mark.remaining.saturating_sub(scrolled);
+        if self.uses_content_budget() && self.scrollback_lines > 0 && !primary.history_evicted() {
+            return Some(left.max(1));
+        }
+        (left > 0).then_some(left)
     }
 
     /// Mark this emulator's history trimmed until `remaining` more lines have

@@ -6,10 +6,10 @@ patch file together.
 
 The supervisor's terminal emulator (`crates/farhelm-terminal-emulator/`) runs on `alacritty_terminal` 0.26.0 and its
 parser `vte` 0.15.0. Both are used as published on crates.io except for a few small patches: accessors that snapshot and
-restore need, caps on what hostile program output can make them store, two history counters for the grid stream, one
-more query for the handler to answer, ten bug fixes, emoji variation widths following Ghostty, and one mode change (the
-UTF-8 and SGR mouse encodings as separate modes, which upstream, like xterm, makes exclusive). The root `Cargo.toml`
-swaps these trees in for the crates.io versions with `[patch.crates-io]`.
+restore need, caps on what hostile program output can make them store, a history budget and counters for the grid
+stream, one more query for the handler to answer, ten bug fixes, emoji variation widths following Ghostty, and one mode
+change (the UTF-8 and SGR mouse encodings as separate modes, which upstream, like xterm, makes exclusive). The root
+`Cargo.toml` swaps these trees in for the crates.io versions with `[patch.crates-io]`.
 
 The GPUI crates and the gpui-agent automation bridge, which the desktop GUI builds on, are vendored here too and have
 their own section at the end, [GPUI](#gpui). Everything else in this file is about the two terminal crates.
@@ -547,8 +547,8 @@ records" after the records).
   Neither decreases. Both fields are skipped by serde and left out of `PartialEq`.
 - Why Farhelm needs it: the grid stream sends scrollback to viewers as appended ranges.
 - Upstream code: `alacritty_terminal/src/grid/mod.rs`, `Grid::scroll_up` and `Grid::clear_history`.
-- Patch hunks (`alacritty_terminal`): every hunk of `grid/mod.rs` (`@@ -135,6 +139,20 @@`, `@@ -147,9 +165,44 @@`,
-  `@@ -270,6 +323,11 @@`, `@@ -381,6 +439,9 @@`); the tests in `term/mod.rs` `@@ -3299,4 +3835,1087 @@`.
+- Patch hunks (`alacritty_terminal`): `grid/mod.rs` `@@ -135,6 +198,30 @@`, `@@ -147,9 +234,99 @@`,
+  `@@ -270,6 +447,11 @@`, `@@ -381,6 +574,15 @@`. The tests in `term/mod.rs` `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::history_counters`, `term::tests::history_counters_clear_and_reset` (vendored).
 - Upstream status: not yet reported. Upstreamable as is: additive. Checked against alacritty `aecf0f6` on 2026-11-03:
   still missing.
@@ -590,7 +590,7 @@ records" after the records).
   its spacer loses its spacer flag, so the reflow advances.
 - Why Farhelm needs it: a viewer can resize a terminal to one column while it shows wide text.
 - Upstream code: `alacritty_terminal/src/grid/resize.rs`, `Grid::shrink_columns`.
-- Patch hunks (`alacritty_terminal`): `grid/resize.rs` `@@ -286,6 +289,17 @@`; the test in `term/mod.rs`
+- Patch hunks (`alacritty_terminal`): `grid/resize.rs` `@@ -280,12 +315,29 @@`; the test in `term/mod.rs`
   `@@ -3299,4 +3835,1087 @@`, shared with the previous record.
 - Tests: `term::tests::a_one_column_grid_drops_wide_characters` (vendored, its resize half, on a timed thread);
   `resizing_to_one_column_with_wide_characters` and `narrow_terminals_survive_any_output` (`tests/narrow.rs`, each
@@ -957,7 +957,7 @@ records" after the records).
   `@@ -93,7 +292,7 @@` (`HyperlinkInner`'s charge), `@@ -126,6 +325,10 @@` (`CellExtra`'s charge), and the URI capacity
   test in `@@ -297,6 +511,21 @@`; in `term/mod.rs`, `@@ -1,23 +1,35 @@` (the import), `@@ -41,6 +53,63 @@`, its
   `MAX_EXTRA_STORAGE_BYTES`, `CELL_EXTRA_COST` and `HYPERLINK_COST`, `@@ -327,6 +396,14 @@` and `@@ -441,15 +518,18 @@`
-  (the field), `@@ -953,6 +1033,235 @@`, its last accessor, `extra_storage()`, `@@ -998,7 +1307,9 @@`
+  (the field), `@@ -953,6 +1033,235 @@`, its last accessor, `extra_storage()`, `@@ -998,11 +1307,13 @@`
   (`write_at_cursor`), `@@ -1080,7 +1543,17 @@`, its `push_zerowidth` change, `@@ -1873,7 +2369,26 @@`, its last two
   statements, `@@ -1881,15 +2396,19 @@` (`terminal_attribute`); the tests in `@@ -3299,4 +3835,1087 @@`.
   `ExtraStorage`'s setters also return early when nothing changes, the same check as the next record's, at this layer.
@@ -1027,7 +1027,7 @@ records" after the records).
 - Why Farhelm needs it: correct screens, and because a snapshot cannot reproduce a row's `occ`, the stale colors made a
   restored terminal differ from the original after the next clear (the snapshot round-trip test found it).
 - Upstream code: `alacritty_terminal/src/grid/row.rs`, `Row::grow`.
-- Patch hunks (`alacritty_terminal`): `grid/row.rs` `@@ -62,6 +65,14 @@`; the test in `term/mod.rs`
+- Patch hunks (`alacritty_terminal`): `grid/row.rs` `@@ -62,6 +94,15 @@`; the test in `term/mod.rs`
   `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::clearing_after_a_resize_clears_every_cell` (vendored; fails without the fix).
 - Upstream status: not yet reported. Upstreamable as is. Checked against alacritty `aecf0f6` on 2026-11-03: still
@@ -1129,14 +1129,51 @@ one record (and every file's header hunk to all of that file's records).
 - `term/cell.rs`: the extra storage's setters make the same unchanged-value check as `Cell`'s setters (the record on
   leaving a cell's extra alone), at their own layer; each upstream change carries its own.
 
+### History budget
+
+Upstream limits the number of display rows. With a one-row screen and two rows of history, print
+`abcdef CR LF ghijkl CR LF` at six columns and narrow to three. Four rows now hold the same text. A two-row cap loses
+the first line. The supervisor opts the primary grid into a content budget so a resize keeps both lines.
+
+`Grid::set_history_budget` charges a logical line for its cells, with a minimum of 200 even for a blank line. A wrapped
+row counts in full except for padding before a wide character. A final row counts through its last occupied cell. The
+supervisor allows 2,400,000 cells. Each scroll updates the two ends of a queue of line lengths and removes the oldest
+display rows needed to fit. A resize rebuilds the lengths without evicting anything. Rows release spare capacity after
+splitting or joining so the grid doesn't keep the allocations for earlier widths.
+
+Version 1 checkpoints pay the new limit on upgrade. Version 2 can also hold content moved from the screen during a
+resize. The reader allows up to one maximum viewport for that surplus until the next output scroll.
+
+A 200-column line at 199 columns needs a second row for one cell. Allocating 199 cells for that row would almost double
+the memory needed for an ordinary history. Budgeted history keeps a single default cell for an entire default suffix.
+Tabs, colors and linked spaces survive. Single-column reads see the omitted blanks, and slices and iteration cover the
+stored prefix. The grid expands a row before editing it, including when the ring reuses a slot. Overwriting a wide
+character at the top of the screen leaves history alone because viewers can already have those rows.
+
+A restore compacts rows as it paints them, before applying cell fixups. Otherwise it would briefly allocate all the
+padding again. When output displaces several rows at once, the ring keeps half its spare slots after crossing the cache
+limit. Discarding all of them could force the very next scroll to allocate another thousand rows.
+
+The supervisor opts into this policy. See the emulator's `tests/history.rs`, `tests/snapshot.rs` and `tests/memory.rs`.
+The patch shares the counter fields, initialization and clear hunks above. Remaining hunks follow.
+
+- `grid/mod.rs` `@@ -19,6 +23,65 @@`, `@@ -293,6 +475,15 @@`, `@@ -302,6 +493,8 @@`.
+- `grid/resize.rs` `@@ -19,6 +22,12 @@`, `@@ -26,13 +35,24 @@`, `@@ -98,7 +118,8 @@`, `@@ -128,6 +149,10 @@`,
+  `@@ -206,6 +231,9 @@`, `@@ -232,6 +260,10 @@`, `@@ -242,7 +274,8 @@`, `@@ -256,6 +289,8 @@`, `@@ -280,12 +315,29 @@`
+  (before the one-column fix).
+- `grid/row.rs` `@@ -17,7 +20,9 @@`, `@@ -55,6 +60,33 @@`, `@@ -62,6 +94,15 @@` (reserve after the row growth fix),
+  `@@ -78,6 +119,9 @@`, `@@ -139,6 +183,8 @@`, `@@ -195,6 +241,10 @@`.
+- `grid/storage.rs` `@@ -109,7 +112,11 @@` and its cache test `@@ -299,6 +306,23 @@`.
+- `term/mod.rs` `@@ -998,11 +1307,13 @@` (the check before removing a leading spacer, next to the extra storage fix).
+
 ### History counters
 
 The grid stream sends scrollback to viewers as appended ranges and needs to know how many lines entered history since it
-last looked. `Grid::lines_scrolled_into_history()` counts every line that scrolls off the top of a grid that has history
-(so never on the alternate screen), and keeps counting once history is full. `Grid::history_clears()` counts history
-being erased, which a program does on its own with `CSI 3 J` or a full reset. Neither ever decreases. They do not
-describe a resize or reflow, which the embedder starts itself and has to treat as a change of shape. Both fields are
-skipped by serde and left out of `Grid`'s `PartialEq`, so serialized grids and grid comparisons are unchanged.
+last looked. `Grid::lines_scrolled_into_history()` counts lines scrolled by output on a grid with history (also by
+resize in row-limited mode), and keeps counting once history is full. `Grid::history_clears()` counts history being
+erased, which a program does on its own with `CSI 3 J` or a full reset. Neither ever decreases. They do not describe a
+resize or reflow, which the embedder starts itself and has to treat as a change of shape. Both fields are skipped by
+serde and left out of `Grid`'s `PartialEq`, so serialized grids and grid comparisons are unchanged.
 
 ### Bug fixes
 
