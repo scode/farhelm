@@ -339,8 +339,8 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_i
 
 Scroll stops take the region role, the inset focus ring and the scroll keys (unmodified Up, Down, Page Up, Page Down,
 Space, Home and End). The one exception to the role is an upload strip, a terminal's (R-QGTVP) or a direct agent's
-(R-7Q1B1), which takes the status role: it is a live status, so a screen reader announces a failure as it arrives
-(R-R6TZG, R-EDBS2), and as a region it would be read only when the user went to it. A stop that scrolls sideways
+(R-7Q1B1), which takes the status role: it holds a status, and each failure line in it is announced as it arrives
+(R-R6TZG, R-EDBS2) by a live setting of its own, not by the role, which is silent. A stop that scrolls sideways
 (`scroll_stop_on_axis`, for a line too wide to show) also takes Left and Right, and its other scroll keys move it
 sideways. Only a reply table splits axes (`split_scroll_stop_on`). Unmodified Left and Right pan it and the other scroll
 keys scroll its transcript. While an open form (R-YC4WY) shows options, Up and Down move among them and Space picks one

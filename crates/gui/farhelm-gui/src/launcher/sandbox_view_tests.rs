@@ -16,6 +16,7 @@ use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
 use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, CollectionState, KeyedEntry,
 };
+use gpui::accesskit::Live;
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -1940,8 +1941,9 @@ fn preparing(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
 /// Preparing takes about a minute and follows a build the user may have just waited for, so the launch must say what it
 /// is doing and why, although a sandbox has no host to name (R-E733N, R-XVXMX). Specified: with a run on a host the
 /// fleet does not list, the pill's status is the step and its explanation. The step's message shows beside it, with a
-/// direction override escaped, as a label and not a status, and a new message leaves the status's name alone, so it is
-/// not announced again. The next step takes the explanation and message away and starts the seconds over.
+/// direction override escaped, as a label and not a status, and a new message leaves the status's name alone. The step
+/// and the explanation are each announced politely, the message is not, and a new one announces neither again. The next
+/// step takes the explanation and message away and starts the seconds over.
 #[gpui::test]
 fn the_pill_explains_a_sandboxs_preparation(cx: &mut TestAppContext) {
     let (mut helm, cx) = preparing(cx);
@@ -1963,7 +1965,15 @@ fn the_pill_explains_a_sandboxs_preparation(cx: &mut TestAppContext) {
             "Preparing snapshot: installing\u{202e}Farhelm (step 2 of 4)"
         ))
     );
-    assert!(!is_status(cx, "launch-progress-message"));
+    let said = |cx: &mut VisualTestContext| {
+        ["label", "explanation", "message"]
+            .map(|part| test_support::announced(cx, &format!("launch-progress-{part}")))
+    };
+    let polite = |words: &str| Some((words.to_owned(), Live::Polite));
+    let step = polite("Preparing ready for sessions…");
+    let first = [step, polite(EXPLANATION), None];
+    assert_eq!(said(cx), first);
+    let why = test_support::accessible_node(cx, "launch-progress-explanation");
     let seconds = |cx: &mut VisualTestContext, words: &str| {
         painted(&test_support::frame(cx))
             .iter()
@@ -1982,6 +1992,12 @@ fn the_pill_explains_a_sandboxs_preparation(cx: &mut TestAppContext) {
         ),
     );
     assert_eq!(name_of(cx, "launch-progress"), status);
+    assert_eq!(said(cx), first, "a new message");
+    let same = test_support::accessible_node(cx, "launch-progress-explanation");
+    assert_eq!(
+        same, why,
+        "the same words again on a new element would be read out again"
+    );
     assert_eq!(
         name_of(cx, "launch-progress-message").as_deref(),
         Some("Preparing snapshot: checking the result (step 3 of 4)")
@@ -1998,6 +2014,7 @@ fn the_pill_explains_a_sandboxs_preparation(cx: &mut TestAppContext) {
         name_of(cx, "launch-progress").as_deref(),
         Some("Creating a ready sandbox…")
     );
+    assert_eq!(said(cx), [polite("Creating a ready sandbox…"), None, None]);
     assert_eq!(name_of(cx, "launch-progress-message"), None);
     assert!(seconds(cx, "0 s"));
 }
@@ -2033,9 +2050,11 @@ fn the_pill_wraps_a_preparations_reason_instead_of_clipping_it() {
                 );
             }
             let lines = painted(&nodes);
-            let reason: Vec<&String> = lines
+            // Without the isolate around the whole reason, which opens on its first line and closes on its last.
+            let reason: Vec<&str> = lines
                 .iter()
-                .filter(|line| !line.is_empty() && EXPLANATION.contains(line.trim()))
+                .map(|line| line.trim_matches([' ', '\u{2066}', '\u{2069}']))
+                .filter(|line| !line.is_empty() && EXPLANATION.contains(line))
                 .collect();
             assert!(reason.len() > 1, "the reason wraps: {lines:?}");
             assert!(

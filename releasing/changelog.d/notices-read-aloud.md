@@ -13,4 +13,7 @@ as well, but may not be read out by itself.
 While you dictate, "Opening microphone…", "Listening — speak now", a microphone error and the hint on how to cancel are
 read out as they come.
 
+Several other messages were visible but never read out, and now are: the warning that switching agents changed the
+permissions, the reason Launch was refused, each step of a slow launch, and a file that couldn't be attached.
+
 Not tried with a real screen reader. Checked in the information that Farhelm gives to the system for one.

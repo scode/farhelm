@@ -15,9 +15,9 @@
 //! - **Captured words.** The progress pill names what the request names: the host and the name as they were at the
 //!   press, never the draft's later edits or a host renamed meanwhile (old `PendingLaunch::new`: "Later form edits or
 //!   host refreshes must not relabel an in-flight request").
-//! - **Counting without announcing.** The pill is a status named by its words alone ("Launching “name” on host…"), so a
-//!   screen reader says it once when it appears; the seconds beside it change every second without changing that name,
-//!   as the old pill hid its ticking line from assistive technology.
+//! - **Counting without announcing.** The pill is a status named by its words alone ("Launching “name” on host…").
+//!   A live setting on the words, not the role, has a screen reader say them once when they appear; the seconds beside
+//!   them change every second without changing them, as the old pill hid its ticking line from assistive technology.
 //! - **Time from the ticker.** The seconds are worked out from the ticker's wall clock while the pill renders, and the
 //!   pill holds the ticker's once-a-second clock to redraw, so tests move it with GPUI's simulated clock.
 //! - **An environment create's steps.** Once the helm has accepted a create in a new environment and named the run it
@@ -28,9 +28,9 @@
 //!   (R-XVXMX; the old `PendingLaunch::observe_stage`), which holds the run under its own host's id, so a sandbox with
 //!   no host to name shows the same. The words are the helm's and can carry a recipe's name or a build tool's output,
 //!   so they are drawn as host text.
-//! - **The message is outside the status.** The step and its explanation name the status, so each step is announced
-//!   once. The message can change many times a minute (a container build's output lines), and a status's children are
-//!   announced with it. It is a labelled line beside the status instead: there to read, never read out by itself.
+//! - **The message is outside the status.** The step and its explanation are announced once each, as two labels, so
+//!   that a new explanation does not repeat the step. The message can change many times a minute (a container build's
+//!   output lines). It is a labelled line beside the status instead: there to read, never read out by itself.
 //! - **Words wrap.** The explanation is a sentence or two, longer than the pill's width in most windows, and it is the
 //!   part the user is waiting to read. Nothing here clips it, so the text column has a width limit and wraps. Only the
 //!   message is limited, to [`MESSAGE_LINES`], since a build tool's line can be long and the next replaces it.
@@ -39,7 +39,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit::Live, div, px,
 };
 
 use farhelm_proto::provisioning::{ProvisioningView, StepStatus};
@@ -220,12 +220,13 @@ pub(crate) struct Report {
 impl Report {
     /// The pill, its spinner at `step`.
     pub(crate) fn draw(self, step: u8, palette: &theme::Palette) -> impl IntoElement + use<> {
+        let explanation = self
+            .explanation
+            .as_ref()
+            .map(|why| HostSentence::new("launch-progress-explanation").host(why));
         // The explanation is part of what the status says, as it is part of what it shows.
-        let name = match &self.explanation {
-            Some(why) => {
-                let why = HostSentence::new("launch-progress-explanation").host(why);
-                format!("{} {}", self.words.accessible_name(), why.accessible_name())
-            }
+        let name = match &explanation {
+            Some(why) => format!("{} {}", self.words.accessible_name(), why.accessible_name()),
             None => self.words.accessible_name().to_string(),
         };
         let quiet = theme::color(palette.fg_1);
@@ -238,11 +239,9 @@ impl Report {
             .flex_col()
             .gap(px(LINE_GAP))
             .min_w_0()
-            .child(self.words)
+            .child(self.words.announced(Live::Polite))
             .children(
-                self.explanation
-                    .as_ref()
-                    .map(|why| host_text::element(why).text_color(quiet)),
+                explanation.map(|why| div().text_color(quiet).child(why.announced(Live::Polite))),
             );
         let message = self.message.as_ref().map(|now| {
             let spoken = HostSentence::new("launch-progress-message-words").host(now);

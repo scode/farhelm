@@ -618,14 +618,15 @@ presented in view (R-K1HWE).
 
 The upload strip keeps to two lines' room between the transcript and the prompt area and scrolls past it. Its stop is
 named by every line it holds, under the status role rather than the region role other scroll stops take (R-2ZY9Q's
-exception), so a new failure is announced. It is a stop whenever it is drawn on a surface that is not inert, short
-content included, as the permission details are: whether it overflows is known only after layout, and a stop that came
-and went with the wrapping of its lines would move the Tab order under the user. Like the permission details, a press on
-it takes focus from the editor. Each line added scrolls it to its end, so the newest failure is in view when it arrives
-(R-EDBS2), even if the user had scrolled the strip back up, and even though that scrolls the `Attaching …` line, drawn
-first, out of view once the failures fill the slot; the older lines and that one stay one scroll key away and in the
-stop's name. While its lines overflow, a thumb at its right edge shows that there is more and where the visible part
-sits. An inert surface draws it as the same status without a stop (R-40VYY).
+exception). Each failure line is a polite live label of its own, so a new failure is announced; the `Attaching …` line
+is not. The strip is a stop whenever it is drawn on a surface that is not inert, short content included, as the
+permission details are: whether it overflows is known only after layout, and a stop that came and went with the wrapping
+of its lines would move the Tab order under the user. Like the permission details, a press on it takes focus from the
+editor. Each line added scrolls it to its end, so the newest failure is in view when it arrives (R-EDBS2), even if the
+user had scrolled the strip back up, and even though that scrolls the `Attaching …` line, drawn first, out of view once
+the failures fill the slot; the older lines and that one stay one scroll key away and in the stop's name. While its
+lines overflow, a thumb at its right edge shows that there is more and where the visible part sits. An inert surface
+draws it as the same status without a stop (R-40VYY).
 
 GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) passes any attachment
 and permission buttons in the tab order, then the "Permission details" stop when a request is pending, the voice

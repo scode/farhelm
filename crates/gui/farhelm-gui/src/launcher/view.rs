@@ -64,7 +64,7 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
     EntityId, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
-    Window, div, px, svg,
+    Window, accesskit::Live, div, px, svg,
 };
 
 use super::custom_registration::CustomRegistration;
@@ -3702,6 +3702,8 @@ impl Launcher {
 ///
 /// The sign and the words are one item, so that the button, which is taller than a line, is centered on both. The sign
 /// stays at the first line when the words wrap.
+///
+/// The words are announced when they appear or change, not when a press is refused again for the reason already shown.
 fn refusal_alert(
     id: &'static str,
     sentence: HostSentence,
@@ -3732,7 +3734,7 @@ fn refusal_alert(
                 .gap(px(8.))
                 .min_w_0()
                 .child(div().flex_none().child("⚠"))
-                .child(div().min_w_0().child(sentence)),
+                .child(div().min_w_0().child(sentence.announced(Live::Polite))),
         )
         .children(action)
         .into_any_element()

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
 use farhelm_proto::{LaunchHarness, LaunchPermission};
+use gpui::accesskit::Live;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
 
@@ -73,6 +74,9 @@ fn escalated(
 /// leaves it up, and Undo puts back the whole draft
 /// from before the switch (no agent, Guarded chosen) and goes on in the search box. Why: R-2456G, and the old "first
 /// harness escalation warns after Guarded chosen by ${source}" and "… escalation Undo restores the pre-switch draft".
+///
+/// The banner's words interrupt a screen reader, and a second warning's are a new element: the same words on the same
+/// element would be silent.
 #[gpui::test]
 fn an_escalating_switch_shows_the_banner_and_undo_restores_the_draft(cx: &mut TestAppContext) {
     let (_helm, cx) = escalated(cx);
@@ -83,6 +87,10 @@ fn an_escalating_switch_shows_the_banner_and_undo_restores_the_draft(cx: &mut Te
         Some(OPENCODE_FROM_GUARDED),
         "an edit leaves it up"
     );
+    const WORDS: &str = "launcher-escalation-words";
+    let interrupts = Some((OPENCODE_FROM_GUARDED.to_owned(), Live::Assertive));
+    assert_eq!(test_support::announced(cx, WORDS), interrupts);
+    let first = test_support::accessible_node(cx, WORDS);
     test_support::click(cx, "launcher-escalation-undo");
     let undone = draft(cx);
     assert_eq!(undone.agent.harness, None);
@@ -100,6 +108,8 @@ fn an_escalating_switch_shows_the_banner_and_undo_restores_the_draft(cx: &mut Te
     // Undo put back where the user's choice stood, so the same switch warns again.
     search(cx, "opencode");
     assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+    assert_eq!(test_support::announced(cx, WORDS), interrupts);
+    assert_ne!(test_support::accessible_node(cx, WORDS), first);
 }
 
 /// Dismiss takes the banner away and keeps the switch. Why: R-2456G, "dismiss closes the banner" (old "… escalation

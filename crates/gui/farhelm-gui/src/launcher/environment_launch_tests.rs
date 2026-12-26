@@ -723,11 +723,11 @@ fn the_progress_pills_first_step_counts_from_the_press(cx: &mut TestAppContext) 
     );
 }
 
-/// The pill is a status named by its words, and a screen reader hears only that name: a step's explanation drawn beside
-/// it but left out of the name would never be heard. Specified: two seconds after the press of an accepted container
+/// The pill is a status named by its words, so its name must say all that the status shows, a step's explanation
+/// included. Specified: two seconds after the press of an accepted container
 /// launch whose running step has an explanation, the pill is named by the step and then its explanation. The step's
 /// message is a line of its own, named by its words, and is not in the pill's name: an image build changes it many times
-/// a minute, and each change would be announced.
+/// a minute.
 #[gpui::test]
 fn the_progress_pill_names_its_steps_explanation(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx);
