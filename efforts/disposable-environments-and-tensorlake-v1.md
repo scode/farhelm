@@ -1,6 +1,6 @@
 # Bring disposable environments and Tensorlake to v1
 
-Status: open
+Status: paused
 
 Bring Farhelm's disposable-environment support — especially session-owned Tensorlake sandboxes — to a non-experimental
 v1 release while removing the Tensorlake-vs-Podman binary assumptions that leaked into the shared abstraction. Today
@@ -476,3 +476,28 @@ if the recipe editor layout is already clear).
   - **Wave 3: provider-neutral template placement, CLI defaults, and latent launch cleanup.** (`## Plan follow-ups`,
     replace binary `container_hosts` vs. `TensorlakeAccount` placement in templates, `last_container_host`, and agent
     CLI `--container-host` defaults, and clean up the remaining latent admission/launch leaks.)
+
+## Review of sandbox-launcher-polish
+
+- **Landed PRs:** [#6075](https://github.com/scode/farhelm/pull/6075/changes),
+  [#6083](https://github.com/scode/farhelm/pull/6083/changes).
+- **What was learned:** New sandbox now appears in the launcher's Host menu before setup completes, replaces the
+  permanent SSH-key command block with a single setup line linking to Settings → Tensorlake, and restores Save as
+  template for new sandboxes and containers. To stop a stray Enter from launching a billed sandbox right after a
+  snapshot build finishes, the change broadened the keyboard-focus rule so background updates can name a safe fallback
+  control inside the same dialog when the focused control disappears; that broadened rule stands. When closing Settings
+  removes the focused setup button itself, focus still falls back to the closest remaining control (which can be Build
+  snapshot or Launch); that focus recovery is captured as a standalone `## Immediate` TODO combined with the sibling
+  `settings-links-at-control` launcher focus issue.
+- **Decision (2026-12-26):** **Pause** (`Status: paused`, shared with `sandbox-template-places`). Capture no Wave 4
+  effort TODOs now.
+
+## Review of sandbox-template-places
+
+- **Landed PRs:** [#6091](https://github.com/scode/farhelm/pull/6091/changes),
+  [#6092](https://github.com/scode/farhelm/pull/6092/changes).
+- **What was learned:** Templates, last-used placement memory, and agent CLI defaults now use provider-neutral
+  placements across Tensorlake sandboxes and container hosts instead of binary host-vs-Tensorlake fields, and the
+  remaining latent launch/admission leaks were cleaned up with no leftovers.
+- **Decision (2026-12-26):** **Pause** (`Status: paused`, shared with `sandbox-launcher-polish`). No remaining linked
+  TODOs, queued plans, or unapproved reports exist for this effort, so the brief moves to `Status: paused`.

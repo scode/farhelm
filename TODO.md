@@ -97,6 +97,76 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   would hit the same refusal on each. Its only other option was guarded mode (Claude's auto mode), which it can start
   without the setting, but the user had asked for YOLO and the existing executors run that way, so it waited.
 
+- **Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms.** In
+  `crates/farhelm-supervisor/src/direct_agent/acp/elicitation.rs` (`read_text` and `questions_inconsistent`), allow
+  ordinary line breaks in suggested default answers for multi-line plain-text fields (`format: None`), while keeping
+  tabs, standalone carriage returns, and other invisible characters rejected everywhere and line breaks rejected on
+  single-line formatted fields (dates, emails, URIs). Cover incoming forms, restored checkpoints, tests, and the
+  supervisor contract. From plan `direct-agent-antigravity-questions`.
+
+- **Make the three host install, update, and uninstall tests fail loudly instead of silently skipping when `farhelm` is
+  not built.** Commit `d827e57d0` (`#6196`) already fixed `debug_farhelm()` in `crates/farhelm-helm/src/provisioning.rs`
+  to walk up five ancestors for Rust 1.100+'s test binary layout, but its callers still print `SKIPPED` and return green
+  whenever the workspace debug `farhelm` binary has not been built yet. Locate or build the binary automatically (or
+  fail loudly when it is missing) so ordinary runs cannot silently pass without exercising host install, update, and
+  uninstall. From plan `direct-agent-antigravity-questions`.
+
+- **Dim blocked Antigravity question-form action buttons and explain open approval dialogs.** Open question forms
+  (`crates/gui/farhelm-gui/src/direct_agent/view/question_dock.rs`) should dim `Submit`, `Decline`, and
+  `Cancel question` whenever they cannot act (during the 0.4-second safety pause, when the window is inactive or
+  covered, or while an approval dialog is open), brighten them automatically once the 0.4-second pause ends, and show
+  "Answer the approval above first" in the footer, hover help, and spoken names while an approval dialog holds them back
+  (without displacing validation errors or shifting layout), while keeping option picking, step navigation, typing, and
+  Minimize responsive. Share the 0.4-second timing and redraw guard with permission requests so the two copies stop
+  drifting apart. From plan `permission-request-blocked-reason`.
+
+- **Verify and fix Linux fractional-scaling preview placement so visible previews at the window edge are not refused.**
+  On Linux at 125% or 150% scaling, rounding and device-pixel snapping after `popover_origin` in `layers.rs` can push a
+  visibly whole link or file preview past `content_area.right()` by a fraction of a pixel, making every click fail with
+  no recovery on re-hover (`review_feedback_queue/fractional-scaling-refuses-links-at-edge.md`). Verify under fractional
+  scaling and keep clamped previews inside the content area after rounding/snapping while preserving the strict
+  full-visibility check. From plan `link-preview-refusal-advice`.
+
+- **Give file-path click refusals accurate hover-again advice and keep repeat clicks from clearing the explanation
+  silently.** Cover download, open, and copy in terminals and conversations: when no preview was open (`Hidden::Absent`
+  in `terminal/disclosure.rs`), advise moving the pointer away and hovering again instead of enlarging the window
+  (keeping enlarge-window advice only when the preview truly does not fit, and keeping early clicks before a preview
+  first appears silent), and preserve refusal explanations on repeat clicks
+  (`review_feedback_queue/closed-file-preview-says-enlarge-window.md`,
+  `review_feedback_queue/terminal-second-click-refused-file-silent.md`). From plan `link-preview-refusal-advice`.
+
+- **Give the returned-prompt missing-file reminder its own row above the editor.** Whenever returned Antigravity prompts
+  lost attachments, show the missing-file re-attach reminder on its own dedicated unclamped row above the editor
+  (removing the file hint from the two-line main note) so it is never cut off on narrow panes, keeping the editor and
+  permission controls reachable in short windows and accessible to screen readers. From plan
+  `returned-prompt-count-first`.
+
+- **Fix two returned-prompt note-lifetime quirks in the Antigravity prompt view.** Hide the "Up recalls …" hint while an
+  open question form replaces the editor (restoring it when the editor returns), and phrase the failed/lost-session
+  lost-prompt note in the past tense (such as "The agent couldn't take prompts…") while keeping it visible until the
+  next send so it does not contradict a ready editor after Restart. Leave the rare multi-viewer retraction quirk alone.
+  From plan `returned-prompt-count-first`.
+
+- **Stop claiming a failed Antigravity (Farhelm) agent "has ended" in Delete and Replace prompts.** Update the failed
+  Antigravity (Farhelm) confirmation wording in `session_list/delete.rs` and `session_list/replace.rs` (for example,
+  "The agent failed; deleting discards the session:" and "The agent failed, but replacing still discards any
+  conversation the session could resume") so kept sessions with unconfirmed cleanup do not contradict the adjacent error
+  message. From plan `failed-create-keeps-session`.
+
+- **Return launcher focus to a safe non-billing control when a Settings button disappears, and carry the required custom
+  agent ID into Add custom agent for Restart with…** Keep both pieces in one plan:
+  - When closing Settings removes a focused launcher Settings button (`open_setup` on New sandbox's setup line from
+    `sandbox-launcher-polish`, or `open_fix` on a launcher refusal alert from `settings-links-at-control`), send focus
+    to a safe non-billing control (such as Open Settings → Recipes in New sandbox, kept visible for that return if
+    needed, or an existing safe control like Cancel in Restart with…) instead of Build snapshot or Launch, while leaving
+    focus alone if the user moved elsewhere or clicked without focusing the button.
+  - Name the exact required custom agent ID everywhere Restart with… explains a deleted custom agent (including the
+    greyed Restart menu entry), carry that ID into Add custom agent without marking an untouched form dirty or
+    overwriting an existing draft, and keep "Supports session resumption" an explicit user choice while explaining that
+    Agent-tab sessions require it (unlike Command-tab sessions).
+  - Note: the sandbox/container changed-host-identity wording requested alongside these already landed in `#6416`
+    (`88e5b7bc7`). From plan `settings-links-at-control`.
+
 ## Plan follow-ups
 
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
