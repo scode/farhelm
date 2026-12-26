@@ -722,7 +722,8 @@ The moves are between controls (menu items, buttons, switches), by different mea
 an arrow key and a pointer or screen reader. Such a race is still worth fixing when the fix is reasonably simple, but it
 is not a defect to engineer around otherwise. Keys alone do not race this way (R-9GM3R, R-G9FHQ).
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_key_right_after_a_request_behind_a_dialog_presses_nothing, review
 
 ### R-9GM3R: One highlight per menu
 

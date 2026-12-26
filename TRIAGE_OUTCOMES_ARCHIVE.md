@@ -82238,3 +82238,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nxzyulou`, bookmark
   `plan/screen-readers-reach-controls/01-press-ends-focus-help`,
   [#6651](https://github.com/scode/farhelm/pull/6651/changes).
+
+## screen-reader-focus-escapes-open-dialog.md
+
+- Outcome: `fix code`
+- Assessment: With a dialog open, someone using a screen reader can move keyboard focus to a control or a terminal
+  behind it. What they type next then goes there instead of to the dialog. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. vendor/gpui/src/window.rs:8349 handles the accessibility Focus action by focusing
+  the element, with no dialog check; vendor/gpui div.rs (around :3777) offers Focus on focusable elements.
+  crates/gui/farhelm-gui/src/focus.rs:977 (settle_home) returns early while a focus-holding layer is open.
+  `focus_is_where_dialogs_allow` (layers.rs:2034) is used only by a test invariant (focus.rs:2218) and
+  templates/dialog.rs:574. This violates R-KR9GC ("Never out to the page or a terminal behind it") and R-XBPQ5, and is
+  not among the gaps R-R42A3 lists. The queued plan card-presses-hit-their-target.md covers screen-reader presses and
+  puts focus recovery inside dialogs out of scope. Not verified: Not run. How often real screen readers send this action
+  without the user asking is unknown to me. Bucket: `other`. High if screen readers move focus this way routinely,
+  because keystrokes could reach a terminal; not shown.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: Either refuse or undo a focus move that lands outside the open dialog, or hide the page behind a
+  dialog from assistive technology, which also stops it from being read out. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `wluwlmkl`, bookmark `plan/screen-readers-reach-controls/02-dialog-keeps-focus`,
+  [#6652](https://github.com/scode/farhelm/pull/6652/changes).

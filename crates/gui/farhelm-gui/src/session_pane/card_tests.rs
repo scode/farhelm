@@ -862,6 +862,34 @@ fn the_cards_replace_asks_inline_and_sends_the_guard_it_froze(cx: &mut TestAppCo
     );
 }
 
+/// Why this matters: the card's question is drawn in the page and holds nothing behind it (R-4F46F), so a screen
+/// reader's request must be able to leave it, unlike one made behind a dialog.
+///
+/// Specified: with the card's Replace question open, focus requested for a control in the sidebar stays there through a
+/// frame and a key, and the question stays open.
+#[gpui::test]
+fn a_focus_request_may_leave_the_cards_question(cx: &mut TestAppContext) {
+    let main = open_main(cx, snapshot(&[(interrupted("a"), 0)], false));
+    for _ in 0..40 {
+        if focused_id(main.cx).as_deref() == Some("session-menu-a") {
+            break;
+        }
+        test_support::keys(main.cx, "tab");
+    }
+    assert_eq!(
+        focused_id(main.cx).as_deref(),
+        Some("session-menu-a"),
+        "the premise: Tab reaches the sidebar"
+    );
+    let elsewhere = test_support::focused_handle(main.cx);
+    test_support::click(main.cx, "session-card-replace");
+    assert_eq!(focused_id(main.cx).as_deref(), Some("prompt-confirm"));
+    test_support::request_focus(main.cx, &elsewhere);
+    test_support::keys(main.cx, "x");
+    assert!(test_support::focused(main.cx, &elsewhere));
+    assert!(drawn(main.cx, "prompt-confirm"));
+}
+
 /// R-CR7XB: Skip session confirmations skips "interrupted-card Replace" too
 /// (`session-confirmations.spec.ts`: the card's Replace "sends at once" with the drawn row's guard). Specified: with
 /// the preference on and no terminal tab open, a click on the card's Replace sends one Replace with the nothing-alive

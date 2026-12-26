@@ -269,7 +269,8 @@ topmost layer, which may be a never-focus popover over it that closes alone (R-R
 R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT.
 
 Exceptions: while a mode the product says captures the keyboard (the quick-launch sequence) is armed, or while the
-topmost layer's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Escape also passes over the
+topmost layer's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Nor does an Escape that finds
+focus outside a layer that keeps Tab inside it: it only brings focus back (R-XBPQ5). Escape also passes over the
 pointer-through popover (R-G5V54). A direct-agent prompt editor with no text keeps every Escape aimed at a prompt it
 shows waiting, whether the press takes it back, is held back by chips or an upload, or finds it gone or not yet the
 host's (a stale press), every Escape that sends or arms an interrupt, and every held repeat, so such a press neither
@@ -435,8 +436,7 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_elsewhere_closes_a_list
 
 A tab-through popover holds focus, so it counts as a layer that holds the keyboard (a shortcut that refuses under a menu
 refuses under it too, also while focus is on its toggle) and focus recovers inside it. It is not a trap: Tab's trap
-concerns only the layers that keep Tab in, and the focus invariant's "topmost modal" is the topmost dialog, which such a
-popover is not.
+concerns only the layers that keep Tab in, and so does the focus invariant (R-8GH0R), so focus may leave such a popover.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_list_that_lets_tab_through_keeps_focus_when_its_focused_control_goes

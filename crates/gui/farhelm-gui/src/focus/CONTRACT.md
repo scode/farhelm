@@ -49,8 +49,10 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 
 - R-J71VR: The focus coordinator is the only Farhelm code that moves focus (GPUI Kit's text inputs excepted, R-GRAV1).
 - R-GRAV1: GPUI Kit's focus moves inside its own text inputs on clicks are accepted.
-- R-XBPQ5: While a dialog is open focus moves only inside it or onto an approval card above it; a move between parts of
-  one control starts from the part holding focus.
+- R-XBPQ5: While a layer that keeps Tab inside it is open (a dialog, a menu with its submenus, or a question over the
+  page), focus moves only inside the topmost one, into a layer opened above it or onto an approval card, and a screen
+  reader's request for anything else is undone (gaps in detail); a move between parts of one control starts from the
+  part holding focus.
 - R-GTEKC: An element tracks a focus handle only through `focus::track`, whose press rule replaces GPUI's.
 - R-57V6P: On the page, a result that arrives later moves focus only through `focus::focus_control`.
 - R-V4D20: Inside the open dialog, a move to another control goes through `focus::focus_in_layer`.
@@ -71,8 +73,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-RQADB: The coordinator does not scroll to a control focused before it is first drawn: a layer's start (known gap),
   or a page control focused in the update that shows it.
 - R-WXCAY: Tabbing to a control below the fold can leave its help hidden (accepted gap).
-- R-8GH0R: After every in-process test step exactly one drawn element holds focus; while a modal is open it is in the
-  topmost modal, a layer opened above it, or an agent approval card.
+- R-8GH0R: After every in-process test step exactly one drawn element holds focus; while a layer that keeps Tab inside
+  it is open (R-XBPQ5) it is in the topmost such layer, a layer opened above it, or an agent approval card.
 - R-C6Q1P: With nothing else focused, focus rests on the home the product names (Welcome's Start a session over an empty
   fleet) or on the unavailable card, and on the window root only when none is on screen.
 - R-QA2VK: The focus ring and focus help show only while the latest press in the window was a key.
@@ -125,13 +127,30 @@ invariant (R-8GH0R) covers them.
 
 enforced_by: review
 
-### R-XBPQ5: Focus stays in the open dialog
+### R-XBPQ5: Focus stays in the open dialog, menu or question
 
 Beyond R-KR9GC (focus stays inside a dialog or menu): the one place outside the open dialog focus may go is an agent
 approval card drawn above it (R-EN4P4, the invariant in R-8GH0R). The one move between parts of one control (along a
 radio group or a tab strip) happens only from the part that holds focus (`focus::move_within_control`).
 
-enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_stays_inside_the_topmost_dialog, review
+A screen reader can ask to focus any control without going through the coordinator. While a layer that keeps Tab inside
+it is open, a request for something outside the topmost such layer, the layers opened above it and the approval cards is
+undone after the next frame, or at the next key press if that comes first. That key then does nothing, unless an armed
+key capture (R-ZTWH0) or cancelling dictation takes it, so it never runs what the request landed on (R-2J825). Focus
+returns to the control that had it, on an approval card included, or to the closest one in the topmost layer if that is
+gone. A menu and its submenus count as one layer here, so focus may be on an item of the parent menu while a submenu is
+open (R-714H9). A question drawn in the page or in a form (R-4F46F), a popover that never takes focus (R-X9JFN) and one
+that lets Tab through (R-6Z885) are no such layers, and focus may leave them. The same undo applies to a press on the
+control an open menu or question hangs from, which leaves the layer open and, on Linux, focuses that control. Accepted
+gap: text an input method commits without a key press before then can still go to the control the request named. Known
+gap, not accepted: so can the text of a key that an input method takes, because such a key does not bring focus back.
+
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_stays_inside_the_topmost_dialog,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_request_for_a_control_behind_a_dialog_leaves_typing_in_the_dialog,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_key_right_after_a_request_behind_a_dialog_presses_nothing,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_focus_request_leaves_neither_the_menu_nor_its_question,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_press_on_the_open_menus_own_button_leaves_focus_in_it,
+review
 
 ### R-GTEKC: Tracking focus goes through the coordinator
 
@@ -291,10 +310,11 @@ enforced_by: review
 
 ### R-8GH0R: The per-step focus invariant
 
-After every in-process test step: exactly one element holds focus, the frame on screen draws it, and while a modal is
-open it is inside the topmost modal (or a layer opened above it) or in an agent approval card. A card is any control
-inside the layer manager's approval region; that region is the one place outside the modal the invariant accepts, and
-nothing else in the coordinator treats it specially. The harness runs `focus::invariant_violation` after every step.
+After every in-process test step: exactly one element holds focus, the frame on screen draws it, and while a layer that
+keeps Tab inside it (a dialog, a question over the page, a menu with its submenus) is open, it is inside the topmost
+such layer (or a layer opened above it) or in an agent approval card. A card is any control inside the layer manager's
+approval region; that region is the one place outside the layer the invariant accepts, and nothing else in the
+coordinator treats it specially. The harness runs `focus::invariant_violation` after every step.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::the_invariant_catches_focus_on_an_element_the_frame_does_not_draw

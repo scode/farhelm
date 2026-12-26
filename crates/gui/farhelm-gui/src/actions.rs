@@ -632,16 +632,24 @@ fn install_interceptor(cx: &mut App) {
 /// that closed a layer, still goes to an armed capture first, which decides what a repeat does, and is then stopped
 /// before any row or binding acts on it.
 ///
-/// It does not check GPUI's character-input preference, under which bindings would not run at all: on macOS and
-/// Wayland only GPUI's replay of a held-back chord key asks for it, and a replay never reaches an interceptor. Were a
-/// platform to ask for it, dropping a listed shortcut's repeat would still be what R-QG05J wants.
+/// A key that finds focus outside an open layer that keeps Tab in, where a screen reader's request can put it, is
+/// swallowed the same way, and focus goes back (`focus::undo_stray_focus`). GPUI draws a changed window before it hands
+/// over a key, but the check after that frame may not have run yet, and the key must not run what the request landed on
+/// (R-2J825).
+///
+/// It does not check GPUI's character-input preference, under which bindings do not run at all. Two things ask for it:
+/// GPUI's replay of a held-back chord key, which never reaches an interceptor, and on macOS the press of an accent key
+/// (a dead key). Dropping a listed shortcut's repeat is what R-QG05J wants for such a press too.
 fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let Some(down) = &event.key_down else {
         // GPUI synthesizes a logical modifier tap before delivering the
         // release to on_modifiers_changed. Leave that event alone.
         return;
     };
-    let (swallowed, at) = crate::focus::note_press(down, window, cx);
+    let (repeat, at) = crate::focus::note_press(down, window, cx);
+    // After the press is recorded where focus was, so that its repeats count as held from elsewhere (R-TJPYT).
+    let strayed = crate::focus::undo_stray_focus(window, cx);
+    let swallowed = repeat || strayed;
     let consumed = captured(down, window, cx);
     let cancelled = voice_cancellation(down, at, consumed, window, cx);
     if (consumed || swallowed) && !cancelled {

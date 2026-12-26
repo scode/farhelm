@@ -19,8 +19,8 @@ use farhelm_proto::ui_channel::{
     PREFERENCES_KEY, Preferences, SessionRow,
 };
 use gpui::{
-    Background, Bounds, Modifiers, Pixels, Role, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    Background, Bounds, Modifiers, MouseButton, Pixels, Role, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -927,6 +927,95 @@ fn a_closing_menu_takes_its_open_submenu_with_it(cx: &mut TestAppContext) {
     push(&mut fake, &["a", "b"], &[(ended("b"), 0)], cx);
     assert!(!any_layer(cx));
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-b"));
+}
+
+/// Why this matters: a session's menu and its Delete question lie over the page with the terminal beside them. A screen
+/// reader's request for the terminal used to leave them open and send what the user typed next to the agent (R-XBPQ5).
+/// An entered submenu is no reason to undo focus on the parent menu's items, where the pointer and Left put it
+/// (R-714H9).
+///
+/// Specified, with the open session's terminal live: a request for the terminal from b's menu, and one from its Delete
+/// question, leave focus on the item or answer that had it, and a letter typed then reaches no program. With Mute's
+/// durations entered, a request for Mute's own item stays there.
+#[gpui::test]
+fn a_focus_request_leaves_neither_the_menu_nor_its_question(cx: &mut TestAppContext) {
+    let rows = [(session("a"), 0), (session("b"), 0)];
+    let mut main = test_support::open_main(cx, plain_snapshot(&rows, false));
+    main.terminal_live();
+    let terminal = test_support::focused_handle(main.cx);
+
+    test_support::click(main.cx, "session-menu-b");
+    for _ in 0..20 {
+        if focused_id(main.cx).as_deref() == Some("session-menu-mute") {
+            break;
+        }
+        test_support::keys(main.cx, "down");
+    }
+    let mute = test_support::focused_handle(main.cx);
+    test_support::request_focus(main.cx, &terminal);
+    test_support::keys(main.cx, "z");
+    assert_eq!(focused_id(main.cx).as_deref(), Some("session-menu-mute"));
+    test_support::keys(main.cx, "enter");
+    assert_eq!(
+        focused_id(main.cx).as_deref(),
+        Some("session-menu-mute-hour"),
+        "the premise: the durations were entered"
+    );
+    test_support::request_focus(main.cx, &mute);
+    assert_eq!(focused_id(main.cx).as_deref(), Some("session-menu-mute"));
+
+    test_support::click(main.cx, "session-menu-delete");
+    test_support::settle(main.cx);
+    let answer = focused_id(main.cx);
+    assert!(
+        answer
+            .as_deref()
+            .is_some_and(|id| id.starts_with("prompt-")),
+        "the premise: the question has focus, not {answer:?}"
+    );
+    test_support::request_focus(main.cx, &terminal);
+    test_support::keys(main.cx, "z");
+    assert_eq!(focused_id(main.cx), answer);
+    assert_eq!(main.program_input(), 0, "nothing reached the agent");
+}
+
+/// Why this matters: where a click focuses controls, pressing a menu's own button focuses it while the menu is still
+/// open, the other way focus can get outside a layer that keeps Tab in. The user pressed nothing in the page, so an
+/// open question must keep its answer focused (R-XBPQ5).
+///
+/// Specified, with the Linux click rule: with b's menu open, a press on its button leaves focus on the menu's item, and
+/// the release closes the menu and returns focus to the button. With b's Delete question open instead, a click on that
+/// button leaves the question open and focus on its answer.
+#[gpui::test]
+fn a_press_on_the_open_menus_own_button_leaves_focus_in_it(cx: &mut TestAppContext) {
+    let rows = [(session("a"), 0), (session("b"), 0)];
+    let (_fake, cx) = open_main(cx, plain_snapshot(&rows, false));
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    test_support::click(cx, "session-menu-b");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-rename"));
+
+    let button = test_support::center(cx, "session-menu-b");
+    cx.simulate_mouse_down(button, MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+    assert!(any_layer(cx), "the press alone leaves the menu open");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-rename"));
+    cx.simulate_mouse_up(button, MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+    assert!(!any_layer(cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-b"));
+
+    test_support::click(cx, "session-menu-b");
+    test_support::click(cx, "session-menu-delete");
+    let answer = focused_id(cx);
+    assert!(
+        answer
+            .as_deref()
+            .is_some_and(|id| id.starts_with("prompt-")),
+        "the premise: the question has focus, not {answer:?}"
+    );
+    test_support::click(cx, "session-menu-b");
+    assert!(any_layer(cx), "the question stays open");
+    assert_eq!(focused_id(cx), answer);
 }
 
 /// What one step of [`an_open_menu_follows_its_button_through_what_the_helm_pushes`] pushes while b's menu is open.

@@ -26,14 +26,14 @@
 //! - **Home.** When nothing holds focus and no layer that holds focus is open, focus goes home, which R-S0XCJ and the
 //!   rules after it define: the selected session's terminal (a directly integrated agent's surface in its session),
 //!   Welcome's Start a session in the main pane when there are no sessions (R-R9CNH; no home while it is disabled), a
-//!   stopped session's card when the selected session has stopped. The views that own those set it: [`set_home`] in
-//!   general, and [`choose_terminal`] when the user chooses a session (its terminal becomes home and takes focus). Only
-//!   when none of them is on screen does focus rest on the window's root view, which is not a tab stop, so a key press
-//!   still starts inside Farhelm's key context. "On screen" is literal: a home the frame on screen does not draw counts
-//!   as none ([`drawn_home`]), since focus on an undrawn handle takes no keys at all, and after every frame a window
-//!   resting on its root goes home once that frame draws it ([`settle_home`]). When the focused shell tab closes, the
-//!   terminal set chooses the nearest earlier surviving tab or the main terminal. The session pane makes that terminal
-//!   home, so the ordinary home move transfers focus.
+//!   stopped session's card when the selected session has stopped, and the other places R-C6Q1P names. The views that
+//!   own those set it: [`set_home`] in general, and [`choose_terminal`] when the user chooses a session (its terminal
+//!   becomes home and takes focus). Only when none of them is on screen does focus rest on the window's root view,
+//!   which is not a tab stop, so a key press still starts inside Farhelm's key context. "On screen" is literal: a home
+//!   the frame on screen does not draw counts as none ([`drawn_home`]), since focus on an undrawn handle takes no keys
+//!   at all, and after every frame a window resting on its root goes home once that frame draws it ([`settle_home`]).
+//!   When the focused shell tab closes, the terminal set chooses the nearest earlier surviving tab or the main
+//!   terminal. The session pane makes that terminal home, so the ordinary home move transfers focus.
 //! - **The dialog stack's trap and restore**, together with the layer manager, which records who opened each layer and
 //!   what was focused at the time. Tab and Shift+Tab stay inside the topmost layer; closing a layer returns focus to
 //!   where it was before it opened (R-DK175), or home or a control its opener named instead ([`ReturnTo`]; the button
@@ -49,6 +49,10 @@
 //!   Inside the topmost layer, the app moves focus to another control of the layer (because of the user's action
 //!   there, a result that arrived later, or a question the prompt draws inline in the dialog opening and closing) only
 //!   through [`focus_in_layer`], and between the parts of one control through [`move_within_control`].
+//!
+//!   A screen reader's request to focus a control goes straight to GPUI, past all of this. One that lands outside the
+//!   layers that keep Tab in is undone once a frame is drawn, or by the next key press if that comes first
+//!   ([`undo_stray_focus`]).
 //! - **The one move waiting for a frame.** A control the user's action makes appear (the launcher's flags field once
 //!   Custom is chosen, for one) is not drawn while the action is handled, so [`focus_in_layer`] keeps a move to it as
 //!   the window's one pending move and makes it once a frame has drawn the control inside the layer. The hook is the
@@ -115,7 +119,8 @@
 //!   need it.
 //!
 //! NOTE: Agent approval cards (the layer manager's approval region, [`layers::install_approval_region`]) are the one
-//! place outside the topmost dialog where [`invariant_violation`] lets focus be while a dialog is open. Nothing else
+//! place outside the topmost layer that keeps Tab in where focus may be while one is open
+//! ([`layers::focus_allowed_on`], which [`invariant_violation`] and [`undo_stray_focus`] ask). Nothing else
 //! here knows them: they are not a layer, so Tab's trap, recovery and the focus return on close pass over them, which
 //! is what keeps focus on a card when the dialog behind it closes and sends it into the dialog when the card goes.
 
@@ -581,6 +586,10 @@ pub struct WindowFocus {
     /// Kept with its handle: the position is used only when that control is the one that vanished, never as a stand-in
     /// for some other element that held focus without recording a position.
     last_focused: Option<(WeakFocusHandle, Bounds<Pixels>)>,
+    /// What held focus when focus was last seen where the open layers allow it, noted only while one of them keeps Tab
+    /// in: what [`undo_stray_focus`] returns focus to. One left from a layer that has closed is harmless, since it is
+    /// used only if the layers open then allow it.
+    in_layers: Option<WeakFocusHandle>,
     /// The [`scroll_region`]s around the element being prepared, innermost last. Filled and emptied within each region's
     /// own prepaint, so it is empty between frames; a control recorded while it is not empty sits in its last entry.
     regions_open: Vec<ScrollHandle>,
@@ -709,6 +718,7 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         prune_at: 64,
         last_focused: None,
         returned: None,
+        in_layers: None,
         regions_open: Vec::new(),
         recorded: 0,
         keyboard: false,
@@ -1104,10 +1114,18 @@ fn resting_place(window: &Window, cx: &App) -> Option<FocusHandle> {
 ///
 /// GPUI can miss a loss when a control takes focus and disappears between frames with empty focus paths.
 /// Recover if the handle we drew for is still current and the finished frame does not contain it.
+///
+/// While a layer that holds focus is open nothing goes home. What can be wrong then is focus outside the layers that
+/// keep Tab in, where a screen reader's request can put it, and it goes back ([`undo_stray_focus`]). Only for the focus
+/// this frame was drawn for: a move made since, a layer opening say, is the next frame's to judge.
+///
 /// The root view's own element queues it while every frame is prepared ([`root`]), so it runs once that frame is drawn
 /// and reads it. The focus move asks for the frame that shows it, as every focus move does.
 fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
     if layers::focus_layer_open(window, cx) {
+        if frame_focus == window.focused(cx) {
+            undo_stray_focus(window, cx);
+        }
         return;
     }
     if !holds_nothing(window, cx) {
@@ -1124,6 +1142,48 @@ fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut A
     };
     apply(Move::Recover(&home), window, cx);
     reveal_focused(window, cx);
+}
+
+/// Bring focus back if it is outside the open layers that keep Tab in ([`layers::focus_allowed_on`], R-XBPQ5), and say
+/// whether it was. Two ways lead there. A screen reader can ask GPUI to focus any control in the window, one behind a
+/// dialog included, past this module. And where a click focuses controls, a press on the control an open menu or
+/// question hangs from focuses that control while the layer stays open, since the click that may close it comes only
+/// with the release ([`layers::Popover`]).
+///
+/// Focus returns to the control that had it, not to the one closest to the control the request named, which could be
+/// the destructive answer of a question focused on Cancel. Only when the control that had it is gone does recovery
+/// choose. The return counts as a recovery, so a stray request does not drop a move the user's own action is waiting
+/// for ([`Move::Recover`]).
+///
+/// Asked after every frame ([`settle_home`]), and by the keystroke interceptor before it lets a key through, because a
+/// key can arrive between the frame and that check. Focus on a control the frame on screen does not draw is no stray:
+/// it is a layer's start waiting for its first frame. Every time focus is where it may be, this notes the control.
+pub(crate) fn undo_stray_focus(window: &mut Window, cx: &mut App) -> bool {
+    if layers::trap(window, cx).is_none() {
+        return false;
+    }
+    let (Some(focused), Some(state)) = (window.focused(cx), state(window, cx)) else {
+        return false;
+    };
+    if layers::focus_allowed_on(&focused, window, cx) {
+        state.update(cx, |state, _| state.in_layers = Some(focused.downgrade()));
+        return false;
+    }
+    if !is_drawn(&focused, window, cx) {
+        return false;
+    }
+    let had_it = state
+        .read(cx)
+        .in_layers
+        .as_ref()
+        .and_then(WeakFocusHandle::upgrade)
+        .filter(|handle| layers::focus_allowed_on(handle, window, cx));
+    match had_it {
+        Some(handle) => apply(Move::Recover(&handle), window, cx),
+        None => recover(window, cx),
+    }
+    reveal_focused(window, cx);
+    true
 }
 
 // ---- The root's wiring -----------------------------------------------------------------------------------------------
@@ -2373,8 +2433,9 @@ fn note_input(keyboard: bool, window: &mut Window, cx: &mut App) {
 }
 
 /// What breaks the focus rules (R-8GH0R) in `window` right now, if anything: exactly one element holds focus (GPUI
-/// holds at most one, so this checks that something does), the frame on screen draws it, and with a dialog open it is
-/// inside the topmost one, a layer opened above it, or an approval card. The test harness runs this after every step.
+/// holds at most one, so this checks that something does), the frame on screen draws it, and with a layer open that
+/// keeps Tab in (a dialog, a menu, a question over the page) it is inside the topmost one, a layer opened above it, or
+/// an approval card. The test harness runs this after every step.
 ///
 /// Focus on an element the frame does not draw is the dead-keys state [`drawn_home`] describes: it holds focus in
 /// GPUI's eyes, yet no key reaches Farhelm's bindings. That check holds only once the frame after a focus move is
@@ -2392,8 +2453,9 @@ pub fn invariant_violation(window: &Window, cx: &App) -> Option<String> {
             Some(_) => {}
         }
     }
-    (!layers::focus_is_where_dialogs_allow(window, cx)).then(|| {
-        "a dialog is open but focus is outside it, every layer above it and the approval region"
+    (!layers::focus_is_where_layers_allow(window, cx)).then(|| {
+        "a layer that keeps Tab inside it is open but focus is outside it, every layer above it and the approval \
+         region"
             .to_string()
     })
 }

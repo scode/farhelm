@@ -216,6 +216,22 @@ fn the_bells_ink_and_drawing_follow_unread_selection_and_open() {
     assert_eq!(bell_hover_ink(palette, false, true), None);
 }
 
+/// Why this matters: the list lets Tab through and closes once focus has left it (R-6Z885), so a screen reader may
+/// leave it as Tab does; bringing focus back, as an open dialog does, would trap a user the list means to let go.
+///
+/// Specified: with the list open, a focus request for a control on the page closes the list and focus stays there.
+#[gpui::test]
+fn a_focus_request_for_the_page_closes_the_list(cx: &mut TestAppContext) {
+    let (_fake, cx) = open_main(cx, snapshot(belled(json!([note(1, 60, "one")]), 1)));
+    test_support::keys(cx, "tab");
+    let page = test_support::focused_handle(cx);
+    open_list(cx);
+    assert!(focus_in_list(cx), "the premise: focus is in the list");
+    test_support::request_focus(cx, &page);
+    assert!(!any_open(cx), "leaving the list closed it");
+    assert!(test_support::focused(cx, &page));
+}
+
 /// R-ACM8Z: "The session notification list is newest first". The helm sends them so, but the list must not depend on
 /// arrival order. Specified: entries come back by sequence number, highest first.
 #[test]
