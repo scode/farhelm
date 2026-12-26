@@ -151,8 +151,9 @@ bell, the host rail's notices panel, status sounds).
   keyboard focus.
 - R-0FVHQ: The approvals feature installs the region once per window; it is not a layer.
 - R-8JN3P: The region's view occludes what it draws and draws nothing with a size or listener when empty.
-- R-EN4P4: Approval cards over a dialog keep their presses, and focus that is on them; a press on a card leaves focus
-  where it was; Tab goes from a card into the dialog only.
+- R-EN4P4: Approval cards over a dialog keep their presses and any focus already on them. A press on a card leaves focus
+  where it was. Tab goes from a card into the dialog only. A focused card control going away never leaves focus on a
+  destructive control (detail).
 - R-P1QYF: An approval card ignores Escape and prevents dismissal behind it. Without a layer, active dictation can still
   take Escape (R-X7RG1).
 - R-B9746: A view reading `drawn_bounds` picks its anchor from its own state, not from `None`.
@@ -637,9 +638,9 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_still_scrolls_
 
 ### R-0FVHQ: Installed once, never shown or hidden
 
-The approvals feature installs the region once per window and never shows or hides it; its view draws nothing while no
-card waits, and a reset leaves it installed. It opens no layer and is not counted by `layers::any_open`, Tab's trap,
-focus recovery or Escape.
+The approvals feature installs the region once per window and never shows or hides it. Its view draws nothing while no
+request waits and no late-answer notice shows. A reset leaves it installed. It opens no layer and is not counted by
+`layers::any_open`, Tab's trap or Escape. Focus recovery from a card follows R-EN4P4.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::an_empty_approval_region_covers_nothing_and_no_region_is_a_layer
@@ -653,17 +654,33 @@ enforced_by: review
 
 ### R-EN4P4: Cards over dialogs
 
-What the cards need over a dialog follows from the rules above, and tests show it: a press on a card is the card's,
-since it is drawn above the veil and occludes, and a press anywhere on it, its buttons and scrolling text included,
-leaves focus where it was on every platform, so a question under it keeps focus on the answer that had it; a dialog
-closing, or its subject going, leaves focus on a card; the dialog's late focus moves refuse while focus is on a card;
-Tab from a card goes back into the dialog, while the dialog's own Tab never reaches it; and a focused card control going
-away sends focus into the topmost dialog, or home, except that with no dialog or menu open, choosing a waiting request
-whose header holds focus moves focus to the card that opens (R-613A0).
+A press on a card is the card's, since it is drawn above the veil and occludes. A press anywhere on it, its buttons and
+scrolling text included, leaves focus where it was on every platform, so a question under it keeps focus on the answer
+that had it. A dialog closing, or its subject going, leaves focus on a card. The dialog's late focus moves refuse while
+focus is on a card. Tab from a card goes back into the dialog, while the dialog's own Tab never reaches the card.
+
+When a focused card control goes away, or a layer opened from one closes after that card has gone, focus returns to the
+topmost focus-taking layer. Only controls still drawn inside it and not marked destructive (R-XY93X) qualify. Try the
+last control that had focus there (never the container itself), then a replacement named for a vanished control
+(R-RW94D), then the layer's safe-return control (Cancel for a question, R-BTVHC), then the closest qualifying control.
+Only if none qualifies does focus go to the container.
+
+With no such layer, focus goes home, except that choosing a waiting request whose header holds focus moves focus to the
+card that opens (R-613A0).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_an_approval_card_answers_it_and_leaves_the_quick_switcher_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_on_an_approval_card_outlives_the_dialog_and_goes_home_with_the_card,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::answering_a_card_returns_to_the_questions_prior_control,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_over_delete_returns_to_cancel,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_after_the_prior_control_vanishes_returns_to_cancel,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_outlives_the_question_and_returns_to_the_dialog_below,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_never_returns_to_a_destructive_questions_container,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_never_returns_to_a_danger_menu_item,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_skips_a_danger_item_outside_the_tab_order,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::closing_a_layer_after_its_card_is_undrawn_returns_to_cancel,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::returning_from_a_card_uses_the_covered_dialogs_named_target,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_expiring_tunnel_warning_returns_to_cancel_over_delete,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_clicked_approval_card_leaves_a_machines_deletion_on_cancel,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_press_on_a_card_leaves_the_keyboard_where_it_was,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::add_host_opened_with_a_click_returns_focus_to_where_it_was,

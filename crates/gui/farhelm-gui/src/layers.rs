@@ -114,10 +114,8 @@
 //!   about layers ([`any_open`], Tab's trap, where focus recovers, Escape's [`dismiss_top`]) sees them.
 //! - **One approval region that is not a layer either** ([`install_approval_region`]): where R-1Q5TH's independent
 //!   agent approval cards stay usable while a dialog is open, so it is drawn over every dialog but a raised one (its
-//!   rung on the z-order ladder below). Unlike the pills it takes presses and can hold focus; like them, nothing that
-//!   asks about layers sees it, and it is installed once per window, never shown or hidden.
-//!   `crates/gui/farhelm-gui/src/layers/CONTRACT.md` says why it has this shape and which of its behaviors follow from
-//!   the rules above.
+//!   rung on the z-order ladder below). It takes presses and can hold focus. Each layer remembers its own control
+//!   while focus is on a card, for the return in R-EN4P4. The region itself is installed once per window.
 //! - **One layer may be raised above the approval region** ([`above_approval_region`]), and every layer opened over it
 //!   goes with it: R-NM54E's tunnel warning, which the old app drew over the approval cards whatever opened it, so a
 //!   card that asks for it cannot cover it. Its box is raised and its veil is not, so the cards beside it stay usable.
@@ -296,6 +294,14 @@ struct Layer {
     container: FocusHandle,
     /// What held focus when the layer opened, so closing it can return focus there.
     opener: Option<WeakFocusHandle>,
+    /// Where the keyboard was, independent of which control the user clicked ([`opened_from_approval_card`]).
+    /// By the time a warning closes, its card and even the weak opener's target can be gone.
+    opener_on_card: bool,
+    /// This layer's own control to return to after a visit to the cards (R-EN4P4). A click on empty space can
+    /// focus the container, which must never replace this record (R-JM7S7).
+    last_focused: Option<WeakFocusHandle>,
+    /// Fallback when that control is gone or destructive. For the override on questions see R-BTVHC.
+    safe_return: Option<WeakFocusHandle>,
     /// Where focus goes instead should `opener` be gone when the layer closes ([`return_instead_to`]).
     instead: Option<WeakFocusHandle>,
     /// The layer it was opened from, decided as it opened ([`parent_for_new_layer`], or cleared by its opener through
@@ -1399,6 +1405,7 @@ fn open(
     // A layer's container holds focus only as a fallback; Tab moves between its controls, never onto the container.
     let container = container.tab_stop(false);
     let opener = window.focused(cx).map(|focused| focused.downgrade());
+    let opener_on_card = stack.read(cx).focus_in_region(window, cx);
     let parent = parent_for_new_layer(stack.read(cx), window, cx);
     let id = stack.update(cx, |stack, cx| {
         let id = LayerId(stack.next_id);
@@ -1423,6 +1430,9 @@ fn open(
             view,
             container,
             opener,
+            opener_on_card,
+            last_focused: None,
+            safe_return: start.as_ref().map(FocusHandle::downgrade),
             instead: None,
             parent,
             takes_focus: start.is_some(),
@@ -1765,6 +1775,7 @@ fn close_taking(
             focus::return_to(
                 focus::ReturnTo::Opener,
                 None,
+                false,
                 None,
                 why == CloseCause::TabbedOut,
                 window,
@@ -1780,6 +1791,7 @@ fn close_taking(
         focus::return_to(
             returns_to,
             bottom.opener.as_ref(),
+            bottom.opener_on_card,
             bottom.instead.as_ref(),
             why == CloseCause::TabbedOut,
             window,
@@ -2128,6 +2140,58 @@ pub(crate) fn top_container(window: &Window, cx: &App) -> Option<FocusHandle> {
         .rev()
         .find(|layer| layer.takes_focus)
         .map(|layer| layer.container.clone())
+}
+
+/// Remember a control only in the layer that draws it. A menu and its open submenu can both hold focus, and
+/// closing the submenu must leave the parent's own return target intact.
+pub(crate) fn remember_focus(control: &FocusHandle, window: &Window, cx: &mut App) {
+    if let Some(stack) = stack(window, cx) {
+        stack.update(cx, |stack, _| {
+            if let Some(layer) = stack.layers.iter_mut().rev().find(|layer| {
+                layer.takes_focus
+                    && layer.container != *control
+                    && layer.container.contains(control, window)
+            }) {
+                layer.last_focused = Some(control.downgrade());
+            }
+        });
+    }
+}
+
+/// Override the layer's start for returns from a card (R-EN4P4). The prompt calls this as it opens a question.
+pub(crate) fn set_safe_return(id: LayerId, target: &FocusHandle, window: &Window, cx: &mut App) {
+    if let Some(stack) = stack(window, cx) {
+        stack.update(cx, |stack, _| {
+            if let Some(layer) = stack.layers.iter_mut().find(|layer| layer.id == id) {
+                layer.safe_return = Some(target.downgrade());
+            }
+        });
+    }
+}
+
+/// The top focus-taking layer's two candidates, in preference order. The coordinator still has to check that
+/// each is drawn in this layer and safe to focus now.
+pub(crate) fn approval_return_controls(window: &Window, cx: &App) -> [Option<FocusHandle>; 2] {
+    let Some(stack) = stack(window, cx) else {
+        return [None, None];
+    };
+    let Some(layer) = stack
+        .read(cx)
+        .layers
+        .iter()
+        .rev()
+        .find(|layer| layer.takes_focus)
+    else {
+        return [None, None];
+    };
+    [&layer.last_focused, &layer.safe_return]
+        .map(|handle| handle.as_ref().and_then(WeakFocusHandle::upgrade))
+}
+
+/// The region's container lets the coordinator recognize a card before its control disappears from the tree.
+pub(crate) fn approval_container(window: &Window, cx: &App) -> Option<FocusHandle> {
+    let stack = stack(window, cx)?;
+    Some(stack.read(cx).region.as_ref()?.container.clone())
 }
 
 /// What breaks the overlay rules in `window` right now, if anything: a popover anchored to an element that was never

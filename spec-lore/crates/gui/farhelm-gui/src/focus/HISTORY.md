@@ -47,6 +47,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   choice: the triage outcome named the places that receive the text, but GPUI Kit owns the text fields' receiver, which
   Farhelm doesn't patch, and those places also get the text of ordinary keys, held ones included. Source: triage outcome
   `input-method-typing-not-counted-as-moving-on.md`, plan `keyboards-type-their-letters`.
+- 2026-12-26 (R-XBPQ5): undoing a stray focus request used to pick the closest control in the dialog when the approval
+  card that had focus was gone. That could put the keyboard on Delete. The same safe return now applies whether or not a
+  screen reader asked to move focus as the card went away (R-EN4P4). Source: plan `approval-card-focus-and-shortcut`.
 
 ## Findings
 

@@ -79,6 +79,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 
 - R-NJES0: Component constructors require a label, hover help and an accessibility role.
 - R-XWXS5: A constructor's visible description counts as its hover help.
+- R-XY93X: Danger-tier buttons and danger menu items register as destructive with the focus coordinator, so safe focus
+  return from an approval card never lands on them.
 - R-1A6DV: Options driven by their owning field (`OptionRow`) never take focus.
 - R-EC8PY: Launcher and quick switcher option rows keep focus on their field as the selection moves.
 - R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle` and
@@ -296,6 +298,17 @@ Beyond R-4J7VJ's exemption for row-menu items that show a description line: a co
 as its hover help.
 
 enforced_by: review
+
+### R-XY93X: Which controls count as destructive on return from a card
+
+Marking these controls where they are drawn lets the coordinator skip them on return from an approval card (R-EN4P4)
+without a list per dialog or menu. A danger option in a radio group only changes a form value, so it gets no such mark.
+An answer drawn in another tier, such as Discard in Settings' unsaved-changes question, can get focus back if the user
+had put it there.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_over_delete_returns_to_cancel,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_never_returns_to_a_danger_menu_item,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_skips_a_danger_item_outside_the_tab_order, review
 
 ### R-1A6DV: Options driven by their field
 

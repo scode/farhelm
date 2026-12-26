@@ -1479,10 +1479,9 @@ fn tab_to(cx: &mut VisualTestContext, id: &str) {
     panic!("Tab never reached {id}");
 }
 
-/// Why this matters (R-EN4P4): a card can go at any moment, and focus left on it moves to the nearest control of a
-/// dialog underneath. When a click focused what it pressed, as it does on Linux, answering a card over a Delete question
-/// put focus on Delete, and the next Enter deleted. Everything on a card that a press can hit has to leave focus alone,
-/// since any one of them would open the same way to Delete.
+/// A card going away used to put focus on the nearest control underneath, which could be Delete. Even with safe
+/// return, a mouse answer must leave the keyboard where the user put it (R-EN4P4). A move away and back would
+/// still interrupt someone typing, so check focus while each control the pointer can press is still on screen.
 ///
 /// Specified, where a click focuses controls: with a first request whose folder, command and message overflow, a second
 /// one waiting and the late-answer notice up, a click on the overflowing folder, on each scrolling box, on the card's
@@ -1924,6 +1923,83 @@ fn refusal_in(nodes: &[DriverNode], id: &str) -> Option<String> {
     )
 }
 
+/// A link whose card offers Tunnel and open when the region is installed with the Mac app's offer.
+fn tunnel_link() -> PendingApproval {
+    let mut link = stop("a", "box");
+    link.action = ApprovalAction::OpenUrl {
+        url: "http://127.0.0.1:8080/".into(),
+        local_network: true,
+        preapproved: false,
+        tunnel_available: true,
+    };
+    link
+}
+
+/// Expiry closes a tunnel warning without waiting for the user's answer. An Enter meant for its Cancel must
+/// never land on Delete underneath. From the keyboard, opening the warning then losing the request must restore
+/// a harmless prior control and skip Delete.
+#[gpui::test]
+fn an_expiring_tunnel_warning_returns_to_cancel_over_delete(cx: &mut TestAppContext) {
+    const TUNNEL: &str = "approval-a-answer-tunnel-and-open";
+    for (prior, expected) in [
+        ("prompt-confirm", "prompt-cancel"),
+        ("prompt-link", "prompt-link"),
+    ] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, terminal) = open_with(&mut app, &[tunnel_link()], |window, cx| {
+            region::install_offering(TunnelOffer::Offered, window, cx)
+        });
+        // Find the button before the question traps Tab, then restore focus so the question has a page opener.
+        tab_to(cx, TUNNEL);
+        let opener = test_support::focused_handle(cx);
+        test_support::request_focus(cx, &terminal);
+        assert!(focused(cx, &terminal));
+        let delete = cx
+            .update(|window, cx| {
+                let mark = focus::Mark::take(cx);
+                crate::prompt::ask(
+                    test_support::question("alpha").link(
+                        "Details",
+                        "https://example.com/",
+                        crate::components::HoverHelp::tooltip("Read the details"),
+                    ),
+                    None,
+                    &mark,
+                    |_, _, _| panic!("deleted"),
+                    window,
+                    cx,
+                )
+            })
+            .expect("Delete opened");
+        settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        if prior == "prompt-link" {
+            keys(cx, "shift-tab shift-tab");
+        }
+        assert_eq!(focused_id(cx).as_deref(), Some(prior));
+        test_support::request_focus(cx, &opener);
+        assert!(focused(cx, &opener));
+        keys(cx, "enter");
+        assert!(cx.update(|window, cx| layers::top_is_above_approval_region(window, cx)));
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        assert!(test_support::is_open(cx, delete));
+        push(&mut helm, &[], &["a"]);
+        settle(cx);
+        assert!(!drawn(cx));
+        assert!(!cx.update(|window, cx| layers::above_approval_region_open(window, cx)));
+        assert!(test_support::is_open(cx, delete));
+        assert_eq!(focused_id(cx).as_deref(), Some(expected), "prior: {prior}");
+        assert!(
+            helm.commands().is_empty(),
+            "expiry grants no consent and sends no answer"
+        );
+        if expected == "prompt-cancel" {
+            keys(cx, "enter");
+            assert!(!any_open(cx));
+        }
+    }
+}
+
 /// "Another tunnel action is already in progress" is about an open tunnel warning and has to go away with it. The line
 /// used to stay until the next press on the card: false after Cancel, and after Allow it hid the helm's reason for
 /// refusing the answer, so the user saw neither the page nor why it did not open.
@@ -1936,14 +2012,7 @@ fn refusal_in(nodes: &[DriverNode], id: &str) -> Option<String> {
 #[gpui::test]
 fn the_tunnel_line_goes_with_its_warning_and_hides_no_refusal(cx: &mut TestAppContext) {
     const BUSY: &str = "Another tunnel action is already in progress";
-    let mut link = stop("a", "box");
-    link.action = ApprovalAction::OpenUrl {
-        url: "http://127.0.0.1:8080/".into(),
-        local_network: true,
-        preapproved: false,
-        tunnel_available: true,
-    };
-    let (mut helm, cx, _terminal) = open_with(cx, &[link], |window, cx| {
+    let (mut helm, cx, _terminal) = open_with(cx, &[tunnel_link()], |window, cx| {
         region::install_offering(TunnelOffer::Offered, window, cx)
     });
     let press_twice = |cx: &mut VisualTestContext| {

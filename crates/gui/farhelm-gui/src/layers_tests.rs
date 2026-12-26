@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use crate::cache::{self, Cached};
-use crate::components::{Button, HoverHelp, Role, TextInput, TextInputState, Tier};
+use crate::components::{Button, HoverHelp, MenuItem, Role, TextInput, TextInputState, Tier};
 use crate::focus::{self, Mark};
 use crate::layers::{
     self, Anchor, Dialog, DialogPlacement, Dismissal, LayerId, Pill, PillId, PillPlacement,
@@ -30,9 +30,9 @@ use crate::layers::{
 use crate::prompt;
 use crate::render_count;
 use crate::test_support::{
-    Panel, Thing, anchor_element, bounds, button, center, check, click, focused, follow, frame,
-    handle, is_open, keys, linux_content_area, linux_window, open, open_dialog, open_menu,
-    question, rect, redraw, request_focus, settle,
+    Panel, Thing, anchor_element, bounds, button, center, check, click, focused, focused_id,
+    follow, frame, handle, is_open, keys, linux_content_area, linux_window, open, open_dialog,
+    open_menu, question, rect, redraw, request_focus, settle,
 };
 
 // ---- Layers: a dialog is modal --------------------------------------------------------------------------------------
@@ -4918,6 +4918,358 @@ pub(crate) fn install_card(cx: &mut VisualTestContext, place: Place) -> Installe
 fn top_right() -> Place {
     Rc::new(|window: &Window| Some(point(window.viewport_size().width - px(200.), px(10.))))
 }
+
+// ---- Returning from a card over a destructive question (R-EN4P4) ---------------------------------------------------
+
+/// Put Allow to the right of both answers. The page has a focusable control behind the question so a screen reader
+/// can request it, and an anchor for a question or menu that opens beside a control.
+fn card_over_page(
+    cx: &mut TestAppContext,
+) -> (&mut VisualTestContext, Installed, FocusHandle, Anchor) {
+    let page = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let anchor = Rc::new(RefCell::new(None));
+    let (drawn, out) = (page.clone(), anchor.clone());
+    let cx = open(cx, move |window, cx| {
+        div()
+            .child(button("page", &drawn))
+            .child(anchor_element("opener", &out, window, cx))
+            .into_any_element()
+    });
+    cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+    let card = install_card(cx, top_right());
+    let anchor = anchor.borrow().clone().expect("the opener was drawn");
+    (cx, card, page, anchor)
+}
+
+/// A real confirmation with Delete as its initial focus. Check the geometry too, since a test that put Cancel
+/// closest to the card could pass with ordinary nearest-control recovery.
+fn ask_delete(cx: &mut VisualTestContext, question: prompt::Question<String>) -> LayerId {
+    let id = cx
+        .update(|window, cx| {
+            let mark = Mark::take(cx);
+            prompt::ask(
+                question,
+                None,
+                &mark,
+                |_, _, _| panic!("deleted"),
+                window,
+                cx,
+            )
+        })
+        .expect("Delete opened");
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    let cancel = center(cx, "prompt-cancel");
+    let delete = center(cx, "prompt-confirm");
+    let allow = center(cx, "card-allow");
+    assert!(
+        cancel.y == delete.y && cancel.x < delete.x && delete.x < allow.x,
+        "Delete must be closer to Allow than Cancel is: {delete:?}, {allow:?}, {cancel:?}"
+    );
+    id
+}
+
+impl Installed {
+    /// A screen reader can reach Allow over a dialog even though the dialog's Tab walk never gets there.
+    fn take_focus(&self, cx: &mut VisualTestContext) {
+        request_focus(cx, &self.allow);
+        assert!(focused(cx, &self.allow), "premise: Allow holds focus");
+    }
+
+    /// The test keeps Allow's handle alive. Its absence from the frame has to suffice for recovery.
+    fn disappear(&self, cx: &mut VisualTestContext) {
+        assert!(focused(cx, &self.allow), "premise: Allow still holds focus");
+        self.shown.set(false);
+        redraw(cx);
+        assert!(cx.debug_bounds("card").is_none());
+    }
+}
+
+/// Returning to Cancel unconditionally would lose the user's place too. After answering the card, the keyboard
+/// goes back to the link the user reached in the question, even though Delete is closer.
+#[gpui::test]
+fn answering_a_card_returns_to_the_questions_prior_control(cx: &mut TestAppContext) {
+    let (cx, card, _, _) = card_over_page(cx);
+    let id = ask_delete(
+        cx,
+        question("alpha").link(
+            "Details",
+            "https://example.com/",
+            HoverHelp::tooltip("Read the details"),
+        ),
+    );
+    keys(cx, "shift-tab shift-tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-link"));
+    card.take_focus(cx);
+    keys(cx, "enter");
+    assert_eq!(card.answers.get(), 1);
+    card.disappear(cx);
+    assert!(is_open(cx, id));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-link"));
+}
+
+/// Delete starts focused on purpose, but an expiry is no request to delete. A fresh Enter after the expiry must
+/// cancel the question even though Delete was both the prior control and the closest one.
+#[gpui::test]
+fn a_card_expiring_over_delete_returns_to_cancel(cx: &mut TestAppContext) {
+    let (cx, card, _, _) = card_over_page(cx);
+    // A nearer harmless answer distinguishes the question's designated Cancel from a search that skips only Delete.
+    let id = ask_delete(
+        cx,
+        question("alpha").alternative(
+            prompt::Answer::new("Keep", HoverHelp::tooltip("Keep it"), Tier::Neutral),
+            |_, _, _| panic!("chose Keep"),
+        ),
+    );
+    let keep = center(cx, "prompt-alternative-0");
+    let cancel = center(cx, "prompt-cancel");
+    assert!(keep.y == cancel.y && keep.x > cancel.x && keep.x < center(cx, "prompt-confirm").x);
+    card.take_focus(cx);
+    card.disappear(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    keys(cx, "enter");
+    assert!(!is_open(cx, id));
+}
+
+/// A body control can disappear while the user is on the card. Even with its handle still alive the question
+/// must fall back to Cancel, since the user can no longer see or operate that control.
+#[gpui::test]
+fn a_card_expiring_after_the_prior_control_vanishes_returns_to_cancel(cx: &mut TestAppContext) {
+    let (cx, card, _, _) = card_over_page(cx);
+    let copy = handle(cx);
+    let shown = Rc::new(Cell::new(true));
+    let body = Panel {
+        controls: vec![("copy", copy.clone())],
+        shown: shown.clone(),
+    };
+    ask_delete(cx, question("alpha").body(move |_, _, cx| cx.new(|_| body)));
+    request_focus(cx, &copy);
+    assert!(focused(cx, &copy));
+    card.take_focus(cx);
+    shown.set(false);
+    redraw(cx);
+    assert!(cx.debug_bounds("copy").is_none());
+    card.disappear(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+}
+
+/// If the card has already left the frame when its dialog closes, no later loss of focus on Allow can rescue a
+/// bad return. The close itself must pick Cancel over Delete, even with Allow's handle still alive.
+#[gpui::test]
+fn closing_a_layer_after_its_card_is_undrawn_returns_to_cancel(cx: &mut TestAppContext) {
+    let (cx, card, _, _) = card_over_page(cx);
+    let delete = ask_delete(cx, question("alpha"));
+    card.take_focus(cx);
+    let above = handle(cx);
+    let (cover, _, _) = open_dialog(cx, vec![("above", above.clone())], &above);
+    card.shown.set(false);
+    redraw(cx);
+    assert!(cx.debug_bounds("card").is_none() && focused(cx, &above));
+    cx.update(|window, cx| layers::close(cover, window, cx));
+    settle(cx);
+    assert!(!is_open(cx, cover) && is_open(cx, delete));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+}
+
+/// A covered dialog can name a replacement for a control lost to a background update (R-RW94D). A detour through
+/// a card must preserve that choice when the control is gone and leave a surviving control alone. Exercise both
+/// orders, since a close while Allow is still drawn has to carry the choice into the next frame.
+#[gpui::test]
+fn returning_from_a_card_uses_the_covered_dialogs_named_target(cx: &mut TestAppContext) {
+    for already_undrawn in [true, false] {
+        for prior_survives in [true, false] {
+            let mut app = cx.new_app();
+            let (cx, card, _, _) = card_over_page(&mut app);
+            let (start, target, prior) = (handle(cx), handle(cx), handle(cx));
+            let (covered, _, shown) = open_dialog(
+                cx,
+                vec![
+                    ("start", start.clone()),
+                    ("refresh", target.clone()),
+                    ("row", prior.clone()),
+                ],
+                &start,
+            );
+            request_focus(cx, &prior);
+            assert!(focused(cx, &prior));
+            card.take_focus(cx);
+            let above = handle(cx);
+            let (cover, _, _) = open_dialog(cx, vec![("above", above.clone())], &above);
+            cx.update(|window, cx| layers::return_instead_to(covered, &target, window, cx));
+            shown.set(prior_survives);
+            card.shown.set(!already_undrawn);
+            redraw(cx);
+            assert_eq!(cx.debug_bounds("row").is_some(), prior_survives);
+            assert_eq!(cx.debug_bounds("card").is_none(), already_undrawn);
+            assert!(focused(cx, &above));
+            // In the second order the frame on screen still draws Allow when the layer closes.
+            cx.update(|window, cx| {
+                card.shown.set(false);
+                layers::close(cover, window, cx);
+            });
+            settle(cx);
+            assert!(cx.debug_bounds("card").is_none() && !is_open(cx, cover));
+            let expected = if prior_survives { &prior } else { &target };
+            assert!(
+                focused(cx, expected),
+                "already undrawn: {already_undrawn}, prior survives: {prior_survives}, got {:?}",
+                focused_id(cx)
+            );
+        }
+    }
+}
+
+/// A question whose subject goes away must leave the user on the card. After that card goes, only the surviving
+/// dialog can supply a return target, even though the more recent question was on Delete.
+#[gpui::test]
+fn a_card_outlives_the_question_and_returns_to_the_dialog_below(cx: &mut TestAppContext) {
+    let (cx, card, _, _) = card_over_page(cx);
+    let save = handle(cx);
+    let (dialog, _, _) = open_dialog(cx, vec![("save", save.clone())], &save);
+    assert!(focused(cx, &save));
+    let id = ask_delete(cx, question("alpha"));
+    card.take_focus(cx);
+    cx.update(|window, cx| layers::close(id, window, cx));
+    settle(cx);
+    assert!(!is_open(cx, id));
+    card.disappear(cx);
+    assert!(is_open(cx, dialog) && focused(cx, &save));
+}
+
+/// Tab close is an anchored question where pressing empty space focuses the container. Enter there would close
+/// the shell, so the container must never replace the last answer as the return target.
+#[gpui::test]
+fn a_card_never_returns_to_a_destructive_questions_container(cx: &mut TestAppContext) {
+    let (cx, card, _, anchor) = card_over_page(cx);
+    let close = prompt::Question::new(
+        "Close the tab?",
+        prompt::Answer::new(
+            "Confirm close",
+            HoverHelp::tooltip("Stop the shell"),
+            Tier::Danger,
+        ),
+        (),
+    )
+    .line("Stop the shell and its running processes.");
+    let id = cx
+        .update(|window, cx| {
+            let mark = Mark::take(cx);
+            prompt::ask_anchored(
+                close,
+                anchor,
+                None,
+                &mark,
+                |_, _, _| panic!("closed the tab"),
+                window,
+                cx,
+            )
+        })
+        .expect("tab close opened");
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    let padding = bounds(cx, "prompt").origin + point(px(4.), px(4.));
+    cx.simulate_click(padding, Modifiers::none());
+    settle(cx);
+    let container = cx
+        .update(|window, cx| layers::trap(window, cx))
+        .expect("the question");
+    assert!(focused(cx, &container));
+    card.take_focus(cx);
+    card.disappear(cx);
+    assert!(is_open(cx, id));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+}
+
+/// Both the menu's starting item and its most recently focused one are destructive. The return has to skip that
+/// item even when looking for the nearest remaining command.
+#[gpui::test]
+fn a_card_never_returns_to_a_danger_menu_item(cx: &mut TestAppContext) {
+    check_menu_return(cx, true);
+}
+
+/// A menu can start on Delete even if Tab skips it. Returning from a card must still skip Delete.
+#[gpui::test]
+fn a_card_skips_a_danger_item_outside_the_tab_order(cx: &mut TestAppContext) {
+    check_menu_return(cx, false);
+}
+
+/// Keep Delete both the start and the last focused item, so neither fallback can bypass its danger mark.
+fn check_menu_return(cx: &mut TestAppContext, tab_stop: bool) {
+    /// The first item also sits closer to the card. Only the second is safe.
+    struct Menu(FocusHandle, FocusHandle);
+    impl Render for Menu {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            layers::panel(cx)
+                .w(px(180.))
+                .child(
+                    MenuItem::new(
+                        "delete",
+                        crate::assets::Icon::Trash,
+                        "Delete",
+                        HoverHelp::tooltip("Delete the session"),
+                        Role::MenuItem,
+                    )
+                    .danger()
+                    .focus(&self.0),
+                )
+                .child(button("details", &self.1))
+        }
+    }
+    let (cx, card, _, anchor) = card_over_page(cx);
+    let delete = cx.update(|_, cx| cx.focus_handle().tab_stop(tab_stop));
+    let details = handle(cx);
+    let id = cx
+        .update(|window, cx| {
+            let menu = cx.new(|_| Menu(delete.clone(), details.clone()));
+            let mark = Mark::take(cx);
+            layers::open_popover(
+                Popover::menu(menu, cx.focus_handle(), anchor, delete.clone()),
+                &mark,
+                window,
+                cx,
+            )
+        })
+        .expect("menu opened");
+    settle(cx);
+    assert!(focused(cx, &delete));
+    card.take_focus(cx);
+    card.disappear(cx);
+    assert!(is_open(cx, id) && focused(cx, &details));
+}
+
+/// A click away from a card is deliberate. It must send focus home even though the card is still drawn.
+#[gpui::test]
+fn empty_page_space_sends_focus_home_from_a_card(cx: &mut TestAppContext) {
+    let (cx, card, page, _) = card_over_page(cx);
+    cx.update(|window, cx| focus::set_home(Some(&page), window, cx));
+    card.take_focus(cx);
+    let at = point(px(5.), px(5.));
+    assert!(!bounds(cx, "card").contains(&at) && !bounds(cx, "page").contains(&at));
+    cx.simulate_click(at, Modifiers::none());
+    settle(cx);
+    assert!(focused(cx, &page));
+    assert!(cx.debug_bounds("card").is_some());
+}
+
+/// The usual undo of a screen reader's request behind a dialog would put focus back on Allow. If Allow vanishes
+/// in that very frame, the undo has to follow the same safe return as a loss of focus on the card itself.
+#[gpui::test]
+fn a_stray_request_as_the_card_vanishes_returns_to_cancel(cx: &mut TestAppContext) {
+    let (cx, card, page, _) = card_over_page(cx);
+    ask_delete(cx, question("alpha"));
+    card.take_focus(cx);
+    cx.update(|window, cx| {
+        focus::force_focus(&page, window, cx);
+        assert!(page.is_focused(window));
+        card.shown.set(false);
+        window.refresh();
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("card").is_none());
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+}
+
+// ---- Presses and focus in the approval region -----------------------------------------------------------------------
 
 /// Why this matters: an agent that asks while a dialog is open waits on the card, not the dialog, and the old app kept
 /// the card answerable over the quick switcher, the one dialog that closes on a press outside it ("approval remains

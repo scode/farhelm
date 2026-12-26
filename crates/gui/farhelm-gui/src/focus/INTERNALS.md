@@ -98,7 +98,7 @@ enforced_by: review
 
 Why: GPUI would otherwise focus the window's root on a right or middle press there, taking the keys from the terminal.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::empty_page_space_sends_focus_home_from_a_card,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_press_on_the_pages_empty_space_sends_focus_home
 
 ### R-MC09V: Tab reach per platform
