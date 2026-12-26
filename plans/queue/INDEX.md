@@ -5,7 +5,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [held] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
 - [held] `keep-typed-messages.md` — Give every message in the Farhelm interface one recorded fate on its host, and bring back under Up each one the agent never got. (after `stop-first-then-clear.md`, `failed-restart-keeps-conversation.md`, `keep-dictated-speech.md`)
 - [held] `accept-six-edge-cases.md` — Record four accepted edge cases in the rules, with no change in behavior.
-- [landing d5fca1] `settings-pages-keep-edits.md` — Clear stale messages in Settings, make Discard final, and leave you where you are when a page's save is refused.
 - [complete] `host-setup-questions-hold.md` — Make host questions, menus and Retry do what they showed, and report refused host work in a notice when Hosts is closed. (after `menus-act-on-what-you-chose.md`)
 - [complete] `terminal-links-open-whole.md` — Open printed web addresses and file paths whole, and make a click in the terminal do only one thing.
 - [complete] `launcher-environments-explain.md` — Make the launcher explain failed saves and unavailable recipes, ignore outdated presses, and find sessions by "local".
