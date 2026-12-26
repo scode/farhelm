@@ -83879,3 +83879,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Remove only the report and its index entry. No code, specification or follow-up task.
 - Execution: Dropped as decided. Change `luzvvolqxtlxvzousltntluvxllqkrky`, bookmark
   `plan/close-request-length/01-outcome`, [#6873](https://github.com/scode/farhelm/pull/6873/changes).
+
+## agent-yolo-refusal-only-offers-loosening.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed by source inspection. The refusal combines three causes and points to one host-wide setting. A
+  different launch may be safe even when this particular request cannot proceed. No runtime reproduction.
+- Decision: “What should Farhelm suggest when following its advice could put work at risk?” settled four reports on
+  2026-12-26. The maintainer chose “All four messages”. Offer safer launch choices before loosening permissions on the
+  whole host.
+- Completion criteria: Distinguish the reasons a launch was refused. Offer safer modes or a fresh launch where available
+  before suggesting a host-wide change. Explain when the setting is genuinely required. Keep the existing checks. Check
+  the corrected guidance in the affected paths.
+- Execution: change `qsrrpkntlwwqpwvkkwouowyrmmmkzpmy`, bookmark `plan/guarded-advice/01-outcome`,
+  https://github.com/scode/farhelm/pull/6880/changes
