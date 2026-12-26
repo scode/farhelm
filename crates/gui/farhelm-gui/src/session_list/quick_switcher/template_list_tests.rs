@@ -17,10 +17,12 @@ use farhelm_proto::ui_channel::{
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::tests::{
-    Main, creates, drawn_templates, field_focused, set_query, switcher_drawn, type_query,
+    HOST_CHANGE, Main, creates, drawn_templates, field_focused, refusal, set_query, switcher_drawn,
+    type_query,
 };
 use super::{TEMPLATE_LIST_ROW_HELP, TEMPLATE_ROW_ID};
 use crate::actions::{self, QUICK_LAUNCH_CHORD, SEQUENCE_PREFIX_CHORD, TEMPLATE_LIST_CHORD};
+use crate::launcher::launch_tests::{HostChange, start_host_change};
 use crate::launcher::view_tests::fixture_hosts;
 use crate::session_list::host_rail::tests::{hover_help, node, texts_within};
 use crate::session_list::tests::{launcher_drawn, listing, painted, preferences_state, session};
@@ -705,6 +707,34 @@ fn a_pushed_exact_name_wins_until_the_arrows_move(cx: &mut TestAppContext) {
         keys(main.cx, "escape");
         push_templates(&mut main, &without, &["build"]);
     }
+}
+
+/// R-SETXJ for the template list, which can already be open when the launcher becomes busy, although it does not open
+/// then (R-BSNBS). Closing on Enter would look like a launch that started unseen, since that is how a real one looks.
+/// Specified: with the list open on deploy and a host probe started, the row's help is the wait, and Enter keeps the
+/// list on deploy, says the wait and sends no create; once the probe is answered the words go and Enter launches
+/// deploy.
+#[gpui::test]
+fn an_open_list_waits_while_the_launcher_is_busy(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    main.session_reads();
+    main.open_list();
+    keys(main.cx, "down");
+    start_host_change(main.cx, HostChange::Probe);
+    assert_eq!(
+        hover_help(main.cx, "quick-switcher-template-deploy").as_deref(),
+        Some(HOST_CHANGE)
+    );
+    keys(main.cx, "enter");
+    assert!(switcher_drawn(main.cx), "the list stayed");
+    assert_eq!(refusal(main.cx).as_deref(), Some(HOST_CHANGE));
+    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some("deploy"));
+    // Answers the probe, along with everything else the window sent.
+    assert!(creates(&mut main).is_empty(), "nothing was launched");
+    settle(main.cx);
+    assert_eq!(refusal(main.cx), None, "the wait is over");
+    keys(main.cx, "enter");
+    assert_eq!(launched(&mut main), "deploy-cmd");
 }
 
 // ---- The switcher's `tl:` section -----------------------------------------------------------------------------------

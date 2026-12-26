@@ -1690,32 +1690,99 @@ fn a_click_on_the_new_row_opens_new_and_returns_from_the_hosts_panel(cx: &mut Te
     );
 }
 
-/// R-WTM2M: the switcher "works during a pending launch", and a pick of the New row while New is unavailable (a launch
-/// pending, a host change in flight) must not leave the switcher up with a dead row or open anything; the old switcher
-/// closed and gave focus back. A host probe stands in for the pending launch, as both make New unavailable through the
-/// one answer. Specified: from a's focused terminal with Add host's probe in flight, Enter on the New row closes the
-/// switcher, opens nothing, and leaves focus in a's terminal.
+/// The refusal line under the field, `None` while none shows.
+pub(super) fn refusal(cx: &mut VisualTestContext) -> Option<String> {
+    test_support::label(cx, "quick-switcher-refusal")
+}
+
+/// The words of a host change in flight, which stands in for every wait: all make New unavailable through one answer.
+pub(super) const HOST_CHANGE: &str = "Wait for the host change to finish";
+
+/// R-SETXJ and R-NS099. New cannot open while a launch or host change is under way. The switcher used to close on Enter
+/// all the same, so the typed name was lost and nothing said that nothing had started (R-0GZCQ).
+///
+/// Specified, with a host probe in flight and an unmatched name typed: the New row's help is the wait and a click on it
+/// does nothing; Enter opens nothing and keeps the switcher, its text and the wait's words under the field, which an
+/// edit and an arrow key each clear. When the probe is answered the words go, the row has its own help again, and Enter
+/// opens New with the name.
 #[gpui::test]
-fn a_refused_new_closes_the_switcher_and_returns_focus(cx: &mut TestAppContext) {
+fn a_new_pick_while_the_launcher_is_busy_stays_open_and_says_why(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
-    main.terminal_live();
     let read = main.open_switcher();
     main.answer(read, &[session("a")], false);
     // Started once the switcher is open: opening answers every other command the window sent, which would settle it.
-    let probe = start_host_change(main.cx, HostChange::Probe);
-    assert!(
-        main.helm
-            .commands()
-            .iter()
-            .any(|command| command.path == probe),
-        "the premise: the probe is in flight"
-    );
+    start_host_change(main.cx, HostChange::Probe);
     type_query(main.cx, NAME);
+    assert_eq!(
+        hover_help(main.cx, NEW_ROW_ID).as_deref(),
+        Some(HOST_CHANGE)
+    );
+    click(main.cx, NEW_ROW_ID);
+    assert!(switcher_drawn(main.cx) && !launcher_drawn(main.cx));
+    assert_eq!(
+        refusal(main.cx),
+        None,
+        "the row takes no click to be refused"
+    );
+
+    for clears in ["backspace", "up"] {
+        keys(main.cx, "enter");
+        assert!(switcher_drawn(main.cx) && !launcher_drawn(main.cx));
+        assert_eq!(refusal(main.cx).as_deref(), Some(HOST_CHANGE));
+        keys(main.cx, clears);
+        assert_eq!(refusal(main.cx), None, "{clears} answers the refusal");
+    }
+    assert_eq!(
+        new_row_label(main.cx).as_deref(),
+        Some("New session named \"nightl\""),
+        "the typed name stayed"
+    );
+
     keys(main.cx, "enter");
-    assert!(!switcher_drawn(main.cx), "the switcher closed");
-    assert!(!launcher_drawn(main.cx), "New was refused");
-    assert!(!any_open(main.cx));
-    assert!(terminal_focused(main.cx), "focus is back in a's terminal");
+    assert_eq!(refusal(main.cx).as_deref(), Some(HOST_CHANGE));
+    // Answers the probe, along with everything else the window sent.
+    main.reads();
+    settle(main.cx);
+    assert_eq!(refusal(main.cx), None, "the wait is over");
+    assert_eq!(
+        hover_help(main.cx, NEW_ROW_ID).as_deref(),
+        Some(NEW_ROW_HELP)
+    );
+    keys(main.cx, "enter");
+    assert!(!switcher_drawn(main.cx) && launcher_drawn(main.cx));
+    assert!(
+        launcher_name(main.cx).iter().any(|line| line == "nightl"),
+        "New has the name"
+    );
+}
+
+/// A New form that waits for the user is no reason to refuse: the pick brings that form back (R-G2CDR), which is how
+/// the user gets to see its error. Drawing the rows unavailable for it would hold back the one press that helps.
+/// Specified: with a refused New waiting, the Quick launch, template and New rows have their usual help, and Enter on
+/// the New row closes the switcher and shows the form.
+#[gpui::test]
+fn a_waiting_new_form_leaves_the_launch_rows_usable(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, template_fleet(None));
+    crate::launcher::entry_tests::a_new_form_waits(&mut main.helm, main.cx);
+    let read = main.open_switcher();
+    main.answer(read, &[session("a")], false);
+    assert_eq!(
+        hover_help(main.cx, QUICK_ROW_ID).as_deref(),
+        Some(QUICK_ROW_HELP)
+    );
+    set_query(main.cx, "tl:");
+    assert_eq!(
+        hover_help(main.cx, "quick-switcher-template-go").as_deref(),
+        Some(TEMPLATE_ROW_HELP)
+    );
+    set_query(main.cx, NAME);
+    assert_eq!(
+        hover_help(main.cx, NEW_ROW_ID).as_deref(),
+        Some(NEW_ROW_HELP)
+    );
+    keys(main.cx, "enter");
+    assert!(!switcher_drawn(main.cx), "the pick was accepted");
+    crate::launcher::entry_tests::assert_new_form_is_back(main.cx);
 }
 
 // ---- Templates and Quick launch ------------------------------------------------------------------------------------
@@ -2238,6 +2305,107 @@ fn the_quick_launch_row_opens_templates_or_launches_the_mark(cx: &mut TestAppCon
     assert_eq!(creates(&mut main).len(), 1, "go launched");
     assert!(!any_open(main.cx), "unseen");
     assert!(terminal_focused(main.cx), "focus stayed in a's terminal");
+}
+
+/// R-SETXJ for the switcher's other two launch rows, over the two waits a launch brings: being prepared out of sight
+/// and waiting for its reply. The first shows nothing on the page, so the rows are the only place that can say why
+/// another launch must wait. Specified: with the ⚡ chord's launch of go waiting for the model catalog, the Quick launch
+/// and template rows have the wait as their help, and Enter on a `tl:` template keeps the switcher with its text and
+/// says it. Once the catalog is answered, go's create is sent and the same words stay until that is answered too.
+#[gpui::test]
+fn the_launch_rows_wait_for_a_launch_under_way(cx: &mut TestAppContext) {
+    const PENDING: &str = crate::session_list::menu::LAUNCH_PENDING;
+    let mut main = open_main(cx, template_fleet(Some("go")));
+    main.reads();
+    keys(main.cx, crate::actions::QUICK_LAUNCH_CHORD);
+    // The helm answers in order, so the catalog and what follows it wait together.
+    let sent = main.helm.commands();
+    let catalog = sent
+        .iter()
+        .position(|command| command.path == "/api/launch-catalog")
+        .expect("the premise: the quick launch reads the catalog");
+    for command in &sent[..catalog] {
+        main.helm.reply(command.id, 200, None);
+    }
+    keys(main.cx, CHORD);
+    assert!(switcher_drawn(main.cx), "the switcher opens meanwhile");
+    assert_eq!(hover_help(main.cx, QUICK_ROW_ID).as_deref(), Some(PENDING));
+    set_query(main.cx, "tl:");
+    assert_eq!(
+        hover_help(main.cx, "quick-switcher-template-go").as_deref(),
+        Some(PENDING)
+    );
+    keys(main.cx, "enter");
+    assert!(switcher_drawn(main.cx) && !launcher_drawn(main.cx));
+    assert_eq!(refusal(main.cx).as_deref(), Some(PENDING));
+    assert_eq!(
+        drawn_templates(main.cx).1.as_deref(),
+        Some("go"),
+        "the query and the highlight stayed"
+    );
+
+    main.helm.reply(sent[catalog].id, 200, Some(json!([])));
+    for command in &sent[catalog + 1..] {
+        main.helm.reply(command.id, 200, None);
+    }
+    let sent = creates(&mut main);
+    let [create] = &sent[..] else {
+        panic!("one create, not {sent:?}");
+    };
+    assert_eq!(refusal(main.cx).as_deref(), Some(PENDING), "still pending");
+    main.helm
+        .reply(create.id, 409, Some(json!({ "error": "refused" })));
+    settle(main.cx);
+    assert_eq!(refusal(main.cx), None, "the launch is over");
+    assert_eq!(
+        hover_help(main.cx, "quick-switcher-template-go").as_deref(),
+        Some(TEMPLATE_ROW_HELP)
+    );
+}
+
+/// A busy launcher holds back only what needs it (R-4F4BY: Enter opens the selected session whatever else is pending).
+/// Specified, with a host probe in flight: Enter on the Quick launch row keeps the switcher, says the wait and sends no
+/// create; Up then selects b's session and clears the words, and Enter opens it.
+#[gpui::test]
+fn a_refused_quick_launch_leaves_the_sessions_usable(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, template_fleet(Some("go")));
+    let read = main.open_switcher();
+    main.answer(read, &[session("b")], false);
+    start_host_change(main.cx, HostChange::Probe);
+    keys(main.cx, "down");
+    assert_eq!(listed(main.cx).1.as_deref(), Some(QUICK_ROW_ID));
+    keys(main.cx, "enter");
+    assert!(switcher_drawn(main.cx), "the switcher stayed");
+    assert_eq!(refusal(main.cx).as_deref(), Some(HOST_CHANGE));
+    keys(main.cx, "up");
+    assert_eq!(refusal(main.cx), None);
+    keys(main.cx, "enter");
+    assert!(!switcher_drawn(main.cx), "the session pick went ahead");
+    assert_eq!(selected(main.cx).as_deref(), Some("b"));
+    assert!(creates(&mut main).is_empty(), "nothing was launched");
+}
+
+/// R-4F4BY: a refused pick leaves the dialog open, so an Enter still held from it must not act again when the reason is
+/// over, or on the row that took the place of the refused one. Specified: an auto-repeated Enter leaves the switcher
+/// open on b's session and the template list open on go; a fresh Enter in each picks the row.
+#[gpui::test]
+fn a_held_enter_picks_nothing(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, template_fleet(None));
+    let read = main.open_switcher();
+    main.answer(read, &[session("b")], false);
+    test_support::press(main.cx, "enter", true);
+    assert!(switcher_drawn(main.cx), "a repeat opened no session");
+    test_support::press(main.cx, "enter", false);
+    assert!(!switcher_drawn(main.cx));
+    assert_eq!(selected(main.cx).as_deref(), Some("b"));
+
+    main.reads();
+    keys(main.cx, TEMPLATE_LIST_CHORD);
+    test_support::press(main.cx, "enter", true);
+    assert!(switcher_drawn(main.cx), "a repeat started no template");
+    test_support::press(main.cx, "enter", false);
+    assert!(!switcher_drawn(main.cx));
+    assert_eq!(creates(&mut main).len(), 1, "the fresh press started go");
 }
 
 /// R-DMFYA: "If the mark moves or is cleared after the row was drawn, the row starts the template it named". The press
