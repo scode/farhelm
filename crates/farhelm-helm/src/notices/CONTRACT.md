@@ -3,7 +3,7 @@ summary = "App-wide messages and alerts: persistent condition notices (stable ke
 depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
-implements_rules = ["R-5ET5A","R-PHXYW"]
+implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/announcements.rs"
@@ -83,13 +83,15 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
   and diagnostics, and a host-wide diagnostic prevents all resolution from that listing; a queued Retry, an old host's
   listing, unreachability and cleanup receipts resolve nothing.
 - R-DEVQF: Resolving a notice also marks it read, so reopening retained history never re-alerts it.
-- R-068V0: Once the helm's reply deadline for a Delete or Replace has passed, a late cleanup notice, or the reason the
-  operation failed or could not be confirmed, is saved under the host and session and wakes the notices feed (a
-  whole-environment Delete follows R-3575J). So is the notice of a late plain Stop from the app about tabs it could not
-  close. A timely client reply adds nothing to the notice history (an agent Delete's notice is still saved even when its
-  reply is timely: R-3SVK0).
-- R-T383X: Marking a late Delete's notice read also resolves it, as it does for a late Delete or Replace that failed or
-  could not be confirmed, and for a late plain Stop's notice.
+- R-068V0: Save each Delete or Replace cleanup notice once per host and session, best effort, whoever asked and however
+  the reply went. Wake the feed on insert, preserve the original notice and read state on repeat, and include the saved
+  ID in a timely app reply. Once the helm's reply deadline has passed, also save the reason the operation failed or
+  could not be confirmed (a whole-environment Delete follows R-3575J), and the notice of a late plain Stop from the app
+  about tabs it could not close. Keep these late problems separate from cleanup notices. A newer problem for the same
+  host, session and action replaces the old one with a fresh unread ID. A timely failure adds nothing to the notice
+  history.
+- R-T383X: Marking a notice about a finished event read also resolves it: a Delete's or Replace's cleanup notice, a late
+  Delete or Replace that failed or could not be confirmed, and a late plain Stop's notice.
 - R-359X4: Historical login PATH notices remain readable with a fixed message. The helm stores no PATH values or failure
   details in them and never creates a new one.
 - R-GFYXA: `GET /api/notices` returns history newest first; `POST /api/notices/marks` needs an explicit action and exact
@@ -175,25 +177,29 @@ review
 enforced_by:
 test:crates/farhelm-helm/src/notices.rs::only_capable_authoritative_absence_resolves_and_reopens_without_realerting
 
-### R-068V0: Late Delete, Replace and Stop notices
+### R-068V0: Delete, Replace and Stop notices
 
-Beyond R-CP3RF (a timed-out Delete's or Replace's checkout notice, or the reason it failed or could not be confirmed,
-reaches the bell once the operation ends): if the helm's reply deadline expires, it saves any late cleanup notice, or
-the reason a late Delete or Replace failed or could not be confirmed, under the host and the session's ID and wakes the
-notices feed after committing it. This includes Replace's source Delete and the Delete of one session in an environment;
-a whole-environment Delete follows R-3575J. A failed or unconfirmed one names the session and is marked as such:
-unconfirmed when the request was sent, or may have been, and no usable answer came. It never hides a later cleanup
-notice. A newer one for the same session and action replaces it as a new row, so that marking the old one read cannot
-hide the new one (as in R-809DX). A late Delete's answer that the session no longer exists adds nothing; a Replace that
-fails because its source was already gone before the replacement was created is saved like any other failure (one gone
-by the time it is removed is no failure: R-WBB7X). A timely client reply, a failure included, carries its own text and
-adds nothing to this history; an agent Delete saves its Delete notice there even when its reply is timely (R-3SVK0).
+Beyond R-74JV4 and R-CP3RF: the helm saves the cleanup notice of every Delete and Replace under the host and the
+session's ID, and wakes the notices feed after committing it. A second observation of the same outcome keeps the first
+notice and its read state. A timely reply to the app also carries the saved notice's ID, so that dismissing the inline
+notice can mark it read. Saving is best effort (R-TD4PH). If the reply deadline expires, the helm also saves the reason
+a late Delete or Replace failed or could not be confirmed. This includes Replace's source Delete and the Delete of one
+session in an environment; a whole-environment Delete follows R-3575J. A failed or unconfirmed one names the session and
+is marked as such: unconfirmed when the request was sent, or may have been, and no usable answer came. It never hides a
+later cleanup notice. A newer one for the same session and action replaces it as a new row, so that marking the old one
+read cannot hide the new one (as in R-809DX). A late Delete's answer that the session no longer exists adds nothing; a
+Replace that fails because its source was already gone before the replacement was created is saved like any other
+failure (one gone by the time it is removed is no failure: R-WBB7X). A timely failure carries its own text in the reply
+and adds nothing to this history.
 
 A late plain Stop from the app, a bulk Stop's included, saves its notice of tabs it could not close the same way
 (R-PHXYW), with Stop as its action, so it never replaces or hides a Delete's or Replace's notice for the same session. A
 late Stop that closed every tab adds nothing. Stop and suspend (R-KND66) and an agent's Stop add nothing here.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_reply_carries_the_source_deletes_notice,
+test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_of_a_session_already_gone_adds_nothing_to_the_feed,
@@ -202,17 +208,18 @@ test:crates/farhelm-helm/src/sessions_tests.rs::only_a_request_that_may_have_bee
 test:crates/farhelm-helm/src/agent_requests.rs::a_late_environment_delete_that_does_not_succeed_says_why_in_the_bell,
 test:crates/farhelm-helm/src/notices.rs::a_mark_for_an_older_late_failure_leaves_a_newer_one_unread,
 test:crates/farhelm-helm/src/notices.rs::late_problems_and_cleanup_notices_never_hide_each_other,
+test:crates/farhelm-helm/src/notices.rs::a_session_id_that_looks_like_a_problem_key_keeps_its_own_notice,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_replace_of_a_session_gone_before_its_create_reaches_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_replace_of_a_session_gone_by_its_removal_adds_nothing_to_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_stop_keeps_its_tab_notice_in_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_stop_that_closed_every_tab_adds_nothing_to_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_stop_whose_caller_left_keeps_its_tab_notice, review
 
-### R-T383X: Read resolves a late operation's notice
+### R-T383X: Read resolves a finished event's notice
 
-A late Delete or Replace notice has no later condition to resolve it, even when its outcome could not be confirmed: a
-cleanup notice that still arrives (R-5T0NE) is a notice of its own and resolves nothing; the read mark is what resolves
-it. The same holds for a late plain Stop's notice, since the helm does not follow the tabs it names.
+None of these has a later condition to resolve it, even when its outcome could not be confirmed: a cleanup notice that
+still arrives (R-5T0NE) is a notice of its own and resolves nothing; the read mark is what resolves it. The same holds
+for a late plain Stop's notice, since the helm does not follow the tabs it names.
 
 enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read
 

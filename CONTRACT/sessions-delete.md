@@ -1,6 +1,6 @@
 +++
 kind = "spanning"
-scope = "Delete in any state: confirmations for open tabs, partial progress without rollback, archive never blocks Delete, late/agent-requested Delete notices, viewer state after a failed Delete"
+scope = "Delete in any state: confirmations for open tabs, partial progress without rollback, archive never blocks Delete, Delete and Replace notices, viewer state after a failed Delete"
 +++
 
 # Deleting a session
@@ -36,20 +36,23 @@ parts, and the notices bell in the notifications-notices part.
 - R-0H21T: Archiving never blocks deleting a session: if the checkout cannot be archived safely, Delete still removes
   the session, releases the checkout and leaves the folder (after a failed move, possibly at its journaled archive
   destination: R-74JV4).
-- R-74JV4: A Delete that leaves a checkout unarchived is never silent: it shows a not-archived notice naming the path
-  and, where known, why, wherever Delete's result is shown, and a later Delete's result never replaces it.
+- R-74JV4: A Delete or Replace that leaves a checkout unarchived is never silent: a not-archived notice naming the path
+  and, where known, why, shows wherever the result is shown and is also saved in the rail's notices bell (best effort),
+  and a later Delete's result never replaces it.
 
-**Late and agent-requested Delete notices**
+**Delete and Replace notices**
 
-- R-CP3RF: If Delete or Replace already answered with a timeout, its checkout notice, or the reason it failed or could
-  not be confirmed, appears in the rail's notices bell once the operation ends (a whole-environment Delete follows
-  `crates/farhelm-helm/src/environment/CONTRACT.md`, R-3575J).
+- R-CP3RF: Every cleanup notice of a Delete or Replace, such as a checkout left behind, is saved in the rail's notices
+  bell even when the reply was timely; if the reply had already timed out, so is the reason the operation failed or
+  could not be confirmed (a whole-environment Delete follows `crates/farhelm-helm/src/environment/CONTRACT.md`,
+  R-3575J).
 - R-3SVK0: An agent-requested Delete (`farhelm agent delete`) always puts its Delete notices in the notices bell as well
   as in the agent's answer, even when its reply is timely.
-- R-BBMQG: A late or agent-requested Delete notice in the bell names the host and shows the cleanup details (checkout
-  left behind with path and reason, unconfirmed container stop), or, for a late one, names the session and says that the
-  Delete or Replace failed or could not be confirmed, and why.
-- R-FN8KY: Reading a late or agent-requested Delete notice marks it resolved so it can be cleared.
+- R-BBMQG: A Delete or Replace notice in the bell names the host and shows the cleanup details (checkout left behind
+  with path and reason, unconfirmed container stop), or, for one that ended after its reply deadline, names the session
+  and says that the Delete or Replace failed or could not be confirmed, and why.
+- R-FN8KY: Reading a Delete or Replace notice in the bell, or dismissing its copy in the app's window, marks it resolved
+  so it can be cleared.
 
 **After a failed Delete**
 
@@ -166,10 +169,17 @@ one scrolls into view without moving focus. A refused or failed archive step doe
 checkout registry row are retired and the reply carries the notice. After a failed move the folder may be at its
 journaled archive destination, and the notice then names that destination rather than claiming the folder stayed put.
 
+The notice is saved in the rail's notices bell once per deleted session, however the reply went (R-CP3RF, R-3SVK0), and
+stays until the user clears it or its host is removed (R-GSDNM). Dismissing it in the app's window marks the saved one
+read, which resolves it (R-FN8KY) and never deletes it. A save or mark that fails is only logged, and never fails the
+Delete or Replace; a lost mark only leaves the entry unread.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/teardown.rs::a_refused_archive_rename_leaves_the_checkout_with_a_notice,
 test:crates/farhelm-supervisor/src/service/teardown.rs::archive_parent_sync_failure_completes_delete_with_a_notice,
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_reply_carries_the_source_deletes_notice,
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::dismiss_marks_only_the_bands_saved_notices_read,
 test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_delete_whose_checkout_was_not_archived_shows_the_helms_words_in_the_band,
 test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_later_notice_joins_the_band_and_one_with_nothing_to_report_keeps_it,
 test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_notice_added_to_a_full_band_scrolls_into_view_and_focus_stays,
@@ -177,12 +187,15 @@ test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::the_band_su
 test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::the_band_keeps_a_count_until_its_environment_moves_on,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_names_every_folder_it_left_behind
 
-### R-CP3RF: A timed-out Delete's outcome reaches the bell
+### R-CP3RF: Delete and Replace outcomes reach the bell
 
-A late Delete notice is the notice of a Delete or Replace that ended after the client stopped waiting, a failed or
-unconfirmed one included.
+A cleanup notice is saved once per deleted session, whether the client was still waiting, had stopped waiting or was an
+agent (R-3SVK0). A failure or unconfirmed outcome is saved only when the client had stopped waiting; a timely one is in
+the reply alone.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_reply_carries_the_source_deletes_notice,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed
 
@@ -195,12 +208,16 @@ Why: the asking agent may not pass the notice on.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice
 
-### R-BBMQG: What a late or agent-requested Delete notice shows
+### R-BBMQG: What a Delete or Replace notice in the bell shows
 
-Beyond R-3SVK0 (when an agent-requested Delete's notice is saved) and R-CP3RF (a late one): such a notice names the
-host. If the Delete or Replace failed, it names the session, says so and gives the reason; if its outcome could not be
-confirmed, it says that instead and never calls it a failure. Otherwise it shows the Delete's cleanup details, including
-the path and reason for any checkout left behind and any container whose stop could not be confirmed.
+Beyond R-CP3RF (which notices are saved): such a notice names the host. If the Delete or Replace failed, it names the
+session, says so and gives the reason; if its outcome could not be confirmed, it says that instead and never calls it a
+failure. Otherwise it shows the Delete's cleanup details, including the path and reason for any checkout left behind and
+any container whose stop could not be confirmed.
+
+When a kept sandbox's or container's discarded checkout could not be moved aside, this notice says how the Delete ended,
+and a trash cleanup notice can name the same folder (`CONTRACT/checkouts-trash.md`, R-20W3N). Both stay: only the second
+offers Retry now and resolves when the folder is gone.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::late_delete_and_replace_notices_say_how_they_ended_and_name_the_session,
@@ -208,9 +225,14 @@ review
 
 ### R-FN8KY: Reading a Delete notice resolves it
 
-Reading such a Delete notice marks it resolved, so that it can be cleared from the history.
+Reading such a notice, or dismissing the window's copy of it (best effort, R-74JV4), marks it resolved, so that it can
+be cleared from the history.
 
-enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read
+enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read,
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::dismiss_marks_only_the_bands_saved_notices_read,
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::dismiss_leaves_a_notice_that_arrived_after_the_frame_unread,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_running,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_containers_count_retires_when_it_is_deleted_and_its_notice_stays
 
 ### R-69EG5: Viewer state after a failed Delete
 

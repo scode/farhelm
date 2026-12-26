@@ -40,8 +40,8 @@
 //! - **An announcement notice opens the pending batch.** The action closes the panel through its normal read-mark
 //!   path. The Announcements dialog names the bell, which gets focus back when it closes only if the bell held focus
 //!   before the panel opened (R-DK175).
-//! - **A Delete or Replace that ended after its reply** is reported here (R-BBMQG): its cleanup details, or that it
-//!   failed or could not be confirmed, with the session's title and why. So is a Stop that ended after its reply
+//! - **Delete and Replace cleanup details** show here even after a timely reply (R-BBMQG). A failure or unconfirmed
+//!   outcome after the deadline shows the session's title and why. So does a Stop that ended after its reply
 //!   without closing every tab (R-PHXYW), with the session's title and the tabs.
 //!
 //! Host names, session titles, checkout names, repositories and reasons are host text, drawn through the host-text
@@ -419,11 +419,7 @@ impl NoticesPanel {
             // Kept in the view: GPUI takes an entity's release callbacks before it drops the entity.
             _mark_on_close: cx.on_release(|panel: &mut NoticesPanel, cx| {
                 let ids = std::mem::take(&mut panel.unread_shown);
-                send_mark("read", ids, cx, |answer, _| {
-                    if let Err(reason) = answer {
-                        tracing::warn!(?reason, "could not mark the shown notices read");
-                    }
-                });
+                mark_read(ids, cx);
             }),
         }
     }
@@ -459,6 +455,16 @@ impl NoticesPanel {
         );
         cx.notify();
     }
+}
+
+/// Both closing the panel and dismissing inline cleanup notices acknowledge exactly
+/// the IDs shown. Only a push from the helm can quiet the bell, so a lost mark is safe.
+pub(crate) fn mark_read(ids: Vec<i64>, cx: &mut App) {
+    send_mark("read", ids, cx, |answer, _| {
+        if let Err(reason) = answer {
+            tracing::warn!(?reason, "could not mark the shown notices read");
+        }
+    });
 }
 
 /// `POST /api/notices/marks` with `action` (`read` or `clear_resolved`) for `ids`, as a keyless send handing `then` the
@@ -668,7 +674,7 @@ impl Actions {
     }
 }
 
-/// A Delete, Replace or Stop that ended after its reply: a bold title, the session's title for one that did not do all
+/// A cleanup notice or late problem gets a bold title, the session's title for one that did not do all
 /// that was asked, and the detail below, greyed once resolved.
 fn late_entry(
     notice: &Notice,
@@ -698,7 +704,7 @@ fn late_entry(
     )
 }
 
-/// How a late Delete, Replace or Stop notice's title begins, before its host's name. An unconfirmed outcome is never
+/// How a Delete, Replace or Stop notice's title begins, before its host's name. An unconfirmed outcome is never
 /// called a failure, since the operation may have completed.
 ///
 /// The helm records no late Stop that failed and no partial Delete or Replace today. Their titles are here so that
@@ -721,7 +727,7 @@ fn late_title(problem: Option<&LateProblem>) -> &'static str {
 /// and what happened, the checkout's repository and last measured size, the reason in red (greyed with the rest once
 /// resolved), when it last failed (to the minute, in the viewer's local time), and for an unresolved notice the promise
 /// of a retry at the host's supervisor restart with Retry now beside Open Trash. Session limits and historical login
-/// PATH notices offer Send feedback. A late Delete carries the host’s cleanup details; one that did not succeed, or
+/// PATH notices offer Send feedback. A Delete carries the host’s cleanup details; one that did not succeed, or
 /// such a Replace, says so in its title and names its session above the reason, and so does a late Stop that could not
 /// close every tab.
 /// A host the registry does not list is named "Unknown host", as the old panel said;

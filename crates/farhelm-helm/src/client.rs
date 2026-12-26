@@ -4067,6 +4067,7 @@ impl SupervisorClient {
             } => Ok(farhelm_proto::SessionDeleteOutcome {
                 notice,
                 archived,
+                notice_id: None,
                 environment_remaining: None,
             }),
             other => Err(wrong_reply("DeleteSession", &other)),

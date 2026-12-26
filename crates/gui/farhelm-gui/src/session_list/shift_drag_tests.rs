@@ -245,7 +245,7 @@ fn a_notice_moves_the_rows_under_a_still_sweep(cx: &mut TestAppContext) {
     drag_to(cx, "session-row-d", shift());
     let at = drag_to(cx, "session-row-e", shift());
     assert_eq!(markers(cx), ["a", "b", "c", "d", "e"]);
-    cx.update(|_, cx| delete_notice::publish(Some("Checkout kept".into()), cx));
+    cx.update(|_, cx| delete_notice::publish(Some("Checkout kept".into()), None, cx));
     test_support::settle(cx);
     assert!(drawn(cx, delete_notice::BAND_ID));
     let ids = [

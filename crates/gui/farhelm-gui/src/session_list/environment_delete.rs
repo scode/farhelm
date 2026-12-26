@@ -296,7 +296,7 @@ fn settle(
         Outcome::Done(reply) => {
             delete::record_removal(&frozen.key, cx);
             // Only the session lane's reply says anything: the whole lane's carries no count and no checkout notice.
-            let (kept, notice) = match asked.lane {
+            let (kept, notice, notice_id) = match asked.lane {
                 Lane::Session => {
                     let outcome = delete::decode(reply.as_ref()).unwrap_or_default();
                     (
@@ -304,11 +304,12 @@ fn settle(
                             .environment_remaining
                             .map(|remaining| asked.ui.delete_kept(remaining)),
                         outcome.notice,
+                        outcome.notice_id,
                     )
                 }
-                Lane::Whole => (None, None),
+                Lane::Whole => (None, None, None),
             };
-            delete_notice::publish_environment(asked.host, kept, notice, cx);
+            delete_notice::publish_environment(asked.host, kept, notice, notice_id, cx);
             return false;
         }
         // These routes never accept long work (202); nothing is shown if one ever does.
@@ -318,7 +319,7 @@ fn settle(
     let carries_on = refusal.status == CARRIES_ON;
     let shown_elsewhere = if refusal.status == GONE {
         delete::record_removal(&frozen.key, cx);
-        delete_notice::publish_environment(asked.host, None, None, cx);
+        delete_notice::publish_environment(asked.host, None, None, None, cx);
         true
     } else if carries_on {
         true

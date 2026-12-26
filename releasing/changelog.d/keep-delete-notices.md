@@ -2,7 +2,9 @@
 kind: fixed
 ---
 
-When a Delete can't archive a session's checkout, the message naming the folder it left behind now stays in the session
-list until you dismiss it. Before, the next such message replaced it, so deleting several sessions at once could leave
-you with the location of only the last folder. The messages are listed together, and Dismiss clears them all. They still
-go away if the window has to reconnect to Farhelm and start over.
+When Delete or Replace leaves checkout folders behind, the session list now shows all their locations together.
+Notifications keeps those messages and warnings that Farhelm couldn't confirm a container stopped, even after you
+dismiss them or reconnect.
+
+Previously, a later message replaced an earlier one in the list, and reconnecting could lose the last one too.
+Dismiss marks the saved messages read.

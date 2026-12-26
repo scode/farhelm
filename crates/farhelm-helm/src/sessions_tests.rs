@@ -2448,7 +2448,7 @@ async fn a_late_stop_keeps_its_tab_notice_in_the_feed() {
             }),
         }
     );
-    assert_eq!(late.condition_key(notice.id), "stop-problem:sess-1");
+    assert_eq!(late.condition_key(notice.id), "\x1fpstop-problem:sess-1");
     late.finish().await;
 }
 
@@ -2735,9 +2735,51 @@ async fn delete_session_happy_path_returns_200_with_the_archive_fact() {
 /// block Delete, and a checkout left unarchived must never be silent; the
 /// supervisor's notice is the only thing that tells the user where the
 /// folder is. Specified: a scripted `SessionDeleted` with a notice answers
-/// 200 with `{"notice": ...}` carrying that text.
+/// 200 with the text and its bell ID. An unavailable bell costs only the ID.
 #[farhelm_testtrace::test]
 async fn delete_session_passes_the_supervisors_notice_to_the_caller() {
+    for save in [true, false] {
+        timely_delete_notice(save).await;
+    }
+}
+
+/// Refuse only the cleanup notice write, so the Delete and the history read
+/// still work and expose any accidental coupling to the save.
+fn refuse_cleanup_notice(harness: &rest_harness::Harness) {
+    harness
+        .store
+        .connection_for_test()
+        .lock()
+        .execute_batch(
+            "CREATE TRIGGER refuse_cleanup BEFORE INSERT ON notices
+             WHEN NEW.kind = 'late_delete' BEGIN SELECT RAISE(ABORT, 'test refusal'); END;",
+        )
+        .unwrap();
+}
+
+/// A timely reply must identify the saved row directly. Two notices can have identical text.
+async fn saved_cleanup_id(harness: &rest_harness::Harness, detail: &str) -> i64 {
+    let notices = harness.store.notices().await.unwrap().notices;
+    let [notice] = notices.as_slice() else {
+        panic!("expected one saved notice, got {notices:?}");
+    };
+    assert_eq!(
+        notice.host,
+        Some(rest_harness::local_id(&harness.store).await)
+    );
+    assert!(!notice.read && !notice.resolved);
+    assert_eq!(
+        notice.content,
+        farhelm_proto::notices::NoticeContent::LateDelete {
+            detail: detail.into(),
+            problem: None,
+        }
+    );
+    notice.id
+}
+
+/// Supply the same host reply with and without a working notice store.
+async fn timely_delete_notice(save: bool) {
     use farhelm_proto::ControlMsg;
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
     use tower::ServiceExt;
@@ -2765,6 +2807,9 @@ async fn delete_session_passes_the_supervisors_notice_to_the_caller() {
     });
 
     let harness = rest_harness::spliced_helm(client_side).await;
+    if !save {
+        refuse_cleanup_notice(&harness);
+    }
     let request = axum::http::Request::builder()
         .method("DELETE")
         .uri(harness.local_session_uri("/api/sessions/sess-1"))
@@ -2777,11 +2822,14 @@ async fn delete_session_passes_the_supervisors_notice_to_the_caller() {
         .await
         .unwrap();
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        value,
-        serde_json::json!({"notice": "The managed checkout at /work/bar-1 was not archived"})
-    );
-    assert!(harness.store.notices().await.unwrap().notices.is_empty());
+    let detail = "The managed checkout at /work/bar-1 was not archived";
+    let mut expected = serde_json::json!({"notice": detail});
+    if save {
+        expected["notice_id"] = saved_cleanup_id(&harness, detail).await.into();
+    } else {
+        assert!(harness.store.notices().await.unwrap().notices.is_empty());
+    }
+    assert_eq!(value, expected);
 
     peer.await.unwrap();
 }
@@ -2816,7 +2864,7 @@ async fn assert_late_checkout_notice(method: &'static str) {
         }
     );
     assert!(!notice.read && !notice.resolved);
-    assert_eq!(late.condition_key(notice.id), "sess-1");
+    assert_eq!(late.condition_key(notice.id), "\x1fcsess-1");
     late.finish().await;
 }
 
@@ -5784,8 +5832,8 @@ async fn a_replace_with_the_user_chose_is_still_remembered() {
 }
 
 /// Spec: when the source's Delete completes with a notice, the Replace reply
-/// carries it as `delete_notice` beside the new session's own fields, and a
-/// Delete with no notice adds no such field.
+/// carries it as `delete_notice` beside the new session's own fields, with
+/// its ID only when saved. A failed save never loses the replacement.
 ///
 /// Why: Replace's source removal is a Delete, and a checkout that could not
 /// be archived must never be released silently; its notice is shown wherever
@@ -5796,12 +5844,23 @@ async fn a_replace_with_the_user_chose_is_still_remembered() {
 /// unaffected.
 #[farhelm_testtrace::test]
 async fn a_replace_reply_carries_the_source_deletes_notice() {
+    for save in [true, false] {
+        timely_replace_notice(save).await;
+    }
+}
+
+/// Replace must report the source's notice even if its own result is the
+/// new session, including when only the inline copy can reach the user.
+async fn timely_replace_notice(save: bool) {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
     use farhelm_proto::{ControlMsg, Frame};
 
     let source = rest_harness::session("noted-src", 1_700_000_000);
     let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
     let (harness, local) = spliced_replace_harness(client_side, vec![source]).await;
+    if !save {
+        refuse_cleanup_notice(&harness);
+    }
     let fleet = harness.fleet.clone();
     let peer = tokio::spawn(async move {
         let (r, w) = tokio::io::split(peer_side);
@@ -5859,6 +5918,17 @@ async fn a_replace_reply_carries_the_source_deletes_notice() {
         body["delete_notice"], "The managed checkout at /work/bar was not archived",
         "the source delete's notice reaches the caller verbatim"
     );
+    if save {
+        let id = saved_cleanup_id(
+            &harness,
+            "The managed checkout at /work/bar was not archived",
+        )
+        .await;
+        assert_eq!(body["delete_notice_id"], id);
+    } else {
+        assert!(body.get("delete_notice_id").is_none());
+        assert!(harness.store.notices().await.unwrap().notices.is_empty());
+    }
 }
 
 /// Give the source a command whose conversation can become resumable.
