@@ -57,9 +57,11 @@ it until too late.
     the code works today. Information belongs with the part of Farhelm that is responsible for it.
 14. **Experimental means unfinished, not poorly made.** Missing pieces and rough edges are fine in a feature marked
     experimental. Careless work and weak security boundaries aren't.
+15. **Don't recommend manual tests.** Only suggest a manual verification pass when a change is extraordinarily risky and
+    has no automated test coverage; otherwise rely on automated tests or accept the untried case.
 
 ## What we promise
 
-15. **Best effort is fine if we don't call it a guarantee.**
-16. **Describe the product plainly, without every exception.** General statements about how Farhelm works are not a
+16. **Best effort is fine if we don't call it a guarantee.**
+17. **Describe the product plainly, without every exception.** General statements about how Farhelm works are not a
     lawyer's contract.
