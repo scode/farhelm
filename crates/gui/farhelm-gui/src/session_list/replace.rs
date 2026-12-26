@@ -51,6 +51,7 @@ use farhelm_proto::{
 use gpui::{AnyWindowHandle, App, Context, SharedString, Window};
 use serde_json::json;
 
+use super::bulk::BulkStatement;
 use super::replace_yolo::{self, Surface};
 use super::{SessionList, delete, menu, outcome, selection};
 use crate::components::{HoverHelp, Tier};
@@ -70,8 +71,7 @@ pub(crate) fn menu_help(row: &SessionRow) -> &'static str {
     }
 }
 
-/// How Replace's consequence ends: what takes the source's place, the one clause that tells this question from
-/// Delete's.
+/// In the row and header questions the quoted session title follows this clause.
 const SUCCESSOR: &str = "a fresh session with the same settings takes its place:";
 
 // ---- What a Replace of a row asks and sends --------------------------------------------------------------------------
@@ -106,8 +106,7 @@ fn replaced_program(row: &SessionRow) -> &'static str {
         }
         SessionStatus::Exited { .. } => "replacing discards the conversation",
         SessionStatus::Interrupted => {
-            "interrupted by a host reboot or a Farhelm update, which ended the agent, but replacing still discards the \
-             conversation"
+            "a host reboot or a Farhelm update ended the agent. Replacing discards the conversation"
         }
         SessionStatus::Error { .. }
             if super::stop::may_run_after_error(row) && super::stop::shows_agent_ended(row) =>
@@ -132,6 +131,19 @@ pub(crate) fn consequence(row: &SessionRow) -> String {
         row.info.tabs.len(),
         &format!("{}; {SUCCESSOR}", replaced_program(row)),
     )
+}
+
+/// The interrupted card and bulk rows both omit the title after the warning. Make the replacement
+/// explicit even for a shell whose process has already exited.
+pub(super) fn bulk_consequence(row: &SessionRow) -> BulkStatement {
+    BulkStatement::new(delete::with_tabs(
+        "replacing",
+        row.info.tabs.len(),
+        &format!(
+            "{}. A fresh session with the same settings replaces this one.",
+            replaced_program(row)
+        ),
+    ))
 }
 
 /// What the launcher's Replace with shows beside its main action about `row`, its source, and the precondition a press
@@ -169,9 +181,9 @@ pub(crate) struct Frozen {
 /// title quoted on a line of its own, as the old row's question had them. Its answer is "Confirm replace" in the danger
 /// tier, and its Cancel says in its help what Cancel keeps, as the old row's did.
 ///
-/// On the interrupted card ([`Surface::Card`]) it is the old card's inline question instead: the consequence alone,
-/// since the card stands in the open session's own pane, and no rule for a click on empty space, which R-K8WN2 says the
-/// card's question does not have yet and which an inline question may not carry.
+/// The interrupted card ([`Surface::Card`]) already identifies the session. Use [`bulk_consequence`]
+/// there because it ends with a period instead of introducing a title. The inline question
+/// cannot carry a rule for a click on empty space (R-K8WN2).
 pub(crate) fn question(
     key: &str,
     row: &SessionRow,
@@ -191,15 +203,15 @@ pub(crate) fn question(
             surface,
         },
     )
-    .line(consequence(row))
     .cancel_answer(Answer::new(
         "Cancel",
         HoverHelp::tooltip("Cancel: keep this session as it is"),
         Tier::Neutral,
     ));
     if surface == Surface::Card {
-        return question;
+        return question.line(bulk_consequence(row).text());
     }
+    let question = question.line(consequence(row));
     let title = HostText::from_host(row.info.title.as_str());
     question
         .line(
@@ -610,7 +622,7 @@ mod tests {
 
     /// The consequence is the old `replace_consequence`: the tab clause in Delete's shape, the agent clause by status,
     /// and the clause saying what takes the source's place, which is what tells this question from Delete's.
-    /// Specified: a running session with no tabs, an exited one with one tab, and an unknown one with two.
+    /// A bulk row for the same exited session still warns about its open tab but introduces no title.
     #[test]
     fn the_consequence_warns_about_tabs_and_the_agent_then_names_the_replacement() {
         let row = |tabs: usize, status: Value| -> SessionRow {
@@ -632,6 +644,13 @@ mod tests {
             consequence(&row(1, json!({"state": "exited", "exit_code": 0}))),
             "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
              conversation; a fresh session with the same settings takes its place:"
+        );
+        assert_eq!(
+            bulk_consequence(&row(1, json!({"state": "exited", "exit_code": 0})))
+                .text()
+                .as_ref(),
+            "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
+             conversation. A fresh session with the same settings replaces this one."
         );
         assert_eq!(
             consequence(&row(2, json!({"state": "unknown"}))),

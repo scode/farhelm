@@ -60,7 +60,9 @@ struct Row {
     title: HostText,
     status: Status,
     guard: SessionStopRequest,
-    consequence: String,
+    /// Only Stop and suspend shows this. Plain Stop's note about leaving the host running
+    /// would be wrong here because the batch also asks to suspend it.
+    consequence: bulk::BulkStatement,
     eligibility: Result<Host, &'static str>,
 }
 
@@ -141,7 +143,7 @@ impl Row {
             title: HostText::from_host(row.info.title.as_str()),
             status: Status::of(row, super::seen::pending(row, cx)),
             guard: stop::guard(row),
-            consequence: stop::consequence(row),
+            consequence: stop::bulk_consequence(row),
             eligibility,
         }
     }
@@ -907,7 +909,7 @@ impl Render for Rows {
                         ))
                         .when(stopping, |item| {
                             item.child(
-                                HostSentence::new(id("consequence")).text(row.consequence.clone()),
+                                HostSentence::new(id("consequence")).text(row.consequence.text()),
                             )
                         }),
                 );

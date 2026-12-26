@@ -609,7 +609,8 @@ fn only_a_refused_read_mark_rewords_the_suspend_question(cx: &mut TestAppContext
 }
 
 /// Mixed selection alone requires disclosure, even with session confirmations skipped and all
-/// bystanders idle. The listing for a quiet host must survive until the other read finishes.
+/// bystanders idle. The listing for a quiet host must survive until the other read finishes. Both
+/// hosts' Stop rows state their consequences without asking the user to confirm a second time.
 #[gpui::test]
 fn one_question_includes_quiet_hosts_and_skips(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open(
@@ -645,6 +646,12 @@ fn one_question_includes_quiet_hosts_and_skips(cx: &mut TestAppContext) {
         cx,
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    for key in ["a", "b"] {
+        assert_eq!(
+            label_of(cx, &format!("bulk-env-consequence-{key}")).as_deref(),
+            Some("Stopping ends the agent and its processes.")
+        );
+    }
     for (id, words) in [
         ("bulk-env-other-x", "sleeping shell"),
         (

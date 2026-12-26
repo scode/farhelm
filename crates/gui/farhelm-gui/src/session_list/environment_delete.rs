@@ -76,6 +76,7 @@ use farhelm_proto::FailedRun;
 use farhelm_proto::ui_channel::{HostStateView, SessionRow};
 use gpui::App;
 
+use super::bulk::BulkStatement;
 use super::delete::{self, Frozen};
 use super::delete_notice;
 use super::environment::{self, CARRIES_ON, Environment};
@@ -177,14 +178,20 @@ impl Asked {
         Answer::new(label, HoverHelp::tooltip(help), Tier::Danger)
     }
 
-    /// The lane's consequence in the provider's words: the session lane's both outcomes, or the whole lane's warning.
-    /// It is the question's first line, a line of its own, and the bulk question's row for this session says this alone,
-    /// as the old bulk row did, with no resource name. Only the first of the sessions that share one whole-environment
-    /// Delete says it there; the others say that they go with it (`super::bulk`'s `consequences`).
-    pub(super) fn lane_consequence(&self) -> &'static str {
+    /// The single-session question states the risk before naming the environment and session.
+    pub(super) fn lane_consequence(&self) -> String {
         match self.lane {
             Lane::Session => self.ui.session_delete_consequence(),
-            Lane::Whole => self.ui.whole_delete_warning(),
+            Lane::Whole => self.ui.whole_delete_warning().to_owned(),
+        }
+    }
+
+    /// Only the first row sharing a whole-environment Delete shows this full warning. Later rows
+    /// say they go with it (see `super::bulk`'s `consequences`).
+    pub(super) fn bulk_lane_consequence(&self) -> BulkStatement {
+        match self.lane {
+            Lane::Session => BulkStatement::new(self.ui.bulk_session_delete_consequence()),
+            Lane::Whole => BulkStatement::new(self.ui.whole_delete_warning()),
         }
     }
 

@@ -653,9 +653,9 @@ fn a_direct_agents_unavailable_restart_points_to_restart_with(cx: &mut TestAppCo
 
 /// R-ZHVGQ: "A working agent's Restart confirms"; "an idle, waiting or unknown live agent is stopped and relaunched
 /// unasked", and the request carries the consent the user gave, which the supervisor checks against its own reading.
-/// Specified: on an idle session, Restart asks nothing and sends `stop_if_running: false`; on a working one it asks
-/// "Still running — restarting stops the agent and its whole process tree first:" with focus on Confirm restart and
-/// Cancel's help "Cancel: leave the agent running", Cancel sends nothing, and Confirm sends `stop_if_running: true`.
+/// On an idle session, Restart asks nothing and sends `stop_if_running: false`. On a working one it explains
+/// what stops, which conversation resumes and what stays open. Cancel sends nothing and Confirm sends
+/// `stop_if_running: true`.
 #[gpui::test]
 fn restart_asks_only_while_the_agent_works_and_sends_the_consent_it_was_given(
     cx: &mut TestAppContext,
@@ -674,7 +674,7 @@ fn restart_asks_only_while_the_agent_works_and_sends_the_consent_it_was_given(
     test_support::click(cx, "session-header-restart");
     assert!(drawn(cx, "prompt"), "a working agent asks");
     assert!(texts(cx).iter().any(|text| text
-        == "Still running — restarting stops the agent and its whole process tree first:"));
+        == "The agent is working. Restart stops it and its processes, then resumes this conversation. Terminal tabs stay open."));
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     assert_eq!(
         hover(cx, "prompt-cancel").as_deref(),
@@ -2054,8 +2054,8 @@ fn a_menus_hover_help_stays_the_pointers_after_keyboard_focus(cx: &mut TestAppCo
 
 /// The menu's plain choice is the main part's action, not a copy of it: the same ask-or-send rule, the same question
 /// hung under the main part (the old menu called the same handler), so the two cannot warn about different things.
-/// Specified: on a running session, Restart's caret menu's Restart closes the menu and asks "Still running —
-/// restarting stops the agent and its whole process tree first:" below the Restart button, nothing sent; Cancel
+/// On a running session, Restart's caret menu's Restart closes the menu and explains what stops
+/// and what stays open below the Restart button. Nothing is sent. Cancel
 /// returns focus to the caret (where it was when the question opened); Replace's caret menu's Replace asks below the
 /// Replace button, and Confirm replace sends the Replace.
 #[gpui::test]
@@ -2073,7 +2073,7 @@ fn a_menus_plain_choice_asks_the_main_parts_question(cx: &mut TestAppContext) {
     let button = test_support::bounds(cx, "session-header-restart");
     assert!(test_support::bounds(cx, "prompt").top() >= button.bottom());
     assert!(texts(cx).iter().any(|text| text
-        == "Still running — restarting stops the agent and its whole process tree first:"));
+        == "The agent is working. Restart stops it and its processes, then resumes this conversation. Terminal tabs stay open."));
     assert_eq!(pending(&mut fake), []);
     test_support::click(cx, "prompt-cancel");
     assert_eq!(focused_id(cx).as_deref(), Some(RESTART_CARET));

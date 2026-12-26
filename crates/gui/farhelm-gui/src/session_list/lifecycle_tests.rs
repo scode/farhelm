@@ -221,10 +221,10 @@ fn stop_asks_only_about_tabs_and_carries_what_its_row_showed(cx: &mut TestAppCon
 
 /// R-9H18Q: Replace keeps its confirmation whatever the agent is doing, unlike Delete, which goes ahead on a row with
 /// nothing alive; and the source's removal carries Delete's precondition for what the question showed. Cancel must send
-/// nothing. Specified: Replace on a running row asks with the old consequence and the quoted title, focus on Confirm
-/// and Cancel's help "Cancel: keep this session as it is" (the old row's), and Cancel sends nothing; asked again and
-/// confirmed, and then on each remaining combination of ended agent and open tabs, the requests guard exactly the
-/// processes the question left out. Only a warning about both the agent and the tabs allows an unconditional Delete.
+/// nothing. A row's colon introduces the quoted title even after the program exits. On a running row, focus is on
+/// Confirm and Cancel's help says what it keeps. For every combination of ended agent and open tabs,
+/// the requests guard exactly the processes the question left out. Only a warning about both the agent and
+/// the tabs allows an unconditional Delete.
 #[gpui::test]
 fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(
@@ -267,6 +267,15 @@ fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppC
     test_support::click(cx, "prompt-confirm");
     choose(cx, "session-menu-c", "session-menu-replace");
     assert!(drawn(cx, "prompt"), "so does a row with nothing alive");
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text.ends_with("takes its place:"))
+    );
+    assert_eq!(
+        label_of(cx, "session-replace-title-c").as_deref(),
+        Some("\"c\"")
+    );
     test_support::click(cx, "prompt-confirm");
     choose(cx, "session-menu-d", "session-menu-replace");
     assert!(drawn(cx, "prompt"), "a running row with a tab asks");

@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (14)
 - [Prompts and forms](#prompts-and-forms) (29)
 - [Requests and approvals](#requests-and-approvals) (7)
-- [Sessions and window controls](#sessions-and-window-controls) (74)
+- [Sessions and window controls](#sessions-and-window-controls) (72)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (16)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (25)
 - [Tunnels](#tunnels) (7)
@@ -1647,10 +1647,6 @@
   such as a dev server, Stop, Replace and Restart speak of "the agent" and of discarding a conversation, neither of
   which exists.
 
-- [`restart-question-omits-what-stays.md`](restart-question-omits-what-stays.md) — Restart's question says only that it
-  stops the agent and its processes, ends in a colon with nothing after it, and does not say that the conversation
-  continues and terminal tabs stay open.
-
 - [`restart-refusals-address-programs.md`](restart-refusals-address-programs.md) — Refused Restarts tell the user to
   "refresh the session", "re-present the offer" or "send the restart again with that consent", none of which the app can
   do, and several leave out what would work.
@@ -1674,10 +1670,6 @@
 - [`disabled-restart-replace-help-misleads.md`](disabled-restart-replace-help-misleads.md) — When marked sessions only
   need their container resumed, the disabled Restart/Replace says something is running or the host "isn't ready". In
   mixed selections it sends "retired" sessions to a command they don't have.
-
-- [`bulk-delete-rows-end-mid-sentence.md`](bulk-delete-rows-end-mid-sentence.md) — In the question for deleting several
-  sessions, each row ends in a colon with nothing after it. An ended session's row says only "Delete anyway:", so the
-  text looks cut off and doesn't say what happens.
 
 - [`suspend-skip-reason-hides-already-suspended.md`](suspend-skip-reason-hides-already-suspended.md) — When a marked
   sandbox is already suspended, bulk Suspend lists it as skipped because the action "is unavailable in the host's

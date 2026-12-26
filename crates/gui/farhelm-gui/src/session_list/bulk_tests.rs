@@ -24,7 +24,6 @@ use super::bulk::{AFTER_CARRIES_ON, ALL_BEING_DELETED, DELETE_ID, STOP_ID};
 use super::delete::{MANAGED_CHECKOUT, confirmed_gone};
 use super::delete_notice::{BAND_ID, KEPT_ID};
 use super::delete_notice_tests::band_notices;
-use super::environment_delete_tests::SANDBOX_SESSION_LINE;
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
 };
@@ -52,6 +51,85 @@ use crate::operations::{HelmMarker, OpKey, Work};
 use crate::session;
 use crate::terminal::tunnels;
 use crate::test_support::{self, focused_id, frame, show_next_frame};
+
+/// No title follows a bulk consequence, and there is only one question to answer. Exercise the
+/// wording directly so a state that rarely reaches a dialog (e.g. a tabless ended session beside
+/// a live one) can't silently acquire a single-session question. Direct failures have two distinct
+/// consent states, neither of which proves that the process exited.
+#[test]
+fn every_bulk_consequence_is_a_statement() {
+    use super::environment_delete::{Asked, Lane};
+    use super::{delete, replace, restart, stop};
+
+    let check = |text: &str| {
+        assert!(text.ends_with('.') && !text.contains('?'), "{text}");
+        assert!(!text.contains("never started"), "{text}");
+    };
+    for fixture in [
+        session("a"),
+        session("a").status(json!({"state": "waiting"})),
+        session("a").status(json!({"state": "idle"})),
+        session("a").status(json!({"state": "unknown"})),
+        ended("a"),
+        session("a").status(json!({"state": "interrupted"})),
+        session("a").status(json!({"state": "error", "detail": "launch failed"})),
+    ] {
+        let shell = fixture.clone().launch(json!({
+            "kind": "agent",
+            "selection": {"harness": "bash", "permissions": null},
+            "start": ["bash", "{farhelm_args}"],
+            "resume": null,
+        }));
+        for tabs in [0, 1, 2] {
+            for source in [&fixture, &shell] {
+                let row: SessionRow = serde_json::from_value(entry(source, tabs).value).unwrap();
+                check(&delete::bulk_consequence(&row).text());
+                check(&stop::bulk_consequence(&row).text());
+                check(&replace::bulk_consequence(&row).text());
+                if !row.info.launch.is_shell() {
+                    for skipped in [false, true] {
+                        let consent = restart::direct_consent(&row, skipped);
+                        check(&restart::bulk_consequence(&row, consent).text());
+                    }
+                }
+            }
+        }
+    }
+
+    let run = "ab".repeat(16);
+    for (fixture, ended) in [
+        (session("a").failed_direct(&run), false),
+        (session("a").ended_failed_direct(&run), true),
+    ] {
+        let row = fixture.row();
+        assert_eq!(stop::shows_agent_ended(&row), ended);
+        for statement in [
+            delete::bulk_consequence(&row),
+            replace::bulk_consequence(&row),
+            restart::bulk_consequence(&row, false),
+            stop::bulk_consequence(&row),
+        ] {
+            let text = statement.text();
+            check(&text);
+            assert!(!text.contains("has ended"), "{text}");
+            assert_eq!(text.contains("may still be running"), !ended, "{text}");
+        }
+    }
+
+    for ui in [sandbox(), ProviderUi(ProviderKind::Podman)] {
+        for lane in [Lane::Session, Lane::Whole] {
+            let asked = Asked {
+                host: 2,
+                ui,
+                lane,
+                name: String::new(),
+            };
+            check(&asked.bulk_lane_consequence().text());
+        }
+        check(&ui.also_deleted_whole());
+        check(ui.stop_help());
+    }
+}
 
 // ---- Helpers ---------------------------------------------------------------------------------------------------------
 
@@ -949,9 +1027,9 @@ fn a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions(cx: &mut Test
     let shown = texts(cx);
     for words in [
         "Stop 3 sessions?",
-        "Stop the agent?",
-        "Stop the agent and close 2 terminal tabs?",
-        "Stop this session?",
+        "Stopping ends the agent and its processes.",
+        "Stopping ends the agent and its processes and closes 2 terminal tabs.",
+        "Stopping cleans up any remaining processes.",
     ] {
         assert!(shown.iter().any(|text| text == words), "{words}: {shown:?}");
     }
@@ -1068,9 +1146,9 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
         "Running",
         "Exited (code 0)",
         "Unknown",
-        "Still running — deleting kills the agent:",
-        "Delete anyway:",
-        "Status unknown — the agent may still be running and will be killed:",
+        "Still running — deleting kills the agent.",
+        "The agent has already ended. Deleting removes the session.",
+        "Status unknown — the agent may still be running and will be killed.",
     ] {
         assert!(shown.iter().any(|text| text == words), "{words}: {shown:?}");
     }
@@ -1315,7 +1393,7 @@ fn with_confirmations_skipped_one_lost_status_makes_a_bulk_delete_ask_about_all(
     assert_eq!(question_rows(cx), ["a", "b", "c"], "asked, though skipped");
     assert_eq!(
         label_of(cx, "bulk-target-consequence-a").as_deref(),
-        Some("Status unknown — the agent may still be running and will be killed:")
+        Some("Status unknown — the agent may still be running and will be killed.")
     );
     assert!(
         sent_deletes(&mut fake).is_empty(),
@@ -1650,7 +1728,7 @@ fn a_bulk_delete_question_outlives_the_tab_it_was_asked_about(cx: &mut TestAppCo
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     assert_eq!(
         label_of(cx, "bulk-target-consequence-a").as_deref(),
-        Some("Still running — deleting kills the agent:")
+        Some("Still running — deleting kills the agent.")
     );
     assert!(sent_deletes(&mut fake).is_empty(), "nobody answered");
 
@@ -1775,7 +1853,7 @@ fn an_ended_failed_agent_requires_a_fresh_bulk_answer(cx: &mut TestAppContext) {
     assert_eq!(question_rows(cx), ["a"]);
     let row = label_of(cx, "bulk-target-consequence-a").expect("Delete still lists the failed run");
     assert!(
-        row.contains("The agent failed; deleting discards the session"),
+        row.contains("The agent failed. Deleting discards the session"),
         "{row}"
     );
     assert!(!row.contains("has ended"), "{row}");
@@ -1798,7 +1876,7 @@ fn an_ended_failed_agent_requires_a_fresh_bulk_answer(cx: &mut TestAppContext) {
 /// "answer-time admission may only remove targets that have stopped being displayed or marked"; the old spec's "Delete
 /// rewords and shrinks without gaining targets". The reword is in place, as the old question's was, so focus stays on
 /// the answer the user was on rather than jumping while they read. Specified: with a, b and d asked about (all running)
-/// and c unmarked, b exiting rewords b's row to "Delete anyway:" with focus still on Confirm; a complete listing
+/// and c unmarked, b exiting removes the warning about killing b's agent with focus still on Confirm. A complete listing
 /// without d removes d's row ("Delete 2 sessions?"); a filtered listing that leaves a out keeps a's row; once the new
 /// words are on screen, Confirm sends b's Delete alone, with the reworded row's `only_if_nothing_alive`, since a is no
 /// longer shown. A window notice then says that one session was skipped: a, which is only hidden, and not d, which is
@@ -1835,7 +1913,11 @@ fn a_changed_target_rewords_the_question_which_never_gains_one(cx: &mut TestAppC
     );
     assert!(drawn(cx, "prompt"));
     assert_eq!(question_rows(cx), ["a", "b", "d"]);
-    assert!(texts(cx).iter().any(|text| text == "Delete anyway:"));
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text == "The agent has already ended. Deleting removes the session.")
+    );
     assert_eq!(
         focused_id(cx).as_deref(),
         Some("prompt-confirm"),
@@ -2036,7 +2118,8 @@ fn a_click_held_while_a_target_changes_stops_nothing(cx: &mut TestAppContext) {
     assert!(
         shown
             .iter()
-            .any(|text| text == "Stop the agent and close 1 terminal tab?"),
+            .any(|text| text
+                == "Stopping ends the agent and its processes and closes 1 terminal tab."),
         "the premise: b's row was reworded: {shown:?}"
     );
     assert!(
@@ -2316,7 +2399,7 @@ fn only_a_refused_read_mark_rewords_the_bulk_question(cx: &mut TestAppContext) {
 /// moved focus inside it, onto Cancel to back out, say. Closing it and asking again, as this port once did, put focus
 /// back on a starting answer each time; a reword in place must leave it on the control the user chose, and the answers
 /// must then act on the reworded targets. Specified: with the Delete question over running a and b and Shift+Tab
-/// pressed (focus on Cancel), b exiting (checked in the store) rewords b's row to "Delete anyway:" with focus still on
+/// pressed (focus on Cancel), b exiting (checked in the store) removes the warning about killing b's agent. Focus stays on
 /// Cancel. Tab to Confirm and, once the new words are on screen, Enter sends a's Delete with `refuse_if_tabs_open`,
 /// then b's with the reworded row's `only_if_nothing_alive`.
 #[gpui::test]
@@ -2344,7 +2427,11 @@ fn a_reword_keeps_focus_where_the_user_put_it_in_the_question(cx: &mut TestAppCo
             .map(|row| row.info.status.has_ended())
     });
     assert_eq!(b_ended, Some(true), "the premise: b ended in the store");
-    assert!(texts(cx).iter().any(|text| text == "Delete anyway:"));
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text == "The agent has already ended. Deleting removes the session.")
+    );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
 
     test_support::keys(cx, "tab");
@@ -2610,6 +2697,14 @@ fn under_the_macos_click_rule_cancel_returns_focus_where_it_was_before_the_press
 /// What the helm answers when it could not ask the environment's own Farhelm (`sandbox.rs`'s `EnvironmentUnasked`).
 const UNASKED: &str = "this environment's own Farhelm could not be asked to delete the session; nothing was \
                        decided, and an unanswered request may still have been acted on, which the next listing shows";
+
+/// Each connected row gives both outcomes, including the exception for recipe snapshots, without
+/// asking again inside the bulk question.
+const SANDBOX_SESSION_LINE: &str = "Deleting removes this session and its checkout. The checkout is deleted permanently (not moved to \
+     Trash) unless another session uses it. Running processes will stop and terminal tabs \
+     will close. If this is the last session in the sandbox, the entire sandbox, its files, \
+     and its snapshots will be permanently deleted, except any snapshot that a recipe on this helm uses as \
+     its base.";
 
 /// The sandbox provider's words, which the rows' consequences are compared with (the words themselves are
 /// `environment_delete_tests.rs`'s).
@@ -3069,7 +3164,7 @@ fn mixed_marks_keep_each_rows_delete_and_a_404_counts_as_deleted(cx: &mut TestAp
     assert!(texts(cx).iter().any(|text| text == "Delete 3 sessions?"));
     assert_eq!(
         label_of(cx, "bulk-target-consequence-c").as_deref(),
-        Some("Still running — deleting kills the agent:")
+        Some("Still running — deleting kills the agent.")
     );
     assert_eq!(
         label_of(cx, "bulk-target-consequence-a").as_deref(),
@@ -3246,7 +3341,7 @@ fn a_bulk_stop_of_an_environment_session_says_what_keeps_running(cx: &mut TestAp
     assert_eq!(
         label_of(cx, "bulk-target-consequence-a").as_deref(),
         Some(
-            "Stop the agent and close 1 terminal tab? The container keeps running until you suspend or delete it. \
+            "Stopping ends the agent and its processes and closes 1 terminal tab. The container keeps running until you suspend or delete it. \
              Suspending freezes its processes; its memory stays in use on its host."
         )
     );

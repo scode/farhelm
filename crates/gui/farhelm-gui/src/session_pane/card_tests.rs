@@ -529,9 +529,8 @@ fn a_missing_terminal_on_an_unreachable_host_uses_the_unavailable_card(cx: &mut 
 
 // ---- Restart -------------------------------------------------------------------------------------------------------
 
-/// The helm can keep the last Running status after a relaunch leaves no terminal, but with no terminal no agent runs,
-/// so a question saying "Still running — restarting stops the agent" would be false, and the supervisor asks no consent
-/// of a session with no terminal. Specified: on a missing-terminal card whose row still reads Running, the card's
+/// The helm can keep the last Running status after a relaunch leaves no terminal. That alone
+/// doesn't establish that the agent is working. On a missing-terminal card whose row still reads Running, the card's
 /// Restart draws no question and sends exactly one plain Restart, without consent to stop an agent.
 #[gpui::test]
 fn the_cards_restart_asks_nothing_when_a_missing_terminal_still_reads_running(
@@ -828,7 +827,7 @@ fn a_card_beside_a_tab_mounts_no_agent_terminal_as_its_host_drops_away(cx: &mut 
 /// R-2DFP2: Replace "keeps its inline destructive confirmation", and the old card asked it inside the card, without
 /// the quoted title the row's question carries (`terminal-restart.spec.ts`, "Replace confirms inline, can cancel,
 /// selects the fresh session, and surfaces refusal"). Specified: a click on the card's Replace draws the question inside
-/// the card with Replace's consequence for an interrupted session and no title line, focused on Confirm replace; its
+/// the card with a complete warning because no title follows it, focused on Confirm replace. Its
 /// Cancel sends nothing and takes it away; asked again, Enter sends exactly one Replace with the nothing-alive guard
 /// the interrupted row shows.
 #[gpui::test]
@@ -839,8 +838,8 @@ fn the_cards_replace_asks_inline_and_sends_the_guard_it_froze(cx: &mut TestAppCo
     assert!(drawn_inside(main.cx, "prompt-confirm", CARD));
     assert!(
         painted(&frame(main.cx)).iter().any(|text| text
-            == "Interrupted by a host reboot or a Farhelm update, which ended the agent, but replacing still discards \
-                the conversation; a fresh session with the same settings takes its place:")
+            == "A host reboot or a Farhelm update ended the agent. Replacing discards the conversation. \
+                A fresh session with the same settings replaces this one.")
     );
     assert_eq!(
         label_of(main.cx, "session-replace-title-a"),

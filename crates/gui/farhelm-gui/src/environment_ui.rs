@@ -1609,16 +1609,32 @@ impl ProviderUi {
     ///
     /// It says that the checkout skips Trash because an ordinary session's Delete moves it there (R-CGF1W): someone who
     /// knows that one would expect to get uncommitted work back from Trash here too.
-    pub(crate) fn session_delete_consequence(self) -> &'static str {
+    pub(crate) fn session_delete_consequence(self) -> String {
+        format!(
+            "Delete this session and its checkout? {}",
+            self.session_delete_warning()
+        )
+    }
+
+    /// The bulk dialog asks once for all rows. Each session still needs both possible outcomes.
+    pub(crate) fn bulk_session_delete_consequence(self) -> String {
+        format!(
+            "Deleting removes this session and its checkout. {}",
+            self.session_delete_warning()
+        )
+    }
+
+    /// Only the environment's Farhelm knows whether any other session will remain at deletion time.
+    fn session_delete_warning(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "Delete this session and its checkout? The checkout is deleted permanently (not moved to Trash) \
+                "The checkout is deleted permanently (not moved to Trash) \
                  unless another session uses it. Running processes will stop and terminal tabs will close. If this is \
                  the last session in the sandbox, the entire sandbox, its files, and its snapshots will be \
                  permanently deleted, except any snapshot that a recipe on this helm uses as its base."
             }
             ProviderKind::Podman => {
-                "Delete this session and its checkout? The checkout is deleted permanently (not moved to Trash) \
+                "The checkout is deleted permanently (not moved to Trash) \
                  unless another session uses it. Running processes will stop and terminal tabs will close. If this is \
                  the last session in the container, the entire container and its files will be permanently deleted."
             }
