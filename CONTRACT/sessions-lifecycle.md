@@ -198,8 +198,9 @@ Switching to another session does not cancel or lose a lifecycle action or its r
 a Replace ends after the helm's reply deadline, its failure or cleanup notice appears in the notices bell instead
 (R-CP3RF), and so does the notice of a plain Stop that could not close every tab (R-PHXYW). The cleanup notice of a
 Delete or Replace is in the bell after a timely reply too (R-74JV4, R-CP3RF). The row keeps the message that the
-operation is still running until the session's next operation, a window reset, or the row goes. The Delete of a session
-in an environment leaves no such message on the row (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
+operation is still running until the session's next operation, a window reset, or the row goes. The Delete of one
+session in an environment keeps it too, and drops it also once the environment is being deleted or is gone (R-1CJK0). A
+whole-environment Delete leaves no such message (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_refusal_stays_on_its_own_row_whatever_another_rows_stops_do,

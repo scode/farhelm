@@ -6,16 +6,17 @@
 //! request "has waited about two seconds, the sidebar row, session header and interrupted-session card share a spinner,
 //! the host and elapsed seconds until the reply", and "The display updates about once a second". Ported from the old
 //! app's one error slot per session (`errors` in `session_ops.rs`, filled by `list/view.rs` with "Stop: …" and
-//! "Replace: …") and its `LaunchProgress` (`launch_progress.rs`) at the reference commit. A Delete's notice, and the
-//! one a Replace's source's Delete carried, are not this module's: they go to the list's Delete notice band
-//! (`super::delete_notice`), since the row they were about is gone. Here's the TLDR of the rules:
+//! "Replace: …") and its `LaunchProgress` (`launch_progress.rs`) at the reference commit. Cleanup notices from
+//! Delete and Replace go to the list's Delete notice band (`super::delete_notice`), since the row they were
+//! about is gone. Here's the TLDR of the rules:
 //!
 //! - **One line per session, shown until the session's next operation starts.** This is the one statement of that rule;
 //!   the row, its menu and each operation's module link here. The line is the operation store's slot for the session
 //!   ([`crate::operations::Operations::failure`]): a refusal, or a partial result a success carried (a Stop that could
 //!   not close a tab), which the operation's completion records there with [`crate::operations::Operations::note`]. The
 //!   store keeps either until the key's next start or a reset, whoever starts that work, so an editor or a later header
-//!   needs no call here. A Stop and suspend deadline and a successful Stop whose sibling failed use the same slot in
+//!   needs no call here. A slow environment session Delete uses the slot in neutral ink (R-1CJK0).
+//!   A Stop and suspend deadline and a successful Stop whose sibling failed use the same slot in
 //!   neutral ink, without a prefix. Both clear once the host is suspended or deleting. A failed Suspend or incomplete
 //!   cleanup when every Stop succeeded has the same lifetime and no prefix, but keeps the failure ink. Its Suspend
 //!   button belongs on the row and in the open session's pane: below the header's top row, or on the recovery card
@@ -26,10 +27,10 @@
 //!   recovery card while that is drawn.
 //! - **A not-started line is one of them.** A marked row a bulk action skipped because its commands were refused says
 //!   so ("Pin: not started, …", "Delete: not started, …"), and so does a session whose own confirmed action found it
-//!   busy. [`super::bulk`] records that line in the same slot with [`crate::operations::Operations::note`], so it lasts
+//!   busy. [`super::bulk`] records that line in the same slot with [`crate::operations::Operations::skipped`], so it lasts
 //!   until the session's next operation starts and a refusal the busy request settles with replaces it, as the old
-//!   app's one error slot did. When bulk Stop excludes a session with a Stop and suspend notice or recovery offer, or a
-//!   Suspend of such a session sends nothing, the explanation shares that line and its lifetime. The earlier outcome
+//!   app's one error slot did. When a skipped action finds a Delete or Stop and suspend notice or recovery
+//!   offer, the explanation shares that line and its lifetime. The earlier outcome
 //!   still determines the ink and the action offered.
 //! - **The wait clock is the ticker's, never a timer of its own.** One clock serves Replace and Restart, the two
 //!   requests R-4WWSV and R-N3XXK give this line, and a session has at most one, since it has at most one request in
@@ -127,8 +128,7 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
     }
 }
 
-/// What `key`'s row says about its operations now: the store's slot for it, a refusal or a success's notice (see the
-/// module docs). `None` while it holds neither.
+/// The one outcome shared by the row, menu and header, including a deadline notice while work carries on.
 pub(crate) fn current_line(key: &str, cx: &App) -> Option<Failure> {
     session::current_operations(cx)
         .and_then(|operations| operations.read(cx).failure(&OpKey::session(key)).cloned())
