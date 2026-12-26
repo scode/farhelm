@@ -42,7 +42,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `confirm-tensorlake-key.md` — Confirm clearing a saved Tensorlake key.
 - [pending] `visible-template-undo.md` — Keep Undo visible after template deletion. (after `confirm-old-template.md`)
 - [complete] `import-losses.md` — Explain what importing settings replaces.
-- [in-flight cccd94] `confirm-adopt.md` — Explain what Adopt removes before proceeding.
+- [complete] `confirm-adopt.md` — Explain what Adopt removes before proceeding.
 - [complete] `confirm-takeover.md` — Explain credential removal before Take over.
 - [complete] `forget-host.md` — Explain what removing a host forgets.
 - [complete] `uninstall-local-loss.md` — Explain which sessions disappear on uninstall.
