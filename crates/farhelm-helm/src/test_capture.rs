@@ -60,6 +60,27 @@ pub(crate) fn matching(events: &CaptureHandle, needle: &str) -> Vec<CapturedEven
         .collect()
 }
 
+/// Wait for the entry that a request leaves when it fails after the helm's
+/// deadline reply (`sessions::log_late_failure`), and return its reply text.
+/// The caller already got the deadline reply and cannot see this diagnostic.
+///
+/// The log comes from a task of its own that wakes once the request's work
+/// ends, so it may still be queued when the test sees what the work changed.
+/// The wait yields to the runtime a bounded number of times rather than
+/// sleeping: under a paused clock any sleep would be instant anyway, and the
+/// log task needs only to be scheduled, not any time to pass.
+pub(crate) async fn late_failure_reply() -> Option<String> {
+    const LATE_FAILURE: &str = "a request ended without success after the helm's deadline reply";
+    let events = current();
+    for _ in 0..1000 {
+        if let Some(event) = matching(&events, LATE_FAILURE).pop() {
+            return event.field("reply").map(str::to_owned);
+        }
+        tokio::task::yield_now().await;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;

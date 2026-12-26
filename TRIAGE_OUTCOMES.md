@@ -859,26 +859,6 @@
   tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## session-ids-logged-unescaped.md
-
-- Outcome: `fix code`
-- Assessment: A misbehaving or hostile host can report a session identifier containing invisible or direction-changing
-  characters. Farhelm writes it to its log as is, so someone reading the log could be misled about which session an
-  entry concerns. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The raw ID is logged at
-  crates/farhelm-helm/src/uploads.rs:273, 286, 316 and 357 and ntfy.rs:257, 261 and 270. bare_session_id_problem
-  (crates/farhelm-proto/src/session_ref.rs, about 100) refuses only empty, overlong, control-character and dot-segment
-  IDs, so line breaks are already excluded but invisible and direction-changing characters are not. Sibling code escapes
-  with peer_text (sessions.rs:2246). Bucket: `other`. Other fits. What settles it: R-RJVZX: "Session IDs must not inject
-  log lines or disguise themselves in logs with invisible or direction-changing characters; meet this the simplest way
-  (rejecting non-printable-ASCII IDs, or the logger's escaping)."
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Escape the ID with the existing helper at the seven places, or refuse IDs outside printable ASCII
-  where they enter, which would end this kind of finding. About 35 lines, tests included. Size gate: if the diff goes
-  over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
-  fragment), execution blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/replies-match-session-changes.md`
-
 ## tunnel-port-survives-lost-session-delete.md
 
 - Outcome: `fix code`
@@ -919,27 +899,6 @@
   that means `fix spec+code`. Rules to change: R-WBB7X.
 - Completion criteria: Treat not-found on the original's removal as success on every host, and add that exception to the
   rule. About 40 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/replies-match-session-changes.md`
-
-## late-refusal-log-keeps-line-breaks.md
-
-- Outcome: `fix code`
-- Assessment: If a remote computer refuses a request after Farhelm has stopped waiting, its text is written to the log
-  with line breaks intact. A hostile computer could make the log appear to contain messages Farhelm never wrote.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/sessions.rs
-  ~4075-4100 (log_late_failure) logs the reply text through log_excerpt, which shortens but does not escape. The logging
-  library in Cargo.lock (tracing-subscriber 0.3.23) escapes ESC and other control characters but passes line breaks; I
-  read its escaping source. An escaping helper already exists (manager.rs:828, peer_text). R-BN9KY treats remote
-  supervisor messages as untrusted. Not verified: Not executed. Bucket: `other`. 'other' fits: it affects only how
-  trustworthy the log is; nothing is executed or exposed.
-- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
-  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
-  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
-  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
-  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
-  money. The size is a rough guess. For this finding that means `fix code`.
-- Completion criteria: Pass the reply through the existing escaping helper before logging it. About 12 lines, tests
-  included.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
 ## late-stop-drops-unclosed-tab-notice.md

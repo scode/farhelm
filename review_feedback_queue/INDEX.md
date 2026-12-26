@@ -1387,10 +1387,6 @@ consequences.
   are being copied, `read_capped` (`farhelm-helm-client/src/transfers.rs`) reports a lost connection to the helm, which
   is fine, instead of the host (`R-0GZCQ`).
 
-- [`session-ids-logged-unescaped.md`](session-ids-logged-unescaped.md) — `ntfy.rs:257`-`270` and `uploads.rs:273`-`357`
-  log host-chosen session IDs unescaped, so an ID with invisible or direction-changing characters can disguise itself in
-  the helm's log, against `R-RJVZX`.
-
 - [`tunnel-port-survives-lost-session-delete.md`](tunnel-port-survives-lost-session-delete.md) — Only an acknowledged
   Delete closes a session's tunnels (`sessions.rs:4396`), so a lost or late Delete answer, or adopting a new
   installation, leaves the Mac port open with no Close button until quit.
@@ -1398,10 +1394,6 @@ consequences.
 - [`replace-says-deleted-source-still-exists.md`](replace-says-deleted-source-still-exists.md) — On an ordinary host,
   `finish_replacement` (`sessions.rs:5344`, `:5372`) treats `NotFound` for Replace's source as a definite refusal and
   says 'both sessions still exist', though the source is gone (`R-WBB7X`).
-
-- [`late-refusal-log-keeps-line-breaks.md`](late-refusal-log-keeps-line-breaks.md) — `log_late_failure`
-  (`sessions.rs:4098`) logs a host's refusal text cut to 400 characters but not escaped, so a compromised host can add
-  forged lines to the helm's log.
 
 - [`late-stop-drops-unclosed-tab-notice.md`](late-stop-drops-unclosed-tab-notice.md) — `log_late_failure`
   (`sessions.rs:4089`) returns on success, so a Stop that finishes after 20 seconds loses its notice about tabs it could

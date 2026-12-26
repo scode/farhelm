@@ -37,6 +37,43 @@ fn observation(id: &str, status: SessionStatus) -> Observation {
     }
 }
 
+/// A host chooses its session IDs, and one may hold characters that the log's formatter prints as they are and that
+/// change how the rest of the line reads, so that an entry seems to concern another session (R-RJVZX).
+///
+/// Specified: of the three entries that a waiting session makes (already waiting at the baseline, a wait started, and a
+/// wait settled), each shows such an ID with its escape. The alert keeps the ID as the host sent it.
+#[farhelm_testtrace::test]
+fn waiting_entries_escape_the_session_id() {
+    const ID: &str = "alpha\u{202e}beta";
+    let events = crate::test_capture::current();
+    let now = Instant::now();
+    let waiting = [observation(ID, SessionStatus::Waiting)];
+
+    let mut at_baseline = Policy::default();
+    assert!(at_baseline.observe(&waiting, now, true).is_empty());
+
+    let mut policy = Policy::default();
+    assert!(policy.observe(&[], now, true).is_empty());
+    assert!(policy.observe(&waiting, now, true).is_empty());
+    let settled = policy.observe(&waiting, now + SETTLE, true);
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0].id, ID);
+
+    for message in [
+        "session already waiting at the baseline",
+        "waiting spell started",
+        "waiting spell settled",
+    ] {
+        let logged = crate::test_capture::matching(&events, message);
+        assert_eq!(logged.len(), 1, "{message}");
+        assert_eq!(
+            logged[0].field("session"),
+            Some(r#""alpha\u{202e}beta""#),
+            "{message}"
+        );
+    }
+}
+
 /// A restart/reconnect suppresses sessions already waiting, while a new session
 /// first appearing after that baseline still gets one settled alert.
 #[farhelm_testtrace::test]

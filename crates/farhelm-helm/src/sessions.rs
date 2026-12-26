@@ -4200,7 +4200,9 @@ async fn await_reply_or_expiry(
 }
 
 /// Include enough of a late failure to diagnose it without logging an
-/// arbitrarily large response from a supervisor.
+/// arbitrarily large response from a supervisor. This does not escape the
+/// text: a caller logs it with Debug formatting or through
+/// [`manager::peer_text`].
 fn log_excerpt(text: &str) -> String {
     text.chars().take(400).collect()
 }
@@ -4224,7 +4226,9 @@ async fn log_late_failure(
         return;
     }
     let text = match axum::body::to_bytes(response.into_body(), 64 * 1024).await {
-        Ok(bytes) => log_excerpt(&String::from_utf8_lossy(&bytes)),
+        // The reply can carry the supervisor's own words, and the log's formatter prints a field's text as it is, line
+        // breaks and terminal escapes included (R-BN9KY). `log_excerpt` only shortens.
+        Ok(bytes) => manager::peer_text(&log_excerpt(&String::from_utf8_lossy(&bytes))),
         Err(error) => format!("(its text could not be read: {error})"),
     };
     tracing::warn!(

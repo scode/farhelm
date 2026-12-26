@@ -16,6 +16,7 @@
 //! takes no slot from one sent after quiet hours end.
 
 use crate::AppState;
+use crate::manager::peer_text;
 use crate::store::{HelmStore, HostId, SessionKey};
 use axum::{
     extract::State,
@@ -255,11 +256,11 @@ impl Policy {
                 SessionStatus::Waiting => {
                     let spell = self.spells.entry(session.id.clone()).or_insert_with(|| {
                         if self.initialized {
-                            tracing::debug!(session = %session.id, "waiting spell started");
+                            tracing::debug!(session = %peer_text(&session.id), "waiting spell started");
                             Spell::Pending(now)
                         } else {
                             tracing::debug!(
-                                session = %session.id,
+                                session = %peer_text(&session.id),
                                 "session already waiting at the baseline; no alert for this wait"
                             );
                             Spell::Handled
@@ -268,7 +269,7 @@ impl Policy {
                     if let Spell::Pending(since) = spell
                         && now.saturating_duration_since(*since) >= SETTLE
                     {
-                        tracing::info!(session = %session.id, "waiting spell settled; queueing an ntfy alert");
+                        tracing::info!(session = %peer_text(&session.id), "waiting spell settled; queueing an ntfy alert");
                         alerts.push(Settled {
                             id: session.id.clone(),
                             title: session.title.clone(),
