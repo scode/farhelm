@@ -91,6 +91,8 @@ pub(crate) async fn forget(
 
 /// The offer for `host`, or `None` when Remove's refusal is all there is to
 /// say: the machine can still be cleaned up, or nothing needs the host any more.
+/// Point to a change of address only with the same evidence that
+/// `hosts::confirm_new_address` needs to verify the replacement.
 async fn offer(state: &AppState, host: HostId) -> anyhow::Result<Option<ForgetHostOffer>> {
     let row = container_host(state, host).await?;
     if state.store.place_references(host).await?.is_empty() {
@@ -107,6 +109,7 @@ async fn offer(state: &AppState, host: HostId) -> anyhow::Result<Option<ForgetHo
     }
     Ok(Some(ForgetHostOffer {
         entry: entry_token(&row, claim.as_ref()),
+        can_verify_new_address: claim.is_some(),
         destination: row.destination.clone().unwrap_or_default(),
         finding,
         containers: references

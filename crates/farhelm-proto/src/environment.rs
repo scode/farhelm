@@ -450,10 +450,11 @@ pub struct RecipePlaceView {
     /// recipe base are separate conditions for using the artifact.
     pub ready: bool,
     pub building: bool,
-    /// Build failure or artifact freshness. Neither expresses place availability.
+    /// Build failure, interrupted or incomplete work, or artifact freshness.
+    /// None of these expresses place availability.
     pub reason: Option<String>,
     /// The provider reports this place unavailable. This can coexist with a
-    /// recorded build failure or freshness message.
+    /// failure, unfinished work or a freshness message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable_reason: Option<String>,
     pub built_at: Option<i64>,
@@ -571,6 +572,10 @@ pub struct ForgetHostOffer {
     /// The SSH destination that was checked.
     pub destination: String,
     pub finding: GoneHostFinding,
+    /// The helm has a machine and account to check a new address against.
+    /// This is advice for the question only. The entry token already covers the claim.
+    #[serde(default)]
+    pub can_verify_new_address: bool,
     pub containers: Vec<ForgottenContainer>,
     /// Names of the recipes with images or helpers there.
     pub recipes: Vec<String>,
@@ -627,6 +632,19 @@ pub struct ForgetHostRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An older offer must still open the question without promising an
+    /// address change the helm may have no way to verify.
+    #[test]
+    fn a_forget_offer_without_address_evidence_gives_no_hint() {
+        let offer: ForgetHostOffer = serde_json::from_value(serde_json::json!({
+            "entry": "token", "destination": "build.example",
+            "finding": {"kind": "no_answer", "reason": "timed out"},
+            "containers": [], "recipes": ["dev"]
+        }))
+        .unwrap();
+        assert!(!offer.can_verify_new_address);
+    }
 
     /// A template naming a place missing from this list is refused, and the
     /// launcher and the editor offer what is on it, so an incomplete list

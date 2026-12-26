@@ -62,7 +62,8 @@ credentials in the environments-credentials part.
   cannot be uninstalled from it and its Tailscale setting cannot change; the refusal names what to clean up. Its address
   can change only to one confirmed to reach the recorded machine and account. When a fresh check gets no answer from the
   host, is refused the sign-in, or cannot confirm the machine and account recorded for it, Remove offers **Forget this
-  host**.
+  host**. The question points to **Host settings** for a move only when Farhelm has the recorded machine and account to
+  check a new address against (confirmation and recheck in detail).
 - R-45WQF: A container's session-owned host appears in Hosts, update eligibility (once its launch has recorded the
   installation) and the attention area, but has no rail icon and is no launch, template or agent destination.
 - R-A4AXM: If an SSH alias changes outside Farhelm, cleanup of a container with a recorded machine and account still
@@ -374,11 +375,13 @@ and changes nothing. A host with no recorded machine and account cannot be confi
 The offer follows a fresh check that got no answer, was refused the sign-in or the host key, or could not confirm the
 recorded machine and account, which may mean another machine or one whose identity cannot be read. The check asks for no
 password, so a host that needs one counts as refusing the sign-in. A host with no recorded machine and account that does
-answer is not offered it. The question says which, and that the machine may still exist. It names the containers and the
-recipes with images or helpers there, starts on Cancel, and is asked even when **Remove hosts without asking** is on.
-The answer covers only what it named: Farhelm checks the host again and refuses if the list changed or the recorded
-machine answers. Forgetting contacts nothing for cleanup and drops all of Farhelm's records of the host, its containers
-and its images in one step, or none of them. An agent's host removal never offers or performs it.
+answer is not offered it. The question says which, and that the machine may still exist. When Farhelm recorded the
+host's machine and account from an earlier connection, and so can verify a new address, it also points to changing the
+address in **Host settings** if the machine only moved. It names the containers and the recipes with images or helpers
+there, starts on Cancel, and is asked even when **Remove hosts without asking** is on. The answer covers only what it
+named: Farhelm checks the host again and refuses if the list changed or the recorded machine answers. Forgetting
+contacts nothing for cleanup and drops all of Farhelm's records of the host, its containers and its images in one step,
+or none of them. An agent's host removal never offers or performs it.
 
 Why: it keeps the route available for confirmed resource cleanup. Forget is for a machine where that cleanup is no
 longer possible.
@@ -408,6 +411,8 @@ test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_confirmed_forge
 test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_failed_write_drops_nothing,
 test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::the_question_names_everything_and_starts_on_cancel,
 test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::the_question_says_only_what_the_check_found,
+test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::forget_mentions_a_move_only_when_the_new_address_can_be_verified,
+test:crates/farhelm-proto/src/environment.rs::a_forget_offer_without_address_evidence_gives_no_hint,
 test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::removing_without_asking_still_asks_before_forgetting
 
 ### R-45WQF: Where a container's host appears

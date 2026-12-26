@@ -889,7 +889,7 @@ impl ProvisioningService {
                 }
                 ProbeDestination::TensorlakeHost { host } => {
                     if self.memory.lock().await.busy.contains(&host) {
-                        return Err(anyhow::Error::new(ProvisioningRequestError::Busy(host)));
+                        return Err(anyhow::Error::new(ProvisioningRequestError::Busy));
                     }
                     if let Some(reason) = self.known_owner_refusal(host) {
                         return Err(refused(reason));
@@ -1227,7 +1227,7 @@ impl ProvisioningService {
         {
             let mut memory = self.memory.lock().await;
             if !memory.busy.insert(host) {
-                return Err(anyhow::Error::new(ProvisioningRequestError::Busy(host)));
+                return Err(anyhow::Error::new(ProvisioningRequestError::Busy));
             }
             memory
                 .runs

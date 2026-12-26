@@ -686,7 +686,7 @@ impl ProviderUi {
                     building: "Preparing…",
                     ready: "Ready",
                     not_built: "Not built; builds on first launch",
-                    cleanup_pending: "Previous image cleanup is unfinished",
+                    cleanup_pending: "Cleanup from an earlier build is unfinished",
                     rebuild_help: "Rebuild this recipe on this host. Existing containers keep their files.",
                 })
             }

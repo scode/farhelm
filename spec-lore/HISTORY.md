@@ -42,6 +42,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-26 (R-3WY57): The maintainer chose to show the latest reply's age while it can still grow. A background tool
   could otherwise leave a progress report undated for minutes. More text resets the age of that block alone.
 
+- 2026-12-26 (R-S6JK2, R-1Q83D) The maintainer approved both changes in `container-host-and-lifecycle-follow-ups`.
+  Forget points to changing a moved machine's address only when Farhelm has a machine and account to verify. The warning
+  that a container image lacks recipe edits stays beside an interruption or incomplete preparation.
+
 - 2026-12-26 (R-MVW5B, R-FMMJV, R-YNKQ8, R-4PAGG) The maintainer chose fixed warnings above bulk Delete and Stop lists
   in sidebar order. Bulk Delete starts on Cancel for any sandbox or container session, including connected ones whose
   checkout loss can be buried in a batch. A single connected session's own Delete keeps focus on the confirming button.

@@ -1764,10 +1764,6 @@ consequences.
   containers still sees Tensorlake snapshot lines on Managed Ubuntu, including a promise that the first session will
   prepare one, which a container session never does.
 
-- [`interrupted-container-build-says-not-built.md`](interrupted-container-build-says-not-built.md) — If Farhelm stops
-  during a container image build, Settings later says 'Not built' and that image cleanup is unfinished, but never that
-  the build was interrupted.
-
 - [`large-container-delete-gives-up-early.md`](large-container-delete-gives-up-early.md) — Removing a container has a
   fixed 30-second limit, and the app stops waiting at 20, so a deletion that needs longer fails without the user being
   told.
@@ -1790,8 +1786,8 @@ consequences.
   Delete only says it is already being deleted.
 
 - [`kept-old-image-called-unfinished-cleanup.md`](kept-old-image-called-unfinished-cleanup.md) — After a rebuild,
-  'Previous image cleanup is unfinished' stays on the recipe for as long as any older container uses the old image,
-  though nothing is wrong and nothing can be done.
+  'Cleanup from an earlier build is unfinished' stays on the recipe for as long as any older container uses the old
+  image, though nothing is wrong and nothing can be done.
 
 - [`loopback-proxy-breaks-containers.md`](loopback-proxy-breaks-containers.md) — If a container host uses a proxy at
   127.0.0.1, Farhelm copies that address into builds and sessions, where it points at the container itself, so downloads

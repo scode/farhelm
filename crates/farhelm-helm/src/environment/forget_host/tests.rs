@@ -15,14 +15,15 @@ use axum::http::StatusCode;
 use farhelm_proto::Place;
 use farhelm_proto::ui_channel::HelmMarker;
 use serde_json::json;
+use tokio::sync::Notify;
 use tower::ServiceExt as _;
 
 use super::*;
 use crate::access::BaseRoute;
 use crate::environment::build::DeleteGuard;
 use crate::environment::podman_probe::{
-    PlaceCommands, TEST_PLACE_IDENTITY, hanging_login, interrupted_login,
-    login_failing_after_greeting, simulate_verified_place,
+    PLACE_IDENTITY_READ, PlaceCommands, TEST_PLACE_IDENTITY, hanging_login, interrupted_login,
+    login_failing_after_greeting, simulate_verified_place, tests::successful_check,
 };
 use crate::environment::recipes::Recipe;
 use crate::environment::{
@@ -65,24 +66,43 @@ enum Answer {
 
 type Hook = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// The machine at [`DESTINATION`]. Farhelm's ordinary Podman checks also reach it; they fail and are not counted.
+/// Hold the last successful answer until Forget has withdrawn the check.
+/// A timeout or cancellation must not count as delivering the late reply.
+struct LateCheck {
+    commands: Arc<dyn PlaceCommands>,
+    reached: Notify,
+    release: Notify,
+    returned: AtomicBool,
+}
+
+/// The machine at [`DESTINATION`]. Only Forget's questions count towards `asked`.
 struct Machine {
     answer: Mutex<Answer>,
     /// How often it was asked which machine it is.
     asked: AtomicUsize,
     /// Runs after it has its answer and before the caller sees it, to change something in between.
     before_reply: Mutex<Option<Hook>>,
-    /// Leave ordinary Podman checks unanswered instead of failing them.
-    stall_podman: AtomicBool,
+    podman: Mutex<Option<Arc<LateCheck>>>,
 }
 
 #[async_trait::async_trait]
 impl PlaceCommands for Machine {
-    async fn run(&self, _route: &BaseRoute, _argv: &[String]) -> anyhow::Result<String> {
-        if self.stall_podman.load(Ordering::Relaxed) {
-            std::future::pending::<()>().await;
+    async fn run(&self, route: &BaseRoute, argv: &[String]) -> anyhow::Result<String> {
+        let check = self.podman.lock().unwrap().clone();
+        let Some(check) = check else {
+            anyhow::bail!("no Podman check is scripted");
+        };
+        let reply = check.commands.run(route, argv).await?;
+        if argv
+            .last()
+            .is_some_and(|command| command == PLACE_IDENTITY_READ)
+        {
+            assert_eq!(reply, TEST_PLACE_IDENTITY);
+            check.reached.notify_one();
+            check.release.notified().await;
+            check.returned.store(true, Ordering::Relaxed);
         }
-        anyhow::bail!("no Podman check is scripted")
+        Ok(reply)
     }
 
     async fn run_bounded(
@@ -246,7 +266,7 @@ impl Fixture {
             answer: Mutex::new(answer),
             asked: AtomicUsize::default(),
             before_reply: Mutex::default(),
-            stall_podman: AtomicBool::default(),
+            podman: Mutex::default(),
         });
         // The identities make Farhelm keep a session cache for each host, which a Forget must drop or spare.
         let script = |id: &str| HostScript {
@@ -472,8 +492,8 @@ async fn removes_refusal_asks_the_machine_nothing_and_marks_the_way_on() {
 /// deleted, and it must say what was found: "may be switched off" and "may still be running" lead to different answers.
 ///
 /// Specified: each kind of answer gives its finding, with SSH's own words where there are any, and an offer lists the
-/// container by resource name and label, the recipe, and the address. The recorded machine gives no offer. Asking
-/// changes nothing.
+/// container by resource name and label, the recipe, and the address. Every offer can suggest verifying another
+/// address, since this host has a recorded machine. That machine answering gives no offer. Asking changes nothing.
 #[farhelm_testtrace::test]
 async fn an_offer_follows_only_from_a_machine_that_cannot_prove_itself() {
     let fixture = Fixture::new(Answer::Machine(TEST_PLACE_IDENTITY)).await;
@@ -501,6 +521,7 @@ async fn an_offer_follows_only_from_a_machine_that_cannot_prove_itself() {
     for (answer, kind, words) in cases {
         fixture.answers(answer);
         let offer = fixture.check().await.expect(kind);
+        assert!(offer.can_verify_new_address);
         let finding = serde_json::to_value(&offer.finding).unwrap();
         assert_eq!(finding["kind"], kind);
         let reason = finding["reason"].as_str().unwrap_or_default();
@@ -641,14 +662,16 @@ async fn a_silent_machine_is_offered_within_the_limit() {
 /// Farhelm has nothing to compare such a host with. If it answers, its containers can still be deleted there, so there
 /// is nothing to offer; if it does not, the user would be stuck with it for ever without an offer.
 ///
-/// Specified: any answer gives no offer, silence gives one, and a host that answers by the time the user confirms is
-/// kept.
+/// Specified: any answer gives no offer, silence gives one without suggesting a change of address, and a host that
+/// answers by the time the user confirms is kept.
 #[farhelm_testtrace::test]
 async fn a_host_without_a_recorded_machine_is_offered_only_when_it_does_not_answer() {
     let fixture = Fixture::without_claim(Answer::Machine(TEST_PLACE_IDENTITY)).await;
     assert_eq!(fixture.check().await, None);
     fixture.answers(Answer::SshFails("connect: No route to host\n"));
-    let shown = fixture.check().await.expect("an offer").request();
+    let offer = fixture.check().await.expect("an offer");
+    assert!(!offer.can_verify_new_address);
+    let shown = offer.request();
 
     fixture.answers(Answer::Machine(OTHER_ACCOUNT));
     let (status, body) = fixture.forget(&shown).await;
@@ -1029,18 +1052,29 @@ async fn a_slow_forget_holds_up_no_other_host() {
 
 /// A Podman check of the forgotten host may still be running. Its result must not come back as a container host that is
 /// no longer there. Specified: with a check in flight, forgetting the host withdraws it: nothing is refreshing and no
-/// result is kept for that entry.
+/// result or machine claim is kept for that entry even after a successful reply arrives.
 #[farhelm_testtrace::test]
 async fn a_podman_check_in_flight_is_withdrawn_with_the_host() {
     let fixture = Fixture::new(Answer::SshFails("connect: No route to host\n")).await;
     let shown = fixture.check().await.expect("an offer").request();
     let row = fixture.row(fixture.host).await.unwrap();
     let places = Arc::clone(&fixture.harness.state.podman_places);
-    fixture.machine.stall_podman.store(true, Ordering::Relaxed);
+    let check = Arc::new(LateCheck {
+        commands: successful_check(),
+        reached: Notify::new(),
+        release: Notify::new(),
+        returned: AtomicBool::default(),
+    });
+    *fixture.machine.podman.lock().unwrap() = Some(Arc::clone(&check));
+    let waiting = Arc::clone(&check);
+    let route = fixture.harness.state.manager.ssh_route_lock(fixture.host);
     let (checking, checked) = (Arc::clone(&places), row.clone());
     let (store, host) = (fixture.harness.store.clone(), fixture.host);
     fixture.before_next_reply(async move {
         checking.refresh(store, host).await.unwrap();
+        tokio::time::timeout(CHECK_LIMIT, waiting.reached.notified())
+            .await
+            .expect("the probe never reached the identity read");
         assert!(
             checking.view(&checked).unwrap().refreshing,
             "the premise: a check is in flight"
@@ -1051,6 +1085,27 @@ async fn a_podman_check_in_flight_is_withdrawn_with_the_host() {
     let view = places.view(&row).unwrap();
     assert!(!view.refreshing);
     assert_eq!(view.checked_at, None);
+
+    // Refresh holds a route reader through its publication decision. The
+    // refreshing flag alone stopped telling us about the task at withdrawal.
+    assert!(route.try_write().is_err(), "the probe still owns the route");
+    check.release.notify_one();
+    let _finished = tokio::time::timeout(CHECK_LIMIT, route.write())
+        .await
+        .expect("the probe did not finish");
+    assert!(check.returned.load(Ordering::Relaxed));
+    let view = places.view(&row).unwrap();
+    assert!(!view.refreshing);
+    assert_eq!(view.checked_at, None);
+    assert_eq!(
+        fixture
+            .harness
+            .store
+            .podman_place_identity(host)
+            .await
+            .unwrap(),
+        None
+    );
 }
 
 /// Remove can never apply to the helm's own machine (R-FMHRZ), so neither can this. Specified: both routes refuse the

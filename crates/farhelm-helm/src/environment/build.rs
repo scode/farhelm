@@ -694,7 +694,8 @@ impl RecipeBuilds {
     ///
     /// `recipe` is the definition as saved now. An image built from an earlier
     /// one stays ready, because launches keep using it, and the difference
-    /// travels as its own fact.
+    /// travels as its own fact. A durable start means unfinished work only
+    /// once the job is gone. A recorded failure explains more and wins.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub(crate) fn place_view(
         &self,
@@ -706,7 +707,8 @@ impl RecipeBuilds {
     ) -> farhelm_proto::recipes::RecipePlaceView {
         use farhelm_proto::RecipePlaceDetails;
         let supported = recipe.base.supports(place.provider());
-        let (built_at, prepared_at, stale, building, step, failure, cleanup_pending, details) =
+        let mut announce_renewal = supported && unavailable_reason.is_none();
+        let (built_at, prepared_at, stale, building, step, reason, cleanup_pending, details) =
             match place {
                 farhelm_proto::Place::TensorlakeAccount => {
                     let (account, cleanup_pending) = self.account_view(name, state);
@@ -738,6 +740,12 @@ impl RecipeBuilds {
                 }
                 farhelm_proto::Place::PodmanHost(host) => {
                     let current = state.podman.get(&host);
+                    // A recent preparer reservation can block the next launch
+                    // before it even starts renewing a stale image. Keep the
+                    // reason it is stale, without predicting when it will run.
+                    let preparation =
+                        current.is_some_and(|state| state.prepare_started_at.is_some());
+                    announce_renewal &= !preparation;
                     let (building, step) = {
                         let registry = self.registry();
                         let job = registry.podman_jobs.get(&(name.to_owned(), host));
@@ -767,17 +775,15 @@ impl RecipeBuilds {
                                 || state.prepare_started_at.is_some()
                                 || !state.retired_images.is_empty()
                         });
-                    // A failure with no entry to keep it in comes from the
-                    // registry; it never had an image to fall back on.
+                    let can_reuse = supported
+                        && unavailable_reason.is_none()
+                        && stale.is_none()
+                        && current
+                            .is_some_and(|state| state.image.is_some() && state.prepared.is_some());
                     let failure = current
                         .and_then(|state| {
                             state.last_failure.as_ref().map(|reason| {
-                                if supported && unavailable_reason.is_none()
-                                    && state.last_failure_from_rebuild
-                                    && state.image.is_some()
-                                    && state.prepared.is_some()
-                                    && stale.is_none()
-                                {
+                                if can_reuse && state.last_failure_from_rebuild {
                                     format!(
                                         "Rebuild failed: {reason}. New sessions use the previous image."
                                     )
@@ -787,6 +793,28 @@ impl RecipeBuilds {
                             })
                         })
                         .or_else(|| self.unrecorded_podman_failure(name, host));
+                    // Rebuild publishes both images together. Even a preparation
+                    // start can be all that survives the first attempt. Over a
+                    // stale pair that same start could be an ordinary renewal,
+                    // so leave the freshness reason in place (R-Y8CT1).
+                    let reason = failure.or_else(|| {
+                        let state = current.filter(|_| !building)?;
+                        let build = state.build_started_at.is_some();
+                        if state.image.is_none() {
+                            (build || preparation).then(|| "Build interrupted".to_owned())
+                        } else if state.prepared.is_none() {
+                            Some("Preparation incomplete".to_owned())
+                        } else if build || (preparation && stale.is_none()) {
+                            Some(if can_reuse {
+                                "Rebuild interrupted. New sessions use the previous image"
+                                    .to_owned()
+                            } else {
+                                "Rebuild interrupted".to_owned()
+                            })
+                        } else {
+                            None
+                        }
+                    });
                     (
                         current.and_then(|state| state.image.as_ref().map(|image| image.built_at)),
                         current.and_then(|state| {
@@ -795,7 +823,7 @@ impl RecipeBuilds {
                         stale,
                         building,
                         step,
-                        failure,
+                        reason,
                         cleanup_pending,
                         RecipePlaceDetails::Podman {
                             // Only a base that runs here can be rebuilt here.
@@ -821,7 +849,7 @@ impl RecipeBuilds {
                     "It runs again at next launch",
                 ),
             };
-            if supported && unavailable_reason.is_none() {
+            if announce_renewal {
                 format!("{fact}. {next}")
             } else {
                 fact.to_owned()
@@ -834,7 +862,7 @@ impl RecipeBuilds {
             details,
             ready: built_at.is_some() && prepared_at.is_some() && freshness.is_none(),
             building,
-            reason: failure.or(freshness),
+            reason: reason.or(freshness),
             unavailable_reason,
             built_at,
             prepared_at,

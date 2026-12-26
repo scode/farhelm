@@ -10,12 +10,13 @@ Update starts on one click, with no plan to see. If the host has changed by the 
 
 ## Details
 
-The texts are in `crates/farhelm-helm/src/provisioning/service.rs`: 547 ('UPDATE requires a verified identity'), 3321
-and 3777 ('ADD used it as-is'), 3425 and 3490 ('changed since UPDATE planning'); in
-`crates/farhelm-helm/src/provisioning/http.rs:28` ('probe again') and 33 ('Start the check again'); and in
-`crates/farhelm-helm/src/provisioning/setup_sign_in.rs:439`. The app draws them as sent.
+In `crates/farhelm-helm/src/provisioning/service.rs`, see 649 ('UPDATE requires a verified identity'), 3666 and 4281
+('ADD used it as-is'), 3772 and 3833 ('changed since UPDATE planning'). 'Probe again' is still in
+`crates/farhelm-helm/src/provisioning/tensorlake_add.rs:1219`. 'Start the check again' appears in
+`crates/farhelm-helm/src/provisioning/http.rs:28` and 35 and in
+`crates/farhelm-helm/src/provisioning/setup_sign_in.rs:517`. The app draws them as sent.
 
-'The provisioning plan is unknown or has already been used; probe again' appears after Farhelm restarted while an
+'This plan is no longer valid or was already used. Start the check again.' appears after Farhelm restarted while an
 Uninstall question was open, because plans live only in memory.
 
 Fix: say what happened and which control to use, for example 'Farhelm was already running on this host, so nothing was

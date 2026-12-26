@@ -28,8 +28,8 @@ use crate::settings::Refused;
 use crate::test_support::{any_open, click, focused_id, frame, keys, meta, notice_words, settle};
 
 /// The helm's refusal of a host whose setup, update or uninstall, or an earlier removal, is running, in its own words.
-const BUSY: &str = "host 2 is busy with another operation, such as a setup, update or uninstall, or an earlier removal \
-                    that is still finishing; try again after it finishes";
+const BUSY: &str = "This host is busy with another operation, such as a setup, update, uninstall, or an earlier removal \
+                    still in progress. Try again after it finishes.";
 
 /// The preference row with "Remove hosts without asking" set to `on`.
 pub(in crate::hosts) fn preferences(on: bool) -> CollectionState {

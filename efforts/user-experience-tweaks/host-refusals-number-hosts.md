@@ -4,21 +4,20 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 ## TLDR
 
-Some refusals read 'host 7 already has a provisioning operation in flight' or 'host 7 identity is Some("old"), not the
-expected "new"'. The app shows names and never numbers, so the user cannot tell which host is meant.
+Some refusals read 'host 7 identity is Some("old"), not the expected "new"'. The app shows names and never numbers, so
+the user cannot tell which host is meant.
 
 ## Details
 
-`Busy` (`crates/farhelm-helm/src/provisioning/http.rs:30`) is returned when an automatic update claims the host while
-the user's Update is still checking it. The store's errors print numbers too (`crates/farhelm-helm/src/store.rs:2558`,
-2651, about 2697, 2718 and 2736), and `IdentityMismatch` prints optional values in debug form.
+The store's errors print host numbers (`crates/farhelm-helm/src/store.rs:2762`, 2857, 2887, 2895 and 2911), and
+`IdentityMismatch` prints optional values in debug form.
 
 Verify: read those texts and follow `provisioning_error`, which passes them on unchanged. Fix: look up the host's shown
-name where the reply is built, and say what is running.
+name where the reply is built, and explain the identity mismatch in plain language.
 
 Suggested bucket: `other`, because the states are uncommon and the advice is otherwise right.
 
-Confidence: Confirmed from source for the texts and their route. The busy and identity cases need a particular timing.
+Confidence: Confirmed from source for the texts and their route. The identity case needs a particular timing.
 
 Possible cover: R-JWFRY requires the entry that holds a machine to be named 'by name', so it supports the finding. The
 refusals of a host that is listed twice name the other entry since `plans/queue/host-updates-land-safely.md`, PR 3.

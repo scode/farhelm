@@ -289,6 +289,8 @@ impl Launcher {
     /// Running work is followed by why the host cannot be used, if it cannot: the container host's reason or, without
     /// one, the place's. Never both, since both come from the host's Podman check. The recipe place's own reason is left
     /// out, because the helm keeps sending why an image is old while that very image is being replaced.
+    /// With no work running, either source of unavailability still takes precedence over build history. An
+    /// interrupted build can be retried only once the host can be used.
     ///
     /// A recipe edited since the place's image was built adds that this launch still uses the old one (R-1Q83D), beside
     /// whatever else the note says. An unavailable place and running work leave it out: what to deal with first is why
@@ -351,7 +353,7 @@ impl Launcher {
                     .then(|| ProviderUi::recipe_change(&build.details, true))
                     .flatten();
                 let sentence = match (
-                    build.reason.as_ref().or(build.unavailable_reason.as_ref()),
+                    build.unavailable_reason.as_ref().or(build.reason.as_ref()),
                     build.ready,
                 ) {
                     (Some(reason), _) => sentence.host(&HostText::from_host(reason.as_str())),

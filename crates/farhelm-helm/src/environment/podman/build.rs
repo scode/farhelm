@@ -2,6 +2,13 @@
 //!
 //! The existing registry owns admission and source exclusion. Durable names
 //! precede run, replacements precede retirement, and no user base is removed.
+//!
+//! When a job advances past bootstrap, or a Rebuild advances to preparation
+//! or publication, the next reservation or publication replaces the removed
+//! helper's record in one write. Keeping its start makes a stop in between
+//! visible. Keeping its canonical ID lets retry confirm absence immediately.
+//! Failure cleanup, retry and recipe Delete clear both fields once they
+//! confirm removal.
 
 use super::*;
 use crate::environment::podman_probe::failure_part;
@@ -128,7 +135,8 @@ impl Podman {
             uuid::Uuid::new_v4().simple()
         );
         let image = self.commit(name, target, &id, &tag, "managed-base").await?;
-        self.clear_helper(name, target, "build", &id).await?;
+        // The software builder's reservation replaces this builder record.
+        self.remove_container(target, &id, "build").await?;
         Ok(image)
     }
 
@@ -331,7 +339,12 @@ impl Podman {
             })
             .await?;
         }
-        self.clear_helper(name, target, "build", &id).await?;
+        self.remove_container(target, &id, "build").await?;
+        // Rebuild has published nothing yet. Its preparer reservation takes
+        // over the builder record after removal succeeds.
+        if !rebuild {
+            self.clear_helper_record(name, place, "build", &id).await?;
+        }
         Ok(image)
     }
 
@@ -535,7 +548,7 @@ impl Podman {
             if rebuild {
                 // Settle the helper before replacing the working pair so a
                 // removal failure leaves both replacements staged for cleanup.
-                self.clear_helper(name, target, "prepare", &id).await?;
+                self.remove_container(target, &id, "prepare").await?;
             }
             let publication = self.0.builds.lock_podman_use(name, place).await?;
             let publish = rebuild
@@ -552,8 +565,13 @@ impl Podman {
                     if let Some(old) = state.prepared.take() {
                         state.retired_images.push(old.id);
                     }
-                    if rebuild && let Some(old) = state.image.replace(source) {
-                        state.retired_images.push(old.id);
+                    if rebuild {
+                        if let Some(old) = state.image.replace(source) {
+                            state.retired_images.push(old.id);
+                        }
+                        // Only Rebuild has confirmed removal before publication.
+                        state.preparer_container_id = None;
+                        state.prepare_started_at = None;
                     }
                     state
                         .retired_images
@@ -789,6 +807,10 @@ impl Podman {
         let preparing = role == "prepare";
         self.edit_at(name, expected, Some(identity), move |state| {
             if preparing {
+                // The place job reconciled any earlier helpers before
+                // starting. Only its own settled builder can remain here.
+                state.builder_container_id = None;
+                state.build_started_at = None;
                 state.preparer_container_id = Some(pending);
                 state.prepare_started_at = Some(now());
             } else {

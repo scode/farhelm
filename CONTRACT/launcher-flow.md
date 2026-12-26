@@ -174,11 +174,12 @@ New container shows Recipe and Container host, defaulting to the last container 
 first usable one. Hosts with unusable Podman are disabled with their reason, and the note says whether the recipe is
 ready there or builds on first launch. Work running on the recipe there comes before anything else the note could say,
 followed by why the host cannot be used, if it cannot (R-CWJ7Q). Otherwise the host's own reason comes first, and then a
-reason the recipe's status carries, such as a failed build or an outdated prepared image (R-0YRVA, R-CNX5B), which takes
-the place of ready and builds on first launch. Without a status for the recipe there, the note says that the host
-doesn't offer the recipe, that the build status couldn't be read, or, only until the first answer arrives, that it is
-being checked. A status kept across a failed refresh still shows. While no recipe is chosen, the note gives at most the
-host's reason. There is no note about a container host that is no longer listed.
+reason the recipe's status carries, such as a failed build, incomplete preparation, an interrupted build or an outdated
+prepared image (R-0YRVA, R-CNX5B), which takes the place of ready and builds on first launch. Without a status for the
+recipe there, the note says that the host doesn't offer the recipe, that the build status couldn't be read, or, only
+until the first answer arrives, that it is being checked. A status kept across a failed refresh still shows. While no
+recipe is chosen, the note gives at most the host's reason. There is no note about a container host that is no longer
+listed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_shows_its_rows_with_unusable_hosts_disabled,

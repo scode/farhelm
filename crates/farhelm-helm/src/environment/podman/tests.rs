@@ -523,6 +523,42 @@ async fn interrupted_helper_send_retains_name_and_revalidates_collision_labels()
     );
 }
 
+/// A stop after removal can leave a recent, canonical helper on record.
+/// Its absence settles it immediately. Waiting for a possible late create
+/// makes sense only while the record still holds a reserved name.
+#[farhelm_testtrace::test]
+async fn retry_clears_a_recent_canonical_helper_after_confirming_absence() {
+    let (_directory, provider, commands, place) = fixture().await;
+    for preparing in [false, true] {
+        provider
+            .edit("dev", place, move |state| {
+                if preparing {
+                    state.preparer_container_id = Some(ID.into());
+                    state.prepare_started_at = Some(now());
+                } else {
+                    state.builder_container_id = Some(ID.into());
+                    state.build_started_at = Some(now());
+                }
+            })
+            .await
+            .unwrap();
+        {
+            let mut model = commands.model.lock().unwrap();
+            assert!(!model.exists);
+            model.commands.clear();
+        }
+        provider.reconcile_helpers("dev", place).await.unwrap();
+        assert!(!provider.state("dev", place).await.unwrap().needs_cleanup());
+        let model = commands.model.lock().unwrap();
+        assert!(model.commands.iter().any(|argv| argv.ends_with(&[
+            "exists".into(),
+            "--".into(),
+            ID.into()
+        ])));
+        assert!(!model.commands.iter().any(|argv| is_podman(argv, "rm")));
+    }
+}
+
 /// The selected login and install facts become durable before run. A lost
 /// reply can be retried without creating a second container or selecting a
 /// newer checkpoint; recent absence retains the original pending outcome.
@@ -2160,6 +2196,133 @@ async fn an_unavailable_place_promises_no_renewal_of_an_old_image() {
         Some("Podman is not installed")
     );
     assert!(!unavailable.ready);
+}
+
+/// Rebuild publishes neither image until both are ready. The same durable
+/// start can therefore mean a first build or a replacement. A replacement
+/// leaves a fresh pair usable, but only a usable host can promise to use it.
+/// A stale pair with a recent preparer reservation still explains its age
+/// and cleanup. Renewal advice returns only after the reservation clears.
+#[farhelm_testtrace::test]
+async fn a_place_reports_unfinished_work_without_losing_the_previous_image() {
+    let (_directory, provider, _commands, place) = fixture().await;
+    let (mut recipe, mut saved) = provider
+        .0
+        .store
+        .tensorlake_recipe_row("dev")
+        .await
+        .unwrap()
+        .unwrap();
+    recipe.packages.push("jq".into());
+    let unsupported = Recipe {
+        base: RecipeBase::TensorlakeImage {
+            image: "team-base".into(),
+        },
+        ..recipe.clone()
+    };
+    let mut view =
+        |images: &recipes::PodmanRecipeState, recipe: &Recipe, unavailable: Option<&str>| {
+            saved.podman.insert(place, images.clone());
+            provider.0.builds.place_view(
+                "dev",
+                recipe,
+                &saved,
+                Place::PodmanHost(place),
+                unavailable.map(str::to_owned),
+            )
+        };
+    let (image, prepared) = image_pair();
+    let mut images = recipes::PodmanRecipeState {
+        image: Some(image.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        view(&images, &recipe, None).reason.as_deref(),
+        Some("Preparation incomplete")
+    );
+    for preparing in [false, true] {
+        images = recipes::PodmanRecipeState {
+            build_started_at: (!preparing).then(now),
+            prepare_started_at: preparing.then(now),
+            ..Default::default()
+        };
+        let first = view(&images, &recipe, None);
+        assert_eq!(first.reason.as_deref(), Some("Build interrupted"));
+        assert!(!first.ready && first.cleanup_pending);
+        assert_eq!(view(&images, &unsupported, None).reason, first.reason);
+
+        images.image = Some(image.clone());
+        let partial = view(&images, &recipe, None);
+        assert_eq!(partial.reason.as_deref(), Some("Preparation incomplete"));
+        assert!(!partial.ready && partial.cleanup_pending);
+        assert_eq!(partial.built_at, Some(image.built_at));
+        assert_eq!(view(&images, &unsupported, None).reason, partial.reason);
+
+        images.prepared = Some(prepared.clone());
+        let kept = view(&images, &recipe, None);
+        assert!(kept.ready && kept.cleanup_pending);
+        assert_eq!(
+            kept.reason.as_deref(),
+            Some("Rebuild interrupted. New sessions use the previous image")
+        );
+        assert_eq!(
+            kept.details,
+            farhelm_proto::RecipePlaceDetails::Podman {
+                changed_since_built: true
+            }
+        );
+        for blocked in [
+            view(&images, &recipe, Some("Podman is not installed")),
+            view(&images, &unsupported, None),
+        ] {
+            assert_eq!(blocked.reason.as_deref(), Some("Rebuild interrupted"));
+        }
+
+        // A stale pair with only a preparation start could be an ordinary renewal.
+        // The reserved name could still appear, so even that renewal can be refused.
+        if preparing {
+            images.preparer_container_id = Some("farhelm-prepare-pending".into());
+        }
+        images.prepared.as_mut().unwrap().prepared_at -= 25 * 60 * 60;
+        let old = view(&images, &recipe, None);
+        assert!(!old.ready && old.cleanup_pending);
+        assert_eq!(old.details, kept.details);
+        assert_eq!(old.prepared_at, Some(prepared.prepared_at - 25 * 60 * 60));
+        assert_eq!(
+            old.reason.as_deref(),
+            Some(if preparing {
+                "Preparation is more than 24 hours old"
+            } else {
+                "Rebuild interrupted"
+            })
+        );
+        if preparing {
+            let mut settled = images.clone();
+            settled.preparer_container_id = None;
+            settled.prepare_started_at = None;
+            let renewal = view(&settled, &recipe, None);
+            assert!(!renewal.cleanup_pending);
+            assert_eq!(
+                renewal.reason.as_deref(),
+                Some("Preparation is more than 24 hours old. It runs again at next launch")
+            );
+
+            let mut updated = images.clone();
+            updated.prepared.as_mut().unwrap().farhelm_version = "older".into();
+            assert_eq!(
+                view(&updated, &recipe, None).reason.as_deref(),
+                Some("Farhelm updated")
+            );
+            let mut changed = images.clone();
+            changed.prepared.as_mut().unwrap().source_image = "previous".into();
+            assert_eq!(
+                view(&changed, &recipe, None).reason.as_deref(),
+                Some("The software image changed")
+            );
+        }
+        images.last_failure = Some("no such package".into());
+        assert_eq!(view(&images, &recipe, None).reason, images.last_failure);
+    }
 }
 
 /// Saving a recipe rebuilds nothing, so a host's image can lack the packages

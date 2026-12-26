@@ -155,34 +155,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `review_feedback_queue/launch-notice-calls-question-a-failure.md`. From plan `menus-act-on-what-you-chose`. Plan:
   `plans/queue/menu-escape-focus-and-waiting-forms.md`.
 
-- **Mention disabled container templates and cleared recent container setups in Adopt warnings.** Update the shared
-  Adopt warning wording used in both the Adopt menu help text and host-mismatch notices so hosts that can run containers
-  (SSH hosts and this computer, not sandboxes or containers) unconditionally state that accepting a new machine also
-  disables any container templates using that host and clears its recent container setups. Note related open queue items
-  `review_feedback_queue/adopt-breaks-templates-and-recents.md` and
-  `review_feedback_queue/adopt-drops-sessions-without-asking.md` when planning. From plan
-  `trust-stays-with-its-machine`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
-
-- **Show "on an unavailable host" and real container host names in template summaries.** Everywhere a container
-  template's destination phrase appears (the template list, quick launch picker, and new-session launcher), display an
-  unavailable or removed container host plainly as "on an unavailable host" instead of "on host 0", and pass the current
-  host list into template summaries so working container hosts show their actual names instead of internal host numbers.
-  Addresses `review_feedback_queue/container-template-summary-shows-host-number.md`. From plan
-  `trust-stays-with-its-machine`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
-
-- **Disable container templates when settings import strips a self-matching host's identity.** When importing a settings
-  bundle strips a remote container host entry's recorded Farhelm installation identity because that entry matched this
-  computer, disable container templates pointing at that stripped entry (matching how import already strips that entry's
-  permissions, saved credentials, and tunnels). Leave container templates enabled for imported hosts that never had a
-  recorded identity, such as container hosts without Farhelm installed or hosts never connected before export. From plan
-  `trust-stays-with-its-machine`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
-
-- **Disable container templates when a container host without Farhelm changes machine or user account.** On a container
-  host over SSH without Farhelm installed, when Farhelm detects a different Linux machine or user account at that
-  address while no containers or images remain there, disable that host's container templates and clear its recent
-  container setups (written durably at FULL sync, bumping the feed), matching Adopt. From plan
-  `trust-stays-with-its-machine`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
-
 - **Reword the OMP post-restore notification when the conversation reporter cannot be verified.** Whenever Farhelm has
   no verification record for the conversation reporter an OMP session started with (such as after restoring an older
   backup or an unrecorded launch), state plainly that Farhelm cannot verify the session's conversation reporter and can
@@ -470,44 +442,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   refuse the start when the agent returns an explicit non-text value instead of quietly treating it as omitted. From
   plan `direct-approvals-show-the-action`. Plan: `plans/queue/chat-restart-and-helper-cleanup.md`.
 
-- **Skip automatic container startup and refuse Suspend and Resume while a container is marked for deletion.** Whenever
-  a container is marked for deletion (whether deletion is in progress or failed, including after a Farhelm restart),
-  skip automatic startup—rechecking right before starting under the host lock so an already-scheduled start cannot slip
-  through—and refuse Suspend and Resume while marked for deletion. Keep Retry available and keep background status
-  checks running as today. From plan `containers-leave-nothing-behind`. Plan:
-  `plans/queue/container-host-and-lifecycle-follow-ups.md`.
-
-- **Drop misleading "use Resume" advice when a newly created container exits on launch.** When a newly created container
-  is not running on launch (and Farhelm immediately deletes it), report only its observed state (such as exiting before
-  becoming ready) alongside any specific reason Podman gave, without telling the user to use Resume. Keep Resume advice
-  when launching runs into an already-existing container from an earlier attempt that Farhelm keeps instead of deleting.
-  From plan `containers-leave-nothing-behind`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
-
-- **Report incomplete preparation instead of "Not built" after an interrupted container recipe build.** Fix the recipe's
-  host status line in both Settings → Recipes and the new-session launcher so an interrupted build whose software image
-  already exists (built but preparation never finished) reports incomplete preparation instead of "Not built; builds on
-  first launch", never contradicting build timestamps or edit notices, while keeping the rebuild notice when you edit
-  the recipe. Closes `review_feedback_queue/interrupted-container-build-says-not-built.md`. From plan
-  `containers-leave-nothing-behind`. Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
-
 - **Narrow menu and header safety checks so unrelated background updates do not silently drop clicks.** Across host
   menus, host action prompts, session menus, and the buttons at the top of an open session, narrow the press-safety
   comparison from the entire host or session state to the fields that affect the control's target, wording,
   availability, confirmation, or consequences so background updates (such as connection-attempt counts or session
   activity updates) stop silently dropping clicks. From plan `containers-leave-nothing-behind`. Plan:
   `plans/queue/sidebar-width-drag-and-read-state.md`.
-
-- **Point Forget this host to Host settings, tighten the late-Podman-reply test, and drop internal host numbers from
-  busy errors.** Handle three small container-host follow-ups together:
-  - Add a sentence inside **Forget this host** pointing to changing the host's address in **Host settings** if the
-    machine only moved, whenever Farhelm recorded the machine's identity from an earlier connection and can verify a new
-    address.
-  - Tighten `a_podman_check_in_flight_is_withdrawn_with_the_host` so it actually releases the stalled Podman reply after
-    Forget and proves the late reply is dropped.
-  - Replace internal host-number wording ("host 2 is busy") with "This host is busy" (closing
-    `review_feedback_queue/busy-host-refusals-use-internal-number.md`). From plan `containers-leave-nothing-behind`.
-
-  Plan: `plans/queue/container-host-and-lifecycle-follow-ups.md`.
 
 - **Use the reserve-and-replace fallback for Mac downloads to drives with companion download-mark files.** When a Mac's
   Downloads folder sits on a network drive that supports hard links while storing macOS's download mark in a separate

@@ -2985,7 +2985,7 @@ pub(super) fn login_failing_after_greeting() -> impl PlaceCommands {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::collections::VecDeque;
 
@@ -3811,6 +3811,12 @@ mod tests {
             assert_eq!(argv[0], program);
             reply
         }
+    }
+
+    /// Forget holds the last reply of a real probe across host removal. Share
+    /// its script so a new prerequisite can't turn that reply into a failure.
+    pub(in crate::environment) fn successful_check() -> Arc<dyn PlaceCommands> {
+        scripted_places(&[TEST_PLACE_IDENTITY])
     }
 
     /// A successful capability check with a caller-chosen identity answer.

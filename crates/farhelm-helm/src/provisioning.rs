@@ -8326,11 +8326,18 @@ mod tests {
             .start_add(ordinary_add(second))
             .await
             .expect_err("a second install must be refused while the host is busy");
-        assert!(error.to_string().contains("in flight"), "{error:#}");
+        assert!(
+            matches!(
+                error.downcast_ref::<ProvisioningRequestError>(),
+                Some(ProvisioningRequestError::Busy)
+            ),
+            "{error:#}"
+        );
     }
 
     /// Confirmation registers the destination before the first plan action,
     /// and a second operation for that host is refused while the first waits.
+    /// The user sees when to retry without needing to recognize a registry ID.
     #[farhelm_testtrace::test]
     async fn registration_precedes_the_run_and_busy_hosts_refuse_a_second_run() {
         let harness = harness().await;
@@ -8379,7 +8386,10 @@ mod tests {
             .start_add(ordinary_add(probe_id))
             .await
             .expect_err("the in-flight host must refuse another run");
-        assert!(error.to_string().contains("in flight"));
+        assert_eq!(
+            error.to_string(),
+            "This host is busy with another operation, such as a setup, update, or uninstall. Try again after it finishes."
+        );
         let progress = service.view(accepted.host_id).await.unwrap();
         assert_eq!(progress.run_id.as_deref(), Some(accepted.run_id.as_str()));
         backend.release.notify_one();
@@ -8464,7 +8474,13 @@ mod tests {
             })
             .await
             .expect_err("the in-flight host must refuse another run");
-        assert!(error.to_string().contains("in flight"), "{error:#}");
+        assert!(
+            matches!(
+                error.downcast_ref::<ProvisioningRequestError>(),
+                Some(ProvisioningRequestError::Busy)
+            ),
+            "{error:#}"
+        );
         assert_eq!(
             harness.store.list_hosts().await.unwrap(),
             rows_before,

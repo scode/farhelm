@@ -500,7 +500,7 @@ fn the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name(cx: &mu
     assert_eq!(
         label_of(cx, "recipe-rust-dev-place-7").as_deref(),
         Some(
-            "build-box · Ready · Built 2026-11-03 16:02:05 · Previous image cleanup is unfinished"
+            "build-box · Ready · Built 2026-11-03 16:02:05 · Cleanup from an earlier build is unfinished"
         )
     );
     assert_eq!(
@@ -661,6 +661,67 @@ fn a_host_line_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut T
     assert_eq!(sent(&mut helm), []);
 }
 
+/// The user needs both what stopped and what remains. A retained image
+/// keeps its date and edit warning. Switching to an unsupported base adds
+/// a refusal without hiding the interruption or pending cleanup. A host
+/// refusal must survive that switch even when there is no build history.
+#[gpui::test]
+fn a_host_line_keeps_unfinished_work_beside_the_image_and_cleanup(cx: &mut TestAppContext) {
+    const LINE: &str = "recipe-rust-dev-place-7";
+    let mut recipe = entry("rust-dev", idle(), Value::Null);
+    let (mut helm, cx) = show_recipes_with_places(cx, vec![recipe.clone()], Vec::new());
+    cx.update(|_, cx| local_time::pin(0, cx));
+    let changed = json!({"provider": "podman", "changed_since_built": true});
+    const REBUILD: &str = "Rebuild interrupted. New sessions use the previous image";
+    for (fields, status) in [
+        (json!({"reason": "Build interrupted"}), "Build interrupted"),
+        (
+            json!({"reason": "Preparation incomplete", "built_at": 1_700_000_000, "details": changed}),
+            "Preparation incomplete · Built 2023-11-14 22:13:20 · Changed since this image was built; rebuild to apply",
+        ),
+        (
+            json!({"reason": REBUILD, "ready": true, "built_at": 1_700_000_000, "prepared_at": 1_700_000_001, "details": changed}),
+            "Rebuild interrupted. New sessions use the previous image · Prepared 2023-11-14 22:13:21 · Changed since this image was built; rebuild to apply",
+        ),
+    ] {
+        let mut fields = fields;
+        fields["cleanup_pending"] = json!(true);
+        push_places(&mut helm, vec![place("rust-dev", Some(7), fields)]);
+        settle(cx);
+        assert_eq!(
+            label_of(cx, LINE),
+            Some(format!(
+                "build-box · {status} · Cleanup from an earlier build is unfinished"
+            ))
+        );
+    }
+    recipe["base"] = json!({"kind": "image", "image": "ubuntu:24.04"});
+    push_catalog(&mut helm, vec![recipe]);
+    for (fields, line) in [
+        (
+            json!({"reason": "Build interrupted", "cleanup_pending": true}),
+            "build-box · Build interrupted · This recipe's base cannot run in a container · \
+             Cleanup from an earlier build is unfinished",
+        ),
+        (
+            json!({"unavailable_reason": "Podman is not installed"}),
+            "build-box · Podman is not installed · This recipe's base cannot run in a container",
+        ),
+        (
+            json!({
+                "reason": "Build interrupted", "cleanup_pending": true,
+                "unavailable_reason": "Podman is not installed"
+            }),
+            "build-box · Build interrupted · This recipe's base cannot run in a container · \
+             Podman is not installed · Cleanup from an earlier build is unfinished",
+        ),
+    ] {
+        push_places(&mut helm, vec![place("rust-dev", Some(7), fields)]);
+        settle(cx);
+        assert_eq!(label_of(cx, LINE).as_deref(), Some(line));
+    }
+}
+
 /// While a preparation runs, the helm still sends why the image it replaces is old, or how the last attempt failed.
 /// Showing that instead would tell the user to wait for a launch, or to retry, when the work is already under way
 /// (R-7Y32C). Specified: a place being prepared, with a step and either reason, says "Preparing…" and the step and leaves
@@ -777,7 +838,9 @@ fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(
         label_of(cx, "recipe-rust-dev-place-7").as_deref(),
-        Some("build-box · package installation failed")
+        Some(
+            "build-box · package installation failed · This recipe's base cannot run in a container"
+        )
     );
     assert_eq!(available(cx, REBUILD), Some(false));
     // The earlier click dismissed the tooltip while keeping hover on Rebuild; leave the button

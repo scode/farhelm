@@ -1970,7 +1970,7 @@ impl ProvisioningService {
             if memory.busy.contains(&host) {
                 drop(memory);
                 self.retain_plan(probe_id, pending).await;
-                return Err(anyhow::Error::new(ProvisioningRequestError::Busy(host)));
+                return Err(anyhow::Error::new(ProvisioningRequestError::Busy));
             }
             let lock = self.manager.try_host_provision_lock(host).ok_or_else(|| {
                 ProvisioningRequestError::Refused(
@@ -2367,7 +2367,7 @@ impl ProvisioningService {
         let (run_id, host_write) = {
             let mut memory = self.memory.lock().await;
             if memory.busy.contains(&host) {
-                return Err(anyhow::Error::new(ProvisioningRequestError::Busy(host)));
+                return Err(anyhow::Error::new(ProvisioningRequestError::Busy));
             }
             let Some(host_write) = self.manager.try_host_provision_lock(host) else {
                 return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
@@ -2436,7 +2436,7 @@ impl ProvisioningService {
             // a host found busy here would otherwise take the slot and drop it at
             // once, and the drop wakes the scan for nothing.
             if memory.busy.contains(&host) {
-                return Err(anyhow::Error::new(ProvisioningRequestError::Busy(host)));
+                return Err(anyhow::Error::new(ProvisioningRequestError::Busy));
             }
             // Another host's automatic update holds the one slot. A scan's
             // update declines like a busy host, consuming no attempt: claiming
@@ -3130,7 +3130,7 @@ impl ProvisioningService {
         automatic: bool,
     ) -> anyhow::Result<String> {
         if !claimed && !memory.busy.insert(host) {
-            return Err(anyhow::Error::new(ProvisioningRequestError::Busy(host)));
+            return Err(anyhow::Error::new(ProvisioningRequestError::Busy));
         }
         if !automatic
             && matches!(

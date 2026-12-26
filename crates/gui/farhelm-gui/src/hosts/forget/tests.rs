@@ -239,6 +239,28 @@ fn the_question_says_only_what_the_check_found(cx: &mut TestAppContext) {
     }
 }
 
+/// A moved machine can keep its containers. Suggest changing the address
+/// only if the helm has an identity to compare the new address against.
+#[gpui::test]
+fn forget_mentions_a_move_only_when_the_new_address_can_be_verified(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
+    for can_verify in [false, true] {
+        let mut offer = offer();
+        offer["can_verify_new_address"] = json!(can_verify);
+        open_offer(&mut helm, cx, offer);
+        let finding = top_label(cx, "host-forget-finding").unwrap();
+        assert_eq!(
+            finding
+                .contains("If the machine moved, cancel and change its address in Host settings."),
+            can_verify,
+            "{finding}"
+        );
+        keys(cx, "escape");
+        keys(cx, "escape");
+        assert!(!any_open(cx));
+    }
+}
+
 /// "Remove hosts without asking" covers entries that adding the host again brings back. Specified: with it on, the
 /// refusal shows in the host refusal dialog, and the offer still asks, over that dialog, and sends nothing by itself.
 /// Cancel goes back to the dialog, and once the host has left the list the dialog closes too, since what it says is

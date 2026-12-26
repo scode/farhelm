@@ -378,9 +378,9 @@ impl Recipes {
     /// how the last attempt failed, while the work that replaces the image runs,
     /// so those are left out until it ends.
     ///
-    /// An unavailable host's reason stands beside running work, an old-image or
-    /// failure text instead of giving way to it: no launch or Rebuild can happen
-    /// there until the user deals with that reason.
+    /// The build history can explain unfinished work even after a base
+    /// change. Keep the reason the host or base can't be used alongside it
+    /// so the user knows why Rebuild is unavailable.
     fn image_line(
         &self,
         place: &RecipePlaceView,
@@ -422,6 +422,10 @@ impl Recipes {
             add(sentence, refusal)
         } else {
             let sentence = match own.or(refusal) {
+                Some(reason) if !base_supported => sentence
+                    .host(&HostText::from_host(reason.clone()))
+                    .text(" · ")
+                    .text(provider.recipe_base_unsupported()),
                 Some(reason) => sentence.host(&HostText::from_host(reason.clone())),
                 None if !base_supported => sentence.text(provider.recipe_base_unsupported()),
                 None if place.ready => sentence.text(words.ready),

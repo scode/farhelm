@@ -275,7 +275,7 @@ impl ForgetBody {
         });
         ForgetBody {
             destination: HostText::from_host(offer.destination.as_str()),
-            finding: finding(&offer.finding),
+            finding: finding(offer),
             containers: containers.collect(),
             recipes: recipes.collect(),
             consequences: consequences(!offer.containers.is_empty())
@@ -289,12 +289,13 @@ impl ForgetBody {
     }
 }
 
-/// What the check found. No case proves that the machine is gone, so each says what may still be true.
-fn finding(finding: &GoneHostFinding) -> HostSentence {
+/// No finding proves that the machine is gone. A move has a safer remedy
+/// when the helm can check the new address against the recorded machine.
+fn finding(offer: &ForgetHostOffer) -> HostSentence {
     let line = HostSentence::new("host-forget-finding");
     // SSH ends its own sentences with a period, which would stand inside the parenthesis beside this sentence's.
     let quoted = |reason: &str| HostText::from_host(reason.trim_end_matches('.'));
-    match finding {
+    let line = match &offer.finding {
         GoneHostFinding::NoAnswer { reason } => line
             .text("This host did not answer (")
             .host(&quoted(reason))
@@ -310,6 +311,11 @@ fn finding(finding: &GoneHostFinding) -> HostSentence {
             "Something answered, but Farhelm could not confirm that it is the machine and account recorded for this \
              host. The recorded machine may still be running.",
         ),
+    };
+    if offer.can_verify_new_address {
+        line.text(" If the machine moved, cancel and change its address in Host settings.")
+    } else {
+        line
     }
 }
 
