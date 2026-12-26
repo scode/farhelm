@@ -131,7 +131,8 @@
 //! reads its stdin would otherwise get there with the driver's own
 //! replies. So every step that can make messages (a line of stdout, one
 //! dropped as overlong, an output gap, the last line when stdout closes,
-//! the protocol's start, a viewer's input) is admitted only while room for
+//! the protocol's start and settlement of saved requests, a viewer's input)
+//! is admitted only while room for
 //! the driver's whole declared worst case is left ([`Core::step_room`],
 //! `DirectAgentDriver::step_bound`). A viewer's input without room is
 //! refused, as before; agent output without room is *deferred*: the core
@@ -999,19 +1000,31 @@ impl Core {
         self.exit.is_some() || (self.stdout_closed && self.error.is_some())
     }
 
-    /// Start the protocol, when nothing of it has started yet. Returns
-    /// whether that is settled: `false` while the step must wait for room
-    /// ([`Self::step_room`]) or for deferred output to resume, so the task
-    /// asks again.
+    /// Start the protocol if needed and settle any saved requests that
+    /// can't be offered. Only after catch-up, since the journal can hold
+    /// a withdrawal or exit. Retry on `false` once a whole step fits.
     pub(crate) fn begin(&mut self, now_ms: u64) -> bool {
-        if self.driver.phase() != DriverPhase::NotStarted || self.ended() {
+        let start = self.driver.phase() == DriverPhase::NotStarted;
+        let settle = self.driver.has_unsettled_restored();
+        if self.ended() || (!start && !settle) {
             return true;
         }
         if self.deferred || !self.step_room() {
             return false;
         }
-        let mut out = Effects::default();
-        self.driver.begin(&self.plan, &mut out);
+        // The saved request may be undated, but withdrawing it is
+        // our own live action, after the last replayed line.
+        let mut out = if settle {
+            Effects::observed(now_ms)
+        } else {
+            Effects::default()
+        };
+        if start {
+            self.driver.begin(&self.plan, &mut out);
+        }
+        if settle {
+            self.driver.settle_restored(now_ms, &mut out);
+        }
         self.apply(out, now_ms);
         true
     }
@@ -2035,7 +2048,10 @@ impl Core {
         // delivered a prompt, hears why and can send it again later. While
         // the agent's output is deferred it goes first, so a busy viewer
         // cannot keep the record from draining enough to resume it.
-        if self.deferred || !self.step_room() {
+        // Resuming a deferred read releases the lock before the loop
+        // retries begin. Even with room, input must not act on a request
+        // missing from the viewer's snapshot (R-PS4ZX).
+        if self.deferred || !self.step_room() || self.driver.has_unsettled_restored() {
             return Err(NOT_READING_INPUT.to_string());
         }
         let mut accepted = None;
@@ -5478,7 +5494,7 @@ async fn serve(
             break Some(Ended::Closed);
         }
     };
-    let closing = {
+    let (closing, began) = {
         let mut state = shared.state.lock().expect("direct agent state lock");
         let interrupted = interrupted
             .or_else(|| (state.closed && !save_on_close(&core)).then_some(Ended::Closed));
@@ -5496,6 +5512,11 @@ async fn serve(
         // which holds every event the replay made, so none is sent live.
         let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
         state.viewers = viewers;
+        // Settle saved requests before the first snapshot or input. Only
+        // a published core can drain the write-ahead record, so follow
+        // retries if we couldn't finish replay or there's no room yet.
+        let began =
+            !state.closed && !core.deferred && core.caught_up_with(&info) && core.begin(now_ms());
         core.take_fresh();
         core.take_reset_viewers();
         state.recovery = Recovery::default();
@@ -5505,7 +5526,7 @@ async fn serve(
         state.install.0 += 1;
         state.followed = true;
         state.unread = false;
-        state.closed
+        (state.closed, began)
     };
     // Only the installed core may replace this host's checkpoint. Before
     // installation there can still be a core from a different connection
@@ -5524,6 +5545,7 @@ async fn serve(
             &info,
             offset,
             &mut last_seq,
+            began,
         )
         .await
     };
@@ -5544,7 +5566,9 @@ async fn serve(
 }
 
 /// Drive an adopted host until the connection ends. Keep the connection
-/// with the caller for the final checkpoint on an orderly stop.
+/// with the caller for the final checkpoint on an orderly stop. A false
+/// `began` means adoption left the start step to this loop, even for an
+/// open conversation if a saved request still needs an answer.
 async fn follow(
     shared: &Shared,
     config: &RuntimeConfig,
@@ -5552,28 +5576,27 @@ async fn follow(
     info: &Info,
     offset: u64,
     last_seq: &mut u64,
+    mut began: bool,
 ) -> Ended {
     // The drain may have taken a wake meant for the loop (input, a close):
     // the loop's first round looks at everything anyway.
 
     let mut checkpointed_at = tokio::time::Instant::now();
     let mut checkpointed_offset = offset;
-    let mut began = false;
     let mut poll = tokio::time::interval(INHERITED_POLL);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         if is_closed(shared) {
             return Ended::Closed;
         }
-        // The protocol begins once the tail is replayed (above), so a fresh
-        // run's first message follows whatever the launch already printed.
-        // A core that deferred during the replay waits until its deferred
-        // output has been read too.
-        if !began && caught_up(shared, info) {
-            // Not yet when the record has no room for the opening message;
-            // the acknowledgements that make room come back here.
-            began = with_core(shared, |core| core.begin(now_ms())).unwrap_or(true);
-            refresh(shared);
+        // A deferred adoption must read the rest of the tail before
+        // starting the protocol or cancelling a saved request.
+        if !began {
+            // Acknowledgements that make room come back here.
+            began = match retry_begin(shared, info) {
+                Ok(done) => done,
+                Err(ended) => return ended,
+            };
         }
         let flushed = match flush(shared, connection, last_seq).await {
             Ok(flushed) => flushed,
@@ -5674,10 +5697,26 @@ async fn follow(
     }
 }
 
-/// Whether the core has processed the output the host held when this
-/// connection began, the reported exit included (`Core::caught_up_with`).
-fn caught_up(shared: &Shared, info: &Info) -> bool {
-    with_core(shared, |core| core.caught_up_with(info)) == Some(true)
+/// Retry the start step after catch-up, under the lock Restart takes
+/// to close this run. Settling a saved request can put a held prompt
+/// in the transcript Restart carries, even before any host handoff.
+/// The loop's earlier close check can't exclude that race (R-650Q4).
+fn retry_begin(shared: &Shared, info: &Info) -> Result<bool, Ended> {
+    let began = {
+        let mut state = shared.state.lock().expect("direct agent state lock");
+        if state.closed {
+            return Err(Ended::Closed);
+        }
+        let Some(core) = &mut state.core else {
+            return Ok(false);
+        };
+        if !core.caught_up_with(info) {
+            return Ok(false);
+        }
+        core.begin(now_ms())
+    };
+    refresh(shared);
+    Ok(began)
 }
 
 fn with_core<T>(shared: &Shared, f: impl FnOnce(&mut Core) -> T) -> Option<T> {

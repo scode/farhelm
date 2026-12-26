@@ -591,6 +591,12 @@ cited rule; nothing here is a current rule.
   multi-line box shows them. Count an incoming CRLF as one LF before checking length and saving the suggestion. Refuse
   any carriage return on restore. The other hidden characters and line breaks in formatted fields still decline the
   form. See plan `form-multiline-defaults`.
+- 2026-12-26 (R-2G0T3, R-AE47K, R-PS4ZX): the maintainer authorized cancelling a permission request with a blank choice
+  label or a missing, empty or duplicate agent answer ID, with a warning, when planning
+  `chat-malformed-requests-and-transcript`. A saved one is hidden and cancelled once adoption has caught up. Until then
+  new input is refused apart from stops confined to the queue. Earlier builds offered those requests, so two choices
+  sharing an answer ID could send the wrong answer. Source is the TODO "Cancel chat permission requests with blank
+  choice labels or missing, empty, or duplicate answer IDs".
 
 ## Stops that name their target
 

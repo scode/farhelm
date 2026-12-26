@@ -198,8 +198,9 @@ pub(crate) const MAX_PENDING_PERMISSIONS: usize = 8;
 /// that exceeds the budget even without times is answered as cancelled at
 /// once, with a notice; an ordinary request takes a few hundred bytes.
 ///
-/// Every snapshot lists the pending requests whole (a viewer must be able
-/// to answer each), so this, [`MAX_QUEUED_PROMPT_BYTES`] and what
+/// Budget even a restored request hidden until cancellation (R-2G0T3).
+/// Each request we offer must fit whole, so this,
+/// [`MAX_QUEUED_PROMPT_BYTES`] and what
 /// `transcript::snapshot` trims the rest of the state to must fit the
 /// stream's output bound together. A quarter of that bound for the
 /// requests and an eighth for the queue leave the rest of the state, once
@@ -996,7 +997,7 @@ struct PermissionWait {
     title: String,
     options: Vec<WaitOption>,
     /// The rest of the action asked about, whole (R-2G0T3): fixed when the
-    /// request arrived and listed with it in every snapshot, so an answer
+    /// request arrived and listed with it whenever offered, so an answer
     /// approves exactly what a viewer was shown under this request's ID.
     /// `None` for a request adopted from format 1 or 2, which kept only the
     /// title (possibly cut) and left the details to a transcript that may
@@ -1786,8 +1787,10 @@ impl AcpDriver {
         if plan.validate().is_err() {
             state.plan.clear();
         }
-        // Pending requests are listed whole in every snapshot too, so they
-        // are held to the byte budget `on_request` keeps.
+        // Even a request hidden until cancellation counts toward the
+        // pending byte budget. Keep checking the entire checkpoint here.
+        // Whether an agent's choices are safe to offer is a separate
+        // question (R-2G0T3) and must not cost the user the conversation.
         if let Err(permission_bytes) = fit_permissions(state.permissions.iter_mut()) {
             return Err(format!(
                 "{permission_bytes} bytes of pending permission requests, over \
@@ -4192,8 +4195,8 @@ impl AcpDriver {
     /// does not fit cannot be answered without echoing it, so it is dropped
     /// with a notice; one whose `id` fits but whose options do not is
     /// answered as cancelled, with a notice. So is one with more options
-    /// than [`MAX_KEPT_LIST`] or one worded past [`MAX_KEPT_LABEL`]: an
-    /// answer is shown whole or not at all (R-2G0T3).
+    /// than [`MAX_KEPT_LIST`], one worded past [`MAX_KEPT_LABEL`], a blank
+    /// label or a missing, empty or duplicate answer ID (R-2G0T3).
     ///
     /// An `id` another waiting request already has breaks the protocol
     /// ([`Effects::protocol_broken`]). Whatever is sent under it could
@@ -4314,7 +4317,12 @@ impl AcpDriver {
             // allows beyond this one action.
             Some("with a choice too long for Farhelm to show")
         } else {
-            None
+            invalid_permission_options(
+                params
+                    .options
+                    .iter()
+                    .map(|o| (o.name.as_str(), o.option_id.as_str())),
+            )
         };
         if let Some(refusal) = refusal {
             cancel_permission(id, refusal, out);
@@ -4489,7 +4497,7 @@ impl AcpDriver {
                 .title
                 .clone()
                 .filter(|title| !title.is_empty())
-                .unwrap_or_else(|| "The agent asks for permission".to_string()),
+                .unwrap_or_else(|| GENERIC_PERMISSION_TITLE.to_string()),
             options,
             details: Some(details),
         };
@@ -5706,12 +5714,9 @@ impl DirectAgentDriver for AcpDriver {
                 if let Phase::Failed { .. } = self.state.phase {
                     return Err("the agent's session is not open".to_string());
                 }
-                let Some(index) = self
-                    .state
-                    .permissions
-                    .iter()
-                    .position(|wait| wait.request_id == request_id)
-                else {
+                let Some(index) = self.state.permissions.iter().position(|wait| {
+                    wait.request_id == request_id && wait.invalid_choices().is_none()
+                }) else {
                     return Err("that permission request is no longer waiting".to_string());
                 };
                 let Some(option) = self.state.permissions[index]
@@ -6058,8 +6063,9 @@ impl DirectAgentDriver for AcpDriver {
     /// part of that, and an Allow could approve what nobody was shown. A
     /// restore can only tell viewers, not answer the agent, so the request
     /// stays, without its action: viewers are offered only its refusing
-    /// choices, or any choice cancels it ([`permission_request`]). Each gets
-    /// a warning saying why, since the ask bar alone would show a question
+    /// choices, or any choice cancels it ([`permission_request`]). A request
+    /// with unusable choices is hidden and cancelled later (R-2G0T3).
+    /// Each other request gets a warning, since the ask bar would show it
     /// with its Allow missing and no reason. The state saved next is in this
     /// build's format, so a later restore says nothing again. A request that
     /// a format 3 to 8 state holds without its action was explained when it
@@ -6094,7 +6100,9 @@ impl DirectAgentDriver for AcpDriver {
                 } else {
                     continue;
                 };
-                out.notice(NoticeKind::Warning, refusal_only_notice(why, wait));
+                if wait.invalid_choices().is_none() {
+                    out.notice(NoticeKind::Warning, refusal_only_notice(why, wait));
+                }
             }
             for call in &mut self.state.calls {
                 call.action = None;
@@ -6105,6 +6113,34 @@ impl DirectAgentDriver for AcpDriver {
         {
             self.lose_tool_state(out);
         }
+    }
+
+    fn has_unsettled_restored(&self) -> bool {
+        self.state
+            .permissions
+            .iter()
+            .any(|wait| wait.invalid_choices().is_some())
+    }
+
+    /// Keep the order of the remaining requests. A prompt can go only
+    /// after the last answer and only if nothing else still holds it.
+    fn settle_restored(&mut self, now_ms: u64, out: &mut Effects) {
+        for wait in std::mem::take(&mut self.state.permissions) {
+            let Some(reason) = wait.invalid_choices() else {
+                self.state.permissions.push(wait);
+                continue;
+            };
+            let action = match wait.title.trim() {
+                "" | GENERIC_PERMISSION_TITLE => String::new(),
+                _ => format!(" ({})", clamp_label(&wait.title)),
+            };
+            out.notice(
+                NoticeKind::Warning,
+                format!("Farhelm cancelled a pending permission request{action} {reason}."),
+            );
+            withdraw_permission(wait, true, out);
+        }
+        self.send_queued(now_ms, out);
     }
 
     fn prompt_ledger(&self) -> String {
@@ -6350,7 +6386,13 @@ impl DirectAgentDriver for AcpDriver {
     fn open_work(&self) -> OpenWork {
         OpenWork {
             turn: self.state.turn.as_ref().map(|turn| turn.turn),
-            waiting: self.state.permissions.len() + self.state.questions.len(),
+            waiting: self
+                .state
+                .permissions
+                .iter()
+                .filter(|wait| wait.invalid_choices().is_none())
+                .count()
+                + self.state.questions.len(),
         }
     }
 
@@ -6408,6 +6450,7 @@ impl DirectAgentDriver for AcpDriver {
                 .state
                 .permissions
                 .iter()
+                .filter(|wait| wait.invalid_choices().is_none())
                 .map(permission_request)
                 .collect(),
             pending_questions: self
@@ -6690,6 +6733,44 @@ fn state_in_format_one(saved: &Value) -> Result<(), String> {
     }
 }
 
+/// A request without a title still needs a heading. Repeating that
+/// heading in the warning about unusable choices identifies no action.
+const GENERIC_PERMISSION_TITLE: &str = "The agent asks for permission";
+
+/// A choice must name what the user picks and identify it to the agent
+/// (R-2G0T3). The stream's IDs are unique by construction, but if Allow
+/// and Reject share an agent ID, both send the same answer. ACP decodes
+/// missing and null fields as empty strings, which older builds saved.
+fn invalid_permission_options<'a>(
+    options: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<&'static str> {
+    let mut ids = std::collections::HashSet::new();
+    for (label, id) in options {
+        if label.trim().is_empty() {
+            return Some("with a choice that has no name");
+        }
+        if id.is_empty() {
+            return Some("with a choice that has no answer to send back");
+        }
+        if !ids.insert(id) {
+            return Some("with two choices that send the same answer");
+        }
+    }
+    None
+}
+
+impl PermissionWait {
+    /// Check every saved choice, even an Allow hidden because this request
+    /// lost its action. Its ID could be the one a refusal would send.
+    fn invalid_choices(&self) -> Option<&'static str> {
+        invalid_permission_options(
+            self.options
+                .iter()
+                .map(|o| (o.label.as_str(), o.acp_id.as_str())),
+        )
+    }
+}
+
 /// End a waiting permission request as cancelled: for the agent too when
 /// `answer`, and for viewers.
 fn withdraw_permission(wait: PermissionWait, answer: bool, out: &mut Effects) {
@@ -6803,7 +6884,11 @@ fn fit_permissions<'a>(waits: impl Iterator<Item = &'a mut PermissionWait>) -> R
     Ok(())
 }
 
-/// The request as viewers see it: with its whole action, or, for one
+/// The request in viewer format. This serves the checkpoint size and
+/// validity checks too. A caller actually offering the request must
+/// first rule out [`PermissionWait::invalid_choices`].
+///
+/// A viewer gets the whole action, or, for one
 /// without it (adopted from an older format, [`PermissionWait::details`]),
 /// with the title alone and only the options that refuse. Such a request
 /// takes no answer that approves (`RespondPermission`), so a viewer must

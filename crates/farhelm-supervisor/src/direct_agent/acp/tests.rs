@@ -4610,8 +4610,64 @@ fn a_request_with_choices_that_cannot_all_be_shown_whole_is_cancelled() {
     assert!(agent.notices().is_empty(), "{:?}", agent.notices());
 }
 
-/// Why: every pending permission request is listed whole in each attach's
-/// snapshot (R-2G0T3), which must fit the stream's output bound. The count
+/// Allow and Reject get distinct viewer IDs even when the agent would
+/// receive the same answer. Never offer such a request, or one missing
+/// the name the user reads or the ID the agent needs. Explain which.
+#[test]
+fn unusable_permission_choices_cancel_the_whole_request() {
+    for (choice, reason) in [
+        (json!({"optionId":"no"}), "no name"),
+        (json!({"optionId":"no","name":null}), "no name"),
+        (json!({"optionId":"no","name":""}), "no name"),
+        (json!({"optionId":"no","name":" \t\u{2003}"}), "no name"),
+        (json!({"name":"Reject"}), "no answer to send back"),
+        (
+            json!({"name":"Reject","optionId":null}),
+            "no answer to send back",
+        ),
+        (
+            json!({"name":"Reject","optionId":""}),
+            "no answer to send back",
+        ),
+        (
+            json!({"name":"Reject","optionId":"yes"}),
+            "two choices that send the same answer",
+        ),
+    ] {
+        let mut agent = idle(plan());
+        let mut request = permission_request(70);
+        request["params"]["options"][0]["name"] = json!("Allow");
+        let mut reject = choice.clone();
+        reject["kind"] = json!("reject_once");
+        request["params"]["options"]
+            .as_array_mut()
+            .unwrap()
+            .push(reject);
+        let sent = agent.sent.len();
+        agent.line(request);
+        assert_eq!(
+            agent.sent[sent..],
+            [json!({"jsonrpc":"2.0","id":70,
+            "result":{"outcome":{"outcome":"cancelled"}}})],
+            "{choice}"
+        );
+        assert!(agent.driver.view().pending_permissions.is_empty());
+        assert!(
+            !agent
+                .events
+                .iter()
+                .any(|e| matches!(e, DirectAgentOutput::PermissionRequested(_)))
+        );
+        let notices = agent.notices();
+        assert!(
+            matches!(notices.as_slice(), [(NoticeKind::Warning, text)] if text.contains(reason)),
+            "{choice}: {notices:?}"
+        );
+    }
+}
+
+/// Why: each permission request offered to the viewer must fit whole
+/// in the snapshot (R-2G0T3), within the stream's output bound. The count
 /// bound alone does not keep it there: one request may carry 64 options
 /// whose labels, made of control characters, encode to six times their
 /// length. A request past the byte budget must be answered at once rather
@@ -7428,14 +7484,15 @@ fn costly_permission_request(index: usize) -> Value {
 /// A prompt as costly to send as the queue's byte budget allows a sixteenth
 /// of it to be: no text, and the most attachments, each a path of two-byte
 /// characters, which the `file://` URI percent-encodes to three times
-/// their encoded size and the link's name repeats.
-fn costly_held_prompt() -> DirectAgentInput {
+/// their encoded size and the link's name repeats. Give each its own ID
+/// so the whole queue can round-trip through a checkpoint.
+fn costly_held_prompt(index: usize) -> DirectAgentInput {
     let path = format!("/{}", "é".repeat(120));
     DirectAgentInput::SendPrompt {
         text: String::new(),
         attachments: vec![path; farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS],
         recordings: Vec::new(),
-        prompt_id: "prompt-1".to_string(),
+        prompt_id: format!("held-{index}"),
     }
 }
 
@@ -7457,7 +7514,8 @@ fn costly_held_prompt() -> DirectAgentInput {
 /// prompts in one step (the most messages any step sends), within the
 /// bound; answering a permission request that holds those prompts back
 /// sends the answer and every prompt, within the bound too, and so does the
-/// longest answer to a form.
+/// longest answer to a form. Settling eight unusable saved requests can
+/// also send every held prompt in that same step.
 #[test]
 fn no_step_sends_more_than_the_declared_bound() {
     use crate::direct_agent::checkpoint::{MAX_INTENT_BYTES, MAX_INTENTS};
@@ -7499,9 +7557,9 @@ fn no_step_sends_more_than_the_declared_bound() {
         agent.driver.view().pending_questions.len(),
         MAX_PENDING_QUESTIONS
     );
-    for _ in 0..MAX_QUEUED_PROMPTS {
+    for index in 0..MAX_QUEUED_PROMPTS {
         agent
-            .input(costly_held_prompt())
+            .input(costly_held_prompt(index))
             .expect("held behind the requests");
     }
     assert_eq!(agent.driver.queued_prompts().len(), MAX_QUEUED_PROMPTS);
@@ -7522,12 +7580,35 @@ fn no_step_sends_more_than_the_declared_bound() {
     assert!(bytes <= bound.bytes, "{bytes} bytes, over {}", bound.bytes);
     agent.take(out);
 
+    let mut restored = Agent::new(plan());
+    restored.open(json!({}), json!({ "sessionId": conversation }));
+    for index in 0..MAX_PENDING_PERMISSIONS {
+        restored.line(costly_permission_request(index));
+    }
+    for index in 0..MAX_QUEUED_PROMPTS {
+        restored.input(costly_held_prompt(index)).expect("held");
+    }
+    let mut saved = restored.driver.save();
+    for wait in saved["permissions"].as_array_mut().unwrap() {
+        wait["options"][0]["acp_id"] = json!("");
+    }
+    let mut driver = AcpDriver::restore(&ADAPTER, saved).expect("older saved choices");
+    assert!(driver.has_unsettled_restored());
+    let mut out = Effects::default();
+    driver.settle_restored(10_000, &mut out);
+    let (messages, bytes) = step_size(&out);
+    assert_eq!(messages, MAX_PENDING_PERMISSIONS + MAX_QUEUED_PROMPTS);
+    assert!(
+        messages <= bound.messages && bytes <= bound.bytes,
+        "{bytes} bytes"
+    );
+
     let mut held = Agent::new(plan());
     held.open(json!({}), json!({ "sessionId": conversation }));
     held.input(prompt("run")).expect("turn 1");
     held.line(costly_permission_request(0));
-    for _ in 0..MAX_QUEUED_PROMPTS {
-        held.input(costly_held_prompt())
+    for index in 0..MAX_QUEUED_PROMPTS {
+        held.input(costly_held_prompt(index))
             .expect("held behind the request");
     }
     let request_id = held.driver.view().pending_permissions[0].request_id.clone();
@@ -7564,9 +7645,9 @@ fn no_step_sends_more_than_the_declared_bound() {
         "requestedSchema": { "type": "object",
                              "properties": { "a": { "type": "string" } } } } }),
     );
-    for _ in 0..MAX_QUEUED_PROMPTS {
+    for index in 0..MAX_QUEUED_PROMPTS {
         asked
-            .input(costly_held_prompt())
+            .input(costly_held_prompt(index))
             .expect("held behind the form");
     }
     let form = asked.driver.view().pending_questions[0].clone();

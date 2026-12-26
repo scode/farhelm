@@ -255,19 +255,19 @@ attachment reaches only the run its snapshot named: the supervisor ends an attac
 is replaced, so a viewer that matched the run at attach need not check it again for each send. It holds the session's
 phase (R-MG4R6), the advertised modes and choices, the plan, the turn in progress, every pending permission request with
 its exact current action independent of the retained transcript, withholding approval if an older checkpoint cannot
-establish it (title alone, answered only as a refusal: R-2G0T3), every question still waiting, whole and independent of
-the retained transcript (`pending_questions`), the prompts the supervisor still holds, the change it waits for between
-turns (`pending`), and the most recent transcript that fits — pinning a bounded prefix of the current run's
-checkout-preparation notices ahead of the newest suffix while the phase is starting or failed — with `earlier_omitted`
-set whenever events were dropped before or between. The pinned notices come after the last Restart separator, so none
-the snapshot keeps follows them. It holds these within the output bound (R-7KWMV); what gives way first is the
-supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for it. Refuse a transcript containing a
-snapshot, `PhaseChanged`, `QueueUpdated`, `PendingChanged`, `TurnUncertain`, `QuestionRequested`, `PromptRefused`,
-`QuestionResponseRefused`, `ClearRefused`, `Prompts`, `PromptsSaved` or a notice of the kind `InputRefused`. The first
-five of those live messages change state the snapshot already supplies, a refusal answers one viewer's input, and prompt
-settlement belongs to the current attachment. The snapshot's metadata supplies the current run's context reading
-(R-MG4R6) when available and space permits without displacing other data. Absence clears any prior reading, regardless
-of transcript history.
+establish it (title alone, answered only as a refusal: R-2G0T3) and leaving out a restored request whose choices are
+unusable until it is cancelled (R-2G0T3), every question still waiting, whole and independent of the retained transcript
+(`pending_questions`), the prompts the supervisor still holds, the change it waits for between turns (`pending`), and
+the most recent transcript that fits — pinning a bounded prefix of the current run's checkout-preparation notices ahead
+of the newest suffix while the phase is starting or failed — with `earlier_omitted` set whenever events were dropped
+before or between. The pinned notices come after the last Restart separator, so none the snapshot keeps follows them. It
+holds these within the output bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is
+required: a viewer has no safe default for it. Refuse a transcript containing a snapshot, `PhaseChanged`,
+`QueueUpdated`, `PendingChanged`, `TurnUncertain`, `QuestionRequested`, `PromptRefused`, `QuestionResponseRefused`,
+`ClearRefused`, `Prompts`, `PromptsSaved` or a notice of the kind `InputRefused`. The first five of those live messages
+change state the snapshot already supplies, a refusal answers one viewer's input, and prompt settlement belongs to the
+current attachment. The snapshot's metadata supplies the current run's context reading (R-MG4R6) when available and
+space permits without displacing other data. Absence clears any prior reading, regardless of transcript history.
 
 The snapshot's `conversation` counts the clears that opened a conversation in this run. A pending clear says whether the
 agent has named the new conversation (`named`). Only then can a viewer safely send a prompt for it. The viewer learns of
@@ -325,6 +325,8 @@ recognizes a live prompt sent during startup by its ID (R-QEZRK), so a stop need
 replay has no prompt ID.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_clear_refusal,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::saved_choices_wait_for_catch_up_and_room_before_releasing_prompts,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unusable_saved_request_is_cancelled_before_the_first_snapshot,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_clear_names_the_conversation_boundary,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_settlement_is_outside_the_transcript,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::live_additions_preserve_the_whole_eviction_order,
