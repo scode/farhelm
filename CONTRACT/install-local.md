@@ -139,7 +139,8 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
 - R-KRH2Q: On macOS uninstall also reads locks: the supervisor's and helm's state-directory locks, and per-version locks
   inside the app.
 - R-697Z8: A version in use refuses uninstall with nothing removed, naming the version and an `lsof` command (only the
-  path when it cannot be quoted safely); a held lock is reported as such, not as proof of what runs.
+  path when it cannot be quoted safely). Report the held lock and explain that the list shows possible blockers and can
+  include programs keeping sessions alive. A match alone is no reason to quit one.
 - R-6W247: On a volume where the locks cannot be taken, uninstall refuses and says how to remove Farhelm by hand.
 - R-99RQA: Every Mac refusal that tells the user to remove Farhelm by hand first says that Farhelm's background service
   keeps running after the app quits, and to restart the Mac with reopening windows turned off and not open Farhelm again
@@ -640,9 +641,9 @@ test:crates/farhelm/src/uninstall.rs::a_version_in_use_refuses_naming_it_and_rem
 
 ### R-697Z8: A version in use
 
-A version in use refuses with nothing removed, naming the version and an `lsof` command on its program that shows what
-holds it. The command works when pasted. A path that is not UTF-8 or holds a control character is named without a
-command. A held lock is reported as such, not as proof of what is running.
+The refusal names the version and gives a pasteable `lsof` command on its program. It warns against quitting programs
+just because they appear in the list. A path that is not UTF-8 or holds a control character is named without a command.
+The lock alone cannot identify the program holding it.
 
 Why: a lock says only that something holds it, not what, and it need not be Farhelm.
 

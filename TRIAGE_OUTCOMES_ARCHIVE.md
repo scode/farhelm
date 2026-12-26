@@ -83922,3 +83922,16 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   and the refusal. Check the corrected guidance in the affected paths.
 - Execution: change `xvuyrlrwxyoowxplptrxylwlopvnxstl`, bookmark `plan/edit-hidden-command/01-outcome`
   [#6883](https://github.com/scode/farhelm/pull/6883/changes)
+
+## uninstall-lsof-lists-harmless-sessions.md
+
+- Outcome: `fix code`
+- Assessment: Partly verified. The suggested Mac list can include processes backing sessions that do not hold the
+  uninstall lock. Ending them risks live work. Actual Mac output was not observed. No runtime reproduction.
+- Decision: “What should Farhelm suggest when following its advice could put work at risk?” settled four reports on
+  2026-12-26. The maintainer chose “All four messages”. Warn that the Mac list can include live sessions.
+- Completion criteria: Explain that the Mac process list includes possible blockers and can include programs that keep
+  sessions alive. Do not instruct users to quit every match or imply that every listed program blocks uninstall. Check
+  the corrected guidance in the affected paths.
+- Execution: Implemented in `kmmqrmwo` on `plan/mac-uninstall-list/01-outcome`
+  [#6882](https://github.com/scode/farhelm/pull/6882/changes).

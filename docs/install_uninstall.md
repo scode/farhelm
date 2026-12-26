@@ -196,13 +196,18 @@ host names them in the same way, except under a custom `GROK_HOME`.
 
 Uninstall also refuses, with nothing removed, when an install or update of this installation holds its lock, and when
 what it is about to remove changed after you confirmed; an install or update started while uninstall is running refuses
-in turn. On a Mac it also refuses while any program still runs a version of Farhelm kept in the app, naming the version
-and the `lsof` command that shows which program it is (only the path, when no safe command can be printed), and on a
-volume where files cannot be locked, where it says how to remove Farhelm by hand. If you interrupt an uninstall after
-confirming (Ctrl-C, a closed terminal), the app records that an uninstall was interrupted and the retry finishes it; on
-Linux it can leave `.farhelm-install.lock` in the installation's directory, and the retry then refuses and names it:
-once nothing is running, remove it as the message says. The command does not inspect running processes or prove that
-sessions have stopped.
+in turn.
+
+On a Mac, uninstall also refuses when a program holds a lock on a version of Farhelm in the app. The message names the
+version and gives an `lsof` command to list possible blockers, or just the path if the command would be unsafe to paste.
+The list can include programs keeping sessions alive without holding the lock. Don't quit a program just because it
+appears in the list. Quit Farhelm Desktop and stop any Farhelm commands you started, then run uninstall again.
+
+On a volume where files cannot be locked, Mac uninstall refuses and explains how to remove Farhelm by hand. If you
+interrupt an uninstall after confirming (Ctrl-C, a closed terminal), the app records that an uninstall was interrupted
+and the retry finishes it; on Linux it can leave `.farhelm-install.lock` in the installation's directory, and the retry
+then refuses and names it: once nothing is running, remove it as the message says. The command does not inspect running
+processes or prove that sessions have stopped.
 
 An uninstall from 0.31.0 or an earlier release, typed in a session that still runs such a release, refuses the record
 that newer installers write and asks to rerun the installer. Quit Farhelm and run `~/.local/bin/farhelm uninstall` from

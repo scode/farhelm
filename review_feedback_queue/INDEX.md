@@ -105,10 +105,6 @@ consequences.
   'Your sessions keep running' and quits at once. Prompts typed but not sent to agents Farhelm runs directly,
   half-filled answers to their questions and open tunnels are gone, with no question or mention.
 
-- [`uninstall-lsof-lists-harmless-sessions.md`](uninstall-lsof-lists-harmless-sessions.md) — When a program blocks
-  uninstall, the user is told to run lsof and quit what it lists. That also lists the processes that keep sessions
-  alive, which don't block anything, so following the advice can end a working agent for nothing.
-
 - [`undelivered-initial-prompt-lost.md`](undelivered-initial-prompt-lost.md) — When a session is created but its agent
   cannot start (not installed, failed clone, broken shell startup), the initial prompt the user typed is gone: no agent
   got it, the failed session does not show it, and Replace and Clone come up without it.

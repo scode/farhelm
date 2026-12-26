@@ -327,16 +327,19 @@ fn remove_prepared_app(
 fn hold_versions(app: &app::AppPlan, folders: &removal::HeldFs) -> Result<Vec<std::fs::File>> {
     use std::fs::TryLockError;
     let in_use = |version: &app::VersionProgram| {
-        let holds = match ownership::lsof_command(&version.program) {
-            Some(command) => format!("holds it, so nothing was removed; `{command}` shows which"),
-            None => format!(
-                "holds {}, so nothing was removed",
-                path_text(&version.program)
+        // Terminal and agent hosts run this program without its lock (R-61X00),
+        // so a listed process may not be what blocks uninstall.
+        let evidence = match ownership::lsof_command(&version.program) {
+            Some(command) => format!(
+                "`{command}` lists possible blockers and can also include programs keeping sessions alive. \
+                 Don't quit a program just because it appears in the list."
             ),
+            None => format!("The locked file is {}.", path_text(&version.program)),
         };
         anyhow::anyhow!(
-            "Farhelm {} is still in use: some running program (not necessarily Farhelm) {holds}. \
-             Quit it, then run uninstall again",
+            "Farhelm {} is still in use. A program (not necessarily Farhelm) holds a lock on this version. \
+             Nothing was removed. {evidence} Quit Farhelm Desktop and stop any Farhelm commands you \
+             started, then run uninstall again.",
             version.name.to_string_lossy(),
         )
     };
@@ -836,14 +839,12 @@ mod tests {
         farhelm_supervisor::installation::OwnershipRecord::parse(&bytes).expect("a valid record")
     }
 
-    /// A version some program still runs from refuses the uninstall before
-    /// anything is removed or recorded, and says how to find the program.
+    /// A held version lock stops uninstall before any removal or record change.
     ///
-    /// Why: removing a version under a running program is the race this
-    /// design closes (design, section 6); and the lock cannot say which
-    /// process holds it, which need not even be Farhelm, so the refusal
-    /// points at `lsof` rather than guessing. Spec: with a shared lock held
-    /// on an old version's program, uninstall refuses naming that version
+    /// The lock prevents removal while another program depends on this version.
+    /// A program can keep a session alive without blocking uninstall (R-61X00).
+    /// The refusal must warn against quitting programs based on the list alone.
+    /// With a shared lock held on an old version's program, it names that version
     /// and `lsof` with its path as a shell reads it, here in a home folder
     /// with an accent and a space; every file stays, the record is not moved
     /// to "removing", and nothing calls the uninstall incomplete, which would
@@ -865,10 +866,24 @@ mod tests {
             assert!(output.contains("remove the app"), "the plan ran: {output}");
             assert!(!output.contains("incomplete"), "{output}");
             assert!(text.contains("Farhelm 1.2.3 is still in use"), "{text}");
+            assert!(text.contains("holds a lock on this version"), "{text}");
+            assert!(
+                text.contains("Quit Farhelm Desktop and stop any Farhelm commands you started, then run uninstall again"),
+                "{text}"
+            );
             if pasteable {
                 assert!(
-                    text.contains(&format!("`lsof '{}'` shows which", program.display())),
+                    text.contains(&format!(
+                        "`lsof '{}'` lists possible blockers",
+                        program.display()
+                    )),
                     "names lsof with the program's path, quoted for pasting: {text}"
+                );
+                assert!(
+                    text.contains("programs keeping sessions alive")
+                        && text
+                            .contains("Don't quit a program just because it appears in the list"),
+                    "{text}"
                 );
             } else {
                 assert!(text.contains(&path_text(&program)), "{text}");
