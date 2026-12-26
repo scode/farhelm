@@ -19,6 +19,9 @@ links are found and followed.
 
 **The transcript**
 
+- R-Z072P: Skip leading unquoted blank prose lines (empty or ASCII spaces after layout) outside tables and fenced code
+  as each reply grows. Keep indentation, interior and trailing blank lines. The first retained row gets the bullet and
+  any age. Without one, draw neither and still count the reply for grouping and turn completion.
 - R-W4Y0S: Manual folds, full-body expansion and lines opened to their full text survive updates and reattachment. A
   growing line closes unless its new text already has an open fold. Identical lines share a fold. Work-group folds,
   exploration-group folds, drawer folds and full-body folds are stored apart, and closing the outer row leaves the rest
@@ -265,6 +268,18 @@ test:tests.rs::held_keys_still_copy_a_selection_and_close_the_menu,
 test:tests.rs::an_idle_escape_in_an_empty_editor_still_closes_a_tooltip,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::ctrl_c_with_a_block_whose_first_line_is_empty_does_not_interrupt,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::copying_by_another_way_than_ctrl_c_never_interrupts
+
+### R-Z072P: The first visible row of a reply
+
+Omit ordinary blank lines at the start of each assistant reply as displayed, including while it grows. These are
+unquoted prose lines outside tables and fenced code that are empty or contain only ASCII spaces after line layout.
+Preserve interior and trailing blank lines and indentation. Put the reply mark and any age on the first retained row. A
+reply with no retained row shows neither and still counts as a reply for grouping and turn completion.
+
+enforced_by: test:transcript.rs::reply_padding_never_takes_the_mark_or_age,
+test:transcript.rs::reply_padding_stops_at_the_first_retained_line,
+test:transcript.rs::padding_alone_finishes_without_a_row, test:transcript.rs::padding_alone_separates_work_groups,
+test:tests/tables.rs::a_table_after_reply_padding_counts_only_its_heading_until_the_first_value
 
 ### R-W4Y0S: Folds are the user's
 

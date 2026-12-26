@@ -572,11 +572,12 @@ fn focus_returns_to_the_transcript_when_a_table_fits(cx: &mut TestAppContext) {
 ///
 /// Specified: Copy table writes every row with tabs between the cells the agent wrote, keeps an empty cell it wrote,
 /// adds none for cells it left out, spells a tab out, keeps a line with too many cells as it is on one line, and leaves
-/// out a link's hidden destination. It goes through the tracked write. A table that is still arriving can't be copied.
+/// out a link's hidden destination. Leading reply padding must not shift the copied range past the heading.
+/// It goes through the tracked write. A table that is still arriving can't be copied.
 #[gpui::test]
 fn copy_table_copies_what_every_cell_shows(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    let table = "| A | B | C |\n|---|---|---|\n| 1 | | **x** |\n| 2\tb |\n| 3 | 4 | 5 | 6 |\n\
+    let table = "\n \t\n| A | B | C |\n|---|---|---|\n| 1 | | **x** |\n| 2\tb |\n| 3 | 4 | 5 | 6 |\n\
                  | [name](https://example.com/hidden) | `p \\| q` | |";
     h.attach(snapshot(vec![reply(table)], None, Vec::new()));
     assert!(h.named("Copy table").is_none(), "still arriving");
@@ -726,6 +727,47 @@ fn a_press_ends_when_its_table_is_panned(cx: &mut TestAppContext) {
     }
     h.click_at(on);
     assert!(open(&mut h));
+}
+
+/// Leading padding and a possible table delimiter can both arrive as spaces. Only the latter
+/// gets a row, and neither counts as new output or disturbs a reader copying earlier lines.
+#[test]
+fn a_table_after_reply_padding_counts_only_its_heading_until_the_first_value() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![long_reply(100), notice("break")],
+            turn_one(),
+            Vec::new(),
+        ));
+        h.choose();
+        keys(h.cx, "shift-tab home");
+        h.drag_rows("line 1", "line 2");
+        let selection = h.read(|view, _| view.selected_rows());
+        assert_eq!(selection, Some(0..=1));
+        let before = h.rows().len();
+        assert!(
+            h.read(|view, _| view.geometry().height(before - 1))
+                .is_some()
+        );
+        h.send(reply("\n\t\r\n "));
+        assert_eq!(h.pill(), None);
+        assert_eq!(h.rows().len(), before);
+        assert_eq!(h.read(|view, _| view.geometry().height(before)), None);
+        h.send(reply("\n| A | B |\n  "));
+        assert_eq!(h.rows().len(), before + 2);
+        assert_eq!(h.pill().as_deref(), Some("↓ 1 new line"));
+        h.send(reply("|---|---|\n| x | y |"));
+        assert!(h.named("B: y").is_some());
+        assert!(
+            h.read(|view, _| view.geometry().height(before + 1))
+                .is_some()
+        );
+        assert_eq!(h.read(|view, _| view.geometry().height(before + 2)), None);
+        assert_eq!(h.pill().as_deref(), Some("↓ 2 new lines"));
+        assert_eq!(h.scroll().0, px(0.));
+        assert_eq!(h.read(|view, _| view.selected_rows()), selection);
+    });
 }
 
 /// Why this matters: a table arrives in pieces, and its first two lines aren't a table until the second is complete.

@@ -40,10 +40,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - Show a context gauge and percentage beside the prompt in Antigravity (Farhelm) whenever the agent reports usage and
   space permits. Show exact counts on hover. Plan: `plans/queue/direct-agent-usage.md`.
 
-- Keep the reply bullet and age beside the first line of the reply in the Farhelm interface. In 0.48.0-rc.14, progress
-  updates between tool calls repeatedly left the bullet and age on an otherwise empty line, with the text two lines
-  below. Plan: `plans/queue/direct-agent-reply-spacing.md`.
-
 - **Rebuild the chat view's slash menu so that a pick stays a pick.** The menu works out what Enter means from the
   draft's text, the agent's current command list and the last few frames, and its rule needs about 3,400 words of
   exceptions. Record what the draft is (typed text, a picked command, or a message sent before) beside its text, keep
