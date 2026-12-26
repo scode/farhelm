@@ -3284,3 +3284,47 @@ to the maintainer before planning it.
   `direct-agent-adaptive-table-widths`, `direct-agent-compact-prompt`, and `direct-agent-viewport-rendering` still await
   review and `direct-agent-codex` remains held in the queue. Captured the two standalone follow-ups in `TODO.md`
   (`## Immediate`, outside this effort).
+
+## Review of direct-agent-compact-prompt
+
+- **Landed PRs:** [#6106](https://github.com/scode/farhelm/pull/6106/changes),
+  [#6107](https://github.com/scode/farhelm/pull/6107/changes).
+- **What was learned:** Short conversations now sit directly above the prompt, reported Model, Effort, and Permissions
+  values sit labeled on the top rule joined to the draft by a green elbow and steady green block caret, and the idle
+  `Ready` row is gone. The silent 0.4-second post-move click pause on the slash menu stays as is, and using
+  `TextareaState::cursor_layout` for wrap-boundary caret placement stays covered by its upgrade test so the revisit
+  reminder in `TODO.md` can be retired. Because the fallback keyboard hint disappears whenever an agent reports settings
+  or queued prompts, the upcoming Codex plan needs explicit on-screen and screen-reader cues showing that `Enter` steers
+  the active turn and `Ctrl+Enter` queues.
+- **Decision (2026-12-26):** **Continue** (`Status: open`) with no new effort-linked TODOs. Retire the wrap-boundary
+  caret revisit entry in `TODO.md`, add the busy-prompt steering/queue shortcut visibility requirement and the Codex
+  streaming-cadence check below to held `plans/queue/direct-agent-codex.md`, wait for the prerequisite prompt-management
+  and slash-menu plans (`stop-first-then-clear`, `keep-typed-messages`, `slash-menu-keeps-the-pick`) to land before
+  unholding Codex, and use that waiting window for a brief Mac spot-check of the newly landed Antigravity changes
+  (VoiceOver, turning VoiceOver off, everyday Mac utilities vs. the sticky full-render fallback, and divider-drag feel).
+
+## Review of direct-agent-adaptive-table-widths
+
+- **Landed PRs:** [#6110](https://github.com/scode/farhelm/pull/6110/changes),
+  [#6111](https://github.com/scode/farhelm/pull/6111/changes).
+- **What was learned:** Reply tables now adapt column widths as rows arrive and refit cleanly on closure and resize
+  while holding automatic moves during drags, selection, link presses, and panning. The single narrow-pane edge case
+  (one long early value holding extra width) stays as is unless real Mac use surfaces a problem.
+- **Decision (2026-12-26):** **Continue** (`Status: open`), the same consolidated effort decision as for
+  `direct-agent-compact-prompt` above, with no new effort-linked TODOs.
+
+## Review of direct-agent-viewport-rendering
+
+- **Landed PRs:** [#6118](https://github.com/scode/farhelm/pull/6118/changes),
+  [#6119](https://github.com/scode/farhelm/pull/6119/changes),
+  [#6130](https://github.com/scode/farhelm/pull/6130/changes),
+  [#6134](https://github.com/scode/farhelm/pull/6134/changes).
+- **What was learned:** Drawing only visible rows and a one-viewport buffer brought redraws of a 2,000-row table from
+  about 283 ms down to about 5 ms and an 8,000-line conversation from about 480 ms down to about 1.3 ms while keeping
+  screen readers, selection, copying, and scroll anchors intact. Two items carry forward without new effort TODOs:
+  checking on a real Mac whether everyday Mac utilities trip the sticky `accesskit_macos::SubclassingAdapter`
+  full-render fallback and checking divider-drag feel during the waiting window, and adding a measurement of Codex's
+  output-chunk size, cadence, and streaming responsiveness in a long conversation to held
+  `plans/queue/direct-agent-codex.md`.
+- **Decision (2026-12-26):** **Continue** (`Status: open`), the same consolidated effort decision as for
+  `direct-agent-compact-prompt` above, with no new effort-linked TODOs.

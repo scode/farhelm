@@ -56,13 +56,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   The landing monitor kept the approved `LANG=en_US.UTF-8` for every Mac. So zsh sessions there change from `C.UTF-8` to
   `en_US.UTF-8`, which can change how names are sorted and dates are written. The alternatives were to use `C.UTF-8`, or
   to leave zsh on such Macs alone. From plan `app-starts-and-explains`.
-- **Revisit drawing the Farhelm prompt's green block with an undocumented function.** Where a long line wraps exactly at
-  the insertion point, the editor component (GPUI Component 1.1.0) has no documented way to say which of the two rows it
-  is on. The landing monitor decided on your behalf (2026-12-24) that Farhelm calls a function the component hides from
-  its documentation, so the steady green block shows there too. An update of the component could change or remove it. A
-  removed function stops the build, and a test catches a changed one when the desktop app's tests run. The alternatives
-  were to keep the editor's thin blinking stroke at that position, to wait for the component to support this, or to
-  carry our own copy of it. From plan `direct-agent-compact-prompt`.
 
 ## Immediate
 
@@ -217,6 +210,27 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `review_feedback_queue/trailing-closed-run-discards-later-in-flight-prompts.md`. From plan
   `returned-prompt-count-first`. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan:
   `plans/queue/keep-typed-messages.md`.
+
+- **Test live Claude behavior with two `--settings` flags and reconcile custom commands and older sessions.** Run a live
+  check against a current Claude binary with two `--settings` flags in both orders (including a deny rule) and record
+  the tested version. Update the older internal rule (`R-KRQ5X`) and `hook_refusal` comment with the verified result,
+  and decide whether user-written Claude commands (`review_feedback_queue/claude-command-settings-flag-clash.md`) and
+  existing stored sessions carrying `--settings` need a warning or fix. Keep the Custom permission flags refusal either
+  way. From plan `paste-flags-and-proxy-secrets`.
+
+- **Keep the active typing line smoothly in view as an agent-form answer box wraps.** Whenever a growing answer box in
+  `direct_agent/view/question_dock.rs` grows from soft wrapping, `Shift+Enter`, or the revealed hidden-character copy
+  wrapping above the box, scroll smoothly just far enough to keep the typing cursor visible without fighting manual
+  scrolling. Check whether growing text boxes in other scrolling dialogs (such as New session) can share the same
+  helper. From plan `approvals-show-hidden-text`.
+
+- **Keep a fixed permanent-loss warning visible in bulk Delete for connected sandbox or container sessions.** Above the
+  scrolling session list in bulk Delete (`session_list/bulk.rs`), always show a fixed warning summary whenever any
+  marked connected sandbox or container session is included—stating that its checkout skips Trash and deleting the last
+  session removes the whole environment—and start focus on Cancel whenever permanent non-Trash loss is possible. Keep
+  the summary accurate as sessions leave the open question, and coordinate with
+  `review_feedback_queue/bulk-delete-question-buries-running-session.md` so running-session and permanent-loss summaries
+  share one fixed area. From plan `warnings-name-the-loss`.
 
 ## Near term
 
