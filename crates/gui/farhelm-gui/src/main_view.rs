@@ -598,10 +598,7 @@ fn inert(state: &ChannelState, cx: &App) -> AnyElement {
 fn is_banner(notice: &Notice) -> bool {
     match notice {
         Notice::ConnectionLost
-        | Notice::LaunchNotStarted
-        | Notice::LaunchMayStillStart
-        | Notice::ReplacementStarted
-        | Notice::EnvironmentLaunchUnknown
+        | Notice::WaitingLaunch(_)
         | Notice::UpgradeHighlightsOptOutFailed
         | Notice::HostSetupNotStarted
         | Notice::HostCommand(_)
@@ -654,22 +651,35 @@ pub(crate) fn notice_banners(
     crate::focus::scroll_region(scroll_from_controls(banners, &scroll), &scroll)
 }
 
-/// A launch notice's banner: its words with Open launcher, which brings back the newest form waiting behind it
-/// (`launcher::launch::open_behind`), hovering as `help` says. The banner stays while another form of its kind waits.
+/// Keep the count available to assistive technology outside the live sentence. Opening an older form
+/// can change just that count, which shouldn't announce the newest form again (R-AMCX3).
 ///
-/// The button's id names the notice, as Dismiss's does. Launch notices of different kinds can be up together, and of two
-/// buttons under one id only the first would take a press.
-fn open_launcher_banner(notice: &Notice, words: HostSentence, help: &'static str) -> Banner {
-    let pressed = notice.clone();
-    Banner::new(words).lead_action(
+/// Notices of different kinds can be up together. Open launcher and Dismiss each need an id
+/// per kind because only the first button with a given id would take a press.
+fn open_launcher_banner(launch: &notices::WaitingLaunch, words: HostSentence) -> Banner {
+    let kind = launch.kind;
+    let content = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .child(words)
+        .when(launch.more > 0, |row| {
+            row.child(
+                HostSentence::new(SharedString::from(format!("notice-more-{}", kind.id())))
+                    .text(format!("(+{} more waiting)", launch.more)),
+            )
+        });
+    Banner::new(content).flush_wrapped_actions().lead_action(
         Button::new(
-            SharedString::from(format!("notice-open-launcher-{notice:?}")),
+            SharedString::from(format!("notice-open-launcher-{}", kind.id())),
             "Open launcher",
-            HoverHelp::tooltip(help),
+            HoverHelp::tooltip(launch.help()),
             Role::Button,
         )
         .on_click(move |_, window, cx| {
-            launcher::launch::open_behind(&pressed, window, cx);
+            launcher::launch::open_behind(kind, window, cx);
         }),
     )
 }
@@ -774,27 +784,7 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
                 HostQuestion::Remove => "Open \"Remove hosts without asking\" in Settings",
             },
         ),
-        // R-1ZYR9, R-JEQ5E: a refused launch the user had moved on from is offered by a notice, "and the launcher
-        // returns when the user opens that notice".
-        Notice::LaunchNotStarted => open_launcher_banner(
-            &notice,
-            words,
-            "Reopen the session launcher with your settings to see why it didn't start",
-        ),
-        // A launch that may still start is offered the same way (its launcher holds the helm's reply), and so are an
-        // environment launch whose end is unknown and a Replace with whose new session started (each launcher holds
-        // what is known of it).
-        Notice::LaunchMayStillStart | Notice::EnvironmentLaunchUnknown => open_launcher_banner(
-            &notice,
-            words,
-            "Reopen the session launcher with your settings to see what happened",
-        ),
-        // Without "with your settings": the new session runs already, and those words would invite launching another.
-        Notice::ReplacementStarted => open_launcher_banner(
-            &notice,
-            words,
-            "Reopen the session launcher to see what happened",
-        ),
+        Notice::WaitingLaunch(launch) => open_launcher_banner(launch, words),
         Notice::DownloadEnded(download) => Banner::new(words)
             .flush_wrapped_actions()
             .when(download.end().neutral_banner(), Banner::neutral),
@@ -809,6 +799,7 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         }
     };
     let dismiss = match &notice {
+        Notice::WaitingLaunch(launch) => format!("notice-dismiss-{}", launch.kind.id()),
         Notice::InterruptedUpload(upload) => {
             format!("notice-dismiss-interrupted-upload-{}", upload.key())
         }

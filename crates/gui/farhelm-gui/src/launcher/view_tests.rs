@@ -1931,11 +1931,13 @@ fn the_tabs_switch_fields_and_keep_each_draft(cx: &mut TestAppContext) {
 }
 
 /// Restart with starts on Cancel, hides the tabs (it holds the launch kind) and the initial prompt (it holds that too;
-/// a Codex start offers one elsewhere), and a refused press says "Restart error." first (R-VHSJ2 and R-Q8HQG).
+/// a Codex start offers one elsewhere). An untitled source keeps the plain mode explanation. A refused press says
+/// "Restart error." first (R-VHSJ2 and R-Q8HQG).
 #[gpui::test]
 fn restart_with_starts_on_cancel_and_says_restart_error(cx: &mut TestAppContext) {
     let mut source = super::draft_tests::session(codex(None, None, None));
     source.restart_offer = RestartOffer::Resume;
+    source.title.clear();
     let restart = LaunchDraft::restart_with("missing", &source, Some(1)).unwrap();
     let (_helm, cx) = launcher_on(cx, restart);
     assert_eq!(name_of(cx, "launcher").as_deref(), Some("Restart session"));

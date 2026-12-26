@@ -81,7 +81,7 @@ mod start;
 /// The input's name describes what typing there does and stays in place when a query hides its placeholder.
 const SEARCH_LABEL: &str = "Choose an agent, host, folder, model or session name";
 
-/// Keep the dialog's name and the empty field's opening words in step.
+/// The dialog adds the source title to these words. The input keeps the short placeholder.
 pub(super) const fn command_title(mode: &Mode) -> &'static str {
     match mode {
         Mode::New => "New session",
@@ -851,10 +851,18 @@ impl Launcher {
         let guidance = match &self.draft.mode {
             Mode::New | Mode::Clone { .. } => empty.then(|| self.command_hints(palette, cx)),
             Mode::ReplaceWith { .. } => Some(command_summary(
+                self.source_title(cx),
+                "Replace",
+                " — start a new session, then delete the old one",
+                "Start a new session, then delete the old one",
                 "Start a new session, then delete the current one",
                 palette,
             )),
             Mode::RestartWith(_) => Some(command_summary(
+                self.source_title(cx),
+                "Restart",
+                " — resume this session with different settings",
+                "Resume this session with different settings",
                 "Resume this session with different settings",
                 palette,
             )),
@@ -997,15 +1005,46 @@ impl Launcher {
     }
 }
 
-/// The destructive modes keep the reason for their action visible regardless of the command field's query.
-fn command_summary(words: &'static str, palette: &theme::Palette) -> AnyElement {
-    div()
-        .id("launcher-mode-summary")
-        .role(Role::Label)
-        .aria_label(words)
+/// Keep the consequence visible even for a title that would fill the header by itself. A long title
+/// gets a line of its own, so only the title can be cut. The explanation then stands on its own,
+/// while the accessible name keeps the whole sentence.
+fn command_summary(
+    source: Option<HostText>,
+    verb: &'static str,
+    explanation: &'static str,
+    separate_line: &'static str,
+    untitled: &'static str,
+    palette: &theme::Palette,
+) -> AnyElement {
+    let summary = div()
         .text_size(metrics::TEXT_SM)
-        .text_color(theme::color(palette.fg_1))
-        .child(words)
+        .text_color(theme::color(palette.fg_1));
+    let id = "launcher-mode-summary";
+    let words = HostSentence::new(id);
+    let Some(title) = source else {
+        return summary.child(words.text(untitled)).into_any_element();
+    };
+    let lead = words.text(verb).text(" “").host(&title).text("”");
+    // Let ordinary titles wrap with the explanation. The cutoff bounds the amount that can
+    // wrap in the fixed header. Count the escaped spelling, since one character can take eight places.
+    if title.drawn_characters() <= 64 {
+        return summary.child(lead.text(explanation)).into_any_element();
+    }
+    let name = lead.clone().text(explanation).accessible_name();
+    summary
+        .id(id)
+        .role(Role::Label)
+        .aria_label(name)
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(lead.with_id("launcher-summary-source").named_by_parent()),
+        )
+        .child(separate_line)
         .into_any_element()
 }
 

@@ -259,8 +259,8 @@ consequences.
   code between them as Markdown (`R-Z6HX9`).
 
 - [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
-  'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
-  was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
+  'Restart error.' or that there was a problem restarting it (`launcher/launch.rs`) when the host link drops after the
+  restart was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
 
 - [`cut-diff-shows-untouched-lines-changed.md`](cut-diff-shows-untouched-lines-changed.md) — `fit_body`
   (`direct_agent/transcript.rs`) drops a tool call's parts past the 64th without saying so, and gives every diff the
@@ -2249,10 +2249,6 @@ consequences.
 - [`database-mismatch-advice-incomplete.md`](database-mismatch-advice-incomplete.md) — When Farhelm's two databases no
   longer match, it won't open and says only to restore both from one backup. Without a backup there is no next step, and
   it doesn't say that agents started since the backup keep running unseen.
-
-- [`launch-notice-calls-question-a-failure.md`](launch-notice-calls-question-a-failure.md) — After the user moved on,
-  one banner, "Session didn't start", covers a launch that only needs a yes or no, a refused Restart with whose agent is
-  still running, and a refused Replace with, and it never says which session it means.
 
 - [`slow-launch-warning-outlives-success.md`](slow-launch-warning-outlives-success.md) — When a session starts after the
   app's 20-second wait, the launcher or its banner goes on saying that the start timed out, the session is not opened,

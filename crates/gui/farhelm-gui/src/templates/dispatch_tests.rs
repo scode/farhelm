@@ -44,7 +44,7 @@ use crate::launcher::wake_tests::push as push_waking_host;
 use crate::launcher::yolo_tests::refuse_for_yolo;
 use crate::launcher::{self, launch};
 use crate::main_view::MainView;
-use crate::notices::{self, Notice};
+use crate::notices;
 use crate::session_list::host_rail::tests::{node, within};
 use crate::session_list::tests::{listing, painted, preferences_state, session};
 use crate::test_support::{self, any_open, focused_id, frame, keys, label, meta, settle, started};
@@ -1130,7 +1130,7 @@ fn a_woken_checkout_shortcut_returns_if_the_host_drops_out_during_preview(cx: &m
 /// must refuse rather than put Replace with's draft in the launcher the preparation holds. Specified: with session `a`
 /// listed, `partial` marked and the chord pressed, before the catalog read answers, New and Replace with of `a` refuse
 /// to open, a second chord opens nothing, and the prefix arms no sequence; after a key press, the read's answer opens
-/// nothing, sends no create, and the "launch not started" notice offers the launcher. One catalog read was sent in all:
+/// nothing, sends no create, and the notice asks for more choices and offers the launcher. One catalog read was sent in all:
 /// a preparation draws nothing, and a second one would end like the first, so its read is the only sign of it.
 #[gpui::test]
 fn presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule(
@@ -1177,9 +1177,72 @@ fn presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule(
         "nothing opened over what the user went on to"
     );
     assert!(
-        cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted)),
+        cx.update(
+            |_, cx| notices::waiting_launch(cx).map(|launch| launch.reason)
+                == Some(notices::WaitingReason::MoreChoices)
+        ),
         "the notice offers the launcher"
     );
+    // An incomplete template's banner expires after six seconds. The notice still has to say why
+    // the form waits when the next store push refreshes it.
+    test_support::advance(cx, Duration::from_secs(7));
+    push(&mut helm, cx, marked(Some("go")));
+    assert_eq!(
+        cx.update(|_, cx| notices::waiting_launch(cx).unwrap().reason),
+        notices::WaitingReason::MoreChoices
+    );
+}
+
+/// A shortcut can fail on either side of applying the template. Only a valid but incomplete
+/// template calls for more choices. A rejected template, an offline host and an unread history
+/// must each send the user to the refusal on the waiting form.
+#[gpui::test]
+fn a_quick_launch_refusal_never_asks_for_more_choices(cx: &mut TestAppContext) {
+    for mark in ["nowhere", "offline", "go"] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window(&mut app, Some(mark));
+        chord(cx);
+        assert!(!any_open(cx), "still preparing {mark}");
+        keys(cx, "x");
+        if mark == "go" {
+            let (sent, reads) = creates_answering_with(&mut helm, cx, &catalog(), &json!(null));
+            assert!(sent.is_empty());
+            assert_eq!(reads, 1, "go needs the host's history");
+        } else {
+            assert!(creates(&mut helm, cx).is_empty());
+        }
+        assert!(!any_open(cx));
+        assert_eq!(
+            cx.update(|_, cx| notices::waiting_launch(cx).unwrap().reason),
+            notices::WaitingReason::Refused,
+            "{mark}"
+        );
+        test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+        let shown = note(cx).or_else(|| refusal(cx)).expect("a reason");
+        let reason = match mark {
+            "nowhere" => "nowhere",
+            "offline" => "host",
+            _ => "last folder",
+        };
+        assert!(shown.contains(reason), "{shown}");
+    }
+}
+
+/// A failed Resume also returns through quick-launch preparation. Nothing more the user could
+/// choose in the template would make that Resume succeed.
+#[gpui::test]
+fn a_failed_wake_posts_a_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx, _, resume) = begin_suspended_quick_launch(cx, None);
+    keys(cx, "x");
+    helm.reply(resume.id, 409, Some(json!("resume refused")));
+    settle(cx);
+    assert!(!any_open(cx));
+    assert_eq!(
+        cx.update(|_, cx| notices::waiting_launch(cx).unwrap().reason),
+        notices::WaitingReason::Refused
+    );
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert!(refusal(cx).is_some());
 }
 
 /// R-K4BPH: "With no usable ⚡ mark and no dialog open, the chord opens Templates with an explanation". Specified: with
@@ -1243,7 +1306,10 @@ fn a_press_brings_back_a_waiting_new_form(cx: &mut TestAppContext) {
         assert!(!any_open(cx), "still takes the press without effect");
         helm.reply(sent[0].id, 409, Some(json!("host1 is not connected")));
         settle(cx);
-        let posted = cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted));
+        let posted = cx.update(|_, cx| {
+            notices::waiting_launch(cx).map(|launch| launch.reason)
+                == Some(notices::WaitingReason::Refused)
+        });
         assert!(!any_open(cx) && posted, "the premise: the refusal waits");
         if dismissed {
             test_support::click(cx, "notice-dismiss-LaunchNotStarted");
@@ -3184,8 +3250,15 @@ fn a_held_named_quick_launch_shows_its_pill(
         "the user moved on, so the launcher did not come back"
     );
     assert!(
-        cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted)),
+        cx.update(
+            |_, cx| notices::waiting_launch(cx).map(|launch| launch.reason)
+                == Some(notices::WaitingReason::Refused)
+        ),
         "the notice offers the launcher"
+    );
+    assert_eq!(
+        test_support::notice_words(cx),
+        Some(format!("“{NAMED_GO}” didn't start."))
     );
     test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     assert!(any_open(cx), "Open launcher brought it back");

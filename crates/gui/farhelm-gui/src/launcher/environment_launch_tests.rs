@@ -514,7 +514,9 @@ fn a_lost_run_the_user_moved_on_from_has_the_environment_notice(cx: &mut TestApp
     drop_run(&mut helm, cx);
     assert!(!any_open(cx));
     let posted = cx.update(|_, cx| notices::posted(cx));
-    assert_eq!(posted, vec![Notice::EnvironmentLaunchUnknown]);
+    assert!(
+        matches!(posted.as_slice(), [Notice::WaitingLaunch(launch)] if launch.kind == notices::LaunchNotice::EnvironmentUnknown)
+    );
 }
 
 /// A 202 that names no run leaves nothing to follow, so the launch's end cannot be learned, and the launcher must say
@@ -558,7 +560,9 @@ fn an_unknown_outcome_the_user_moved_on_from_has_its_own_notice(cx: &mut TestApp
     );
     assert!(!any_open(cx));
     let posted = cx.update(|_, cx| notices::posted(cx));
-    assert_eq!(posted, vec![Notice::EnvironmentLaunchUnknown]);
+    assert!(
+        matches!(posted.as_slice(), [Notice::WaitingLaunch(launch)] if launch.kind == notices::LaunchNotice::EnvironmentUnknown)
+    );
 }
 
 /// Drafts do not survive a reset (decided by the maintainer for the migration), and the launch's wait goes with them:
@@ -580,17 +584,12 @@ fn a_reset_during_the_wait_leaves_nothing_behind(cx: &mut TestAppContext) {
     );
     assert!(!any_open(cx), "the run's end brought nothing back");
     let posted = cx.update(|_, cx| notices::posted(cx));
-    for launch in [
-        Notice::LaunchNotStarted,
-        Notice::LaunchMayStillStart,
-        Notice::ReplacementStarted,
-        Notice::EnvironmentLaunchUnknown,
-    ] {
-        assert!(
-            !posted.contains(&launch),
-            "{launch:?}: only the reset's own notice may show"
-        );
-    }
+    assert!(
+        !posted
+            .iter()
+            .any(|notice| matches!(notice, Notice::WaitingLaunch(_))),
+        "only the reset's own notice may show: {posted:?}"
+    );
 }
 
 /// R-0762X: "Launches and host-registry changes exclude each other." An environment create's

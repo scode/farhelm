@@ -200,7 +200,9 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   while it waits for its checkout folder (R-QHP63), every launch that cannot go out once the setup setting is read
   (R-P8CTX), and every launch answer to the setup offer that cannot launch (exceptions in R-5BEXS), shows a bordered
   warning alert beside the action, starting "Not launched." (or "Restart error." in Restart mode) unless the session
-  started or may still start (cases in detail); template-refused quick launches follow R-EZ7S8.
+  started or may still start (cases in detail); template-refused quick launches follow R-EZ7S8. The notice after the
+  user moves on names the session when known, distinguishes a question or missing choices from a refusal or dropped
+  launch, identifies a replacement that started, and leaves uncertain outcomes open, including a lost Restart reply.
 - R-EZ7S8: A quick launch whose templates or recent setups could not be read, or that was refused while applying a
   template, and opened New says why on one plain warning-colored line, as do errors that are not a refused launch; one
   dropped for its checkout folder gets the alert (R-Q8HQG).
@@ -828,12 +830,21 @@ shows the alert together with the confirmation, which stays (R-G2CDR).
 
 A failed environment launch shows the helm's words whole, which already start with "Not launched." (R-0NTQR). A Restart
 with whose answer was lost for another reason than the host's timeout keeps "Restart error.". The notice shown to a user
-who has moved on makes the same distinctions.
+who has moved on makes the same distinctions, names the session when one is known, and tells a pending question, or a
+quick launch that needs more choices, from a failed launch, replace or restart. A launch that was refused or dropped is
+told as a failure even when it began as a quick launch or as an answer to a question. For a Restart with whose answer
+was lost, it does not say that the restart failed.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_refusal_beside_launch_is_an_alert,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::enter_keeps_the_waiting_yolo_question_until_an_edit,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hidden_preparation_ending_releases_the_yolo_question,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sandbox_question_stays_cancellable,
+test:crates/gui/farhelm-gui/src/main_view_tests.rs::waiting_notices_explain_the_next_step,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_stale_yolo_marker_posts_a_refusal,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_waiting_sandbox_confirmation_asks_for_an_answer,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_stale_proposal_posts_a_refusal,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_failed_wake_posts_a_refusal,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_quick_launch_refusal_never_asks_for_more_choices,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::restart_with_starts_on_cancel_and_says_restart_error,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_timed_out_create_comes_back_without_not_launched,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_timed_out_create_the_user_moved_on_from_has_its_own_notice,

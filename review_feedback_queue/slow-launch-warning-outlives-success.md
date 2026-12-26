@@ -14,9 +14,9 @@ until it is dismissed, and even then the same action, such as New, opens the old
 
 `settle` in `crates/gui/farhelm-gui/src/launcher/launch.rs:856-893` handles the helm's 504 as a refusal with
 `may_still_start`. `refused` and `come_back` (about 1190-1249) show the launcher, or keep it waiting and post
-`Notice::LaunchMayStillStart` (`notices.rs:87`). Nothing follows the launch afterwards. `withdraw_idle_notices` takes
-the banner down when no form waits behind it any more, because the user opened it or after a reset, and never because
-the session arrived. The create itself goes on in the helm (`within_host_reply_bound`,
+`Notice::WaitingLaunch` with `LaunchNotice::MayStillStart` (`notices.rs`). Nothing follows the launch afterwards.
+`withdraw_idle_notices` takes the banner down when no form waits behind it any more, because the user opened it or after
+a reset, and never because the session arrived. The create itself goes on in the helm (`within_host_reply_bound`,
 `crates/farhelm-helm/src/sessions.rs`) and its row is pushed to the list.
 
 For Restart with, a second press is refused with "This session's settings changed. Close this dialog and open Restart

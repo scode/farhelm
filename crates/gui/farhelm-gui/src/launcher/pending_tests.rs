@@ -150,7 +150,7 @@ fn a_session_menu_closes_when_the_launch_it_waits_for_ends(cx: &mut TestAppConte
     assert_eq!(selected(cx).as_deref(), Some("b"));
 }
 
-/// A YOLO question for a launch the user moved on from waits behind the refusal's notice like any refusal, and its
+/// A YOLO question for a launch the user moved on from waits behind a notice asking for an answer, and its
 /// answer then sends the same draft again, to the same host and folder although the user opened another session
 /// meanwhile; the session it makes opens, since the answer was the user's last action (nonblocking-launch.spec's "a held
 /// YOLO refusal restores the modal question and retries the same draft" and "New opens after its YOLO answer when no
@@ -193,6 +193,10 @@ fn a_yolo_question_the_user_moved_on_from_waits_and_its_answer_resends_the_draft
     assert!(
         !any_open(cx),
         "nothing opened over what the user went on to"
+    );
+    assert_eq!(
+        cx.update(|_, cx| crate::notices::waiting_launch(cx).unwrap().reason),
+        crate::notices::WaitingReason::Question
     );
     assert_eq!(
         name_of(cx, "notice-open-launcher-LaunchNotStarted").as_deref(),

@@ -1184,11 +1184,12 @@ fn a_replacement_that_started_has_its_own_notice(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     let kept = replaced_but_kept(&mut helm, cx, true);
     assert!(!any_open(cx), "the premise: the launcher waits");
-    assert_eq!(
-        cx.update(|_, cx| crate::notices::posted(cx)),
-        [crate::notices::Notice::ReplacementStarted]
+    let posted = cx.update(|_, cx| crate::notices::posted(cx));
+    assert!(
+        matches!(posted.as_slice(), [crate::notices::Notice::WaitingLaunch(launch)] if launch.kind == crate::notices::LaunchNotice::ReplacementStarted)
     );
-    let words = crate::notices::Notice::ReplacementStarted.text();
+    let words = posted[0].text();
+    assert!(words.contains("“a”"), "{words}");
     assert!(
         words.contains("The new session started") && words.contains("may still be there"),
         "{words}"
@@ -1616,6 +1617,25 @@ pub(super) fn reinstall_the_sources_host(helm: &mut FakeHelm, cx: &mut VisualTes
     settle(cx);
 }
 
+/// A question from an old host installation becomes a refusal before the form starts waiting.
+/// Calling it a question would invite the user to give consent that no longer applies.
+#[gpui::test]
+fn a_stale_yolo_marker_posts_a_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    let request = pressed(&mut helm, cx);
+    keys(cx, "x");
+    reinstall_the_sources_host(&mut helm, cx);
+    super::yolo_tests::refuse_for_yolo(&mut helm, cx, request.id);
+    assert_eq!(
+        test_support::notice_words(cx).as_deref(),
+        Some("Couldn't replace “a”.")
+    );
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert!(shown_refusal(cx).is_some());
+    assert_eq!(name_of(cx, "prompt-confirm"), None);
+}
+
 /// Advice to press a button that is not on screen sends the user looking for it. In Replace with the main button reads
 /// "Replace" (R-V600X). Specified: when the host turns out to be another installation under the open question, the
 /// permanent answer writes nothing and the reason asks for another press of Replace.
@@ -1790,12 +1810,10 @@ fn assert_waiting_form(cx: &mut VisualTestContext, key: &str) {
 
 /// Whether the notice offering a refused launch is showing.
 fn notice_posted(cx: &mut VisualTestContext) -> bool {
-    cx.update(|_, cx| {
-        crate::notices::posted(cx).contains(&crate::notices::Notice::LaunchNotStarted)
-    })
+    cx.update(|_, cx| crate::notices::waiting_launch(cx).is_some())
 }
 
-/// Launching Replace with deletes the session its form was opened for, and nothing in the form names that session. So
+/// Launching Replace with deletes the session its form was opened for, even if the new Name has changed. So
 /// "Replace with…" on e must never open the form left waiting for a, or the user who fills it in for e loses a
 /// (R-G2CDR). Specified: with a's refused form waiting, Replace with of e opens a fresh form for e and the notice stays;
 /// after Escape, Replace with of a brings back a's form with its edited name and refusal, and the notice goes.
@@ -1835,15 +1853,59 @@ fn two_refused_forms_can_both_be_reached(cx: &mut TestAppContext) {
 
 /// Open launcher goes through the waiting forms newest first, since the newest is the one the user was last told about.
 /// Specified: with a's form refused first and e's after it, the first press opens e's, the second a's, and the notice
-/// goes with the last.
+/// goes with the last. Its words follow the next form in place, without announcing the count.
 #[gpui::test]
 fn open_launcher_takes_the_newest_waiting_form_first(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
+    // Neither agent nor folder distinguishes these forms.
+    let other = session("e")
+        .host(9)
+        .title("fix login")
+        .cwd("/home/user/src/a");
+    let mut push = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[other], &[]);
+    push.upsert[0].value["host_identity"] = json!("identity9");
+    helm.push(push);
+    settle(cx);
+    let sequence = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| crate::notices::posted_with_sequence(cx)[0].0)
+    };
     refused_replace_with(&mut helm, cx, "a");
+    let first = sequence(cx);
     refused_replace_with(&mut helm, cx, "e");
+    let second = sequence(cx);
+    assert_ne!(first, second, "the second form is a new report");
+    let id = format!("notice-words-{second}");
+    assert_eq!(
+        test_support::announced(cx, &id),
+        Some((
+            "Couldn't replace “fix login”.".into(),
+            gpui::accesskit::Live::Polite
+        ))
+    );
+    assert_eq!(
+        name_of(cx, "notice-more-LaunchNotStarted").as_deref(),
+        Some("(+1 more waiting)")
+    );
     test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert_eq!(
+        name_of(cx, "launcher").as_deref(),
+        Some("Replace session · fix login")
+    );
     assert_waiting_form(cx, "e");
+    assert_eq!(sequence(cx), second);
+    assert_eq!(
+        test_support::announced(cx, &id),
+        Some((
+            "Couldn't replace “a”.".into(),
+            gpui::accesskit::Live::Polite
+        ))
+    );
+    assert_eq!(name_of(cx, "notice-more-LaunchNotStarted"), None);
     test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert_eq!(
+        name_of(cx, "launcher").as_deref(),
+        Some("Replace session · a")
+    );
     assert!(!notice_posted(cx));
     assert_waiting_form(cx, "a");
 }
@@ -1855,7 +1917,20 @@ fn open_launcher_takes_the_newest_waiting_form_first(cx: &mut TestAppContext) {
 /// once more, the first one's button opens a's form and leaves e's notice up.
 #[gpui::test]
 fn two_kinds_of_launch_notice_each_open_their_own_form(cx: &mut TestAppContext) {
-    use crate::notices::Notice::{LaunchMayStillStart, LaunchNotStarted};
+    use crate::notices::LaunchNotice::{MayStillStart, NotStarted};
+    let kinds = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            crate::notices::posted(cx)
+                .into_iter()
+                .map(|notice| {
+                    let crate::notices::Notice::WaitingLaunch(launch) = notice else {
+                        panic!("unexpected notice: {notice:?}")
+                    };
+                    launch.kind
+                })
+                .collect::<Vec<_>>()
+        })
+    };
     let (mut helm, cx) = window_with(cx, Some("a"));
     let time_out_e = |cx: &mut VisualTestContext, helm: &mut FakeHelm| {
         assert!(replace_with(cx, "e"));
@@ -1864,8 +1939,8 @@ fn two_kinds_of_launch_notice_each_open_their_own_form(cx: &mut TestAppContext) 
         helm.reply(replace.id, 504, Some(json!("e timed out")));
         settle(cx);
         assert_eq!(
-            cx.update(|_, cx| crate::notices::posted(cx)),
-            [LaunchNotStarted, LaunchMayStillStart],
+            kinds(cx),
+            [NotStarted, MayStillStart],
             "the premise: both notices are up"
         );
     };
@@ -1875,32 +1950,37 @@ fn two_kinds_of_launch_notice_each_open_their_own_form(cx: &mut TestAppContext) 
     assert_eq!(draft(cx).mode, Mode::ReplaceWith { source: "e".into() });
     assert_eq!(shown_refusal(cx).as_deref(), Some("e timed out"));
     keys(cx, "escape");
-    assert_eq!(
-        cx.update(|_, cx| crate::notices::posted(cx)),
-        [LaunchNotStarted],
-        "a's form still waits"
-    );
+    assert_eq!(kinds(cx), [NotStarted], "a's form still waits");
 
     time_out_e(cx, &mut helm);
     test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     assert_waiting_form(cx, "a");
-    assert_eq!(
-        cx.update(|_, cx| crate::notices::posted(cx)),
-        [LaunchMayStillStart],
-        "e's form still waits"
-    );
+    assert_eq!(kinds(cx), [MayStillStart], "e's form still waits");
 }
 
 /// Dismissing the notice says "not now", not "throw my draft away" (R-G2CDR). It must not leave New or quick launches
 /// waiting for a form they cannot bring back either, since nothing on screen would say why (R-BSNBS). Specified: with
-/// a's refused form waiting and its notice dismissed, a quick launch is available and brings nothing back, New opens a
-/// fresh New form, and Replace with of a still brings back a's.
+/// a's and e's refused forms waiting, renaming a and opening e leave the notice dismissed. A quick launch is still
+/// available, New opens a fresh form, and Replace with of a brings back a's.
 #[gpui::test]
 fn a_dismissed_replace_with_form_stays_and_blocks_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     refused_replace_with(&mut helm, cx, "a");
+    refused_replace_with(&mut helm, cx, "e");
     test_support::click(cx, "notice-dismiss-LaunchNotStarted");
     assert!(!notice_posted(cx), "the premise: dismissed");
+    let mut push = change(
+        listing_meta(&["a", "b", "c", "d"], 5, false),
+        &[session("a").host(9).tabs(1).title("renamed")],
+        &[],
+    );
+    push.upsert[0].value["host_identity"] = json!("identity9");
+    helm.push(push);
+    settle(cx);
+    assert!(!notice_posted(cx), "the rename respected Dismiss");
+    assert!(replace_with(cx, "e"));
+    assert_waiting_form(cx, "e");
+    assert!(!notice_posted(cx), "opening e left a's notice dismissed");
     assert!(!cx.update(super::entry::bring_back_waiting_new));
     assert!(cx.update(|_, cx| quick_launch_available(cx)));
     assert!(cx.update(open_new));
@@ -2174,6 +2254,10 @@ fn a_reset_drops_every_waiting_form(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     refused_replace_with(&mut helm, cx, "a");
     refused_replace_with(&mut helm, cx, "e");
+    assert_eq!(
+        test_support::notice_words(cx).as_deref(),
+        Some("Couldn't replace “fix login”.")
+    );
     helm.break_channel();
     helm.connect(vec![listing(&["a"], &[session("a").host(9)])]);
     settle(cx);

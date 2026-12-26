@@ -222,8 +222,8 @@ bell, the host rail's notices and downloads panels, status sounds).
   for, uses the neutral style. A new notice is added only where the product requires one.
 - R-V5WP6: The banners for an interrupted upload, for an upload failure that reports in a notice (R-EDBS2), for a
   download that reports in a notice (R-9XT34), for a file-contents copy that reports in a notice (R-NY7J3), for a
-  refused tab close and for a host command (R-1AZV3) carry host text as `HostText`, or as a `HostSentence` already built
-  from it, and draw it in a `HostSentence`.
+  refused tab close, for a host command (R-1AZV3) and for a waiting launch form (R-1ZYR9) carry host text as `HostText`,
+  or as a `HostSentence` already built from it, and draw it in a `HostSentence`.
 - R-53H0K: The banners for an interrupted upload, for an upload failure (R-EDBS2), download (R-9XT34) or file-contents
   copy (R-NY7J3) that reports in a notice, and for a refused tab close stay posted across resets until dismissed.
 - R-HNHN8: Each upload interruption, each upload failure (R-EDBS2), download (R-9XT34) or file-contents copy (R-NY7J3)
@@ -1059,12 +1059,15 @@ banner carries the file name, the session title captured at the click, and the s
 same way. A file-contents copy's banner carries the file name, the session title captured at the click, and any failure
 reason the same way. A refused tab close carries the session's title and the host's message so too. A host command's
 notice carries the host's name as its row in Hosts shows it, which is a `HostSentence`, because a session-owned
-environment's label mixes the app's words with host text (R-3YMM2). The banner draws the host text with the app's words
-in a `HostSentence`.
+environment's label mixes the app's words with host text (R-3YMM2). A waiting launch's notice carries a session title as
+`HostText` when one is known. For Replace with and Restart with this is the source session's live title or the one it
+had when the form opened. For New and Clone it is the name the form shows. The banner draws the host text with the app's
+words in a `HostSentence`.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
 test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_window_notice_is_announced_in_its_own_words,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_outlives_the_hover_and_the_terminal,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::leaving_with_the_file_display_open_cancels_one_copy,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_late_result_posts_a_notice_that_opens_the_hosts_row

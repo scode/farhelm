@@ -1903,6 +1903,13 @@ retired: R-976QA
   the terminal. Otherwise the next Tab or Enter meant for a card could reach the program. Source: plan
   `approval-card-focus-and-shortcut`.
 
+- 2026-12-26 (R-G2CDR, R-JEQ5E): two waiting forms can have the same agent and folder. The shared notice names the
+  newest form's session and counts the others, so the user knows which form Open launcher will bring back. Source: the
+  TODO to name the original session, plan `menu-escape-focus-and-waiting-forms`.
+- 2026-12-26 (R-Q8HQG): the same notice offered a question and a failed launch and called both a failure. It now
+  distinguishes them, and leaves open whether a restart whose reply was lost succeeded. Source: the TODO to name the
+  original session, plan `menu-escape-focus-and-waiting-forms`.
+
 ## Input that arrives before the screen catches up
 
 - 2026-10-10 (R-5NHH8, R-G9KB0, R-MJERP, R-YT23K): the maintainer confirmed that early input in the sub-second window

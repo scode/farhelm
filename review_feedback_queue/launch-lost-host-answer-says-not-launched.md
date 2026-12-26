@@ -5,8 +5,8 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 ## TLDR
 
 The user restarts a session with new settings and the connection to the host drops before the host answers. Farhelm says
-'Restart error.', or, if the user moved on, that the session didn't start. The host may already have restarted the agent
-with the new settings.
+'Restart error.', or, if the user moved on, that there was a problem restarting it. The host may already have restarted
+the agent with the new settings.
 
 ## Details
 
@@ -22,7 +22,8 @@ review at a81241ccde7526f6b3020e5624c9e9c6accffef9 added Restart with afterwards
 `do_restart_session_named` (`crates/farhelm-helm/src/sessions.rs`) passes the client's `SentUnanswered` error on
 unchanged, and `http_error` (`crates/farhelm-helm/src/lib.rs`) answers it with a plain 500. The launcher (`settle` in
 `crates/gui/farhelm-gui/src/launcher/launch.rs`) treats only a 504 as an outcome that is still open, so it says "Restart
-error. the supervisor connection closed after the request was sent", or posts the notice that the session didn't start.
+error. the supervisor connection closed after the request was sent", or posts the notice that there was a problem
+restarting it.
 
 This happens only when the connection ends within the helm's 20-second bound, for example on an SSH reset or on a host
 whose Farhelm is being replaced by an update. On a link that dies silently, the helm's own timeout answer comes first

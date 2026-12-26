@@ -20,10 +20,10 @@
 //!   pressing Launch; otherwise the row appears, nothing else moves, and the "Started" report says so. A Replace with's
 //!   success is plain Replace's: its replacement opens only while its source is still the open session.
 //! - **A refusal** brings the same launcher back with its draft and the helm's words beside Launch, "Not launched."
-//!   first, if the user has not moved on; otherwise a notice offers it ([`Notice::LaunchNotStarted`]) and the launcher
+//!   first, if the user has not moved on; otherwise a notice offers it ([`LaunchNotice::NotStarted`]) and the launcher
 //!   joins the slot's waiting forms ([`Returned`]) until the user opens that notice or asks for the same action on the
 //!   same session again (R-G2CDR). It no longer keeps the launcher busy, so other launches go ahead beside it and
-//!   several forms can wait at once.
+//!   several forms can wait at once. One notice per kind names the newest such form and counts the others.
 //! - **The host's timeout, or a lost answer** (the helm answering 504 without saying the create never reached the host:
 //!   the host took too long, or the connection to it ended before a usable answer, R-JEEEJ) is handled as a refusal,
 //!   except that it is shown without "Not launched." and offered by its own notice, since the create may still happen.
@@ -32,10 +32,10 @@
 //!   possible, an accepted risk like the one around a lost connection (R-DEQC2).
 //! - **A Replace with whose new session started** but whose old one could not be removed, or not be confirmed removed
 //!   (`HelmMarker::ReplacementExists`), comes back as a refusal does, with the helm's words alone and a notice saying
-//!   that the new session started ([`Notice::ReplacementStarted`]): "Not launched." would invite launching another.
+//!   that the new session started ([`LaunchNotice::ReplacementStarted`]): "Not launched." would invite launching another.
 //! - **The YOLO question.** A refusal saying the host asks before YOLO launches (`HelmMarker::YoloConfirmation`) is a
 //!   follow-up question, not a failure: the launcher comes back the same way, with the question asked in place
-//!   (`view::yolo_question`).
+//!   (`view::yolo_question`). If the host changed installation before the reply, the form holds a refusal instead.
 //! - **A create in a new environment** (New container, New sandbox) goes to its own route, after the launcher has asked
 //!   about a billed one (`view::sandbox_question`), and the helm accepts it (202) once it has admitted the launch,
 //!   naming the run its outcome lands on in the pushed host progress (R-74FT7). The launcher
@@ -45,7 +45,7 @@
 //!   says the launch began. A completed run whose session read fails or finds no session settles as done with nothing
 //!   to open (logged): the launch succeeded, and its row appears in the list. A failed run the helm marks as ending
 //!   without a known result, or a run that goes away, comes back with words saying so, and its notice says to check
-//!   Hosts rather than that nothing launched ([`Notice::EnvironmentLaunchUnknown`]).
+//!   Hosts rather than that nothing launched ([`LaunchNotice::EnvironmentUnknown`]).
 //! - **A quick launch being prepared** (`view::prepare_unseen`): a launcher made out of sight on New's prefill waits
 //!   here while its catalog read is out, before its templates are applied. It counts as busy, as a pending launch does
 //!   ([`busy`]): New, Clone and, on the page, the template shortcuts and the sequence prefix wait (R-2TKVM). Then it is
@@ -81,7 +81,7 @@ use super::view::{Launcher, show};
 use crate::focus::{self, Mark};
 use crate::host_text::HostText;
 use crate::layers::{self, PillId};
-use crate::notices::{self, Notice};
+use crate::notices::{self, LaunchAction, LaunchNotice, Notice, WaitingLaunch, WaitingReason};
 use crate::operations::{self, Command, HelmMarker, OpKey, Outcome, Settled, Work};
 use crate::session::{self, ObservingCurrent, PerSession};
 use crate::session_list::{outcome, replace, selection};
@@ -104,7 +104,7 @@ pub(crate) struct LaunchSlot {
     /// The "Started" report's expiry, which takes it down four seconds after it shows. Kept apart from `held`, since
     /// the report outlives the launcher that launched it.
     started: Option<ticker::Deadline>,
-    /// Withdraws the launch notices once the UI session that owed their launchers is gone.
+    /// Follows source renames and withdraws the notices when their UI session is gone.
     _following: ObservingCurrent,
 }
 
@@ -115,7 +115,36 @@ struct Returned {
     launcher: Entity<Launcher>,
     /// The notice that offers it. Forms of one kind share one notice, which stays while any of them waits
     /// ([`withdraw_idle_notices`]).
-    notice: Notice,
+    kind: LaunchNotice,
+    /// The incomplete quick launch's banner can expire while this form waits.
+    reason: WaitingReason,
+}
+
+impl Returned {
+    /// Open launcher takes this form next. Read the source afresh, since it can be renamed while waiting.
+    /// Clone's copied title may have stopped applying after a change of repository (R-42FHY).
+    fn notice(&self, more: usize, cx: &App) -> WaitingLaunch {
+        let launcher = self.launcher.read(cx);
+        let (action, name) = match &launcher.draft.mode {
+            Mode::New | Mode::Clone { .. } => {
+                // A blank name requests a generated one. Keep every space in a nonblank name, as create_request does.
+                let name = launcher.draft.shown_name();
+                (
+                    LaunchAction::Start,
+                    (!name.trim().is_empty()).then(|| HostText::from_host(name)),
+                )
+            }
+            Mode::ReplaceWith { .. } => (LaunchAction::Replace, launcher.source_title(cx)),
+            Mode::RestartWith(_) => (LaunchAction::Restart, launcher.source_title(cx)),
+        };
+        WaitingLaunch {
+            kind: self.kind,
+            action,
+            reason: self.reason,
+            name,
+            more,
+        }
+    }
 }
 
 /// The busy launcher, which is not drawn, and what it waits for.
@@ -407,7 +436,7 @@ pub(super) fn reveal_prepared(
         window,
         mark,
         user_moved_on,
-        Notice::LaunchNotStarted,
+        LaunchNotice::NotStarted,
         cx,
     );
 }
@@ -903,7 +932,7 @@ fn settle(
                 window,
                 mark,
                 user_moved_on,
-                Notice::LaunchNotStarted,
+                LaunchNotice::NotStarted,
                 cx,
             );
         }
@@ -1177,7 +1206,7 @@ fn completed(
 /// launcher back with `words` as a refused create comes back ([`refused`]), keeping its draft, recipe and place
 /// included. The words are shown as they are, with no lead of the launcher's: the helm's failed run already starts with
 /// "Not launched.", and the launcher's own words for a lost run say what is known. When the outcome is `unknown`, the
-/// notice offering the launcher says to check Hosts ([`Notice::EnvironmentLaunchUnknown`]). The words also go on the
+/// notice offering the launcher says to check Hosts ([`LaunchNotice::EnvironmentUnknown`]). The words also go on the
 /// create's key as the store's partial result ([`operations::Operations::note`]), where a refused create's words are.
 fn run_failed(
     launcher: Entity<Launcher>,
@@ -1266,13 +1295,13 @@ fn refused(
     cx: &mut App,
 ) {
     let notice = if refused_launch.outcome_unknown {
-        Notice::EnvironmentLaunchUnknown
+        LaunchNotice::EnvironmentUnknown
     } else if refused_launch.replacement_started {
-        Notice::ReplacementStarted
+        LaunchNotice::ReplacementStarted
     } else if refused_launch.may_still_start {
-        Notice::LaunchMayStillStart
+        LaunchNotice::MayStillStart
     } else {
-        Notice::LaunchNotStarted
+        LaunchNotice::NotStarted
     };
     launcher.update(cx, |launcher, cx| launcher.refused(refused_launch, cx));
     come_back(launcher, window, mark, user_moved_on, notice, cx);
@@ -1287,7 +1316,7 @@ fn come_back(
     window: AnyWindowHandle,
     mark: Mark,
     user_moved_on: bool,
-    notice: Notice,
+    notice: LaunchNotice,
     cx: &mut App,
 ) {
     let shown = !user_moved_on
@@ -1297,13 +1326,20 @@ fn come_back(
             })
             .unwrap_or(false);
     if !shown {
-        slot(cx).update(cx, |slot, cx| {
-            slot.returned.current(cx).push(Returned {
-                launcher,
-                notice: notice.clone(),
-            });
+        let reason = launcher.read(cx).waiting_reason(cx);
+        let form = Returned {
+            launcher,
+            kind: notice,
+            reason,
+        };
+        let next = slot(cx).update(cx, |slot, cx| {
+            let returned = slot.returned.current(cx);
+            let more = returned.iter().filter(|form| form.kind == notice).count();
+            let next = form.notice(more, cx);
+            returned.push(form);
+            next
         });
-        notices::post(notice, cx);
+        notices::post(Notice::WaitingLaunch(next.into()), cx);
     }
     hold(None, cx);
 }
@@ -1346,20 +1382,21 @@ pub(super) struct RefusedLaunch {
     pub(super) replacement_started: bool,
     /// How the launch ended is unknown, so the environment it made may exist: an environment create's run the helm
     /// marks as ending without a known result, or one that went away. The notice offering the launcher then says to
-    /// check Hosts ([`Notice::EnvironmentLaunchUnknown`]).
+    /// check Hosts ([`LaunchNotice::EnvironmentUnknown`]).
     pub(super) outcome_unknown: bool,
 }
 
-/// Withdraw each launch notice that no form in `returned` waits behind. The notices are per kind, not per form: one that
-/// still has a form to open stays, and opens the next newest.
+/// Follow renames and openings without reviving a dismissed notice or scrolling the stack. Only a newly
+/// waiting form posts an event. A reset leaves nothing to open and withdraws every such notice.
 fn withdraw_idle_notices(returned: &[Returned], cx: &mut App) {
-    for notice in [
-        Notice::LaunchNotStarted,
-        Notice::LaunchMayStillStart,
-        Notice::ReplacementStarted,
-        Notice::EnvironmentLaunchUnknown,
-    ] {
-        if !returned.iter().any(|form| form.notice == notice) {
+    for notice in notices::posted(cx) {
+        let Notice::WaitingLaunch(shown) = &notice else {
+            continue;
+        };
+        let mut forms = returned.iter().rev().filter(|form| form.kind == shown.kind);
+        if let Some(first) = forms.next() {
+            notices::update_if_posted(first.notice(forms.count(), cx), cx);
+        } else {
             notices::withdraw(notice, cx);
         }
     }
@@ -1370,8 +1407,8 @@ fn withdraw_idle_notices(returned: &[Returned], cx: &mut App) {
 ///
 /// It works while another launch is busy too, since the user asked for this very form. Its Launch waits then
 /// ([`another_busy`]).
-pub(crate) fn open_behind(notice: &Notice, window: &mut Window, cx: &mut App) -> bool {
-    bring_back(|form, _| form.notice == *notice, window, cx)
+pub(crate) fn open_behind(notice: LaunchNotice, window: &mut Window, cx: &mut App) -> bool {
+    bring_back(|form, _| form.kind == notice, window, cx)
 }
 
 /// Bring back, in `window`, the form waiting for the same action on the same session as `asked` accepts (R-G2CDR), in

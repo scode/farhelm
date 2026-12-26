@@ -32,7 +32,7 @@ use super::launch_tests::{command_draft, is_status};
 use super::view_tests::{self, draft, fixture_hosts, name_of, pick_host_menu_row, shown_refusal};
 use crate::focus::Mark;
 use crate::host_text::tests::{painted_words, paints_isolated};
-use crate::notices::{self, Notice};
+use crate::notices;
 use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::tests::painted;
 use crate::test_support::{self, any_open, focus_in, focused_id, meta, settle};
@@ -1393,6 +1393,68 @@ fn prepare_sandbox_unseen(cx: &mut VisualTestContext) {
     });
 }
 
+/// A recipe's proposal can be ahead of the catalog or unavailable after a failed read. Neither
+/// leaves billing consent for the user to give, even though the saved setting calls for asking.
+#[gpui::test]
+fn a_stale_proposal_posts_a_refusal(cx: &mut TestAppContext) {
+    for failed in [true, false] {
+        let mut app = cx.new_app();
+        let account = usable();
+        let (mut helm, cx) = opened(&mut app, &account);
+        let expected = if failed {
+            let mut meta = sandbox_place("ready", 2, false).meta;
+            meta.availability = Availability::Unavailable {
+                error: "failed refresh".into(),
+            };
+            helm.push(CollectionChanges {
+                collection: Collection::RecipePlaces,
+                meta,
+                upsert: vec![],
+                remove: vec![],
+            });
+            "Couldn't load recipe setup details"
+        } else {
+            refresh_proposal(&mut helm, 4, false);
+            "Recipe setup details are still updating"
+        };
+        settle(cx);
+        prepare_sandbox_unseen(cx);
+        test_support::keys(cx, "x");
+        assert_eq!(environment_creates(&mut helm, cx, &account), []);
+        assert!(!any_open(cx));
+        assert_eq!(
+            cx.update(|_, cx| notices::waiting_launch(cx).unwrap().reason),
+            notices::WaitingReason::Refused
+        );
+        test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+        let reason = shown_refusal(cx).expect("the proposal was refused");
+        assert!(reason.contains(expected), "{reason}");
+        assert_eq!(name_of(cx, "prompt"), None);
+    }
+}
+
+/// The shortcut didn't create a sandbox because billing still needs confirmation. A failure notice
+/// would send the user looking for a problem with the recipe.
+#[gpui::test]
+fn a_waiting_sandbox_confirmation_asks_for_an_answer(cx: &mut TestAppContext) {
+    let account = usable();
+    assert!(!account.create_without_asking);
+    let (mut helm, cx) = opened(cx, &account);
+    prepare_sandbox_unseen(cx);
+    test_support::keys(cx, "x");
+    assert_eq!(environment_creates(&mut helm, cx, &account), []);
+    assert!(!any_open(cx));
+    assert_eq!(
+        cx.update(|_, cx| notices::waiting_launch(cx).unwrap().reason),
+        notices::WaitingReason::Question
+    );
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert_eq!(
+        name_of(cx, "prompt").as_deref(),
+        Some("Create a sandbox for this session?")
+    );
+}
+
 /// Leave a quick launch waiting for permission to create a sandbox. A waiting New holds back another New,
 /// so start a Clone and bring New back through its notice after the helm accepts the Clone's create.
 /// At that point the operation key is free but its sandbox is still being prepared.
@@ -2123,7 +2185,10 @@ fn a_launcher_behind_its_notice_keeps_the_refusal_through_settings(cx: &mut Test
     test_support::keys(cx, "x");
     assert_eq!(environment_creates(&mut helm, cx, &account), []);
     let waits = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted))
+        cx.update(|_, cx| {
+            notices::waiting_launch(cx)
+                .is_some_and(|launch| launch.reason == notices::WaitingReason::Refused)
+        })
     };
     assert!(
         waits(cx) && !any_open(cx),

@@ -1814,6 +1814,42 @@ fn check_reply_before_name_redraw(
     assert_eq!(draft(cx).checkout_title(), "docs");
 }
 
+/// Clone keeps the copied title so that choosing the original repository again can restore it.
+/// The notice must use the name shown for the repository that actually got the create (R-42FHY).
+#[gpui::test]
+fn a_refused_checkout_clone_names_only_the_shown_title(cx: &mut TestAppContext) {
+    for (repository, basename, expected) in [
+        ("bar", "bar-source-clone", "“source-clone” didn't start."),
+        ("other", "other-1", "Session didn't start."),
+    ] {
+        let mut app = cx.new_app();
+        let mut draft =
+            LaunchDraft::clone_of(&checkout_session(Some(repo("acme", "bar")), None), Some(1));
+        draft.choose_tab(Tab::Command);
+        draft.edit_command("true".into());
+        draft.choose_command_yolo(false);
+        draft.choose_repository(repo("acme", repository));
+        let (mut helm, cx) = launcher_on(&mut app, draft);
+        let first = answer_catalog_keeping(&mut helm, cx);
+        answer_preview_in(
+            &mut helm,
+            cx,
+            &first,
+            200,
+            preview_reply(&format!("/work/{basename}"), basename, 3),
+        );
+        assert_eq!(checkout_folder(cx), format!("/work/{basename}"));
+        test_support::click(cx, "launcher-launch");
+        let creates = to(&sent(&mut helm, cx), "/api/sessions");
+        assert_eq!(creates.len(), 1);
+        test_support::keys(cx, "x");
+        helm.reply(creates[0].id, 409, Some(json!("host busy")));
+        settle(cx);
+        let words = test_support::notice_words(cx).expect("the refused Clone waits");
+        assert!(words.starts_with(expected), "{words}");
+    }
+}
+
 /// R-3AJV4: "If another create wins the displayed path, Launch reports the conflict and re-previews, never
 /// auto-submitting". Specified: with a ready preview, the create the helm refuses with its proof that nothing was
 /// accepted comes back saying "... nothing was accepted; review the refreshed preview and press Launch again", a new
@@ -2115,6 +2151,10 @@ fn a_folder_set_before_opening_a_refused_quick_launch_counts(cx: &mut TestAppCon
     assert!(
         !test_support::any_open(cx),
         "the premise: it waits behind its notice"
+    );
+    assert_eq!(
+        cx.update(|_, cx| crate::notices::waiting_launch(cx).unwrap().reason),
+        crate::notices::WaitingReason::Refused
     );
     open_checkout_settings(&mut helm, cx);
     test_support::keys(cx, "escape");

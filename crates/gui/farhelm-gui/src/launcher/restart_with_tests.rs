@@ -189,6 +189,90 @@ fn pressed(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
     restart.clone()
 }
 
+/// The replacement's editable Name is unrelated to the session being replaced. Both forms use
+/// the same live source and, if it disappears, the title at open even after an intervening rename.
+/// Check the notice too, where a lost Restart reply must remain ambiguous.
+#[gpui::test]
+fn waiting_forms_follow_the_source_title_until_it_disappears(cx: &mut TestAppContext) {
+    for restart in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("a"));
+        let rename = |helm: &mut FakeHelm, cx: &mut VisualTestContext, title: &str| {
+            let row = session("a").host(9).title(title).tabs(1);
+            let mut push = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[row], &[]);
+            push.upsert[0].value["host_identity"] = json!("identity9");
+            helm.push(push);
+            settle(cx);
+        };
+        let verb = if restart { "Restart" } else { "Replace" };
+        let check = |cx: &mut VisualTestContext, title: &str| {
+            assert_eq!(
+                name_of(cx, "launcher"),
+                Some(format!("{verb} session · {title}"))
+            );
+            let summary = name_of(cx, "launcher-mode-summary").expect("mode explanation");
+            assert!(
+                summary.starts_with(&format!("{verb} “{title}” — ")),
+                "{summary}"
+            );
+            assert!(paints_isolated_in(cx, "launcher-mode-summary", title));
+        };
+        rename(&mut helm, cx, "draft\u{202e}\u{200b}");
+        if restart {
+            assert!(restart_with(cx, "a"));
+            edit_effort(cx);
+        } else {
+            assert!(cx.update(|window, cx| super::entry::open_replace_with("a", window, cx)));
+            settle(cx);
+            edit_draft(cx, |draft| draft.edit_name("replacement".into()));
+        }
+        check(cx, "draft<U+202E><U+200B>");
+        rename(&mut helm, cx, "renamed");
+        check(cx, "renamed");
+        let request = if restart {
+            pressed(&mut helm, cx)
+        } else {
+            super::replace_with_tests::pressed(&mut helm, cx)
+        };
+        keys(cx, "x");
+        helm.reply(request.id, 502, Some(json!("reply lost")));
+        settle(cx);
+        assert!(!any_open(cx));
+        let sequence = cx.update(|_, cx| crate::notices::posted_with_sequence(cx)[0].0);
+        let notice = |cx: &mut VisualTestContext, title: &str| {
+            let prefix = if restart {
+                "There was a problem restarting"
+            } else {
+                "Couldn't replace"
+            };
+            let id = format!("notice-words-{sequence}");
+            assert_eq!(
+                test_support::announced(cx, &id),
+                Some((
+                    format!("{prefix} “{title}”."),
+                    gpui::accesskit::Live::Polite
+                ))
+            );
+            assert!(paints_isolated_in(cx, &id, title));
+        };
+        notice(cx, "renamed");
+        let id = format!("notice-words-{sequence}");
+        let node = test_support::accessible_node(cx, &id).expect("the live sentence");
+        rename(&mut helm, cx, "later");
+        notice(cx, "later");
+        assert_eq!(test_support::accessible_node(cx, &id), Some(node));
+        helm.push(change(
+            listing_meta(&["b", "c", "d"], 4, false),
+            &[],
+            &["a"],
+        ));
+        settle(cx);
+        notice(cx, "draft<U+202E><U+200B>");
+        test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+        check(cx, "draft<U+202E><U+200B>");
+    }
+}
+
 /// Make the helm list `a` idle, as a push while the launcher stays open.
 fn a_idles(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     a_becomes(helm, cx, "idle");

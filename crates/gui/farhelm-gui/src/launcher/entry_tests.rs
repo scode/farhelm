@@ -308,9 +308,7 @@ fn new_waits_for_a_pending_launch_and_then_brings_back_its_refusal(cx: &mut Test
     helm.reply(create, 409, Some(json!("host1 is not connected")));
     settle(cx);
     assert!(
-        cx.update(
-            |_, cx| crate::notices::posted(cx).contains(&crate::notices::Notice::LaunchNotStarted)
-        ),
+        cx.update(|_, cx| crate::notices::waiting_launch(cx).is_some()),
         "the premise: the refusal waits behind its notice"
     );
     assert!(!any_open(cx), "and nothing opened");
@@ -721,9 +719,7 @@ fn clone_opens_nothing_over_a_dialog_or_for_an_unknown_session(cx: &mut TestAppC
 
 /// Whether the notice offering a refused launch is showing.
 fn notice_posted(cx: &mut VisualTestContext) -> bool {
-    cx.update(|_, cx| {
-        crate::notices::posted(cx).contains(&crate::notices::Notice::LaunchNotStarted)
-    })
+    cx.update(|_, cx| crate::notices::waiting_launch(cx).is_some())
 }
 
 /// Launch the open launcher, move on, and have the helm refuse the create with `reason`, so that the form waits for

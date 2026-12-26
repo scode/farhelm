@@ -40,8 +40,9 @@ the test in R-8E0C9.
 - R-V4P1S: Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open
   session, group, marked-session or host menu closes and returns focus when the result changes its items (R-2805S).
-- R-JEQ5E: A launch that fails after the user moved on shows a notice; clicking it brings back the launcher with its
-  draft and error.
+- R-JEQ5E: A launch that fails or needs a follow-up answer after the user moved on shows a notice naming the session
+  when one is known, and how many more wait behind the same notice. Clicking it brings back the launcher with its draft
+  and message or question.
 - R-DJG9G: If the user has not moved on, a result may take focus and lands somewhere safe: a new session's terminal, or
   a question's harmless answer (Cancel), never the risky one.
 - R-P7CB7: Switching to another app and back is not by itself moving on: a launch the user had not otherwise moved on
@@ -339,10 +340,13 @@ test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::an_owner_found_after_the_use
 
 ### R-JEQ5E: A launch failure the user moved on from is a notice
 
-The failure reopens nothing by itself.
+Neither a failure nor a question reopens anything by itself. R-1ZYR9 and R-Q8HQG say what the notice names and tells
+apart.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refusal_the_user_moved_on_from_waits_behind_a_notice
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refusal_the_user_moved_on_from_waits_behind_a_notice,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_waiting_sandbox_confirmation_asks_for_an_answer,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::open_launcher_takes_the_newest_waiting_form_first
 
 ### R-DJG9G: A result the user waited for lands somewhere safe
 

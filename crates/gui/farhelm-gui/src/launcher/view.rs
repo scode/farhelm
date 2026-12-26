@@ -1729,6 +1729,36 @@ impl Launcher {
         registration.restart_refusal(id, "launcher-custom-restart-reason")
     }
 
+    /// Name the session this action affects, even when a filter or deletion took its row away (R-9JKB8).
+    /// An empty live title means the session is untitled. Only an absent row calls for the opening title.
+    pub(super) fn source_title(&self, cx: &App) -> Option<HostText> {
+        let source = match &self.draft.mode {
+            Mode::ReplaceWith { source } => source,
+            Mode::RestartWith(restart) => &restart.source,
+            Mode::New | Mode::Clone { .. } => return None,
+        };
+        match self.store.read(cx).collections().get::<SessionRow>(source) {
+            Some(row) => {
+                (!row.info.title.is_empty()).then(|| HostText::from_host(row.info.title.as_str()))
+            }
+            None => self.draft.source_title.clone(),
+        }
+    }
+
+    /// Classify a hidden launcher once, after it has recorded the outcome. A YOLO marker can leave a refusal
+    /// instead of a question, and an incomplete template's banner expires even while the form waits (R-REJTJ).
+    /// The YOLO and sandbox questions get their inline controls only when the form is shown.
+    pub(super) fn waiting_reason(&self, cx: &App) -> crate::notices::WaitingReason {
+        use crate::notices::WaitingReason;
+        if self.yolo.is_some() || self.sandbox.is_some() || self.hook_inline(cx).is_some() {
+            WaitingReason::Question
+        } else if matches!(self.note, Some(Note::Banner(_))) {
+            WaitingReason::MoreChoices
+        } else {
+            WaitingReason::Refused
+        }
+    }
+
     /// Whether the source of a Replace with or Restart with has a request in flight under its own key (a Stop, a
     /// Rename, a plain Replace from its row): the launcher's request would share that key, and the operation store
     /// admits one request per key, so Launch waits rather than being turned away after the press.
@@ -3821,7 +3851,11 @@ impl Render for Launcher {
                 }
             })),
         );
-        let title = search::command_title(&self.draft.mode);
+        let mut title =
+            HostSentence::new("launcher-title").text(search::command_title(&self.draft.mode));
+        if let Some(source) = self.source_title(cx) {
+            title = title.text(" · ").host(&source);
+        }
         let (command, guidance, command_anchor) = self.command_header(palette, window, cx);
         // Across the top of the launcher, pinned while the body scrolls, as the old sticky banner was.
         let escalation = self.escalation_band(holding, palette, window, cx);
@@ -4175,7 +4209,7 @@ impl Launcher {
     /// - The Tensorlake account is not pushed, so it is read again ([`placement::reread_account`]).
     /// - A wake refusal is not worked out again, since the press it answers is over. One that names a setting has served
     ///   its purpose once the user has been there, and the next Launch says it again if it still holds. A launcher
-    ///   hidden behind its "Session didn't start" notice keeps it: the notice sends the user there to read why
+    ///   hidden behind its waiting notice keeps it: the notice sends the user there to read why
     ///   (R-G2CDR).
     /// - The checkout folder is read again only while a managed checkout is waiting for one to be set, because every
     ///   reread makes Launch wait for a new preview. It never focuses the inline field. Without a managed checkout,

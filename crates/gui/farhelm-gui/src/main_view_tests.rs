@@ -18,7 +18,7 @@ use crate::hosts::tests::{connected, host, hosts};
 use crate::main_view::MainView;
 use crate::notices::{
     self, DownloadEnd, DroppedTransfer, EndedDownload, FailedUpload, HostCommand, InterruptedCopy,
-    InterruptedUploads, Opening,
+    InterruptedUploads, LaunchAction, LaunchNotice, Opening, WaitingLaunch, WaitingReason,
 };
 use crate::notices::{KeptRecording, Notice, RefusedTabClose, SkippedSessions, SkippedWhy};
 use crate::session_list::menu_tests::snapshot;
@@ -131,6 +131,149 @@ fn only_a_fully_successful_download_gets_a_neutral_banner() {
     assert!(!DownloadEnd::Failed(HostText::from_host("Not found")).neutral_banner());
 }
 
+/// A waiting form whose siblings share a notice. A host-supplied name has to be escaped for both
+/// the announcement and the drawn sentence.
+fn waiting(kind: LaunchNotice) -> Notice {
+    Notice::WaitingLaunch(Rc::new(WaitingLaunch {
+        kind,
+        action: if kind == LaunchNotice::ReplacementStarted {
+            LaunchAction::Replace
+        } else {
+            LaunchAction::Start
+        },
+        reason: WaitingReason::Refused,
+        name: Some(HostText::from_host("build\u{202e}\u{200b}")),
+        more: 2,
+    }))
+}
+
+/// Opening a question needs a different invitation from diagnosing a failure. A lost reply must
+/// never invite a second launch as though the first one definitely failed.
+#[test]
+fn waiting_notices_explain_the_next_step() {
+    use LaunchAction::{Replace, Restart, Start};
+    use LaunchNotice::{EnvironmentUnknown, MayStillStart, NotStarted, ReplacementStarted};
+    use WaitingReason::{MoreChoices, Question, Refused};
+
+    for (kind, action, reason, named, unnamed, help) in [
+        (
+            NotStarted,
+            Start,
+            Refused,
+            "“build” didn't start.",
+            "Session didn't start.",
+            "see why it didn't start",
+        ),
+        (
+            NotStarted,
+            Replace,
+            Refused,
+            "Couldn't replace “build”.",
+            "Couldn't replace the session.",
+            "couldn't be replaced",
+        ),
+        (
+            NotStarted,
+            Restart,
+            Refused,
+            "There was a problem restarting “build”.",
+            "There was a problem restarting the session.",
+            "see what happened",
+        ),
+        (
+            NotStarted,
+            Start,
+            Question,
+            "Answer a question before starting “build”.",
+            "Answer a question before starting a new session.",
+            "answer the question",
+        ),
+        (
+            NotStarted,
+            Replace,
+            Question,
+            "Answer a question before replacing “build”.",
+            "Answer a question before replacing the session.",
+            "answer the question",
+        ),
+        (
+            NotStarted,
+            Restart,
+            Question,
+            "Answer a question before restarting “build”.",
+            "Answer a question before restarting the session.",
+            "answer the question",
+        ),
+        (
+            NotStarted,
+            Start,
+            MoreChoices,
+            "Finish choosing settings before starting “build”.",
+            "Finish choosing settings before starting a new session.",
+            "finish choosing settings",
+        ),
+        (
+            MayStillStart,
+            Start,
+            Refused,
+            "The host didn't confirm that “build” started.",
+            "The host didn't confirm that the session started",
+            "see what happened",
+        ),
+        (
+            MayStillStart,
+            Restart,
+            Refused,
+            "The host didn't confirm that “build” restarted.",
+            "The host didn't confirm that the session restarted.",
+            "see what happened",
+        ),
+        (
+            MayStillStart,
+            Replace,
+            Refused,
+            "The host didn't confirm that “build” was replaced.",
+            "The host didn't confirm that the session was replaced.",
+            "see what happened",
+        ),
+        (
+            ReplacementStarted,
+            Replace,
+            Refused,
+            "The new session started, but “build” may still be there.",
+            "The new session started, but the old one may still be there.",
+            "see what happened",
+        ),
+        (
+            EnvironmentUnknown,
+            Start,
+            Refused,
+            "Farhelm couldn't tell whether the new sandbox or container for “build” finished starting. Check Hosts",
+            "Farhelm couldn't tell whether the new sandbox or container finished starting. Check Hosts",
+            "see what happened",
+        ),
+    ] {
+        for (name, expected) in [(Some(HostText::from_host("build")), named), (None, unnamed)] {
+            let launch = WaitingLaunch {
+                kind,
+                action,
+                reason,
+                name,
+                more: 0,
+            };
+            assert!(launch.help().ends_with(help), "{launch:?}");
+            let words = Notice::WaitingLaunch(launch.into()).text();
+            assert!(words.contains(expected), "{words}");
+            if kind == MayStillStart {
+                assert!(
+                    words.contains("Check the session list before trying again"),
+                    "{words}"
+                );
+            }
+        }
+    }
+}
+
 /// Why this matters: a notice may be the only report of what happened while the user was elsewhere, so with a screen reader
 /// it is lost unless it is read out by itself (R-AMCX3). What is read out must be only the words: a live setting
 /// reaches everything inside its element, so on the banner or the whole notice area it would read out the buttons too.
@@ -161,10 +304,10 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
     );
     let posts = [
         Notice::ConnectionLost,
-        Notice::LaunchNotStarted,
-        Notice::LaunchMayStillStart,
-        Notice::ReplacementStarted,
-        Notice::EnvironmentLaunchUnknown,
+        waiting(LaunchNotice::NotStarted),
+        waiting(LaunchNotice::MayStillStart),
+        waiting(LaunchNotice::ReplacementStarted),
+        waiting(LaunchNotice::EnvironmentUnknown),
         Notice::UpgradeHighlightsOptOutFailed,
         Notice::VoiceInputFailed("Recording stopped.".into()),
         Notice::MicrophoneNotChanged(
@@ -213,6 +356,16 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
     let posted = main.cx.update(|_, cx| notices::posted_with_sequence(cx));
     assert_eq!(posted.len(), count, "the premise: they all show");
     for (sequence, notice) in posted {
+        if let Notice::WaitingLaunch(launch) = &notice {
+            assert!(notice.text().contains("build<U+202E><U+200B>"));
+            assert!(!notice.text().contains("more waiting"));
+            let count = format!("notice-more-{}", launch.kind.id());
+            assert_eq!(
+                test_support::label(main.cx, &count).as_deref(),
+                Some("(+2 more waiting)")
+            );
+            assert_eq!(test_support::announced(main.cx, &count), None);
+        }
         assert_eq!(
             test_support::announced(main.cx, &format!("notice-words-{sequence}")),
             Some((notice.text().to_string(), Live::Polite)),
@@ -245,6 +398,78 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
     );
 }
 
+/// A second waiting form is news even if it shares a button with an older one. A rename or a
+/// count change shouldn't pull the stack away from what the user was reading (R-PNXHJ, R-AMCX3).
+#[gpui::test]
+fn only_a_new_waiting_form_reveals_the_notice(cx: &mut TestAppContext) {
+    let main = test_support::open_main(cx, fleet(&[], connected()));
+    let cx = main.cx;
+    cx.simulate_accessibility_activation();
+    let launch = |name, more| WaitingLaunch {
+        kind: LaunchNotice::NotStarted,
+        action: LaunchAction::Restart,
+        reason: WaitingReason::Refused,
+        name: Some(HostText::from_host(name)),
+        more,
+    };
+    cx.update(|_, cx| {
+        notices::post(Notice::WaitingLaunch(launch("older", 0).into()), cx);
+        for i in 0..32 {
+            notices::post(
+                Notice::InterruptedUpload(Rc::new(InterruptedUploads::new(
+                    None,
+                    vec![HostText::from_host(format!("report-{i}"))],
+                    true,
+                ))),
+                cx,
+            );
+        }
+    });
+    test_support::settle(cx);
+    let viewport = test_support::bounds(cx, "window-notice-banners");
+    let visible = |cx: &mut VisualTestContext| {
+        test_support::frame(cx).iter().any(|node| {
+            node.element_id.as_deref() == Some("notice-open-launcher-LaunchNotStarted")
+                && node.bounds.top() >= viewport.top()
+                && node.bounds.bottom() <= viewport.bottom()
+        })
+    };
+    assert!(
+        !visible(cx),
+        "the premise: other notices have scrolled it out of sight"
+    );
+    cx.update(|_, cx| notices::update_if_posted(launch("renamed", 0), cx));
+    test_support::settle(cx);
+    assert!(!visible(cx), "the rename left the stack alone");
+    cx.update(|_, cx| notices::post(Notice::WaitingLaunch(launch("newer", 1).into()), cx));
+    test_support::settle(cx);
+    assert!(visible(cx));
+    let words = announced_words(cx);
+    assert_eq!(
+        test_support::label(cx, "notice-more-LaunchNotStarted").as_deref(),
+        Some("(+1 more waiting)")
+    );
+    let said = test_support::notice_words(cx).expect("the newest notice");
+    assert_eq!(said, "There was a problem restarting “newer”.");
+    cx.update(|_, cx| notices::update_if_posted(launch("newer", 0), cx));
+    test_support::settle(cx);
+    assert_eq!(
+        test_support::label(cx, "notice-more-LaunchNotStarted"),
+        None
+    );
+    assert_eq!(
+        announced_words(cx),
+        words,
+        "the live nodes survived the count change"
+    );
+    assert_eq!(test_support::notice_words(cx), Some(said));
+    test_support::click(cx, "notice-dismiss-LaunchNotStarted");
+    assert!(cx.update(|_, cx| notices::waiting_launch(cx)).is_none());
+    cx.update(|_, cx| notices::update_if_posted(launch("another rename", 0), cx));
+    test_support::settle(cx);
+    assert!(cx.update(|_, cx| notices::waiting_launch(cx)).is_none());
+}
+
 /// Why this matters: a screen reader reads out an element that is new to it. If a redraw or another notice made the
 /// words a new element, every notice would be read out again and again. If a second report of the same failure did not,
 /// nothing would say that it failed again (R-AMCX3).
@@ -261,7 +486,7 @@ fn a_notice_reported_again_is_announced_again_and_nothing_else_is(cx: &mut TestA
         test_support::settle(cx);
     };
     cx.simulate_accessibility_activation();
-    post(Notice::LaunchNotStarted, cx);
+    post(waiting(LaunchNotice::NotStarted), cx);
     let first = announced_words(cx);
     assert_eq!(first.len(), 1, "the premise: one notice");
     assert_eq!(announced_words(cx), first, "a redraw");
@@ -279,7 +504,7 @@ fn a_notice_reported_again_is_announced_again_and_nothing_else_is(cx: &mut TestA
         test_support::keys(cx, "tab");
     }
     assert_eq!(test_support::focused_id(cx).as_deref(), Some(dismiss));
-    post(Notice::LaunchNotStarted, cx);
+    post(waiting(LaunchNotice::NotStarted), cx);
     let again = announced_words(cx);
     assert_eq!(again.len(), 2, "still one banner each");
     assert!(!again.contains(&first[0]), "the same notice: {again:?}");
@@ -298,10 +523,13 @@ fn a_notice_still_posted_after_a_reconnection_is_announced(cx: &mut TestAppConte
     let snapshot = fleet(&[], connected());
     let mut main = test_support::open_main(cx, snapshot.clone());
     main.cx
-        .update(|_, cx| notices::post(Notice::LaunchNotStarted, cx));
+        .update(|_, cx| notices::post(Notice::UpgradeHighlightsOptOutFailed, cx));
     let before = main.cx.update(|_, cx| notices::posted_with_sequence(cx));
     let words = format!("notice-words-{}", before[0].0);
-    let said = Some((Notice::LaunchNotStarted.text().to_string(), Live::Polite));
+    let said = Some((
+        Notice::UpgradeHighlightsOptOutFailed.text().to_string(),
+        Live::Polite,
+    ));
     assert_eq!(test_support::announced(main.cx, &words), said);
 
     main.helm.break_channel();
