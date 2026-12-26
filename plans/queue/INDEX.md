@@ -9,7 +9,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [pending] `durable-launch-records-and-force-delete.md` — Write launch and tab records durably per host boot and add a warned force-delete override for stuck sessions.
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
 - [pending] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
-- [complete] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
+- [landing 2b545e] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
 - [complete] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
 - [complete] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
 - [complete] `shared-job-lifetime.md` — Explain when closing a session can end shared programs. (after `tab-job-lifetime.md`)
