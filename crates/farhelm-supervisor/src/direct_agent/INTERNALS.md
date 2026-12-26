@@ -350,17 +350,19 @@ child pinned, and its launch record's start is fenced and its socket looked at a
 sweep has looked. Once no new host can remain, the failed launch's unconsumed spec is removed, so the observer does not
 read it as that generation's launch failure (a removal that fails is reported in the Restart's error). The launch's
 processes are then swept, rooted at that child (R-KQHJK), also when a new host may remain, since its agent may outlive
-that host. Only a definitive failure, no new host left and the sweep confirmed
-(`crates/farhelm-supervisor/src/service/core/CONTRACT.md`, R-C0AHZ), restores the previous run, whose host goes back
-with a fresh runtime under the claimed generation, which the store keeps, so its transcript stays viewable and its
-writes land; that runtime, and a later supervisor's, adopts the host although its tag names the earlier generation
-(R-KMFRF). Otherwise the session stays on the new generation as launching, read through the new host when that host
-could not be ended, fenced or read (it is left running), and with no runtime when only the sweep could not be confirmed;
-the Restart's error names what could not be confirmed. If the failure is definitive but the store refuses to restore the
-previous run, the session stays on the claimed generation as launching, with the fresh runtime on the previous host all
-the same if the session had one, and the Restart's error says the undo was not saved. After a Restart with, the row
-keeps the replacement launch, so what the previous run says of its own does not count for it, in that runtime or any
-later one reopened on that host: its model and effort choices are not saved
+that host. When the new host answered as this session's but ended before its child could be read, the sweep also looks
+for the session's marked processes and the cleanup stays unconfirmed (R-TMNM3, R-KQHJK), so the replacement is kept as
+launching. A new host already gone at the first look counts as no host left. Only a definitive failure, no new host left
+and the sweep confirmed (`crates/farhelm-supervisor/src/service/core/CONTRACT.md`, R-C0AHZ), restores the previous run,
+whose host goes back with a fresh runtime under the claimed generation, which the store keeps, so its transcript stays
+viewable and its writes land; that runtime, and a later supervisor's, adopts the host although its tag names the earlier
+generation (R-KMFRF). Otherwise the session stays on the new generation as launching, read through the new host when
+that host could not be ended, fenced or read (it is left running), and with no runtime when only the sweep could not be
+confirmed; the Restart's error names what could not be confirmed. If the failure is definitive but the store refuses to
+restore the previous run, the session stays on the claimed generation as launching, with the fresh runtime on the
+previous host all the same if the session had one, and the Restart's error says the undo was not saved. After a Restart
+with, the row keeps the replacement launch, so what the previous run says of its own does not count for it, in that
+runtime or any later one reopened on that host: its model and effort choices are not saved
 (`crates/farhelm-supervisor/src/store/CONTRACT.md`, R-ZRWZT), and its agent being unable to continue a conversation does
 not withdraw Restart (R-A6JEC). A supervisor that starts later has no address to follow and starts no runtime
 (`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`, R-HQJ57): the session then cannot be opened or
@@ -385,6 +387,9 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_whose_o
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_hangs_or_hangs_up_is_not_read_now,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_sweeps_the_agent_of_a_new_host_it_cannot_end,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_losing_its_host_during_the_child_check_is_unconfirmed,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_restores_the_previous_run_when_its_host_was_already_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_leaves_a_host_hung_during_the_child_check_running,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_whose_new_host_died_sweeps_its_agent_and_restores_the_previous_run,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_over_another_runs_host_says_delete_is_blocked_too,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why,
