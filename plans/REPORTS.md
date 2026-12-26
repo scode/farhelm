@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`folders-stay-with-their-machine`](reports/folders-stay-with-their-machine.report.md) landed 2026-12-25 in #6222, #6223, #6224, #6225, #6226, #6227, #6228, #6229: Keep a launcher folder tied to the machine it came from, restore it after a new environment, and refuse unusable templates.
 - [`host-updates-land-safely`](reports/host-updates-land-safely.report.md) landed 2026-12-25 in #6196, #6197, #6198, #6199, #6200, #6201, #6203, #6205, #6206: Keep host updates from downgrading a stopped host, undoing a failed uninstall or reporting a success that didn't happen.
 - [`always-ask-before-hidden-loss`](reports/always-ask-before-hidden-loss.report.md) landed 2026-12-25 in #6253, #6254, #6255, #6256, #6257: Ask before Replace, closing a tab or deleting a credential destroys something, also with confirmations skipped.
 - [`restart-finds-the-conversation`](reports/restart-finds-the-conversation.report.md) landed 2026-12-25 in #6185, #6188, #6202, #6204, #6220, #6221, #6231: Bring back the right conversation on Restart, and say so when a new Claude conversation has to start.
