@@ -3420,20 +3420,28 @@ mod voice {
             .collect()
     }
 
-    /// Press the notice's button for `action`. Its full ID also names the recording.
+    /// The first notice's button for `action`. Its full ID changes when another recording takes its place.
     #[track_caller]
-    fn press_notice(cx: &mut VisualTestContext, action: &str) {
+    fn notice_button(cx: &mut VisualTestContext, action: &str) -> gpui::Point<gpui::Pixels> {
         let prefix = format!("voice-notice-{action}-");
-        let at = frame(cx)
+        frame(cx)
             .iter()
             .find(|node| {
-                node.element_id
-                    .as_deref()
-                    .is_some_and(|id| id.starts_with(&prefix))
+                node.role == Some(gpui::Role::Button)
+                    && node
+                        .element_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with(&prefix))
             })
             .unwrap_or_else(|| panic!("no {action} button on a notice"))
             .bounds
-            .center();
+            .center()
+    }
+
+    /// Press the notice's button for `action` and let the presenter update the notices.
+    #[track_caller]
+    fn press_notice(cx: &mut VisualTestContext, action: &str) {
+        let at = notice_button(cx, action);
         cx.simulate_click(at, gpui::Modifiers::none());
         settle(cx);
     }
@@ -3649,7 +3657,12 @@ mod voice {
         );
         assert_eq!(notice_buttons(fleet.cx), ["open", "discard", "dismiss"]);
 
-        // Dismiss only hides the notice. The recording is still there.
+        // The name must make clear that this button hides the notice and leaves the recording alone.
+        let id = kept(&mut fleet).unwrap().id;
+        assert_eq!(
+            test_support::label(fleet.cx, &format!("voice-notice-dismiss-{id}")).as_deref(),
+            Some("Hide notice")
+        );
         press_notice(fleet.cx, "dismiss");
         assert_eq!(kept_notices(fleet.cx), [""; 0]);
         click(fleet.cx, "session-row-a");
@@ -4287,7 +4300,7 @@ mod voice {
     }
 
     /// Once its session is deleted, nothing but the notice can reach the
-    /// recording. It comes back even after a Dismiss, has none itself, and
+    /// recording. It comes back even after Hide notice, can't be hidden, and
     /// offers the session on screen by name. The prompt goes there and nowhere
     /// else, once, also when Send is pressed again before the notice is gone:
     /// the second press must not strand the upload the first one started.
@@ -6151,6 +6164,117 @@ mod voice {
         confirm_usb(&mut fleet);
         assert_eq!(mic.starts.borrow().len(), 2);
         assert_eq!(kept(&mut fleet), Some(second));
+    }
+
+    /// Identical recordings keep the buttons in the same place. Track them by ID so we can tell which survived.
+    fn queued_recordings<const N: usize>(
+        cx: &mut VisualTestContext,
+    ) -> [recordings::RecordingId; N] {
+        let ids = cx.update(|_, cx| {
+            std::array::from_fn(|_| {
+                let (id, _) = recordings::six_seconds("a", "Listen.", cx);
+                recordings::keep(id, Stopped::Switched, cx);
+                id
+            })
+        });
+        settle(cx);
+        ids
+    }
+
+    /// A whole second press can land on the next recording's Discard or Send. Continue can reappear too,
+    /// if the microphone fails to open. Only the first click acts, even when the second hits a working button.
+    #[gpui::test]
+    fn voice_double_click_on_the_kept_bar_acts_once(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        let [first, second, third] = queued_recordings::<3>(fleet.cx);
+        // A disabled replacement would ignore the click even without the guard.
+        let assert_enabled = |cx: &mut VisualTestContext, button: &str| {
+            assert!(
+                frame(cx).iter().any(|node| {
+                    node.role == Some(gpui::Role::Button)
+                        && node.element_id.as_deref() == Some(button)
+                        && !node.disabled
+                }),
+                "{button} must accept a fresh click"
+            );
+        };
+        assert_eq!(kept(&mut fleet).unwrap().id, first);
+        let at = test_support::center(fleet.cx, "voice-continue");
+        click(fleet.cx, "voice-continue");
+        assert_eq!(mic.starts.borrow().len(), 1);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Failed("Unplugged.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Unplugged.");
+        assert!(test_support::bounds(fleet.cx, "voice-continue").contains(&at));
+        assert_enabled(fleet.cx, "voice-continue");
+        test_support::click_again(fleet.cx, at);
+        assert_eq!(mic.starts.borrow().len(), 1);
+        assert_eq!(kept(&mut fleet).unwrap().id, first);
+
+        for (button, next) in [("voice-discard", second), ("voice-kept-send", third)] {
+            let at = test_support::center(fleet.cx, button);
+            click(fleet.cx, button);
+            settle(fleet.cx);
+            let replacement = kept(&mut fleet).unwrap();
+            assert_eq!(replacement.id, next);
+            assert!(test_support::bounds(fleet.cx, button).contains(&at));
+            assert_enabled(fleet.cx, button);
+            test_support::click_again(fleet.cx, at);
+            assert_eq!(kept(&mut fleet), Some(replacement));
+        }
+        assert_eq!(one_upload(&mut transfers).0, "a");
+    }
+
+    /// Both kinds of notice can slide another recording under the pointer. Discard acts at once on either,
+    /// and Send on a deleted session's notice must move only the first recording to the open session.
+    #[gpui::test]
+    fn voice_double_click_on_a_notice_spares_the_next_recording(cx: &mut TestAppContext) {
+        let (mut fleet, _mic, mut transfers) = live(cx);
+        fleet.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let ids = queued_recordings::<4>(fleet.cx);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        let waiting = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                recordings::waiting(cx)
+                    .into_iter()
+                    .map(|r| r.id)
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(waiting(fleet.cx), ids);
+        let double_click =
+            |cx: &mut VisualTestContext, action: &str, left: &[recordings::RecordingId]| {
+                let at = notice_button(cx, action);
+                press_notice(cx, action);
+                assert_eq!(waiting(cx), left);
+                assert_eq!(notice_button(cx, action), at);
+                test_support::click_again(cx, at);
+                assert_eq!(waiting(cx), left);
+            };
+        assert_eq!(
+            notice_buttons(fleet.cx),
+            ["open", "discard", "dismiss"].repeat(4)
+        );
+        double_click(fleet.cx, "discard", &ids[1..]);
+
+        fleet.helm.push(change(
+            listing_meta(&["b"], 1, false),
+            &[session("b").title("docs cleanup").tabs(1)],
+            &["a"],
+        ));
+        settle(fleet.cx);
+        assert_eq!(notice_buttons(fleet.cx), ["send", "discard"].repeat(3));
+        double_click(fleet.cx, "discard", &ids[2..]);
+        double_click(fleet.cx, "send", &ids[3..]);
+        assert_eq!(one_upload(&mut transfers).0, "b");
     }
 
     /// The next recording's bar draws the same buttons in the same place. If

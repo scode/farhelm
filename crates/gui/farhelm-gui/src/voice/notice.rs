@@ -161,8 +161,8 @@ fn send_to(sentence: HostSentence, title: &HostText) -> HostSentence {
     sentence.text("Send to \"").host(title).text("\"")
 }
 
-/// Draw the notice. It has its own buttons and decides for itself whether it can be dismissed: once the session is
-/// gone nothing else shows the recording, so the only ways out are to send it or to discard it.
+/// Once the session is gone nothing else shows the recording, so the notice can't be hidden. On either notice,
+/// the next recording can slide under the pointer between clicks. Guard the actions on the recording (R-6V6DF).
 pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
     let id = kept.id;
     let button = |action: &str, label: &'static str, help: &'static str| {
@@ -173,11 +173,11 @@ pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
             Role::Button,
         )
     };
-    let discard = button("discard", "Discard", "Delete this recording permanently").on_click(
-        move |_, _, cx| {
+    let discard = button("discard", "Discard", "Delete this recording permanently")
+        .first_click_only(true)
+        .on_click(move |_, _, cx| {
             recordings::discard(id, cx);
-        },
-    );
+        });
     let banner = Banner::new(words).flush_wrapped_actions();
     match &kept.place {
         Place::Session { key, opens, .. } => {
@@ -194,10 +194,10 @@ pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
             } else {
                 banner
             };
-            banner.lead_action(discard).action(
+            banner.lead_action(discard).separate_action().action(
                 button(
                     "dismiss",
-                    "Dismiss",
+                    "Hide notice",
                     "Hide this notice and keep the recording in its session",
                 )
                 .on_click(move |_, _, cx| recordings::dismiss(id, cx)),
@@ -220,6 +220,7 @@ pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
                         HoverHelp::sentence(help),
                         Role::Button,
                     )
+                    .first_click_only(true)
                     .content(
                         div()
                             .max_w(px(240.))

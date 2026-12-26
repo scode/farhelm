@@ -350,8 +350,8 @@ linux/inline-prompt--dark.png 1a272bb71daabee284fe8f66933d4908bd663747
 linux/inline-prompt--light.png 77a1cb7c484bf3d8a4c2f638c60f1b27a4f3016b
 linux/interrupted-upload-notices--dark.png 114f78c0d9ab68f4ef267b95738fbf8450301c24
 linux/interrupted-upload-notices--light.png ea8162565e66f9dac09deba650d66219176bb269
-linux/kept-recording-notices--dark.png 503efd058b6f49151d873d759aecea0a642daf28
-linux/kept-recording-notices--light.png d66573e56325ca0e4a3a123024b5e52377f47591
+linux/kept-recording-notices--dark.png 56c4025610ef5a1a7871ad86e25e1464ec10dfe9
+linux/kept-recording-notices--light.png 5ba0b1f528cdced3ff8deb876014dc8851408a73
 linux/keyboard-shortcuts-dialog--dark.png 009cc6f849f48442b82750077d6f9f2d3b7cc954
 linux/keyboard-shortcuts-dialog--light.png 394fc6c5a25b7e4e9178813e064213a6110675d3
 linux/launch-progress--dark.png 72df0514b74606a0a842ccc7aca884e754c493cd

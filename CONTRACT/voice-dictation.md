@@ -267,15 +267,19 @@ offer neither Continue nor the microphone choice.
 
 While another session or tab is open, a card stands in for the agent, or the recording indicator (R-EF4P7) or a message
 about recording has its place, that status isn't shown. A window notice then names the session and gives the length and
-the reason, with Open session, Discard and Dismiss. Open session shows the session's main tab. Leave it out when that is
-already open, as behind an unavailable card. Dismiss discards nothing. It hides the notice until the recording stops
-again or Farhelm restarts.
+the reason, with Open session, Discard and, set apart from it, Hide notice. Open session shows the session's main tab.
+Leave it out when that is already open, as behind an unavailable card. Hide notice discards nothing. It hides the notice
+until the recording stops again or Farhelm restarts.
 
-If the session is gone, nothing else can show the recording. The notice says so, comes back even after a Dismiss, and
-can't be dismissed. It offers Discard and to send the recording to the open session, by its title if any. With no
-running agent open, disable that and say what to do. Send only to the session the button was drawn for. A session is
-gone only when a complete, unfiltered list lacks it (R-YAEY1, R-CTQCG). Remember that: a list that is filtered later
-proves nothing, but it doesn't bring the session back.
+If the session is gone, nothing else can show the recording. The notice says so, comes back even after Hide notice, and
+can't be hidden. It offers Discard and to send the recording to the open session, by its title if any. With no running
+agent open, disable that and say what to do. Send only to the session the button was drawn for. A session is gone only
+when a complete, unfiltered list lacks it (R-YAEY1, R-CTQCG). Remember that: a list that is filtered later proves
+nothing, but it doesn't bring the session back.
+
+Discard acts at once. The later clicks of a double-click press no Discard, Continue or Send on the bar or in a notice
+(R-6V6DF). After Continue, though, the live recording's own controls take the bar's place, and a later click that lands
+on their Send sends the recording (accepted).
 
 Keep the copy private to the user, without an expiry or a total limit. An automatic limit would throw speech away.
 Quitting or a crash may lose about the last second, and a power loss more (accepted). If the disk can't take the
@@ -292,6 +296,8 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_continue_adds_to_a_
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_discarding_deletes_the_recording_from_disk,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_new_dictation_leaves_a_kept_recording_alone,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_press_on_one_recordings_bar_spares_the_next,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_the_kept_bar_acts_once,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_a_notice_spares_the_next_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_audio_waits_without_a_limit,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_buttons_wait_for_the_connection,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_start_offers_what_a_crash_cut_off,

@@ -9,6 +9,13 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-3J7J9, R-6V6DF) Another recording can take the first one's place between clicks. Only the first click
+  acts on a kept recording, so Discard can still act at once. The plan left out the live recording's own Send, so a
+  double-click on Continue can still reach it. Hide notice sits apart from Discard because it leaves the recording in
+  its session. This follows the council's recommendation in
+  `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and the maintainer's approval of the
+  `dictation-kept-recording-follow-ups` plan.
+
 - 2026-12-26 (R-PPJJJ, R-3J7J9) Choosing a microphone in Settings or the session bar can be about the next prompt. After
   a microphone problem, only the kept recording's own Mic menu or Continue starts recording again. This follows the
   council's recommendation in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and the maintainer's
