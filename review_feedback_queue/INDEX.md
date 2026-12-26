@@ -65,10 +65,6 @@ consequences.
   remove the files that the user attached to the session. Neither question says so, and for a managed checkout the
   Delete question adds "no files are deleted".
 
-- [`refused-sequence-typing-reaches-agent.md`](refused-sequence-typing-reaches-agent.md) — While a launch or host change
-  is under way the template sequence shortcut does nothing and says nothing, so the template name or number and Enter
-  typed next go to the agent in the open terminal.
-
 - [`stray-key-hands-sequence-to-agent.md`](stray-key-hands-sequence-to-agent.md) — In a template sequence, a keypad
   digit, an arrow or Shift+Backspace ends the sequence without a word; that key, the rest of the typing and Enter go to
   the agent in the open terminal.

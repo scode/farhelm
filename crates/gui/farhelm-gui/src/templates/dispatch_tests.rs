@@ -379,7 +379,7 @@ fn open_new(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
 /// The "never shown" mark must hold until the launch settles, since naming the session turns on it. Specified: with
 /// `go` marked, the chord sends one create on the default host (host1, `~`) with the template's command, opens no layer
 /// and leaves the launch marked as a quick launch never shown; a press while the create is out sends nothing more, and
-/// the sequence prefix arms nothing then (the old app refused it while a launch was pending); a create still out two
+/// the sequence prefix shows a refusal until Escape; a create still out two
 /// seconds later shows the launcher's progress pill, as any hidden launch does (R-E733N: "Once the launch request has
 /// waited about two seconds, a small pill at the bottom of the window shows"), since a quick launch is nothing but a
 /// launch whose launcher was never drawn; once the helm lists the new session and answers, the pill goes, and since the
@@ -417,9 +417,10 @@ fn the_chord_launches_the_marked_template_unseen(cx: &mut TestAppContext) {
     assert!(unseen(cx), "and left the mark alone");
     keys(cx, SEQUENCE_PREFIX_CHORD);
     assert!(
-        !cx.update(|_, cx| super::armed::is_armed(cx)),
-        "the prefix arms no sequence while the create is out"
+        label(cx, "sequence-pill").is_some_and(|text| text.contains("pending launch")),
+        "the prefix explains why it cannot launch"
     );
+    keys(cx, "escape");
     test_support::advance(cx, Duration::from_secs(2));
     let progress = label(cx, "launch-progress").expect("the progress pill shows");
     assert!(progress.starts_with("Launching on "), "{progress:?}");
@@ -1042,7 +1043,7 @@ fn a_woken_checkout_shortcut_returns_if_the_host_drops_out_during_preview(cx: &m
 /// preparation (the parity file's deviation "Hidden quick-launch preparation does not block the page"), so its entry
 /// must refuse rather than put Replace with's draft in the launcher the preparation holds. Specified: with session `a`
 /// listed, `partial` marked and the chord pressed, before the catalog read answers, New and Replace with of `a` refuse
-/// to open, a second chord opens nothing, and the prefix arms no sequence; after a key press, the read's answer opens
+/// to open, a second chord opens nothing, and the prefix captures the refused sequence. The read's answer opens
 /// nothing, sends no create, and the notice asks for more choices and offers the launcher. One catalog read was sent in all:
 /// a preparation draws nothing, and a second one would end like the first, so its read is the only sign of it.
 #[gpui::test]
@@ -1065,10 +1066,11 @@ fn presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule(
     assert!(!any_open(cx), "a second chord opened nothing");
     keys(cx, SEQUENCE_PREFIX_CHORD);
     assert!(
-        !cx.update(|_, cx| super::armed::is_armed(cx)),
-        "the prefix armed no sequence"
+        cx.update(|_, cx| super::armed::is_armed(cx)),
+        "even a hidden preparation must keep typing out of the session"
     );
-    keys(cx, "x");
+    keys(cx, "x enter");
+    assert!(!any_open(cx), "Enter did not try to resolve x");
     let catalog_reads = std::cell::Cell::new(0);
     let sent = answer_except(&mut helm, cx, |command| {
         if command.path.ends_with("launch-catalog") {
@@ -1281,6 +1283,61 @@ fn a_sequences_enter_launches_unseen(cx: &mut TestAppContext) {
     assert!(test_support::terminal_focused(main.cx) && !any_open(main.cx));
     let report = label(main.cx, "launch-started-report");
     assert_eq!(report.as_deref(), Some("Started “b”"));
+}
+
+/// A waiting agent may take Enter as permission. The prefix must protect the terminal even when the slot
+/// is busy, and freeing it halfway through a valid name must not turn the refusal into another launch.
+#[gpui::test]
+fn a_busy_prefix_keeps_the_name_and_terminator_out_of_the_terminal(cx: &mut TestAppContext) {
+    let snapshot = vec![
+        listing(&["a"], &[session("a")]),
+        fixture_hosts(&[0, 1]),
+        crate::session_list::tests::preferences(&["a"], Some("a")),
+        templates(Availability::Available),
+    ];
+    let mut main = test_support::open_main(cx, snapshot);
+    main.terminal_live();
+    keys(main.cx, &format!("{SEQUENCE_PREFIX_CHORD} g o enter"));
+    let [create]: [FakeCommand; 1] = creates(&mut main.helm, main.cx)
+        .try_into()
+        .expect("one create");
+    assert!(test_support::terminal_focused(main.cx));
+
+    keys(main.cx, &format!("{SEQUENCE_PREFIX_CHORD} g left o escape"));
+    crate::focus_tests::held(main.cx, "escape");
+    assert_eq!(main.program_input(), 0);
+    assert!(label(main.cx, "sequence-pill").is_none());
+    keys(main.cx, "x");
+    assert_eq!(main.program_input(), 1, "Escape restored normal typing");
+
+    keys(main.cx, &format!("{SEQUENCE_PREFIX_CHORD} g"));
+    launcher::launch_tests::created(&mut main.helm, main.cx, create.id, "b");
+    assert!(main.cx.update(|_, cx| launcher::entry::new_available(cx)));
+    assert!(
+        label(main.cx, "sequence-pill")
+            .is_some_and(|text| text.contains("Launch sequence unavailable"))
+    );
+    keys(main.cx, "o enter");
+    crate::focus_tests::held(main.cx, "enter");
+    assert_eq!(main.program_input(), 0, "no name, Enter or repeat escaped");
+    assert!(label(main.cx, "sequence-pill").is_none());
+    assert!(creates(&mut main.helm, main.cx).is_empty());
+    assert!(test_support::terminal_focused(main.cx) && !any_open(main.cx));
+}
+
+/// A host change takes precedence over a waiting New form. Restoring the form now could deliver the
+/// rest of the shortcut to it, so the refusal must take Enter and leave the draft behind its notice.
+#[gpui::test]
+fn a_busy_prefix_leaves_a_waiting_form_alone(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("go"));
+    launcher::entry_tests::a_new_form_waits(&mut helm, cx);
+    launcher::launch_tests::start_host_change(cx, launcher::launch_tests::HostChange::Probe);
+    keys(cx, SEQUENCE_PREFIX_CHORD);
+    assert!(label(cx, "sequence-pill").is_some_and(|text| text.contains("host change")));
+    keys(cx, "g o enter");
+    assert!(!any_open(cx));
+    assert!(cx.update(|_, cx| notices::waiting_launch(cx).is_some()));
+    assert!(label(cx, "sequence-pill").is_none());
 }
 
 /// Why this matters: the session a sequence launches opens with an offer to name it. The Enter that ended the sequence
