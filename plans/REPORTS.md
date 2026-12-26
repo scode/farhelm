@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`chat-answers-match-the-screen`](reports/chat-answers-match-the-screen.report.md) landed 2026-12-25 in #6168, #6169, #6170, #6171, #6172, #6173: Count permission answers and `/clear` in the Farhelm interface only for what was on screen, across reconnects and older saved sessions.
 - [`failed-restart-keeps-conversation`](reports/failed-restart-keeps-conversation.report.md) landed 2026-12-25 in #6140, #6154, #6163: Keep the conversation in the Farhelm interface when a Restart fails, and refuse a bulk Replace that would lose an unsaved one.
 - [`deletes-spare-what-you-use`](reports/deletes-spare-what-you-use.report.md) landed 2026-12-25 in #6164, #6165, #6166: Keep nested archives, nested checkouts and recipe base snapshots when something around them is deleted.
 - [`menus-act-on-what-you-chose`](reports/menus-act-on-what-you-chose.report.md) landed 2026-12-25 in #6175, #6176, #6177, #6178, #6179: Close a sidebar menu when its items change, act only on sessions still marked, and keep a waiting Replace with… form for its own session.
