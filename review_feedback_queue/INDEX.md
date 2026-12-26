@@ -2062,14 +2062,6 @@ consequences.
   and name no way out. A detach that ends a live attachment, such as one that warns of lost input, still shows no
   reason.
 
-- [`transfer-redirect-test-lacks-location.md`](transfer-redirect-test-lacks-location.md) — Test gap:
-  `a_refusal_carries_the_helms_status_and_words` (`transfers/tests.rs:459`) answers 302 without a Location header, so it
-  would pass even if transfers followed redirects.
-
-- [`export-write-failure-cleanup-untested.md`](export-write-failure-cleanup-untested.md) — Test gap: all three cases of
-  `a_failed_export_leaves_the_destination_alone` (`transfers/tests.rs:905`) fail before the file is created, so removing
-  the partial credential file (`R-BX66A`) is untested.
-
 - [`cut-short-copy-blames-helm.md`](cut-short-copy-blames-helm.md) — When a remote host drops while a file's contents
   are being copied, `read_capped` (`farhelm-helm-client/src/transfers.rs`) reports a lost connection to the helm, which
   is fine, instead of the host (`R-0GZCQ`).

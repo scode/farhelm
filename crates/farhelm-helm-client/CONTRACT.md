@@ -175,6 +175,7 @@ reported, with the user's version consent (R-D49ES).
 
 enforced_by: test:crates/farhelm-helm-client/src/transfers/tests.rs::an_export_is_written_whole_and_private,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_failed_export_leaves_the_destination_alone,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::an_export_that_cannot_be_put_in_place_leaves_nothing_behind,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::paths_that_are_not_utf8_are_refused_before_any_request,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_bundle_over_the_cap_is_refused_before_sending,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::inspect_and_import_send_the_file_with_the_confirmed_digest,
