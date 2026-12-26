@@ -5362,6 +5362,141 @@ mod tests {
         );
     }
 
+    /// Add host and Re-run must both leave a newer installation alone. An
+    /// older program on PATH can hide it, and the newer version can arrive
+    /// after planning, while the question is on screen.
+    #[farhelm_testtrace::test]
+    async fn setup_refuses_a_stopped_host_with_a_newer_farhelm() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let service = service(&harness, backend.clone(), root.path());
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+        *backend.installed.lock().unwrap() = Ok(Some("1.0.0"));
+        let replaced = root.path().join("lib/farhelm");
+        let check = |message: &str| {
+            for expected in [
+                "Setup",
+                "3.0.0",
+                "2.0.0",
+                "Update Farhelm on this computer first",
+            ] {
+                assert!(message.contains(expected), "{message}");
+            }
+            assert!(backend.operations.lock().unwrap().is_empty());
+        };
+
+        // The failed confirmation itself leaves the entry that offers Re-run.
+        let mut failed_host = None;
+        for _ in 0..2 {
+            let destination = "stopped.example";
+            let request = || match failed_host {
+                None => new_entry_probe(destination, None),
+                Some(host) => ProbeRequest {
+                    target: ProbeDestination::SshHost {
+                        host,
+                        destination: destination.into(),
+                    },
+                    ..known_ssh_probe(destination)
+                },
+            };
+            *backend.installed_at.lock().unwrap() = Some((replaced.clone(), "3.0.0"));
+            let error = service.probe(request()).await.unwrap_err();
+            let Some(ProvisioningRequestError::Refused(message)) = error.downcast_ref() else {
+                panic!("expected an ordinary setup refusal: {error:#}");
+            };
+            check(message);
+            assert!(service.memory.lock().await.plans.is_empty());
+
+            *backend.installed_at.lock().unwrap() = None;
+            let response = service.probe(request()).await.unwrap();
+            let ProbeResponse::Provisionable { plan, probe_id, .. } = response else {
+                panic!("expected setup over an older version: {response:?}");
+            };
+            assert_eq!(plan.farhelm_path, replaced);
+            *backend.installed_at.lock().unwrap() = Some((replaced.clone(), "3.0.0"));
+            let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
+            if let Some(host) = failed_host {
+                assert_eq!(accepted.host_id, host);
+            }
+            let view = wait_finished(&service, accepted.host_id).await;
+            assert_eq!(view.status, RunStatus::Failed);
+            check(&view.message.unwrap());
+            failed_host = Some(accepted.host_id);
+        }
+    }
+
+    /// A broken connection tells us nothing about the installed version.
+    /// Setup must stop before offering a plan or acting on a confirmed one,
+    /// even when the host had no Farhelm at planning time.
+    #[farhelm_testtrace::test]
+    async fn setup_stops_when_the_version_check_loses_its_connection() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let service = service(&harness, backend.clone(), root.path());
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+        let request = || new_entry_probe("stopped.example", None);
+        *backend.installed.lock().unwrap() = Err("connection closed");
+        let error = service.probe(request()).await.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("connection closed"),
+            "{error:#}"
+        );
+        assert!(service.memory.lock().await.plans.is_empty());
+        assert!(backend.operations.lock().unwrap().is_empty());
+
+        *backend.installed.lock().unwrap() = Ok(None);
+        let response = service.probe(request()).await.unwrap();
+        let ProbeResponse::Provisionable { probe_id, .. } = response else {
+            panic!("expected setup: {response:?}");
+        };
+        *backend.installed.lock().unwrap() = Err("connection closed");
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
+        let view = wait_finished(&service, accepted.host_id).await;
+        assert_eq!(view.status, RunStatus::Failed);
+        let message = view.message.unwrap_or_default();
+        assert!(message.contains("connection closed"), "{message}");
+        assert!(backend.operations.lock().unwrap().is_empty());
+    }
+
+    /// Setup can install on a fresh host or replace a program with an
+    /// unreadable version. A development helm sorts below every release,
+    /// so it must also be able to install over a known release.
+    #[farhelm_testtrace::test]
+    async fn setup_goes_ahead_without_a_comparable_installed_version() {
+        for (installed, helm) in [
+            (None, "2.0.0"),
+            (Some("unreadable"), "2.0.0"),
+            (Some("3.0.0"), "0.0.0-unreleased"),
+        ] {
+            let harness = harness().await;
+            let root = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::absent(root.path().to_path_buf());
+            *backend.installed.lock().unwrap() = Ok(installed);
+            let service = service(&harness, backend.clone(), root.path());
+            *service.helm_build_override.lock().unwrap() = Some(helm.into());
+            let response = service
+                .probe(new_entry_probe("fresh.example", None))
+                .await
+                .unwrap();
+            let ProbeResponse::Provisionable { probe_id, .. } = response else {
+                panic!("expected setup: {response:?}");
+            };
+            let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
+            let view = wait_finished(&service, accepted.host_id).await;
+            assert_eq!(view.status, RunStatus::Completed, "{:?}", view.message);
+            assert!(
+                backend
+                    .operations
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|op| op == "install-farhelm")
+            );
+        }
+    }
+
     /// Update refuses a host where nothing answers but a newer farhelm is
     /// installed, when planning and again when confirming.
     ///
@@ -7150,13 +7285,16 @@ mod tests {
     }
 
     /// Confirmation closes the absence race: a supervisor that starts after
-    /// planning is registered and used as-is without any plan action.
+    /// planning is registered and used as-is without any plan action. Even
+    /// a newer release is usable, since there is no install to refuse, both
+    /// here and when the same supervisor answers a later discovery.
     #[farhelm_testtrace::test]
     async fn confirmed_add_reprobes_and_uses_a_new_supervisor_as_is() {
         let harness = harness().await;
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
         let response = service
             .probe(ProbeRequest {
                 target: ProbeDestination::Ssh {
@@ -7172,13 +7310,15 @@ mod tests {
         let ProbeResponse::Provisionable { probe_id, .. } = response else {
             panic!("initial absence must return a plan")
         };
-        *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::Supervisor {
+        let running = || ProbeObservation::Supervisor {
             database_schema: None,
-            build_version: "late-build".to_string(),
+            build_version: "3.0.0".to_string(),
             host_identity: Some("late-identity".to_string()),
             dial_farhelm: root.path().join("late/farhelm"),
             dial_state_dir: Some(root.path().join("late/state")),
-        }));
+        };
+        *backend.installed.lock().unwrap() = Ok(Some("3.0.0"));
+        *backend.probe.lock().unwrap() = Some(Ok(running()));
         let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         let view = wait_finished(&service, accepted.host_id).await;
         assert_eq!(view.status, RunStatus::Completed);
@@ -7194,6 +7334,15 @@ mod tests {
             row.remote_farhelm.as_deref(),
             Some(root.path().join("late/farhelm").to_str().unwrap())
         );
+        *backend.probe.lock().unwrap() = Some(Ok(running()));
+        let response = service
+            .probe(known_ssh_probe("race.example"))
+            .await
+            .unwrap();
+        assert!(
+            matches!(response, ProbeResponse::Discovered { host_id, .. } if host_id == accepted.host_id)
+        );
+        assert!(backend.operations.lock().unwrap().is_empty());
     }
 
     /// While a run gets its files, the step that needs them shows as running,

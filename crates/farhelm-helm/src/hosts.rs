@@ -249,15 +249,12 @@ fn release_order(peer: &str, ours: &str) -> Option<std::cmp::Ordering> {
 /// One more case reads as unknown here: `ours` being a development build
 /// ([`is_development_build`]). It sorts below every release, so taken
 /// literally every released host would be "too new" for a development helm
-/// and Update would refuse them all; a development build has no place in
-/// the release order to compare from.
+/// and the helm would refuse Setup and Update on stopped hosts. A development
+/// build has no place in the release order to compare from.
 ///
-/// Shared with provisioning, which refuses to Update a host whose build is
-/// newer than this helm's: an Update installs this helm's own build, so on
-/// such a host it would be a downgrade, and an older supervisor refuses a
-/// newer database schema and leaves the host unreachable. Also exported for
-/// the desktop app's updater, which asks whether a released or installed
-/// version is newer than the one running.
+/// Setup and Update use this to avoid a downgrade that could leave
+/// the host unreachable (R-V0PFN, R-K25S1). The desktop app also uses
+/// it to compare a released or installed version with the one running.
 pub fn build_is_newer(peer: &str, ours: &str) -> bool {
     !is_development_build(ours) && release_order(peer, ours) == Some(std::cmp::Ordering::Greater)
 }

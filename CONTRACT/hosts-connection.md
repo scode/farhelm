@@ -617,8 +617,8 @@ the host itself, or the user changes the entry's connection settings or adopts a
 
 When nothing answers on the host, Setup and Update are refused only while Hosts still shows Take over from an earlier
 answer. Otherwise they go ahead, even if the entry remembers another owner, for example after a restart or when that
-owner was last seen on another protocol version, because Take over needs the host to answer (accepted gap; for Update
-see also R-V0PFN).
+owner was last seen on another protocol version, because Take over needs the host to answer (accepted gap, see also
+R-V0PFN).
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_owned_elsewhere_host_refuses_setup_update_and_uninstall,
 test:crates/farhelm-helm/src/provisioning.rs::a_user_can_update_a_skewed_host_that_another_farhelm_manages,

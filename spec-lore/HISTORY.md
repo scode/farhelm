@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-V0PFN, R-QPEP8, R-HZP4G) The maintainer authorized the spec changes in
+  `host-setup-update-and-uninstall-follow-ups`. Add host and rerunning a failed setup now check the installed version
+  like Update when no supervisor answers. That check prevents a downgrade. It leaves the upgrade floor and the accepted
+  gap in checking ownership unchanged.
+
 - 2026-12-26 (R-3WY57): The maintainer chose to show the latest reply's age while it can still grow. A background tool
   could otherwise leave a progress report undated for minutes. More text resets the age of that block alone.
 

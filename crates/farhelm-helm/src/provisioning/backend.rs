@@ -646,8 +646,8 @@ pub(crate) trait ProvisioningBackend: Send + Sync {
     /// host where [`Self::probe`] found nothing answering (R-V0PFN).
     ///
     /// `None` when there is no program, or it doesn't answer as R-1ABB0
-    /// says. Update goes ahead on such a host (R-V0PFN), so that must not read
-    /// as a failure. A connection that failed, or a program that didn't answer
+    /// says. Setup and Update go ahead on such a host (R-V0PFN), so that must
+    /// not read as a failure. A connection that failed, or a program that didn't answer
     /// in time, is an error: neither says which version is installed. The
     /// default suits backends with no installed program to ask.
     async fn installed_version(
@@ -4846,7 +4846,7 @@ mod tests {
 
     /// The version a host's installed program reports, asked with the real
     /// script. Anything that can't be read as a version is `None`, which lets
-    /// Update go ahead (R-V0PFN).
+    /// Setup or Update go ahead (R-V0PFN).
     #[farhelm_testtrace::test]
     async fn installed_version_reads_the_real_program() {
         let control = control_root();
@@ -4895,7 +4895,7 @@ mod tests {
     }
 
     /// A connection that fails while the host is asked is an error, never "no
-    /// version", which would let Update go ahead unchecked.
+    /// version", which would let Setup or Update go ahead unchecked.
     ///
     /// Specified: SSH's own exit status 255 and a client ended by a signal
     /// both fail, the signal also when the host had already reported a
