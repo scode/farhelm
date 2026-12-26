@@ -1947,7 +1947,7 @@ impl ProviderUi {
 
 /// How a session's own environment is named where its host's name would be (R-9V9W1: "<recipe> sandbox", and R-G5AX6:
 /// "<recipe> container on <host>"): the old `target_label`. `place_name` is the helm's name for a container's place
-/// host, and a place the helm could not name reads "host <id>". Raw host text (the recipe and the place's name are the
+/// host, and a place the helm could not name reads "an unavailable host". Raw host text (the recipe and the name are the
 /// helm's), for the caller to escape. Decided here, over the place, so shared code names no provider.
 ///
 /// A target with no recipe chosen (an empty name, which the launcher's Runs on switch enters when the catalog offers
@@ -1961,11 +1961,37 @@ pub(crate) fn target_label(target: &LaunchTarget, place_name: Option<&str>) -> S
     };
     match target.place() {
         Place::TensorlakeAccount => named,
-        Place::PodmanHost(host) => {
-            let name = place_name.map_or_else(|| format!("host {host}"), str::to_owned);
-            format!("{named} on {name}")
+        Place::PodmanHost(_) => {
+            format!("{named} on {}", place_name.unwrap_or("an unavailable host"))
         }
     }
+}
+
+/// The recipe and the machine name each need their own direction isolate.
+/// A missing machine contributes only app words, even for a template whose
+/// stored place is the placeholder for a host the user must choose again.
+pub(crate) enum TargetRun {
+    Words(&'static str),
+    Host(String),
+}
+
+/// Keep the same boundaries in the Templates list and in sentences that
+/// have more text after the target, such as a host's resource suffix.
+fn target_runs(target: &LaunchTarget, place_name: Option<&str>) -> Vec<TargetRun> {
+    use TargetRun::{Host, Words};
+    let mut runs = Vec::new();
+    if !target.recipe().is_empty() {
+        runs.extend([Host(target.recipe().to_owned()), Words(" ")]);
+    }
+    runs.push(Words(ProviderUi(target.provider()).noun()));
+    match target.place() {
+        Place::TensorlakeAccount => {}
+        Place::PodmanHost(_) => match place_name {
+            Some(place) => runs.extend([Words(" on "), Host(place.to_owned())]),
+            None => runs.push(Words(" on an unavailable host")),
+        },
+    }
+    runs
 }
 
 /// The wording of [`target_label`] in a sentence. The recipe and the
@@ -1973,21 +1999,16 @@ pub(crate) fn target_label(target: &LaunchTarget, place_name: Option<&str>) -> S
 /// a right-to-left name from reordering the provider's words or the
 /// resource suffix that follows them in Hosts.
 pub(crate) fn target_sentence(
-    mut line: HostSentence,
+    line: HostSentence,
     target: &LaunchTarget,
     place_name: Option<&str>,
 ) -> HostSentence {
-    if !target.recipe().is_empty() {
-        line = line.host(&HostText::from_host(target.recipe())).text(" ");
-    }
-    line = line.text(ProviderUi(target.provider()).noun());
-    match target.place() {
-        Place::TensorlakeAccount => line,
-        Place::PodmanHost(id) => match place_name {
-            Some(place) => line.text(" on ").host(&HostText::from_host(place)),
-            None => line.text(format!(" on host {id}")),
-        },
-    }
+    target_runs(target, place_name)
+        .into_iter()
+        .fold(line, |line, run| match run {
+            TargetRun::Words(words) => line.text(words),
+            TargetRun::Host(value) => line.host(&HostText::from_host(value)),
+        })
 }
 
 /// Settings and Search name the providers covered by the same idle timer. The picker also needs short help
@@ -2128,16 +2149,31 @@ pub(crate) fn recipe_edit_help(base: &RecipeBase) -> String {
     )
 }
 
-/// What the launcher's footer and progress pill name a new environment by: [`target_label`], with a container host
-/// named as everywhere else ([`display_name`]) from the pushed hosts list, or "host <id>" once the registry no longer
-/// lists it. The recipe and the host's name are host values, so the whole label is host text.
-pub(crate) fn launch_target_label(target: &LaunchTarget, hosts: &[HostView]) -> HostText {
-    let place_name = target
+/// Resolve the place through the current registry so a renamed host reads
+/// the same way in a saved template as it does in the launcher.
+fn place_name<'a>(
+    target: &LaunchTarget,
+    mut hosts: impl Iterator<Item = &'a HostView>,
+) -> Option<HostText> {
+    target
         .place()
         .container_host()
-        .and_then(|id| hosts.iter().find(|host| host.id == id))
-        .map(|host| display_name(host).raw().to_owned());
-    HostText::from_host(target_label(target, place_name.as_deref()))
+        .and_then(|id| hosts.find(|host| host.id == id))
+        .map(display_name)
+}
+
+/// A template holds only the place ID. Resolve it at draw time and keep
+/// the names apart from the words the summary supplies.
+pub(crate) fn launch_target_runs(target: &LaunchTarget, hosts: &[&HostView]) -> Vec<TargetRun> {
+    let name = place_name(target, hosts.iter().copied());
+    target_runs(target, name.as_ref().map(HostText::raw))
+}
+
+/// The launcher's footer and progress pill use a single host-text label.
+/// A container host the registry no longer lists reads "an unavailable host".
+pub(crate) fn launch_target_label(target: &LaunchTarget, hosts: &[HostView]) -> HostText {
+    let name = place_name(target, hosts.iter());
+    HostText::from_host(target_label(target, name.as_ref().map(HostText::raw)))
 }
 
 /// The Runs on switch's environment segments, in the old switch's order (after Existing host).

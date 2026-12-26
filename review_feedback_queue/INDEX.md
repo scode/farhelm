@@ -2032,9 +2032,9 @@ consequences.
   a host but can no longer save or read its session list, the host stays green and "Connected" and its sessions keep old
   statuses, with the reason only in Hosts details.
 
-- [`adopt-breaks-templates-and-recents.md`](adopt-breaks-templates-and-recents.md) — After Adopt, launch templates that
-  name the host are refused with "names an install no host here has", although the same host is listed and connected,
-  and its recent folders and setups are gone; no text warned of either.
+- [`adopt-breaks-templates-and-recents.md`](adopt-breaks-templates-and-recents.md) — After Adopt, templates for sessions
+  directly on the host are refused with "names an install no host here has", although the same host is listed and
+  connected. Its recent folders and setups are gone too. Neither effect was disclosed.
 
 - [`duplicate-advice-omits-removing-this-entry.md`](duplicate-advice-omits-removing-this-entry.md) — When two entries
   reach one machine, the red duplicate row tells the user to remove the other, working entry or change this address; it

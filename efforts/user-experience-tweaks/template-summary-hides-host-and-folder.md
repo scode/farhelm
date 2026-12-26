@@ -18,7 +18,7 @@ give no reason for the host or the folder.
 
 Fix: show the folder, or the GitHub repository, and the host's name when Farhelm still knows that host, placed early
 enough to survive truncation. A template stores its host by installation identity, so the name has to be looked up in
-the current host list. `container-template-summary-shows-host-number.md` needs the same lookup.
+the current host list. `summary::parts` already receives that list.
 
 Confidence: confirmed from source, not run. Suggested bucket: other; the template's name often helps and the editor has
 the values. Possible cover: none found.

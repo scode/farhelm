@@ -97,7 +97,7 @@ fn rows_match_a_lowercased_substring_in_order_with_summaries_and_shortcuts(
         destination: Some(TemplateDestination::Folder("/srv/partial".into())),
         ..TemplateFields::default()
     };
-    assert_eq!(rows[1].summary, summary::parts(&partial));
+    assert_eq!(rows[1].summary, summary::parts(&partial, &[]));
     assert_eq!((rows[1].marked, rows[1].key), (false, Some("3")));
     assert_eq!((rows[0].marked, rows[0].key), (true, None));
 }

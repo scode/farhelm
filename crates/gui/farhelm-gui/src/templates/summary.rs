@@ -17,10 +17,12 @@
 //! summary the same way rather than each keeping a copy.
 
 use farhelm_proto::launcher::{LauncherKind, TemplateFields};
+use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{LaunchEffortValue, LaunchHarness, LaunchPermission};
 
 use gpui::{Div, ElementId, ParentElement as _, Styled as _, div};
 
+use crate::environment_ui::{TargetRun, launch_target_runs};
 use crate::host_text::{HostSentence, HostText};
 use crate::launcher::draft::harness_label;
 use crate::permission::words::{effort_label, guarded_mode_name, permission_display};
@@ -30,7 +32,7 @@ use crate::permission::words::{effort_label, guarded_mode_name, permission_displ
 pub enum Part {
     /// The app's own words.
     Words(String),
-    /// A value from the template, drawn as host text in the interface face.
+    /// A value from the template or host registry, drawn as host text in the interface face.
     Host(String),
     /// A value from the template that is shell words (custom permission flags, a wrapper prefix), drawn as host text
     /// in the monospace face.
@@ -62,7 +64,8 @@ pub(crate) fn line(id: impl Into<ElementId>, parts: &[Part]) -> Div {
 /// permissions, custom words, wrapper prefix, command, retired container, YOLO, resume command, placement, destination,
 /// session name. An unavailable permission comes first so the row can show it even when the rest is clipped. A
 /// template that sets nothing says "Sets nothing yet". Applying a template ignores retired workspace trust.
-pub fn parts(fields: &TemplateFields) -> Vec<Part> {
+/// Pass the current hosts so an alias edit changes the destination and a missing host reads as unavailable.
+pub fn parts(fields: &TemplateFields, hosts: &[&HostView]) -> Vec<Part> {
     let mut summary = Summary::default();
     let unavailable = unavailable_permission_label(fields.agent, fields.permissions.flatten());
     if let Some(label) = &unavailable {
@@ -135,14 +138,18 @@ pub fn parts(fields: &TemplateFields) -> Vec<Part> {
         Some(None) => summary.words("Resume default"),
         None => {}
     }
-    // A recipe-and-place target reads as the environment it makes ("New web container on host 1", "New dev sandbox"),
-    // in the launcher's words for it. The old summary passed no hosts, so a container's place is named by its id rather
-    // than the host's name, and a summary never changes with the host list.
+    // Resolve names and provider wording together in environment_ui (R-48XTJ, R-C2J4H).
     if let Some(target) = &fields.target {
-        summary.field(vec![
-            Part::Words("New ".to_owned()),
-            Part::Host(crate::environment_ui::target_label(target, None)),
-        ]);
+        let mut runs = vec![Part::Words("New ".to_owned())];
+        runs.extend(
+            launch_target_runs(target, hosts)
+                .into_iter()
+                .map(|run| match run {
+                    TargetRun::Words(words) => Part::Words(words.to_owned()),
+                    TargetRun::Host(value) => Part::Host(value),
+                }),
+        );
+        summary.field(runs);
     }
     if let Some(recipe) = &fields.recipe {
         summary.field(vec![
@@ -168,7 +175,7 @@ pub fn parts(fields: &TemplateFields) -> Vec<Part> {
 /// [`parts`] so the values go through host text.
 #[cfg(test)]
 pub fn plain(fields: &TemplateFields) -> String {
-    parts(fields)
+    parts(fields, &[])
         .into_iter()
         .map(|part| match part {
             Part::Words(text) | Part::Host(text) | Part::Mono(text) => text,

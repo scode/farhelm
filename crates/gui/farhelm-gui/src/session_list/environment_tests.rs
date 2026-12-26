@@ -2481,6 +2481,7 @@ fn only_conclusive_fresh_statuses_let_suspend_go_ahead() {
 /// The same suspension reaches Hosts and the session card. Only the recorded completion establishes a cause.
 /// A legacy timestamp still dates the suspension, whereas a provider observation dates only its discovery.
 /// Keep Resume failures first and mention only the disconnected timeout applicable to this host.
+/// A missing container host must read as unavailable wherever the session is named.
 #[test]
 fn the_suspended_detail_and_the_names_are_the_providers() {
     use farhelm_proto::SuspendCause;
@@ -2559,7 +2560,10 @@ fn the_suspended_detail_and_the_names_are_the_providers() {
         target_label(&container, Some("Build machine")),
         "dev container on Build machine"
     );
-    assert_eq!(target_label(&container, None), "dev container on host 7");
+    assert_eq!(
+        target_label(&container, None),
+        "dev container on an unavailable host"
+    );
 }
 
 /// Both timers default to 30 minutes. The host picker must explain which one Settings can change

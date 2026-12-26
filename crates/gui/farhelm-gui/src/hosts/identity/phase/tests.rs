@@ -410,7 +410,8 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             (
                 Kind::Remedy,
                 "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets \
-                 this host's permissions to ask and clears its saved credentials and configured outbound tunnels."
+                 this host's permissions to ask, clears its saved credentials, configured outbound tunnels, \
+                 and recent container setups, and disables container templates that use it."
                     .to_owned()
             ),
         ]
@@ -635,6 +636,7 @@ fn a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten() {
 /// which still names the other entry. None of these mentions an SSH destination, credentials or tunnels. An SSH host's
 /// own words, which do, are [`phases_that_wait_for_a_person_say_what_to_do`]'s and
 /// [`a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten`]'s.
+/// Of the four kinds here only this computer can hold containers, so only it gets that warning.
 #[test]
 fn identity_advice_names_only_what_the_kind_of_host_has() {
     let forgettable = aliased(host(3, "ssh", connected()), "gpu-1", "dev@gpu-1.invalid");
@@ -717,15 +719,20 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
             assert_eq!(advice(kind, state), Some(words), "{kind}");
         }
     }
-    for kind in ["local", "future-kind"] {
+    for (kind, warning) in [
+        (
+            "local",
+            "Choose Adopt from this host's menu if you expected this change. Adopting resets this host's \
+             permissions to ask, clears its recent container setups, and disables container templates that use it.",
+        ),
+        (
+            "future-kind",
+            "Choose Adopt from this host's menu if you expected this change. Adopting resets this host's \
+             permissions to ask.",
+        ),
+    ] {
         let expected = [
-            (
-                changed(),
-                Some(
-                    "Choose Adopt from this host's menu if you expected this change. Adopting resets this host's \
-                     permissions to ask.",
-                ),
-            ),
+            (changed(), Some(warning)),
             (
                 missing(),
                 Some(

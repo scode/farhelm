@@ -29,10 +29,9 @@ the module docs at 9-14 say "No question. Neither asks first".
 
 `adopt_identity` (`crates/farhelm-helm/src/store.rs:10206-10307`) resets the permissions, the credential choices and the
 tunnels (10266-10275), deletes every cached session row of the host (10276) and purges its launch, folder and create
-history (10282-10299), all in one transaction. Since pull request 6156 it also takes the host out of the container
-templates that name it and forgets its recent container setups, and the texts don't say that either. The website's
-`website/src/content/docs/docs/using/manage-hosts.mdx`, "Host settings", has the same omission, while its text about
-Remove does mention the last-known sessions. Removing a host asks by default.
+history (10282-10299), all in one transaction. The website's `website/src/content/docs/docs/using/manage-hosts.mdx`,
+"Host settings", also omits the sessions, while its text about Remove does mention the last-known sessions. Removing a
+host asks by default.
 
 Fix: ask before adopting, starting on Cancel, and name what will go: the number of listed sessions, and the credentials,
 tunnels and permissions if any are set. Say when each choice is right: adopt after a reinstall, correct the address if

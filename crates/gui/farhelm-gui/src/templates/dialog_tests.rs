@@ -289,6 +289,45 @@ fn the_button_opens_the_list_of_names_and_summaries(cx: &mut TestAppContext) {
     );
 }
 
+/// The open dialog and the search shared by the switcher, Cmd+J and New must follow a push of
+/// the hosts alone. A template names the place by ID, so saving a new alias never edits the template.
+#[gpui::test]
+fn container_template_summaries_follow_a_host_rename(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{aliased, connected, host, hosts};
+    use farhelm_proto::{LaunchTarget, Place};
+
+    let saved = template(
+        "build",
+        TemplateFields {
+            target: Some(LaunchTarget::Environment {
+                recipe: "web".into(),
+                place: Place::PodmanHost(2),
+            }),
+            ..TemplateFields::default()
+        },
+    );
+    let registry = |name| hosts(&[aliased(host(2, "ssh", connected()), name, "build.invalid")]);
+    let (mut helm, cx) = open_header_with(cx, &[saved], None, vec![registry("old")]);
+    click(cx, "templates-button");
+    let check = |cx: &mut VisualTestContext, alias: &str| {
+        assert_eq!(
+            test_support::label(cx, "template-summary-build"),
+            Some(format!("New web container on {alias}"))
+        );
+        let rows = cx
+            .update(|_, cx| super::rows::rows("build", cx))
+            .expect("template rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].summary.last(),
+            Some(&super::summary::Part::Host(alias.into()))
+        );
+    };
+    check(cx, "old");
+    push_state(&mut helm, cx, registry("new"));
+    check(cx, "new");
+}
+
 /// The list draws from the store, so a template saved anywhere (another editor, an agent, the command line) shows up
 /// in an open dialog at once, and the count follows; nothing in the dialog holds a copy that could go stale.
 #[gpui::test]
