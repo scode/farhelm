@@ -916,24 +916,6 @@
   the legacy clone test. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## trailing-r-w310d-lists-duplicate-outside-editor.md
-
-- Outcome: `fix spec`
-- Assessment: The written rule for where the keyboard goes after Keep editing lists the Duplicate button among the
-  controls outside the editor, but it is inside it. Someone following the rule could change behavior that is right
-  today. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. CONTRACT/templates.md:394
-  (R-W310D) gives "New, Duplicate, or Close" as examples. Duplicate is in the editor's footer in templates/editor.rs,
-  and leave_tests.rs about 84-86 and 138-145, like R-1AB5B, expect focus to return to Duplicate. The qualifier "when
-  that click gave focus to a control outside the editor" softens the mistake but does not remove it. Bucket: `other`.
-  `other` fits: text only.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-W310D.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Remove
-  Duplicate from the examples. No code change.
-- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
-
 ## trailing-tunnel-consent-refusal-missing-aria-value.md
 
 - Outcome: `fix code`
