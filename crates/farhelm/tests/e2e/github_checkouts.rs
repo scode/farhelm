@@ -1412,6 +1412,111 @@ async fn post_exact_body(client: &reqwest::Client, base: &str, body: Vec<u8>) ->
         .expect("exact create body reached the helm")
 }
 
+/// Keep the create response out of the readiness check. A launch held at
+/// the cache lock already has a session and an allocated directory.
+async fn start_spare_launch(stack: &CheckoutStack, title: &str) -> SessionInfo {
+    let accepted = preview(stack, title).await;
+    let body = create_body(&stack.claim, &accepted, title, title, &Selector::Raw);
+    let _reply = send_unread_create(stack, &body).await;
+    await_server_session(stack, title).await
+}
+
+/// The shim must give up the whole spare before its fallback clone. Holding
+/// the cache lock keeps that clone and the worker behind the same observable
+/// boundary. Only the worker can then replace the spare and empty its trash,
+/// even after a clone failure or two launches sharing one attempt (R-348NA).
+#[farhelm_testtrace::test]
+async fn declined_spares_are_removed_after_concurrent_launches_and_failed_clones() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let stack = CheckoutStack::start_with_default_spares().await;
+    let state = stack.supervisor.state.path();
+    let namespace = stack.root_a.path().join(".farhelm-spares/acme");
+    let slot = namespace.join("bar");
+    let seed = start_spare_launch(&stack, "seed-spare").await;
+    await_prepared(&stack, &seed, &stack.hook_a(), 1).await;
+    let mut ready = await_ready_spare(&stack, &slot, 1).await;
+    let lock = std::fs::File::open(state.join("repo-cache/acme/bar.lock")).unwrap();
+
+    for fail_clone in [true, false] {
+        // A spare with alternates must be declined before fetching. Keep
+        // its Git directory open so reuse of its inode can't fool the test.
+        let alternates = slot.join(".git/objects/info/alternates");
+        std::fs::write(&alternates, "unexpected\n").unwrap();
+        assert!(alternates.metadata().unwrap().len() > 0);
+        assert_eq!(directory_names(&namespace), ["bar"]);
+        // Publication can precede the previous attempt's final cleanup,
+        // which briefly takes this same lock.
+        wait_for_listing_with(
+            || async { Ok(lock.try_lock()) },
+            REAL_STACK_SETTLE.as_secs(),
+            "fixture acquired the published spare's cache lock",
+            Result::is_ok,
+        )
+        .await
+        .unwrap();
+        let launch = start_spare_launch(
+            &stack,
+            if fail_clone {
+                "failed-clone"
+            } else {
+                "first-clone"
+            },
+        )
+        .await;
+        let names = wait_for_listing_with(
+            || async { Ok(directory_names(&namespace)) },
+            REAL_STACK_SETTLE.as_secs(),
+            "the declined spare enters private trash before cloning",
+            |names| names.len() == 1 && names[0].starts_with(".bar:trash-"),
+        )
+        .await;
+        let original = ready.metadata().unwrap().ino();
+        let trashed = namespace.join(&names[0]).join(".git");
+        assert_eq!(trashed.metadata().unwrap().ino(), original);
+        assert!(directory_names(Path::new(&launch.cwd)).is_empty());
+        if fail_clone {
+            // Make Git refuse this clone only. The worker must still wake
+            // for the failed stage and be able to clone a replacement.
+            let blocker = Path::new(&launch.cwd).join("block-clone");
+            std::fs::write(&blocker, "keep").unwrap();
+            assert!(blocker.is_file());
+            lock.unlock().unwrap();
+            let client = supervisor_client(state).await;
+            let id = bare_session_id(&launch.id);
+            wait_for_listing_with(
+                || async { Ok(client.list_sessions().await?.sessions) },
+                REAL_STACK_SETTLE.as_secs(),
+                "ordinary clone failed after the spare was declined",
+                |rows| {
+                    rows.iter().any(|row| {
+                        row.id == id
+                            && matches!(
+                                &row.status, farhelm_proto::SessionStatus::Error { detail, .. }
+                                    if detail.contains("clone exited with status")
+                            )
+                    })
+                },
+            )
+            .await;
+            assert_eq!(std::fs::read_to_string(blocker).unwrap(), "keep");
+        } else {
+            let other = start_spare_launch(&stack, "second-clone").await;
+            assert_ne!(launch.cwd, other.cwd);
+            assert!(directory_names(Path::new(&other.cwd)).is_empty());
+            assert_eq!(trashed.metadata().unwrap().ino(), original);
+            lock.unlock().unwrap();
+            for session in [&launch, &other] {
+                wait_for_agent_ready_at(state, &bare_session_id(&session.id)).await;
+                stack.git.assert_clone(&session.cwd);
+            }
+        }
+        ready = await_ready_spare(&stack, &slot, if fail_clone { 1 } else { 3 }).await;
+        assert_ne!(ready.metadata().unwrap().ino(), original);
+        assert_eq!(directory_names(&namespace), ["bar"]);
+    }
+}
+
 /// The diagnostic proves the exact raw writer reaches a successful real clone
 /// and that the accepted repository reaches the helm-wide launcher history.
 ///

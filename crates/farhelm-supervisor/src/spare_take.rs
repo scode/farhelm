@@ -2,8 +2,11 @@
 //!
 //! Before the first moved entry, structural uncertainty means ordinary clone,
 //! and so do files in the spare that the update would overwrite (R-9ZF76).
-//! Fetch errors and every error after that boundary instead retain evidence and
-//! fail preparation. The supervisor alone removes abandoned claimed trees.
+//! A failed fetch still fails preparation. In either case the shim can hand
+//! the unused claim to the supervisor by renaming it to private trash. Once
+//! a move may have succeeded, an error fails preparation with no rollback
+//! or ordinary clone. Any remaining claim stays for startup. Only the
+//! supervisor ever removes a tree (R-R11AS).
 
 use super::{
     CheckoutPreparation, LaunchSpec, NO_AUTO_GIT_CLEANUP, git_preparation_command,
@@ -11,10 +14,12 @@ use super::{
 };
 use crate::bounded_command::{Ended, GroupChild, OutputCaps};
 use crate::checkout_trash::{entry_metadata, open_child_dir};
+use crate::spare_checkouts::trash_name;
 use crate::working_copies::{SPARE_DIR_NAME, rename_at_noreplace};
 use anyhow::{Context, bail};
 use std::ffi::{CStr, CString};
 use std::fs::{self, File};
+use std::io::Write as _;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -52,27 +57,37 @@ pub(super) fn take(
     if !preparation.keep_spare {
         return Ok(false);
     }
+    let run = || {
+        take_with_rename(
+            spec,
+            preparation,
+            status,
+            &mut rename_at_noreplace,
+            trash_name,
+        )
+    };
     // The real shim has no runtime, but async callers/tests may reach this
     // synchronous boundary. Enter the private query reactor on another thread
     // only in that case, rather than nesting Tokio and panicking.
     if tokio::runtime::Handle::try_current().is_ok() {
         return std::thread::scope(|scope| {
             scope
-                .spawn(|| take_with_rename(spec, preparation, status, &mut rename_at_noreplace))
+                .spawn(run)
                 .join()
                 .map_err(|_| "spare inspection thread panicked".to_string())?
         });
     }
-    take_with_rename(spec, preparation, status, &mut rename_at_noreplace)
+    run()
 }
 
-/// Keep fault injection at the real rename boundary: once a rename succeeds
-/// there is no rollback or plain-clone fallback, even if a later rename fails.
+/// Only claiming and moving entries go through `rename`. A test can force a
+/// collision on the trash name without changing how those moves behave.
 pub(super) fn take_with_rename(
     spec: &LaunchSpec,
     preparation: &CheckoutPreparation,
     status: &Path,
     rename: &mut impl FnMut(RawFd, &CStr, RawFd, &CStr) -> std::io::Result<()>,
+    make_trash_name: impl FnOnce(&str) -> CString,
 ) -> Result<bool, String> {
     if !preparation.keep_spare {
         return Ok(false);
@@ -89,12 +104,64 @@ pub(super) fn take_with_rename(
     let Some(candidate) = Candidate::claim(spec, preparation, status, rename)? else {
         return Ok(false);
     };
-    let Some((remote, tracking)) = candidate.git_facts(&query, &preparation.clone_url) else {
-        return Ok(false);
+    let prepared = prepare_move(&candidate, &query, preparation);
+    let Ok(Some((tracking, entries))) = prepared else {
+        candidate.discard(make_trash_name);
+        return prepared.map(|_| false);
+    };
+
+    for (index, name) in entries.iter().enumerate() {
+        if let Err(error) = rename(
+            candidate.directory.as_raw_fd(),
+            name,
+            candidate.destination.as_raw_fd(),
+            name,
+        ) {
+            if index == 0 {
+                // A failed rename on a remote filesystem can have an
+                // ambiguous outcome. Clone is safe only if cwd stayed empty.
+                candidate.verify_destination(preparation).map_err(|e| {
+                    format!("prepared checkout move failed with uncertain destination: {e:#}")
+                })?;
+                candidate.discard(make_trash_name);
+                return Ok(false);
+            }
+            return Err(format!(
+                "moving prepared checkout entry after a partial move: {error}"
+            ));
+        }
+    }
+    rustix::fs::unlinkat(
+        &candidate.owner,
+        candidate.name.as_c_str(),
+        rustix::fs::AtFlags::REMOVEDIR,
+    )
+    .map_err(|e| format!("removing empty prepared checkout claim: {e}"))?;
+    let mut merge = git_preparation_command(spec);
+    merge
+        .current_dir(&preparation.cwd)
+        .args(NO_AUTO_GIT_CLEANUP)
+        // This step completes a clone, and an ordinary clone doesn't apply the
+        // user's `merge.verifySignatures`. Applying it here would fail the
+        // launch on an unsigned commit after the content has moved (R-N5ZT0).
+        .args(["merge", "--ff-only", "--no-verify-signatures", &tracking]);
+    run_preparation_child_process(&mut merge, "spare fast-forward")?;
+    Ok(true)
+}
+
+/// No entry moves here, so both a decline (`None`) and an error give up the
+/// whole claim for cleanup. Only a decline allows an ordinary clone.
+fn prepare_move(
+    candidate: &Candidate,
+    query: &Queries<'_>,
+    preparation: &CheckoutPreparation,
+) -> Result<Option<(String, Vec<CString>)>, String> {
+    let Some((remote, tracking)) = candidate.git_facts(query, &preparation.clone_url) else {
+        return Ok(None);
     };
 
     println!("Farhelm: updating a checkout prepared earlier from GitHub.");
-    let mut fetch = git_preparation_command(spec);
+    let mut fetch = git_preparation_command(query.spec);
     // Both update commands run while the user waits. Cache consolidation is
     // the later background attempt's job; taking a spare must not start it.
     fetch
@@ -135,7 +202,7 @@ pub(super) fn take_with_rename(
             .as_deref()
             != Some(tracking.as_str())
     {
-        return Ok(false);
+        return Ok(None);
     }
     // A rewound or rewritten upstream branch leaves the spare's commit off the
     // fetched history. The fast-forward after the move would then keep the
@@ -150,7 +217,7 @@ pub(super) fn take_with_rename(
         )
         .is_some_and(|output| output.status.success())
     {
-        return Ok(false);
+        return Ok(None);
     }
     // A Git hook may have changed or added files after the spare was cloned.
     // Where the update touches one of them, the fast-forward refuses, and it
@@ -178,58 +245,22 @@ pub(super) fn take_with_rename(
         )
         .is_some_and(|output| output.status.success())
     {
-        return Ok(false);
+        return Ok(None);
     }
     candidate
         .verify_destination(preparation)
         .map_err(|e| format!("spare destination: {e:#}"))?;
     let Ok(mut entries) = entries(&candidate.directory) else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(git_index) = entries.iter().position(|name| name.as_c_str() == c".git") else {
-        return Ok(false);
+        return Ok(None);
     };
     entries.swap(0, git_index);
     if candidate.preflight(&entries).is_err() {
-        return Ok(false);
+        return Ok(None);
     }
-
-    for (index, name) in entries.iter().enumerate() {
-        if let Err(error) = rename(
-            candidate.directory.as_raw_fd(),
-            name,
-            candidate.destination.as_raw_fd(),
-            name,
-        ) {
-            if index == 0 {
-                // A failed rename on a remote filesystem can have an
-                // ambiguous outcome. Clone is safe only if cwd stayed empty.
-                candidate.verify_destination(preparation).map_err(|e| {
-                    format!("prepared checkout move failed with uncertain destination: {e:#}")
-                })?;
-                return Ok(false);
-            }
-            return Err(format!(
-                "moving prepared checkout entry after a partial move: {error}"
-            ));
-        }
-    }
-    rustix::fs::unlinkat(
-        &candidate.owner,
-        candidate.name.as_c_str(),
-        rustix::fs::AtFlags::REMOVEDIR,
-    )
-    .map_err(|e| format!("removing empty prepared checkout claim: {e}"))?;
-    let mut merge = git_preparation_command(spec);
-    merge
-        .current_dir(&preparation.cwd)
-        .args(NO_AUTO_GIT_CLEANUP)
-        // This step completes a clone, and an ordinary clone doesn't apply the
-        // user's `merge.verifySignatures`. Applying it here would fail the
-        // launch on an unsigned commit after the content has moved (R-N5ZT0).
-        .args(["merge", "--ff-only", "--no-verify-signatures", &tracking]);
-    run_preparation_child_process(&mut merge, "spare fast-forward")?;
-    Ok(true)
+    Ok(Some((tracking, entries)))
 }
 
 /// The flag floor is not a product Git minimum. Unknown/vendor output that
@@ -318,6 +349,7 @@ impl<'a> Queries<'a> {
 /// Open handles retain the selected namespace and allocated destination across
 /// a possibly slow fetch. This object confers no recursive-delete authority.
 struct Candidate {
+    repo: String,
     owner: File,
     directory: File,
     destination: File,
@@ -328,7 +360,9 @@ struct Candidate {
 impl Candidate {
     /// Claim one existing ready slot in the canonical direct-parent root.
     /// Known unsafe destinations are required errors; unavailable spare
-    /// structure declines. Every outcome still precedes content movement.
+    /// structure declines. Only an opened directory qualifies for runtime
+    /// cleanup. In particular, if the rename succeeds on a plain file the
+    /// claim stays for startup (R-N9JB5).
     fn claim(
         spec: &LaunchSpec,
         preparation: &CheckoutPreparation,
@@ -409,6 +443,7 @@ impl Candidate {
                 .join(&repo.owner)
                 .join(std::ffi::OsStr::from_bytes(name.to_bytes()));
             Ok(Self {
+                repo: repo.name,
                 owner,
                 directory,
                 destination,
@@ -417,6 +452,19 @@ impl Candidate {
             })
         })();
         Ok(candidate.ok())
+    }
+
+    /// Runtime cleanup protects every claim (R-2RM31). Changing just its name
+    /// lets the worker remove this one without a liveness check. A failed
+    /// handoff must leave the launch's own outcome intact.
+    fn discard(&self, make_trash_name: impl FnOnce(&str) -> CString) {
+        let owner = self.owner.as_raw_fd();
+        if rename_at_noreplace(owner, &self.name, owner, &make_trash_name(&self.repo)).is_err() {
+            // The launch shim has no tracing subscriber. A closed stderr
+            // mustn't turn a cleanup warning into a launch failure.
+            let _ = std::io::stderr()
+                .write_all(b"Farhelm could not set the unused ready checkout aside for cleanup.\n");
+        }
     }
 
     /// Accept only a self-contained ordinary clone. Absolute worktree config,

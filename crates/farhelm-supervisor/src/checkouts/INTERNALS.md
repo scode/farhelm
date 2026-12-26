@@ -62,8 +62,10 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 - R-NG5F5: Repository-name validation excludes the colon, so private spare names cannot match another repository's ready
   slot.
 - R-NR0GV: Cleanup removes a ready slot only at its recorded identity, so cleanup alone never adopts a replaced spare.
-- R-N9JB5: A take renames whatever occupies the ready slot into its claim without reading the recovery record; startup
-  removes claims left after the clone stage.
+- R-N9JB5: A take renames whatever occupies the ready slot into its claim without reading the recovery record. On
+  refusal or failure before any move it tries to rename an opened claim to private trash for runtime cleanup. After a
+  failed first move this requires a confirmed empty destination. Startup removes claims still left after the clone
+  stage.
 - R-6CTF7: Cleanup renames its target to a fresh trash name, verifies it, then removes it with the archive's confined
   remover; never by pathname, across links or across mounts. Each removal emits one completion event (fields in detail).
 - R-VNXNX: The namespace is fsynced before the record forgets a removed ready identity or retires a location; a failed
@@ -322,9 +324,11 @@ enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::replaced_rea
 
 ### R-N9JB5: The take and claimed leftovers
 
-Beyond R-348NA: both follow from anything inside `.farhelm-spares` that Farhelm did not put there being out of band.
+Taking whatever occupies the slot and removing leftover claims (R-348NA) both follow from anything inside
+`.farhelm-spares` that Farhelm did not put there being out of band (R-AT4SS).
 
-enforced_by: review
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_plain_file_stays_claimed,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_deleted_branch_falls_back_to_real_clone, review
 
 ### R-6CTF7: Confined spare removal
 
@@ -533,10 +537,11 @@ test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_disabled_spare
 
 ### R-2RM31: Runtime discard
 
-Beyond R-348NA: runtime discard removes verified ready, building and trash objects (before building at a new root)
-through the same confined remover and namespace barrier.
+Runtime discard (R-348NA) removes verified ready objects its policy no longer keeps, and building and trash objects,
+through the same confined remover and namespace barrier. It leaves every claimed name for startup.
 
-enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::runtime_discard_keeps_all_claims_for_startup
+enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::runtime_discard_keeps_all_claims_for_startup,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::declined_spares_are_removed_after_concurrent_launches_and_failed_clones
 
 ### R-TTN2M: Identity before the building folder
 

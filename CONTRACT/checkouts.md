@@ -201,8 +201,10 @@ checkouts-trash part.
   that host; a create at another root discards the old root's spare first. When such a cleanup fails, the spare stays
   recorded for a later one.
 - R-DGW4M: Accepted creates and their retries keep their frozen spare and root choices.
-- R-348NA: Startup removes leftover building and claimed spare directories except claims in a live clone stage; spares
-  are evicted with their caches after more than 30 days unused.
+- R-348NA: A launch that declines an opened spare or fails to use it before moving anything tries to rename the claim to
+  private trash before going on. After a failed first move this requires a confirmed empty destination. Background
+  cleanup deletes it, normally right after the launch. Startup removes remaining building, trash and claimed spare
+  directories except claims in a live clone stage. Spares are evicted with their caches after more than 30 days unused.
 - R-RAE6N: Spare discard renames owned content to private trash names and uses identity-checked confined removal that
   never follows symlinks or crosses mounts; a copy it can't remove is retried later and stops neither the other cleanups
   nor the next spare (known gap: such copies can add up).
@@ -943,9 +945,19 @@ The frozen choices are the spare switch and the checkout root, whatever the curr
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_frozen_gate_replay_and_restart_keep_later_policy
 
-### R-348NA: Startup cleanup and eviction
+### R-348NA: Spare cleanup and eviction
+
+This covers the declines of R-KTMR7 and R-303V6 and a failed spare fetch (R-VVXAA). Git too old for a take (R-SKGAD)
+declines before claiming, so the spare stays ready. When the launch's background attempt merged into an earlier one
+(R-EXM5Q), the copy goes with the repository's next cleanup. The rename is best effort. If it fails, the launch is
+interrupted, the claim can't be opened as a folder or the destination is uncertain after a failed first move, the claim
+stays for startup.
 
 enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::live_claim_survives_but_dead_generation_is_cleaned,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::declined_spares_are_removed_after_concurrent_launches_and_failed_clones,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_trash_collision_keeps_claim_and_outcome,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_changed_destination_trashes_unused_claim,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_uncertain_first_move_keeps_claim,
 test:crates/farhelm-supervisor/src/spare_checkouts.rs::cache_eviction_and_spare_retention_share_the_same_observation
 
 ### R-RAE6N: Discarding a spare
@@ -1097,7 +1109,7 @@ review
 
 Anything in that container that Farhelm did not put there, including a spare or building folder removed and recreated,
 is out of band, and Farhelm may adopt it and delete it. For example, a launch can take a replaced spare as its own, and
-startup cleanup then deletes what the launch left behind. Everywhere else the guard applies as stated (R-469DZ).
+a later cleanup then deletes what the launch left behind. Everywhere else the guard applies as stated (R-469DZ).
 
 enforced_by: review
 
