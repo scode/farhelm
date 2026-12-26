@@ -77789,3 +77789,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rvururnsmrlw`, bookmark
   `plan/launcher-lists-stay-steady/04-switcher-fixes`,
   [#6563](https://github.com/scode/farhelm/pull/6563/changes).
+
+## switcher-template-highlight-moves-on-push.md
+
+- Outcome: `fix code`
+- Assessment: In the quick switcher you type tl: and move down to a template. If an agent adds or removes a template
+  just then, the highlight ends up on its neighbor, and Enter opens the New form filled from the wrong one. Nothing
+  starts until you press Launch. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  quick_switcher.rs: in the ordinary switcher the selection is a row position (`rows.selected(self.selected)`), and
+  `pick_selected` looks that position up in a freshly read template list. The Cmd+J list keeps the chosen name instead
+  (`chosen`, R-WN9TW). Clicks carry the name. Closing New undoes the result. Not verified: Not run. Bucket: `other`.
+  `other` is right: nothing launches by itself.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Remember the chosen template by name in tl: mode too, reusing what Cmd+J does. About 50 lines,
+  tests included.
+- Execution: Fixed as decided. Change `tzwzqxsxtwvo`, bookmark
+  `plan/launcher-lists-stay-steady/05-template-choice-by-name`,
+  [#6572](https://github.com/scode/farhelm/pull/6572/changes).

@@ -458,7 +458,7 @@ fn listed(cx: &mut VisualTestContext) -> (Vec<String>, Option<String>) {
             Read::Loading | Read::Failed(_) => unreachable!("only a loaded read has matches"),
         };
         let keys: Vec<String> = rows.matches.iter().map(|&index| key(index)).collect();
-        let selected = rows.selected(switcher.selected).map(|row| match row {
+        let selected = switcher.selection(&rows).map(|row| match row {
             Selected::Session(index) => key(index),
             Selected::New => NEW_ROW_ID.to_owned(),
             Selected::QuickLaunch => QUICK_ROW_ID.to_owned(),
@@ -1459,13 +1459,15 @@ fn launcher_name(cx: &mut VisualTestContext) -> Vec<String> {
         .collect()
 }
 
-/// Replace the open switcher's query with `text` and settle, for a query the test's keystrokes cannot type (spaces).
+/// Replace the open switcher's query with `text` and settle, for a query the test's keystrokes cannot type (spaces and
+/// capitals): the field's text set, then the edit the field reports for typing ([`QuickSwitcher::edited`]), since
+/// setting the text reports none.
 pub(super) fn set_query(cx: &mut VisualTestContext, text: &str) {
     let switcher = switcher(cx);
     cx.update(|window, cx| {
         switcher.update(cx, |switcher, cx| {
             switcher.input.set_text(text.to_owned(), window, cx);
-            cx.notify();
+            switcher.edited(cx);
         })
     });
     test_support::settle(cx);
