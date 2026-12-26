@@ -157,7 +157,7 @@ impl Drop for PodmanJobAdmission {
 /// sandbox question can be answered minutes after one committed. So they tell
 /// nobody to wait for an import that may be over. The maintainer chose them.
 pub(crate) const CONFIG_IMPORT_OVERLAP: &str =
-    "this overlapped with a configuration import; try again once the import has finished";
+    "This overlapped with a configuration import. Try again once the import has finished.";
 
 /// Admission can fail before any provider has seen the request.
 #[derive(Debug)]
