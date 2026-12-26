@@ -282,10 +282,6 @@ consequences.
   'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
   was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
 
-- [`cut-diff-shows-untouched-lines-changed.md`](cut-diff-shows-untouched-lines-changed.md) — `fit_body`
-  (`direct_agent/transcript.rs`) drops a tool call's parts past the 64th without saying so, and gives every diff the
-  same share, so in a call with many files a long diff is cut although the others leave room.
-
 - [`late-whole-environment-delete-failure-only-logged.md`](late-whole-environment-delete-failure-only-logged.md) — a
   whole sandbox or container Delete that fails after the 20-second bound, before the environment is sealed, goes only to
   `log_late_failure` (`sessions.rs:4059`), though the reply says the hosts list will show the result (accepted today by

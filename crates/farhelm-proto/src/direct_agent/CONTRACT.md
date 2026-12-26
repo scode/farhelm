@@ -17,7 +17,7 @@ reason = "R-5B6V2's detail states each accepted case in which lost output can gi
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "R-Q6JN1's summary names who may write a prompt's recording list, that the agent never gets it and what its absence means, beside the snapshot and prompt-bound terms of R-6A50T and R-7KWMV and who makes, returns and never sees a prompt's ID (R-QEZRK). R-MG4R6, R-6A50T, R-77XBE and R-7KWMV also cover form questions. With the other rule summaries it comes to about 3.5 KB, over the 2.5 KB cap"
+reason = "R-Q6JN1's summary names who may write a prompt's recording list, that the agent never gets it and what its absence means, beside the snapshot and prompt-bound terms of R-6A50T and R-7KWMV and who makes, returns and never sees a prompt's ID (R-QEZRK). R-MG4R6, R-6A50T, R-77XBE and R-7KWMV also cover form questions. R-BGGMT also says how a shortened diff is marked and counted. Together the summaries come to about 4.8 KB, over the 2.5 KB cap"
 +++
 
 # Direct-agent streams
@@ -56,10 +56,11 @@ than a grid is R-HJEGZ.
   pending or uncertainty change, live question, refusal, prompt record or save notice. Replay and adoption never date
   history (ordering in detail). Snapshot metadata supplies the current run's context reading (R-MG4R6) when available
   and space permits without displacing other data. Absence clears any prior reading, regardless of transcript history.
-- R-BGGMT: A viewer draws a diff as changed lines only; the supervisor drops only byte-identical surrounding lines so
+- R-BGGMT: A viewer draws a diff as changed lines only. The supervisor drops only byte-identical surrounding lines so
   both draw identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its
-  changed lines, saying so in the call's body; changing either side bumps the protocol unless every desktop at that
-  version still draws the same lines (detail).
+  changed lines, marking that diff `truncated` and giving the call the whole edit's line counts where it still knows
+  them. Changing the drawing, the counting or the reduction bumps the protocol unless every desktop at that version
+  still draws and counts the same lines (detail).
 - R-Q6JN1: A prompt can list the recordings Farhelm's dictation attached to it (which attachment, audio length, byte
   range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
   No list means the origin is unknown. Every field is bounded (detail).
@@ -406,28 +407,51 @@ permission request's diff without the lines around its change that are identical
 (`diff_as_drawn`), so a small edit to a large file fits the pending budget: every line that differs in any byte stays,
 as the agent wrote it. It keeps the identical lines the viewer's comparison needs to draw what the whole texts would
 draw, and one beside a pure insertion or deletion; a new file is sent whole. A diff in a tool call's own events is
-reduced the same way first. If it is still too long for its event (R-PS4ZX), the supervisor keeps the first changed
-lines of each side and leaves out the later ones, never the identical line beside a pure insertion or deletion, and a
-text part at the end of the call's body says that some of its changes are missing. So cutting never makes a line outside
-the changed region look like a change. Only a first line too long by itself is cut inside, with its own marker, and so
-is a long identical line kept beside an insertion or deletion, the same on both sides, so that it is still not drawn.
-Accepted gap: two first lines that are cut inside can come out the same, and then no change is drawn and only the text
-part tells of it. The reduction serves two ways of comparing lines, and which a viewer uses is its own behavior, not
-this rule: as written, line breaks included, as the desktop compares them, so a change of only a tab against spaces, a
-line ending or the final line break draws as a changed line; and as laid out (`layout_lines`), drawing such a change as
-none. The request carries such a change either way. A viewer comparing lines any other way may need lines the reduction
-drops, so adopting one changes the reduction with it. Drawing more of a diff (context, line numbers) would make the ask
-bar show less than the agent asked about. A supervisor and a desktop of other builds meet at one protocol version
-(R-AF6SM), so changing the drawing or the reduction bumps the protocol (R-BHMV9), unless every desktop build at that
-version still draws the whole texts' changed lines from either build's reduction.
+reduced the same way first.
+
+If the call is still too long for its event (R-PS4ZX), the supervisor keeps the first changed lines of each side of a
+diff and leaves out the later ones, never the identical line beside a pure insertion or deletion. Mark each diff that
+loses changed text `truncated`. Room that one part of the call, or one side of a diff, doesn't need goes to those that
+do, whatever their order. Cutting never makes a line outside the changed region look like a change. Only a side's first
+changed line is ever cut inside, when it is too long by itself or when the other side's is, with a marker for each end
+left out. When both sides have changed lines, both excerpts start at the same place, at the start of the line or shortly
+before the first difference. In a call that is too long, a long identical line kept beside an insertion or deletion is
+cut too, in any of its diffs and the same on both sides, so that it is still not drawn. That alone doesn't make the diff
+`truncated`, since no change is missing.
+
+A call with a `truncated` diff or with parts left out (`omitted_parts`) carries `diff_totals`, the added and removed
+lines of all its diffs before any cut. Count them as a viewer counts a whole diff (`diff_line_counts`, where an empty
+text has no lines). The totals are absent when the call lost nothing, when it has no diff or when the supervisor can't
+know that it has the whole content, as with a call from an older checkpoint. Such a call's body can end with the text
+`CUT_DIFF_TEXT`, which earlier supervisors wrote instead of the mark. Viewers recognize those calls by that text, so it
+never changes. When the room is too small for the markers and the difference, two first lines that are cut inside can
+come out the same, and then no change is drawn and only the mark tells of it (accepted gap).
+
+The reduction serves two ways of comparing lines, and which a viewer uses is its own behavior, not this rule: as
+written, line breaks included, as the desktop compares them, so a change of only a tab against spaces, a line ending or
+the final line break draws as a changed line; and as laid out (`layout_lines`), drawing such a change as none. The
+request carries such a change either way. A viewer comparing lines any other way may need lines the reduction drops, so
+adopting one changes the reduction with it. Drawing more of a diff (context, line numbers) would make the ask bar show
+less than the agent asked about. A supervisor and a desktop of other builds meet at one protocol version (R-AF6SM), so
+changing the drawing, the counting or the reduction bumps the protocol (R-BHMV9), unless every desktop build at that
+version still draws and counts the whole texts' changed lines from either build's reduction.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::diff_line_counts_match_the_reduction,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_change_only_in_layout_stays_in_the_reduced_diff,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_ask_bar_draws_a_reduced_diff_as_the_whole_one,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_diff_shows_changes_only_in_layout_and_counts_an_empty_file_as_no_lines,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_small_edit_to_a_large_file_shows_only_its_own_lines,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_cut_call_keeps_its_totals_through_the_event_bound,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::unused_room_goes_to_long_parts_in_any_order,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::long_replacements_start_together_near_the_first_difference,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::only_a_restore_recognizes_the_old_part_count,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_cut_sentence_stays_last,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_drawer_counts_parts_that_only_the_request_keeps,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_tool_event_fits_the_bound_whole_paths_and_escaping_included,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_body_of_cut_diffs_is_fitted_valid,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_change_too_long_to_show_keeps_its_first_lines_and_says_so,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::an_enormous_line_is_cut_without_moving_the_change, review
 

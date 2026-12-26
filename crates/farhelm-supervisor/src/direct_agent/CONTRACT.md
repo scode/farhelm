@@ -1045,14 +1045,19 @@ plan are kept whole by the driver, which resolves a launch's or a clear's settin
 but an update viewers are sent live gives way in the order a snapshot's state does (R-ZE9PQ), since one past the
 stream's bound would end every viewer's attachment. Neither is kept in the transcript: every snapshot carries the
 current meta and plan beside it, so a kept update would only take room, and a run of large ones could push a
-conversation clear's warnings (R-650Q4) out of every snapshot. A restore drops one an earlier build kept there. A tool
-call event is measured as the whole encoded event: its paths, labels and escaped text count, and one that its paths
-still keep past the bound, or whose body has more parts than the stream allows (R-77XBE) once the text part about a cut
-diff is added, as an older checkpoint's can, keeps the paths that fit and at most 64 of the parts that fit, and says how
-many it left out. The text part that says a diff was cut (R-BGGMT) comes last, uses up none of the 64 and never counts
-as left out. An update that carries no body says nothing: its paths are cut without a count, since a body added to hold
-one would replace what the call's drawer shows. That cut is made before the event is kept or shown, so a checkpoint
-holds tool events as viewers saw them, and a restore fits each again and keeps it, whichever build wrote it.
+conversation clear's warnings (R-650Q4) out of every snapshot. A restore drops one an earlier build kept there.
+
+A tool call event is measured as the whole encoded event. Paths, labels and escaped text count toward the bound. If
+paths still put the event over the bound or the body has more parts than the stream allows (R-77XBE), as an older
+checkpoint's can, keep the paths that fit and at most 64 of the parts that fit. Parts left out, then or when the agent's
+own content was first held to 64, are counted in `omitted_parts` (R-BGGMT). Paths left out are counted in a text part at
+the end of the body. A part whose path the stream can't carry is left out uncounted. A call restored without
+`diff_totals` never gets them from what is left of it. If an older build's text at the end of its body counts parts left
+out, a restore moves that number to `omitted_parts`. An older checkpoint's text about a cut diff (R-BGGMT) stays last,
+uses up none of the 64 and never counts as left out. An update that carries no body says nothing: its paths are cut
+without a count, since a body added to hold one would replace what the call's drawer shows. That cut is made before the
+event is kept or shown, so a checkpoint holds tool events as viewers saw them, and a restore fits each again and keeps
+it, whichever build wrote it.
 
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
@@ -1109,7 +1114,14 @@ test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_dr
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_answered_question_is_kept_whole,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_tool_event_fits_the_bound_whole_paths_and_escaping_included,
-test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_sentence_about_a_cut_diff_is_no_part_of_the_call,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_cut_call_keeps_its_totals_through_the_event_bound,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::unused_room_goes_to_long_parts_in_any_order,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::long_replacements_start_together_near_the_first_difference,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::only_a_restore_recognizes_the_old_part_count,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_cut_sentence_stays_last,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_drawer_counts_parts_that_only_the_request_keeps,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_change_too_long_to_show_keeps_its_first_lines_and_says_so,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::an_enormous_line_is_cut_without_moving_the_change,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::large_tool_events_and_their_request_survive_a_checkpoint_as_shown,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_body_of_cut_diffs_is_fitted_valid,

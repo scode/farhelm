@@ -587,6 +587,11 @@ cited rule; nothing here is a current rule.
 - 2026-12-25 (R-PS4ZX): the text part that says a diff was cut (R-BGGMT) stays out of the count of parts, so that a call
   with the full 64 keeps them all and the count of parts left out names only the call's own. Source: triage outcome
   `cut-diff-shows-untouched-lines-changed.md`, plan `direct-transcript-reads-right`.
+- 2026-12-26 (R-PS4ZX): the number of parts left out moved from a text part to `omitted_parts`, so the 64-part cap on
+  what the agent sent is reported too. It used to drop parts silently. A restore turns the older text into that number
+  so viewers needn't interpret text an agent could have written. An agent's own closing text with exactly those words is
+  then taken for it, which can mark a whole call `partial`. A restored call without totals gets none, because they could
+  only count what is left. Source is the `chat-shortened-file-edits` plan.
 - 2026-12-26 (R-FW5K0): the maintainer confirmed that ordinary line breaks belong in suggested answers where the
   multi-line box shows them. Count an incoming CRLF as one LF before checking length and saving the suggestion. Refuse
   any carriage return on restore. The other hidden characters and line breaks in formatted fields still decline the

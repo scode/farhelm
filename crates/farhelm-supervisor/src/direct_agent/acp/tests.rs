@@ -7947,9 +7947,88 @@ fn text_part(text: &str) -> Value {
     json!({ "type": "content", "content": { "type": "text", "text": text } })
 }
 
+/// The only diff can fall past the drawer's 64th part. Count it on
+/// starts, replacements and finishes even though only the approval
+/// request can show it. The request keeps every changed byte (R-2G0T3).
+#[test]
+fn the_drawer_counts_parts_that_only_the_request_keeps() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("edit")).expect("prompt");
+    let mut content = vec![text_part("log"); MAX_KEPT_LIST];
+    content.push(json!({"type":"diff", "path":"/a", "oldText":"old\n", "newText":"one\ntwo\n"}));
+    let from = agent.events.len();
+    agent.update(
+        json!({"sessionUpdate":"tool_call","toolCallId":"t","kind":"edit",
+        "title":"edit","status":"pending","content":content}),
+    );
+    agent.line(ask("ask", json!({"toolCallId":"t","title":"edit"})));
+    let request = &agent.driver.view().pending_permissions[0];
+    assert_eq!(request.body.len(), MAX_KEPT_LIST + 1);
+    assert_eq!(
+        request.body[MAX_KEPT_LIST],
+        ToolBody::Diff {
+            path: "/a".into(),
+            old_text: Some("old\n".into()),
+            new_text: "one\ntwo\n".into(),
+            truncated: false
+        }
+    );
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: "o0".into(),
+        })
+        .expect("allow");
+    for status in ["in_progress", "completed"] {
+        agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"t",
+            "status":status,"content":content}));
+    }
+    let events = events_since(&agent, from);
+    let mut seen = Vec::new();
+    for event in &events {
+        let (kind, body, totals, omitted) = match event {
+            DirectAgentOutput::ToolCallStarted {
+                body,
+                diff_totals,
+                omitted_parts,
+                ..
+            } => ("start", body, diff_totals, omitted_parts),
+            DirectAgentOutput::ToolCallUpdated {
+                body: Some(body),
+                diff_totals,
+                omitted_parts,
+                ..
+            } => ("update", body, diff_totals, omitted_parts),
+            DirectAgentOutput::ToolCallFinished {
+                body: Some(body),
+                diff_totals,
+                omitted_parts,
+                ..
+            } => ("finish", body, diff_totals, omitted_parts),
+            _ => continue,
+        };
+        assert_eq!(body.len(), MAX_KEPT_LIST);
+        assert!(
+            body.iter()
+                .all(|part| matches!(part, ToolBody::Text { text } if text == "log"))
+        );
+        assert_eq!(
+            *totals,
+            Some(ToolDiffTotals {
+                added: 2,
+                removed: 1
+            })
+        );
+        assert_eq!(*omitted, 1);
+        seen.push(kind);
+    }
+    assert_eq!(seen, ["start", "update", "finish"]);
+}
+
 /// Why: the ask bar used to take a request's details from the call's
-/// drawer in the transcript, whose copy is cut to the event bound (16 KiB
-/// a diff side), and to show a title cut to 1 KiB, so a user could allow a
+/// drawer in the transcript, whose copy is cut to the event bound,
+/// and to show a title cut to 1 KiB, so a user could allow a
 /// command or edit whose end they were never shown. The trailing review's
 /// truncation case: R-2G0T3 wants the exact action whole, independent of
 /// the transcript, through a restart.

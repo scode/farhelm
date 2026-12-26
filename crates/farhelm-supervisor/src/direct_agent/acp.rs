@@ -155,7 +155,8 @@ use farhelm_proto::direct_agent::{
     DirectAgentOutput, IfWaiting, ModeInfo, NoticeKind, PendingChange, PendingKind,
     PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
     PlanStatus, PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta,
-    StopReason, StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn,
+    StopReason, StopTarget, ToolBody, ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome,
+    diff_as_drawn,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -5088,9 +5089,13 @@ impl AcpDriver {
         // cleared the action there, and this event still needs it.
         let known = base.unwrap_or_default();
         let id = self.state.calls[index].id.clone();
+        let (body, diff_totals, omitted_parts) = match &fields.content {
+            Some(content) => tool_body(content),
+            None => fit_body(known.details.body()),
+        };
         out.event(DirectAgentOutput::ToolCallStarted {
-            diff_totals: None,
-            omitted_parts: 0,
+            diff_totals,
+            omitted_parts,
             started_at_ms: out.event_time.filter(|_| !repeated && outcome.is_none()),
             id: id.clone(),
             kind: tool_kind(fields.kind.as_deref()),
@@ -5105,10 +5110,7 @@ impl AcpDriver {
                 Some(locations) => tool_locations(locations),
                 None => fit_locations(known.details.locations()),
             },
-            body: match &fields.content {
-                Some(content) => tool_body(content),
-                None => fit_body(known.details.body()),
-            },
+            body,
         });
         if let Some(outcome) = outcome {
             out.event(DirectAgentOutput::ToolCallFinished {
@@ -5153,13 +5155,13 @@ impl AcpDriver {
         let id = call.id.clone();
         match outcome {
             Some(outcome) => {
-                let body = fields.content.as_ref().map(|content| tool_body(content));
+                let (body, diff_totals, omitted_parts) = updated_body(fields.content.as_deref());
                 self.keep_action(index, None, false);
                 // A late report can still carry content for the drawer,
                 // but cannot date the call's end a second time.
                 out.event(DirectAgentOutput::ToolCallFinished {
-                    diff_totals: None,
-                    omitted_parts: 0,
+                    diff_totals,
+                    omitted_parts,
                     id,
                     outcome,
                     body,
@@ -6899,8 +6901,17 @@ fn tool_locations(locations: &[AcpLocation]) -> Vec<ToolLocation> {
 /// A call's content as its drawer shows it: the parts the stream can show,
 /// fitted to the transcript's event bound ([`fit_body`]). What a permission
 /// request shows is [`Supplied::of`]'s instead, whole or not at all.
-fn tool_body(content: &[Value]) -> Vec<ToolBody> {
+fn tool_body(content: &[Value]) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
     fit_body(content.iter().filter_map(body_part).collect())
+}
+
+/// Only a supplied body replaces the drawer and its counts together (R-77XBE).
+fn updated_body(content: Option<&[Value]>) -> (Option<Vec<ToolBody>>, Option<ToolDiffTotals>, u32) {
+    let Some(content) = content else {
+        return (None, None, 0);
+    };
+    let (body, totals, omitted) = tool_body(content);
+    (Some(body), totals, omitted)
 }
 
 /// One part of a call's ACP content as the stream shows it: a diff, or a
@@ -7136,15 +7147,15 @@ fn drawer_update(
             !unchanged(base.map(|base| &base.details.locations) == supplied.locations.as_ref())
         })
         .map(|locations| tool_locations(locations));
-    let body = fields
+    let content = fields
         .content
-        .as_ref()
-        .filter(|_| !unchanged(base.map(|base| &base.details.body) == supplied.body.as_ref()))
-        .map(|content| tool_body(content));
+        .as_deref()
+        .filter(|_| !unchanged(base.map(|base| &base.details.body) == supplied.body.as_ref()));
+    let (body, diff_totals, omitted_parts) = updated_body(content);
     (title.is_some() || locations.is_some() || body.is_some()).then_some(
         DirectAgentOutput::ToolCallUpdated {
-            diff_totals: None,
-            omitted_parts: 0,
+            diff_totals,
+            omitted_parts,
             id,
             title,
             locations,

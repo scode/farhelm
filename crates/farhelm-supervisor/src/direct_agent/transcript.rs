@@ -6,12 +6,12 @@
 //! checkpoint costs:
 //!
 //! - **One event** encodes to at most [`MAX_EVENT_BYTES`]. A longer text
-//!   delta is split into several; a longer tool body or prompt is cut with
-//!   a marker saying how much was cut, a diff only within its changed lines
-//!   (R-BGGMT); and a tool event that its paths and
-//!   escaping still keep past the bound, or whose body then has more parts
-//!   than the stream allows (R-77XBE), keeps the paths and parts that fit,
-//!   saying how many it left out. Identifiers and labels are fitted to the
+//!   delta is split into several. A long tool body shares its allowance
+//!   among the parts that need it. Count live edits before cutting
+//!   them (R-BGGMT). The whole encoded event must fit too, paths and
+//!   escaping included. Missing parts are
+//!   counted separately from missing paths (R-PS4ZX).
+//!   Identifiers and labels are fitted to the
 //!   stream format's own bounds (`farhelm_proto::direct_agent`), so an
 //!   event the runtime keeps always validates and always encodes. A live
 //!   queue update is the exception: it is never kept, and the queue's own
@@ -44,10 +44,10 @@ use std::collections::{HashMap, VecDeque};
 
 use farhelm_proto::direct_agent::{
     CUT_DIFF_TEXT, ContextUsage, DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES,
-    DIRECT_AGENT_MAX_LIST, DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DIRECT_AGENT_MAX_PATH_BYTES,
-    DIRECT_AGENT_MAX_SNAPSHOT_EVENTS, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
-    NoticeKind, PermissionRequest, PlanEntry, RESTART_SEPARATOR, SessionMeta, ToolBody,
-    ToolLocation, ToolOutcome, diff_as_drawn, diff_common_lines,
+    DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DIRECT_AGENT_MAX_PATH_BYTES, DIRECT_AGENT_MAX_SNAPSHOT_EVENTS,
+    DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PermissionRequest,
+    PlanEntry, RESTART_SEPARATOR, SessionMeta, ToolBody, ToolDiffTotals, ToolLocation, ToolOutcome,
+    diff_as_drawn, diff_common_lines, diff_line_counts,
 };
 use sha2::Digest as _;
 
@@ -215,21 +215,28 @@ pub(crate) fn fit_locations(locations: Vec<ToolLocation>) -> Vec<ToolLocation> {
         .collect()
 }
 
-/// Fit tool body parts to the kept bounds: a part whose path the stream
-/// cannot carry is dropped, and the parts' text together is held to the
-/// event bound ([`cut_body_text`]).
-pub(crate) fn fit_body(body: Vec<ToolBody>) -> Vec<ToolBody> {
-    let parts: Vec<ToolBody> = body
-        .into_iter()
-        .filter(|part| match part {
-            ToolBody::Diff { path, .. } => wire_path(path).is_some(),
-            ToolBody::Text { .. } => true,
-        })
-        .take(MAX_KEPT_LIST)
-        .collect();
-    // A quarter of the event, which leaves room for the rest of the event's
-    // fields and for JSON escaping's growth.
-    cut_body_text(parts, (MAX_EVENT_BYTES / 4).max(1024))
+/// Fit the live drawer, counting before the part cap and the text cut
+/// (R-BGGMT). A path the stream cannot carry isn't a displayable part.
+/// The whole event still has to fit with its paths and JSON escapes.
+pub(crate) fn fit_body(mut body: Vec<ToolBody>) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
+    body.retain(|part| match part {
+        ToolBody::Diff { path, .. } => wire_path(path).is_some(),
+        ToolBody::Text { .. } => true,
+    });
+    let omitted = body.len().saturating_sub(MAX_KEPT_LIST) as u32;
+    let totals = whole_counts(&body);
+    body.truncate(MAX_KEPT_LIST);
+    for part in &mut body {
+        if let ToolBody::Diff {
+            old_text, new_text, ..
+        } = part
+        {
+            (*old_text, *new_text) = diff_as_drawn(old_text.as_deref(), new_text);
+        }
+    }
+    cut_body_text(&mut body, MAX_EVENT_BYTES / 4);
+    let lost = omitted > 0 || has_truncated_diff(&body);
+    (body, totals.filter(|_| lost), omitted)
 }
 
 /// The most bytes of text the event that `with_text` builds can hold and still encode within [`MAX_EVENT_BYTES`],
@@ -255,7 +262,7 @@ fn text_room(with_text: impl Fn(String) -> DirectAgentOutput) -> usize {
 /// [`cut_permission_record`]). For a tool call event, the runtime keeps,
 /// sends and checkpoints only what this returns, and a restore fits each
 /// event again, so a readable tool event a checkpoint holds is kept on
-/// restore as viewers were shown it, never skipped (R-PS4ZX, R-HADPJ):
+/// restore with any new cuts marked, never skipped (R-PS4ZX, R-HADPJ):
 /// skipping an update would show the call as an earlier update left it. A
 /// permission request is different: what this returns is only the
 /// transcript's record of it, while the pending request, details and all,
@@ -312,57 +319,9 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
             let notice = |text| DirectAgentOutput::Notice { kind, text };
             vec![notice(clamp_text(&text, text_room(notice)))]
         }
-        DirectAgentOutput::ToolCallStarted {
-            diff_totals,
-            omitted_parts,
-            started_at_ms,
-            id,
-            kind,
-            title,
-            locations,
-            body,
-        } => vec![cut_tool_event(DirectAgentOutput::ToolCallStarted {
-            diff_totals,
-            omitted_parts,
-            started_at_ms,
-            id,
-            kind,
-            title,
-            locations,
-            body: shrink_body(body),
-        })],
-        DirectAgentOutput::ToolCallUpdated {
-            diff_totals,
-            omitted_parts,
-            id,
-            title,
-            locations,
-            body,
-        } => vec![cut_tool_event(DirectAgentOutput::ToolCallUpdated {
-            diff_totals,
-            omitted_parts,
-            id,
-            title,
-            locations,
-            body: body.map(shrink_body),
-        })],
-        DirectAgentOutput::ToolCallFinished {
-            diff_totals,
-            omitted_parts,
-            id,
-            outcome,
-            body,
-            finished_at_ms,
-        } => {
-            vec![cut_tool_event(DirectAgentOutput::ToolCallFinished {
-                diff_totals,
-                omitted_parts,
-                finished_at_ms,
-                id,
-                outcome,
-                body: body.map(shrink_body),
-            })]
-        }
+        DirectAgentOutput::ToolCallStarted { .. }
+        | DirectAgentOutput::ToolCallUpdated { .. }
+        | DirectAgentOutput::ToolCallFinished { .. } => vec![cut_tool_event(event)],
         // A request's whole action is up to the pending requests' budget,
         // past this bound. Viewers live get it whole, and every snapshot
         // lists the requests still waiting whole beside the transcript
@@ -525,143 +484,194 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
     }
 }
 
-/// A tool body's text cut to a sixth of the event bound in all: the usual
-/// cut, which keeps an ordinary large output or diff (one that escaping
-/// does not swell) as long as it can. [`cut_tool_event`] cuts further only
-/// when the whole event is still over the bound.
-fn shrink_body(body: Vec<ToolBody>) -> Vec<ToolBody> {
-    cut_body_text(body, MAX_EVENT_BYTES / 6)
+/// Count all representable diffs before dropping any parts. Even a diff
+/// that is itself dropped contributes to the totals (R-BGGMT).
+fn whole_counts(body: &[ToolBody]) -> Option<ToolDiffTotals> {
+    let mut totals = None;
+    for part in body {
+        if let ToolBody::Diff {
+            old_text, new_text, ..
+        } = part
+        {
+            let count = diff_line_counts(old_text.as_deref(), new_text);
+            let sum = totals.get_or_insert_with(ToolDiffTotals::default);
+            sum.added += count.added;
+            sum.removed += count.removed;
+        }
+    }
+    totals
 }
 
-/// A tool body with its text cut to `total` bytes in all, before escaping,
-/// shared evenly among its parts: text with a marker, a diff within its
-/// changed lines ([`cut_diff`]). Paths are never cut: a cut path would name
-/// another file.
-///
-/// When a diff lost changed lines, here or in an earlier cut of the same
-/// body, the body ends with [`CUT_DIFF_TEXT`]. That sentence comes on top of
-/// `total` and takes no share of it, so cutting a body again leaves the
-/// other parts what they had.
-fn cut_body_text(mut body: Vec<ToolBody>, total: usize) -> Vec<ToolBody> {
-    let mut diff_cut = take_cut_diff_text(&mut body);
-    let share = total / body.len().max(1);
-    let mut body: Vec<ToolBody> = body
-        .into_iter()
-        .map(|part| match part {
+/// A cut inside a line counts as missing text even if every line still draws.
+fn has_truncated_diff(body: &[ToolBody]) -> bool {
+    body.iter().any(|part| {
+        matches!(
+            part,
             ToolBody::Diff {
-                truncated,
-                path,
-                old_text,
-                new_text,
-            } => {
-                let (old_text, new_text, cut) = cut_diff(old_text.as_deref(), &new_text, share / 2);
-                diff_cut |= cut;
+                truncated: true,
+                ..
+            }
+        )
+    })
+}
+
+/// The size the part competes for. Paths and JSON framing have separate
+/// allowances in [`cut_tool_event`].
+fn text_bytes(part: &ToolBody) -> usize {
+    match part {
+        ToolBody::Diff {
+            old_text, new_text, ..
+        } => old_text.as_ref().map_or(0, String::len) + new_text.len(),
+        ToolBody::Text { text } => text.len(),
+    }
+}
+
+/// Give the small parts what they need and split the rest evenly. Sort the
+/// lengths alone so neither the allowance nor the result depends on which
+/// part the agent sent first. An unshown identical line should not shrink
+/// another file's excerpt, but a body that fits keeps those lines intact.
+fn cut_body_text(body: &mut [ToolBody], total: usize) {
+    if body.iter().map(text_bytes).sum::<usize>() <= total {
+        return;
+    }
+    for part in &mut *body {
+        if let ToolBody::Diff {
+            old_text, new_text, ..
+        } = part
+        {
+            // Only the identical lines give way before the shares are known.
+            cut_diff(old_text, new_text, usize::MAX);
+        }
+    }
+    let mut sizes: Vec<_> = body.iter().map(text_bytes).collect();
+    sizes.sort_unstable();
+    let mut room = total;
+    for (index, size) in sizes.iter().enumerate() {
+        let share = room / (sizes.len() - index);
+        if *size <= share {
+            room -= size;
+            continue;
+        }
+        for part in body.iter_mut().filter(|part| text_bytes(part) > share) {
+            match part {
                 ToolBody::Diff {
-                    truncated,
-                    path,
                     old_text,
                     new_text,
+                    truncated,
+                    ..
+                } => {
+                    *truncated |= cut_diff(old_text, new_text, share);
                 }
+                ToolBody::Text { text } => *text = clamp_text(text, share),
             }
-            ToolBody::Text { text } => ToolBody::Text {
-                text: clamp_text(&text, share),
-            },
-        })
-        .collect();
-    if diff_cut {
-        body.push(cut_diff_text());
-    }
-    body
-}
-
-/// [`CUT_DIFF_TEXT`] as a body part.
-fn cut_diff_text() -> ToolBody {
-    ToolBody::Text {
-        text: CUT_DIFF_TEXT.to_owned(),
+        }
+        break;
     }
 }
 
-/// Take [`CUT_DIFF_TEXT`] off the end of `body`, and say whether it was
-/// there. Every cut does this first and puts the sentence back once, so
-/// that it is never counted as one of the call's parts, cut, or repeated.
-fn take_cut_diff_text(body: &mut Vec<ToolBody>) -> bool {
-    body.pop_if(|part| matches!(part, ToolBody::Text { text } if text.as_str() == CUT_DIFF_TEXT))
-        .is_some()
-}
-
-/// The most [`cut_diff`] keeps of the shared line beside a change, in bytes:
-/// enough for the marker of a cut line and a few characters.
+/// Keep one identical line beside a pure insertion or deletion (R-BGGMT).
+/// It serves only to distinguish a missing side from an empty file.
 const MAX_SHARED_LINE: usize = 64;
 
-/// A diff with at most `max` bytes on each side, and whether it lost changed
-/// lines on the way.
-///
-/// A viewer draws every line between the ones both sides share at the start
-/// and at the end (R-BGGMT). Cutting the two texts by themselves would take
-/// the shared end away, and lines nobody touched would be drawn as changed;
-/// or it would leave two equal texts, and no change at all. So the lines
-/// around the change go first ([`diff_as_drawn`]), and if that isn't enough,
-/// each side keeps its first changed lines, whole.
-///
-/// If one side has no changed line (a pure insertion or deletion), both
-/// sides keep one shared line beside the change. That side would otherwise
-/// be empty, which stands for an empty file.
-///
-/// Accepted gap (R-BGGMT): two first changed lines that are too long by themselves,
-/// equally long, and differ only past the cut come out equal. No change is
-/// drawn then, and only [`CUT_DIFF_TEXT`] tells of it.
-fn cut_diff(old: Option<&str>, new: &str, max: usize) -> (Option<String>, String, bool) {
-    let (old, new) = diff_as_drawn(old, new);
-    if old.as_ref().is_none_or(|old| old.len() <= max) && new.len() <= max {
-        return (old, new, false);
-    }
-    // Lines as the viewer compares them: with their line breaks, and none
-    // in an empty text.
-    let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
-    let Some(old) = old else {
-        let (new, cut) = first_lines(&new_lines, max);
-        return (None, new, cut);
+/// Split the space for changed lines without charging a side for room
+/// it can't use. An empty side leaves the entire allowance to the other.
+fn side_rooms(old: usize, new: usize, room: usize) -> (usize, usize) {
+    let old_room = if new <= room / 2 {
+        room - new
+    } else {
+        old.min(room / 2)
     };
-    let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
+    (old_room, room - old_room)
+}
+
+/// Cut only inside the changed region (R-BGGMT). A shared line beside
+/// an insertion or deletion is kept identical so it never looks changed.
+/// Return whether any changed text was lost. With too little room for
+/// both markers and the difference, the two excerpts can still compare
+/// equal and the truncation mark is the only indication of the change.
+fn cut_diff(old: &mut Option<String>, new: &mut String, max: usize) -> bool {
+    let old_lines: Vec<_> = old
+        .as_deref()
+        .unwrap_or_default()
+        .split_inclusive('\n')
+        .collect();
+    let new_lines: Vec<_> = new.split_inclusive('\n').collect();
     let (before, after) = diff_common_lines(&old_lines, &new_lines);
     let old_changed = &old_lines[before..old_lines.len() - after];
     let new_changed = &new_lines[before..new_lines.len() - after];
     let (mut lead, mut trail) = (String::new(), String::new());
     if old_changed.is_empty() || new_changed.is_empty() {
-        // The shared line is never drawn, so a long one is cut, the same on
-        // both sides, to leave the room to the change.
-        let most = MAX_SHARED_LINE.min(max / 2);
+        let most = MAX_SHARED_LINE.min(max / 4);
         if before > 0 {
             lead = clamp_line(old_lines[before - 1], most);
         } else if after > 0 {
             trail = clamp_line(old_lines[old_lines.len() - after], most);
         }
+    } else if max == usize::MAX && before == 0 && after == 0 {
+        // Skip rebuilding only when there is no shared context. A change
+        // of line ending can leave a repeated suffix after diff_as_drawn.
+        return false;
     }
-    let room = max.saturating_sub(lead.len() + trail.len());
-    let (old_kept, old_cut) = first_lines(old_changed, room);
-    let (new_kept, new_cut) = first_lines(new_changed, room);
-    (
-        Some(format!("{lead}{old_kept}{trail}")),
-        format!("{lead}{new_kept}{trail}"),
-        old_cut || new_cut,
-    )
+    let room = max.saturating_sub(2 * (lead.len() + trail.len()));
+    let bytes = |lines: &[&str]| lines.iter().map(|s| s.len()).sum();
+    let (left, right) = side_rooms(bytes(old_changed), bytes(new_changed), room);
+    let excerpts = match (old_changed.first(), new_changed.first()) {
+        (Some(a), Some(b)) if a.len() > left || b.len() > right => excerpts(a, b, left, right),
+        _ => None,
+    };
+    let (a, b) = excerpts.unzip();
+    let (old_kept, old_cut) = first_lines(old_changed, left, a);
+    let (new_kept, new_cut) = first_lines(new_changed, right, b);
+    if old.is_some() {
+        *old = Some(format!("{lead}{old_kept}{trail}"));
+    }
+    *new = format!("{lead}{new_kept}{trail}");
+    old_cut || new_cut
 }
 
-/// The first of `lines` that fit `max` bytes together, each whole, and
-/// whether any is missing or cut. A first line too long by itself is cut
-/// ([`clamp_line`]), so that a change is never left out without a trace.
-fn first_lines(lines: &[&str], max: usize) -> (String, bool) {
-    let mut kept = String::new();
-    for line in lines {
+/// Keep a prefix if both excerpts show the first difference that way.
+/// Otherwise start just before it, on a character boundary in the shared
+/// prefix. A difference can be inside a UTF-8 character or at EOF.
+fn excerpts(a: &str, b: &str, left: usize, right: usize) -> Option<(String, String)> {
+    let common = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    let difference = a.floor_char_boundary(common);
+    // Reserve the differing character before clamping the rest. Even the
+    // number of digits in the closing marker can decide whether it fits.
+    let excerpt = |line: &str, room: usize, start: usize| {
+        let end = difference + line[difference..].chars().next().map_or(0, char::len_utf8);
+        let mut text = if start == 0 {
+            String::new()
+        } else {
+            format!("[{start} bytes cut] … ")
+        };
+        let remaining = room.checked_sub(text.len() + end - start)?;
+        text.push_str(&line[start..end]);
+        text.push_str(&clamp_line(&line[end..], remaining));
+        (text.len() <= room).then_some(text)
+    };
+    let nearby = a.floor_char_boundary(difference.saturating_sub(32));
+    [0, nearby, difference]
+        .into_iter()
+        .find_map(|start| Some((excerpt(a, left, start)?, excerpt(b, right, start)?)))
+}
+
+/// Keep whole changed lines. Cut inside only the first one, so a huge
+/// second line cannot displace a short, complete first line. Paired
+/// excerpts mean at least one side was cut. If the pair couldn't fit,
+/// fall back to prefixes even if they look identical (R-BGGMT).
+fn first_lines(lines: &[&str], max: usize, excerpt: Option<String>) -> (String, bool) {
+    let paired = excerpt.is_some();
+    let mut kept = excerpt.unwrap_or_default();
+    for (index, line) in lines.iter().enumerate().skip(usize::from(paired)) {
         if kept.len() + line.len() > max {
-            if kept.is_empty() {
-                kept = clamp_line(line, max);
+            if index == 0 {
+                kept.push_str(&clamp_line(line, max.saturating_sub(kept.len())));
             }
             return (kept, true);
         }
         kept.push_str(line);
     }
-    (kept, false)
+    (kept, paired)
 }
 
 /// [`clamp_text`] for one line that keeps its line break, so the line after
@@ -695,126 +705,122 @@ const CUT_LOCATIONS_SHARE: usize = MAX_EVENT_BYTES / 4;
 /// options, may take, the cut marker included.
 const CUT_BODY_SHARE: usize = MAX_EVENT_BYTES / 2;
 
-/// Room kept in [`CUT_BODY_SHARE`] for the marker saying what was cut, for
-/// [`CUT_DIFF_TEXT`] after it, and for what a part or option adds beyond
-/// the text a share allows it.
+/// Leave space for omitted paths and an older checkpoint's closing sentence.
+/// Neither counts toward the 64 parts of agent output (R-PS4ZX).
 const CUT_MARKER_ROOM: usize = 1024;
 
-/// `event`, a tool call event with its body text already cut as usual
-/// ([`shrink_body`]), as is when it fits [`MAX_EVENT_BYTES`] and its body the
-/// stream's list bound ([`has_too_many_parts`]); otherwise cut so that the
-/// whole encoded event does. Its title is cut to a label's
-/// length; its locations are kept from the first while they fit
-/// [`CUT_LOCATIONS_SHARE`]; its body parts are kept from the first, at most
-/// [`MAX_KEPT_LIST`] of them, while their paths and framing take at most
-/// half of [`CUT_BODY_SHARE`], and their text is cut to what the rest holds
-/// however it escapes. When any location or part is left out, the body ends
-/// with a text part saying how many, and after it with [`CUT_DIFF_TEXT`] if
-/// a diff was cut, now or before; that sentence is no part of the call's
-/// and counts as neither kept nor left out. An update that carries no body has
-/// nowhere to say so, and only its paths are cut: a body added for the
-/// marker would replace what the drawer shows.
-///
-/// This copy is only the drawer's: a permission request carries the action
-/// it asks about whole, apart from the transcript (R-2G0T3), so cutting here
-/// never changes what an answer approves.
-fn cut_tool_event(mut event: DirectAgentOutput) -> DirectAgentOutput {
-    if encoded_len(&event) <= MAX_EVENT_BYTES && !has_too_many_parts(&event) {
-        return event;
-    }
-    let (title, locations, body) = match &mut event {
+/// A replacement body and the two counts that belong to it. Adding a body
+/// just to hold a marker would wipe out the previous drawer (R-77XBE).
+pub(super) fn tool_body_mut(
+    event: &mut DirectAgentOutput,
+) -> Option<(&mut Vec<ToolBody>, &mut Option<ToolDiffTotals>, &mut u32)> {
+    match event {
         DirectAgentOutput::ToolCallStarted {
-            title,
-            locations,
             body,
+            diff_totals,
+            omitted_parts,
             ..
-        } => (Some(title), Some(locations), Some(body)),
+        }
+        | DirectAgentOutput::ToolCallUpdated {
+            body: Some(body),
+            diff_totals,
+            omitted_parts,
+            ..
+        }
+        | DirectAgentOutput::ToolCallFinished {
+            body: Some(body),
+            diff_totals,
+            omitted_parts,
+            ..
+        } => Some((body, diff_totals, omitted_parts)),
+        _ => None,
+    }
+}
+
+/// A sentence from an older checkpoint must stay last even when none of
+/// the diffs it describes survive the cut.
+fn is_cut_sentence(part: &ToolBody) -> bool {
+    matches!(part, ToolBody::Text { text } if text == CUT_DIFF_TEXT)
+}
+
+/// Fit an oversized drawer without touching the action held for approval
+/// (R-2G0T3). Try a smaller text allowance first. If paths and escaping
+/// still push the event past the bound, fit each field to its encoded share.
+/// Only a restore can supply a body longer than the driver's 64 parts.
+fn cut_tool_event(mut event: DirectAgentOutput) -> DirectAgentOutput {
+    let mut totals = None;
+    if let Some((body, diff_totals, omitted_parts)) = tool_body_mut(&mut event) {
+        totals = diff_totals.or_else(|| whole_counts(body));
+        let sentence = body.pop_if(|part| is_cut_sentence(part));
+        // An older checkpoint can hold more parts than the driver keeps.
+        // Keep all of them if cutting just the text suffices (R-PS4ZX).
+        cut_body_text(body, MAX_EVENT_BYTES / 6);
+        if *omitted_parts > 0 || has_truncated_diff(body) {
+            *diff_totals = totals;
+        }
+        body.extend(sentence);
+        if encoded_len(&event) <= MAX_EVENT_BYTES {
+            return event;
+        }
+    }
+    let (title, locations) = match &mut event {
+        DirectAgentOutput::ToolCallStarted {
+            title, locations, ..
+        } => (Some(title), Some(locations)),
         DirectAgentOutput::ToolCallUpdated {
-            title,
-            locations,
-            body,
-            ..
-        } => (title.as_mut(), locations.as_mut(), body.as_mut()),
-        DirectAgentOutput::ToolCallFinished { body, .. } => (None, None, body.as_mut()),
-        _ => (None, None, None),
+            title, locations, ..
+        } => (title.as_mut(), locations.as_mut()),
+        _ => (None, None),
     };
     if let Some(title) = title {
         *title = clamp_text(title, MAX_KEPT_LABEL);
     }
     let paths_cut = locations.map_or(0, |locations| keep_within(locations, CUT_LOCATIONS_SHARE));
-    if let Some(body) = body {
-        let mut diff_cut = take_cut_diff_text(body);
-        // The parts' paths cannot be cut, so they are measured first, each
-        // part with its text left empty: a body of a few very long paths
-        // keeps the parts that fit half the share, and text beside them.
-        // At most a driver's list is kept, so the marker always has room
-        // under the stream's list bound: an older checkpoint can hold a
-        // body of the full 512 short parts, and keeping them all would
-        // make the marker the 513th and the event invalid (R-77XBE).
+    if let Some((body, diff_totals, omitted_parts)) = tool_body_mut(&mut event) {
+        let sentence = body.pop_if(|part| is_cut_sentence(part));
+        // Spend at most half the body's share on paths and framing, so
+        // even a list of long paths leaves some room for what changed.
         let mut framing = 0usize;
         let keep = body
             .iter()
             .take(MAX_KEPT_LIST)
             .take_while(|part| {
-                let next = framing.saturating_add(encoded_size(&without_text(part)) + 1);
-                let fits = next <= CUT_BODY_SHARE / 2;
-                if fits {
-                    framing = next;
+                let next = framing + encoded_size(&without_text(part)) + 1;
+                if next > CUT_BODY_SHARE / 2 {
+                    return false;
                 }
-                fits
+                framing = next;
+                true
             })
             .count();
         let mut parts_cut = body.len() - keep;
         body.truncate(keep);
-        // Escaping makes a byte of text at most six, so this much text
-        // before escaping fits what the framing leaves, however it escapes.
-        let text = (CUT_BODY_SHARE - CUT_MARKER_ROOM - framing) / 6;
-        *body = cut_body_text(std::mem::take(body), text);
-        diff_cut |= take_cut_diff_text(body);
-        // Each part's cut adds its marker past a share smaller than the
-        // marker itself, which a body of hundreds of parts can meet: the
-        // share's last word.
+        // One byte may escape to six. Check the encoded size too, since
+        // even a marker can take more than a very small share.
+        cut_body_text(body, (CUT_BODY_SHARE - CUT_MARKER_ROOM - framing) / 6);
         parts_cut += keep_within(body, CUT_BODY_SHARE - CUT_MARKER_ROOM);
-        if paths_cut + parts_cut > 0 {
+        *omitted_parts = omitted_parts.saturating_add(parts_cut as u32);
+        if *omitted_parts > 0 || has_truncated_diff(body) {
+            *diff_totals = totals;
+        }
+        if paths_cut > 0 {
             body.push(ToolBody::Text {
-                text: cut_marker(paths_cut, parts_cut),
+                text: cut_marker(paths_cut, 0),
             });
         }
-        if diff_cut {
-            body.push(cut_diff_text());
-        }
+        body.extend(sentence);
     }
     debug_assert!(encoded_len(&event) <= MAX_EVENT_BYTES);
     event
 }
 
-/// Whether a tool call event's body holds more parts than the stream allows
-/// (R-77XBE). A driver keeps far fewer, but an older checkpoint can hold a
-/// body of the full 512, which [`CUT_DIFF_TEXT`] then makes one too many. A
-/// restore would show the unreadable notice in place of such an event
-/// (R-HADPJ), however small it is.
-fn has_too_many_parts(event: &DirectAgentOutput) -> bool {
-    let body = match event {
-        DirectAgentOutput::ToolCallStarted { body, .. } => Some(body),
-        DirectAgentOutput::ToolCallUpdated { body, .. }
-        | DirectAgentOutput::ToolCallFinished { body, .. } => body.as_ref(),
-        _ => None,
-    };
-    body.is_some_and(|body| body.len() > DIRECT_AGENT_MAX_LIST)
-}
-
-/// `part` with its text emptied, for measuring what it takes beyond its
-/// text ([`cut_tool_event`]).
+/// Charge the framing a diff may need after cutting. Its path is indivisible
+/// and even a whole diff now may need the mark once its text gets a share.
 fn without_text(part: &ToolBody) -> ToolBody {
     match part {
-        ToolBody::Diff {
-            path,
-            old_text,
-            truncated,
-            ..
-        } => ToolBody::Diff {
-            truncated: *truncated,
+        ToolBody::Diff { path, old_text, .. } => ToolBody::Diff {
             path: path.clone(),
+            truncated: true,
             old_text: old_text.as_ref().map(|_| String::new()),
             new_text: String::new(),
         },
@@ -878,8 +884,8 @@ fn keep_within<T: serde::Serialize>(items: &mut Vec<T>, budget: usize) -> usize 
     cut
 }
 
-/// What a cut tool event's body ends with when locations or parts were left
-/// out of it ([`cut_tool_event`]).
+/// New calls use this only for paths. A restore also recognizes the former
+/// counts of parts, alone or after a count of paths (R-PS4ZX).
 fn cut_marker(paths: usize, parts: usize) -> String {
     let count =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -892,6 +898,41 @@ fn cut_marker(paths: usize, parts: usize) -> String {
             count(parts, "part", "parts")
         ),
     }
+}
+
+/// An older checkpoint can end a call with a count of missing parts, then
+/// the sentence about lost changes. Only a restore may interpret that text.
+/// Compare the entire marker, spelling and plurals included, since the agent
+/// could have written something similar (R-PS4ZX).
+pub(super) fn restore_part_count(body: &mut Vec<ToolBody>) -> u32 {
+    if has_truncated_diff(body) {
+        return 0;
+    }
+    let Some(at) = body
+        .len()
+        .checked_sub(1 + usize::from(body.last().is_some_and(is_cut_sentence)))
+    else {
+        return 0;
+    };
+    let ToolBody::Text { text } = &mut body[at] else {
+        return 0;
+    };
+    let mut counts = text
+        .split_ascii_whitespace()
+        .filter_map(|word| word.trim_start_matches('[').parse::<u32>().ok());
+    let Some(first) = counts.next() else { return 0 };
+    let (paths, parts) = counts
+        .next()
+        .map_or((0, first), |parts| (first as usize, parts));
+    if parts == 0 || *text != cut_marker(paths, parts as usize) {
+        return 0;
+    }
+    if paths == 0 {
+        body.remove(at);
+    } else {
+        *text = cut_marker(paths, 0);
+    }
+    parts
 }
 
 /// `text` in pieces of at most `max` bytes, split at character boundaries.
@@ -2239,9 +2280,9 @@ mod tests {
     /// record with a 21 KiB title and 64 options whose labels are 1 KiB of
     /// control characters each fit the bound once fitted, validate and
     /// retain their observation times.
-    /// The start keeps its first location and first part, and its body ends
-    /// with a part naming how many paths and parts it left out; the update
-    /// gains no body; the record keeps every option. Fitting a fitted event
+    /// The start keeps its first location and first part. It counts omitted
+    /// parts separately from the closing text about paths. The update gains
+    /// no body and the record keeps every option. Fitting a fitted event
     /// again changes nothing, and an event over the bound by its body text
     /// alone is cut as before, its paths whole and no part added.
     #[test]
@@ -2333,6 +2374,7 @@ mod tests {
             started_at_ms: Some(10),
             locations: kept,
             body,
+            omitted_parts,
             ..
         } = fit(&started)
         else {
@@ -2346,11 +2388,8 @@ mod tests {
         };
         let paths_cut = locations.len() - kept.len();
         let parts_cut = MAX_KEPT_LIST - (body.len() - 1);
-        assert!(
-            marker.contains(&format!("{paths_cut} paths"))
-                && marker.contains(&format!("{parts_cut} parts")),
-            "{marker}"
-        );
+        assert_eq!(*marker, cut_marker(paths_cut, 0));
+        assert_eq!(omitted_parts as usize, parts_cut);
         let DirectAgentOutput::ToolCallUpdated {
             locations: Some(kept),
             body: None,
@@ -2397,9 +2436,9 @@ mod tests {
         assert_eq!(kept, locations[..1]);
         assert_eq!(
             body,
-            shrink_body(vec![ToolBody::Text {
-                text: "y".repeat(400 * 1024),
-            }])
+            [ToolBody::Text {
+                text: clamp_text(&"y".repeat(400 * 1024), MAX_EVENT_BYTES / 6)
+            }]
         );
     }
 
@@ -2475,7 +2514,7 @@ mod tests {
                 vec![bare.as_str()],
             ),
         ] {
-            let body = fit_body(vec![ToolBody::Diff {
+            let (body, totals, omitted) = fit_body(vec![ToolBody::Diff {
                 truncated: false,
                 path: "/a.rs".into(),
                 old_text: Some(file.concat()),
@@ -2483,21 +2522,19 @@ mod tests {
             }]);
             assert_eq!(body.len(), 1, "nothing is missing");
             assert_eq!(drawn(&body, 0), (removed, added));
-            assert_eq!(shrink_body(body.clone()), body);
+            assert_eq!((totals, omitted), (None, 0));
+            assert_eq!(fit_body(body.clone()).0, body);
         }
     }
 
-    /// Why: a change can be too long by itself. What is left of it must still
-    /// be the change and nothing else, and has to say that it isn't all of
-    /// it: the `+N −M` beside it counts only the lines that are there
-    /// (R-BGGMT).
+    /// A cut change must still draw only the change, with a mark that it
+    /// was cut and the original counts even if cut again (R-BGGMT).
     ///
     /// Specified: a rewritten stretch, a long insertion at the start, in the
     /// middle and at the end of a file, a long deletion, and a long new file
     /// each keep the first changed lines, whole, on the side that has them,
-    /// and draw none of the file's other lines. The body ends with the
-    /// sentence, once, however often it is cut again, and each side stays
-    /// within its half of the share.
+    /// and draw none of the file's other lines. One side gets whatever
+    /// the other doesn't need, down to the last whole line.
     #[test]
     fn a_change_too_long_to_show_keeps_its_first_lines_and_says_so() {
         let file = numbered("line", 100);
@@ -2529,175 +2566,260 @@ mod tests {
             ("new file", None, long.concat(), &[], &long),
         ];
         for (name, old_text, new_text, removed, added) in cases {
-            let mut body = fit_body(vec![ToolBody::Diff {
+            let (mut body, totals, omitted) = fit_body(vec![ToolBody::Diff {
                 truncated: false,
                 path: "/a.rs".into(),
                 old_text,
                 new_text,
             }]);
+            assert_eq!(omitted, 0);
+            assert_eq!(
+                totals,
+                Some(ToolDiffTotals {
+                    added: added.len() as u64,
+                    removed: removed.len() as u64
+                })
+            );
             for total in [MAX_EVENT_BYTES / 4, MAX_EVENT_BYTES / 6, 4096] {
-                body = cut_body_text(body, total);
-                assert_eq!(body.len(), 2, "{name}");
-                assert_eq!(body[1], cut_diff_text(), "{name}");
+                cut_body_text(&mut body, total);
+                assert_eq!(body.len(), 1, "{name}");
+                assert!(has_truncated_diff(&body), "{name}");
                 let (shown_removed, shown_added) = drawn(&body, 0);
                 assert_eq!(shown_removed, removed[..shown_removed.len()], "{name}");
                 assert_eq!(shown_added, added[..shown_added.len()], "{name}");
                 assert_eq!(shown_removed.is_empty(), removed.is_empty(), "{name}");
                 assert_eq!(shown_added.is_empty(), added.is_empty(), "{name}");
-                let ToolBody::Diff {
-                    old_text, new_text, ..
-                } = &body[0]
-                else {
-                    unreachable!("drawn read it")
-                };
-                for side in [old_text.as_deref().unwrap_or_default(), new_text] {
-                    assert!(side.len() <= total / 2, "{name}: {}", side.len());
-                }
+                let kept = text_bytes(&body[0]);
+                assert!(kept <= total, "{name}: {kept}");
+                assert!(kept >= total - 64, "{name}: {kept} of {total}");
             }
         }
     }
 
-    /// Why: a file can hold one enormous line, such as minified code. The
-    /// line next to a change is kept only to tell the change apart, and must
-    /// neither push the change out nor be drawn itself (R-BGGMT).
-    ///
-    /// Specified: a line inserted after or before a line longer than the
-    /// share is drawn alone and nothing is said to be missing, also when the
-    /// inserted line takes most of its side. A first changed line longer than
-    /// the share is cut inside with its own marker, stays a line of its own,
-    /// and the body says that changes are missing. It says so too when the
-    /// first changed lines are cut to the same text and no change is drawn.
+    /// A new file has no old side. Use a fixed path so comparing two
+    /// fitted bodies also compares every byte of their excerpts.
+    fn edit(old_text: Option<String>, new_text: String) -> ToolBody {
+        ToolBody::Diff {
+            path: "/a.js".into(),
+            old_text,
+            new_text,
+            truncated: false,
+        }
+    }
+
+    /// The line next to an insertion can dwarf the change. It stays
+    /// identical on both sides and clamping it alone loses no change.
+    /// Only a first changed line may be cut inside (R-BGGMT).
     #[test]
     fn an_enormous_line_is_cut_without_moving_the_change() {
         let huge = "x".repeat(100 * 1024) + "\n";
-        let fit = |old: String, new: String| {
-            fit_body(vec![ToolBody::Diff {
-                truncated: false,
-                path: "/a.js".into(),
-                old_text: Some(old),
-                new_text: new,
-            }])
-        };
-        let most_of_a_side = "y".repeat(MAX_EVENT_BYTES / 4 / 2 * 9 / 10) + "\n";
-        for inserted in ["new\n", &most_of_a_side] {
+        let most_of_the_room = "y".repeat(30 * 1024) + "\n";
+        for inserted in ["new\n", &most_of_the_room] {
             for new in [format!("{huge}{inserted}"), format!("{inserted}{huge}")] {
-                let body = fit(huge.clone(), new);
-                assert_eq!(body.len(), 1);
+                let (body, totals, omitted) = fit_body(vec![edit(Some(huge.clone()), new)]);
+                assert_eq!((totals, omitted), (None, 0));
+                assert!(!has_truncated_diff(&body));
                 assert_eq!(drawn(&body, 0), (vec![], vec![inserted]));
             }
         }
-        let body = fit("a\n".into(), format!("{huge}a\n"));
+        let (body, _, _) = fit_body(vec![edit(Some("a\n".into()), format!("{huge}a\n"))]);
         let (removed, added) = drawn(&body, 0);
-        assert_eq!(removed, [""; 0]);
+        assert!(removed.is_empty());
         assert_eq!(added.len(), 1);
         assert!(added[0].ends_with(" bytes cut]\n"), "{:.80}", added[0]);
-        assert_eq!(body[1..], [cut_diff_text()]);
+        assert!(has_truncated_diff(&body));
 
-        let ending = |end: &str| "x".repeat(100 * 1024) + end + "\n";
-        let body = fit(ending("a"), ending("b"));
-        assert_eq!(drawn(&body, 0), (vec![], vec![]));
-        assert_eq!(body[1..], [cut_diff_text()]);
+        let (body, totals, _) = fit_body(vec![edit(None, format!("short\n{huge}"))]);
+        assert_eq!(drawn(&body, 0).1, ["short\n"]);
+        assert!(has_truncated_diff(&body));
+        assert_eq!(
+            totals,
+            Some(ToolDiffTotals {
+                added: 2,
+                removed: 0
+            })
+        );
     }
 
-    /// Why: the sentence about missing changes is Farhelm's, not a part of
-    /// the call. Counted as one, it would be left out itself from a call with
-    /// many parts, or be reported as a part that is missing (R-PS4ZX).
-    ///
-    /// Specified: a call with three diffs, of which one is too long, keeps
-    /// the other two whole and says once, last, that changes are missing. A
-    /// call of 64 diffs keeps all 64 beside the sentence. Cut again as a
-    /// whole event past its bound, by paths that escape badly, its body ends
-    /// with the line about the parts left out, whose count leaves the
-    /// sentence out, and then the sentence. The event stays valid and within
-    /// the bound, and fitting it again changes nothing. A full body, as an
-    /// older checkpoint can hold, whose only diff is long and comes last
-    /// keeps no diff and ends the same way, so the sentence can't promise
-    /// that there are line counts.
+    /// Matching prefixes used to hide an edit to a long line. A viewer
+    /// must get the first different character (even a line ending) at the
+    /// same offset on both sides, including when only one side is too long.
     #[test]
-    fn the_sentence_about_a_cut_diff_is_no_part_of_the_call() {
-        let diff = |path: String, lines: usize| ToolBody::Diff {
-            truncated: false,
-            path,
-            old_text: Some("a\n".into()),
-            new_text: numbered("new", lines).concat(),
-        };
-        let body = fit_body(vec![
-            diff("/a".into(), 2),
-            diff("/b".into(), 2000),
-            diff("/c".into(), 2),
-        ]);
-        assert_eq!(body.len(), 4);
-        assert_eq!(body[3], cut_diff_text());
-        for whole in [0, 2] {
-            assert_eq!(drawn(&body, whole).1.len(), 2);
+    fn long_replacements_start_together_near_the_first_difference() {
+        // Long paths can leave just 42 bytes a side in the final cut.
+        // Both markers and the change fit, but ten bytes of leading
+        // context would make the two excerpts look identical.
+        for tail in [68, 99, 200] {
+            let line = |letter| format!("{}{letter}{}", "x".repeat(100), "y".repeat(tail));
+            let mut old = Some(line('A'));
+            let mut new = line('B');
+            assert!(cut_diff(&mut old, &mut new, 84));
+            let old = old.unwrap();
+            assert!(old.len() <= 42 && new.len() <= 42);
+            assert!(old.contains('A') && new.contains('B'), "{old} / {new}");
+            assert_eq!(old.find('A'), new.find('B'));
         }
+        let shared = "水".repeat(20_000);
+        let tail = "z".repeat(30_000);
+        let just_fits = "x".repeat(MAX_EVENT_BYTES / 8 - 2);
+        for (prefix, a, b, suffix) in [
+            (&shared, "é", "è", tail.as_str()),
+            (&shared, "\r\n", "\n", ""),
+            (&shared, "", "\n", ""),
+            (&just_fits, "A", "B", ""),
+        ] {
+            let old = format!("{prefix}{a}{suffix}");
+            let new = if a == "A" {
+                format!("{prefix}{b}{tail}")
+            } else {
+                format!("{prefix}{b}{suffix}")
+            };
+            let (body, totals, _) = fit_body(vec![edit(Some(old), new)]);
+            assert_eq!(
+                totals,
+                Some(ToolDiffTotals {
+                    added: 1,
+                    removed: 1
+                })
+            );
+            let (removed, added) = drawn(&body, 0);
+            let ([left], [right]) = (removed.as_slice(), added.as_slice()) else {
+                panic!("one replacement")
+            };
+            let (lead, before) = left.split_once(" bytes cut] … ").expect("old start");
+            let (other, after) = right.split_once(" bytes cut] … ").expect("new start");
+            assert_eq!(lead, other);
+            let start: usize = lead
+                .strip_prefix('[')
+                .expect("marker")
+                .parse()
+                .expect("byte count");
+            assert!(before.starts_with(&format!("{}{a}", &prefix[start..])));
+            assert!(after.starts_with(&format!("{}{b}", &prefix[start..])));
+            if !suffix.is_empty() {
+                assert!(before.ends_with(" bytes cut]") && after.ends_with(" bytes cut]"));
+            }
+        }
+    }
 
-        let path = |index: usize| {
-            format!(
-                "/{index}{}",
-                "\u{1}".repeat(DIRECT_AGENT_MAX_PATH_BYTES - 8)
-            )
+    /// A short part and an unshown identical line must leave their spare
+    /// room to the long edit even when they come last. A whole call has
+    /// no reason to shorten that identical line at all.
+    #[test]
+    fn unused_room_goes_to_long_parts_in_any_order() {
+        let insertion = |n| {
+            let shared = "x".repeat(n) + "\n";
+            edit(Some(shared.clone()), shared + "added\n")
         };
-        let body = fit_body((0..MAX_KEPT_LIST).map(|n| diff(path(n), 100)).collect());
-        assert_eq!(body.len(), MAX_KEPT_LIST + 1);
-        assert_eq!(body.last(), Some(&cut_diff_text()));
-        let event = DirectAgentOutput::ToolCallFinished {
-            diff_totals: None,
-            omitted_parts: 0,
-            finished_at_ms: None,
-            id: "c1".into(),
-            outcome: farhelm_proto::direct_agent::ToolOutcome::Completed,
-            body: Some(body),
-        };
-        assert!(encoded_len(&event) > MAX_EVENT_BYTES, "premise");
-        let fitted = fit_event(event);
-        assert_eq!(fit_event(fitted[0].clone()), fitted);
-        assert!(encoded_len(&fitted[0]) <= MAX_EVENT_BYTES);
-        fitted[0].validate().expect("valid");
-        let DirectAgentOutput::ToolCallFinished {
-            body: Some(body), ..
-        } = &fitted[0]
-        else {
-            panic!("an ending with a body")
-        };
-        let [kept @ .., ToolBody::Text { text: marker }, last] = body.as_slice() else {
-            panic!("the body ends with two texts: {body:.80?}")
-        };
-        assert_eq!(*last, cut_diff_text());
-        assert!(!kept.is_empty() && !kept.contains(last));
-        let left_out = MAX_KEPT_LIST - kept.len();
-        assert!(marker.contains(&format!("{left_out} parts")), "{marker}");
-
-        let mut full = vec![ToolBody::Text { text: "t".into() }; DIRECT_AGENT_MAX_LIST - 1];
-        full.push(diff("/late".into(), 5000));
-        let late = fit_event(DirectAgentOutput::ToolCallFinished {
-            diff_totals: None,
-            omitted_parts: 0,
-            finished_at_ms: None,
-            id: "c2".into(),
-            outcome: farhelm_proto::direct_agent::ToolOutcome::Completed,
-            body: Some(full),
-        });
-        let [
-            DirectAgentOutput::ToolCallFinished {
-                body: Some(body), ..
+        let whole = insertion(1000);
+        assert_eq!(fit_body(vec![whole.clone()]).0, [whole]);
+        let mut parts = vec![
+            insertion(100_000),
+            ToolBody::Text {
+                text: "tiny".into(),
             },
-        ] = late.as_slice()
-        else {
-            panic!("an ending with a body: {late:.80?}")
-        };
-        let [kept @ .., ToolBody::Text { text: marker }, last] = body.as_slice() else {
-            panic!("the body ends with two texts: {body:.80?}")
-        };
-        assert_eq!(kept.len(), MAX_KEPT_LIST);
-        assert!(
-            kept.iter()
-                .all(|part| matches!(part, ToolBody::Text { .. })),
-            "no diff is left"
+            edit(None, "long\n".repeat(20_000)),
+        ];
+        let (body, totals, omitted) = fit_body(parts.clone());
+        assert_eq!(
+            totals,
+            Some(ToolDiffTotals {
+                added: 20_001,
+                removed: 0
+            })
         );
-        let left_out = DIRECT_AGENT_MAX_LIST - MAX_KEPT_LIST;
-        assert!(marker.contains(&format!("{left_out} parts")), "{marker}");
-        assert_eq!(*last, cut_diff_text());
+        assert_eq!(omitted, 0);
+        assert!(text_bytes(&body[2]) > 31 * 1024);
+        assert_eq!(drawn(&body, 0).1, ["added\n"]);
+        assert!(matches!(
+            body[0],
+            ToolBody::Diff {
+                truncated: false,
+                ..
+            }
+        ));
+        parts.reverse();
+        let (mut reversed, counts, _) = fit_body(parts);
+        reversed.reverse();
+        assert_eq!(body, reversed);
+        assert_eq!(totals, counts);
+
+        // The first lines look alike after layout. diff_as_drawn keeps
+        // both copies of the repeated line, but only one is an addition.
+        let repeated = "x".repeat(10_000) + "\n";
+        let replacement = edit(
+            Some(format!("x\r\n{repeated}")),
+            format!("x\n{repeated}{repeated}"),
+        );
+        let (body, _, _) = fit_body(vec![replacement, edit(None, "long\n".repeat(20_000))]);
+        assert!(text_bytes(&body[1]) > 21 * 1024);
+    }
+
+    /// An edit that fits the driver's allowance can still be cut when
+    /// paths or escaping push the event past its bound. Count before that
+    /// cut, even when all 64 files need a mark (R-PS4ZX).
+    #[test]
+    fn a_cut_call_keeps_its_totals_through_the_event_bound() {
+        let finish = |body| DirectAgentOutput::ToolCallFinished {
+            id: "c1".into(),
+            finished_at_ms: None,
+            outcome: ToolOutcome::Completed,
+            body: Some(body),
+            diff_totals: None,
+            omitted_parts: 0,
+        };
+        for escaped in [false, true] {
+            let mut one = edit(
+                None,
+                if escaped {
+                    "\u{1}".repeat(500)
+                } else {
+                    "x".into()
+                },
+            );
+            if !escaped && let ToolBody::Diff { path, .. } = &mut one {
+                *path = "p".repeat(DIRECT_AGENT_MAX_PATH_BYTES);
+            }
+            let (body, totals, omitted) = fit_body(vec![one; MAX_KEPT_LIST]);
+            assert_eq!((totals, omitted), (None, 0));
+            let event = finish(body);
+            assert!(encoded_len(&event) > MAX_EVENT_BYTES);
+            let fitted = fit_event(event);
+            let [
+                event @ DirectAgentOutput::ToolCallFinished {
+                    body: Some(body),
+                    diff_totals,
+                    omitted_parts,
+                    ..
+                },
+            ] = fitted.as_slice()
+            else {
+                panic!("a single finish")
+            };
+            assert!(encoded_len(event) <= MAX_EVENT_BYTES);
+            event.validate().expect("valid on the stream");
+            assert_eq!(
+                *diff_totals,
+                Some(ToolDiffTotals {
+                    added: MAX_KEPT_LIST as u64,
+                    removed: 0
+                })
+            );
+            assert_eq!(*omitted_parts as usize, MAX_KEPT_LIST - body.len());
+            if escaped {
+                assert_eq!(body.len(), MAX_KEPT_LIST);
+                assert!(body.iter().all(|part| matches!(
+                    part,
+                    ToolBody::Diff {
+                        truncated: true,
+                        ..
+                    }
+                )));
+            } else {
+                assert!(*omitted_parts > 0);
+            }
+            assert_eq!(fit_event(event.clone()), fitted);
+        }
     }
 
     /// Why: every attach starts with a snapshot, and one over the stream's
