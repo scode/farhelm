@@ -62,6 +62,26 @@ fn delete_open(
     cx: &mut VisualTestContext,
 ) {
     click(cx, "templates-delete");
+    finish_delete(helm, name, remaining, cx);
+}
+
+/// A permanent deletion must wait for an explicit answer even for a repaired draft.
+fn confirm_delete(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("prompt-cancel")
+    );
+    assert!(helm.commands().is_empty());
+    click(cx, "prompt-confirm");
+}
+
+/// The helm pushes the removal before replying to either kind of Delete.
+fn finish_delete(
+    helm: &mut FakeHelm,
+    name: &str,
+    remaining: &[LaunchTemplate],
+    cx: &mut VisualTestContext,
+) {
     let (id, _) = one(helm, Method::Delete, &format!("/api/templates/{name}"));
     push_removal(helm, remaining, name, cx);
     helm.reply(id, 200, None);
@@ -522,6 +542,9 @@ fn delete_once_shown(
     assert!(helm.commands().is_empty(), "presentation replayed the key");
     assert_focused_delete(cx, label, true);
     keys(cx, key);
+    if label == "Delete permanently" {
+        confirm_delete(helm, cx);
+    }
     one(helm, Method::Delete, &format!("/api/templates/{name}"));
 }
 
@@ -787,7 +810,7 @@ fn undo_refuses_a_taken_name_and_keeps_a_spaced_one(cx: &mut TestAppContext) {
 
 /// R-NNAQK: a stored template "that fails the store's shape check" shows "Delete permanently" and gets no undo, since
 /// Undo saves through the ordinary path the helm would refuse. Specified: a template whose command holds a zero-width
-/// space shows "Delete permanently"; deleting it shows no notice, and ends an earlier deletion's notice.
+/// space needs explicit confirmation. Cancel keeps the earlier Undo, and only success ends it.
 #[gpui::test]
 fn a_template_failing_save_rules_is_deleted_permanently(cx: &mut TestAppContext) {
     let mut list = templates();
@@ -799,8 +822,88 @@ fn a_template_failing_save_rules_is_deleted_permanently(cx: &mut TestAppContext)
     assert!(drawn(cx, "templates-undo-notice"), "the premise");
     click(cx, "template-open-webbuilder");
     assert!(painted(cx).contains("Delete permanently"));
-    delete_open(&mut helm, "webbuilder", &list[1..2], cx);
+    click(cx, "templates-delete");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("prompt-cancel")
+    );
+    let text = painted(cx);
+    assert!(text.contains("no Undo"), "{text}");
+    assert!(
+        frame(cx)
+            .iter()
+            .any(|node| node.label.as_deref() == Some("webbuilder")
+                && node.element_id.as_deref() == Some("template-delete-target")),
+        "{text}"
+    );
+    keys(cx, "enter");
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(helm.commands().is_empty());
+    assert_eq!(draft(cx).name, "webbuilder");
+    assert!(drawn(cx, "templates-undo-notice"));
+
+    click(cx, "templates-delete");
+    confirm_delete(&mut helm, cx);
+    let (id, _) = one(&mut helm, Method::Delete, "/api/templates/webbuilder");
+    keys(cx, "escape");
+    assert!(drawn(cx, "prompt-confirm"));
+    helm.reply(id, 409, Some(json!("fixture delete refused")));
+    settle(cx);
+    assert!(painted(cx).contains("fixture delete refused"));
+    assert!(drawn(cx, "templates-undo-notice"));
+    // Escape while waiting counts as moving on (R-HJR7J). The refusal must leave focus alone.
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("prompt-confirm")
+    );
+    assert!(helm.commands().is_empty());
+    click(cx, "prompt-confirm");
+    finish_delete(&mut helm, "webbuilder", &list[1..2], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-new")
+    );
     assert!(!drawn(cx, "templates-undo-notice"));
+}
+
+/// A macOS button press needn't focus the button. Escape must resume editing the draft,
+/// while success moves to New template. Both attempts concern the saved name.
+#[gpui::test]
+fn permanent_delete_returns_to_the_draft_on_mac_cancel(cx: &mut TestAppContext) {
+    let mut list = templates();
+    list[2].fields.command = Some("make\u{200B}dev".into());
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_editor(&mut helm, "template-open-webbuilder", cx);
+    click(cx, "templates-name");
+    assert!(name_focused(cx));
+    cx.simulate_input("x");
+    settle(cx);
+    let edited = draft(cx).name;
+    assert_ne!(edited, "webbuilder");
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    click(cx, "templates-delete");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("prompt-cancel")
+    );
+    assert!(
+        frame(cx)
+            .iter()
+            .any(|node| node.label.as_deref() == Some("webbuilder")
+                && node.element_id.as_deref() == Some("template-delete-target"))
+    );
+    keys(cx, "escape");
+    assert!(name_focused(cx));
+    assert_eq!(draft(cx).name, edited);
+    assert!(helm.commands().is_empty());
+    click(cx, "templates-delete");
+    confirm_delete(&mut helm, cx);
+    finish_delete(&mut helm, "webbuilder", &list[..2], cx);
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-new")
+    );
 }
 
 /// The editor refuses to save a new environment without a recipe, but the store's shape check takes it, so Undo can put
@@ -907,7 +1010,9 @@ fn check_permanent_deletion(cx: &mut TestAppContext, retired: farhelm_proto::Lau
     assert_eq!(draft(cx).fields.agent, None);
     assert_eq!(draft(cx).fields.command.as_deref(), Some(command));
     assert!(painted(cx).contains("Delete permanently"));
-    delete_open(&mut helm, "old", &[], cx);
+    click(cx, "templates-delete");
+    confirm_delete(&mut helm, cx);
+    finish_delete(&mut helm, "old", &[], cx);
     assert!(!drawn(cx, "templates-undo-notice"));
 }
 
@@ -930,7 +1035,9 @@ fn a_template_with_a_quoted_placeholder_can_be_opened_and_deleted(cx: &mut TestA
     assert!(drawn(cx, "templates-delete"));
     push(&mut helm, &list, Availability::Available, cx);
     assert!(painted(cx).contains("Delete permanently"));
-    delete_open(&mut helm, "webbuilder", &list[..2], cx);
+    click(cx, "templates-delete");
+    confirm_delete(&mut helm, cx);
+    finish_delete(&mut helm, "webbuilder", &list[..2], cx);
     assert!(!drawn(cx, "templates-undo-notice"));
 }
 
@@ -960,6 +1067,10 @@ fn the_label_the_user_saw_decides_the_undo(cx: &mut TestAppContext) {
                 dialog.delete_editor(name, kind, window, cx)
             });
         });
+        if kind == DeleteKind::Permanent {
+            settle(cx);
+            confirm_delete(&mut helm, cx);
+        }
         let (id, _) = one(&mut helm, Method::Delete, &format!("/api/templates/{name}"));
         helm.reply(id, 200, None);
         settle(cx);
@@ -1335,6 +1446,8 @@ fn a_repaired_draft_of_a_template_failing_save_rules_still_deletes_permanently(
         .expect("the premise: Delete's help is showing");
     assert!(help.contains("Undo isn't available"), "{help}");
     let remaining: Vec<LaunchTemplate> = list[..2].to_vec();
-    delete_open(&mut helm, "webbuilder", &remaining, cx);
+    click(cx, "templates-delete");
+    confirm_delete(&mut helm, cx);
+    finish_delete(&mut helm, "webbuilder", &remaining, cx);
     assert!(!drawn(cx, "templates-undo-notice"), "no Undo is offered");
 }

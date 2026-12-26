@@ -95,13 +95,13 @@ the test in R-8E0C9.
   sandbox or container session starts on Cancel even when connected (R-4PAGG). Host setup, uninstalling Farhelm from a
   host and creating a sandbox in Add host start on Cancel (R-DJG9G), as does deleting a disposable sandbox or container
   host or a saved credential, replacing the configuration through an import, **Forget this host**, or forgetting what no
-  saved Tensorlake key can confirm (R-4PAGG).
+  saved Tensorlake key can confirm (R-4PAGG). So does permanent template deletion (R-NNAQK).
 - R-4PAGG: Prompts that warn of an unexpected risk, and confirmations that irreversibly delete a disposable sandbox or
   container host or a saved credential, replace the active configuration through an import, forget a container host with
   everything Farhelm tracks on it (**Forget this host**, R-S6JK2), or forget what no saved Tensorlake key can confirm
   (R-ZSN74, R-G6YCY), start on Cancel. So does bulk Delete with any sandbox or container session, whether deleting
   individual sessions or whole environments. Deleting one checkout from its Trash row, including Retry, and the bell's
-  Retry now start on Cancel.
+  Retry now start on Cancel. Permanent template deletion starts on Cancel (R-NNAQK).
 - R-VHSJ2: The Restart with launcher starts on Cancel.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
@@ -597,7 +597,8 @@ An example is a warning before a YOLO launch on a host set to ask for confirmati
 deletes a disposable sandbox or container host also starts on Cancel, and so does the configuration import question,
 whose answer irreversibly replaces this Farhelm's active configuration (R-D49ES). Deleting a saved credential starts on
 Cancel too (R-RW2E7). So does **Forget this host**: the machine may only be switched off (R-S6JK2). The question before
-a Tensorlake key is saved is a warning of an unexpected risk (R-QAZZH).
+a Tensorlake key is saved is a warning of an unexpected risk (R-QAZZH). Deleting a template that Undo cannot restore
+starts on Cancel (R-NNAQK).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_starts_on_cancel_for_one_buried_connected_container,
@@ -710,7 +711,8 @@ enforced_by: review
 ### R-K8WN2: A click on empty space keeps focus in the listed dialogs
 
 The dialogs: the session launcher; Restart with; the dialogs that share the host and Settings installer; the session row
-and header Stop, Restart, Replace and Delete questions; and the tunnel consent warning.
+and header Stop, Restart, Replace and Delete questions; the Templates dialog's permanent deletion question (R-NNAQK);
+the bell's Retry now question (R-8P5AM); and the tunnel consent warning.
 
 Known gap: Rename, tab close, the interrupted card's Replace question and the host update confirmation do not have this
 rule yet. Host Update currently asks no confirmation (R-B6TC1), so that last entry names no dialog today.

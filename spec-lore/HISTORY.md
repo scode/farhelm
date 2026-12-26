@@ -428,6 +428,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   agent session, because that session's level counts as the user's choice. The alternative was to check it only after a
   change in the form. A launch that recorded no level chooses none. Source: planning question `clone-permissions-ticked`
   of `folders-stay-with-their-machine`.
+- 2026-12-26 (R-NNAQK, R-GAE06, R-95N90): the maintainer chose a named confirmation starting on Cancel for a template
+  that Undo cannot restore. An older command can still launch even though Farhelm can no longer save it. Source:
+  `unsavable-template-deleted-unasked.md` in #6855.
 - 2026-12-24 (R-NNAQK): the maintainer approved the wording that only the shared save check decides between Delete and
   "Delete permanently". The template editor's own further refusals do not count, because Undo can still restore such a
   template. Source: the rule wording approved during planning of `folders-stay-with-their-machine`.

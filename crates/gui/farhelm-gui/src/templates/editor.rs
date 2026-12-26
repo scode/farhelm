@@ -47,12 +47,12 @@
 //!   needs no separate shortcut writes or retry state (R-ERVXQ, R-NE523).
 //! - **Duplicate** (stored templates only) opens an unsaved copy of the template as it was opened or last saved, not of
 //!   unsaved edits, named by [`duplicate_name`] over the stored names, as a new template that needs Save.
-//! - **Delete** (stored templates only) sends `DELETE` to [`template_path`] at once, unsaved edits or not (R-F116A:
-//!   "Template Delete is immediate"). Its label is decided from the stored template when the footer is drawn: one that
+//! - **Delete** (stored templates only) sends `DELETE` to [`template_path`] at once for ordinary deletion (R-F116A)
+//!   and after confirmation for permanent deletion. The footer takes its label from the stored template. One that
 //!   fails the store's shape check (R-NNAQK) says "Delete permanently", since Undo restores through the ordinary save,
 //!   which the helm would refuse. The enabled button must have appeared for this editor, stored name and
 //!   [`DeleteKind`] together (R-95N90). On success the dialog drops the editor and offers Undo for ordinary deletions
-//!   ([`Ended::Deleted`]). A refusal goes in the status line.
+//!   ([`Ended::Deleted`]). A refusal goes in the status line and, for permanent deletion, in the question.
 
 use std::collections::HashMap;
 

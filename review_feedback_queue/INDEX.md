@@ -49,10 +49,6 @@ consequences.
   recording that continues behind other apps; if unnoticed, ten minutes of room sound is uploaded and submitted to the
   agent as a prompt.
 
-- [`unsavable-template-deleted-unasked.md`](unsavable-template-deleted-unasked.md) — A template that Farhelm can still
-  launch but no longer save is deleted for good by one press where other templates offer Undo; only the button's words
-  warn, and its settings and prompt cannot be brought back.
-
 - [`local-file-drop-gives-copy.md`](local-file-drop-gives-copy.md) — In a session on the user's own computer, dropping a
   project file types the path of a private copy, so an agent told to fix "this file" edits the copy; nothing says it is
   a copy, and it goes away with the session.
