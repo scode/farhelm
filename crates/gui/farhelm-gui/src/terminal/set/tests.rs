@@ -1960,6 +1960,62 @@ fn leaving_during_tab_restore_posts_the_pending_upload_notice(cx: &mut TestAppCo
     );
 }
 
+/// The only record of a file can be its untyped path. Switching sessions, resetting the window and losing the main
+/// terminal to the recovery card must all preserve it, including the raw value Copy needs. A dismissed path stays gone.
+#[gpui::test]
+fn a_shown_path_survives_switch_reset_and_recovery(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut state = snapshot(&[]);
+    state[0].entries[0].value["status"] = json!({"state": "waiting"});
+    let mut window = open_with_transfers(cx, state, Some(handle));
+    let main = window.stream_of(None);
+    window.go_live(main, "agent");
+    let answer = pending_upload_in_shown(&mut window, &mut transfers);
+    let path = "/state/a \u{202E}b";
+    answer.answer(Ok(path.into()));
+    settle(window.cx);
+    let shown = window.upload_lines(None);
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].contains("/state/a <U+202E>b"));
+    assert!(!window.typed_into(main));
+
+    click(window.cx, "session-row-b");
+    assert!(!drawn(window.cx, attachments::STRIP_ID));
+    let first = window.opened.borrow().len();
+    click(window.cx, "session-row-a");
+    window.go_live(window.reopened_stream(first, None), "back");
+    assert_eq!(window.upload_lines(None), shown);
+
+    window.helm.break_channel();
+    settle(window.cx);
+    let first = window.opened.borrow().len();
+    window.helm.connect(snapshot(&[]));
+    settle(window.cx);
+    window.go_live(window.reopened_stream(first, None), "reset");
+    assert_eq!(window.upload_lines(None), shown);
+
+    window.push_missing(&[]);
+    assert!(drawn(window.cx, CARD));
+    let first = window.opened.borrow().len();
+    window.push_tabs(&[]);
+    window.go_live(window.reopened_stream(first, None), "recovered");
+    assert_eq!(window.upload_lines(None), shown);
+    click(window.cx, "terminal-attachment-copy-0");
+    assert_eq!(
+        window
+            .cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(path)
+    );
+    click(window.cx, attachments::DISMISS_ID);
+    assert!(window.upload_lines(None).is_empty());
+    click(window.cx, "session-row-b");
+    click(window.cx, "session-row-a");
+    assert!(window.upload_lines(None).is_empty());
+}
+
 /// A recovery card can come up as the last shell tab goes, with the session still selected. The tab's pending upload
 /// then needs a window banner, because no terminal will show it. Specified: a push that lists a as interrupted with no
 /// tabs cuts t1's upload off, draws the card and posts one notice.
@@ -9056,6 +9112,49 @@ fn a_late_press_on_a_hidden_transcript_leaves_the_selection_alone(cx: &mut TestA
         copies(window.cx),
         selected,
         "Copy still has the selected row"
+    );
+}
+
+/// A chat normally gets attachments as chips. Once a shell tab closes, though, the chat can be the only place
+/// to copy a path the shell couldn't take. It must inherit the raw path along with the escaped message.
+#[gpui::test]
+fn a_chat_copies_the_path_left_by_a_closed_shell(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, agents) = open_direct_with(cx, direct_snapshot(&["t1"]), Some(handle));
+    attach_direct(&mut window, &agents, 0);
+    let answer = pending_upload_in_first_tab(&mut window, &mut transfers);
+    let shell = window.stream_of(Some("t1"));
+    window.opened.borrow_mut()[shell].0.drop_link();
+    settle(window.cx);
+    assert_eq!(window.phase(shell), FakePhase::Reconnecting);
+    let path = "/a\u{202e}b";
+    answer.answer(Ok(path.into()));
+    settle(window.cx);
+    let shown = window.upload_lines(Some("t1"));
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].contains("/a<U+202E>b"));
+
+    push_direct_tabs(&mut window, &[]);
+    assert_eq!(window.phase(shell), FakePhase::Closed);
+    assert_eq!(window.chosen(), None);
+    let set = window.set();
+    assert!(
+        window
+            .cx
+            .update(|_, cx| set.read(cx).main().direct_agent().is_some())
+    );
+    assert_eq!(
+        test_support::label(window.cx, attachments::STRIP_ID).as_deref(),
+        Some(shown[0].as_ref())
+    );
+    click(window.cx, "terminal-attachment-copy-0");
+    assert_eq!(
+        window
+            .cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(path)
     );
 }
 

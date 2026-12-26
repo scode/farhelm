@@ -68,7 +68,7 @@ links are found and followed.
   scroll from their buttons even while busy. Only fully visible, presented options can answer. A reply table's controls
   come before the transcript in forward Tab order and hand focus back to it when they disappear, and a table's stop
   splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and
-  buttons as ordinary stops.
+  buttons as ordinary stops. Page Up, Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF).
 
 **The slash-command menu**
 
@@ -628,13 +628,14 @@ test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert, review
 
 ### R-7Q1B1: Keyboard scrolling
 
-Permission details and the upload strip have no focusable content. Keep the named Transcript stop even with controls
-inside. In forward Tab order put table controls in reading order before Transcript, with a named stop for each
-overflowing table (R-2ZY9Q) and a Copy table button for each complete table. Reveal keyboard focus clear of sticky
-content. Return to Transcript if the focused table control disappears and the surface still owns focus. Omit these stops
-and controls while inert. "Permission details" scrolls the title and details together, leaving the answers in place.
-That way the user can read the whole request before answering, even when the editor and its warnings leave room for only
-part of it.
+Permission details have no focusable content. The upload strip keeps its named stop beside its Dismiss button and the
+Copy button of an uploaded path, and Page Up, Page Down, Home and End scroll it from those (R-4QMTF). Keep the named
+Transcript stop even with controls inside. In forward Tab order put table controls in reading order before Transcript,
+with a named stop for each overflowing table (R-2ZY9Q) and a Copy table button for each complete table. Reveal keyboard
+focus clear of sticky content. Return to Transcript if the focused table control disappears and the surface still owns
+focus. Omit these stops and controls while inert. "Permission details" scrolls the title and details together, leaving
+the answers in place. That way the user can read the whole request before answering, even when the editor and its
+warnings leave room for only part of it.
 
 When shrinking the details still leaves too many answers to fit, the buttons scroll in their own region
 (`focus::scroll_region` with `scroll_from_controls`). Start a new request at the top. Tab and Shift+Tab reveal the
@@ -658,9 +659,9 @@ draws it as the same status without a stop (R-40VYY).
 
 GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) passes any attachment
 and permission buttons in the tab order, then the "Permission details" stop when a request is pending, the voice
-indicator's controls while it shows, and the upload strip's stop while it shows, before reaching "Transcript". This
-works even with the slash-command menu open. Plain Tab from the editor then completes the highlighted row (R-Y35VV,
-R-51AQN). With the menu closed it goes on to whatever the window draws next.
+indicator's controls while it shows, and the upload strip's buttons and stop while they show, before reaching
+"Transcript". This works even with the slash-command menu open. Plain Tab from the editor then completes the highlighted
+row (R-Y35VV, R-51AQN). With the menu closed it goes on to whatever the window draws next.
 
 The surface's own focus handle is the programmatic home that R-40VYY hands on to the editor. Making it a tab stop would
 hand Shift+Tab straight back to the editor and trap it there.
@@ -686,6 +687,7 @@ test:tests/strip.rs::the_strip_adds_no_tab_stops,
 test:tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
 test:tests.rs::focused_ask_buttons_reveal_before_answering_and_stay_scrollable_while_busy,
 test:tests.rs::an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll,
+test:tests.rs::dismiss_leaves_the_upload_and_returns_to_the_editor,
 test:tests.rs::a_new_upload_failure_scrolls_into_view_in_a_full_strip,
 test:tests.rs::the_upload_strip_is_no_tab_stop_while_the_view_is_inert,
 test:tests.rs::shift_tab_passes_the_permission_details_and_the_upload_strip_on_its_way_to_the_transcript,

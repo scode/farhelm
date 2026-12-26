@@ -52,7 +52,7 @@ use super::view::{
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
-use crate::terminal::attachments::STRIP_ID;
+use crate::terminal::attachments::{DISMISS_ID as UPLOAD_DISMISS, STRIP_ID};
 use crate::terminal::{CellMetrics, text_size};
 use crate::test_support::{self, advance, click, keys, settle};
 use crate::voice::files::{Stopped, Undelivered};
@@ -14809,7 +14809,7 @@ fn a_queued_directory_holds_its_slot_until_it_fails(cx: &mut TestAppContext) {
     paths.push("/srv/up/Cargo.toml".into());
     h.assert_uploads_done();
     assert_eq!(h.read(|view, _| view.chips()), paths);
-    let failure = "src is a folder — only files can be attached, so nothing was uploaded";
+    let failure = "src is a folder — only files can be attached, so it wasn't uploaded";
     assert_eq!(
         test_support::label(h.cx, STRIP_ID).as_deref(),
         Some(failure)
@@ -21262,11 +21262,10 @@ impl Harness<'_> {
     }
 }
 
-/// Why: R-W4PPP, R-A06TZ, R-KNSJK and R-7Q1B1: the upload strip keeps to a two-line slot and scrolls past it, and its
-/// lines hold nothing focusable. It used to scroll by the wheel alone, so a keyboard user could reach only the failures
-/// that happened to fit; as the component layer's scroll stop it is a named Tab stop the scroll keys scroll.
+/// The upload strip keeps to a two-line slot and scrolls past it (R-7Q1B1). It used to scroll by the wheel alone,
+/// so a keyboard user could reach only the failures that happened to fit. Keep the named scroll stop alongside Dismiss.
 ///
-/// Spec: with six failures standing, far more than the strip's slot shows, and the editor focused, Shift+Tab puts focus
+/// Spec: with six failures standing, far more than the strip's slot shows, Shift+Tab past Dismiss puts focus
 /// on the strip, a status named by all six lines. Home scrolls it to its top, Down moves it down but short of its end,
 /// End to its end and Page Up up again; nothing is typed into the editor, and Tab returns to the editor. Real text,
 /// since line heights decide what overflows.
@@ -21287,6 +21286,12 @@ fn an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll() {
         );
         assert!(h.editor_focused(), "the premise: the editor has focus");
 
+        test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+        keys(h.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(UPLOAD_DISMISS)
+        );
         keys(h.cx, "shift-tab");
         assert_eq!(
             test_support::focused_id(h.cx).as_deref(),
@@ -21320,7 +21325,7 @@ fn an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll() {
         assert!(up > end, "Page Up scrolled up from the end, to {up:?}");
         assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
 
-        keys(h.cx, "tab");
+        keys(h.cx, "tab tab");
         assert!(
             h.editor_focused(),
             "Tab from the strip returned to the editor"
@@ -21346,7 +21351,8 @@ fn a_new_upload_failure_scrolls_into_view_in_a_full_strip() {
         for n in 0..3 {
             h.fail_next_upload_saying(&file, &format!("reason {n}"));
         }
-        keys(h.cx, "shift-tab");
+        test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+        keys(h.cx, "shift-tab shift-tab");
         assert_eq!(
             test_support::focused_id(h.cx).as_deref(),
             Some(STRIP_ID),
@@ -21375,6 +21381,37 @@ fn a_new_upload_failure_scrolls_into_view_in_a_full_strip() {
             newest.visible_bounds
         );
     });
+}
+
+/// Dismissing an error must leave the draft's outstanding file alone. The editor takes focus again as the button
+/// disappears and the file still becomes a chip when the host replies.
+#[gpui::test]
+fn dismiss_leaves_the_upload_and_returns_to_the_editor(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.fail_upload();
+    h.drop_file(&real_file());
+    let held = h.upload(UploadSource::File(real_file()));
+    assert_eq!(h.read(|view, cx| view.attachment_lines(cx)).len(), 2);
+    assert!(h.editor_focused());
+    test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+    keys(h.cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(UPLOAD_DISMISS)
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        test_support::label(h.cx, STRIP_ID).as_deref(),
+        Some("Attaching Cargo.toml…")
+    );
+    assert!(!test_support::drawn(h.cx, UPLOAD_DISMISS));
+    assert!(h.editor_focused());
+    assert!(!held.abandoned());
+    held.answer(Ok("/srv/upload".into()));
+    settle(h.cx);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/upload"]);
 }
 
 /// Why: R-40VYY, R-CZFGC and R-WHJ9X: an inert surface, under the unreachable host's card, draws no Tab stop, so the
@@ -21415,6 +21452,7 @@ fn the_upload_strip_is_no_tab_stop_while_the_view_is_inert(cx: &mut TestAppConte
         inert.label
     );
     assert_eq!(inert.focus, None, "the inert strip tracks no focus");
+    assert!(!test_support::drawn(h.cx, UPLOAD_DISMISS));
     for step in 0..TABS {
         keys(h.cx, "tab");
         assert_ne!(
@@ -21441,8 +21479,8 @@ fn the_upload_strip_is_no_tab_stop_while_the_view_is_inert(cx: &mut TestAppConte
 /// it never skips one or jumps past the transcript.
 ///
 /// Spec: with a permission request waiting, an upload failure standing and the editor focused, Shift+Tab (past the
-/// request's answer buttons where the platform makes them stops) reaches the permission details, the next Shift+Tab
-/// the upload strip, and the next the transcript's stop.
+/// request's answer buttons where the platform makes them stops) reaches the permission details, then the upload
+/// controls, the upload strip and the transcript's stop.
 #[gpui::test]
 fn shift_tab_passes_the_permission_details_and_the_upload_strip_on_its_way_to_the_transcript(
     cx: &mut TestAppContext,
@@ -21496,6 +21534,9 @@ fn shift_tab_through_ask(cx: &mut TestAppContext, recording: bool) {
         }
     }
     keys(h.cx, "shift-tab");
+    if test_support::focused_id(h.cx).as_deref() == Some(UPLOAD_DISMISS) {
+        keys(h.cx, "shift-tab");
+    }
     assert_eq!(
         test_support::focused_id(h.cx).as_deref(),
         Some(STRIP_ID),

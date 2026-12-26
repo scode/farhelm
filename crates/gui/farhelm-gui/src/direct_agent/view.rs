@@ -275,11 +275,10 @@
 //! (R-W4PPP). The transcript is also a scroll stop of its own, the component layer's one (R-A06TZ, R-KNSJK), and
 //! while it holds focus the scroll keys scroll it. GPUI orders tab stops as they are drawn. Shift+Tab from the editor
 //! reaches the transcript, passing any attachment and permission buttons, the permission details' own stop, and the
-//! upload strip's while it shows: capped at two lines' room, it is a scroll stop too, named by every line it holds.
-//! The view's own focus handle
-//! is no tab stop (see "Focus"). A press on the transcript still sends focus to the editor, since the
-//! innermost focus target under a press wins and the transcript's own is the view's handle. Group headings,
-//! drawer heads, body previews, link labels and shortened paths toggle by click only.
+//! upload strip's buttons and stop while they show. The stop is named by every line in the strip.
+//! The view's own focus handle is no tab stop (see "Focus"). A press on the transcript still sends focus to the
+//! editor, since the innermost focus target under a press wins and the transcript's own is the view's handle.
+//! Group headings, drawer heads, body previews, link labels and shortened paths toggle by click only.
 //! None adds a tab stop between the editor and transcript.
 //!
 //! Tables do have tab stops: a wide one itself, where Left and Right pan it and the other scroll keys scroll the
@@ -10897,12 +10896,12 @@ impl Render for DirectAgentView {
         // the last can be why the supervisor refused a prompt or a `/clear` (R-QHC43). It takes room only while it
         // shows, and never more than its slot in the editor's budgets (`STRIP_ROOM`); a reader following the newest
         // rows keeps them in view as it comes and goes (R-Q76YA). Past its slot it scrolls, so it is a scroll stop
-        // (R-7Q1B1), drawn after the transcript's and before the prompt area's; an inert surface draws no stop
-        // (R-40VYY), so under the veil it is the same status without one.
-        let strip = self
-            .attachments
-            .read(cx)
-            .strip_in_flow(px(STRIP_ROOM), !self.inert);
+        // (R-7Q1B1), drawn with its buttons after the transcript's and before the prompt area's. An inert surface
+        // keeps only the status text (R-40VYY).
+        let strip = self.attachments.read(cx).strip_in_flow(
+            px(STRIP_ROOM),
+            (!self.inert).then(|| self.attachments.downgrade()),
+        );
         let view = cx.weak_entity();
         // Fit the editor and the set's hidden tabs after the frame. Kit's notify must land outside
         // layout (R-6A4K7).

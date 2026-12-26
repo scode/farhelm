@@ -9,7 +9,7 @@
 - [Conversations and agent activity](#conversations-and-agent-activity) (43)
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
 - [Dictation](#dictation) (8)
-- [Files and attachments](#files-and-attachments) (11)
+- [Files and attachments](#files-and-attachments) (9)
 - [Host setup and connections](#host-setup-and-connections) (52)
 - [Installation and updates](#installation-and-updates) (24)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (27)
@@ -639,14 +639,6 @@
 
 - [`download-failure-names-no-file.md`](download-failure-names-no-file.md) — With several downloads running, "Download
   failed: …" names no file and hides the later successes, so the user cannot tell which file is missing.
-
-- [`attachment-failure-line-cannot-be-dismissed.md`](attachment-failure-line-cannot-be-dismissed.md) — After a failed
-  paste or drop, a red message stays over the bottom right of the terminal, where agents draw their prompt, until the
-  user attaches something else; it has no close button.
-
-- [`uploaded-path-cannot-be-copied.md`](uploaded-path-cannot-be-copied.md) — When an upload lands but its path could not
-  be typed, Farhelm shows the long host path in text that cannot be selected, copied or inserted, and the next paste
-  erases it.
 
 - [`dragged-file-shows-no-target.md`](dragged-file-shows-no-target.md) — Nothing marks the terminal while a file is
   dragged over it, and a file dropped elsewhere in the window, such as on a session's row, is ignored without a word.

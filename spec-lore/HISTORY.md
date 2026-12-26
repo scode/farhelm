@@ -390,6 +390,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   ended. The terminal stays connected to its last screen then, and what is typed there is discarded, so the path used to
   vanish without a word. Source: triage outcome `upload-into-ended-terminal-vanishes.md` ("Fix them all"), plan
   `files-arrive-whole`.
+- 2026-12-26 (R-FSQB0): the maintainer extended the two decisions of 2026-12-24 on showing an uploaded path when the
+  terminal can't take it. The path has a Copy button and stays until dismissed, even across later uploads and session
+  switches. Source: plan `file-transfer-errors-and-banners`.
 - 2026-12-24 (R-P2FZ3): the maintainer decided that `Turn complete` goes whenever a prompt comes right after the turn,
   even if the turn really came to nothing. An agent that takes prompts during a turn makes both look the same, and the
   stream isn't changed to tell them apart. Source: triage outcome `overtaken-prompt-shows-turn-complete.md`, plan

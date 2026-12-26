@@ -377,12 +377,14 @@ already focused the table, a press in it leaves focus there.
 An approval card's scrolling boxes and values don't take focus from a press either, so a click there can't leave focus
 on a card that is about to go (R-EN4P4).
 
-A press on a terminal's upload strip doesn't take focus either, so a click or a selection drag that starts there leaves
-the terminal focused. A direct agent's upload strip takes focus as other stops do (R-7Q1B1).
+A press on a terminal's upload strip doesn't take focus either, on its text or on its Copy and Dismiss buttons, which
+Tab still reaches, so a click or a selection drag that starts there leaves the terminal focused. A direct agent's upload
+strip takes focus as other stops do (R-7Q1B1).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::plain_tab_reaches_the_stop_which_shows_its_ring_role_and_name,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_press_on_a_split_stop_belongs_to_its_region,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::copy_takes_the_raw_path_and_leaves_focus_alone,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_press_on_a_card_leaves_the_keyboard_where_it_was,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_press_on_the_strip_is_one_on_the_terminal_for_focus
 

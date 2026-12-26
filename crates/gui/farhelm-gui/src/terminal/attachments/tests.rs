@@ -538,10 +538,14 @@ impl Harness<'_> {
         redraw(self.cx);
     }
 
-    /// Drop `paths` on the middle of the pane drawn under `selector`, as the platform delivers a drop from a file
+    /// Drop `paths` on the middle of the element drawn under `selector`, as the platform delivers a drop from a file
     /// manager: the files enter the window there, then are released.
     fn drop_files(&mut self, selector: &'static str, paths: Vec<PathBuf>) {
         let position = test_support::center(self.cx, selector);
+        // GPUI decides what's hovered before translating a file drop into mouse events. After a keystroke a
+        // synthetic drop with no preceding pointer motion would miss every target, as in the chat harness.
+        self.cx
+            .simulate_mouse_move(position, None, gpui::Modifiers::none());
         self.cx.simulate_event(FileDropEvent::Entered {
             position,
             paths: ExternalPaths(paths.into()),
@@ -561,12 +565,17 @@ impl Harness<'_> {
 
     /// Drop `count` files whose names aren't valid UTF-8 on the terminal: a refusal line each, and nothing uploaded.
     fn refuse_names(&mut self, count: usize) {
+        let before = self.lines().len();
         let names = (0..count).map(|n| {
             let name = [format!("/home/u/{n}-").as_bytes(), b"\xe9"].concat();
             PathBuf::from(OsStr::from_bytes(&name))
         });
         self.drop_files(MAIN_PANE, names.collect());
-        assert_eq!(self.lines().len(), count, "the premise: a line each");
+        assert_eq!(
+            self.lines().len(),
+            before + count,
+            "the premise: a line each"
+        );
     }
 
     /// Focus the button drawn after the terminal.
@@ -1552,7 +1561,7 @@ fn a_pasted_directory_is_refused_visibly(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), []);
     assert_eq!(
         h.lines(),
-        ["farhelm-gui is a folder — only files can be attached, so nothing was uploaded"]
+        ["farhelm-gui is a folder — only files can be attached, so it wasn't uploaded"]
     );
 }
 
@@ -1808,7 +1817,7 @@ fn an_offer_that_uploads_nothing_keeps_the_earlier_lines(cx: &mut TestAppContext
     let not_utf8 = "/home/u/caf\u{FFFD}.txt can't be attached because its path isn't valid UTF-8, so it wasn't uploaded";
     assert_eq!(h.lines(), [landed, not_utf8]);
     h.drop_files(MAIN_PANE, vec![PathBuf::from(env!("CARGO_MANIFEST_DIR"))]);
-    let folder = "farhelm-gui is a folder — only files can be attached, so nothing was uploaded";
+    let folder = "farhelm-gui is a folder — only files can be attached, so it wasn't uploaded";
     assert_eq!(h.lines(), [landed, not_utf8, folder]);
     h.drop_files(MAIN_PANE, vec![bad_name]);
     assert_eq!(h.lines(), [landed, folder, not_utf8]);
@@ -1834,7 +1843,7 @@ fn an_offer_that_uploads_nothing_keeps_the_earlier_lines(cx: &mut TestAppContext
     assert_eq!(h.lines(), [landed, not_utf8, folder, unread, unread]);
 }
 
-/// The other half: once an offer uploads something, the lines it found are out of date and go, but not what was said
+/// Once an offer uploads something, the failures it found are out of date and go, but not what was said
 /// since, which the user may not have seen. Specified: a folder and then a file are dropped while another upload runs.
 /// The running upload fails and the folder is refused, each adding its line below the one that stood before the drop.
 /// Once the file has uploaded, that earlier line goes and the other two stay.
@@ -1865,9 +1874,10 @@ fn an_offer_replaces_the_lines_it_found_once_it_uploads_something(cx: &mut TestA
     let answer = h.upload(UploadSource::File(second), "lib.rs");
     let failed = "Attaching Cargo.toml failed: the request did not reach the helm: connection refused — not uploaded, \
                   and no path was inserted";
-    let folder = "farhelm-gui is a folder — only files can be attached, so nothing was uploaded";
+    let folder = "farhelm-gui is a folder — only files can be attached, so it wasn't uploaded";
     assert_eq!(h.lines(), ["Attaching lib.rs…", before, failed, folder]);
     h.answer(answer, Ok("/state/attachments/s1/lib.rs".into()));
+    assert_eq!(h.sent(), [(typed("/state/attachments/s1/lib.rs "), true)]);
     assert_eq!(h.lines(), [failed, folder]);
 }
 
@@ -2000,13 +2010,18 @@ fn an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent(cx: &mut Tes
     h.paste_via_upload(vec![text("notes")]);
     let answer = h.upload(UploadSource::Bytes(b"notes".to_vec()), "pasted-1.txt");
     h.answer(answer, Ok("/state/pasted-1.txt".into()));
-    assert_eq!(h.lines(), [shown("pasted-1.txt")]);
+    assert_eq!(h.lines(), [shown("Cargo.toml"), shown("pasted-1.txt")]);
 
     h.paste(vec![file(real_file().to_str().unwrap())]);
     let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
     h.cx.update(|_, cx| local_state::select("s2", cx));
     h.answer(answer, Ok("/state/Cargo.toml".into()));
-    assert_eq!(h.lines(), [shown("Cargo.toml")], "with another selected");
+    let standing = [
+        shown("Cargo.toml"),
+        shown("pasted-1.txt"),
+        shown("Cargo.toml"),
+    ];
+    assert_eq!(h.lines(), standing, "with another selected");
     h.cx.update(|_, cx| local_state::select("s1", cx));
     h.agent_status(SessionStatus::Running);
     assert_eq!(h.sent(), [], "nothing is typed later either");
@@ -2025,6 +2040,11 @@ fn an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent(cx: &mut Tes
             h.sent(),
             [(typed("/state/Cargo.toml "), true)],
             "{status:?}, blocked: {blocked}"
+        );
+        assert_eq!(
+            h.lines(),
+            standing,
+            "typing a new path leaves every shown path"
         );
     }
 }
@@ -2132,7 +2152,7 @@ fn a_drop_on_a_tab_reaches_only_that_tab(cx: &mut TestAppContext) {
     h.drop_files(EXTRA_PANE, vec![PathBuf::from(env!("CARGO_MANIFEST_DIR"))]);
     assert_eq!(
         lines_of(h.cx, &tab),
-        ["farhelm-gui is a folder — only files can be attached, so nothing was uploaded"]
+        ["farhelm-gui is a folder — only files can be attached, so it wasn't uploaded"]
     );
     let main = h.owner.clone();
     assert_eq!(lines_of(h.cx, &main), Vec::<String>::new());
@@ -2149,11 +2169,172 @@ fn a_dropped_directory_is_refused_visibly(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), []);
     assert_eq!(
         h.lines(),
-        ["farhelm-gui is a folder — only files can be attached, so nothing was uploaded"]
+        ["farhelm-gui is a folder — only files can be attached, so it wasn't uploaded"]
     );
 }
 
 // ---- The strip -------------------------------------------------------------------------------------------------------
+
+const FIRST_COPY: &str = "terminal-attachment-copy-0";
+
+/// A path with invisible characters must be readable on screen and usable verbatim elsewhere. Copy counts once
+/// so a pending file read can't overwrite it. Neither button should take the keyboard from the current control.
+#[gpui::test]
+fn copy_takes_the_raw_path_and_leaves_focus_alone(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let path = "/state/a \u{202e}b";
+    h.agent_status(SessionStatus::Waiting);
+    h.drop_files(MAIN_PANE, vec![real_file()]);
+    let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.answer(answer, Ok(path.into()));
+    let lines = h.lines();
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("/state/a <U+202E>b"));
+    assert_eq!(
+        test_support::label(h.cx, FIRST_COPY).as_deref(),
+        Some("Copy /state/a <U+202E>b")
+    );
+    let announced: Vec<_> = test_support::frame(h.cx)
+        .into_iter()
+        .filter_map(|node| test_support::announced(h.cx, node.element_id.as_deref()?))
+        .collect();
+    assert_eq!(announced, [(lines[0].clone(), Live::Polite)]);
+    assert!(test_support::terminal_focused(h.cx));
+    let before = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    test_support::click(h.cx, FIRST_COPY);
+    assert_eq!(
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(path)
+    );
+    assert_eq!(
+        h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+        before + 1
+    );
+    assert!(test_support::terminal_focused(h.cx));
+    assert_eq!(h.lines(), lines);
+    h.focus_elsewhere();
+    assert!(test_support::focused(h.cx, &h.elsewhere));
+    assert_eq!(
+        hover_help(h.cx, DISMISS_ID).as_deref(),
+        Some("Dismiss all upload messages")
+    );
+    test_support::click(h.cx, DISMISS_ID);
+    assert!(test_support::focused(h.cx, &h.elsewhere));
+    assert!(h.lines().is_empty());
+    assert!(h.sent().is_empty());
+}
+
+/// A host reply can arrive between a frame and the click on that frame. Dismiss clears the old message and
+/// leaves the new path, which the user has not had a chance to copy.
+#[gpui::test]
+fn dismiss_spares_a_path_that_has_not_been_drawn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let first = h.landed();
+    test_support::show_next_frame(h.cx);
+    let at = test_support::center(h.cx, DISMISS_ID);
+    let owner = h.owner.clone();
+    h.cx.update(|window, cx| {
+        let queue = owner.read(cx).attachments().clone();
+        queue.update(cx, |attachments, cx| {
+            attachments.not_typed(
+                &Uploaded {
+                    name: HostText::from_host("second"),
+                    path: "/state/second".into(),
+                    voice: None,
+                },
+                LANDED_NOT_TYPED,
+                cx,
+            );
+        });
+        assert_eq!(queue.read(cx).lines_shown().len(), 2);
+        let drawn = window
+            .driver_nodes()
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(STRIP_ID))
+            .and_then(test_support::spoken);
+        assert_eq!(drawn, Some(first), "only the first path has been drawn");
+        test_support::click_before_redraw(at, window, cx);
+    });
+    settle(h.cx);
+    let left = h.lines();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].contains("/state/second"));
+}
+
+/// A new failure scrolls a path out of sight. Tab must bring its button back, while Dismiss stays put and lets
+/// the reader page through the messages. Scrolling away leaves Copy focused, so the first activation must
+/// reveal it without overwriting the clipboard or cancelling a pending copy. Dismiss leaves the upload running.
+#[test]
+fn tab_reveals_copy_and_dismiss_leaves_the_upload_running() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+        h.landed();
+        h.drop_files(MAIN_PANE, vec![real_file()]);
+        let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+        h.refuse_names(30);
+        assert_eq!(h.lines().len(), 32);
+        let (end, hidden) = h.strip_scroll();
+        assert!(hidden > px(0.) && end == -hidden);
+        let strip = test_support::bounds(h.cx, STRIP_ID);
+        assert!(test_support::bounds(h.cx, FIRST_COPY).bottom() < strip.top());
+        h.focus_elsewhere();
+        keys(h.cx, "shift-tab");
+        assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(DISMISS_ID));
+        let dismiss = test_support::bounds(h.cx, DISMISS_ID);
+        keys(h.cx, "pageup");
+        assert!(h.strip_scroll().0 > end);
+        assert_eq!(test_support::bounds(h.cx, DISMISS_ID), dismiss);
+        keys(h.cx, "end shift-tab");
+        assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(FIRST_COPY));
+        let copy = test_support::bounds(h.cx, FIRST_COPY);
+        assert_eq!(strip.intersect(&copy), copy);
+        h.cx.write_to_clipboard(ClipboardItem::new_string("keep".into()));
+        let before = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+        for key in ["enter", "space"] {
+            keys(h.cx, "end");
+            assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(FIRST_COPY));
+            assert!(test_support::bounds(h.cx, FIRST_COPY).bottom() < strip.top());
+            keys(h.cx, key);
+            assert_eq!(
+                h.cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("keep")
+            );
+            assert_eq!(
+                h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+                before
+            );
+            assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(FIRST_COPY));
+            let revealed = test_support::bounds(h.cx, FIRST_COPY);
+            assert_eq!(strip.intersect(&revealed), revealed);
+        }
+        keys(h.cx, "enter");
+        assert_eq!(
+            h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+            before + 1
+        );
+        assert_eq!(
+            h.cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("/state/Cargo.toml")
+        );
+        keys(h.cx, "tab");
+        assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(DISMISS_ID));
+        keys(h.cx, "enter");
+        assert_eq!(h.lines(), ["Attaching Cargo.toml…"]);
+        assert!(!test_support::drawn(h.cx, DISMISS_ID));
+        assert!(test_support::terminal_focused(h.cx));
+        assert!(!answer.abandoned());
+        h.answer(answer, Ok("/state/second".into()));
+        assert_eq!(h.sent(), [(typed("/state/second "), true)]);
+        assert!(h.lines().is_empty());
+    });
+}
 
 /// A strip that took room from the grid would resize the program twice per upload, reflowing its scrollback and
 /// redrawing a full-screen agent. Specified: while the strip shows, the grid is drawn at exactly its size and place
@@ -2189,7 +2370,7 @@ fn the_strip_never_resizes_the_terminal(cx: &mut TestAppContext) {
 /// without a pointer has to be able to read every one (R-QGTVP, R-W4PPP, R-A06TZ). The terminal under it keeps Tab for
 /// its program (R-Y35VV), so the way there is from the controls after the terminal.
 ///
-/// Specified: with 30 lines, Shift+Tab from the button after the terminal focuses the strip, a status named by every
+/// Specified: with 30 lines, Shift+Tab past Dismiss focuses the strip, a status named by every
 /// line; Home shows its first line, End its last, and neither reaches the program. Tab goes back to the button. With the
 /// terminal focused, Tab is sent to the program and focus stays. While the terminal is inert the strip is a status that
 /// tracks no focus.
@@ -2198,8 +2379,9 @@ fn the_strip_is_read_with_the_keyboard_from_outside_the_terminal(cx: &mut TestAp
     const LINES: usize = 30;
     let mut h = harness(cx);
     h.refuse_names(LINES);
+    test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
     h.focus_elsewhere();
-    keys(h.cx, "shift-tab");
+    keys(h.cx, "shift-tab shift-tab");
     assert_eq!(
         test_support::focused_id(h.cx).as_deref(),
         Some(STRIP_ID),
@@ -2221,7 +2403,7 @@ fn the_strip_is_read_with_the_keyboard_from_outside_the_terminal(cx: &mut TestAp
     let (end, hidden) = h.strip_scroll();
     assert_eq!(end, -hidden, "End showed the last line");
     assert!(h.sent().is_empty(), "the keys were the strip's");
-    keys(h.cx, "tab");
+    keys(h.cx, "tab tab");
     assert!(
         test_support::focused(h.cx, &h.elsewhere),
         "Tab from the strip returned to the button"
@@ -2232,12 +2414,25 @@ fn the_strip_is_read_with_the_keyboard_from_outside_the_terminal(cx: &mut TestAp
     assert!(test_support::terminal_focused(h.cx));
     assert_eq!(h.sent().len(), 1, "Tab in the terminal is the program's");
 
+    h.agent_status(SessionStatus::Waiting);
+    h.drop_files(STRIP_ID, vec![real_file()]);
+    let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.answer(answer, Ok("/state/first".into()));
+    let shown = h.lines();
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].contains("uploaded to /state/first"));
+    assert!(h.sent().is_empty(), "the waiting agent got no input");
+    assert!(test_support::drawn(h.cx, "terminal-attachment-copy-30"));
+    assert!(test_support::drawn(h.cx, DISMISS_ID));
     let owner = h.owner.clone();
     h.cx.update(|_, cx| owner.update(cx, |owner, cx| owner.set_inert(true, cx)));
     settle(h.cx);
     let inert = h.strip_node();
     assert_eq!(inert.role, Some(gpui::Role::Status));
+    assert_eq!(h.lines(), shown, "the same path stays under the veil");
     assert_eq!(inert.focus, None, "the inert strip is no Tab stop");
+    assert!(!test_support::drawn(h.cx, "terminal-attachment-copy-30"));
+    assert!(!test_support::drawn(h.cx, DISMISS_ID));
 }
 
 /// Why this matters: the strip lies over the terminal, and a click there that took the keyboard would leave the user
@@ -2307,10 +2502,12 @@ fn focus_goes_to_the_terminal_when_the_strip_it_was_on_goes(cx: &mut TestAppCont
     h.drop_files(MAIN_PANE, vec![real_file()]);
     assert_eq!(h.lines(), [DETACHED_TEXT], "the premise");
     h.focus_elsewhere();
-    keys(h.cx, "shift-tab");
-    if test_support::focused_id(h.cx).as_deref() != Some(STRIP_ID) {
-        // The reconnect card's button comes after the strip in Tab's order.
+    // Pass Dismiss and the reconnect card's button on platforms where Tab reaches them.
+    for _ in 0..3 {
         keys(h.cx, "shift-tab");
+        if test_support::focused_id(h.cx).as_deref() == Some(STRIP_ID) {
+            break;
+        }
     }
     assert_eq!(
         test_support::focused_id(h.cx).as_deref(),

@@ -12080,6 +12080,14 @@ fn a_wheel_turn_over_an_overflowing_strip_is_the_strips(cx: &mut TestAppContext)
     h.wheel_at(over, 2.);
     let (up, _) = h.strip_scroll();
     assert!(up > end, "the turn scrolled the strip, to {up:?}");
+    let dismiss = test_support::center(h.cx, attachments::DISMISS_ID);
+    assert!(up < px(0.), "the premise: more lines above");
+    h.wheel_at(dismiss, 2.);
+    assert!(
+        h.strip_scroll().0 > up,
+        "the fixed column scrolls the lines"
+    );
+    assert!(h.following(), "a turn over Dismiss leaves the grid alone");
     h.wheel_at(over, 500.);
     assert_eq!(h.strip_scroll().0, px(0.), "to its first line");
     h.wheel_at(over, 2.);
@@ -12279,7 +12287,31 @@ fn a_click_on_an_attachment_message_selects_and_types_nothing(cx: &mut TestAppCo
     assert_eq!(h.clipboard().as_deref(), Some("someone else's"));
 }
 
-/// The other half of that rule: the strip covers rows the user may want to copy from, so a drag passes through it
+/// A press on Dismiss must never start a terminal drag, even while the button is held. A check on release alone
+/// would miss a pending selection that only starts with the first movement.
+#[gpui::test]
+fn dismiss_takes_its_press_before_the_grid(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("screen");
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    h.fill_strip(1);
+    let at = test_support::center(h.cx, attachments::DISMISS_ID);
+    assert!(h.read(|owner, cx| owner.attachments().read(cx).covers(at)));
+    assert!(h.focused(&owner));
+    assert!(h.selection().is_none());
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    assert!(h.read(|owner, _| owner.strip_press.is_none()));
+    assert!(h.selection().is_none());
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    redraw(h.cx);
+    assert!(!test_support::drawn(h.cx, attachments::STRIP_ID));
+    assert!(h.focused(&owner));
+    assert!(h.selection().is_none());
+}
+
+/// Outside the buttons the strip covers rows the user may want to copy from, so a drag passes through it
 /// (R-QGTVP). Specified: a drag from the strip to a cell beside it selects and copies the text between, also when the
 /// platform counts its press as the second of a double click; so does one that ends on the strip; and a Shift-drag from
 /// the strip extends what is selected.
