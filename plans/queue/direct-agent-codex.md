@@ -40,10 +40,11 @@ exposing **Codex (Farhelm)** only in the final PR after launch and recovery chec
     `capabilities.experimentalApi: true`, enabled only if PR 1 proves complete `additionalPermissions` and
     `availableDecisions`).
   - Once-only input delivery, mid-turn steering (`Enter` -> `turn/steer` with `expectedTurnId`, continuing the active
-    turn and elapsed clock), explicit host-side **Queue** (`Ctrl+Enter` while busy, hidden when idle), stale steers
-    given back without touching a newer draft, turn-bound `turn/interrupt`, explicit next-turn `/model` and `/effort`
-    selection (`model/rerouted` handled separately), and verified session-upload provenance for
-    `localImage`/`localAudio` with voice recording race guards.
+    turn and elapsed clock), explicit host-side **Queue** (`Ctrl+Enter` while busy, hidden when idle) with visible and
+    screen-reader cues while busy showing that `Enter` steers and `Ctrl+Enter` queues even when reported settings or a
+    queue count hide the fallback key hint, stale steers given back without touching a newer draft, turn-bound
+    `turn/interrupt`, explicit next-turn `/model` and `/effort` selection (`model/rerouted` handled separately), and
+    verified session-upload provenance for `localImage`/`localAudio` with voice recording race guards.
   - Uniformly keyed replies and thoughts (atomic in-place replacement/withdrawal, moderation display withholding) across
     ACP and Codex, reusing `ToolCall*` (with command exit code and unified-patch/typed file-change bodies without
     fabricating old/new file bodies) and `PlanUpdated` on the shared pane.
@@ -336,10 +337,12 @@ In addition to the new `crates/farhelm-supervisor/src/direct_agent/codex/` files
      `localImage`/`localAudio` paths to Codex (`R-MQ6EB`), keep positive audio-support checks and voice recording race
      guards.
    - Update GUI `DirectAgentView` composer for explicit `Queue` (`Ctrl+Enter` while busy, hidden when idle; bounded tab
-     order `R-7Q1B1`), pending next-turn Model/Effort display, and the outbox's note for a steer given back, while
-     keeping Antigravity (`Split`) and `Wait` unchanged. `/model` and `/effort` go through the menu and the draft kinds
-     of `slash-menu-keeps-the-pick`. Extend the generated test `one_prompt_has_one_fate` to the Codex driver with
-     steers, rejected steers, Queue and a turn that ends under a held steer.
+     order `R-7Q1B1`), clear visual and screen-reader cues while busy showing that `Enter` steers the active turn and
+     `Ctrl+Enter` queues (including when reported settings or a queue count hide the empty-area fallback key hint),
+     pending next-turn Model/Effort display, and the outbox's note for a steer given back, while keeping Antigravity
+     (`Split`) and `Wait` unchanged. `/model` and `/effort` go through the menu and the draft kinds of
+     `slash-menu-keeps-the-pick`. Extend the generated test `one_prompt_has_one_fate` to the Codex driver with steers,
+     rejected steers, Queue and a turn that ends under a held steer.
    - **Spec & manifest edits in PR 3:** `CONTRACT/direct-agents.md` (`R-ATSYP`, `R-QHC43`), `CONTRACT/harness-codex.md`
      (steering, Queue, next-turn controls rule), `crates/farhelm-proto/src/direct_agent/CONTRACT.md` (`R-MG4R6`,
      `R-6A50T`, `R-77XBE`, `R-7KWMV`, `R-MQ6EB`), `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-AE47K`,
@@ -365,7 +368,9 @@ In addition to the new `crates/farhelm-supervisor/src/direct_agent/codex/` files
      pane: rebuild affected Markdown/tables/work-group counts, invalidate cached row heights and offscreen accessible
      text, reset rewritten table sizing, preserve folds/anchors/scroll for surviving content, and clear stale link hit
      targets and selection/copy ranges. Add live vs. reattached vs. fresh-layout comparison tests at wide and narrow
-     widths (including mid-scroll link/table rewrites and moderation withdrawal).
+     widths (including mid-scroll link/table rewrites and moderation withdrawal). Also measure Codex's output-chunk size
+     and delivery cadence alongside typing and scrolling responsiveness in a long conversation, and record the
+     measurements in the delivery report so we can see whether streaming needs further optimization.
    - **Spec edits in PR 4:** `CONTRACT/direct-agents.md` (`R-P2FZ3`, `R-3WY57`, `R-PW8TS`, `R-Z6HX9`, plus new
      moderation-display withholding rule), `crates/farhelm-proto/src/direct_agent/CONTRACT.md` (`R-5B6V2`, `R-MG4R6`,
      `R-77XBE`, `R-BGGMT`), `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-AE47K`, `R-PS4ZX`, `R-ZE9PQ`
