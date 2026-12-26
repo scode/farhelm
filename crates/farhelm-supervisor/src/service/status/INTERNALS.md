@@ -35,7 +35,8 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
 - R-JPCEW: `(session, generation, kind)` is unique: resolution keeps the row, recurrence reopens it, unresolved
   duplicates are ignored (Podman exception: R-XWYAY).
 - R-4WRGJ: Record silent-hook notices only for resume-capable launches expected to report by first prompt (never after
-  OMP mismatch; Grok ID suppresses even while pending; old-Grok timing in detail).
+  OMP mismatch; Grok ID suppresses even while pending; old-Grok timing in detail). Use R-TPNTJ's custom command advice,
+  including `--settings` for Claude.
 - R-Q5QBJ: Spawn records hook-not-added subject to R-QCJ51 unless `FARHELM_AGENT_HOOKS` disabled hooks or the kind adds
   none.
 - R-KK4K6: Record OMP reporter notices when recorded reporter is older or differs; missing/unreadable files record
@@ -189,8 +190,9 @@ with a resume command (R-QCJFR) whose agent's report is due by its first prompt
 (R-TPNTJ) uses `AgentKind::display_name` and `RestartReadiness::clause(ToTheUser)` to name the agent and its usual
 timing, except for old Grok. That launch still names old Grok and the first prompt. A missing report prevents Resume
 even if the saved command also prevents it. Grok Build 2.x distinguishes the ID from the saved records (R-S249S). The
-warning suggests checking `{farhelm_args}` for custom commands that take hook arguments or sending feedback from the
-help menu.
+warning suggests checking `{farhelm_args}` for custom commands that take hook arguments. For Claude it also suggests
+checking that the command does not pass its own `--settings`. In other cases the warning suggests sending feedback from
+the help menu.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_notifies_once_unless_the_store_holds_an_identity,

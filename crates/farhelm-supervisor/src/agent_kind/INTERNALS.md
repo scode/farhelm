@@ -13,9 +13,9 @@ until the harness crate exists.
 
 - R-K84W7: A legacy session goes through the previous release's injection (`AgentIntegration::inject_hooks`, with its
   shape checks and `env` prefix).
-- R-7PZ55: Besides legacy injection, the only command-line readers are OMP's process attribution and Codex's home probe
-  (R-3E2NR), which copies a structured launch's composed program word only to run it; neither decides anything about
-  YOLO, agent type or resume.
+- R-7PZ55: Outside legacy injection only OMP attribution, Codex's home probe (R-3E2NR, program word to run) and Claude's
+  `{farhelm_args}` read the command. Claude skips hooks for literal `--settings` or `--settings=…` before `--` (past any
+  agent wrapper, R-ESR6G). None infers YOLO, agent type or resume.
 - R-89EZQ: Codex's `--no-daemon` precedes the hook flags in its `{farhelm_args}` and is absent from `hook_argv` and the
   frozen legacy injection (known gap in detail).
 - R-Z5CJW: Only the Codex endpoint descriptor reaches launch composition; Codex Start and Resume select the `farhelm`
@@ -198,6 +198,10 @@ choose how the running process is matched to the session. Codex's home probe (R-
 `crates/farhelm-supervisor/src/service/core.rs`) also takes a structured Codex launch's composed program word, with any
 wrapper prefix before it, but only to run it with the probe's own arguments; it decides nothing from the word. The
 `env`-prefix helpers in `farhelm_proto::yolo` stay for legacy injection and OMP's process attribution.
+
+On start and resume, Claude's `{farhelm_args}` expansion checks literal words in a declared command or stored agent
+launch. It skips the hook for `--settings` or `--settings=…` before the first bare `--` (R-ESR6G). On agent launches the
+scan starts after `wrapper_prefix_words` (R-85Y2P). No reader infers YOLO, agent type or resume.
 
 enforced_by: review
 
@@ -656,11 +660,11 @@ Only a legacy session, from before launch kinds, still gets the previous release
 For these invocation shapes, injection is skipped with a logged reason rather than made to work, and the launch runs
 with its original argv:
 
-- an argv that already carries `--settings` (Claude honors only the last one, so injecting ours would silently drop the
-  user's);
+- for Claude, an argv that already carries `--settings` (Claude honors only the last one, so appending Farhelm's would
+  silently discard the user's settings),
 - an argv already steering Codex's own hook configuration (a second bypass flag risks a rejected command line, and the
-  `hooks.`/`features.hooks` tables are the user's once they touch them);
-- an argv already configuring Muse's `hooks` or `hooks.*` through `-c` (those settings belong to the user);
+  `hooks.`/`features.hooks` tables are the user's once they touch them),
+- an argv already configuring Muse's `hooks` or `hooks.*` through `-c` (those settings belong to the user),
 - for any of these vendors, an argv containing a bare `--` (the injected flags would become prompt text).
 
 enforced_by:

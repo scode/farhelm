@@ -26,17 +26,16 @@
 
 pub(crate) mod trust;
 
-/// Why Claude's hook tail must not be appended to this invocation, if it
-/// must not.
+/// Claude Code 2.1.358 silently keeps only the last `--settings` (verified
+/// in both orders). Putting ours last can discard the user's deny rules.
+/// Putting theirs last loses the hooks. Yield in either case (R-ESR6G).
 ///
-/// Plan D3: Claude Code honours only the LAST `--settings`, so a second
-/// one appended after the user's would silently discard theirs, turning an
-/// identity improvement into a lost configuration. Only Claude's injection
-/// uses that flag, so only Claude has to yield here; a Codex invocation
-/// carrying `--settings` means something else entirely (or nothing) and is
-/// left alone. Both spellings count, since they are one flag to the vendor.
+/// Only literal options count. After `--` the same words can be prompt
+/// text. Legacy injection already refuses a bare `--` before this check
+/// because it would have to append the hook after it (R-KRQ5X).
 pub(crate) fn hook_refusal(argv: &[String]) -> Option<&'static str> {
     argv.iter()
+        .take_while(|element| element.as_str() != "--")
         .any(|element| element == "--settings" || element.starts_with("--settings="))
         .then_some("invocation already passes --settings")
 }

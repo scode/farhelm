@@ -82,9 +82,9 @@ run. The map of where each per-harness answer lives is the module docs of
 
 **Spawn-time arguments**
 
-- R-V7NRR: At spawn the supervisor expands `{farhelm_args}` for the declared launch harness and phase (start or resume),
-  without inspecting the command. Harnesses sharing an integration kind can require different launch arguments. The
-  kind's reporter settings go on the agent process alone, after inherited reporter variables are scrubbed.
+- R-V7NRR: At spawn `{farhelm_args}` follows the declared harness and phase. Only Claude checks for literal `--settings`
+  or `--settings=…` before `--` past any agent wrapper to skip hooks (R-ESR6G). No YOLO, agent type or resume inference.
+  Only the agent gets reporter settings after scrubbing.
 - R-B4ZCE: At spawn the supervisor fills `{cwd}` and the Codex trust markers in any launch that contains them, command
   launches included.
 - R-9YE65: Antigravity's `{antigravity:trusted-cwd}` is filled only in a structured Antigravity launch's trust option
@@ -138,9 +138,9 @@ run. The map of where each per-harness answer lives is the module docs of
 
 ### R-V7NRR: What `{farhelm_args}` becomes
 
-An argument can be needed even when the integration has no reporter. For example, the OpenCode declaration distinguishes
-it from other harnesses using the generic integration, even in a command the user wrote. The shim puts reporter settings
-from `LaunchSpec.env` on the agent process alone, after scrubbing inherited reporter variables.
+On start and resume, skip hooks for a visible `--settings` in a declared Claude command or stored Claude agent launch
+(R-ESR6G). Only agent launches exclude `wrapper_prefix_words` (R-85Y2P). Even harnesses sharing a generic kind can need
+distinct arguments (OpenCode). The shim scrubs inherited reporter variables before applying `LaunchSpec.env`.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,

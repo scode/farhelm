@@ -314,8 +314,9 @@ pub(crate) fn hook_silent_text(kind: AgentKind, reports_before_records: bool) ->
     if kind.offers_persistent_hooks() {
         format!("{missed} {please} send feedback from the help (?) menu.")
     } else {
+        let advice = crate::agent_kind::custom_command_hook_advice(kind);
         format!(
-            "{missed} If you launched {agent} with a custom command, check that it passes on `{{farhelm_args}}`; otherwise, please send feedback from the help (?) menu."
+            "{missed} If you launched {agent} with a custom command, {advice}; otherwise, please send feedback from the help (?) menu."
         )
     }
 }
@@ -349,6 +350,9 @@ pub(crate) enum HookSkip {
     /// A launch composed with `{farhelm_args}` whose reporter extension could
     /// not be set up.
     ReporterUnavailable,
+    /// Adding the hook could override the user's own `--settings`.
+    /// The notice needs only the flag name, never its value.
+    UserSettingsFlag,
     /// The persistent files could not be prepared on the agent's machine. The launch can continue without them.
     PersistentSetup(String),
     /// A session from before launch kinds whose own command was in the way,
@@ -366,6 +370,10 @@ impl HookSkip {
     pub(crate) fn text(self) -> String {
         match self {
             HookSkip::ReporterUnavailable => REPORTER_UNAVAILABLE_TEXT.to_string(),
+            HookSkip::UserSettingsFlag => "Claude uses only the last --settings flag. \
+                Farhelm kept yours and skipped conversation tracking, so Restart can’t resume this conversation. \
+                To enable tracking, move those settings to Claude’s settings files and start a new session without the flag."
+                .into(),
             HookSkip::PersistentSetup(reason) => format!(
                 "Farhelm could not set up the agent's conversation hooks ({reason}). It may miss the conversation for Restart."
             ),
@@ -733,6 +741,21 @@ fn newer_or_equal(
 mod tests {
     use super::*;
 
+    /// The conflict notice explains the cost of preserving the user's
+    /// flag. A launch carrying an identity can already resume, so the
+    /// store must suppress this notice for it (R-QCJ51).
+    #[test]
+    fn hook_flag_conflict_requires_no_identity() {
+        let skip = HookSkip::UserSettingsFlag;
+        assert!(skip.requires_no_identity());
+        let text = skip.text();
+        assert!(text.contains("only the last --settings flag"));
+        assert!(text.contains("Restart can’t resume this conversation"));
+        assert!(text.contains("Claude’s settings files"));
+        assert!(text.contains("new session without the flag"));
+        assert!(!text.contains("log"));
+    }
+
     /// Every kind eligible for the silent-hook warning gets its own name,
     /// Restart's timing, and actionable advice. Deriving the set from the
     /// eligibility rule keeps a future integration from silently inheriting
@@ -759,7 +782,7 @@ mod tests {
                 !kind.offers_persistent_hooks()
             );
             assert_eq!(
-                text.contains("`{farhelm_args}`"),
+                text.contains("{farhelm_args}"),
                 !kind.offers_persistent_hooks()
             );
             assert!(text.contains("feedback from the help (?) menu"));
@@ -777,6 +800,11 @@ mod tests {
              that case, please send feedback from the help (?) menu.",
             "an Enter there may have sent a command and no prompt (R-TPNTJ)"
         );
+        assert!(
+            hook_silent_text(AgentKind::Claude, false)
+                .contains("passes on {farhelm_args} and doesn’t include its own --settings")
+        );
+        assert!(!hook_silent_text(AgentKind::Codex, false).contains("--settings"));
     }
 
     /// An overlapping reload may read before a resolve and publish after it.

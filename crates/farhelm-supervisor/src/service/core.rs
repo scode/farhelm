@@ -3270,7 +3270,7 @@ fn wrapped_agent_shell_line(argv: &[String], prefix_words: usize) -> anyhow::Res
 ///   fills), directly when unwrapped, and behind the raw wrapper prefix
 ///   through `bash -c` when `wrapped`, exactly as [`wrapped_agent_shell_line`]
 ///   composes the real launch.
-/// - A command launch gets no probe. Its text is the user's and is never read
+/// - A command launch gets no probe. It declares no program
 ///   (R-V7NRR), so the probe could only guess the program, and guessing plain
 ///   `codex` broke every custom command that runs Codex by full path or
 ///   through a runner such as `npx` when no plain `codex` is on `PATH`. Such a
@@ -3353,8 +3353,9 @@ type FarhelmArgsExpansion = (
 /// whether the launch is HOOKED.
 ///
 /// For a terminal launch the integration supplies `{farhelm_args}`, or
-/// the declared harness does when there is no integration. Neither sees
-/// the command. Validation requires one slot on an agent launch or a
+/// the declared harness does when there is no integration. The only
+/// command check for this expansion is a conflicting hook flag (R-ESR6G).
+/// Validation requires one slot on an agent launch or a
 /// command declaring an agent, and none on a plain command. A legacy
 /// session goes through [`legacy_hook_injection`], unchanged from before
 /// launch kinds, and gets no separate environment because that path writes
@@ -3401,11 +3402,25 @@ fn with_farhelm_args_using(
             .map(super::notifications::HookSkip::Legacy);
         return (argv, Vec::new(), hooked, skip, Vec::new(), None);
     };
-    let expansion = match snapshot.integration() {
-        Some(integration) => integration.farhelm_args(phase, &policy),
-        None => crate::agent_kind::FarhelmArgs::without_integration(harness),
-    };
+    // Skip a structured wrapper's own flags and `--` (R-85Y2P).
+    // A command has no declared wrapper boundary. Its first bare `--`
+    // ends the scan even in `env -- claude ...` (R-ESR6G).
     let mut skip = None;
+    let expansion = if hooks.allows(snapshot.kind)
+        && let Some(reason) = crate::agent_kind::settings_flag_conflict(
+            snapshot.kind,
+            argv.get(snapshot.wrapper_prefix_words..).unwrap_or(&[]),
+        ) {
+        // A skipped hook warrants a notice even without a resume command
+        // (R-MN1BR). The silent-hook timer only covers injected hooks.
+        skip = Some(super::notifications::HookSkip::UserSettingsFlag);
+        crate::agent_kind::FarhelmArgs::skipped(reason)
+    } else {
+        match snapshot.integration() {
+            Some(integration) => integration.farhelm_args(phase, &policy),
+            None => crate::agent_kind::FarhelmArgs::without_integration(harness),
+        }
+    };
     match expansion.log {
         crate::agent_kind::HookLog::Silent => {}
         crate::agent_kind::HookLog::Skipped(reason) => {
@@ -3415,10 +3430,9 @@ fn with_farhelm_args_using(
                 reason,
                 "conversation hook flags not injected"
             );
-            // A composed launch's only skip the user did not choose is a
-            // reporter that could not be set up; nothing in their command
-            // was in the way.
-            if crate::agent_kind::hook_skip_notifies(reason) {
+            // A flag conflict already has its own explanation. Other
+            // actionable skips mean the reporter could not be set up.
+            if skip.is_none() && crate::agent_kind::hook_skip_notifies(reason) {
                 skip = Some(super::notifications::HookSkip::ReporterUnavailable);
             }
         }
@@ -4985,16 +4999,11 @@ pub(crate) struct RunCells {
     /// the hook's trace distinguishes them. A carried Resume identity
     /// suppresses the warning even if this launch's hook stays silent.
     ///
-    /// What it deliberately does NOT cover is the other half of the
-    /// picture: a launch that was REFUSED injection in the first place —
-    /// an invocation carrying its own `--settings`, a bare `--`, a kind
-    /// excluded by `FARHELM_AGENT_HOOKS`. Those are diagnosed at INJECTION
-    /// time, by [`legacy_hook_injection`]'s skip line, and they leave this
-    /// flag clear, so the tripwire never arms for them and its silence is
-    /// correct rather than a second failure. The two questions a reader
-    /// has to keep apart are "were the flags ever put on the command line"
-    /// (the skip line answers it, at launch) and "were they put on and
-    /// nothing came back" (this flag plus the tripwire, well after).
+    /// A skipped injection leaves this flag clear. A conflicting Claude
+    /// `--settings`, a legacy command's bare `--`, or an opt-out via
+    /// `FARHELM_AGENT_HOOKS` is diagnosed at launch by [`with_farhelm_args_using`]
+    /// or [`legacy_hook_injection`]. Arming the tripwire would warn a second
+    /// time about a report that was never requested.
     ///
     /// STRICTLY per-launch, unlike a stored identity carried by Resume. [`relaunched_entry`] mints
     /// it `false` on EVERY relaunch, including a Resume that keeps its
@@ -19066,7 +19075,7 @@ pub(crate) mod tests {
     /// Why: the probe exists to learn the home the session's own command
     /// makes Codex read, so it must run that command's program and wrapper
     /// and nothing of the session itself; a prompt or `--profile` repeated
-    /// into a probe would be wrong. A command launch's text is never read
+    /// into a probe would be wrong. A command launch declares no program
     /// (R-V7NRR), so a probe could only guess plain `codex`, which failed
     /// every custom command that runs Codex by full path or through a runner
     /// with no plain `codex` on `PATH`; it is left unprobed and the shim
@@ -19224,7 +19233,7 @@ pub(crate) mod tests {
     ///
     /// Why: a custom program path, already expanded from `~/…` before the
     /// fills, is exactly what the session will run, so it is what the probe
-    /// must run too. A command launch's text is never read (R-V7NRR), so its
+    /// must run too. A command launch declares no executable (R-V7NRR), so its
     /// program is unknown and guessing one broke launches; the shim resolves
     /// its home from the login shell instead (R-T7RS3).
     #[farhelm_testtrace::test]
@@ -35147,10 +35156,9 @@ exit 1
 
     /// Spec (R-MN1BR): a launch Farhelm could not add its
     /// conversation hook to becomes a session notification, unless the user
-    /// turned hooks off for that agent themselves. For a composed launch the
-    /// only such skip is a reporter that could not be set up (Pi's and OMP's
-    /// extension missing); for a session from before launch kinds, the
-    /// injection's own reason travels into the text.
+    /// turned hooks off for that agent themselves. This covers an unavailable
+    /// reporter (Pi's and OMP's extension missing). For a session from
+    /// before launch kinds, the injection's own reason travels into the text.
     ///
     /// Why: the opt-out is the user's choice and notifying about it would be
     /// noise they cannot act on, while the other skips silently cost Restart
@@ -35584,6 +35592,161 @@ exit 1
                     "{launch:?}"
                 );
             }
+        }
+    }
+
+    /// Expand the actual start or resume words. Using the launch's own
+    /// snapshot matters here because only it knows where the wrapper ends.
+    fn expand_hook_slot(
+        launch: &SessionLaunch,
+        phase: crate::agent_kind::LaunchPhase,
+        hooks: &crate::agent_kind::AgentHooks,
+    ) -> FarhelmArgsExpansion {
+        use crate::agent_kind::{AgentInstructions, LaunchPhase};
+        let snapshot = IntegrationSnapshot::of(launch);
+        let words = match phase {
+            LaunchPhase::Start => launch.start_argv().unwrap(),
+            LaunchPhase::Resume => snapshot.filled_resume_argv("saved-id").unwrap(),
+        };
+        with_farhelm_args_using(
+            words,
+            FarhelmArgsMode::of(launch, phase),
+            &snapshot,
+            hooks,
+            AgentInstructions::On,
+            Some("/opt/farhelm"),
+            None,
+            None,
+            Some("/state/supervisor.sock"),
+            "session-1",
+            None,
+            2,
+            &crate::agent_kind::ConfigOverrides::NONE,
+        )
+    }
+
+    /// Claude silently drops the earlier flag in either order. Both
+    /// commands must retain just the user's settings in the literal argv
+    /// and pass no hook arguments to Bash. An opt-out must stay quiet.
+    /// Leaving out a resume command is no opt-out from tracking.
+    #[test]
+    fn claude_settings_win_on_command_start_and_resume() {
+        use crate::agent_kind::{AgentHooks, LaunchPhase};
+        use crate::service::notifications::HookSkip;
+        let launch = declared_command(
+            "claude '--settings' 'my rules' {farhelm_args}",
+            LaunchHarness::Claude,
+            Some("claude {farhelm_args} --settings=rules --resume {conversation}"),
+        );
+        launch.validate_new().unwrap();
+        for (phase, expected) in [
+            (LaunchPhase::Start, vec!["claude", "--settings", "my rules"]),
+            (
+                LaunchPhase::Resume,
+                vec!["claude", "--settings=rules", "--resume", "saved-id"],
+            ),
+        ] {
+            for (hooks, notify) in [(AgentHooks::All, true), (AgentHooks::None, false)] {
+                let (argv, env, hooked, skip, shell, profile) =
+                    expand_hook_slot(&launch, phase, &hooks);
+                assert_eq!(argv, expected);
+                assert!(env.is_empty() && !hooked && shell.is_empty() && profile.is_none());
+                if notify {
+                    assert_eq!(skip, Some(HookSkip::UserSettingsFlag));
+                } else {
+                    assert_eq!(skip, None);
+                }
+            }
+        }
+        let no_resume = declared_command(
+            "claude --settings=rules {farhelm_args}",
+            LaunchHarness::Claude,
+            None,
+        );
+        no_resume.validate_new().unwrap();
+        let (_, _, hooked, skip, _, _) =
+            expand_hook_slot(&no_resume, LaunchPhase::Start, &AgentHooks::All);
+        assert!(!hooked);
+        assert_eq!(skip, Some(HookSkip::UserSettingsFlag));
+    }
+
+    /// A structured wrapper can pass its own settings or end its own
+    /// options. Neither affects the flags of a stored Claude launch from
+    /// before R-QTED7, including on Restart with a captured conversation.
+    #[test]
+    fn stored_claude_settings_are_checked_only_after_the_wrapper() {
+        use crate::agent_kind::{AgentHooks, LaunchPhase};
+        use crate::service::notifications::HookSkip;
+        let wrapped = |wrapper: [&str; 2], flag: &str| {
+            let SessionLaunch::Agent { mut selection, .. } = named_test_launch() else {
+                unreachable!()
+            };
+            let prefix = wrapper.map(String::from).to_vec();
+            let mut start = prefix.clone();
+            start.extend(["claude", flag, "{farhelm_args}"].map(String::from));
+            let mut resume = start.clone();
+            resume.extend(["--resume", "{conversation}"].map(String::from));
+            selection.wrapper_prefix = Some(prefix);
+            selection.permissions = Some(farhelm_proto::LaunchPermission::Custom);
+            selection.permission_flags = Some(vec![flag.into()]);
+            SessionLaunch::Agent {
+                selection,
+                start,
+                resume: Some(resume),
+                custom_reporting: None,
+            }
+        };
+        let agent_flag = wrapped(["env", "--"], "--settings=rules");
+        let wrapper_flag = wrapped(["wrapper", "--settings=wrapper"], "--verbose");
+        agent_flag.validate_new().unwrap();
+        wrapper_flag.validate_new().unwrap();
+        for (phase, suffix) in [
+            (LaunchPhase::Start, vec![]),
+            (LaunchPhase::Resume, vec!["--resume", "saved-id"]),
+        ] {
+            let (argv, _, hooked, skip, shell, _) =
+                expand_hook_slot(&agent_flag, phase, &AgentHooks::All);
+            assert_eq!(&argv[..4], ["env", "--", "claude", "--settings=rules"]);
+            assert_eq!(&argv[4..], suffix);
+            assert!(!hooked && shell.is_empty());
+            assert_eq!(skip, Some(HookSkip::UserSettingsFlag));
+
+            let (argv, _, hooked, skip, shell, _) =
+                expand_hook_slot(&wrapper_flag, phase, &AgentHooks::All);
+            assert!(hooked && skip.is_none());
+            assert_eq!(
+                &argv[..4],
+                ["wrapper", "--settings=wrapper", "claude", "--verbose"]
+            );
+            assert_eq!(shell[0], "--settings");
+            assert_eq!(&argv[4..4 + shell.len()], shell);
+            assert_eq!(&argv[4 + shell.len()..], suffix);
+        }
+    }
+
+    /// A prompt, a similarly named option or another agent's flag must
+    /// never cost a launch its reporter. A command's first `--` always
+    /// ends the scan. If it belongs to a wrapper, Claude can still drop
+    /// the user's settings (an accepted gap in R-ESR6G).
+    #[test]
+    fn only_literal_claude_settings_options_suppress_hooks() {
+        use crate::agent_kind::{AgentHooks, LaunchPhase};
+        for (harness, command) in [
+            (
+                LaunchHarness::Claude,
+                "claude --settings-file rules {farhelm_args} -- --settings",
+            ),
+            (LaunchHarness::Codex, "codex --settings=x {farhelm_args}"),
+            (
+                LaunchHarness::Claude,
+                "env -- claude --settings=x {farhelm_args}",
+            ),
+        ] {
+            let launch = declared_command(command, harness, None);
+            launch.validate_new().unwrap();
+            let (_, _, hooked, skip, shell, _) =
+                expand_hook_slot(&launch, LaunchPhase::Start, &AgentHooks::All);
+            assert!(hooked && skip.is_none() && !shell.is_empty(), "{command}");
         }
     }
 
