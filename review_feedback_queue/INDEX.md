@@ -1382,11 +1382,6 @@ consequences.
   the slash menu is open, even when no row is highlighted (empty menu, withdrawn pick, or `#5641` omitting the sole
   advertised setting).
 
-- [`trailing-screenshot-scenes-stale-5669-waits.md`](trailing-screenshot-scenes-stale-5669-waits.md) — Maintainer
-  tooling: 15 scenes in `docs/gpui/screenshot-scenes.json` still wait (`--text`/`--gone`) on pre-`#5669` strings across
-  launcher/templates, Containers settings, session list/sort menus, Add host, host menu, host settings, and host
-  remove/uninstall.
-
 - [`trailing-r-ejqpf-pick-vs-choose.md`](trailing-r-ejqpf-pick-vs-choose.md) — Spec text:
   `CONTRACT/launcher-flow.md:243` (`R-EJQPF`) quotes "Pick the host or folder again" while `launcher/draft.rs:467`
   (`FOLDER_INSTALLATION_MOVED`) renders "Choose the host or folder again".
