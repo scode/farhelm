@@ -1304,10 +1304,6 @@ consequences.
   `session_pane_unready` waits for an enabled Resume by reading a `disabled` field nothing ever sets, so an early frame
   passes (`goldens/session_pane.rs:308`).
 
-- [`quick-launch-pill-silent-to-screen-readers.md`](quick-launch-pill-silent-to-screen-readers.md) — The quick-launch
-  sequence pill gives screen readers an empty status: not the queued templates, the typed word, an unbound key or which
-  keys work (`components/sequence_pill.rs:238`; `R-R6TZG`).
-
 - [`enter-on-closing-choice-menu-sends-command.md`](enter-on-closing-choice-menu-sends-command.md) — When the agent
   offers a Tab-completed command again, the deferred menu close (`direct_agent/view.rs:9486`) lets Enter over the
   still-shown model choice send that command (`R-51AQN`; `R-XRNS6` may accept it).
