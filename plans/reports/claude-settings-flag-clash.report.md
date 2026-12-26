@@ -70,3 +70,96 @@ PR's spec review led to a local correction about wrapper prefixes. The second re
 stack was reviewed there, then corrected locally to make two summaries require the same Claude advice as their detailed
 rules. Gemini 4 Neon High reviewed all in-app wording. I clarified the editor hint and both Claude notices, keeping
 other agents' messages unchanged. No new rules came into scope.
+
+### Landing
+
+#### What else landed
+
+Three plans landed together in this round, this one first. The others are `question-box-scroll-cursor` (keeping the
+typing line in view, #6765); `bulk-delete-fixed-warnings` (the fixed warnings above a bulk Delete or Stop, #6758 and
+#6762).
+
+Since this plan was started, main had gained #6738, a rule about Mac disk names, and the rest of round 605 (#6721 to
+#6723, #6729 to #6733 and #6742), all of round 606 (#6745 to #6750), the product council's opinions (#6755) and a change
+to its principles (#6760), and changes to TODOs, plans, rules' texts and the planning tools (#6751, #6756, #6757 and
+#6759). None of that changes how a terminal session is started, or the two editors where you write a custom command.
+`question-box-scroll-cursor` also makes the text boxes in those editors follow what you type. The only conflict was in
+the list of your decisions (`spec-lore/HISTORY.md`), where I kept both sides.
+
+#### The landing's review
+
+Three reviewers checked this plan against the written rules and read its code and tests for bugs. One more read all
+three plans against each other and against what main gained. They found nothing wrong and nothing that needs a decision
+from you. The rules you approved on the planning page landed with the same meaning, in slightly different words.
+
+I made one small addition: the note for the next docs refresh now also names the hook guide, which promises custom
+commands the same hooks without exception. It is text only, so nobody reviewed it again. I left out the reviewers'
+optional suggestions for the wording of a few rules and comments. Several say that Farhelm never reads a custom command.
+Where they talk about Codex, that is still true. One, about YOLO, gives this as the reason why Farhelm can't check your
+answer. That is too broad now, but Farhelm still doesn't judge YOLO from the command. Changing them would have changed
+no behavior.
+
+#### What changed in the report
+
+- The test results in the report are from before the landing's rebase. The results below are from after it.
+- The commits it names have new ids.
+- The PRs are no longer drafts.
+
+#### Leftovers
+
+The executor's report names two, and both stay: a flag hidden in a wrapper or after the first `--` isn't noticed, which
+was agreed at planning, and two docs pages need an update, which code plans leave to the docs work. The reviewers noted
+two more. I left both, because Farhelm already does the same when it can't set up its conversation tracking for Pi or
+OMP, and changing the words is a product choice. Nothing tracks them.
+
+- Without the hooks, Claude also doesn't get Farhelm's short introduction to the `farhelm agent` commands, nor the
+  request to notify you when it is blocked. The notice mentions only that Restart can't resume the conversation.
+- While such a session runs, the explanation on its Restart button still says that Restart normally becomes available a
+  few seconds after the start. The notice says, correctly, that it can't resume this conversation.
+
+#### Checks
+
+Checks run now, on the three plans of this round together. What lands is the content of commit a4fae664. Merging gives
+the commits new ids. The slow runs are from 9a298550, which differs from it in two texts only: a comment in a test and a
+note for the docs refresh. So I did not repeat them. While they ran, main also gained a change to how the script for the
+CentOS install tests builds its binary (#6768). None of these plans touches that script or its description, so I ran
+nothing again.
+
+On the test worker (Linux on arm64), on 9a298550:
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 6344 passed, 19 are ignored by
+  design (run 08e8de48-8c23-493e-9f8f-5a797db51742).
+- The workspace's lints, `cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings`; passed.
+- The two suites that drive the real app, `scripts/test-worker/test-worker.sh gui smoke lifecycle`. Of 49 steps in the
+  first, 48 passed, and the one that pastes is always skipped on Linux (run 198e6f4c-ae89-43f8-bd19-e57e23b8101d). Every
+  step of the second passed (run d31ee01c-3d74-4df3-99e3-9fdc1a318aef).
+
+On two rented cloud machines (Linux on x86_64), on 9a298550:
+
+- All tests except the app's, `cargo nextest run --locked --workspace --exclude farhelm-gui`; 7692 passed, 180 are
+  ignored by design (run 14d933b2-dcdc-413a-9e3d-4ab2fa3a4b7a). One of those that passed checked nothing, because it
+  needs zsh and the machine had none.
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all match (run
+  1792a81b-015b-429b-9717-35eff33bcd85). None of them shows the bulk question or the new hint about Claude's settings.
+  The unit tests check those.
+
+On the development machine:
+
+- On 9a298550: `python3 -B scripts/test-gui-agent.py`, the tests of the tool with which agents drive the app; 98 of 98
+  passed (run 3c214b86-ab33-4899-95d4-8a4dc0c06331). `python3 -B scripts/check-gui-lints.py` and
+  `python3 scripts/check-crate-layering.py` passed.
+- On a4fae664, these passed: `python3 -B scripts/spec-for check` (0 errors, also at each of the round's five commits),
+  `cargo fmt --all --check`, `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter, and
+  `dprint check` (Markdown formatting) on the changed files.
+
+Reused: the check with a real Claude, from the planning of `claude-settings-flag-clash`, that it uses only the last
+`--settings` in either order. Nothing here changes what Claude does.
+
+Skipped:
+
+- A real screen reader. An unattended run can't judge what one says.
+- Trying the changes by hand, on Linux or on a Mac. The tests draw the real window in a simulation, and the suites above
+  drive the real app through its basic steps.
+- Real agents. They cost money and need their own request. The tests use stand-ins.
+- The project's own on-demand CI. Landing does not require it.
