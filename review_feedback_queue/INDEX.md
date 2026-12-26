@@ -1470,9 +1470,6 @@ consequences.
   reads as a lost connection, and nothing names the update (what is left of a finding fixed on the host rail;
   `R-9ZQ3Y`).
 
-- [`one-cpu-shown-as-plural.md`](one-cpu-shown-as-plural.md) — A one-CPU recipe or sandbox is listed as "1 CPUs" in the
-  launcher's Recipe list (`environment_ui.rs:1088`) and in Hosts details (`hosts/identity/phase.rs:352`).
-
 - [`notifications-panel-not-keyboard-scrollable.md`](notifications-panel-not-keyboard-scrollable.md) — The sidebar's
   notifications panel (`rail_notices.rs:597`) has no scroll keys, so a keyboard user can't reach notices without a
   button; closing still marks them read (`R-W4PPP`; `R-R42A3` names only the session bell).

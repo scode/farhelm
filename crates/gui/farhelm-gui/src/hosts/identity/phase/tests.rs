@@ -834,7 +834,7 @@ fn ssh_host_details_follow_live_tunnels_only() {
 /// Specified: a sandbox's details start "Sandbox: farhelm-host-k7q2 · Recipe: rust-dev · 2 CPUs · 4 GB memory", then
 /// its forwards' health and one line per forward ("127.0.0.1:8080 → 127.0.0.1:9090"), in each health: up, failed with
 /// the reason, retrying after a failure ("retrying in 4s") and connecting; a container placed on a container host
-/// starts "Container: crate-1 · Recipe: dev · Container host: build-box".
+/// starts "Container: crate-1 · Recipe: dev · Container host: build-box". A sandbox with one CPU reads "1 CPU".
 #[test]
 fn a_machines_details_name_it_and_its_forwards() {
     let up = lines_for(&sandbox(Some(forwards(TunnelState::Up))));
@@ -848,6 +848,17 @@ fn a_machines_details_name_it_and_its_forwards() {
             (Kind::Evidence, "Tunnels up".to_owned()),
             (Kind::Evidence, "127.0.0.1:8080 → 127.0.0.1:9090".to_owned()),
         ]
+    );
+    let mut one_cpu = sandbox(None);
+    one_cpu
+        .environment
+        .as_mut()
+        .and_then(|environment| environment.size.as_mut())
+        .expect("the fixture has a size")
+        .cpus = 1;
+    assert_eq!(
+        lines_for(&one_cpu)[0].1,
+        "Sandbox: farhelm-host-k7q2 · Recipe: rust-dev · 1 CPU · 4 GB memory"
     );
     for (state, health) in [
         (

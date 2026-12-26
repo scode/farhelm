@@ -1041,6 +1041,25 @@ fn a_container_base_never_lists_sandbox_resources() {
     }
 }
 
+/// A size with the wrong plural reads as a mistake in a list where every row states one. Specified: New sandbox lists a
+/// recipe with one CPU as "1 CPU · 4 GB memory" and one with two as "2 CPUs · 4 GB memory".
+#[test]
+fn a_listed_size_counts_one_cpu_as_one() {
+    let mut sized = recipe("sized", json!({ "kind": "tensorlake_ubuntu" }));
+    for (cpus, listed) in [(1, "1 CPU · 4 GB memory"), (2, "2 CPUs · 4 GB memory")] {
+        let size = sized.size.as_mut().expect("the fixture has a size");
+        (size.cpus, size.memory_gb) = (cpus, 4);
+        assert_eq!(
+            ProviderUi(ProviderKind::Tensorlake)
+                .recipe_listing(&sized)
+                .unwrap()
+                .size
+                .as_deref(),
+            Some(listed)
+        );
+    }
+}
+
 /// Why this matters: the account's failure and the SSH key's are the helm's own words, which can carry characters that
 /// hide or reorder text. The refusal keeps them as host text, so the control that draws it can isolate them and nothing
 /// escapes them twice (R-07RYQ). Specified: for a failed account read and for an unusable SSH key, New sandbox's refusal
