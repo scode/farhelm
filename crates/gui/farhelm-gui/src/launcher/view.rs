@@ -55,7 +55,7 @@ use farhelm_proto::custom_agents::CustomAgent;
 use farhelm_proto::environment::CreationScope;
 use farhelm_proto::launcher::LaunchCatalogModel;
 use farhelm_proto::ui_channel::{
-    HostStateView, HostView, PREFERENCES_KEY, Preferences, SessionRow,
+    Availability, Collection, HostStateView, HostView, PREFERENCES_KEY, Preferences, SessionRow,
 };
 use farhelm_proto::{
     DeleteGuard, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
@@ -69,12 +69,12 @@ use gpui::{
     Window, accesskit::Live, div, px, svg,
 };
 
-use super::custom_registration::CustomRegistration;
+use super::custom_registration::{CustomRegistration, deleted_outcome, deleted_refusal};
 use super::draft::{
     Catalog, FOLDER_INSTALLATION_MOVED, Field, FolderDefault, Install, LaunchDraft, Mode, Tab,
     harness_label, remembered_permission,
 };
-use super::launch::{self, Request, YoloTarget};
+use super::launch::{self, RegistrationFailure, Request, YoloTarget};
 use super::read_model_catalog;
 use super::request::{Account, Recipes, Refusal, SELECT_REPOSITORY, Target};
 use super::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_NOTE};
@@ -750,8 +750,8 @@ pub(crate) struct Launcher {
     /// beside it. A stale permanent YOLO answer sets it too, since it stands for a press that could not go ahead
     /// (`yolo_question`).
     pressed: bool,
-    /// This launcher's last launch, once the helm refused it: why, and what else its reply said. Shown beside the main
-    /// action until the draft changes or Launch is pressed again (`launch`).
+    /// The helm's last refusal. Editing or retrying clears it unless the registration is still missing.
+    /// The draft can't change which custom agent a restart needs.
     refused: Option<launch::RefusedLaunch>,
     /// What the folder check was about when the last launch went out: the folder, the host and the connection a refusal
     /// of that launch speaks of. The refusal marks the folder only while the form still names the same three
@@ -1196,8 +1196,7 @@ impl Launcher {
         }
     }
 
-    /// The user changed field `which` to `text`: the draft's edit for it. Any edit takes the shown reason away until the
-    /// next press, so the user is not told about a draft they already changed.
+    /// The user changed field `which` to `text`. Keep the draft in step with the value the editor shows.
     fn edited(&mut self, which: Input, text: String, cx: &mut Context<Self>) {
         let text = which.edited_text(text, &self.draft, &self.opened);
         match which {
@@ -1216,11 +1215,10 @@ impl Launcher {
         self.changed(cx);
     }
 
-    /// The draft changed: take the shown reason away until the next press, so the user is never told about a draft
-    /// they already changed, and redraw. Every edit, whatever control made it, ends here.
+    /// Every edit ends here. Retire the answers and warnings that belonged to the previous draft.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.pressed = false;
-        self.refused = None;
+        self.forget_draft_refusal();
         // A YOLO question asks about the launch that was sent; once the draft changes, it would answer for another.
         self.yolo = None;
         self.yolo_setting_result = None;
@@ -1452,6 +1450,7 @@ impl Launcher {
         // A managed checkout's create the helm proves it never accepted takes a new preview (`checkout`).
         self.checkout_refused(refused.unaccepted);
         self.refused = Some(refused);
+        self.reconcile_registration(cx);
         cx.notify();
     }
 
@@ -1585,7 +1584,7 @@ impl Launcher {
         }
         let hosts = self.hosts(cx);
         if let Some((id, registration)) = self.restart_registration(cx)
-            && let Some(reason) = registration.restart_refusal()
+            && let Some(reason) = registration.restart_refusal(id, "launcher-refusal-words")
         {
             return self
                 .draft
@@ -1624,20 +1623,20 @@ impl Launcher {
             .launch_refusal(target, self.live_launch(cx).as_ref())
     }
 
-    /// The custom agent this Restart with would start again, and what the pushed list says of it now. A push can change
-    /// whether the saved agent can restart while the dialog is already open.
+    /// Only the Agent tab needs the extra resumption check (R-H4WEE, R-XR5J9). The Command tab checks
+    /// the registration on the draft in `draft_refusal`.
     fn restart_registration(&self, cx: &App) -> Option<(&str, CustomRegistration)> {
         if !matches!(self.draft.mode, Mode::RestartWith(_)) || self.draft.tab != Tab::Agent {
             return None;
         }
         let id = self.draft.agent.custom_agent.as_deref()?;
-        let registration = CustomRegistration::read(self.store.read(cx).collections(), id);
-        Some((id, registration))
+        Some((id, self.custom_registration(Some(id), cx)))
     }
 
     /// Why [`Self::restart_registration`] cannot restart, for More options to say above its fields.
-    fn custom_restart_refusal(&self, cx: &App) -> Option<&'static str> {
-        self.restart_registration(cx)?.1.restart_refusal()
+    fn custom_restart_refusal(&self, cx: &App) -> Option<Line> {
+        let (id, registration) = self.restart_registration(cx)?;
+        registration.restart_refusal(id, "launcher-custom-restart-reason")
     }
 
     /// Whether the source of a Replace with or Restart with has a request in flight under its own key (a Stop, a
@@ -1883,7 +1882,7 @@ impl Launcher {
     /// left up, "Not launched." would stand beside a launch about to go out.
     fn clear_press_result(&mut self) {
         self.model_field.forget_press();
-        self.refused = None;
+        self.forget_draft_refusal();
         self.yolo = None;
         self.yolo_setting_result = None;
         self.sandbox = None;
@@ -2959,17 +2958,27 @@ impl Launcher {
 }
 
 impl Launcher {
+    /// Once the helm confirms deletion, a retained entry can no longer supply capabilities for this restart.
+    /// More options and the action both need this answer, including on a press before the next frame.
+    fn custom_registration(&self, id: Option<&str>, cx: &App) -> CustomRegistration {
+        let Some(id) = id else {
+            return CustomRegistration::default();
+        };
+        if self.registration_failure() == RegistrationFailure::Missing
+            && self.draft.restart_custom_id() == Some(id)
+        {
+            CustomRegistration::Deleted
+        } else {
+            CustomRegistration::read(self.store.read(cx).collections(), id)
+        }
+    }
+
     /// Refresh after catalog pushes and before dispatch, including template launches prepared out of sight.
     fn refresh_custom_capabilities(&mut self, cx: &App) {
-        let collections = self.store.read(cx).collections();
-        let registration = |id: Option<&str>| {
-            id.map(|id| CustomRegistration::read(collections, id))
-                .unwrap_or_default()
-        };
         self.draft.agent.custom_registration =
-            registration(self.draft.agent.custom_agent.as_deref());
+            self.custom_registration(self.draft.agent.custom_agent.as_deref(), cx);
         self.draft.command.custom_registration =
-            registration(self.draft.command.custom_agent.as_deref());
+            self.custom_registration(self.draft.command.custom_agent.as_deref(), cx);
     }
 }
 
@@ -3477,7 +3486,7 @@ impl Render for Launcher {
             link.button(
                 "launcher-refusal-fix",
                 &self.open_fix,
-                "Open Settings to fix this. Your draft stays here.",
+                "Your draft stays here while you check Settings.",
             )
         });
         let has_fix = fix.is_some();
@@ -3941,6 +3950,41 @@ impl Launcher {
         self.drop_press_during_read();
     }
 
+    fn registration_failure(&self) -> RegistrationFailure {
+        self.refused
+            .as_ref()
+            .map_or(RegistrationFailure::Unrelated, |reply| reply.registration)
+    }
+
+    /// Neither an edit nor a new press changes the held ID. Keep the helm's evidence until the ID returns.
+    fn forget_draft_refusal(&mut self) {
+        if self.registration_failure() != RegistrationFailure::Missing {
+            self.refused = None;
+        }
+    }
+
+    /// The push can precede the reply (R-6XCCZ). Check on both, even while hidden. A failed read retains
+    /// the old entry, so finding the ID alone cannot tell us that the user has registered the agent again.
+    fn reconcile_registration(&mut self, cx: &App) {
+        let Some(reply) = &mut self.refused else {
+            return;
+        };
+        if reply.registration != RegistrationFailure::Missing {
+            return;
+        }
+        let catalog = self.store.read(cx).collections();
+        if catalog
+            .meta(Collection::CustomAgents)
+            .is_some_and(|meta| meta.availability == Availability::Available)
+            && self
+                .draft
+                .restart_custom_id()
+                .is_some_and(|id| catalog.get::<CustomAgent>(id).is_some())
+        {
+            reply.registration = RegistrationFailure::Restored;
+        }
+    }
+
     /// Which refusal owns the alert and its Settings link. An ended preparation takes precedence over the draft.
     /// The catalog has its own status even before a press, so leave that reason out of the alert.
     fn alert_reason(&self, refusal: Option<&Refusal>, cx: &App) -> Option<Refusal> {
@@ -3959,6 +4003,21 @@ impl Launcher {
                     })
                     .cloned()
             }
+            _ if self.registration_failure() == RegistrationFailure::Missing => {
+                let id = self.draft.restart_custom_id()?;
+                let reason = deleted_refusal(id, "launcher-refusal-words", self.draft.tab);
+                Some(Refusal::from(reason).fixed_at(CustomRegistration::Deleted.restart_fix(id)))
+            }
+            // A notice still owes the user the last error (R-G2CDR). Give the session row's short
+            // explanation and offer only the fix the live draft still needs, if any.
+            _ if self.registration_failure() == RegistrationFailure::Restored => {
+                let id = self.draft.restart_custom_id()?;
+                let reason = HostSentence::new("launcher-refusal-words")
+                    .text(deleted_outcome(self.draft.tab))
+                    .text(" ")
+                    .mono(&HostText::from_host(id));
+                Some(Refusal::from(reason).fixed_at(refusal.and_then(Refusal::fix).cloned()))
+            }
             _ => None,
         }
     }
@@ -3967,11 +4026,21 @@ impl Launcher {
     /// away under Settings just before a saving close. The layer's fallback may not even be drawn yet, so the close
     /// must get to name it again for the next frame (R-RW94D).
     fn check_settings_buttons(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        self.reconcile_registration(cx);
         if self.layer.is_none() {
             return;
         }
+        // Once the user has seen the error or tried again, the current refusal owns the alert.
+        if (self.drawn_fix || self.pressed)
+            && self.registration_failure() == RegistrationFailure::Restored
+        {
+            self.refused = None;
+            self.pressed = true;
+            cx.notify();
+        }
         if self.drawn_fix {
-            // The Command tab checks the registration on the draft. Bring it up to date just as render will.
+            // Refresh after retiring the marker. Otherwise the Command tab would still see Deleted on the
+            // draft when deciding whether the Settings button will disappear.
             self.refresh_custom_capabilities(cx);
             let reason = self.alert_reason(self.refusal(cx).as_ref(), cx);
             if reason.as_ref().and_then(Refusal::fix).is_none() {

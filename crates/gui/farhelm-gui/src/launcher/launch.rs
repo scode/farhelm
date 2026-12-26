@@ -74,6 +74,7 @@ use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostVie
 use farhelm_proto::{FailedRun, SessionInfo};
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, EntityId, Global, Window};
 
+use super::custom_registration::deleted_outcome;
 use super::draft::{Install, Mode};
 use super::pill::{self, ProgressPill, StartedReport};
 use super::view::{Launcher, show};
@@ -815,8 +816,8 @@ const EARLIER_SETUP_UNCONFIRMED: &str =
 /// Replace and Replace with "open the replacement only while their source remains selected"); no "Started" report. A
 /// Restart with's success opens nothing ("Restart with never navigates"). It takes the source's recovery card down on
 /// the reply as a plain Restart does (R-BQP53), and the pushed list then shows the session running again. Their
-/// refusals come back in the launcher as a create's do, and the operation store keeps the same words on the source's
-/// row.
+/// refusals come back in the launcher as a create's do. The operation store keeps the same words on the source's
+/// row, with a shorter explanation for a deleted custom agent.
 ///
 /// An environment create's 202 is not its outcome: the launcher goes on waiting for the run it names
 /// ([`wait_for_run`]), and comes back here with the session the run made once it completes ([`completed`]), so its
@@ -922,9 +923,27 @@ fn settle(
                     operations.note(&key, work, words.clone(), cx)
                 });
             }
+            let registration_missing =
+                work == Work::Restart && refusal.has(HelmMarker::RestartRegistrationMissing);
+            if registration_missing && let Some(operations) = session::current_operations(cx) {
+                // Restart with holds the tab and ID fixed. The session row can change while the request is
+                // out, and the launcher can stay behind a notice, so settle the row from the submitted draft now.
+                let draft = &launcher.read(cx).draft;
+                let message = deleted_outcome(draft.tab);
+                if let Some(id) = draft.restart_custom_id().map(HostText::from_host) {
+                    operations.update(cx, |operations, cx| {
+                        operations.note_missing_registration(&key, message, id, cx)
+                    });
+                }
+            }
             let replacement_started = refusal.has(HelmMarker::ReplacementExists);
             let refused_launch = RefusedLaunch {
                 words,
+                registration: if registration_missing {
+                    RegistrationFailure::Missing
+                } else {
+                    RegistrationFailure::Unrelated
+                },
                 may_still_start,
                 unaccepted: refusal.has(HelmMarker::CreateUnaccepted),
                 complete: replacement_started,
@@ -1174,6 +1193,7 @@ fn run_failed(
     let user_moved_on = focus::has_moved_on(&mark, cx);
     let refused_launch = RefusedLaunch {
         words,
+        registration: RegistrationFailure::Unrelated,
         may_still_start: false,
         unaccepted: false,
         complete: true,
@@ -1281,6 +1301,16 @@ fn come_back(
     hold(None, cx);
 }
 
+/// Only the helm's marker (R-Y7NHS) establishes that the registration was missing. A 404 can also
+/// mean the session itself was gone. A waiting launcher still owes the user the error after the ID
+/// comes back, but the restored registration can already supply capabilities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RegistrationFailure {
+    Unrelated,
+    Missing,
+    Restored,
+}
+
 /// A refused launch as the launcher shows it.
 #[derive(Clone, Debug)]
 pub(super) struct RefusedLaunch {
@@ -1288,6 +1318,7 @@ pub(super) struct RefusedLaunch {
     /// which has room for one failure per session. A form can wait long after its refusal, and anything started on its
     /// session meanwhile, the other of Replace with and Restart with included, clears the store's words.
     pub(super) words: HostText,
+    pub(super) registration: RegistrationFailure,
     /// The reply says that the create may still happen: the host did not answer in time, or its answer was lost
     /// (R-JEEEJ). The launcher drops the "Not launched." lead for it: saying the launch failed would invite launching
     /// the same draft again while the first create may still start a session.

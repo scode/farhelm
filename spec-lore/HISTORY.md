@@ -2570,6 +2570,10 @@ retired: R-M5WZD
   back when its save failed. The app has no such copy: only the control the user changed shows the choice before it is
   saved. The maintainer decided to correct the rules; source: triage outcome `unsaved-setting-rules-disagree.md`.
 
+- 2026-12-26 (R-9BKQW, R-X0YPF): the maintainer chose to carry the required custom agent ID from Restart with… into Add
+  custom agent, leaving resumption unchecked. The permanent help beside the switch explains which sessions need it,
+  since Command tab sessions have their own resume command. Source is the `launcher-focus-and-custom-id` plan.
+
 ## Desktop app chrome
 
 - 2026-11-13 (R-NHE74): the maintainer decided that the desktop app's open-source notices live in an Open-Source Notices

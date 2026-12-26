@@ -10,7 +10,7 @@
 //! leaves the Delete question open. A recipe's Delete question follows the same rule, both for Settings' close and for
 //! the recipe editor's own leave question (`leaving.rs`, and `Editor::started` in `settings/recipes/editor.rs`).
 
-use farhelm_proto::custom_agents::CustomAgent;
+use farhelm_proto::custom_agents::{CustomAgent, validate_id};
 use farhelm_proto::ui_channel::{ApiPath, Availability, Collection, Method};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _,
@@ -32,7 +32,7 @@ use crate::prompt::{self, ActionFrame, Answer, Inline, Question};
 use crate::{session, store::HelmStore, theme};
 
 pub(super) const COMMAND_HELP: &str = "Program name on PATH (e.g. my-agent), absolute path (/opt/bin/my-agent), or ~/path. Used as-is on every host, sandbox, and container.";
-const RESUME_HELP: &str = "Pass --resume <id> when starting a session with a conversation ID and when restarting a session.";
+pub(super) const RESUME_HELP: &str = "Pass --resume <id> to start with a conversation ID or restart a session. Sessions started from the Agent tab need this to restart. Command tab sessions use their own resume command.";
 const REPORT_HELP: &str = "The agent calls farhelm custom-agent report-conversation --id <id> to report its conversation ID. Together with session resumption, this enables Restart.";
 const CONTRACT_NOTE: &str = "Custom agents always run as YOLO (hosts that require confirmation for YOLO launches will ask first). Custom agent integration is still minimal and may change in future releases — check the custom agents docs for updates.";
 
@@ -183,7 +183,13 @@ impl SettingsDialog {
         }
         let parent = cx.weak_entity();
         let editor = cx.new(|cx| Editor::new(parent, definition, window, cx));
-        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        cx.observe(&editor, |dialog, editor, cx| {
+            if dialog.custom_editor() == Some(&editor) {
+                dialog.finish_handover(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         self.custom_agents.insert(key, editor);
     }
 
@@ -304,7 +310,9 @@ pub(super) struct Editor {
     /// Where a link about lost resumption lands ([`Self::resumption_focus`]).
     resumption_focus: FocusHandle,
     reporting: bool,
-    /// Set until the user changes Add's generated ID. Edits to the display name preserve a deliberately chosen ID.
+    /// Discard restores the ID carried by Restart with. A successful Add leaves a blank form for the next agent.
+    initial_id: String,
+    /// Set until the user changes Add's generated ID. A carried ID counts as chosen from the start.
     generated_id: Option<String>,
     saving: bool,
     deleting: bool,
@@ -335,7 +343,8 @@ impl Editor {
             name,
             id,
             command,
-            generated_id: stored.is_none().then(String::new),
+            initial_id: String::new(),
+            generated_id: None,
             stored,
             removed: false,
             resumption: false,
@@ -395,12 +404,35 @@ impl Editor {
         }
     }
 
+    /// Seed only an empty Add form. Even a clean editor may already hold an ID from another session.
+    pub(super) fn prefill_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stored.is_some() || self.saving || self.dirty(cx) || !self.id.text(cx).is_empty() {
+            return;
+        }
+        // The input displays raw text and strips line breaks. A malformed host value could reorder the
+        // visible text or turn into a different, valid ID before Save ever sees it. Save would refuse a
+        // reserved word.
+        if validate_id(id).is_err() {
+            return;
+        }
+        self.id.set_text(id.to_owned(), window, cx);
+        self.initial_id = id.to_owned();
+        self.generated_id = None;
+        cx.notify();
+    }
+
+    /// The ID marker and the footer agree even after the user clears the only prefilled field. There is then
+    /// nothing to save or discard. Saved registrations have read-only IDs.
+    fn id_edited(&self, draft: &CustomAgent) -> bool {
+        !draft.id.is_empty() && draft.id != self.initial_id
+    }
+
     fn dirty(&self, cx: &App) -> bool {
         let draft = self.draft(cx);
         self.stored.as_ref().map_or_else(
             || {
                 !draft.display_name.is_empty()
-                    || !draft.id.is_empty()
+                    || self.id_edited(&draft)
                     || !draft.command.is_empty()
                     || draft.supports_resumption
                     || draft.supports_reporting
@@ -418,16 +450,20 @@ impl Editor {
         (self.draft(cx), self.stored.is_some(), self.removed)
     }
 
+    /// Restore the saved registration or Add's opening draft. Only a blank Add follows Display name as it changes.
     fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.stored.as_ref();
-        self.generated_id = saved.is_none().then(String::new);
+        self.generated_id = (saved.is_none() && self.initial_id.is_empty()).then(String::new);
         self.name.set_text(
             saved.map_or("", |agent| &agent.display_name).to_owned(),
             window,
             cx,
         );
-        self.id
-            .set_text(saved.map_or("", |agent| &agent.id).to_owned(), window, cx);
+        self.id.set_text(
+            saved.map_or(&self.initial_id, |agent| &agent.id).clone(),
+            window,
+            cx,
+        );
         self.command.set_text(
             saved.map_or("", |agent| &agent.command).to_owned(),
             window,
@@ -514,6 +550,7 @@ impl Editor {
                                 Outcome::Done(_) => {
                                     // The channel applies the new registration before the result.
                                     // Discard Add's draft and go to the stable page when Add is still shown.
+                                    editor.initial_id.clear();
                                     editor.restore(window, cx);
                                     let _ = editor.parent.update(cx, |dialog, cx| {
                                         if dialog.shown == Section::AddCustomAgent {
@@ -673,9 +710,10 @@ impl Editor {
         }
     }
 
-    /// "Supports session resumption", where a [`super::Link`] about an agent that lost it lands.
-    pub(super) fn resumption_focus(&self) -> FocusHandle {
-        self.resumption_focus.clone()
+    /// Save and Delete disable the checkbox. Search must show the top of the page while it waits
+    /// for the editor to notify that the checkbox can take focus again (R-2KR14).
+    pub(super) fn resumption_focus(&self) -> Option<FocusHandle> {
+        (!self.busy()).then(|| self.resumption_focus.clone())
     }
 
     /// The Display name field, the first thing to fill in when registering an agent.
@@ -995,7 +1033,7 @@ impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let draft = self.draft(cx);
         let saved = self.stored.as_ref();
-        // Add uses the same empty baseline as its footer. A registered agent compares against the last saved values.
+        // Add's name and command start empty even when Restart with supplies an ID.
         let edited = |text: &str, before: &str| (text != before).then_some(theme::palette(cx));
         let command = HostText::from_host(if draft.command.is_empty() {
             "<cmd>"
@@ -1040,7 +1078,7 @@ impl Render for Editor {
                     "ID",
                     "Used in launch templates and CLI flags. The ID stays fixed after saving.",
                     true,
-                    edited(&draft.id, saved.map_or("", |agent| &agent.id)),
+                    (saved.is_none() && self.id_edited(&draft)).then_some(theme::palette(cx)),
                     cx,
                 ),
                 Self::field(

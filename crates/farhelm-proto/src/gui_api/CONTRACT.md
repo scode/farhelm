@@ -3,7 +3,7 @@ summary = "The helm-GUI API surface: UI channel envelopes, lanes and pushed coll
 depends = ["crates/farhelm-proto/src/launch"]
 wire_depends = ["website","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/tensorlake"]
 implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","agent-cli-core","notifications-alerts","notifications-notices","environments-credentials","environments-recipes","hosts-ui","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity","agent-cli-environments","agent-cli-launch","agent-integration","desktop-chrome-and-ui","launch-agent-options","launcher-flow","session-creation","session-list","sessions-lifecycle","session-status-row","session-view","terminal-core","environments-containers","environments-sandbox-sessions","checkouts","open-url-and-tunnels"]
-implements_rules = ["R-GTD84","R-CC2S1","R-6VHWT","R-2P4J5","R-AM5N4","R-CTAZT","R-PPJJJ","R-BBMQG","R-AHFM9","R-1QVQG"]
+implements_rules = ["R-GTD84","R-CC2S1","R-6VHWT","R-2P4J5","R-AM5N4","R-CTAZT","R-PPJJJ","R-BBMQG","R-AHFM9","R-1QVQG","R-H4WEE"]
 
 [[allowance]]
 file = "CONTRACT.md"

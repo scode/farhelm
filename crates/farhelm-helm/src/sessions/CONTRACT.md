@@ -3,7 +3,7 @@ summary = "Session routes and per-session byte paths: owner routing with uniform
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades","security"]
-implements_rules = ["R-H3RQE","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV"]
+implements_rules = ["R-H3RQE","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV","R-H4WEE","R-9BKQW"]
 mixed = ["crates/farhelm-helm/src/sessions"]
 
 [[owns]]
@@ -90,8 +90,9 @@ The merged list and the viewer marks are the session list module's.
 
 **Create, Restart, Stop, Delete and trash**
 
-- R-Y7NHS: The helm resolves Restart with's input before routing: catalog-composed choices (a refused choice is a 400
-  that never reaches the supervisor) or a checked command launch.
+- R-Y7NHS: Before routing Restart with, the helm composes the choices against its catalog or checks a command launch.
+  Invalid choices get a 400. A missing custom agent registration alone gets a 404 marked `RestartRegistrationMissing`.
+  Neither refusal reaches the supervisor.
 - R-33B77: The final create dispatch reads hook-setup consent from the resolved launch kind; Restart sends both choices
   and the supervisor uses only the session's own kind's.
 - R-F2SRF: An agent-requested fresh checkout keeps the trust choice shown on its approval card through dispatch and any
@@ -310,9 +311,14 @@ enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_create_with_anoth
 
 The REST body names one of `with` (choices) or `with_command`. Attached-session relay calls omit it.
 
+If the registration disappeared after the launcher checked it, the marker lets the launcher offer the same Settings
+button for the submitted ID (R-H4WEE, R-9BKQW). Another 404, even one with the same message from the supervisor, says
+nothing about the helm's catalog.
+
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_an_invalid_selection_is_a_400_and_never_reaches_the_supervisor,
-test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_a_command_launch_forwards_it_and_refuses_bad_shapes
+test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_a_command_launch_forwards_it_and_refuses_bad_shapes,
+test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_marks_only_a_missing_custom_registration
 
 ### R-33B77: Hook-setup consent on create and Restart
 

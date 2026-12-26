@@ -170,6 +170,12 @@ pub const REPLACE_TIMEOUT_HEADER: &str = "x-farhelm-replace-timeout";
 /// The only value of [`REPLACE_TIMEOUT_HEADER`].
 pub const REPLACE_REPLY_BOUND: &str = "helm-reply-bound";
 
+/// Restart with… could not find the requested custom agent in the helm's catalog.
+/// A missing session also gives a 404, but adding a registration cannot fix that.
+pub const RESTART_REGISTRATION_HEADER: &str = "x-farhelm-restart-registration";
+/// The only value of [`RESTART_REGISTRATION_HEADER`].
+pub const RESTART_REGISTRATION_MISSING: &str = "missing";
+
 /// The host-list `cause` for a local row whose supervisor is not running.
 ///
 /// The one unreachable cause a user can fix with a command on the machine they

@@ -15,14 +15,13 @@ Bucket: `other`. The refusal is correct and the way on is easy to guess; only th
 
 The sentence is in `crates/gui/farhelm-gui/src/launcher/request.rs:424-430`. Two other places word the same state
 better. The Command tab says "This custom agent was deleted. Choose Custom to keep running this command."
-(`request.rs:366-375`), or, in Restart with, "Register it again in Settings before restarting." The agent button's hover
-help says "This custom agent was deleted. Choose another agent to launch." (`launcher/view/choices.rs:444`).
+(`request.rs:366-375`). The agent button's hover help says "This custom agent was deleted. Choose another agent to
+launch." (`launcher/view/choices.rs:444`).
 
 Verify: read the refusal for an Agent tab draft whose registration is deleted. The golden
 `launcher-agent-registration-deleted` pins the text and changes with it.
 
-Fix: use the button's sentence for the refusal, so that both say the same. In Restart with, where the agent is fixed,
-use the "Register it again in Settings" wording.
+Fix: use the button's sentence for the refusal, so that both say the same. Restart with… has its own explanation.
 
 Possible cover: R-0GZCQ asks that errors say what the user can do, which this one does not. No queue item covers it.
 

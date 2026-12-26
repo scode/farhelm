@@ -393,7 +393,9 @@ then required and explains why. A registered custom agent also needs a current r
 The editor can open on the saved resume command while the registration list is loading or unreadable: it keeps the
 required conversation field visible, explains the wait beside it, and holds Restart until it has a usable entry. A known
 deletion of the registration, or its loss of resumption, explains why Restart is unavailable and removes the
-conversation requirement.
+conversation requirement. For a deletion the explanation names the exact required ID, escaped per R-07RYQ. For an Agent
+tab session it also says **Supports session resumption** must be on. A Command tab session uses its own resume command
+(R-XR5J9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::unread_custom_registration_keeps_the_required_restart_conversation_visible,

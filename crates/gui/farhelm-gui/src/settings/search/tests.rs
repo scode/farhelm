@@ -926,8 +926,8 @@ fn result_section(cx: &mut VisualTestContext, result: &str) -> Section {
     })
 }
 
-/// Search with "command" over one registered agent, Alpha, whose Command row is among the results.
-fn search_command_with_alpha(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+/// Both Alpha and Add should be searchable before either editor has been opened.
+fn open_with_alpha(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
     let (helm, cx, _) = open_rail_with(
         cx,
         &Preferences::default(),
@@ -939,9 +939,93 @@ fn search_command_with_alpha(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualT
     );
     cx.simulate_resize(size(px(1000.), px(560.)));
     open_settings(cx);
+    (helm, cx)
+}
+
+/// Search with "command" over one registered agent, Alpha, whose Command row is among the results.
+fn search_command_with_alpha(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (helm, cx) = open_with_alpha(cx);
     focus_search(cx);
     type_query(cx, "command");
     (helm, cx)
+}
+
+/// Someone looking up the difference between the two launcher tabs may know only the words
+/// in the help. On either page, opening that result focuses the checkbox without opting in.
+#[gpui::test]
+fn custom_agent_restart_help_finds_the_resumption_checkbox(cx: &mut TestAppContext) {
+    let (_helm, cx) = open_with_alpha(cx);
+    for (query, section, title) in [
+        ("Alpha Agent tab", "custom-alpha", "Alpha"),
+        ("Add Command tab", "add-custom-agent", "Add custom agent"),
+    ] {
+        focus_search(cx);
+        type_query(cx, query);
+        let result = format!("settings-result-{section}-custom-agent-resumption");
+        assert_eq!(result_ids(cx), [result]);
+        keys(cx, "enter");
+        assert_eq!(heading(cx).as_deref(), Some(title));
+        assert_eq!(focused_id(cx).as_deref(), Some("custom-agent-resumption"));
+        assert_eq!(switch_on(cx, "custom-agent-resumption"), Some(false));
+    }
+}
+
+/// A result for the page already open must reset its scroll even when Save has disabled the
+/// checkbox. The reply hands focus over only if the user has waited in Search.
+#[gpui::test]
+fn resumption_search_during_save_reveals_the_top(cx: &mut TestAppContext) {
+    use crate::settings::tests::{click_nav, fill};
+    use crate::test_support::{bounds, one_command};
+
+    let (mut helm, cx) = open_with_alpha(cx);
+    click_nav(cx, "settings-section-custom-alpha");
+    let top = bounds(cx, "custom-agent-name").top();
+    let checkbox = "custom-agent-resumption";
+    for (command, moved_on) in [("~/bin/new", false), ("~/bin/other", true)] {
+        fill(cx, "custom-agent-command", command);
+        click(cx, "custom-agent-save-custom-alpha");
+        let (save, draft) = one_command(&mut helm, Method::Put, "/api/custom-agents/alpha");
+        assert_eq!(draft["command"], command);
+        wheel(cx, -5000.);
+        assert!(bounds(cx, "custom-agent-name").top() < top);
+        assert!(
+            frame(cx)
+                .iter()
+                .any(|node| { node.element_id.as_deref() == Some(checkbox) && node.disabled })
+        );
+
+        focus_search(cx);
+        type_query(cx, "Alpha Agent tab");
+        assert_eq!(
+            result_ids(cx),
+            ["settings-result-custom-alpha-custom-agent-resumption"]
+        );
+        keys(cx, "enter");
+        assert_eq!(heading(cx).as_deref(), Some("Alpha"));
+        assert_eq!(bounds(cx, "custom-agent-name").top(), top);
+        assert!(search_focused(cx));
+        if moved_on {
+            keys(cx, "tab");
+            assert!(!search_focused(cx));
+        }
+        let before = focused_id(cx);
+        helm.push(CollectionChanges {
+            collection: Collection::CustomAgents,
+            meta: meta(&["alpha"]),
+            upsert: vec![KeyedEntry {
+                key: "alpha".into(),
+                value: draft.clone(),
+            }],
+            remove: vec![],
+        });
+        helm.reply(save, 200, Some(draft));
+        settle(cx);
+        if moved_on {
+            assert_eq!(focused_id(cx), before);
+        } else {
+            assert_eq!(focused_id(cx).as_deref(), Some(checkbox));
+        }
+    }
 }
 
 /// Select the last result with the keyboard and return its id; it sits below Alpha's row.

@@ -45,8 +45,8 @@
 //!   clicked since the work started (the [`Mark`] is taken at the start). When they have, the completion moves no
 //!   focus, opens no dialog and switches no session (R-V4P1S). Closing its own subject is not on that list: a
 //!   successful Rename closes its editor either way, as the field's docs say.
-//! - A refusal is reported where its subject is shown: [`Operations::failure`] keeps the helm's words until the next
-//!   operation on that key starts (R-FYHV7, for sessions: a failure or partial result shows on the source row). A
+//! - A refusal is reported where its subject is shown. [`Operations::failure`] keeps the helm's words or the
+//!   completion's more specific explanation until the next operation on that key starts (R-FYHV7). A
 //!   partial result goes in the same place ([`Operations::note`]). Nothing here retries. A feature that showed a
 //!   refusal somewhere else, such as a dialog, forgets the record ([`Operations::forget`]).
 //! - A refusal is more than words. Its completion gets a [`Refusal`]: the words, the reply's status and the helm-only
@@ -951,7 +951,8 @@ pub struct Failure {
     pub work: Work,
     pub message: HostText,
     /// A grouped Stop can leave both a host-wide explanation and this session's own cleanup notice. Keep the
-    /// notice (or provider error) separate so the view can isolate its text from the explanation.
+    /// notice (or provider error) separate so the view can isolate its text from the explanation. Restart with
+    /// uses the same isolation for the ID of a missing registration.
     pub(crate) detail: Option<HostText>,
     pub tone: Tone,
     /// A bulk action can skip a session, or the session's own Suspend can send nothing, while its Stop and suspend
@@ -1239,6 +1240,25 @@ impl Operations {
         cx: &mut Context<Operations>,
     ) {
         self.record_line(key, work, message, None, Tone::Danger, cx);
+    }
+
+    /// Replace the helm's generic Restart refusal on the source session with the launcher's explanation.
+    /// Keep the submitted ID separate so the row and header each isolate it in their own host sentence.
+    pub(crate) fn note_missing_registration(
+        &mut self,
+        key: &OpKey,
+        message: &'static str,
+        id: HostText,
+        cx: &mut Context<Operations>,
+    ) {
+        self.record_line(
+            key,
+            Work::Restart,
+            HostText::from_host(message),
+            Some(id),
+            Tone::Danger,
+            cx,
+        );
     }
 
     /// [`Operations::note`] for a recipe Delete refused over `users`. The recipe's row names those hosts in a sentence of

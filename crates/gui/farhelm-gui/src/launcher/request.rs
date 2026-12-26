@@ -37,7 +37,7 @@
 //! since. Since the GUI sends no request keys, the old app's retained attempts for an ambiguous fresh-checkout create
 //! ("Retry reconciles the original request at this path") have no counterpart here.
 
-use super::custom_registration::CustomRegistration;
+use super::custom_registration::{CustomRegistration, deleted_refusal};
 use farhelm_helm_client::Collections;
 use farhelm_proto::conversation::validate_launch_conversation;
 use farhelm_proto::launcher::{LaunchCatalogModel, TemplateNameKind, compatible_efforts};
@@ -242,7 +242,8 @@ pub(super) fn has_checkout_identity(host: &HostView) -> bool {
 }
 
 /// Why a launch cannot start, shared by its button's help and inline refusal. Most reasons are the app's own words, but
-/// a new environment's can quote the helm or a container host, so the reason keeps which part is which until it is drawn.
+/// a new environment can quote a host and Restart with can name a session's custom agent ID. Keep those values
+/// separate from the app's words until drawn.
 ///
 /// It also carries the setting that fixes it, when one does, for the button beside it (R-9BKQW). Whoever decides the
 /// reason sets the link, and nothing works it out from the words. Anything that converts to a [`Line`] is a reason
@@ -327,7 +328,7 @@ impl LaunchDraft {
             .or_else(|| self.draft_refusal(target, live))
     }
 
-    /// The draft's own reasons, after the place has been found usable. None of these name host values.
+    /// The draft's own reasons, after the place has been found usable.
     fn draft_refusal(&self, target: Target<'_>, live: Option<&SessionLaunch>) -> Option<Refusal> {
         // The old order: the destination's reasons come right after the host's, before the launch kind's.
         if let Some(reason) = self.checkout_refusal(target) {
@@ -367,14 +368,15 @@ impl LaunchDraft {
                     let registration = &self.command.custom_registration;
                     // A restart holds the agent type, so only registering the agent again helps. Elsewhere the form
                     // itself has a way on, and nothing in Settings is needed.
-                    let restarting = self.holds(Field::AgentType);
-                    if let Some(reason) = registration.refusal(if restarting {
-                        "This custom agent was deleted. Register it again in Settings before restarting."
-                    } else {
+                    if self.holds(Field::AgentType) && *registration == CustomRegistration::Deleted
+                    {
+                        let reason = deleted_refusal(id, "launcher-refusal-words", self.tab);
+                        return Some(Refusal::from(reason).fixed_at(registration.restart_fix(id)));
+                    }
+                    if let Some(reason) = registration.refusal(
                         "This custom agent was deleted. Choose Custom to keep running this command."
-                    }) {
-                        let fix = restarting.then(|| registration.restart_fix(id)).flatten();
-                        return Some(Refusal::from(reason).fixed_at(fix));
+                    ) {
+                        return Some(reason.into());
                     }
                 }
                 if self.command.command.trim().is_empty() {
