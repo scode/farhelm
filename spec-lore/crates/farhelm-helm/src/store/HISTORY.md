@@ -42,6 +42,11 @@ rule.
   container choices. An address edit still releases an unused claim at ordinary sync because it keeps those choices.
   Source: plan `container-host-and-lifecycle-follow-ups`.
 
+- 2026-12-26 (R-YQD2C): The import refusal over this machine's changed or duplicate identity now outlasts a failed Retry
+  and ends only when the host connects or its new identity is adopted. It does not outlast a restart. A report from a
+  host on another protocol version does not start it (R-NEN0F). The maintainer authorized the change with the plan.
+  Source: plan `config-transfer-follow-ups`.
+
 - 2026-12-24 (R-SQ5AE, R-7D4YH): the maintainer approved a second way for an environment row to leave the store, for a
   container host whose machine is gone (R-S6JK2). It is one transaction that rechecks what the user was shown; source:
   the `containers-leave-nothing-behind` plan.

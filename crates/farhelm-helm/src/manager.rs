@@ -1037,6 +1037,11 @@ impl Drop for ProvisionLockGuard {
 #[derive(Clone)]
 struct ActorStatus {
     state: HostState,
+    /// The recorded identity a mismatch or duplicate called into question.
+    /// Retry replaces the displayed state even when the host can't answer,
+    /// so imports need this evidence separately until connection or adoption
+    /// resolves it. A new helm starts without it (R-CC2S1).
+    unresolved_identity_conflict: Option<String>,
     /// What the provider last said about compute. Unlike `running_seen_at`,
     /// this evidence must expire on an unanswered read or lifecycle change.
     environment_status: Option<EnvironmentStatus>,
@@ -1830,6 +1835,14 @@ fn reconfigured(before: &HostRow, after: &HostRow) -> bool {
         || before.tailscale != after.tailscale
 }
 
+/// Identity evidence can follow a registry entry across actor replacements
+/// only on the same route. Apply the same check when reading that evidence.
+fn same_entry(before: &HostRow, after: &HostRow) -> bool {
+    before.entry_uuid == after.entry_uuid
+        && before.kind == after.kind
+        && !reconfigured(before, after)
+}
+
 impl ConnectionManager {
     /// Build a manager over `store` and start an actor for every host
     /// already registered.
@@ -2452,15 +2465,25 @@ impl ConnectionManager {
         Ok(())
     }
 
-    /// Preserve host-level exclusion and Running evidence when replacing an actor.
+    /// Preserve host-level exclusion, Running evidence and any unresolved
+    /// identity conflict when replacing an actor.
+    ///
+    /// Compare the conflict with the replacement's recorded identity.
+    /// First contact updates the database and can leave the previous
+    /// handle's row with no identity even after a later dial found a conflict.
     ///
     /// Call under the actor-map lock, with the replacement's start gate still
     /// closed. Reading the current entry here includes holds acquired while
     /// a revival was awaiting the registry. Parking is task-local: the new
     /// actor must acknowledge the inherited hold itself.
     fn carry_host_status(previous: &ActorHandle, replacement: &ActorHandle) {
+        let same_entry = same_entry(&previous.row, &replacement.row);
         let previous = previous.status.borrow();
         replacement.status.send_modify(|status| {
+            if same_entry && previous.unresolved_identity_conflict == replacement.row.host_identity
+            {
+                status.unresolved_identity_conflict = previous.unresolved_identity_conflict.clone();
+            }
             status.running_seen_at = previous.running_seen_at;
             status.environment_status = previous.environment_status.clone();
             if let Some(hold) = previous.hold {
@@ -2472,10 +2495,11 @@ impl ConnectionManager {
     }
 
     /// Start one dormant actor and hand back the manager's handle on it.
-    /// The caller installs it and transfers any hold and Running evidence
+    /// The caller installs it and transfers host status (see [`Self::carry_host_status`])
     /// before releasing its start gate.
     fn spawn_actor(&self, row: HostRow, startup: bool) -> ActorHandle {
         let status = Arc::new(watch::Sender::new(ActorStatus {
+            unresolved_identity_conflict: None,
             environment_status: None,
             setting_up_tunnels: Default::default(),
             connection_failure: None,
@@ -2790,15 +2814,29 @@ impl ConnectionManager {
     /// Use an actor's identity evidence only for the registry entry and
     /// connection coordinates it still serves. A destination edit can
     /// commit before the manager is told to retire the previous connection.
+    fn actor_for_registry_row<'a>(map: &'a ActorMap, row: &HostRow) -> Option<&'a ActorHandle> {
+        let handle = map.actors.get(&row.id)?;
+        same_entry(&handle.row, row).then_some(handle)
+    }
+
+    /// Has this helm run seen this host contradict the identity recorded
+    /// in `row`, with no connection or adoption since (R-CC2S1)? False for
+    /// a row without a recorded identity, which the store blocks itself.
+    pub(crate) fn has_unresolved_identity_conflict_for_row(&self, row: &HostRow) -> bool {
+        let Some(recorded) = &row.host_identity else {
+            return false;
+        };
+        let map = self.actors.lock().expect("actor map mutex poisoned");
+        Self::actor_for_registry_row(&map, row).is_some_and(|handle| {
+            handle.status.borrow().unresolved_identity_conflict.as_ref() == Some(recorded)
+        })
+    }
+
+    /// Return the current state only if its identity evidence still applies
+    /// to the registry row the caller is checking.
     pub(crate) fn state_for_registry_row(&self, row: &HostRow) -> Option<HostState> {
         let map = self.actors.lock().expect("actor map mutex poisoned");
-        let handle = map.actors.get(&row.id)?;
-        if handle.row.entry_uuid != row.entry_uuid
-            || handle.row.kind != row.kind
-            || reconfigured(&handle.row, row)
-        {
-            return None;
-        }
+        let handle = Self::actor_for_registry_row(&map, row)?;
         let state = self
             .sealed_state(row.id)
             .unwrap_or_else(|| handle.status.borrow().state.clone());
@@ -3767,6 +3805,8 @@ impl ConnectionManager {
         // `retire_withdrawn`).
         let mut withdrawn = None;
         status.send_modify(|status| {
+            // Adoption has committed even if the actor is already gone.
+            status.unresolved_identity_conflict = None;
             // The supervisor may have retired the actor during the commit.
             // A failed revival must not leave it claiming to be connecting.
             if matches!(status.state, HostState::Retired { .. }) {
@@ -4518,6 +4558,9 @@ enum PublishGuard {
 struct RefusalPublication {
     attempt: u64,
     after_interrupt: bool,
+    /// Duplicate names only the reported identity. The import check also
+    /// needs the identity this row held when the store found the collision.
+    recorded_identity: Option<String>,
 }
 
 /// Hold the calling actor at `slot`'s gate, if one is installed for
@@ -4700,6 +4743,9 @@ enum AttemptOutcome {
     Duplicate {
         twin: HostId,
         identity: String,
+        /// The dial can still have an empty row after an earlier attempt
+        /// recorded an identity and failed during browser forwarding setup.
+        recorded: Option<String>,
     },
     /// The provider has yet to confirm suspension. A later check can
     /// still find the machine running without an intervening Resume.
@@ -5084,6 +5130,7 @@ impl HostActor {
             Some(RefusalPublication {
                 attempt,
                 after_interrupt: false,
+                recorded_identity: None,
             }),
             diagnostic,
         )
@@ -5447,6 +5494,7 @@ impl HostActor {
                         Some(RefusalPublication {
                             attempt,
                             after_interrupt,
+                            recorded_identity: None,
                         }),
                         None,
                     );
@@ -5542,7 +5590,11 @@ impl HostActor {
                     // its identity again. See `HostState::IdentityUnverified`.
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
-                AttemptOutcome::Duplicate { twin, identity } => {
+                AttemptOutcome::Duplicate {
+                    twin,
+                    identity,
+                    recorded,
+                } => {
                     #[cfg(test)]
                     self.before_duplicate_publication().await;
                     // A retarget can land after the duplicate answer settles
@@ -5555,10 +5607,17 @@ impl HostActor {
                         continue;
                     }
                     if self
-                        .set_refusal(
+                        .publish_refresh(
                             HostState::Duplicate { twin, identity },
-                            attempt,
-                            incarnation,
+                            None,
+                            LiveSessions::Clear,
+                            None,
+                            PublishGuard::WhileIncarnation(incarnation),
+                            Some(RefusalPublication {
+                                attempt,
+                                after_interrupt: false,
+                                recorded_identity: recorded,
+                            }),
                             None,
                         )
                         .is_none()
@@ -6483,25 +6542,35 @@ impl HostActor {
             .as_ref()
             .filter(|approval| claims && approval.dialed == dialed)
             .cloned();
-        if row.host_identity.is_none()
-            && let Some(approved) = &takeover
-        {
+        if let Some(approved) = &takeover {
             progress.before_dial = Some(BeforeDial::CheckingDuplicate);
-            match self
+            let (recorded, twin) = match self
                 .store
-                .host_identity_claimant(self.id, &approved.host_identity)
+                .identity_for_dial(self.id, &dialed, Some(&approved.host_identity))
                 .await
             {
-                Ok(Some(twin)) => {
-                    self.consume_takeover(approved);
-                    return AttemptOutcome::Duplicate {
-                        twin,
-                        identity: approved.host_identity.clone(),
-                    };
-                }
-                Ok(None) => progress.before_dial = None,
+                Ok(current) => current,
                 Err(error) => return failure(row, error),
+            };
+            if let Some(twin) = twin {
+                self.consume_takeover(approved);
+                return AttemptOutcome::Duplicate {
+                    twin,
+                    identity: approved.host_identity.clone(),
+                    recorded,
+                };
             }
+            if recorded
+                .as_ref()
+                .is_some_and(|id| id != &approved.host_identity)
+            {
+                self.consume_takeover(approved);
+                return failure(
+                    row,
+                    anyhow::anyhow!("The host changed after you approved Take over. Press Retry."),
+                );
+            }
+            progress.before_dial = None;
         }
         // The supervisor commits the new owner before it answers, so the
         // cleanup a take-over calls for is recorded before asking (R-VFXDK).
@@ -6560,6 +6629,12 @@ impl HostActor {
             Ok(identity) => identity,
             Err(error) => return failure(row, error.context("reading the helm's identity")),
         };
+        // The ladder reuses its row even if a previous attempt recorded an
+        // identity before setup failed. Read it again for this hello (R-J9RA4).
+        let recorded = match self.store.identity_for_dial(self.id, &dialed, None).await {
+            Ok((recorded, _)) => recorded,
+            Err(error) => return failure(row, error),
+        };
         let hello = SupervisorClient::start_for_host_with_heartbeat(
             reader,
             writer,
@@ -6571,7 +6646,7 @@ impl HostActor {
                 expected_host_identity: takeover
                     .as_ref()
                     .map(|approval| approval.host_identity.clone())
-                    .or_else(|| row.host_identity.clone()),
+                    .or_else(|| recorded.clone()),
                 take_over: takeover
                     .as_ref()
                     .map(|approval| approval.owner_revision.clone()),
@@ -6615,38 +6690,39 @@ impl HostActor {
             Ok(client) => client,
             Err(error) => {
                 if let Some(refusal) = error.downcast_ref::<crate::client::HelmOwnershipRefused>() {
-                    match (&row.host_identity, &refusal.host_identity) {
+                    // A concurrent registration can have learned an identity
+                    // since the hello. A refused hello cannot record first
+                    // contact, but the same duplicate check comes before
+                    // either Adopt or Take over (R-K156Q). Otherwise we'd
+                    // offer to adopt an identity the other entry already holds.
+                    let (recorded, twin) = match self
+                        .store
+                        .identity_for_dial(self.id, &dialed, refusal.host_identity.as_deref())
+                        .await
+                    {
+                        Ok(current) => current,
+                        Err(error) => return failure(row, error),
+                    };
+                    if let (Some(twin), Some(identity)) = (twin, &refusal.host_identity) {
+                        return AttemptOutcome::Duplicate {
+                            twin,
+                            identity: identity.clone(),
+                            recorded,
+                        };
+                    }
+                    match (&recorded, &refusal.host_identity) {
+                        (Some(recorded), Some(reported)) if reported != recorded => {
+                            return AttemptOutcome::Mismatch {
+                                recorded: recorded.clone(),
+                                reported: reported.clone(),
+                            };
+                        }
                         (Some(recorded), None) => {
                             return AttemptOutcome::Unverified {
                                 recorded: recorded.clone(),
                             };
                         }
-                        (recorded, Some(host_identity)) => {
-                            // A refused hello cannot record first contact, but the same duplicate
-                            // check comes before either Adopt or Take over (R-K156Q). Otherwise
-                            // we'd offer to adopt an identity the other entry already holds.
-                            if recorded.as_ref() != Some(host_identity) {
-                                match self
-                                    .store
-                                    .host_identity_claimant(self.id, host_identity)
-                                    .await
-                                {
-                                    Ok(Some(twin)) => {
-                                        return AttemptOutcome::Duplicate {
-                                            twin,
-                                            identity: host_identity.clone(),
-                                        };
-                                    }
-                                    Ok(None) => {}
-                                    Err(error) => return failure(row, error),
-                                }
-                                if let Some(recorded) = recorded {
-                                    return AttemptOutcome::Mismatch {
-                                        recorded: recorded.clone(),
-                                        reported: host_identity.clone(),
-                                    };
-                                }
-                            }
+                        (_, Some(host_identity)) => {
                             return AttemptOutcome::OwnedElsewhere {
                                 host_identity: host_identity.clone(),
                                 owner: refusal.owner.clone(),
@@ -6734,13 +6810,13 @@ impl HostActor {
             let hello = client.peer_hello();
             (hello.host_identity.clone(), hello.build_version.clone())
         };
-        if row.host_identity.is_none()
+        if recorded.is_none()
             && let Some(approved) = takeover
             && reported_identity.as_deref() != Some(approved.host_identity.as_str())
         {
             return failure(
                 row,
-                anyhow::anyhow!("the host changed since takeover was approved; press Retry"),
+                anyhow::anyhow!("The host changed after you approved Take over. Press Retry."),
             );
         }
         let Some(identity) = reported_identity else {
@@ -6753,7 +6829,7 @@ impl HostActor {
             //
             // What happens next depends entirely on whether this ROW has an
             // identity on record, and the two answers are opposites.
-            if let Some(recorded) = row.host_identity.clone() {
+            if let Some(recorded) = recorded {
                 // FAIL CLOSED. This row was contacted before and learned an
                 // identity; something is answering at its destination now
                 // that will not say who it is. Connecting anyway would put
@@ -6817,10 +6893,10 @@ impl HostActor {
         // arm.
         match self
             .store
-            .record_first_contact(self.id, &dialed, &identity)
+            .record_first_contact_for_dial(self.id, &dialed, &identity)
             .await
         {
-            Ok(FirstContactOutcome::Recorded) => {
+            Ok((FirstContactOutcome::Recorded, _)) => {
                 info!(
                     identity = peer_text(&identity).as_str(),
                     build_version = peer_text(&build_version).as_str(),
@@ -6830,7 +6906,7 @@ impl HostActor {
                 self.accepted_connection(row, client, Some(identity), build_version, progress)
                     .await
             }
-            Ok(FirstContactOutcome::Mismatch { recorded, reported }) => {
+            Ok((FirstContactOutcome::Mismatch { recorded, reported }, _)) => {
                 // Nothing was written — the store's API guarantees that,
                 // not this call site's discipline — so freezing here
                 // leaves the registry exactly as the user last left it.
@@ -6843,7 +6919,7 @@ impl HostActor {
                 );
                 AttemptOutcome::Mismatch { recorded, reported }
             }
-            Ok(FirstContactOutcome::Collision { owner }) => {
+            Ok((FirstContactOutcome::Collision { owner }, recorded)) => {
                 warn!(
                     twin = owner,
                     identity = peer_text(&identity).as_str(),
@@ -6853,9 +6929,10 @@ impl HostActor {
                 AttemptOutcome::Duplicate {
                     twin: owner,
                     identity,
+                    recorded,
                 }
             }
-            Ok(FirstContactOutcome::StaleAttempt { current }) => {
+            Ok((FirstContactOutcome::StaleAttempt { current }, _)) => {
                 // The row was retargeted while this handshake was in
                 // flight, so the identity in hand describes the endpoint
                 // the row USED to name. Treated as a failed attempt: there
@@ -7748,6 +7825,18 @@ impl HostActor {
             };
             if overtaken {
                 return;
+            }
+            // Only an accepted publication can change what imports know.
+            // A skewed hello neither establishes a conflict nor clears one
+            // from a compatible hello (R-NEN0F).
+            let duplicate_record = refusal.as_ref().and_then(|r| r.recorded_identity.as_ref());
+            match (&state, duplicate_record) {
+                (HostState::IdentityMismatch { recorded, .. }, _)
+                | (HostState::Duplicate { .. }, Some(recorded)) => {
+                    status.unresolved_identity_conflict = Some(recorded.clone());
+                }
+                (HostState::Connected { .. }, _) => status.unresolved_identity_conflict = None,
+                _ => {}
             }
             // Captured BEFORE the match below, which `take`s on the retain
             // path: comparing against the field afterwards would see the
@@ -10541,6 +10630,9 @@ mod tests {
         /// The identity the peer's hello reports. `None` models a
         /// supervisor with none to report.
         identity: Option<String>,
+        /// A refusal alone cannot establish whether the helm protected
+        /// the dial against claiming a different installation.
+        observe_expected_identity: Option<tokio::sync::mpsc::Sender<Option<String>>>,
         /// What the peer's session list contains, served whole in one
         /// reply — exactly as a real supervisor answers, however long the
         /// list. A script longer than `farhelm_proto::LIST_SESSIONS_CAP`
@@ -10622,6 +10714,7 @@ mod tests {
                 protocol: PROTOCOL_VERSION,
                 build: "peer-build".to_string(),
                 identity: Some("identity-a".to_string()),
+                observe_expected_identity: None,
                 sessions: Vec::new(),
                 truncated: false,
                 sealed: false,
@@ -10982,8 +11075,15 @@ mod tests {
         }
         // The helm's own hello — or, on skew, its refusal, after which it
         // hangs up and the loop below simply ends.
-        if !matches!(reader.read_frame().await, Ok(Some(_))) {
+        let Ok(Some(frame)) = reader.read_frame().await else {
             return;
+        };
+        if let Some(observer) = hello.observe_expected_identity
+            && let Ok(ControlMsg::Hello {
+                helm: Some(helm), ..
+            }) = parse_control(&frame)
+        {
+            let _ = observer.try_send(helm.expected_host_identity);
         }
         if hello.hint_after_hello
             && writer
@@ -15949,6 +16049,119 @@ mod tests {
             fixture.transport.browser_requests.borrow().is_empty(),
             "a duplicate cannot configure the other host's supervisor"
         );
+    }
+
+    /// A retry after failed setup must send the identity recorded on the
+    /// first dial, even though the ladder started with an empty row. A
+    /// changed identity blocks import even when another helm owns the new
+    /// installation. An existing claim still takes priority over mismatch.
+    #[farhelm_testtrace::test]
+    async fn a_retry_after_failed_setup_sends_the_newly_recorded_identity() {
+        for (reported, refused) in [("other", false), ("other", true), ("replacement", true)] {
+            let gate = Arc::new(tokio::sync::Semaphore::new(0));
+            let browser_gate = Some(Arc::clone(&gate));
+            let cadence = Cadence {
+                connect_backoff: vec![Duration::ZERO],
+                ..Cadence::default()
+            };
+            let fixture = fixture(cadence, |store, transport| async move {
+                let twin = store
+                    .add_ssh_host("twin.example", None, None)
+                    .await
+                    .unwrap();
+                record_contact(&store, twin, "other").await;
+                transport.edit(twin, |script| script.reachable = false);
+                let local = local_id(&store).await;
+                assert_eq!(recorded_identity(&store, local).await, None);
+                transport.set_script(
+                    local,
+                    Script {
+                        identity: Some("original".into()),
+                        browser_gate,
+                        browser_error: Some("placement refused".into()),
+                        ..Script::default()
+                    },
+                );
+            })
+            .await;
+            let local = local_id(&fixture.store).await;
+            let mut requests = fixture.transport.browser_requests.subscribe();
+            let bound = Duration::from_secs(10);
+            drop(
+                tokio::time::timeout(
+                    bound,
+                    requests.wait_for(|log| log.contains(&(local, false))),
+                )
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "no local browser setup, dials: {:?}",
+                        fixture.transport.dials(local)
+                    )
+                })
+                .unwrap(),
+            );
+            let rows = fixture.store.list_hosts().await.unwrap();
+            assert_eq!(rows[0].host_identity.as_deref(), Some("original"));
+            assert_eq!(rows[1].host_identity.as_deref(), Some("other"));
+            assert_eq!(fixture.transport.dials(local).len(), 1);
+
+            // Let setup fail only once the next hello will report a change.
+            // An explicit Retry here would reload the row and hide the bug.
+            let (observer, mut expected) = tokio::sync::mpsc::channel(1);
+            fixture.transport.edit(local, |script| {
+                script.observe_expected_identity = Some(observer);
+                script.identity = Some(reported.into());
+                script.owner_refusal = refused.then(|| farhelm_proto::HelmOwnerRefusal {
+                    tag: "ab12".into(),
+                    owner_revision: "owner-1".into(),
+                    connected: true,
+                    last_connected_at: 42,
+                });
+            });
+            gate.add_permits(1);
+            let settled = tokio::time::timeout(
+                bound,
+                fixture.manager.wait_for_state(local, |state| {
+                    !matches!(state, HostState::Connecting { .. })
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "local dials after setup: {:?}",
+                    fixture.transport.dials(local)
+                )
+            })
+            .expect("local actor is running");
+            let expected_state = if reported == "other" {
+                HostState::Duplicate {
+                    twin: rows[1].id,
+                    identity: "other".into(),
+                }
+            } else {
+                HostState::IdentityMismatch {
+                    recorded: "original".into(),
+                    reported: reported.into(),
+                }
+            };
+            assert_eq!(settled, expected_state);
+            assert_eq!(
+                tokio::time::timeout(bound, expected.recv())
+                    .await
+                    .expect("the peer never saw the retry hello"),
+                Some(Some("original".into())),
+                "the retry must identify the expected installation before claiming it"
+            );
+            assert_eq!(fixture.transport.dials(local).len(), 2);
+            assert!(
+                fixture
+                    .manager
+                    .has_unresolved_identity_conflict_for_row(&rows[0]),
+                "the conflict must block import (reported={reported}, refused={refused})"
+            );
+            fixture.manager.shutdown_and_wait().await;
+        }
     }
 
     /// Removing the other entry and pressing Retry resolves a duplicate,

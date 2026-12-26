@@ -39,6 +39,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   host stripped of its identity for matching this computer could otherwise send a template's launch to the next machine
   answering at that address. Source: plan `container-host-and-lifecycle-follow-ups`.
 
+- 2026-12-26 (R-CC2S1, R-818J3): The import refusal over this machine's changed or duplicate identity now outlasts a
+  failed Retry and ends only when the host connects or its new identity is adopted. It does not outlast a restart. A
+  report from a host on another protocol version does not start it (R-NEN0F). The maintainer authorized the change with
+  the plan. Source: plan `config-transfer-follow-ups`.
+
 - 2026-12-26 (R-3WY57): The maintainer chose to show the latest reply's age while it can still grow. A background tool
   could otherwise leave a progress report undated for minutes. More text resets the age of that block alone.
 

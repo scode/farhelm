@@ -444,11 +444,186 @@ async fn an_import_is_refused_while_this_machine_reports_another_identity() {
     assert_eq!(host_at(&harness, "me@this-machine.example").await, None);
 }
 
+/// Start with an identity learned by the running actor, so its original
+/// registry row still lacks the identity the next dial contradicts.
+async fn local_mismatch() -> (Harness, HostId, Vec<u8>) {
+    let (harness, _) = helm_with_ssh_host("dev@build.example").await;
+    let bundle = export(&harness).await;
+    let local = rest_harness::local_id(&harness.store).await;
+    assert_eq!(harness.fleet.dialed_rows(local)[0].host_identity, None);
+    harness.fleet.edit(local, |script| {
+        script.identity = Some("replacement".into());
+    });
+    harness.fleet.kill_connection(local);
+    harness
+        .await_state(local, |state| {
+            matches!(
+                state,
+                HostState::IdentityMismatch { recorded, reported }
+                    if recorded == THIS_MACHINE && reported == "replacement"
+            )
+        })
+        .await;
+    (harness, local, bundle)
+}
+
+/// Retry a frozen or retired actor and wait for the failure to replace
+/// that state. A retry of an already unreachable host needs a fresh
+/// publication instead (see the duplicate test).
+async fn failed_retry(harness: &Harness, local: HostId) {
+    assert!(matches!(
+        harness.manager.state(local),
+        Some(
+            HostState::IdentityMismatch { .. }
+                | HostState::Duplicate { .. }
+                | HostState::Retired { .. }
+        )
+    ));
+    assert!(harness.manager.retry_now(local).await.unwrap());
+    harness
+        .await_state(local, |state| {
+            matches!(state, HostState::Unreachable { .. })
+        })
+        .await;
+}
+
+/// Both the question and a previously confirmed import have to stop.
+/// A reimport of the helm's own file can look unchanged, so check the
+/// generation that advances on every committed import.
+async fn assert_conflict_blocks_import(harness: &Harness, bundle: &[u8]) {
+    let before = harness.state.recipe_builds().import_generation();
+    let inspection = inspect(harness, bundle).await;
+    let expected = vec![ConfigImportBlocker::LocalHostUnidentified];
+    assert_eq!(inspection.blockers, expected);
+    let (status, body) = import(harness, bundle, &inspection.bundle_sha256, false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body, blocked_text(expected));
+    assert_eq!(harness.state.recipe_builds().import_generation(), before);
+}
+
+/// Once the identity is usable the same file must pass both checks.
+async fn assert_import_allowed(harness: &Harness, bundle: &[u8]) {
+    let inspection = inspect(harness, bundle).await;
+    assert_eq!(inspection.blockers, []);
+    let (status, body) = import(harness, bundle, &inspection.bundle_sha256, false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Reconnecting under the recorded identity resolves either kind of
+/// conflict without adopting the identity the host briefly reported.
+async fn reconnect_local(harness: &Harness, local: HostId) {
+    harness.fleet.edit(local, |script| *script = this_machine());
+    assert!(harness.manager.retry_now(local).await.unwrap());
+    harness.await_refreshed_as(local, THIS_MACHINE, 0).await;
+}
+
+/// A failed Retry supplies no evidence that the recorded identity is
+/// usable again. Both routes must wait for a successful reconnect.
+#[farhelm_testtrace::test]
+async fn a_failed_retry_keeps_an_import_blocked_after_a_local_mismatch() {
+    let (harness, local, bundle) = local_mismatch().await;
+    harness.fleet.take_down(local);
+    failed_retry(&harness, local).await;
+    assert_conflict_blocks_import(&harness, &bundle).await;
+    reconnect_local(&harness, local).await;
+    assert_import_allowed(&harness, &bundle).await;
+}
+
+/// Adoption replaces the identity used to recognize this machine in a
+/// bundle. Import can use it even when the subsequent dial fails.
+#[farhelm_testtrace::test]
+async fn adopting_the_local_identity_allows_an_import_before_reconnection() {
+    let (harness, local, bundle) = local_mismatch().await;
+    harness.fleet.take_down(local);
+    harness.manager.adopt(local, "replacement").await.unwrap();
+    harness
+        .await_state(local, |state| {
+            matches!(state, HostState::Unreachable { .. })
+        })
+        .await;
+    assert_eq!(
+        row(&harness, local).await.host_identity.as_deref(),
+        Some("replacement")
+    );
+    assert_import_allowed(&harness, &bundle).await;
+}
+
+/// A replacement actor inherits the conflict even when its predecessor
+/// learned the recorded identity after it started. Comparing the two
+/// actors' initial rows would let this import through.
+#[farhelm_testtrace::test]
+async fn reviving_the_local_actor_keeps_an_import_blocked_after_a_mismatch() {
+    let (harness, local, bundle) = local_mismatch().await;
+    harness
+        .fleet
+        .edit(local, |script| script.panic_on_dial = true);
+    assert!(harness.manager.retry_now(local).await.unwrap());
+    harness
+        .await_state(local, |state| matches!(state, HostState::Retired { .. }))
+        .await;
+    assert_conflict_blocks_import(&harness, &bundle).await;
+    harness.fleet.edit(local, |script| {
+        script.panic_on_dial = false;
+        script.reachable = false;
+    });
+    failed_retry(&harness, local).await;
+    assert_conflict_blocks_import(&harness, &bundle).await;
+}
+
+/// A skewed hello cannot confirm which machine answered. Even if the
+/// mismatched identity is repeated, the earlier conflict must stand.
+#[farhelm_testtrace::test]
+async fn a_skewed_retry_keeps_an_import_blocked_after_a_local_mismatch() {
+    let (harness, local, bundle) = local_mismatch().await;
+    harness.fleet.edit(local, |script| {
+        script.protocol = farhelm_proto::PROTOCOL_VERSION + 1;
+    });
+    assert!(harness.manager.retry_now(local).await.unwrap());
+    harness
+        .await_state(local, |state| {
+            matches!(
+                state,
+                HostState::VersionSkew {
+                    identity_unexpected: true,
+                    ..
+                }
+            )
+        })
+        .await;
+    assert_conflict_blocks_import(&harness, &bundle).await;
+}
+
+/// A different identity on another protocol version is unconfirmed
+/// (R-NEN0F), so both import checks must still accept the file.
+#[farhelm_testtrace::test]
+async fn a_skewed_local_identity_does_not_block_import() {
+    let (harness, _) = helm_with_ssh_host("dev@build.example").await;
+    let bundle = export(&harness).await;
+    let local = rest_harness::local_id(&harness.store).await;
+    harness.fleet.edit(local, |script| {
+        script.protocol = farhelm_proto::PROTOCOL_VERSION + 1;
+        script.identity = Some("replacement".into());
+    });
+    harness.fleet.kill_connection(local);
+    harness
+        .await_state(local, |state| {
+            matches!(
+                state,
+                HostState::VersionSkew {
+                    identity_unexpected: true,
+                    ..
+                }
+            )
+        })
+        .await;
+    assert_import_allowed(&harness, &bundle).await;
+}
+
 /// Why: when an SSH entry already holds the identity that this machine's supervisor now reports, the helm calls this
 /// machine's host a duplicate rather than a changed one. It is the case where that entry certainly is this same
 /// machine, so an import that went on would leave exactly that entry its trust (R-CC2S1, R-YQD2C).
 /// Specifies: with an SSH host recorded under the identity this machine's own host starts to report, that host is a
-/// duplicate, and inspection names the identity blocker once.
+/// duplicate. A failed Retry and removing the SSH entry leave both routes blocked until this machine reconnects.
 #[farhelm_testtrace::test]
 async fn an_import_is_refused_while_this_machine_is_a_duplicate_of_an_ssh_host() {
     const REINSTALLED: &str = "this-machine-reinstalled";
@@ -474,16 +649,41 @@ async fn an_import_is_refused_while_this_machine_is_a_duplicate_of_an_ssh_host()
     });
     harness.fleet.kill_connection(local);
     harness
-        .await_state(local, |state| matches!(state, HostState::Duplicate { .. }))
+        .await_state(
+            local,
+            |state| matches!(state, HostState::Duplicate { twin, .. } if *twin == ssh),
+        )
         .await;
-    assert_eq!(
-        inspect(&harness, &bundle).await.blockers,
-        [ConfigImportBlocker::LocalHostUnidentified]
-    );
+    assert_conflict_blocks_import(&harness, &bundle).await;
+    harness.fleet.take_down(local);
+    failed_retry(&harness, local).await;
+    assert_conflict_blocks_import(&harness, &bundle).await;
+
+    harness.store.remove_ssh_host(ssh).await.unwrap();
+    harness.manager.sync_registry().await.unwrap();
+    assert_eq!(host_at(&harness, "me@this-machine.example").await, None);
+    // The second Retry leaves Unreachable on screen and publishes it
+    // again when the dial fails. Subscribe before Retry and reject the
+    // old value so even an identical failure has to be published.
+    assert!(matches!(
+        harness.manager.state(local),
+        Some(HostState::Unreachable { .. })
+    ));
+    let before = harness.fleet.dials(local);
+    let next_failure = harness.await_state(local, |state| {
+        matches!(state, HostState::Unreachable { .. }) && harness.fleet.dials(local) > before
+    });
+    tokio::pin!(next_failure);
+    assert!(futures_util::poll!(next_failure.as_mut()).is_pending());
+    assert!(harness.manager.retry_now(local).await.unwrap());
+    next_failure.await;
+    assert_conflict_blocks_import(&harness, &bundle).await;
+    reconnect_local(&harness, local).await;
+    assert_import_allowed(&harness, &bundle).await;
 }
 
 /// Why: refusing an import whenever this machine's own host is not connected would keep someone whose supervisor is
-/// down from importing at all, though the recorded identity is all the import needs (R-CC2S1).
+/// down from importing at all, though nothing has called the recorded identity into question (R-CC2S1).
 /// Specifies: with an identity recorded and this machine's own host unreachable, inspection names no blocker and the
 /// import goes through.
 #[farhelm_testtrace::test]
@@ -497,10 +697,7 @@ async fn an_import_goes_through_while_this_machine_is_only_unreachable() {
             matches!(state, HostState::Unreachable { .. })
         })
         .await;
-    let inspection = inspect(&harness, &bundle).await;
-    assert_eq!(inspection.blockers, []);
-    let (status, body) = import(&harness, &bundle, &inspection.bundle_sha256, false).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_import_allowed(&harness, &bundle).await;
 }
 
 /// Why: a second import would otherwise meet the hosts the first one holds and be refused as a setup of this

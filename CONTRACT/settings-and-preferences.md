@@ -127,7 +127,7 @@ error rule and its full list of best-effort exceptions are in the global part.
   its file is chosen, while a question, dialog or menu is open over Settings; a launch is refused while an import is
   out. Choosing the file otherwise shows Export & import again and takes back a close of Settings still under way. A
   path that is not valid UTF-8 is refused before sending, and a blocker that needs a deletion, or this machine's own
-  host never having connected to this Farhelm or being known to report a different identity (R-CC2S1), withholds the
+  host never having connected to this Farhelm or having an unresolved identity conflict (R-CC2S1), withholds the
   confirming answer.
 
 ## Rules
@@ -630,9 +630,9 @@ refused before sending. If the user moves on during the inspection, no question 
 recipe build or Delete does not refuse the press; the helm's inspection names it as work to wait for (R-TV26A). Two
 kinds of blocker withhold the confirming answer (R-D49ES). A sandbox, a container, or a recipe's built images or
 unfinished work has to be deleted, which the open question leaves no way to do. This machine's own host never having
-connected to this Farhelm, or being known to report a different identity (R-CC2S1), may need Take over or another step
-in Hosts. It clears once that host connects, also while the question is open, but the open question does not see that,
-so the user chooses the file again.
+connected to this Farhelm, or having an unresolved identity conflict (R-CC2S1), may need Take over or another step in
+Hosts. It clears once that host connects or its new identity is adopted, also while the question is open, but the open
+question does not see that, so the user chooses the file again.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out,
@@ -640,6 +640,13 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_import_is_refused_while_a_leftover_delete_question_is_open,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_path_that_is_not_utf8_is_refused_before_anything_is_sent,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_blocker_the_user_must_clear_withholds_the_confirming_answer,
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_this_machine_is_a_duplicate_of_an_ssh_host,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_failed_retry_keeps_an_import_blocked_after_a_local_mismatch,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_skewed_retry_keeps_an_import_blocked_after_a_local_mismatch,
+test:crates/farhelm-helm/src/config_routes_tests.rs::adopting_the_local_identity_allows_an_import_before_reconnection,
+test:crates/farhelm-helm/src/config_routes_tests.rs::reviving_the_local_actor_keeps_an_import_blocked_after_a_mismatch,
+test:crates/farhelm-helm/src/manager.rs::a_retry_after_failed_setup_sends_the_newly_recorded_identity,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_skewed_local_identity_does_not_block_import,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_shows_export_and_import_again,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_chosen_file_the_helm_refuses_says_so_in_view,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_chosen_under_the_close_question_imports_nothing_and_says_so,

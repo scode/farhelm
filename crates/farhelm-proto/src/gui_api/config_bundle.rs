@@ -121,9 +121,8 @@ pub enum ConfigImportBlocker {
     /// build or deletion, a host being set up, or a launch or host change in
     /// flight. `what` is the helm's own wording.
     Busy { what: String },
-    /// The helm does not know which installation this machine is: its own host
-    /// has never connected to this helm, or is known to report another
-    /// identity than the recorded one. An SSH host in the bundle that is this
+    /// This machine's own host has never connected to this helm or has an
+    /// unresolved identity conflict. An SSH host in the bundle that is this
     /// same machine would then keep the trust it had on the exporting one
     /// (R-CC2S1).
     LocalHostUnidentified,

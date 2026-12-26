@@ -103,8 +103,9 @@ container and sandbox specifics are in the environments parts.
   permission grants and any saved automatic remote-host update choice the file leaves unset (detail). An imported SSH
   host matching this machine's identity loses that identity, its grants, credential choices and tunnels, and its
   container templates are disabled (R-43XN2). Import is refused until this machine's own host has connected to this
-  Farhelm once, which takes Take over first when another Farhelm manages it, and while Farhelm knows that this host's
-  identity no longer matches the recorded one.
+  Farhelm once, which takes Take over first when another Farhelm manages it, and, once Farhelm since it started has
+  found this host, on the same protocol version, with a changed identity (R-NEN0F) or one that another entry holds
+  (R-JWFRY), until it connects again or its new identity is adopted, failed Retries included (detail).
 
 **The upgrade floor**
 
@@ -492,12 +493,16 @@ its identity, permission grants, saved credential choices or outbound tunnels, a
 are disabled; every other imported host's templates follow it, including those of a host that never had a recorded
 identity, R-YQD2C, R-43XN2). While this machine holds an environment host or a recipe with built images or unfinished
 work, the import is refused and names what must go first. It is also refused, and says so, until this machine's own host
-has connected to this Farhelm once, and while Farhelm knows that this host's supervisor reports a different identity
-than the recorded one. This machine's entry in Hosts says what it needs; when another Farhelm still manages this
-machine, that is Take over (R-T95MM). Until then this Farhelm can't tell whether an SSH host in the file is this same
-machine, and that host would keep its permission grants, saved credential choices, outbound tunnels and enabled
-container templates. An imported SSH host's supervisor still belongs to the machine that exported the file, so its row
-offers Take over (R-QPEP8) before its sessions can be used here.
+has connected to this Farhelm once. The same goes once Farhelm, since it started, has found on the same protocol version
+that this host's supervisor reports a different identity than the recorded one (R-NEN0F), or one that another entry
+holds (R-JWFRY). Neither a failed Retry nor removing the other entry lifts that refusal, only this host connecting again
+or the user adopting its new identity. On another protocol version the reported identity is unconfirmed and refuses
+nothing (R-NEN0F). An ordinary outage with no such conflict found since Farhelm started still allows an import, also
+after a restart while this host stays unreachable. This machine's entry in Hosts says what it needs; when another
+Farhelm still manages this machine, that is Take over (R-T95MM). Until then this Farhelm can't tell whether an SSH host
+in the file is this same machine, and that host would keep its permission grants, saved credential choices, outbound
+tunnels and enabled container templates. An imported SSH host's supervisor still belongs to the machine that exported
+the file, so its row offers Take over (R-QPEP8) before its sessions can be used here.
 
 enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated_on_a_temporary_copy,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,
@@ -511,6 +516,12 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_onl
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_waits_until_this_machine_has_an_identity,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_this_machine_reports_another_identity,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_this_machine_is_a_duplicate_of_an_ssh_host,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_failed_retry_keeps_an_import_blocked_after_a_local_mismatch,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_skewed_retry_keeps_an_import_blocked_after_a_local_mismatch,
+test:crates/farhelm-helm/src/config_routes_tests.rs::adopting_the_local_identity_allows_an_import_before_reconnection,
+test:crates/farhelm-helm/src/config_routes_tests.rs::reviving_the_local_actor_keeps_an_import_blocked_after_a_mismatch,
+test:crates/farhelm-helm/src/manager.rs::a_retry_after_failed_setup_sends_the_newly_recorded_identity,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_skewed_local_identity_does_not_block_import,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_goes_through_while_this_machine_is_only_unreachable,
 review
 

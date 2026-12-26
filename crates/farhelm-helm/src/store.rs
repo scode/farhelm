@@ -10821,25 +10821,44 @@ impl HelmStore {
         dialed: &DialedAs,
         identity: &str,
     ) -> anyhow::Result<FirstContactOutcome> {
+        self.record_first_contact_for_dial(host, dialed, identity)
+            .await
+            .map(|(outcome, _)| outcome)
+    }
+
+    /// On collision the actor also needs the identity this row held when
+    /// the store found the other owner. An earlier dial can have recorded
+    /// it and then failed during setup, leaving the actor's copy empty.
+    /// The second value is unused for every other outcome.
+    pub(crate) async fn record_first_contact_for_dial(
+        &self,
+        host: HostId,
+        dialed: &DialedAs,
+        identity: &str,
+    ) -> anyhow::Result<(FirstContactOutcome, Option<String>)> {
         let identity = identity.to_string();
         let dialed = dialed.clone();
         self.conn
             .call(
                 "record first contact task panicked",
-                move |conn: &mut Connection| -> anyhow::Result<FirstContactOutcome> {
+                move |conn: &mut Connection| -> anyhow::Result<_> {
                     let tx = conn
                         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                         .context("beginning first-contact transaction")?;
                     let Some((current, configured)) = read_identity_and_config(&tx, host)? else {
                         return Err(anyhow::Error::new(HostStoreError::HostNotFound(host)));
                     };
+                    let mut collision_record = None;
                     let outcome = if configured != dialed {
                         FirstContactOutcome::StaleAttempt {
                             current: configured,
                         }
                     } else {
                         match (claimant_of(&tx, host, &identity)?, current) {
-                            (Some(owner), _) => FirstContactOutcome::Collision { owner },
+                            (Some(owner), recorded) => {
+                                collision_record = recorded;
+                                FirstContactOutcome::Collision { owner }
+                            }
                             (None, Some(recorded)) if recorded == identity => {
                                 FirstContactOutcome::Recorded
                             }
@@ -10862,7 +10881,7 @@ impl HelmStore {
                     // transaction took at BEGIN IMMEDIATE, rather than leaving it
                     // to a rollback on drop.
                     tx.commit().context("committing first contact")?;
-                    Ok(outcome)
+                    Ok((outcome, collision_record))
                 },
             )
             .await
@@ -10963,17 +10982,35 @@ impl HelmStore {
             .await
     }
 
-    /// Check a refused hello before offering a takeover. This read neither
-    /// claims the identity nor changes the registry's existing collision rule.
-    pub(crate) async fn host_identity_claimant(
+    /// The identity to send in a hello, or to compare with an ownership
+    /// refusal. A previous attempt can have recorded it during this retry
+    /// window. Host IDs never recur, but an edit can retarget the same ID.
+    ///
+    /// When checking a takeover or refusal, also name any other entry
+    /// holding that identity in the same snapshot. Neither operation can
+    /// claim the reported identity on behalf of this entry.
+    pub(crate) async fn identity_for_dial(
         &self,
         host: HostId,
-        identity: &str,
-    ) -> anyhow::Result<Option<HostId>> {
-        let identity = identity.to_owned();
+        dialed: &DialedAs,
+        check_claim: Option<&str>,
+    ) -> anyhow::Result<(Option<String>, Option<HostId>)> {
+        let dialed = dialed.clone();
+        let check_claim = check_claim.map(str::to_owned);
         self.conn
-            .call("host identity claim lookup task panicked", move |conn| {
-                claimant_of(conn, host, &identity)
+            .call("dial identity lookup task panicked", move |conn| {
+                let tx = conn.transaction()?;
+                let Some((recorded, configured)) = read_identity_and_config(&tx, host)? else {
+                    return Err(anyhow::Error::new(HostStoreError::HostNotFound(host)));
+                };
+                if configured != dialed {
+                    return Err(anyhow::Error::new(HostStoreError::StaleAttempt { host }));
+                }
+                let owner = match check_claim {
+                    Some(identity) => claimant_of(&tx, host, &identity)?,
+                    None => None,
+                };
+                Ok((recorded, owner))
             })
             .await
     }
