@@ -258,10 +258,6 @@ consequences.
   'Restart error.' or that there was a problem restarting it (`launcher/launch.rs`) when the host link drops after the
   restart was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
 
-- [`cut-diff-shows-untouched-lines-changed.md`](cut-diff-shows-untouched-lines-changed.md) — `fit_body`
-  (`direct_agent/transcript.rs`) drops a tool call's parts past the 64th without saying so, and gives every diff the
-  same share, so in a call with many files a long diff is cut although the others leave room.
-
 - [`approval-hides-right-to-left-prompt.md`](approval-hides-right-to-left-prompt.md) — On a directly integrated agent's
   surface, a sentence that mixes Hebrew or Arabic with file names shows its parts in the wrong order within a row
   (`host_text.rs`, R-67S0N).
