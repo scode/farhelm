@@ -354,6 +354,24 @@ fn a_failed_read_on_return_keeps_the_offered_credentials(cx: &mut TestAppContext
     assert!(!drawn(cx, "recipe-credentials-error"));
 }
 
+/// A session started before the host reconnects still gets the old endpoint, even after a removal.
+/// Both agents' hints must put reconnecting before starting or restarting the session.
+#[gpui::test]
+fn both_agent_hints_explain_when_endpoint_edits_take_effect(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, vec![with_credentials("rust-dev")]);
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", catalog());
+    let text = painted(cx);
+    for scope in ["Claude Code sessions and terminals", "Codex sessions"] {
+        assert!(
+            text.contains(&format!(
+                "Applies to new {scope}. After you change or remove the endpoint, reconnect each existing \
+                 sandbox or container using Retry from its menu in Hosts. Then start or restart a session"
+            )),
+            "missing reconnect advice for {scope}: {text}"
+        );
+    }
+}
+
 /// Why this matters: the pickers list only credentials already saved, so the editor must say where to add or replace
 /// one, or a user whose token is not listed has no way on from the form; and it must say that the recipe keeps names,
 /// not values, since the secret itself never comes back to the GUI. The old spec `tensorlake-recipes.spec.ts`, "a

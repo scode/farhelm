@@ -1,20 +1,5 @@
 # Triage outcomes
 
-## recipe-restart-advice-keeps-old-endpoint.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by inspection. The recipe editor tells Claude Code and Codex users to restart a session. A
-  session restart still uses the delivered file. R-42X20 in `CONTRACT/environments-credentials.md` says “After a recipe
-  edit, an already connected host reconciles Farhelm-managed credential files at its next connection”. The recipe
-  summary already says this. Following the field help alone can leave work going to the old endpoint. No live connection
-  or vendor traffic was tested.
-- Decision: Recorded without asking under `review_feedback_queue/.agents/triage.md`, “Preparing each item”, on
-  2026-12-26. Correct the advice. Keep the existing delivery timing.
-- Completion criteria: Explain for both agents that an existing sandbox or container must reconnect before a new or
-  restarted session picks up the change, including removal. Check the help against the recipe summary. Bring it back if
-  the diff exceeds about 100 lines across code, tests and docs, excluding queue, ledger and changelog edits.
-- Execution: planned in `plans/queue/recipe-reconnect.md`
-
 ## agent-waiting-on-you-not-announced.md
 
 - Outcome: `discard`
