@@ -248,7 +248,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   - Check again before launching. If it changed during the save, say the host setting was saved and stop for review.
     Keep the exception for a sleeping host whose folder is only allocated on wake.
 
-  From plan `launch-answers-tell-the-truth`.
+  From plan `launch-answers-tell-the-truth`. Plan: `plans/queue/hold-yolo-to-checkout.md`.
 
 - **Say when a launch or restart might have gone through.** Carry the distinction between a lost reply after dispatch
   and a definite refusal through to both the launcher and the notification after switching sessions (R-Q8HQG).
@@ -270,12 +270,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   - Clear must forget the previous hand edit to an initial prompt or wrapper prefix. Loading the same text from a
     template afterwards must restore the usual protection for untouched values.
 
-  From plan `direct-composer-keys`.
+  From plan `direct-composer-keys`. Plan: `plans/queue/invisible-chars-and-undo.md`.
 
 - **Give the host service its full 30 seconds after SSH finishes signing in.** Closing the sign-in question can leave
   SSH still authenticating. Start the final setup connection wait only once sign-in finishes, including when it was
   already underway on reaching that step (R-SWJ9D). Keep SSH's own deadlines and the ordinary connection retry limits.
-  From plan `ssh-sign-in-completes`.
+  From plan `ssh-sign-in-completes`. Plan: `plans/queue/ssh-signin-service-wait.md`.
 
 - **Keep installed Grok and Antigravity hooks quiet after uninstall.** The agent keeps running the hook command even
   after the program it calls has gone (R-VH2PB, `review_feedback_queue/uninstall-leaves-grok-and-antigravity-hooks.md`).
@@ -284,7 +284,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   - Verify how each agent runs the command with a non-POSIX login shell. Fall back to correcting the consent text only
     for an agent that doesn't use a shell to run hooks.
 
-  From plan `host-uninstall-is-complete`.
+  From plan `host-uninstall-is-complete`. Plan: `plans/queue/hooks-quiet-after-uninstall.md`.
 
 - **Keep lost terminal input visible across reconnects.** A reconnect can take the warning away in half a second
   (R-48MNQ, R-NVPBC, `review_feedback_queue/undelivered-input-never-reported.md`).
@@ -293,7 +293,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     resend uncertain input automatically. Leave dead-network detection separate.
   - Refuse pastes over 8 MiB in the app before sending anything. Give the limit and suggest uploading a file (R-VE2JB).
 
-  From plan `hosts-reconnect-with-reasons`.
+  From plan `hosts-reconnect-with-reasons`. Plan: `plans/queue/terminal-lost-input-warnings.md`.
 
 - **Distinguish permanent session refusals and missing hosts from temporary disconnects.** Carry the cause to the app
   explicitly so the reconnect card can give the right remedy (R-48MNQ, R-08DR0).
@@ -304,7 +304,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     the Hosts row, without a spinner or reconnect promise. Keep confirmation. Stay with unreachable and retrying for an
     outage, uncertain account access or creation still in progress.
 
-  From plans `hosts-reconnect-with-reasons`, `host-settings-keep-edits`.
+  From plans `hosts-reconnect-with-reasons`, `host-settings-keep-edits`. Plan:
+  `plans/queue/permanent-refusals-and-missing-hosts.md`.
 
 - **Make it possible to recover when another entry or another Farhelm has this computer at startup.** Check the local
   host before opening the window (R-JWFRY, R-X4HJ6, R-QPEP8).
@@ -315,7 +316,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     disconnect the other Farhelm. Give recovery steps that don't rely on rebooting. Keep the product rule and draft
     release note accurate about when the window opens and offers Take over.
 
-  From plan `app-starts-and-explains`.
+  From plan `app-starts-and-explains`. Plan: `plans/queue/startup-duplicate-and-version-recovery.md`.
 
 - **Explain when a released Mac app can no longer update and keep busy installs on the retry schedule.**
   - On opening a release outside the Applications folder in the user's home folder, warn visibly that updates cannot run
@@ -325,7 +326,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   - Retry automatic checks every minute while another installation is running, even if the clock moves backwards. A
     manual check that finds the lock busy must leave the automatic schedule alone. Reconcile R-HYJF9 and R-ZM85R.
 
-  From plan `app-updates-keep-choices`.
+  From plan `app-updates-keep-choices`. Plan: `plans/queue/mac-moved-app-and-retry-schedule.md`.
 
 - **Check the evidence for Mac release test results.** A skipped install or a failed relaunch can currently look like a
   pass, and the two ways of testing window zoom can disagree about a miss.
@@ -338,7 +339,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   - On an extra upgrade timeout export expected version, restart status and last app and local service versions to the
     operator's report. Name which stayed behind using fixed messages without copying arbitrary guest output.
 
-  From plans `app-updates-keep-choices`, `tools-release-checks`.
+  From plans `app-updates-keep-choices`, `tools-release-checks`. Plan: `plans/queue/mac-release-test-evidence.md`.
 
 - **Keep a Tensorlake recipe's usable snapshots when deletion stops.** Deletion currently sets the working snapshots
   aside before finding out whether the old machines can be cleaned up (R-G6YCY, R-3C4T1).
@@ -347,7 +348,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   - On ordinary errors restore every undeleted current snapshot to the recipe. Restore a prepared snapshot only if its
     base still exists. Recheck Tensorlake when a lost reply leaves deletion uncertain.
 
-  From plan `replaced-key-keeps-sandboxes`.
+  From plan `replaced-key-keeps-sandboxes`. Plan: `plans/queue/recipe-delete-keeps-snapshots.md`.
 
 - **Report how slow Remove and Forget requests end in Hosts.** Tie progress and completion to the same attempt so an old
   answer cannot clear a newer one. Reuse the late failure reporting for sandbox and container deletion where it fits
@@ -357,18 +358,19 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   - After 20 seconds close **Forget this host** just as for Remove. Clear the earlier removal refusal and show the same
     neutral progress line on the row. Keep timely refusals in the question and report late failures as above.
 
-  From plan `host-commands-do-not-wait`.
+  From plan `host-commands-do-not-wait`. Plan: `plans/queue/slow-host-remove-and-forget.md`.
 
 - **Test that a refused Restart leaves a running chat agent connected.** Remove or repoint its working folder, request
   Restart and verify refusal and continued contact with the original agent. The terminal test cannot catch a change that
   moves chat's own folder checks after teardown (R-2S528, R-RASGT). Use the existing direct-agent tests in
-  `crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs`. From plan `tests-supervisor-sessions`.
+  `crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs`. From plan `tests-supervisor-sessions`. Plan:
+  `plans/queue/chat-restart-missing-folder-test.md`.
 
 - **Require a fresh modifier press for dictation when returning to Farhelm on a Mac.** Switching windows with Command
   down must neither open the microphone nor send an unfinished hands-free recording (R-6VHWT, R-QSGV2). Read the live
   macOS modifiers on activation. Require release and a new press for any already held, and accept the first deliberate
   press when none were held. Cover both returns with and without hands-free recording in automated tests. From plan
-  `keyboards-type-their-letters`.
+  `keyboards-type-their-letters`. Plan: `plans/queue/mac-dictation-activation-modifiers.md`.
 
 ## Near term
 
