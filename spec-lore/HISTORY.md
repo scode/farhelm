@@ -51,6 +51,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   report from a host on another protocol version does not start it (R-NEN0F). The maintainer authorized the change with
   the plan. Source: plan `config-transfer-follow-ups`.
 
+- 2026-12-26 (R-4NRBB, R-M10FN, R-SH24Q) The maintainer extended the 2026-12-24 decisions to Mac drives that keep the
+  download mark in a companion file even if they support hard links. This supersedes the executor's reading of
+  2026-12-25. Reserving the name there too accepts the same risk of losing a concurrent write or leaving an empty file
+  after a crash. The save checks the mark after the rename and removes the file if it can't confirm the mark. A drive
+  that loses the mark can expose the contents unmarked until then, and a crash or force-quit can leave them that way.
+  The maintainer confirmed this in the `file-transfer-errors-and-banners` plan.
+
 - 2026-12-26 (R-3WY57): The maintainer chose to show the latest reply's age while it can still grow. A background tool
   could otherwise leave a progress report undated for minutes. More text resets the age of that block alone.
 

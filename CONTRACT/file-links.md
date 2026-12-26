@@ -86,7 +86,10 @@ ideographic and full-width marks that end a printed path or web address.
   write) or starting another file-contents copy that begins reading cancels a pending contents copy at the click, even
   if that newer copy later fails; copies in other apps are not seen.
 - R-4NRBB: On a Mac, the desktop app sets the macOS quarantine flag on every file it saves, before the file's contents
-  appear under its saved name; a save whose file can't be marked fails and says why.
+  appear under its saved name; a save fails and says why if the file can't be marked, Farhelm can't tell whether the
+  drive keeps the mark apart, or the mark can't be confirmed after a companion-file rename. Exception: a drive that
+  drops the mark as the contents arrive shows them unmarked until Farhelm removes them, or for good if the removal fails
+  or after a crash or force-quit at that moment (detail).
 
 **File types to open with Cmd-click**
 
@@ -368,12 +371,14 @@ The desktop app saves into Downloads under a unique name and shows where it went
 interruption.
 
 Accepted gap: a crash or force-quit mid-transfer can leave its partial file behind. Where the Downloads drive has no
-hard links, a crash or force-quit while the finished file is put in place can leave an empty file under the saved name.
+hard links, or on a Mac keeps the download mark in a separate file (R-4NRBB), a crash or force-quit while the finished
+file is put in place can leave an empty file under the saved name.
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::desktop_save_uses_unique_names_and_cleans_a_failed_transfer,
 test:crates/farhelm-helm/src/downloads.rs::cancelled_desktop_save_removes_staging_and_aborts_the_host,
 test:crates/farhelm-helm/src/downloads.rs::quit_never_falls_between_reservation_and_rename,
 test:crates/farhelm-common/src/files.rs::a_failure_without_hard_links_leaves_no_reservation,
+test:crates/farhelm-common/src/files.rs::skipping_links_still_skips_taken_names_and_cleans_up,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_saves_into_downloads_and_the_line_says_where, review
 
 ### R-9XT34: Download status
@@ -481,12 +486,21 @@ review
 ### R-4NRBB: Saved files are marked as downloaded
 
 macOS then treats a saved file as it treats a browser download, its warnings included, whoever opens it. A contents copy
-(R-6WGM2) saves no file and has no mark. A drive that has hard links but keeps the mark in a file beside the saved one
-counts as one that can't hold it, since a link leaves that file behind, so every save there fails.
+(R-6WGM2) saves no file and has no mark. A hard link leaves the mark behind on a drive that keeps it in a file beside
+the saved one, so a save there takes its name as on a drive without hard links (R-SH24Q). The empty file under that name
+is marked before the contents replace it, and the save then checks that the mark is still there. If the mark is missing
+or can't be checked, the saved file is removed and the save fails. If removing it fails too, the file stays, and the
+error names it and says not to open it. A save also fails when Farhelm can't tell whether the drive keeps the mark
+apart. Exception: if such a drive drops the mark as the contents arrive, they are there unmarked until they are removed,
+and a crash or force-quit in that moment can leave them. Whether SMB and NFS drives keep the mark through this has not
+been checked on a real Mac.
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::a_saved_file_carries_the_download_mark_from_the_start,
 test:crates/farhelm-helm/src/downloads.rs::a_save_that_cannot_be_marked_fails_and_leaves_no_file,
 test:crates/farhelm-helm/src/downloads.rs::a_mark_kept_apart_from_the_file_is_never_left_behind,
+test:crates/farhelm-helm/src/downloads.rs::a_failed_companion_lookup_refuses_the_save,
+test:crates/farhelm-helm/src/downloads.rs::quit_waits_for_removal_when_the_download_mark_cannot_be_verified,
+test:crates/farhelm-helm/src/downloads.rs::a_failed_removal_names_the_unverified_download,
 test:crates/farhelm-helm/src/downloads.rs::the_download_mark_has_the_usual_form, review
 
 ### R-BTDV3: The file types field

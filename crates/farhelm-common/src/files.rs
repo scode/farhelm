@@ -151,7 +151,8 @@
 //! A stream that publishes into a folder of the user's rather than one of
 //! Farhelm's own ([`StagedStream::publish_on_any_drive`]: a desktop save into
 //! Downloads) has a second way for a drive without hard links, such as exFAT
-//! or FAT. It creates the free name as an empty file, which also fails
+//! or FAT, or where a link would leave the download mark behind (R-4NRBB).
+//! It creates the free name as an empty file, which also fails
 //! `EEXIST`, and renames the staged file over it. The content still appears
 //! whole and no file that was there before is touched, but for a moment the
 //! name holds an empty file (R-SH24Q, with its accepted gap).
@@ -221,7 +222,7 @@ pub trait FaultSeam {
     /// Publish by RENAMING the temp file over the destination — durability-
     /// bearing and best-effort-atomic tiers, both of which REPLACE
     /// whatever was previously at the destination. A [`StagedStream`] that
-    /// found no hard links renames too, over the empty file it just
+    /// publishes without a hard link renames too, over the empty file it just
     /// [reserved](Self::reserve) there.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         fs::rename(from, to)
@@ -237,7 +238,7 @@ pub trait FaultSeam {
 
     /// Take a destination name by creating an empty file there, which fails
     /// with `EEXIST` when the name is taken. The first half of publishing a
-    /// [`StagedStream`] on a drive without hard links.
+    /// [`StagedStream`] without a hard link.
     fn reserve(&self, path: &Path) -> io::Result<()> {
         OpenOptions::new()
             .write(true)
@@ -266,7 +267,9 @@ pub trait FaultSeam {
     /// for [`StagedStream`], on the abort path — an abandoned upload's
     /// temp is debris the moment the transfer gives up, not at the next
     /// startup sweep). The empty file a [`StagedStream`] reserved goes the same
-    /// way when what follows the reservation fails.
+    /// way when what follows the reservation fails. A desktop save also
+    /// removes the complete file this way if it can't verify the download
+    /// mark after the rename (R-4NRBB).
     ///
     /// Mediated like the others so a test can prove the CLEANUP half
     /// of the contract as well as the publish half: that a failed write is
@@ -780,6 +783,8 @@ impl StagedStream {
     /// this. A drive that is really broken fails this way too, and that failure
     /// is the one reported.
     ///
+    /// Set `skip_link` when a hard link would leave metadata behind (R-4NRBB).
+    /// Even a successful link would then be wrong, so reserve the name directly.
     /// `prepare` gets the empty file before the rename, for what has to be true
     /// of the name before the contents are there. When it fails, the empty file
     /// is removed and its error is reported. A hard link never calls it.
@@ -787,21 +792,22 @@ impl StagedStream {
         self,
         seam: &dyn FaultSeam,
         candidates: I,
+        skip_link: bool,
         prepare: Prepare<'_>,
     ) -> io::Result<PathBuf>
     where
         I: IntoIterator<Item = String>,
     {
-        self.publish(seam, candidates, Some(prepare))
+        self.publish(seam, candidates, Some((skip_link, prepare)))
     }
 
-    /// The body of both ways to publish. With `prepare`, a name whose hard link
-    /// fails is reserved, prepared and renamed over.
+    /// Only a caller that allows a reservation can opt out of linking. Pass
+    /// `None` from `publish_no_clobber` to keep that path link-only (R-YWXPG).
     fn publish<I>(
         mut self,
         seam: &dyn FaultSeam,
         candidates: I,
-        prepare: Option<Prepare<'_>>,
+        reservation: Option<(bool, Prepare<'_>)>,
     ) -> io::Result<PathBuf>
     where
         I: IntoIterator<Item = String>,
@@ -817,24 +823,27 @@ impl StagedStream {
 
         for candidate in candidates {
             let destination = self.publish_dir.join(&candidate);
-            let prepare = match seam.link(&self.temp_path, &destination) {
-                Ok(()) => {
-                    self.finished = true;
-                    // The destination already holds the complete content
-                    // through the hard link, so this name's removal is
-                    // cosmetic — its failure is debris for the startup
-                    // sweep, never a reason to report a publish that
-                    // demonstrably happened as a failure.
-                    let _ = seam.remove_temp(&self.temp_path);
-                    return Ok(destination);
+            let prepare = if let Some((true, prepare)) = reservation {
+                prepare
+            } else {
+                match seam.link(&self.temp_path, &destination) {
+                    Ok(()) => {
+                        self.finished = true;
+                        // The destination already holds the complete content
+                        // through the hard link, so this name's removal is
+                        // cosmetic — its failure is debris for the startup
+                        // sweep, never a reason to report a publish that
+                        // demonstrably happened as a failure.
+                        let _ = seam.remove_temp(&self.temp_path);
+                        return Ok(destination);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => match reservation {
+                        Some((_, prepare)) => prepare,
+                        None => return Err(self.fail(seam, e)),
+                    },
                 }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => match prepare {
-                    Some(prepare) => prepare,
-                    None => return Err(self.fail(seam, e)),
-                },
             };
-            // No hard links here: take the name, then rename over it.
             match seam.reserve(&destination) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -1972,7 +1981,7 @@ mod tests {
         let seam = PlainDrive { fails: &[] };
         let stream = beside_a_taken_name(tmp.path(), &seam);
         let published = stream
-            .publish_on_any_drive(&seam, shots(), &|_| Ok(()))
+            .publish_on_any_drive(&seam, shots(), false, &|_| Ok(()))
             .unwrap();
         assert_eq!(published, tmp.path().join("shot-1.png"));
         assert_eq!(std::fs::read(&published).unwrap(), b"mine");
@@ -1980,6 +1989,35 @@ mod tests {
             std::fs::read(tmp.path().join("shot.png")).unwrap(),
             b"theirs"
         );
+        assert_staging_empty(tmp.path());
+    }
+
+    /// A drive can support links and still need a reservation (R-4NRBB).
+    /// Even the first, taken name must go through exclusive creation. A
+    /// failed preparation removes only our reservation and staged bytes.
+    #[farhelm_testtrace::test]
+    fn skipping_links_still_skips_taken_names_and_cleans_up() {
+        struct NoLinks;
+        impl FaultSeam for NoLinks {
+            fn link(&self, _: &Path, _: &Path) -> io::Result<()> {
+                panic!("even a trial link must be skipped")
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let stream = beside_a_taken_name(tmp.path(), &NoLinks);
+        let taken = tmp.path().join("shot.png");
+        assert_eq!(std::fs::read(&taken).unwrap(), b"theirs");
+        let free = tmp.path().join("shot-1.png");
+        let error = stream
+            .publish_on_any_drive(&NoLinks, shots(), true, &|reserved| {
+                assert_eq!(reserved, free);
+                assert!(std::fs::read(reserved).unwrap().is_empty());
+                Err(io::Error::other("failed to prepare"))
+            })
+            .unwrap_err();
+        assert_eq!(error.to_string(), "failed to prepare");
+        assert!(!free.try_exists().unwrap());
+        assert_eq!(std::fs::read(taken).unwrap(), b"theirs");
         assert_staging_empty(tmp.path());
     }
 
@@ -1998,7 +2036,7 @@ mod tests {
             let seam = PlainDrive { fails };
             let stream = beside_a_taken_name(tmp.path(), &seam);
             let error = stream
-                .publish_on_any_drive(&seam, shots(), &|_| Ok(()))
+                .publish_on_any_drive(&seam, shots(), false, &|_| Ok(()))
                 .unwrap_err();
             assert!(error.to_string().contains(fails[0]), "{error}");
             assert!(!tmp.path().join("shot-1.png").exists(), "{fails:?}");
@@ -2015,7 +2053,7 @@ mod tests {
         };
         let stream = beside_a_taken_name(tmp.path(), &seam);
         let error = stream
-            .publish_on_any_drive(&seam, shots(), &|_| Ok(()))
+            .publish_on_any_drive(&seam, shots(), false, &|_| Ok(()))
             .unwrap_err();
         let error = error.to_string();
         assert!(
