@@ -44,12 +44,13 @@ once confirmed (R-2P4J5).
 - R-WJQ5D: Query inputs on demand and at start. Resolve System Default or match the pinned UID. Report a missing or lost
   device without switching inputs. Display names follow R-07RYQ.
 - R-22S1P: Only the first nonempty PCM buffer signals readiness, even if silent. Publish RMS atomically without
-  per-buffer redraws. Report input loss. Bound each opening (including live switches) with a ten-minute
-  `ticker::Deadline` that survives Send during opening. On expiry stop, keep earlier audio, release `RecordingActivity`
-  immediately and post a persistent, actionable `Notice::VoiceInputFailed` even in an inactive window. Bound a Send from
-  Listening with a ten-second one, whose expiry counts as input loss. Cancellation or an interruption prevents a late
-  grant, callback or chunk from starting, reviving or affecting capture; only cancellation discards the audio already
-  received. Preserve shutdown warnings (R-2P4J5).
+  per-buffer redraws. Report input loss, also when no buffer arrives within five seconds after macOS starts the
+  recording (R-2P4J5). Bound each opening (including live switches) with a ten-minute `ticker::Deadline` that survives
+  Send during opening. On expiry stop, keep earlier audio, release `RecordingActivity` immediately and post a
+  persistent, actionable `Notice::VoiceInputFailed` even in an inactive window. Bound a Send from Listening with a
+  ten-second one, whose expiry counts as input loss. Cancellation or an interruption prevents a late grant, callback or
+  chunk from starting, reviving or affecting capture; only cancellation discards the audio already received. Preserve
+  shutdown warnings (R-2P4J5).
 - R-EX0PX: Frame mono 16 kHz signed 16-bit little-endian PCM in memory with a 44-byte WAV header. Keep the first
   9,600,000 samples and signal when the ten-minute cap is reached.
 - R-37E83: One app-wide holder owns undelivered recordings, their files and their uploads, and outlives views and
@@ -73,7 +74,8 @@ enforced_by: review
 
 A successful permission request or queue start says nothing about whether samples are arriving. A buffer of silence
 counts. Publish the latest RMS level through an atomic slot so the GUI can sample it without a redraw per buffer. Report
-failure if the input goes away.
+failure if the input goes away, or if it delivers no first buffer within five seconds after macOS starts the recording.
+That limit runs inside the ten minutes below.
 
 Each entry into Opening (including a live switch) gets a fresh ten-minute `ticker::Deadline` on the capture. Clear it
 when the current stream enters Listening. Send during opening keeps the original deadline until completion or

@@ -80888,3 +80888,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lxstrpmz`, bookmark
   `plan/rules-hosts-and-app/10-session-given-up-on`,
   [#6632](https://github.com/scode/farhelm/pull/6632/changes).
+
+## slow-microphone-refused-after-five-seconds.md
+
+- Outcome: `fix spec`
+- Assessment: You start dictating with a microphone that is slow to wake, such as a wireless headset. If no sound
+  arrives within five seconds, Farhelm reports a failure, although its written rules promise to wait up to ten minutes.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/voice.rs
+  about 714-755: the five-second no-sound limit runs from the start of the recording queue, so it also applies before
+  the first sound arrives. R-2P4J5 says "Each attempt to open a microphone, including a live switch, has ten minutes to
+  get the first nonempty buffer", and R-22S1P says the same. Not verified: Whether any real microphone needs more than
+  five seconds after the system reports that recording started. Bucket: `other`. `other` is right: no speech is lost,
+  and trying again is easy.
+- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
+  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
+  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
+  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-2P4J5, R-22S1P.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
+  five-second limit after recording has started in the rules. No code change.
+- Execution: Fixed as decided. Change `soqxtvsv`, bookmark
+  `plan/rules-hosts-and-app/11-slow-microphone`,
+  [#6633](https://github.com/scode/farhelm/pull/6633/changes).
