@@ -13,7 +13,7 @@
 - Completion criteria: Explain for both agents that an existing sandbox or container must reconnect before a new or
   restarted session picks up the change, including removal. Check the help against the recipe summary. Bring it back if
   the diff exceeds about 100 lines across code, tests and docs, excluding queue, ledger and changelog edits.
-- Execution: pending
+- Execution: planned in `plans/queue/recipe-reconnect.md`
 
 ## agent-waiting-on-you-not-announced.md
 
@@ -24,7 +24,7 @@
 - Decision: “Should Farhelm tell screen reader users when it’s their turn, and show when there’s more to read?” settled
   three reports on 2026-12-26. The maintainer chose “Drop these reports”. Remove this report without changing Farhelm.
 - Completion criteria: Remove only the report and its index entry. No code, specification or follow-up task.
-- Execution: pending
+- Execution: planned in `plans/queue/close-chat-speech.md`
 
 ## dialogs-hide-that-more-follows.md
 
@@ -35,7 +35,7 @@
 - Decision: “Should Farhelm tell screen reader users when it’s their turn, and show when there’s more to read?” settled
   three reports on 2026-12-26. The maintainer chose “Drop these reports”. Remove this report without changing Farhelm.
 - Completion criteria: Remove only the report and its index entry. No code, specification or follow-up task.
-- Execution: pending
+- Execution: planned in `plans/queue/close-dialog-scroll.md`
 
 ## permission-request-cut-off-unmarked.md
 
@@ -45,7 +45,7 @@
 - Decision: “Should Farhelm tell screen reader users when it’s their turn, and show when there’s more to read?” settled
   three reports on 2026-12-26. The maintainer chose “Drop these reports”. Remove this report without changing Farhelm.
 - Completion criteria: Remove only the report and its index entry. No code, specification or follow-up task.
-- Execution: pending
+- Execution: planned in `plans/queue/close-request-length.md`
 
 ## agent-yolo-refusal-only-offers-loosening.md
 
@@ -58,7 +58,7 @@
 - Completion criteria: Distinguish the reasons a launch was refused. Offer safer modes or a fresh launch where available
   before suggesting a host-wide change. Explain when the setting is genuinely required. Keep the existing checks. Check
   the corrected guidance in the affected paths.
-- Execution: pending
+- Execution: planned in `plans/queue/guarded-advice.md`
 
 ## host-option-silently-drops-template-sandbox.md
 
@@ -73,7 +73,7 @@
   the templates in order. If their resulting destination is a sandbox or container, refuse a separate host argument
   before starting anything. Explain how to retry without either the host argument or the retry key. Cover the refusal
   and the case where a later template explicitly replaces an earlier destination.
-- Execution: pending
+- Execution: planned in `plans/queue/preserve-isolation.md`
 
 ## spawn-recipe-template-advice-drops-sandbox.md
 
@@ -85,7 +85,7 @@
 - Completion criteria: When a sandbox or container template prevents spawning, explain how to create the session from
   that template without naming a host or supplying a retry key. Keep the separate advice for templates that specify a
   host. Do not change placement behavior here. Check the corrected guidance in the affected paths.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-advice.md`
 
 ## agent-advised-to-delete-unreadable-template.md
 
@@ -97,7 +97,7 @@
 - Completion criteria: Update R-4BFBR and R-WVMVV and the refusal and instructions they govern. Direct the user to edit
   the template in Templates instead of asking an agent to recreate a command it cannot read. Preserve command privacy
   and the refusal. Check the corrected guidance in the affected paths.
-- Execution: pending
+- Execution: planned in `plans/queue/edit-hidden-command.md`
 
 ## uninstall-lsof-lists-harmless-sessions.md
 
@@ -109,7 +109,7 @@
 - Completion criteria: Explain that the Mac process list includes possible blockers and can include programs that keep
   sessions alive. Do not instruct users to quit every match or imply that every listed program blocks uninstall. Check
   the corrected guidance in the affected paths.
-- Execution: pending
+- Execution: planned in `plans/queue/mac-uninstall-list.md`
 
 ## quick-launch-inherits-last-approvals.md
 
@@ -136,7 +136,7 @@
   and test both direct paths with different previous launches, active sessions and history, including explicit YOLO,
   wrapper and folder choices. Verify that later templates override earlier ones and that a partial result opened in New
   still starts from the same base.
-- Execution: pending
+- Execution: planned in `plans/queue/fresh-template-base.md`
 
 ## enter-launches-yolo-past-warning.md
 
@@ -150,7 +150,7 @@
 - Completion criteria: Reconcile R-YPHS5 with R-2456G and R-5RZZ4. Show the changed mode and allow a fresh launch
   decision before proceeding when choosing an agent would silently increase permissions. Keep ordinary Enter launches
   where the shown choice still applies. Test with the separate host question disabled.
-- Execution: pending
+- Execution: planned in `plans/queue/visible-yolo.md`
 
 ## always-allow-hides-fleet-reach.md
 
@@ -164,7 +164,7 @@
 - Completion criteria: For an ordinary host, explain that agents there can manage sessions across machines and manage
   templates. Say where to revoke access. Describe narrower link and sandbox grants accurately. Keep permissions
   unchanged.
-- Execution: pending
+- Execution: planned in `plans/queue/grant-reach.md`
 
 ## unticked-approvals-follow-last-mode.md
 
@@ -176,7 +176,7 @@
   settings. Small to medium changes.” Explain what leaving Approvals unchecked means when saving a template.
 - Completion criteria: Say that the template leaves Guarded or YOLO unspecified. Applying it in New keeps the visible
   choice. Launching by name uses the intrinsic default for omitted settings. Keep the checkbox behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/template-mode-help.md`
 
 ## consent-text-toggles-switch.md
 
@@ -188,7 +188,7 @@
   settings. Small to medium changes.” Make it possible to read or select the explanation without giving consent.
 - Completion criteria: Only the switch and short label should toggle folder trust or hook setup. Keep explanations
   accessible and paths selectable.
-- Execution: pending
+- Execution: planned in `plans/queue/settings-consent.md`
 
 ## stopping-turn-ends-background-commands-unsaid.md
 
@@ -206,7 +206,7 @@
 - Completion criteria: Use Stop help and the cancellation message to say Esc can also end commands started in earlier
   turns. Avoid claiming that a particular command stopped. Change wording only. No additional dialog, job tracking or
   change to cleanup.
-- Execution: pending
+- Execution: planned in `plans/queue/interrupt-jobs.md`
 
 ## suspended-container-promise-ignores-reboot.md
 
@@ -223,7 +223,7 @@
 - Completion criteria: In container Suspend help and on the paused card, explain that a host reboot can lose running
   processes even when files survive. Keep Tensorlake’s separate behavior clear. Change wording only. No additional
   dialog, job tracking or change to cleanup.
-- Execution: pending
+- Execution: planned in `plans/queue/suspend-limits.md`
 
 ## restart-kills-background-jobs-unannounced.md
 
@@ -241,7 +241,7 @@
 - Completion criteria: Cover Restart, Restart with and bulk restart in existing help. Even idle or exited sessions can
   have jobs that restart ends. Distinguish separate terminal tabs that survive. Change wording only. No additional
   dialog, job tracking or change to cleanup.
-- Execution: pending
+- Execution: planned in `plans/queue/restart-jobs.md`
 
 ## ended-session-delete-kills-background-jobs.md
 
@@ -259,7 +259,7 @@
 - Completion criteria: Mention remaining background jobs in existing Stop, Delete and Replace questions or help.
   Preserve the cleanup required by R-A4QZ1. Change wording only. No additional dialog, job tracking or change to
   cleanup.
-- Execution: pending
+- Execution: planned in `plans/queue/delete-jobs.md`
 
 ## exit-in-tab-kills-detached-jobs.md
 
@@ -276,7 +276,7 @@
   face, let's go.”
 - Completion criteria: Use existing help available when opening the terminal to explain that exiting the shell can end
   even detached jobs. Change wording only. No additional dialog, job tracking or change to cleanup.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-job-lifetime.md`
 
 ## tab-end-kills-users-tmux-server.md
 
@@ -294,7 +294,7 @@
 - Completion criteria: Explain in existing help that a shared tmux server first started in a Farhelm session or tab can
   end with it, including work added from another login. Keep ownership rules unchanged. Change wording only. No
   additional dialog, job tracking or change to cleanup.
-- Execution: pending
+- Execution: planned in `plans/queue/shared-job-lifetime.md`
 
 ## reboot-drops-queued-prompts-silently.md
 
@@ -308,7 +308,7 @@
   R-F20D9.
 - Completion criteria: Show the count and copyable text of messages the app last saw waiting. Mark delivery unknown when
   the host can no longer say what happened. Keep this in memory only. No new persistent storage or automatic resend.
-- Execution: pending
+- Execution: planned in `plans/queue/recover-waiting.md`
 
 ## unsent-draft-vanishes-when-agent-ends.md
 
@@ -321,7 +321,7 @@
   change.” Keep drafts accessible after the agent exits. Update R-F20D9, R-0HQSX, R-F8PMQ.
 - Completion criteria: Let the user copy the text on the ended session and warn before Replace can strand it. Retain the
   draft on Restart. Keep this in memory only. No new persistent storage or automatic resend.
-- Execution: pending
+- Execution: planned in `plans/queue/ended-drafts.md`
 
 ## restart-to-update-drops-unsent-prompts.md
 
@@ -335,7 +335,7 @@
 - Completion criteria: Warn before Quit, closing the window or restarting for an update would discard drafts or partial
   answers. Identify affected sessions and allow cancellation. Keep this in memory only. No new persistent storage or
   automatic resend.
-- Execution: pending
+- Execution: planned in `plans/queue/quit-drafts.md`
 
 ## undelivered-initial-prompt-lost.md
 
@@ -350,7 +350,7 @@
   R-1ZYR9, R-P62NG, R-VR614, R-EA1D2, R-EY9J7.
 - Completion criteria: Provide copyable text even without an editor or Resume. Distinguish known non-delivery from
   uncertain delivery. Keep this in memory only. No new persistent storage or automatic resend.
-- Execution: pending
+- Execution: planned in `plans/queue/failed-first-message.md`
 
 ## trash-row-delete-asks-nothing.md
 
@@ -363,7 +363,7 @@
   rule. Update R-HVZFM, R-TJJMT.
 - Completion criteria: Name the checkout, warn that uncommitted or unpushed work will be lost permanently and default to
   Cancel. Leave Delete all protected.
-- Execution: pending
+- Execution: planned in `plans/queue/confirm-trash-row.md`
 
 ## unsavable-template-deleted-unasked.md
 
@@ -376,7 +376,7 @@
   cannot be saved again. Update R-GAE06, R-NNAQK.
 - Completion criteria: Name the template, explain that there is no Undo and default to Cancel. Leave ordinary template
   deletion reversible.
-- Execution: pending
+- Execution: planned in `plans/queue/confirm-old-template.md`
 
 ## clear-deletes-tensorlake-key-unasked.md
 
@@ -389,7 +389,7 @@
   key. Update R-QAZZH.
 - Completion criteria: Identify the saved Tensorlake key without exposing it. Make clear that confirming removes the
   saved credential, even if the user just pasted new text. Default to Cancel.
-- Execution: pending
+- Execution: planned in `plans/queue/confirm-tensorlake-key.md`
 
 ## template-undo-offer-out-of-view.md
 
@@ -402,7 +402,7 @@
   R-F116A.
 - Completion criteria: Keep Undo in view even with a long list. Explain that closing Templates or deleting another
   template ends it early. Retain the single ten-second offer.
-- Execution: pending
+- Execution: planned in `plans/queue/visible-template-undo.md`
 
 ## first-letter-answers-permission-request.md
 
@@ -416,7 +416,7 @@
 - Completion criteria: A request must leave focus in the editor. Plain letters and numbers type there. Tab visibly moves
   focus to the answers, where a, y, n and numbered shortcuts work for offered choices. Keep the 400 ms guard and Option
   or Alt plus a number from chat. Escape returns to the draft without answering.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-to-answer.md`
 
 ## second-enter-approves-permission-request.md
 
@@ -430,7 +430,7 @@
 - Completion criteria: Enter sends a draft. A second Enter after sending cannot approve, even after the pause. Tab moves
   to the choices with none selected. Require deliberate arrow selection before Enter answers. Keep direct keyboard
   shortcuts for answering.
-- Execution: pending
+- Execution: planned in `plans/queue/enter-in-chat.md`
 
 ## permission-interrupts-form-answer.md
 
@@ -445,7 +445,7 @@
 - Completion criteria: Show the permission request without taking over the form. Tab deliberately moves to the answers.
   Preserve partial text and restore it on Escape or after answering without overwriting newer text. Keep keyboard access
   throughout.
-- Execution: pending
+- Execution: planned in `plans/queue/preserve-answer.md`
 
 ## import-erases-remote-session-groups.md
 
@@ -459,7 +459,7 @@
 - Completion criteria: Say that exports omit remote session organization. The import question must name lost groups, pin
   order, mutes, read marks and recent remote folders even when the same hosts come back. Keep existing replacement
   behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/import-losses.md`
 
 ## adopt-drops-sessions-without-asking.md
 
@@ -473,7 +473,7 @@
 - Completion criteria: Identify the change before Adopt or Accept identity. Explain that old session listings disappear,
   jobs may still run elsewhere, and host permissions, credential choices and tunnels reset. Allow backing out to correct
   the address.
-- Execution: pending
+- Execution: planned in `plans/queue/confirm-adopt.md`
 
 ## take-over-deletes-delivered-credentials.md
 
@@ -486,7 +486,7 @@
   Take over from every entry point and explain what happens to credentials. Update R-VFXDK, R-T95MM, R-QXX9C.
 - Completion criteria: Explain that this installation replaces credentials delivered by the former owner. Choosing none
   removes those copies, possibly the last ones. Keep the existing cleanup behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/confirm-takeover.md`
 
 ## remove-host-hides-lost-settings.md
 
@@ -499,7 +499,7 @@
   removing and reconnecting a host loses. Keep R-JM5AR, R-NJ35R.
 - Completion criteria: In the Remove question distinguish lost host choices and session organization from surviving
   remote work and saved catalog credentials. Reconnecting does not restore the lost choices.
-- Execution: pending
+- Execution: planned in `plans/queue/forget-host.md`
 
 ## uninstall-hides-lost-settings-and-sessions.md
 
@@ -512,7 +512,7 @@
   local losses when uninstalling a remote host. Keep R-8E8F5, R-D9RM5, R-790N1.
 - Completion criteria: Explain which host settings, session organization and ended session listings disappear locally,
   and distinguish these from the retained data folder on the host. Make no promise of restoration.
-- Execution: pending
+- Execution: planned in `plans/queue/uninstall-local-loss.md`
 
 ## uninstall-leaves-tokens-unmentioned.md
 
@@ -525,7 +525,7 @@
   credentials explicit when uninstalling. Keep R-S8F1D, R-42X20.
 - Completion criteria: Name the GitHub and API credentials that may remain on the host. Explain how to clear them before
   uninstalling and mention retained copies in the result. Keep existing retention behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/uninstall-retained-keys.md`
 
 ## stray-tap-records-and-sends.md
 
@@ -540,7 +540,7 @@
 - Completion criteria: At ten minutes stop recording and keep the audio locally available for Send or Discard. Never
   transmit because time elapsed, including in the background. Preserve intentional stop-and-send gestures. No new menu
   bar integration or automatic stop on switching apps.
-- Execution: pending
+- Execution: planned in `plans/queue/voice-send.md`
 
 ## agent-endpoint-loses-to-host-settings.md
 
@@ -556,7 +556,7 @@
 - Completion criteria: On managed launch and restart, use the existing helper after shell initialization to set both the
   base URL and token from the same saved choice. Keep secrets out of arguments and logs. Explain that other agent
   settings can still interfere. Allow launch. Leave manual terminal commands alone.
-- Execution: pending
+- Execution: planned in `plans/queue/claude-endpoint.md`
 
 ## local-file-drop-gives-copy.md
 
@@ -579,7 +579,7 @@
   supplied for a prompt are transient conveniences. Keep local uploads as separate copies to avoid unintended edits to
   originals. No new labels, warnings, Save controls or behavior changes. Preserve explicit recovery promises for
   unfinished input.
-- Execution: pending
+- Execution: planned in `plans/queue/temporary-input.md`
 
 ## delete-question-omits-attached-files.md
 
@@ -601,7 +601,7 @@
 - Completion criteria: Specify why Delete and Replace may remove temporary prompt attachments without special warnings
   or recovery. Cover pasted text, files, images and audio, including dictation. Distinguish attachments from checkout
   files and retain current Stop and restart behavior. No code changes.
-- Execution: pending
+- Execution: planned in `plans/queue/attachment-lifetime.md`
 
 ## mac-tab-keeps-delete-chosen.md
 
@@ -615,7 +615,7 @@
   R-HHRNV, R-MC09V.
 - Completion criteria: Allow Tab and Shift-Tab to move between buttons in destructive questions even when Mac keyboard
   navigation skips buttons. Preserve deliberate Enter and Escape.
-- Execution: pending
+- Execution: planned in `plans/queue/mac-tab-away.md`
 
 ## window-raising-click-presses-stop.md
 
@@ -629,7 +629,7 @@
   Update R-94YRK, R-2VP7A, R-MMYJW.
 - Completion criteria: Prevent that click from triggering buttons, opening links, copying text or sending mouse input to
   a terminal. Preserve normal clicks in active windows. Keep this Mac-specific.
-- Execution: pending
+- Execution: planned in `plans/queue/mac-activation.md`
 
 ## sign-in-question-vanishes-unannounced.md
 
@@ -643,7 +643,7 @@
   large change.” A sign-in timeout must not redirect password typing. Update R-K0SBY, R-S0XCJ.
 - Completion criteria: Keep the expired sign-in question visible until explicitly dismissed. Prevent subsequent typing
   from reaching the terminal. Keep the timeout and reject expired responses.
-- Execution: pending
+- Execution: planned in `plans/queue/expired-signin.md`
 
 ## refused-sequence-typing-reaches-agent.md
 
@@ -657,7 +657,7 @@
   large change.” A refused template shortcut must still contain the user’s typing. Update R-NJ651, R-66PF9, R-HMNHB.
 - Completion criteria: Show the refusal and consume the rest of the sequence through Enter or Escape. Neither the name
   nor the terminating key may reach the previous session.
-- Execution: pending
+- Execution: planned in `plans/queue/busy-template-keys.md`
 
 ## stray-key-hands-sequence-to-agent.md
 
@@ -671,7 +671,7 @@
   large change.” An unexpected key must not silently end template entry. Update R-APRGK, R-RQRZR, R-1SFYJ.
 - Completion criteria: Keep keypad digits and editing keys inside the shortcut bar. Handle or reject them there and keep
   subsequent typing and the terminating Enter or Escape out of the underlying terminal.
-- Execution: pending
+- Execution: planned in `plans/queue/invalid-template-keys.md`
 
 ## typing-after-new-terminal-goes-to-agent.md
 
@@ -685,7 +685,7 @@
   large change.” A newly requested shell must own keyboard focus immediately. Update R-V4P1S, R-8E0C9, R-5NHH8.
 - Completion criteria: Select the opening tab immediately. Explain when it is too early to type. Do not forward early
   keys to the previous session, retain a draft or replay them later.
-- Execution: pending
+- Execution: planned in `plans/queue/new-tab-focus.md`
 
 ## replace-with-omits-conversation-loss.md
 
@@ -699,7 +699,7 @@
   change.” Explain conversation loss in Replace with. Update R-2PHC8.
 - Completion criteria: State that replacing removes the link to the old conversation in Farhelm even for ended sessions
   with no extra tabs. Avoid claims about recovery outside Farhelm.
-- Execution: pending
+- Execution: planned in `plans/queue/replace-history.md`
 
 ## restart-replace-discards-sessions-unasked.md
 
@@ -713,7 +713,7 @@
   change.” Make batch replacements explicit. Update R-4B1FS, R-CH7N8, R-9H18Q, R-AR0S4.
 - Completion criteria: Before Restart/Replace replaces any sessions, ask once and identify which start fresh and lose
   the prior session and output. Respect Skip session confirmations.
-- Execution: pending
+- Execution: planned in `plans/queue/confirm-batch-replace.md`
 
 ## repeated-restart-replace-deletes-refused-session.md
 
@@ -727,7 +727,7 @@
   change.” Apply the same replacement question on a retry. Update R-4B1FS, R-CH7N8.
 - Completion criteria: When a previously refused restart now falls back to replacement, name it in the batch question
   before proceeding. Respect Skip session confirmations. No automatic retry or extra exclusion policy.
-- Execution: pending
+- Execution: planned in `plans/queue/confirm-retry-replace.md`
 
 ## interrupted-sessions-deleted-without-question.md
 
@@ -740,7 +740,7 @@
   change.” Confirm deletion of interrupted sessions consistently. Update R-5JTFV, R-08Z5Q, R-5939G, R-BTHWQ, R-PAD9D.
 - Completion criteria: Cover row, header and batch actions, including interrupted sessions without Resume. Identify
   affected sessions and explain lost opportunities to resume. Ask once per batch. Respect Skip session confirmations.
-- Execution: pending
+- Execution: planned in `plans/queue/confirm-interrupted.md`
 
 ## stop-ends-working-agent-without-question.md
 
@@ -754,7 +754,7 @@
   change.” Ask before stopping busy agents or live shells. Update R-94YRK, R-N0VYH, R-ZHVGQ, R-0CP42, R-BTHWQ.
 - Completion criteria: Include Stop and Stop and suspend, even without extra tabs. Explain running work can end. Ask
   once per batch and respect Skip session confirmations. Keep existing protections.
-- Execution: pending
+- Execution: planned in `plans/queue/confirm-stop-work.md`
 
 ## delete-question-hides-other-computers-sandbox.md
 
@@ -770,7 +770,7 @@
   Distinguish last known state from live knowledge and keep Cancel as the default. Proceed only if reasonably
   straightforward. If this requires substantial complexity, stop before implementing and report that it fell outside the
   approved scope.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-origin.md`
 
 ## bulk-delete-keeps-stale-sandbox-delete.md
 
@@ -787,7 +787,7 @@
   decision about deleting just the chosen sessions. Explain if deleting the last session still removes the environment.
   Proceed only if reasonably straightforward. If this requires substantial complexity, stop before implementing and
   report that it fell outside the approved scope.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-reconnect.md`
 
 ## memory-kill-ends-whole-session.md
 
@@ -802,7 +802,7 @@
 - Completion criteria: Request OOMPolicy=continue for new Linux session and tab scopes where supported. Check support
   independently of other systemd features and preserve launch behavior without it. Do not promise survival when Linux
   kills the agent itself or the whole group. No new diagnosis required.
-- Execution: pending
+- Execution: planned in `plans/queue/linux-survivors.md`
 
 ## trashed-checkout-breaks-its-git-worktrees.md
 
@@ -826,7 +826,7 @@
   Trash and permanent deletion lifecycle. Explain why unrelated worktrees, symlinks and detached processes that depend
   on the checkout are the user’s responsibility. Apply the same principle to comparable session resources without
   changing their specified lifetimes. No detection, new warnings, blocking or code changes.
-- Execution: pending
+- Execution: planned in `plans/queue/checkout-lifetime.md`
 
 ## restart-drops-last-printed-screen.md
 
@@ -839,7 +839,7 @@
   failing to do so. A transient diagnostic might disappear, but no practical problem from that was demonstrated.
 - Completion criteria: Remove this finding and its index entry during execution. Leave Restart and its specification
   unchanged. The two resize findings remain separate.
-- Execution: pending
+- Execution: planned in `plans/queue/close-restart-screen.md`
 
 ## narrowing-window-deletes-old-history.md
 
@@ -853,7 +853,7 @@
   rows it takes. Update R-KXZG3 and R-1Q9ZE.
 - Completion criteria: Narrowing, widening or changing font size alone must not evict history, including in hidden tabs.
   Bound stored content by size. Indicate when new output displaces older content. Keep Restart behavior unchanged.
-- Execution: pending
+- Execution: planned in `plans/queue/resize-history.md`
 
 ## resize-cuts-ended-agents-screen.md
 
@@ -868,4 +868,4 @@
 - Completion criteria: Keep the full final screen at its original dimensions. Allow scrolling to see the entire display
   in smaller windows, including after increasing the font size or reopening the session. Widening again must reveal the
   original content. Leave Restart unchanged.
-- Execution: pending
+- Execution: planned in `plans/queue/preserve-final-screen.md`
