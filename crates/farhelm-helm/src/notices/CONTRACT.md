@@ -1,9 +1,9 @@
 +++
 summary = "App-wide messages and alerts: persistent condition notices (stable keys, read/resolved, trash failures by incarnation, session ceiling, login PATH), the durable announcement queue (release table, signed feed v1), and ntfy alerts (connection-local waiting policy, grace and withdrawals, one bounded fleet queue, quiet hours, blocked alerts, write-only settings)."
-depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
+depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
-implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7","R-6Y7V6"]
+implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7","R-6Y7V6","R-AJ1SR","R-19PR4","R-0Z07M","R-6ZWQB"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/announcements.rs"
@@ -91,8 +91,8 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
   host, session and action replaces the old one with a fresh unread ID. A timely failure adds nothing to the notice
   history.
 - R-T383X: Marking a notice about a finished event read also resolves it: a Delete's or Replace's cleanup notice, a late
-  Delete or Replace that failed or could not be confirmed, a late plain Stop's notice, and an agent's environment launch
-  that failed with nobody waiting.
+  Delete or Replace that failed or could not be confirmed, a late whole-environment Delete that failed, a late plain
+  Stop's notice, and an agent's environment launch that failed with nobody waiting.
 - R-PWMJ4: For a failed agent environment launch with nobody waiting (R-6Y7V6), save one app-wide notice per launch
   (best effort). For a container, keep its host's name as it was at launch. Wake the notices feed on success and log a
   failed save.
@@ -226,7 +226,8 @@ still arrives (R-5T0NE) is a notice of its own and resolves nothing; the read ma
 for a late plain Stop's notice, since the helm does not follow the tabs it names.
 
 enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read,
-test:crates/farhelm-helm/src/notices.rs::failed_agent_launches_resolve_and_clear_by_run
+test:crates/farhelm-helm/src/notices.rs::failed_agent_launches_resolve_and_clear_by_run,
+test:crates/farhelm-helm/src/notices.rs::a_late_environment_failure_replaces_only_its_own_notice
 
 ### R-PWMJ4: Storing the failed agent launch notice
 

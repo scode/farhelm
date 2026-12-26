@@ -1839,10 +1839,8 @@ pub(crate) async fn registry_row(state: &AppState, host: HostId) -> anyhow::Resu
 /// past it the reply says the removal is still in progress. The removal itself
 /// runs on a task of its own, so it finishes whether or not anyone still waits,
 /// which also gives this handler the ownership through actor teardown that
-/// [`remove_host_for`] asks of its caller. A late success shows in the pushed
-/// hosts list, which no longer names the host. A sealed host keeps the latest
-/// failure in its seal record. An unsealed host returns to its ordinary state,
-/// with the failure in the helm's log. Until the removal ends it holds the
+/// [`remove_host_for`] asks of its caller. See R-3575J for a late failure
+/// and R-TRBNN for ordinary SSH hosts. Until the removal ends it holds the
 /// host's provisioning lock, so removing the same host again meanwhile meets
 /// the "busy" refusal ([`provision_lock_or_busy`]).
 ///
@@ -1885,9 +1883,11 @@ pub(crate) async fn remove_host(
     } else {
         OnUnconfirmed::Keep
     };
-    crate::sessions::within_host_reply_bound_saying(
-        async move {
-            match remove_host_for(&state, host, on_unconfirmed).await {
+    bounded_removal(
+        Arc::clone(&state),
+        host,
+        move |report| async move {
+            match remove_host_for(&state, host, on_unconfirmed, |_| Ok(()), Some(report)).await {
                 Ok(()) => axum::Json(serde_json::json!({})).into_response(),
                 Err(error) => match error.downcast_ref::<DeletionUnconfirmed>() {
                     Some(unconfirmed) => forget_offer(host, unconfirmed),
@@ -1895,13 +1895,73 @@ pub(crate) async fn remove_host(
                 },
             }
         },
-        format!(
+        Some(format!(
             "Removing this host didn't finish within {} seconds. It's still in progress, and Hosts \
              will show the result.",
             crate::sessions::HOST_REPLY_BOUND.as_secs()
-        ),
+        )),
     )
     .await
+}
+
+/// The two facts the HTTP waiter needs arrive at different times. The
+/// kind determines the deadline reply, but only a finished attempt can
+/// supply a failure. Neither depends on how the route words its HTTP error.
+pub(crate) struct RemovalReport {
+    machine: tokio::sync::oneshot::Sender<farhelm_proto::ProviderKind>,
+    failure: tokio::sync::oneshot::Sender<(
+        farhelm_proto::ProviderKind,
+        String,
+        crate::manager::ProvisionLockGuard,
+    )>,
+}
+
+/// Both user routes keep ownership through teardown even after their 504.
+/// Hosts can also forget ordinary hosts, so it supplies a fallback reply
+/// until the locked row establishes that removal deletes a machine.
+///
+/// The worker can't tell whether its answer beat the timer. Only the
+/// waiter knows that, and only on expiry does it keep the failure receiver.
+/// Dropping the receiver on a timely reply also drops any lock sent with it.
+pub(crate) async fn bounded_removal<F>(
+    state: Arc<AppState>,
+    host: HostId,
+    work: impl FnOnce(RemovalReport) -> F,
+    ordinary_host_reply: Option<String>,
+) -> axum::response::Response
+where
+    F: std::future::Future<Output = axum::response::Response> + Send + 'static,
+{
+    let (machine, mut provider) = tokio::sync::oneshot::channel();
+    let (failure, failed) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(work(RemovalReport { machine, failure }));
+    let (response, expired) =
+        crate::sessions::await_reply_or_expiry(task, || match ordinary_host_reply {
+            Some(text) => match provider.try_recv() {
+                Ok(kind) => crate::sessions::whole_environment_delete_carries_on(Some(kind)),
+                Err(_) => text,
+            },
+            None => crate::sessions::whole_environment_delete_carries_on(None),
+        })
+        .await;
+    if expired {
+        tokio::spawn(async move {
+            let Ok((provider, detail, _provisioning)) = failed.await else {
+                return;
+            };
+            // Keep this attempt ahead of any subsequent Delete. Otherwise
+            // a delayed write could replace a newer failure for the same host.
+            let events = Arc::clone(state.manager.events());
+            if let Err(error) = state
+                .store
+                .record_late_environment_failure(host, provider, detail, events)
+                .await
+            {
+                tracing::warn!(host, %error, "could not record a late environment deletion failure");
+            }
+        });
+    }
+    response
 }
 
 /// The query of [`remove_host`].
@@ -1913,9 +1973,8 @@ pub(crate) struct RemoveHostQuery {
 }
 
 /// The marked 409 that lets the app ask whether to forget the sandbox. The
-/// body is only the reason, which that question starts with. The error's own
-/// text sends the reader to this very button, so it goes to the log, where a
-/// reply that comes after the bound would otherwise leave nothing.
+/// body is only the reason, which that question starts with. The full
+/// error also sends the reader to this very button (R-6ZWQB).
 fn forget_offer(host: HostId, unconfirmed: &DeletionUnconfirmed) -> axum::response::Response {
     use farhelm_proto::http::{TENSORLAKE_FORGET_HEADER, TENSORLAKE_FORGET_OFFERED};
     tracing::warn!(host, "sandbox host not removed: {unconfirmed}");
@@ -1932,21 +1991,30 @@ fn forget_offer(host: HostId, unconfirmed: &DeletionUnconfirmed) -> axum::respon
 /// id, and a host busy with a setup, update or uninstall (a `Conflict`
 /// answered at once, see [`remove_host`]).
 ///
+/// Check the caller's consent against the row protected by the same lock
+/// as the removal. Only the two user routes supply a report, and only
+/// Hosts can supply consent to forget an unconfirmed sandbox.
+///
 /// The caller must own the operation through actor teardown, so a dropped
 /// caller cannot leave an actor running for a host no longer registered.
 /// The HTTP handler runs it on a task of its own ([`remove_host`]).
-async fn remove_host_for(
+pub(crate) async fn remove_host_for(
     state: &AppState,
     host: HostId,
     on_unconfirmed: OnUnconfirmed,
+    expected: impl FnOnce(&HostRow) -> anyhow::Result<()>,
+    report: Option<RemovalReport>,
 ) -> anyhow::Result<()> {
     let provisioning = provision_lock_or_busy(state, host)?;
-    remove_registered_host_locked(state, host, provisioning, on_unconfirmed).await
+    let row = registry_row(state, host).await?;
+    expected(&row)?;
+    remove_registered_host_locked(state, row, provisioning, on_unconfirmed, report).await
 }
 
 /// Remove only a host whose current resource still matches the caller's consent.
-/// Agent host removal and the user's whole-sandbox session Delete share this
-/// path, carried out only while the host still is what the user approved:
+/// Agent host removal goes through [`remove_host_for`] with the same check
+/// under lock as the user's whole-environment Delete. Here the check is
+/// that the host still is what the user approved.
 /// `expected` judges the row as read under the host's provisioning lock,
 /// held until the row is gone, and its refusal (the caller's own error)
 /// removes nothing.
@@ -1971,31 +2039,44 @@ pub(crate) async fn remove_host_checked(
 ) -> anyhow::Result<()> {
     #[cfg(test)]
     state.approvals.hold_at_host_write_gate(host).await;
-    let provisioning = provision_lock_or_busy(state, host)?;
-    expected(&registry_row(state, host).await?)?;
-    remove_registered_host_locked(state, host, provisioning, OnUnconfirmed::Keep).await
+    remove_host_for(state, host, OnUnconfirmed::Keep, expected, None).await
 }
 
 /// Both host Delete entry points honor a seal already known when the attempt starts.
 /// The seal path records the result while the lock still excludes the finisher.
 async fn remove_registered_host_locked(
     state: &AppState,
-    host: HostId,
+    row: HostRow,
     provisioning: crate::manager::ProvisionLockGuard,
     on_unconfirmed: OnUnconfirmed,
+    report: Option<RemovalReport>,
 ) -> anyhow::Result<()> {
+    let host = row.id;
+    let failure = report
+        .filter(|_| row.kind.removal_deletes_machine())
+        .zip(row.kind.environment_provider())
+        .map(|(report, provider)| {
+            let _ = report.machine.send(provider);
+            (report.failure, provider)
+        });
+    // This is the only seal decision for this attempt. A later listing
+    // can reveal a seal while destruction is still running (R-3575J).
     if state.manager.is_sealed(host) {
         return crate::sessions::finish_seal_locked(state, host, provisioning, on_unconfirmed)
             .await;
     }
-    forget_host_locked(
+    let result = forget_host_locked(
         state,
         host,
         &provisioning,
         crate::provisioning::RunTask::Abort,
         on_unconfirmed,
     )
-    .await
+    .await;
+    if let (Err(error), Some((send, provider))) = (&result, failure) {
+        let _ = send.send((provider, format!("{error:#}"), provisioning));
+    }
+    result
 }
 
 /// Destroy a sealed environment and forget its host: the one path for the
