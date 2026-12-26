@@ -1026,60 +1026,180 @@ rule, the maintainer's decision of 2026-12-24 and the triage outcome. NEW stands
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-26 (claim a32038).
+### 2026-12-26: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan fixes twelve review findings about the session launcher: its search, its Model field, and launching from the
-keyboard. Before, for example, searching for "farhelm" and pressing Enter chose an agent instead of the folder,
-switching to another app threw away a half-typed model, a search said that nothing matched while the history was still
-loading, and Enter on Grok Build 2.x or Antigravity didn't launch. Everything is built, tested and reviewed, in eight
-draft pull requests, [#6649](https://github.com/scode/farhelm/pull/6649/changes),
-[#6650](https://github.com/scode/farhelm/pull/6650/changes),
-[#6682](https://github.com/scode/farhelm/pull/6682/changes),
-[#6704](https://github.com/scode/farhelm/pull/6704/changes),
-[#6705](https://github.com/scode/farhelm/pull/6705/changes),
-[#6707](https://github.com/scode/farhelm/pull/6707/changes), [#6710](https://github.com/scode/farhelm/pull/6710/changes)
-and [#6711](https://github.com/scode/farhelm/pull/6711/changes). The delivery report is drafted too, and saved with the
-plan's working notes (record `plan/launcher-finds-agents-and-models`). You don't need it to answer this.
+> Blocked on 2026-12-26 (claim a32038).
+>
+> ### What is done
+>
+> This plan fixes twelve review findings about the session launcher: its search, its Model field, and launching from the
+> keyboard. Before, for example, searching for "farhelm" and pressing Enter chose an agent instead of the folder,
+> switching to another app threw away a half-typed model, a search said that nothing matched while the history was still
+> loading, and Enter on Grok Build 2.x or Antigravity didn't launch. Everything is built, tested and reviewed, in eight
+> draft pull requests, [#6649](https://github.com/scode/farhelm/pull/6649/changes),
+> [#6650](https://github.com/scode/farhelm/pull/6650/changes),
+> [#6682](https://github.com/scode/farhelm/pull/6682/changes),
+> [#6704](https://github.com/scode/farhelm/pull/6704/changes),
+> [#6705](https://github.com/scode/farhelm/pull/6705/changes),
+> [#6707](https://github.com/scode/farhelm/pull/6707/changes),
+> [#6710](https://github.com/scode/farhelm/pull/6710/changes) and
+> [#6711](https://github.com/scode/farhelm/pull/6711/changes). The delivery report is drafted too, and saved with the
+> plan's working notes (record `plan/launcher-finds-agents-and-models`). You don't need it to answer this.
+>
+> One step is left that this run can't do itself: the review of the wording.
+>
+> ### Question: how should the wording review be settled?
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account.
+>
+> These are the texts that are new. All are in the session launcher.
+>
+> - **Search, an effort word such as "high" before the model list has loaded:** "Loading efforts…", or after a failure
+>   "Couldn't load efforts. Use Retry in the form, then try again."
+> - **Search, a word that matches no model, when the form shows no Model field (with Bash or Zsh, Grok Build 2.x or an
+>   agent that Farhelm no longer offers chosen, or on the Command tab):** "No model matches."
+> - **Search with `folder:`:** "Loading recent folders…", "Couldn't load recent folders. Type a path instead.", or "This
+>   host isn't connected, so its recent folders can't be searched."
+> - **Search with `recent:`:** "Loading recent setups…", "Couldn't load all recent setups. Close this dialog and open it
+>   again to try again.", or "This host isn't connected, so its recent setups can't be searched."
+> - **Under the Model field**, when the model list arrives while you are still typing there, so that what you typed
+>   isn't applied yet: "The model list is loaded. Press Enter or leave the field to apply this text."
+> - **After "Launch without"**, the answer that starts an agent without setting up Restart, when it can't launch:
+>   - "The setup changed after this question was shown. Check it and launch again."
+>   - "The list of custom agents changed. Check it and launch again."
+>   - "Farhelm was still saving the host's YOLO setting. Launch again once it is saved." This one can't show today; it
+>     guards against a later change.
+> - **After Enter or a click on Launch, if Farhelm was still checking whether to offer Restart setup and something
+>   changed meanwhile:** "The setup changed after you pressed Launch. Check it and launch again."
+>
+> 1. **The agent that lands the plans runs the review on its machine, if Antigravity is signed in there** (recommended).
+>    It gives the findings to take in the answer to this question, and the next agent on this plan applies them and
+>    delivers. You do nothing if that machine is signed in, and sign in to Antigravity there once otherwise. Earlier
+>    plans that stopped for this reason were settled this way. The eight pull requests wait until then. The commits to
+>    review are `a87670ef5e2bbee989fcdc70863aff8522f522af..320d4838cd58f4df599f65770fd3831c4279b91c`.
+> 2. **Accept the texts as they are, for this plan only.** The next agent delivers without the review, and the report
+>    says so. This is a one-time exception to the rule. An awkward or unclear message could ship and would need a later
+>    fix. The risk is small: the texts are short, and none of them warns about losing data or about security.
+>
+> If no machine is signed in and that can't change soon, take the second.
 
-One step is left that this run can't do itself: the review of the wording.
+The maintainer's answer:
 
-### Question: how should the wording review be settled?
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account.
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`a87670ef5e..320d4838cd`, #6649, #6650, #6682, #6704, #6705, #6707, #6710 and #6711). Its findings follow in full. The
+list below says which to take. Keep the meaning, and say in the report which ones you took and who ran the review.
 
-These are the texts that are new. All are in the session launcher.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Take findings 1, 2, 8 and 9 as they are.
+- Finding 3: take it if typing a path in the search does choose the folder while the host isn't connected. Confirm that
+  with a test. If it doesn't, leave the message as it is.
+- Finding 4: take the point about the repetition, but not the words "session launcher". The same message can show in
+  Clone and in Replace with, where the dialog has another title. Use "Couldn't load all recent setups. Close this dialog
+  and reopen it to try again."
+- Finding 5: take it with "what you typed" instead of "this model", because the text may not be a model yet: "Model list
+  loaded. Press Enter to apply what you typed."
+- Findings 6 and 7: take one message for both, and name the button that is shown. Don't say "Your session settings
+  changed". These messages also show when the settings are the same but something else changed, such as what the launch
+  would stop or replace, so that would be untrue. Use "The session's setup changed before it could launch. Review it and
+  press {action} again.", with `{action}` as the findings describe.
+- The texts quoted in this plan's implementation outline give way to these.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-- **Search, an effort word such as "high" before the model list has loaded:** "Loading efforts…", or after a failure
-  "Couldn't load efforts. Use Retry in the form, then try again."
-- **Search, a word that matches no model, when the form shows no Model field (with Bash or Zsh, Grok Build 2.x or an
-  agent that Farhelm no longer offers chosen, or on the Command tab):** "No model matches."
-- **Search with `folder:`:** "Loading recent folders…", "Couldn't load recent folders. Type a path instead.", or "This
-  host isn't connected, so its recent folders can't be searched."
-- **Search with `recent:`:** "Loading recent setups…", "Couldn't load all recent setups. Close this dialog and open it
-  again to try again.", or "This host isn't connected, so its recent setups can't be searched."
-- **Under the Model field**, when the model list arrives while you are still typing there, so that what you typed isn't
-  applied yet: "The model list is loaded. Press Enter or leave the field to apply this text."
-- **After "Launch without"**, the answer that starts an agent without setting up Restart, when it can't launch:
-  - "The setup changed after this question was shown. Check it and launch again."
-  - "The list of custom agents changed. Check it and launch again."
-  - "Farhelm was still saving the host's YOLO setting. Launch again once it is saved." This one can't show today; it
-    guards against a later change.
-- **After Enter or a click on Launch, if Farhelm was still checking whether to offer Restart setup and something changed
-  meanwhile:** "The setup changed after you pressed Launch. Check it and launch again."
+### Findings
 
-1. **The agent that lands the plans runs the review on its machine, if Antigravity is signed in there** (recommended).
-   It gives the findings to take in the answer to this question, and the next agent on this plan applies them and
-   delivers. You do nothing if that machine is signed in, and sign in to Antigravity there once otherwise. Earlier plans
-   that stopped for this reason were settled this way. The eight pull requests wait until then. The commits to review
-   are `a87670ef5e2bbee989fcdc70863aff8522f522af..320d4838cd58f4df599f65770fd3831c4279b91c`.
-2. **Accept the texts as they are, for this plan only.** The next agent delivers without the review, and the report says
-   so. This is a one-time exception to the rule. An awkward or unclear message could ship and would need a later fix.
-   The risk is small: the texts are short, and none of them warns about losing data or about security.
+1. **Location**: `crates/gui/farhelm-gui/src/launcher/search.rs:1047` — Session launcher -> Search results (effort query
+   after model list load failed)
+   - **Before**: `Couldn't load efforts. Use Retry in the form, then try again.`
+   - **After**: `Couldn't load efforts. Use Retry next to the model list error, then try again.`
+   - **Why**: "the form" is internal/developer jargon rather than a visible UI label, and the only `Retry` button sits
+     next to "Couldn't load model list: …", not next to an effort control (nearby governing rule: `R-PZ31S`, not quoted
+     verbatim).
 
-If no machine is signed in and that can't change soon, take the second.
+2. **Location**: `crates/gui/farhelm-gui/src/launcher/search.rs:1087` — Session launcher -> Search results (`model:` or
+   model-family query when no Model field is shown)
+   - **Before**: `No model matches.`
+   - **After**: `No model matches`
+   - **Why**: Consistency with all seven sibling single-clause no-match messages in `empty_message` (`No host matches`,
+     `No harness matches`, `No effort matches`, `No permissions match`, `No folder matches`, `No recent setup matches`,
+     `No template matches`), none of which carry a trailing period (nearby governing rule: `R-PZ31S`, not quoted
+     verbatim).
+
+3. **Location**: `crates/gui/farhelm-gui/src/launcher/search.rs:1093` — Session launcher -> Search results (`folder:`
+   query while the chosen host isn't connected)
+   - **Before**: `This host isn't connected, so its recent folders can't be searched.`
+   - **After**: `This host isn't connected, so its recent folders can't be searched. Type a path instead.`
+   - **Why**: Omits what the user can do next right in search; typing a path still works when the host is disconnected
+     or sleeping, matching the sibling `Failed` message directly below
+     (`Couldn't load recent folders. Type a path instead.`) (nearby governing rule: `R-PZ31S`, not quoted verbatim).
+
+4. **Location**: `crates/gui/farhelm-gui/src/launcher/search.rs:1109` — Session launcher -> Search results (`recent:`
+   query after host or environment history load failed)
+   - **Before**: `Couldn't load all recent setups. Close this dialog and open it again to try again.`
+   - **After**: `Couldn't load all recent setups. Close and reopen the session launcher to try again.`
+   - **Why**: Eliminates the awkward `"open it again to try again"` repetition and uses the settled user-facing name
+     `session launcher` (`website/EDITORIAL_RULES.md`, "Vocabulary") instead of generic `"this dialog"` (nearby
+     governing rule: `R-PZ31S`, not quoted verbatim).
+
+5. **Location**: `crates/gui/farhelm-gui/src/launcher/view/model_field.rs:103` — Session launcher -> Agent tab -> status
+   line under `Model` (when the model list arrives while focus is still in `Model`)
+   - **Before**: `The model list is loaded. Press Enter or leave the field to apply this text.`
+   - **After**: `Model list loaded. Press Enter to apply this model.`
+   - **Why**: Replaces passive phrasing and UI-mechanics jargon (`"leave the field"`, `"this text"`) with one direct
+     action naming what the user is choosing, matching `"this model"` and `"model list"` on line 99 (nearby governing
+     rule: `R-BFTM7`, not quoted verbatim).
+
+6. **Location**: `crates/gui/farhelm-gui/src/launcher/view/hook_question.rs:52` — Session launcher -> warning alert
+   beside `Launch` / `Replace` after answering "Launch without" on the Restart setup prompt
+   - **Before**: `The setup changed after this question was shown. Check it and launch again.`
+   - **After**: `Your session settings changed. Review them and press {action} again.` (where `{action}` is
+     `self.verb(cx)`, e.g. `Launch` or `Replace`)
+   - **Why**: Surface accuracy and consistency — `"this question"` has already closed when the alert renders,
+     `"The setup"` collides with "Restart setup", and hardcoded `"launch again"` is wrong in `Replace with`; matches
+     `view.rs:3439` (`hook_setup_saved`) and `yolo_question.rs:535` (nearby governing rule: `R-5BEXS`, not quoted
+     verbatim).
+
+7. **Location**: `crates/gui/farhelm-gui/src/launcher/view/hook_question.rs:55` — Session launcher -> warning alert
+   beside `Launch` / `Replace` when a launch pressed while reading the Restart setup setting can no longer start
+   - **Before**: `The setup changed after you pressed Launch. Check it and launch again.`
+   - **After**: `Your session settings changed. Review them and press {action} again.` (where `{action}` is
+     `self.verb(cx)`, e.g. `Launch` or `Replace`)
+   - **Why**: Surface accuracy and consistency — in `Replace with` the button is `Replace` (not `Launch`) and the user
+     may have pressed Enter on an agent chip; `"The setup"` collides with "Restart setup", and collapsing to the same
+     wording as finding 6 matches `view.rs:3439` and `yolo_question.rs:535` (nearby governing rule:
+     `(this plan's new rule)`, not quoted verbatim).
+
+8. **Location**: `crates/gui/farhelm-gui/src/launcher/view/hook_question.rs:56` — Session launcher -> warning alert
+   beside `Launch` / `Replace` after "Set up and launch", "Launch without", or a press during the Restart setup read
+   when the custom agent list changed
+   - **Before**: `The list of custom agents changed. Check it and launch again.`
+   - **After**: `The list of custom agents changed. Review your agent choice and press {action} again.` (where
+     `{action}` is `self.verb(cx)`, e.g. `Launch` or `Replace`)
+   - **Why**: Surface accuracy and clarity — `"launch again"` contradicts the `Replace` button (and
+     `"Restart setup saved. Press Replace when you're ready."` directly above it after "Set up and launch"), and
+     `"Check it"` is vague compared to reviewing the agent choice (nearby governing rules: `R-5BEXS`,
+     `(this plan's new rule)`, not quoted verbatim).
+
+9. **Location**: `crates/gui/farhelm-gui/src/launcher/view/hook_question.rs:61` — Session launcher -> warning alert
+   beside `Launch` / `Replace` after "Set up and launch", "Launch without", or a press during the Restart setup read
+   while a host's YOLO setting is still being saved
+   - **Before**: `Farhelm was still saving the host's YOLO setting. Launch again once it is saved.`
+   - **After**: `Farhelm was still saving the host's YOLO setting. Press {action} again once it finishes.` (where
+     `{action}` is `self.verb(cx)`, e.g. `Launch` or `Replace`)
+   - **Why**: Surface accuracy and repetition — hardcodes `"Launch again"` on `Replace with` and repeats
+     `"saving … saved"`; keeping past tense (`"was still saving"`) stays accurate after the write settles, and
+     `"once it finishes"` matches `launch.rs:265` and `wake_state.rs:250` (nearby governing rules: `R-5BEXS`,
+     `(this plan's new rule)`, not quoted verbatim).
