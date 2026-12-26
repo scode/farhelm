@@ -22,7 +22,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `menu-escape-focus-and-waiting-forms.md` — Safe focus when Keep sessions running hides, post-menu Escape/Enter guard, and waiting launch form clarity.
 - [in-flight 1fb26d] `bulk-action-prompts-and-marks.md` — Bulk confirmation wording, skipped-row marks, lost-status Replace prompts, and sandbox/container bulk Delete titles.
 - [pending] `chat-reconnect-and-reload-warnings.md` — Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state. (after `keep-typed-messages.md`, `returned-prompt-missing-file-row.md`)
-- [pending] `chat-restart-and-helper-cleanup.md` — Chat Restart unsaved/unreadable conversation ID refusals, history-read wording, and launch-helper cleanup gaps. (after `keep-typed-messages.md`)
+- [in-flight fc3f9a] `chat-restart-and-helper-cleanup.md` — Chat Restart unsaved/unreadable conversation ID refusals, history-read wording, and launch-helper cleanup gaps. (after `keep-typed-messages.md`)
 - [pending] `chat-malformed-requests-and-transcript.md` — Invalid chat permission choices, ID-after-body damaged requests, tilde code fences, and truthful overtaken turns.
 - [pending] `chat-shortened-file-edits.md` — Improve shortened file edits in the chat view: room sharing, omitted-part counts, around-difference excerpts, and real pre-cut totals.
 - [pending] `session-activity-and-status-follow-ups.md` — Post-resize activity input clear, Restart age/read/chime preservation, away-death and turn-start timestamps, and agent-host wording. (after `keep-typed-messages.md`)
