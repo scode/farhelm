@@ -1404,7 +1404,9 @@ impl Transcript {
                 let active = self.turn.take_if(|active| active.turn == turn);
                 let uncertain = active.is_some_and(|active| active.uncertain);
                 let start = active
-                    .filter(|_| !uncertain)
+                    // A newer prompt dates its own start. It says nothing about when the earlier work ended,
+                    // even if a host supplied a finish time (R-MG4R6).
+                    .filter(|_| !uncertain && stop_reason != StopReason::Superseded)
                     .map(|active| active.started_at_ms);
                 let elapsed = duration(start, finished_at_ms);
                 // A thought after it belongs to no turn seen, not to an older one whose start was.
@@ -2636,15 +2638,11 @@ impl Transcript {
                 stop_reason,
                 elapsed,
                 ..
-            } => match stop_reason {
-                // An ordinary finish shows in the heading of the turn's work, and an answer without work needs no
-                // footer. Only the layout can tell that there was neither, and adds the row that then says so.
-                StopReason::EndTurn => {}
-                other => rows.push(
-                    Row::app(Mark::None, stop_tone(*other), stop_words(*other))
-                        .timed(elapsed.map(Timing::Turn)),
-                ),
-            },
+            } => {
+                if let Some((tone, words)) = stop_line(*stop_reason) {
+                    rows.push(Row::app(Mark::None, tone, words).timed(elapsed.map(Timing::Turn)));
+                }
+            }
             Item::Exited { code, signal } => rows.push(Row::app(
                 Mark::None,
                 Tone::Warning,
@@ -3748,35 +3746,29 @@ fn inline(line: &str, within: Inline, runs: &mut Vec<Span>) {
 /// escaping only ever meets characters that are not layout (see "Rows" in the module docs).
 pub(crate) use farhelm_proto::direct_agent::layout_lines;
 
-/// Name the outcome independently of the duration, which can be missing even on failure.
-fn stop_words(reason: StopReason) -> &'static str {
+/// Only exceptional endings need a line unconditionally. Layout adds one for an empty normal turn
+/// ([`Transcript::ends_empty`]). A superseded turn stays quiet even if empty (R-P2FZ3).
+fn stop_line(reason: StopReason) -> Option<(Tone, &'static str)> {
     match reason {
-        StopReason::EndTurn => "Turn complete",
-        StopReason::MaxTokens => "The turn ended at the model's output limit",
-        StopReason::MaxTurnRequests => "The turn ended at the agent's request limit",
-        StopReason::Refusal => "The model refused to continue",
-        StopReason::Cancelled => "Turn cancelled",
-        StopReason::Error => "The turn failed",
+        StopReason::EndTurn | StopReason::Superseded => None,
+        StopReason::MaxTokens => {
+            Some((Tone::Warning, "The turn ended at the model's output limit"))
+        }
+        StopReason::MaxTurnRequests => {
+            Some((Tone::Warning, "The turn ended at the agent's request limit"))
+        }
+        StopReason::Refusal => Some((Tone::Error, "The model refused to continue")),
+        StopReason::Cancelled => Some((Tone::Warning, "Turn cancelled")),
+        StopReason::Error => Some((Tone::Error, "The turn failed")),
     }
 }
 
 /// The line for a turn that ended normally with nothing to show for it, which says that it is over.
 fn empty_end(elapsed: Option<Duration>) -> String {
-    let words = stop_words(StopReason::EndTurn);
+    let words = "Turn complete";
     match elapsed {
         Some(span) => format!("{words} · {}", work::compact(span)),
         None => words.to_owned(),
-    }
-}
-
-/// How a turn's end line is colored.
-fn stop_tone(reason: StopReason) -> Tone {
-    match reason {
-        StopReason::EndTurn => Tone::Dim,
-        StopReason::MaxTokens | StopReason::MaxTurnRequests | StopReason::Cancelled => {
-            Tone::Warning
-        }
-        StopReason::Refusal | StopReason::Error => Tone::Error,
     }
 }
 

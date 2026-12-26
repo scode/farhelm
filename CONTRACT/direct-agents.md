@@ -45,7 +45,9 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   cut-start work shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a
   plain reply with no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a
   quiet `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right
-  after it. Other endings and a lost connection say what happened.
+  after it. An overtaken turn leaves no completion row, keeps neutral counts (or `Thinking details`) with no duration,
+  keeps tools still running from it active rather than `unfinished`, and updates them in place as results arrive, across
+  reconnects too. Cancelled, refused, limited or failed turns and a lost connection say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
@@ -62,9 +64,9 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   shows from 6 seconds, and `m:ss` or `h:mm:ss` for tool drawers, approval waits, and abnormal stop rows. Outer work
   groups carry the turn's frozen elapsed time (never summed tool time); inner exploration groups have no group timer and
   expanded drawers show each tool's own time. Expose current values and exact reply times on demand to assistive
-  technology without announcing each tick. Omit spans with lost continuity, unavailable starts, inverted completion
-  times or tools first seen complete. Trimming a row alone never invalidates a retained start. Clock skew and unusable
-  clocks are covered in detail.
+  technology without announcing each tick. Omit the turn span of an overtaken turn, and spans with lost continuity,
+  unavailable starts, inverted completion times or tools first seen complete. Trimming a row alone never invalidates a
+  retained start. Clock skew and unusable clocks are covered in detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
   (`/clear` and lost connection in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options (details
@@ -241,10 +243,13 @@ failure stays readable (R-F20D9). No row marks where a turn starts. After a norm
 turn's duration (R-3WY57), so there is no second row to say it is over. An answer that took no work needs none either. A
 turn that ends normally with neither work nor a reply leaves a quiet `Turn complete`, unless output was lost or its
 start is cut away, since what is missing may be what it did. It leaves none either when the next thing in the
-conversation, apart from a refusal of something the user sent, is another prompt. An agent that takes prompts during a
-turn may still be working on the first one then, and nothing says whether it is. So the row of a turn that really came
-to nothing goes as well once a prompt follows it. A cancelled, refused, limited or failed turn and a lost connection
-each say so in their own words.
+conversation, apart from a refusal of something the user sent, is another prompt, so older transcripts recorded before
+overtaken turns had their own end never show a false `Turn complete` there (an empty normal turn followed by a prompt
+loses its row as well). An overtaken turn (R-7SXR6) leaves no completion row at all, keeps neutral work counts (or
+`Thinking details`) with no completion duration, keeps tools still running from that earlier turn shown as active rather
+than labeled `unfinished`, and updates those tool rows in place as results arrive, including across reconnects. One
+saved before overtaken turns had an end of their own was recorded as a normal end and still reads as one, with its time.
+A cancelled, refused, limited or failed turn and a lost connection each say so in their own words.
 
 A short conversation sits at the bottom of the pane, right above the prompt area, so the newest answer, the work under
 way and the draft stay together in a tall window too. All the spare space is above it. New output takes from that space
@@ -308,6 +313,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::the_approved_ex
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::everything_but_work_divides_it,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::only_a_turn_with_neither_work_nor_reply_ends_empty,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_prompt_takes_the_row_of_an_empty_turn_right_before_it,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::supersession_adds_no_row_or_duration,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::superseded_work_keeps_its_live_tools_across_reattach,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::choices_made_during_the_retry_outlast_the_turn_a_reattach_and_the_outer_row,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
@@ -377,9 +384,10 @@ activity line's current tool call is that call's own, from 6,000 ms on: an older
 its real age, not the turn's, and calls that run at the same time are never summed. When a newer report puts another
 call on the line, the time changes with it. Expanding a group shows each call's own time so a pause between reads
 doesn't count as time spent reading. The header of a finished turn's work says how long the turn took, waits included,
-and never how long the agent thought or its tools ran. Measure a permission wait from the request to its resolution. A
-gap can cause Farhelm to withdraw a request without the user answering it. Show that as a withdrawal. A waiting form
-shows no wait of its own, only the turn's time.
+and never how long the agent thought or its tools ran. An overtaken turn (R-7SXR6) carries no frozen completion
+duration; tools still running from that turn keep their own live and frozen times. Measure a permission wait from the
+request to its resolution. A gap can cause Farhelm to withdraw a request without the user answering it. Show that as a
+withdrawal. A waiting form shows no wait of its own, only the turn's time.
 
 Use live supervisor observations (R-MG4R6). On reattach, including after a supervisor restart, keep the times the host
 retained. Observations outside the last checkpoint can be lost. Neither loading history nor catching up on old output
@@ -399,6 +407,8 @@ includes live waits and elapsed work, frozen durations, relative reply ages and 
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_settled_time_is_short_and_padded,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_turns_time_goes_to_its_own_work_or_nowhere,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::supersession_adds_no_row_or_duration,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::superseded_work_keeps_its_live_tools_across_reattach,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_reply_ages_from_its_latest_chunk_even_during_the_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_leaves_the_reply_age_alone,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_same_cut_history_can_have_a_continuous_or_an_uncertain_turn,

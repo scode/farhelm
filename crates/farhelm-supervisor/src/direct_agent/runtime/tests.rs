@@ -8,7 +8,7 @@ use std::time::Duration;
 use agent_host::protocol::{ChildExit, Stream};
 use farhelm_proto::direct_agent::{
     ContextUsage, DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind, PendingKind,
-    PermissionOutcome, RESTART_SEPARATOR,
+    PermissionOutcome, RESTART_SEPARATOR, StopReason,
 };
 use farhelm_proto::{AgentKind, SessionStatus};
 use tokio::sync::broadcast;
@@ -334,12 +334,10 @@ fn snapshot_queue(core: &Core) -> Vec<String> {
 /// an agent that takes them mid-turn (`CONTRACT.md`, R-S4ME6).
 const PERMISSION_REQUEST: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":\"ask-1\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s1\",\"options\":[{\"optionId\":\"yes\",\"name\":\"Yes\",\"kind\":\"allow_once\"}]}}\n";
 
-/// Why: R-6A50T: a prompt the runtime holds until the agent can take it
-/// is announced live only by a queue update, never in the transcript, so a
-/// viewer that attaches (or reconnects, not knowing whether its send
-/// arrived) finds it only in the snapshot's queued prompts; one missing from both the snapshot and the
-/// transcript without an intervening clear is one the viewer offers to
-/// send again, which would run it twice.
+/// Queue updates are live only. A viewer that attaches or reconnects
+/// needs the snapshot's queue to show which prompts still wait for the
+/// agent. The transcript shows a prompt only once it goes to the agent
+/// (R-6A50T).
 ///
 /// Specified: a prompt sent while the turn waits on a permission answer
 /// (Antigravity takes prompts mid-turn otherwise) is announced only by a
@@ -349,8 +347,9 @@ const PERMISSION_REQUEST: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":\"ask-1\",\"meth
 /// that empties the queue (taken off it before sending, which is what
 /// supersedes the old turn), the old turn's `TurnFinished`, the prompt's
 /// `UserPrompt`, then its `TurnStarted`, leaving the status on the new turn
-/// and the next snapshot no longer listing it. The permission resolution
-/// and the old turn's end share the live answer's observation time.
+/// and the next snapshot no longer listing it. The live answer dates the
+/// permission resolution. It releases the prompt that supersedes the old
+/// turn without establishing when the old work finished (R-MG4R6).
 #[test]
 fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
     let mut core = core();
@@ -437,11 +436,11 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
                 fresh[sent - 1],
                 DirectAgentOutput::TurnFinished {
                     turn: 1,
-                    finished_at_ms: Some(6),
-                    ..
+                    stop_reason: StopReason::Superseded,
+                    finished_at_ms: None,
                 }
             ),
-        "the queue empties, then the old turn ends, right before it: {fresh:?}"
+        "the queue empties and the old turn is superseded right before the new prompt: {fresh:?}"
     );
     assert!(
         matches!(

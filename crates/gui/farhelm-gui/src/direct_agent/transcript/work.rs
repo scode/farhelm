@@ -365,8 +365,8 @@ impl Transcript {
     /// own has to say that the turn is over.
     ///
     /// A turn that may have done something before a cut or in lost output isn't one. The line about what is missing
-    /// speaks for it. Nor is one that a prompt comes right after. An agent that takes prompts during a turn may still be
-    /// working on what the turn was about, and nothing in the stream says whether it is (R-P2FZ3).
+    /// speaks for it. Nor is one that a prompt comes right after. In a conversation saved before overtaken turns
+    /// had an ending of their own, such a turn may be one the prompt overtook (R-P2FZ3).
     ///
     /// The new-lines count asks this for every end and prompt that arrives, so it reads only back to the turn's start or
     /// to the first thing the turn has to show, and not the whole conversation.
@@ -849,7 +849,113 @@ mod tests {
         assert_eq!(cut.work().empty_ends, [0; 0]);
     }
 
-    /// Why: an agent that takes prompts during a turn gets the second one while it works on the first. The host then ends
+    /// Only the prompt adds a line when it overtakes a turn. Even before the prompt arrives, an empty
+    /// turn has no footer and a thought has stopped being current, without claiming a completion time.
+    #[test]
+    fn supersession_adds_no_row_or_duration() {
+        for thinking in [false, true] {
+            let mut viewer = Viewer::live([begin(1)]);
+            if thinking {
+                viewer.apply(think("plan"));
+                assert_eq!(viewer.headings(), ["Thinking"]);
+            }
+            let before = viewer.appended();
+            // If a peer supplies a plausible finish time anyway, never keep it for a later layout.
+            viewer.apply(stopped(1, StopReason::Superseded, Some(148_000)));
+            assert!(matches!(
+                viewer.t.items.last(),
+                Some(Item::TurnFinished { elapsed: None, .. })
+            ));
+            assert_eq!(viewer.appended(), before);
+            assert_eq!(viewer.rows().len(), usize::from(thinking));
+            viewer.apply(prompt("second"));
+            viewer.apply(begin(2));
+            assert_eq!(viewer.appended(), before + 1);
+            if thinking {
+                assert_eq!(viewer.rows(), ["▸ Thinking details", "› second"]);
+            } else {
+                assert_eq!(viewer.rows(), ["› second"]);
+            }
+        }
+
+        // Older checkpoints cannot distinguish this from an ordinary finish followed by a prompt.
+        let saved = [begin(1), think("plan"), end(1), prompt("second")];
+        let old = Viewer::live([replay(&saved, 0, None)]);
+        assert_eq!(old.headings(), ["Worked for 48s"]);
+    }
+
+    /// A prompt can overtake work without stopping its commands. Only the calls' own outcomes settle
+    /// their drawers. Replay must preserve their places and clocks. The ACP driver normally accounts
+    /// for every remaining call before the new turn ends. A viewer must also handle a stream where
+    /// that end arrives first, without inferring a tool outcome from it.
+    #[test]
+    fn superseded_work_keeps_its_live_tools_across_reattach() {
+        use super::super::{Mark, Operation, Timing};
+        let mut command = start("server", ToolKind::Execute);
+        if let Event::ToolCallStarted { started_at_ms, .. } = &mut command {
+            *started_at_ms = Some(102_000);
+        }
+        let events = [
+            begin(1),
+            command,
+            start("check", ToolKind::Read),
+            stopped(1, StopReason::Superseded, None),
+            prompt("second"),
+            begin(2),
+            reply(),
+            end(2),
+        ];
+        let mut live = Viewer::live(events[..6].iter().cloned());
+        assert_eq!(live.rows(), ["▸ 1 read · 1 command", "› second"]);
+        assert!(
+            matches!(live.t.operation(), Operation::Tool { call, more: 1 } if call.id == "check")
+        );
+        live.choose(1, true);
+        live.apply(reply());
+        let running = ActiveTurn {
+            turn: 2,
+            started_at_ms: 200_000,
+            uncertain: false,
+        };
+        let during = live.reattached(replay(&events[..7], 0, Some(running)));
+        live.apply(end(2));
+        let replayed = live.reattached(replay(&events, 0, None));
+        for mut viewer in [during, live, replayed] {
+            assert_eq!(viewer.headings(), ["+1 read · 1 command"]);
+            let rows = viewer.t.rows();
+            assert_eq!(rows.len(), 5);
+            assert_eq!(rows[1].timing, Some(Timing::ToolStarted(102_000)));
+            assert!(matches!(rows[1].mark, Mark::Running { .. }));
+            assert!(matches!(rows[2].mark, Mark::Running { .. }));
+            assert!(rows[1].source.is_some() && rows[2].source.is_some());
+            viewer.apply(Event::ToolCallFinished {
+                id: "server".into(),
+                outcome: ToolOutcome::Completed,
+                body: None,
+                finished_at_ms: Some(252_000),
+            });
+            viewer.apply(finish("check", ToolOutcome::Failed));
+            let after = viewer.t.rows();
+            assert_eq!(after[1].source, rows[1].source);
+            assert_eq!(after[2].source, rows[2].source);
+            assert_eq!(
+                after[1].timing,
+                Some(Timing::Tool(Duration::from_secs(150)))
+            );
+            assert_eq!(
+                viewer.rows(),
+                [
+                    "▾ 1 read · 1 command · 1 failed",
+                    "▸ run server",
+                    "▾× read check",
+                    "› second",
+                    "● Done."
+                ]
+            );
+        }
+    }
+
+    /// Why: an agent that takes prompts during a turn gets the second one while it works on the first. Older hosts ended
     /// the first turn as finished, and a `Turn complete` there said that nothing had come of a prompt the agent was still
     /// working on (R-P2FZ3).
     ///
@@ -987,8 +1093,8 @@ mod tests {
         assert_eq!(starting.headings(), ["1 read · partial"]);
     }
 
-    /// Why: a normal end cancels what still runs, except when a new prompt takes over. Then the old call goes on, and
-    /// the settled heading would hide that it never reported back.
+    /// Why: an older host could record a normal end with a call still running when a new prompt took over.
+    /// The settled heading would hide that the call never reported back.
     ///
     /// Spec: a call without an outcome adds to the unfinished count once its turn ended normally, until it finishes. It
     /// adds nothing while its turn runs, after an abnormal end, when output was lost since, when a running turn's
@@ -1035,7 +1141,7 @@ mod tests {
         assert_eq!(after(vec![failed]), settled);
         let stop = stopped(1, StopReason::Cancelled, Some(148_000));
         assert_eq!(headings([running, vec![stop]].concat()), ["1 command"]);
-        // A steering prompt can end a turn while a call that started after the loss still runs.
+        // An older checkpoint can show a normal end for a turn overtaken after the loss.
         let lossy = [
             vec![begin(1)],
             lose(1).to_vec(),

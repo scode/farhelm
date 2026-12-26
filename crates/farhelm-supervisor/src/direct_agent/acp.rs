@@ -72,7 +72,7 @@
 //! ([`AcpAdapter::takes_prompt_mid_turn`], copied into the session's meta
 //! when it opens and kept across a fresh conversation): an agent that takes
 //! prompts only between turns waits for the open turn to end; one that
-//! takes them mid-turn gets each at once, the open turn ending as finished
+//! takes them mid-turn gets each at once, the open turn ending as superseded
 //! in the same step and its running tool calls carrying over into the new
 //! turn, except while a permission request or a form is pending or after a
 //! cancel was sent (`CONTRACT.md`, R-S4ME6). Either kind waits while the
@@ -3426,7 +3426,7 @@ impl AcpDriver {
     /// sees the recording metadata or Farhelm's prompt ID. Even the
     /// launch prompt has one. A turn still open here is one the agent
     /// takes a prompt in ([`Self::mid_turn_open`], the only way a prompt is
-    /// sent during one): it ends as finished in this same step, before the
+    /// sent during one): it ends as superseded in this same step, before the
     /// new prompt's `UserPrompt` and `TurnStarted`, so the session goes from
     /// one turn to the next with nothing in between that reads as idle
     /// (`CONTRACT.md`, R-N0Z5E).
@@ -3442,7 +3442,7 @@ impl AcpDriver {
         let split = self.state.turn.as_ref().map(|turn| turn.rpc_id);
         if split.is_some() {
             debug_assert!(self.mid_turn_open(), "a prompt sent into a closed turn");
-            self.end_turn(StopReason::EndTurn, TurnEnd::Superseded, now_ms, out);
+            self.end_turn(StopReason::Superseded, TurnEnd::Superseded, now_ms, out);
         }
         let turn = self.state.next_turn;
         self.state.next_turn += 1;
@@ -3490,7 +3490,7 @@ impl AcpDriver {
     /// Whether a prompt may go to the agent while the open turn runs: the
     /// agent takes one mid-turn (the session's meta says so), a turn is open,
     /// no cancel was sent on it (the agent answers a cancel promptly, and the
-    /// turn must end as cancelled, never as finished), and neither a
+    /// turn must end as cancelled, never as superseded), and neither a
     /// permission request nor a form waits on the user, who is asked first
     /// (nobody has checked what an agent does with a prompt during one, and
     /// ending the turn would withdraw the form unanswered). An uncertain
@@ -3592,9 +3592,11 @@ impl AcpDriver {
         out.event(DirectAgentOutput::TurnFinished {
             turn: turn.turn,
             stop_reason,
-            // The real end could have fallen in the gap. This includes
-            // a local cancel or a new prompt superseding the turn.
-            finished_at_ms: out.event_time.filter(|_| !turn.uncertain),
+            // The real end could have fallen in the gap. This includes a local cancel.
+            // A superseded turn never has a finish time (R-MG4R6).
+            finished_at_ms: out
+                .event_time
+                .filter(|_| !turn.uncertain && how != TurnEnd::Superseded),
         });
         if how == TurnEnd::Over {
             self.send_queued(now_ms, out);

@@ -424,6 +424,10 @@ cited rule; nothing here is a current rule.
 
 ## Direct-agent timing
 
+- 2026-12-26 (R-S4ME6) A prompt during a turn ends the open turn as `superseded` with no finish time, where it ended as
+  `end_turn`. From the TODO "Report overtaken turns truthfully in the chat view" and plan
+  `chat-malformed-requests-and-transcript`.
+
 - 2026-12-21 (R-AE47K, R-2G0T3, R-ZE9PQ): Format 5 keeps the time a pending permission request arrived even if
   transcript trimming removed the request. Optional times give way before exact requests at the byte limit. Tool starts
   stay in the bounded transcript. Formats 1–4 could record reconnect as the end of a turn, so adoption discards their

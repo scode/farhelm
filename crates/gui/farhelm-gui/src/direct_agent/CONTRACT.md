@@ -76,7 +76,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
   group of a split or cut-start turn (keeping counts or `Thinking details` when duration is unknown or thought-only is
   no longer current, `N unfinished` when a call remains open without lost continuity, and `partial` on a cut leading
-  segment), with narrow-width degradation (total -> ellipsize -> `N failed`). Inside an open work group, group
+  segment), with narrow-width degradation (total -> ellipsize -> `N failed`); an overtaken (`Superseded`) turn leaves no
+  completion row, keeps counts (or `Thinking details`) with no duration, keeps still-running carried calls active rather
+  than adding `N unfinished`, and updates them in place live and across reconnects. Inside an open work group, group
   consecutive successful reads and searches (manually opened calls break the group, R-W4Y0S); start running and
   completed drawers (including commands, edits, and generic tools) closed and start confirmed failures, documented
   nonzero exits, user-rejected tools (both commands and non-command tools), and cancelled commands open (with refusal
@@ -566,10 +568,11 @@ count even if the harness reports that it failed.
 Settle on the end that names the running turn, never on the first text or on silence. One group that holds all of the
 turn's work and that no cut touched then reads `Worked for 48s`. If something divided the work, or the turn's start is
 cut away, each group keeps its own counts and failures and the last one adds `Turn 48s`. Without a time that surely
-belongs to the turn (R-3WY57), or when the turn didn't end normally, the counts stay as they are and any explicit stop
-row says how it ended. A call still open at a normal end adds `N unfinished` until it finishes or the agent is gone,
-unless output may have been lost. A first group whose beginning is cut away says `partial`. Work outside any known turn
-gets no time.
+belongs to the turn (R-3WY57), or when the turn didn't end normally, the counts stay as they are; an overtaken
+(`Superseded`) turn draws no stop row, adds no `N unfinished`, keeps still-running carried calls active, and updates
+their rows in place live and across reconnects, while any other abnormal stop row says how the turn ended. A call still
+open at a normal end adds `N unfinished` until it finishes or the agent is gone, unless output may have been lost. A
+first group whose beginning is cut away says `partial`. Work outside any known turn gets no time.
 
 In a pane too narrow for all of it, first replace several counts with one (`21 calls`), then cut that label with `…`,
 then shorten the failures to `N failed`, and last cut what follows them (`N unfinished`, `Turn 48s`). The accessible
@@ -701,15 +704,16 @@ per draw (R-SAQ39, R-Y3VKS).
 Show elapsed turn time beside the activity line's status and freeze it on the turn's work, as above. A normal end leaves
 a row of its own only when the turn has neither work nor a reply to show: a quiet `Turn complete`, with the time if it
 is known. A turn that lost output or whose start is cut away gets none, since what is missing may be what it did. Nor
-does one that a prompt follows directly, since the agent may still be working on what the turn was about (R-P2FZ3). A
-refusal of this viewer's own input between the two doesn't count, since it is gone after a reattach. A cancelled,
-refused, limited or failed turn always leaves one, in its own words and color. A turn's start draws no row, so it never
-counts as a new line (R-Q76YA). Show each tool's time on its drawer, including inside an expanded exploration group,
-which has no timer. The ask bar shows `waiting` with the time since the request and the one-line answer or withdrawal
-shows `waited` with the frozen duration. Use R-3WY57's compact spans on work groups and `Turn complete`, its unpadded
-units for both times on the activity line, and `m:ss` or `h:mm:ss` everywhere else. Apply R-3WY57's omissions for
-unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim matters only if it costs a
-needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
+does one that a prompt follows directly, so pre-upgrade saved transcripts where overtaken turns were recorded as normal
+ends stay quiet too (R-P2FZ3). An overtaken (`Superseded`) turn leaves no completion row. A refusal of this viewer's own
+input between the two doesn't count, since it is gone after a reattach. A cancelled, refused, limited or failed turn
+always leaves one, in its own words and color. A turn's start draws no row, so it never counts as a new line (R-Q76YA).
+Show each tool's time on its drawer, including inside an expanded exploration group, which has no timer. The ask bar
+shows `waiting` with the time since the request and the one-line answer or withdrawal shows `waited` with the frozen
+duration. Use R-3WY57's compact spans on work groups and `Turn complete`, its unpadded units for both times on the
+activity line, and `m:ss` or `h:mm:ss` everywhere else. Apply R-3WY57's omissions for unavailable times, backwards
+endpoints, lost continuity and calls first seen complete. A trim matters only if it costs a needed observation. Ticks
+leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
 listening dictation's included, R-EF4P7) and while a pending change or a stop waits to show or to change its line,
@@ -788,6 +792,8 @@ test:transcript/work.rs::a_call_counts_once_where_it_first_shows,
 test:transcript/work.rs::a_rejected_call_is_no_failure,
 test:transcript/work.rs::only_a_turn_with_neither_work_nor_reply_ends_empty,
 test:transcript/work.rs::a_prompt_takes_the_row_of_an_empty_turn_right_before_it,
+test:transcript/work.rs::supersession_adds_no_row_or_duration,
+test:transcript/work.rs::superseded_work_keeps_its_live_tools_across_reattach,
 test:transcript/work.rs::lost_output_takes_the_turns_time_and_the_thinking_with_it,
 test:transcript.rs::a_refusal_leaves_an_arriving_reply_whole,
 test:transcript.rs::a_refusal_leaves_an_arriving_thought_whole,

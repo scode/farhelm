@@ -434,11 +434,13 @@ pub enum DirectAgentOutput {
     /// Lost output makes this turn's elapsed time unreliable through its end, even if no gap row survives.
     /// Live only. Reattaching viewers get [`ActiveTurn::uncertain`] instead.
     TurnUncertain { turn: u64 },
-    /// The agent finished a turn and waits for the next prompt.
+    /// A turn ended. The agent waits for the next prompt, unless a newer prompt ended this turn
+    /// ([`StopReason::Superseded`], R-S4ME6).
     TurnFinished {
         turn: u64,
         stop_reason: StopReason,
-        /// Absent after lost continuity or a synthetic close so replay cannot revive a duration.
+        /// Absent on supersession, after lost continuity or on a synthetic close so replay cannot revive a
+        /// duration the supervisor never measured (R-MG4R6).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at_ms: Option<u64>,
     },
@@ -965,12 +967,14 @@ pub enum PermissionOutcome {
     Cancelled,
 }
 
-/// Why the agent ended a turn.
+/// Why a turn ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
     /// The agent finished its reply.
     EndTurn,
+    /// The supervisor ended this turn to send a newer prompt. Its tools can still be running (R-S4ME6).
+    Superseded,
     /// The model hit its output limit.
     MaxTokens,
     /// The agent hit its own limit on requests in one turn.

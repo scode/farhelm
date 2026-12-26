@@ -1104,7 +1104,7 @@ async fn agent_restart_keeps_the_choices_but_new_sessions_use_the_launch() {
 /// Spec (R-D4659, R-S4ME6):
 /// Antigravity's session says it takes a prompt mid-turn; a viewer's prompt
 /// during a turn that a running command holds open goes to the agent at
-/// once: the open turn ends as finished right before the prompt and its
+/// once: the open turn ends as superseded right before the prompt and its
 /// new turn, the command is never reported cancelled and completes under
 /// the new turn, and no cancel is sent. A prompt another agent delivers
 /// during a turn goes at once the same way. Each open turn is held on an
@@ -1179,11 +1179,11 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
                 live[prompt - 1],
                 DirectAgentOutput::TurnFinished {
                     turn: 1,
-                    stop_reason: StopReason::EndTurn,
-                    ..
+                    stop_reason: StopReason::Superseded,
+                    finished_at_ms: None,
                 }
             ),
-        "the open turn ends as finished right before the prompt: {live:?}"
+        "the open turn ends as superseded right before the prompt: {live:?}"
     );
     assert!(
         matches!(
@@ -1247,8 +1247,8 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
             event,
             DirectAgentOutput::TurnFinished {
                 turn: 3,
-                stop_reason: StopReason::EndTurn,
-                ..
+                stop_reason: StopReason::Superseded,
+                finished_at_ms: None,
             }
         )),
         "{live:?}"
@@ -1329,8 +1329,8 @@ async fn cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried() {
             event,
             DirectAgentOutput::TurnFinished {
                 turn: 1,
-                stop_reason: StopReason::EndTurn,
-                ..
+                stop_reason: StopReason::Superseded,
+                finished_at_ms: None,
             }
         )),
         "the first turn was superseded: {live:?}"
