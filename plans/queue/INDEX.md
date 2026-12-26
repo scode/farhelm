@@ -8,7 +8,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 419695] `recent-agent-views.md` — Keep the five most recently visited Farhelm conversations attached so switching back skips replay. (after `keep-typed-messages.md`)
 - [complete] `ignore-remote-shell-startup-banners.md` — Ignore ordinary remote shell startup banners and explain remaining startup noise cleanly.
 - [complete] `tensorlake-snapshot-and-setup-follow-ups.md` — Tensorlake snapshot deletion coordination, recipe read narrowing, and unfinished sandbox wording.
-- [in-flight 8eceb4] `container-host-and-lifecycle-follow-ups.md` — Container host identity, template disabling, deletion guards, and build status follow-ups.
+- [complete] `container-host-and-lifecycle-follow-ups.md` — Container host identity, template disabling, deletion guards, and build status follow-ups.
 - [complete] `config-transfer-follow-ups.md` — Config export/import quit cleanup, identity-conflict refusal persistence, and Settings card outcomes.
 - [complete] `file-transfer-errors-and-banners.md` — File download/upload errors, neutral completion banner, upload strip controls, and remote copy notices.
 - [pending] `active-downloads-list.md` — Compact active-downloads list with progress, Cancel, and unseen finished results. (after `file-transfer-errors-and-banners.md`)
