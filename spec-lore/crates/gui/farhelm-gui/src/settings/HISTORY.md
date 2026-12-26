@@ -36,5 +36,9 @@ retired: R-EDHH3
 - 2026-12-24 (R-6EQWQ): the maintainer decided that a refused page Save does not change the page once the user has done
   something else, that its error stays on its own page, and that marking the page in the list is optional. The plan made
   the mark and the stopped close part of the rule for a form that keeps no draft, since nothing else would show the
-  failure there. Source: triage outcome `refused-page-save-steals-page-and-focus.md`, plan
-  `settings-pages-keep-edits`.
+  failure there. Source: triage outcome `refused-page-save-steals-page-and-focus.md`, plan `settings-pages-keep-edits`.
+- 2026-12-24 (R-6Z0H7): a key form hides its result once the other form changes the saved key, by a count kept with each
+  result. Triage recorded this without asking, from the maintainer's decision of 2026-11-24 to close or invalidate a
+  result whose key changed. The rule had also named test discovery revisions, which do not exist: the account counts key
+  changes and answers, and a Test moves neither. Source: triage outcome `key-form-keeps-outcome-of-replaced-key.md`,
+  plan `settings-pages-keep-edits`.

@@ -126,7 +126,7 @@ pub(super) struct TensorlakeAccount {
     unreadable: Option<HostText>,
     /// How many Saves and Clears of the key either form has had done in this opening. A replaced key can make a list
     /// read with the old one wrong even while a key stays saved, so the list of Sandboxes not on this helm reads again
-    /// when this moves ([`super::tensorlake_sandboxes`]).
+    /// when this moves ([`super::tensorlake_sandboxes`]). A form hides an outcome from before it moved.
     key_saves: u64,
     /// How many answers the account has had in this opening: a read's, done or failed, or a done save's. The SSH key
     /// group tells an answer that came after a refused Create SSH key from earlier ones by it
@@ -381,8 +381,9 @@ pub(super) struct TensorlakeKey {
     /// How the last Save, Clear or Test went, with the typed key it applies to: the one sent, kept or tested, or the
     /// empty field a done Save or Clear leaves. Shown while the draft still holds that key
     /// ([`TensorlakeKey::outcome`]), so an edit makes it stale, as the old form's `oninput` cleared it; replaced by the
-    /// next Save, Clear or Test.
-    outcome: Option<(Result<SharedString, HostText>, String)>,
+    /// next Save, Clear or Test. The number is the account's count of key changes when the outcome arrived: once a Save
+    /// or Clear in the other form moves the count, the outcome is hidden, since it came before that change.
+    outcome: Option<(Result<SharedString, HostText>, String, u64)>,
     /// Whether the last Save or Clear sent nothing because another Settings save held the key.
     refused: Refused,
     /// The window the form is drawn in, where a done Save or Clear empties the field.
@@ -440,12 +441,20 @@ impl TensorlakeKey {
         )
     }
 
-    /// The outcome to show: the last one, while the draft still holds the key it applies to.
-    fn outcome(&self) -> Option<&Result<SharedString, HostText>> {
+    /// The outcome to show: the last one, while the draft still holds the key it applies to and the saved key has not
+    /// changed since.
+    fn outcome(&self, cx: &App) -> Option<&Result<SharedString, HostText>> {
+        let key_saves = self.account.read(cx).key_saves();
         self.outcome
             .as_ref()
-            .filter(|(_, typed)| typed == self.key.draft().value())
-            .map(|(outcome, _)| outcome)
+            .filter(|(_, typed, at)| typed == self.key.draft().value() && *at == key_saves)
+            .map(|(outcome, ..)| outcome)
+    }
+
+    /// Keep `outcome` as the last one, shown while the field still holds `typed`. A done Save or Clear first
+    /// has the account count its change ([`TensorlakeAccount::key_saved`]), or its own count would retire it at once.
+    fn record(&mut self, outcome: Result<SharedString, HostText>, typed: String, cx: &App) {
+        self.outcome = Some((outcome, typed, self.account.read(cx).key_saves()));
     }
 
     /// Empty the key field after a done Save or Clear, as the old form did, so the key is neither shown nor sent again.
@@ -647,7 +656,7 @@ impl TensorlakeKey {
             Ok(check) if check.unconfirmed.is_empty() => self.save_checked(&key, window, cx),
             Ok(check) => self.ask(key, &check.unconfirmed, mark, window, cx),
             Err(reason) => {
-                self.outcome = Some((Err(reason), key));
+                self.record(Err(reason), key, cx);
                 self.set_check(KeyCheckStep::None, cx);
                 self.save_receipt.finish(false, cx);
             }
@@ -725,15 +734,15 @@ impl TensorlakeKey {
                 form.finished(cx);
                 match &settled.outcome {
                     Outcome::Done(body) => {
-                        form.outcome = Some((Ok("API key saved".into()), String::new()));
                         let body = body.clone();
                         form.account
                             .update(cx, |account, cx| account.key_saved(body, cx));
+                        form.record(Ok("API key saved".into()), String::new(), cx);
                         form.empty_later(cx);
                     }
                     Outcome::Refused(refusal) => {
                         let typed = form.key.draft().value().clone();
-                        form.outcome = Some((Err(refusal.words.clone()), typed));
+                        form.record(Err(refusal.words.clone()), typed, cx);
                     }
                     Outcome::Accepted(_) => {}
                 }
@@ -770,20 +779,20 @@ impl TensorlakeKey {
                     form.finished(cx);
                     match outcome {
                         Outcome::Done(body) => {
-                            form.outcome = Some((Ok("API key cleared".into()), String::new()));
                             form.account
                                 .update(cx, |account, cx| account.key_saved(body, cx));
+                            form.record(Ok("API key cleared".into()), String::new(), cx);
                             form.empty_later(cx);
                         }
                         Outcome::Refused(refusal) => {
                             let typed = form.key.draft().value().clone();
-                            form.outcome = Some((Err(refusal.words), typed));
+                            form.record(Err(refusal.words), typed, cx);
                         }
                         Outcome::Accepted(_) => {}
                     }
                     form.hold(cx);
                     // After `empty_later`, so a waiting close sees the field emptied.
-                    let refused = matches!(form.outcome, Some((Err(_), _)));
+                    let refused = matches!(form.outcome, Some((Err(_), ..)));
                     form.save_receipt.settled_other(refused, cx);
                 });
             })
@@ -836,9 +845,9 @@ impl TensorlakeKey {
                 let _ = form.update(cx, |form, cx| {
                     form.finished(cx);
                     let typed = form.key.draft().value().clone();
-                    form.outcome = Some((result.map(|result| test_message(result).into()), typed));
+                    form.record(result.map(|result| test_message(result).into()), typed, cx);
                     form.hold(cx);
-                    let failed = matches!(form.outcome, Some((Err(_), _)));
+                    let failed = matches!(form.outcome, Some((Err(_), ..)));
                     form.save_receipt.settled_other(failed, cx);
                 });
             },
@@ -931,7 +940,7 @@ impl Render for TensorlakeKey {
             }
         });
 
-        let outcome = self.outcome().map(|outcome| match outcome {
+        let outcome = self.outcome(cx).map(|outcome| match outcome {
             Ok(words) => choices::outcome_line(
                 format!("{ID}-outcome"),
                 Role::Status,

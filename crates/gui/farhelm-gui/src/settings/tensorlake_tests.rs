@@ -315,6 +315,53 @@ fn a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key(
     assert_eq!(body, json!({ "api_key": "fictional-key-typed-here" }));
 }
 
+/// Answer every command sent since the last call, each of which must be for `path`, with `body`.
+fn answer_all(helm: &mut FakeHelm, cx: &mut VisualTestContext, path: &str, body: Value) {
+    for command in sent(helm) {
+        assert_eq!(command.path, path);
+        helm.reply(command.id, 200, Some(body.clone()));
+    }
+    settle(cx);
+}
+
+/// R-6Z0H7: "The key works." must not stay beside a key saved since, or beside no key. Specified: a Test in Tensorlake's
+/// form shows its result; a Save, then after another Test a Clear, done in Credentials' form shows its own result there
+/// and leaves none in Tensorlake's form.
+#[gpui::test]
+fn a_key_changed_in_the_other_form_retires_a_tests_result(cx: &mut TestAppContext) {
+    let outcome = |cx: &mut VisualTestContext| label_of(cx, "tensorlake-key-outcome");
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_a_saved_key(&mut helm, cx);
+    for (clear, own) in [(false, "API key saved"), (true, "API key cleared")] {
+        press(cx, "tensorlake-key-test");
+        answer_all(
+            &mut helm,
+            cx,
+            "/api/tensorlake/test",
+            json!({ "sandboxes": 1 }),
+        );
+        let works = "The key works. It can see 1 sandbox.";
+        assert_eq!(outcome(cx).as_deref(), Some(works));
+        click_section(cx, Section::Credentials);
+        answer_all(&mut helm, cx, "/api/credentials", json!([]));
+        if clear {
+            press(cx, "tensorlake-key-clear");
+        } else {
+            fill(cx, "tensorlake-key", "fictional-replacement");
+            click(cx, super::tests::CREDENTIALS_SAVE);
+            pass_key_check(&mut helm, cx);
+        }
+        let (change, _) = one_account_save(&mut helm);
+        helm.reply(change, 200, Some(account(!clear, false)));
+        settle(cx);
+        assert_eq!(outcome(cx).as_deref(), Some(own), "the form's own result");
+        let none = super::tensorlake_sandbox_tests::leftover_list(&[], &[]);
+        answer_all(&mut helm, cx, "/api/tensorlake/orphans", none);
+        click_section(cx, Section::Tensorlake);
+        assert_eq!(outcome(cx), None, "the tested key is no longer saved");
+    }
+}
+
 /// The two key fields write one account. A close Save cannot choose between different replacement drafts.
 #[gpui::test]
 fn closing_with_two_different_key_drafts_never_chooses_one(cx: &mut TestAppContext) {

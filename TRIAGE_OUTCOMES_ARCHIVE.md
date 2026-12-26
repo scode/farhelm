@@ -78475,3 +78475,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vkumuunruutk`, bookmark
   `plan/settings-pages-keep-edits/05-refused-save-stays-put`,
   [#6547](https://github.com/scode/farhelm/pull/6547/changes).
+
+## key-form-keeps-outcome-of-replaced-key.md
+
+- Outcome: `fix code`
+- Assessment: You test your Tensorlake key in Settings and see the result. The key is then replaced from the other place
+  that edits it, and the first form still shows the old key's result as if it were about the new one. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. settings/tensorlake_key.rs, outcome(), compares only the
+  form's own typed text. Its watcher on the account updates the placeholder and nothing else. The account already counts
+  saved keys (key_saved, :216), and the sandbox list uses that count to drop its own state. Bucket: `other`. other is
+  right: a stale result, no key is exposed or lost. What settles it: 2026-11-24 decision "Close or invalidate them",
+  with the completion criterion 'A confirmation or kept state whose subject is gone (host removed, listing emptied,
+  account key changed) closes or is invalidated.' R-6Z0H7 forbids only sharing an outcome between the forms.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Remember the count of saved keys with each result and hide the result when it changes. A form's
+  own save must record the count after its own change. About 45 lines, tests included. Size gate: if the diff goes over
+  about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
+  fragment), execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `sutorrvymuqr`, bookmark
+  `plan/settings-pages-keep-edits/06-key-outcome`,
+  [#6548](https://github.com/scode/farhelm/pull/6548/changes).
