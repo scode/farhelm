@@ -23,9 +23,11 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 
 **Window geometry**
 
-- R-PQG7D: The desktop app restores its last ordinary window rectangle and maximized state only when it fits a connected
-  display; otherwise it opens at a safe centered size.
-- R-81K6B: On macOS a maximized window first appears zoomed, and Zoom returns it to its remembered ordinary frame.
+- R-PQG7D: The desktop app restores its last ordinary window rectangle only when it fits a connected display, and
+  otherwise uses a safe centered size. A window closed maximized reopens maximized either way, unless the saved record
+  is unusable.
+- R-81K6B: On macOS a maximized window first appears zoomed, and Zoom returns it to the ordinary frame behind it: the
+  remembered one, or the safe size when that no longer fits (R-PQG7D).
 - R-4DY53: On Wayland Farhelm keeps a usable saved size and the maximized state but leaves placement to the compositor.
 - R-63YFC: Native fullscreen is not persisted across launches.
 - R-A373P: The desktop window cannot be made smaller than 720 by 560 logical pixels.
@@ -243,8 +245,14 @@ enforced_by: test:crates/farhelm-desktop/src/lib.rs::a_linux_launch_without_wayl
 ### R-PQG7D: Restoring the window
 
 The app remembers its last ordinary window rectangle and whether it was maximized when it closed. On the next launch it
-restores that rectangle only when it fits on a currently connected display; otherwise it opens at a safe size centered
-on a current display.
+restores that rectangle only when it fits on a currently connected display; otherwise it uses a safe size centered on a
+current display.
+
+A window that was maximized when it closed reopens maximized in both cases, with that rectangle or the safe size behind
+it for when the user restores the window. If the app can't use the saved record at all, the window opens at the safe
+size and not maximized.
+
+Why that is accepted on a smaller display: it does no harm, and one click changes it.
 
 enforced_by:
 test:crates/farhelm-desktop/src/window_state.rs::the_placement_restores_a_fitting_frame_and_falls_back_otherwise,

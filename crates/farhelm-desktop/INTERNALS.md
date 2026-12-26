@@ -366,7 +366,7 @@ test:src/window_state.rs::wayland_centers_size_without_saved_position
 
 ### R-6M63Z: Fullscreen and a restored maximized window
 
-Beyond R-81K6B (a maximized window first appears zoomed, and Zoom returns it to its remembered ordinary frame): until a
+Beyond R-81K6B (a maximized window first appears zoomed, and Zoom returns it to the ordinary frame behind it): until a
 window restored maximized reports itself maximized, its reports are not saved.
 
 enforced_by: test:src/window_state.rs::maximize_keeps_the_ordinary_frame_and_fullscreen_is_not_saved,
