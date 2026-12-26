@@ -123,3 +123,161 @@ automated runs.
   chosen, and it is now spoken like the others and covered by the same test.
 - The wording review found one thing, the order of a host row's name, which is fixed. Everything else was clean. It ran
   before the move, which changed no words that users see.
+
+### Landing
+
+#### What else landed
+
+Six plans landed together in this round.
+
+- Before this one: `recipes-and-containers-settings` (#6683 to #6690).
+- After it: `screen-readers-reach-controls` (#6651 to #6659); `launcher-finds-agents-and-models` (#6649, #6650, #6682,
+  #6704, #6705, #6707, #6710 and #6711); `replies-match-session-changes` (#6712 to #6720);
+  `agent-commands-answer-cleanly` (#6698 to #6703).
+
+Two of the other plans meet this one:
+
+- `screen-readers-reach-controls` lands right after it and changes how waiting buttons are named for a screen reader.
+  This plan's "Sign in unavailable: wait for the pending launch to finish" becomes "Sign in: wait for the pending launch
+  to finish", because the system or Farhelm already adds that the button is unavailable. That plan also lets the
+  keyboard scroll the launcher's messages, among them the reason for a refused launch that this plan reads out.
+- `launcher-finds-agents-and-models` adds reasons for a launch that didn't start. They use the message that this plan
+  reads out, so they are spoken too.
+
+Main had gained all fifteen plans of the round before this one (#6540 to #6695, with gaps), and 17 test PRs of the round
+before that one. Several of them had changed the same places, so I joined five PRs by hand (#6660, #6662, #6665, #6666
+and #6670). What matters to you comes from `host-setup-questions-hold`:
+
+- Its new window notices are spoken now, like the older ones. They are about a host setup or an Update all that didn't
+  start, a refused host command, and a question about a host that stays open.
+- It already greyed **Sign in** while a session starts. This plan's check covers that and more, so only this plan's is
+  left. One of main's tests became superfluous, and I removed it. Two tests of this plan cover the same.
+
+While I checked the round, you merged two more fixes in the app. #6734 ignores the later clicks of a double-click on
+permission requests, forms and approval cards. #6739 puts the warning at the top of the question about importing
+settings. Neither touches what this plan changes. The rest that main gained is one small correction to a message, one
+test fix, and bookkeeping.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. One more read all six plans against each other and against what main gained, partly in samples. They worked by
+reading, before #6734 and #6739 came in. I read those two against the round myself. They found no broken rule and one
+small bug, which is not new. It is under Leftovers. Nothing needs a decision from you.
+
+They asked for corrections to texts, which I made in #6670: two sentences in the rule on Sign in, one entry in the
+history of the rules, and the description of the PR. The rule now says that Sign in waits only for launches from this
+window, not for one that an agent starts. The report says only "while a session launches". The entry for the release no
+longer repeats that Sign in waits for a launch, because main's entry says that already. These corrections change no
+behavior, so I checked them myself and did not ask for another review. No words on screen changed at landing, so the
+wording review was not repeated.
+
+#### What changed in the report
+
+- **"Retry in a host's menu still looks available during a launch"** is settled. Main greys it and says why. The rest of
+  that follow-up is done too: there is one version of Sign in's reason, and the new notices are spoken.
+- **What is new about Sign in** is less than the report says. Main already made it wait for a launch. This plan adds the
+  wait for another request on that host, and for a check that is between two of its own sign-in questions.
+- "Three written rules say slightly more than the plan had": two do. Main's own text already named Retry and Take over.
+- "The move itself changed one thing in the code" was true of the executor's own move. The landing's rebase changed
+  more, as said above.
+- The PRs are no longer drafts. The test results in the report are from before the landing's rebase onto a newer main,
+  also those it calls "final". The results below are from after it.
+
+#### Leftovers
+
+Three of the executor's four follow-ups still stand, with the reasons given in the report: a refused file beside the
+prompt is not spoken, other status messages stay silent, and the system's error text about a microphone is joined
+without the marker for right-to-left text. Nobody has tried any of this with a real screen reader.
+
+From the landing's reviewers:
+
+- **A failed microphone can go unnoticed when an older recording waits.** The report says that the bar then shows only
+  the older recording. It doesn't say what that means. If the microphone fails while you dictate again, the sign that
+  Farhelm is listening goes away and the older recording's bar comes back, now with "1 of 2 recordings". Nothing says
+  that the microphone failed, and a screen reader says nothing at all, so someone who can't see the screen may talk on.
+  The entry for the release says that a microphone error is read out, and doesn't mention this exception. This was so
+  before. I left it because it needs new words, such as "Another recording stopped and was kept". It is recorded only
+  here, and I recommend a small task for it.
+- **One sentence about a required update stands twice in the code,** with different punctuation. The plan wanted it
+  once. Tests check both, so I left it.
+
+#### Checks
+
+Checks run now, on the six plans of this round together. What lands is the content of commit 581f6aec, which includes
+#6734 and #6739. Merging gives the commits new ids. A few runs are from earlier states of the round, and each says so.
+Between those states and 581f6aec, the landing changed only tests, comments, the text of rules, a release entry and
+review records. The only other difference is #6734, #6739 and a TODO entry from main. Both of these PRs change only the
+app. #6741 reached main while this round was landing and is not in 581f6aec. It changes only an explanation in
+`vendor/README.md`, next to one that `screen-readers-hear-changes` adds, so I rebased the plans that were still to land
+and kept both texts. What lands otherwise equals 581f6aec. After that rebase I repeated only the checks that read the
+documentation, and they passed.
+
+On the test worker (Linux on arm64):
+
+- On 581f6aec: all unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 6277 passed, and
+  the 19 others are ignored by design (run 16b1f8bc-52a9-4768-8463-b4b42adf1d0a).
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+- On an earlier state, 9c6722f2: the two suites that drive the real app,
+  `scripts/test-worker/test-worker.sh gui smoke lifecycle`. Of 49 steps in the first, 48 passed, and the one that pastes
+  is always skipped on Linux (run ca8e533b-a334-4799-9f7b-49e21540c289). Every step of the second passed (run
+  77df37e3-720b-4946-a460-3254976e628e).
+- On an earlier state, 0274a3b7: Farhelm's own tests of the interface toolkit,
+  `cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support` with the test files that
+  `.agents/validation.md` lists; all passed (run c72167ce-c649-4714-b044-3162b98dc9cd). The toolkit has not changed
+  since.
+
+Two earlier runs of the app's tests, while I fitted the plans to main, failed: 5 of 6274 tests (run
+b68987b9-7795-43fe-986b-eb5399ac1d86), then one (run 582861ab-1900-439c-a1a2-a13c6b5af790). These tests, some from main
+and some from the plans, still expected what one side alone did. I adapted them, and they pass in the run above.
+
+On a rented cloud machine (Linux on x86_64):
+
+- On an earlier state, fa014cc6: all tests except the app's,
+  `cargo nextest run --locked --workspace --exclude farhelm-gui`; 7654 passed, one failed, and the 180 others are
+  ignored by design (run 2630b34c-4530-4b36-b402-10fe82e6406b). The end-to-end tests are among them, also the one that
+  builds a real container image. One of those that passed checked nothing, because it needs zsh and the machine had
+  none.
+- **The one failure is a known fault in a test, not in this round's work.** The test is
+  `a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server`. It looks too early whether tmux has moved its
+  program to a place of its own, and fails before it reaches what it is about. FLAKES.md and TODO.md already describe it
+  with that cause, and no plan of this round changes the test. On the final tree I ran it alone on the same machine, and
+  it passed (run b73f8a20-da23-4c37-a02b-e8039bc9175a).
+
+On a Mac hosted by GitHub, started for this landing because `screen-readers-reach-controls` changes how the interface
+toolkit reports to a screen reader on each system:
+
+- On 581f6aec: the tests of the app, of the desktop program around it, of the terminal's text model and of the key
+  mapping, `cargo nextest run --locked -p farhelm-desktop -p farhelm-gui -p farhelm-grid-model -p farhelm-input-mapping`
+  (run 75456827-84eb-4da1-8d91-26f5a3ce2ca9). It started 6653 tests, left out the 19 that are ignored by design, and
+  ended as a success. GitHub's copy of the log lost lines, the closing summary among them: it shows 5543 of the tests
+  passing and none failing, so for the rest the evidence is the run's own successful result. Also the tests of the
+  interface toolkit's Mac part, `cargo test --locked -p gpui_platform_macos --lib` (run
+  63521959-de1d-4184-b6dc-7410d9c94129): 23 passed, and one is ignored because it needs someone logged in at the Mac.
+  Both are in GitHub's run 51893164635.
+
+On the development machine, all on 581f6aec:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all match (run
+  497ffb48-2eb8-45f3-93b7-e2e9119ca8c7).
+- `python3 -B scripts/test-gui-agent.py`, the tests of the tool with which agents drive the app; 98 of 98 passed (run
+  843c9257-f174-43b9-9ff7-c1598ee7f79d).
+- These passed: `python3 -B scripts/spec-for check` (0 errors, also at each of the round's 51 commits),
+  `cargo fmt --all --check`, `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`, and
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter. Farhelm's patches to the interface toolkit
+  still rebuild the changed files from the originals.
+- `dprint check` (Markdown formatting) on the changed files names only two files that main already had unformatted.
+
+Skipped:
+
+- A real screen reader. An unattended run can't judge what one says.
+- Trying the changes by hand, on Linux or on a Mac. The tests draw the real window in a simulation, and the suites above
+  drive the real app through its basic steps.
+- Real agents. They cost money and need their own request. The tests use stand-ins.
+- A real Tensorlake account. Tests imitate it.
+- The tests of the installer. The round changes nothing that they cover.
+- Repeating the deliberate mistakes with which the plans showed that their new tests can fail. Those runs are from
+  before the rebase. The reviewers judged only by reading that the tests can still fail.
+- The project's own on-demand CI. Landing does not require it. The run on a hosted Mac above was a separate one, made
+  for this landing.
