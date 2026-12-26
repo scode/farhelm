@@ -544,7 +544,7 @@ impl ProvisioningService {
                 .registry()
                 .ensure_not_imported(imports_seen)?;
             anyhow::ensure!(
-                self.store.tensorlake_recipe_row(&recipe).await?.is_some(),
+                self.store.tensorlake_recipe_exists(&recipe).await?,
                 "the recipe was deleted while launching; choose it again"
             );
             self.sync_registry().await
@@ -1129,7 +1129,10 @@ impl ProvisioningService {
                         "This recipe is being deleted. Choose another recipe.",
                     ));
                 }
-                let Some((_, state)) = self.store.tensorlake_recipe_row(&plan.recipe_name).await?
+                let Some(state) = self
+                    .store
+                    .tensorlake_recipe_state(&plan.recipe_name)
+                    .await?
                 else {
                     return Err(refused(
                         "This recipe was deleted while confirmation was open. Choose another recipe.",
@@ -1167,7 +1170,7 @@ impl ProvisioningService {
                     // Deletion may have won while confirmation was open.
                     // Check after insertion: from this point the recipe's
                     // transactional host-use check prevents its deletion.
-                    if self.store.tensorlake_recipe_row(&plan.recipe_name).await?.is_none() {
+                    if !self.store.tensorlake_recipe_exists(&plan.recipe_name).await? {
                         return Err(refused("This recipe was deleted while confirmation was open. Choose another recipe."));
                     }
                     self.sync_registry().await
@@ -1504,9 +1507,9 @@ impl ProvisioningService {
         // its original recovery/install path and its corresponding step list.
         let built = self
             .store
-            .tensorlake_recipe_row(&plan.recipe_name)
+            .tensorlake_recipe_state(&plan.recipe_name)
             .await?
-            .is_some_and(|(_, state)| state.snapshot.is_some());
+            .is_some_and(|state| state.snapshot.is_some());
         self.replace_tensorlake_steps(
             host,
             &steps(
@@ -1524,9 +1527,9 @@ impl ProvisioningService {
             let builds = plan.tensorlake.builds();
             let ready = self
                 .store
-                .tensorlake_recipe_row(&plan.recipe_name)
+                .tensorlake_recipe_state(&plan.recipe_name)
                 .await?
-                .is_some_and(|(_, state)| state.snapshot.is_some())
+                .is_some_and(|state| state.snapshot.is_some())
                 && !builds.is_building(&plan.recipe_name);
             let snapshot = builds
                 .ensure_snapshot(
@@ -1633,9 +1636,9 @@ impl ProvisioningService {
         let builds = plan.tensorlake.builds();
         let built = self
             .store
-            .tensorlake_recipe_row(&plan.recipe_name)
+            .tensorlake_recipe_state(&plan.recipe_name)
             .await?
-            .is_some_and(|(_, state)| state.snapshot.is_some());
+            .is_some_and(|state| state.snapshot.is_some());
         let built_ready = built && !builds.is_building(&plan.recipe_name);
         let mut prepare_visible = needs_snapshot
             && builds

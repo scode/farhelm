@@ -1025,10 +1025,10 @@ impl Podman {
             .iter()
             .filter_map(|row| row.podman.as_ref())
             .any(|binding| host_records_container(binding, &info.id, &info.name));
-        let recipes = self.0.store.tensorlake_recipe_rows().await?;
+        let recipes = self.0.store.tensorlake_recipe_states().await?;
         let recorded_recipe = recipes
             .iter()
-            .any(|(_, _, state)| recipe_records_container(state, &info.id, &info.name));
+            .any(|(_, state)| recipe_records_container(state, &info.id, &info.name));
         let live = info
             .labels
             .get("farhelm.recipe")
@@ -1066,7 +1066,7 @@ impl Podman {
         unanswered: &Unanswered,
     ) -> anyhow::Result<farhelm_proto::environment::ContainerLeftoversView> {
         let rows = self.0.store.list_hosts().await?;
-        let recipes = self.0.store.tensorlake_recipe_rows().await?;
+        let recipes = self.0.store.tensorlake_recipe_states().await?;
         let mut places = std::collections::BTreeSet::new();
         for row in &rows {
             if row.kind.can_host_environments() && self.0.places.runtime_observed(row)? {
@@ -1076,7 +1076,7 @@ impl Podman {
                 places.insert(binding.place_host);
             }
         }
-        for (_, _, state) in &recipes {
+        for (_, state) in &recipes {
             places.extend(
                 state
                     .podman
@@ -1108,7 +1108,7 @@ impl Podman {
         // Discovery can see containers created while the places answer.
         // Read ownership and launch state afterward so a new helper or a
         // session still launching does not appear as a deletion candidate.
-        let recipes = self.0.store.tensorlake_recipe_rows().await?;
+        let recipes = self.0.store.tensorlake_recipe_states().await?;
         let rows = self.0.store.list_hosts().await?;
         let hosts_adding = hosts_adding.await;
         // From the same later read: a container host added while the others
@@ -1129,7 +1129,7 @@ impl Podman {
             'container: for item in owned {
                 if recipes
                     .iter()
-                    .any(|(_, _, state)| recipe_records_container(state, &item.id, &item.name))
+                    .any(|(_, state)| recipe_records_container(state, &item.id, &item.name))
                 {
                     continue;
                 }
@@ -1393,10 +1393,10 @@ impl EnvironmentProvider for Podman {
         // Noted before the recipe is read, so an import that replaces the
         // recipe during the read refuses this Rebuild.
         let imports_seen = self.0.builds.import_generation();
-        let (recipe, _) = self
+        let recipe = self
             .0
             .store
-            .tensorlake_recipe_row(name)
+            .tensorlake_recipe_spec(name)
             .await?
             .context("the recipe no longer exists")?;
         anyhow::ensure!(

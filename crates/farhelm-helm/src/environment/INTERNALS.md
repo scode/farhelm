@@ -63,6 +63,9 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-BHGWH: Existing recipe bases keep their stored spellings `tensorlake_ubuntu`, `image` and `snapshot`.
 - R-9C2HG: Recipes are stored one row per name in `tensorlake_recipes`, the definition in `spec_json` and build
   bookkeeping in `state_json`.
+- R-7Y3AQ: Outside sandbox cleanup and leftover discovery, recipe reads decode only the columns the caller uses. Updates
+  through the shared recipe writer also require a readable definition. A failed fingerprint write leaves the key check's
+  answer intact.
 - R-ZQ3JT: A recipe save writes only `spec_json` and builds write only `state_json`, so an edit racing a build cannot
   drop a billed resource's record.
 - R-99W16: Changing a recipe's base or packages keeps the current snapshot and its ownership record; only a successful
@@ -369,6 +372,19 @@ test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::shared_bases_preserve
 Protected recipe routes store the recipes there. `state_json` holds the helm's snapshot-build bookkeeping.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::migrating_from_v70_adds_the_tensorlake_recipes_table
+
+### R-7Y3AQ: Reading part of a recipe
+
+The recipe list needs both columns and reports a decode error in either (R-W991D). The shared recipe writer decodes both
+columns before updating build state. Forgetting a gone container host removes the place directly from the recorded state
+(R-6MRBP). When an unreadable definition prevents the key check from recording a saved key's fingerprint (R-VT9RJ,
+R-A9HEB), the helm logs the failure and still reports the entries the typed key could not confirm.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_host_template_replaces_a_sandbox_template_below_it,
+test:crates/farhelm-helm/src/tensorlake/tunnels.rs::retries_recover_with_the_original_recipe_until_the_next_connection,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::the_key_check_includes_snapshots_of_an_unreadable_recipe,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::an_unreadable_row_fails_the_listing_with_its_decode_diagnostic,
+review
 
 ### R-ZQ3JT: Separate writers
 

@@ -435,7 +435,7 @@ impl RecipeBuilds {
             "the recipe is being deleted"
         );
         anyhow::ensure!(
-            self.store.tensorlake_recipe_row(name).await?.is_some(),
+            self.store.tensorlake_recipe_exists(name).await?,
             "the recipe no longer exists"
         );
         Ok(guard)
@@ -451,9 +451,9 @@ impl RecipeBuilds {
             !self.registry().deleting.contains(name),
             "the recipe is being deleted"
         );
-        let (_, state) = self
+        let state = self
             .store
-            .tensorlake_recipe_row(name)
+            .tensorlake_recipe_state(name)
             .await?
             .ok_or_else(|| anyhow::anyhow!("the recipe no longer exists"))?;
         let source = state.snapshot.as_ref().map(|snapshot| snapshot.id.as_str());
@@ -842,7 +842,7 @@ impl RecipeBuilds {
             "the recipe is being deleted"
         );
         anyhow::ensure!(
-            self.store.tensorlake_recipe_row(name).await?.is_some(),
+            self.store.tensorlake_recipe_exists(name).await?,
             "the recipe no longer exists"
         );
         Ok(guard)

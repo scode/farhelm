@@ -585,7 +585,111 @@ fn decode_state(name: &str, json: &str) -> anyhow::Result<RecipeState> {
     })
 }
 
+/// Registration and deletion both check for a row by name. Neither needs
+/// to interpret what the recipe would build or what it already owns.
+fn recipe_exists(conn: &Connection, name: &str) -> anyhow::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tensorlake_recipes WHERE name = ?1)",
+        [name],
+        |row| row.get(0),
+    )
+    .context("checking for a Tensorlake recipe")
+}
+
 impl HelmStore {
+    /// Template placement can refer to a recipe that a later template
+    /// overrides. Only the names need to be readable to resolve that stack.
+    pub(crate) async fn tensorlake_recipe_names(&self) -> anyhow::Result<Vec<String>> {
+        self.conn()
+            .call("Tensorlake recipe name read task panicked", |conn| {
+                let mut stmt = conn
+                    .prepare("SELECT name FROM tensorlake_recipes ORDER BY name")
+                    .context("preparing the Tensorlake recipe name read")?;
+                stmt.query_map([], |row| row.get(0))
+                    .context("reading Tensorlake recipe names")?
+                    .collect::<Result<_, _>>()
+                    .context("reading Tensorlake recipe names")
+            })
+            .await
+    }
+
+    /// Recheck that the recipe still exists after locking its source or
+    /// registering a host. Neither check needs to validate the definition.
+    pub(crate) async fn tensorlake_recipe_exists(&self, name: &str) -> anyhow::Result<bool> {
+        let name = name.to_owned();
+        self.conn()
+            .call("Tensorlake recipe lookup task panicked", move |conn| {
+                recipe_exists(conn, &name)
+            })
+            .await
+    }
+
+    /// Settings such as tunnels apply independently of past build results.
+    /// Only a missing row gives `None`. Unreadable settings are an error.
+    pub(crate) async fn tensorlake_recipe_spec(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<Option<Recipe>> {
+        let name = name.to_owned();
+        self.conn()
+            .call("Tensorlake recipe read task panicked", move |conn| {
+                let spec: Option<String> = conn
+                    .query_row(
+                        "SELECT spec_json FROM tensorlake_recipes WHERE name = ?1",
+                        [&name],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .context("reading a Tensorlake recipe")?;
+                spec.map(|json| decode_spec(&name, &json)).transpose()
+            })
+            .await
+    }
+
+    /// Ownership checks need every build record, even when a definition
+    /// can't be read. Never return a partial inventory on a decode error.
+    pub(crate) async fn tensorlake_recipe_states(
+        &self,
+    ) -> anyhow::Result<Vec<(String, RecipeState)>> {
+        self.conn()
+            .call("Tensorlake recipe state read task panicked", |conn| {
+                let mut stmt = conn
+                    .prepare("SELECT name, state_json FROM tensorlake_recipes ORDER BY name")
+                    .context("preparing the Tensorlake build state read")?;
+                let mut rows = stmt.query([]).context("reading Tensorlake build state")?;
+                let mut states = Vec::new();
+                while let Some(row) = rows.next().context("reading Tensorlake build state")? {
+                    let name: String = row.get(0)?;
+                    let state = decode_state(&name, &row.get::<_, String>(1)?)?;
+                    states.push((name, state));
+                }
+                Ok(states)
+            })
+            .await
+    }
+
+    /// Read the recorded resources and progress without consulting the
+    /// current definition. A later build-state write still checks both.
+    pub(crate) async fn tensorlake_recipe_state(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<Option<RecipeState>> {
+        let name = name.to_owned();
+        self.conn()
+            .call("Tensorlake recipe state read task panicked", move |conn| {
+                let state: Option<String> = conn
+                    .query_row(
+                        "SELECT state_json FROM tensorlake_recipes WHERE name = ?1",
+                        [&name],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .context("reading Tensorlake build state")?;
+                state.map(|json| decode_state(&name, &json)).transpose()
+            })
+            .await
+    }
+
     /// Every recipe with its build state, ordered by name.
     pub(crate) async fn tensorlake_recipe_rows(
         &self,
@@ -908,8 +1012,8 @@ fn decode_spec(name: &str, json: &str) -> anyhow::Result<Recipe> {
 
 impl HelmStore {
     /// Every stored recipe's definition, ordered by name, for tests that
-    /// check what a save stored; the routes read definitions and build state
-    /// together through `tensorlake_recipe_rows`.
+    /// check what a save stored. The recipe list also needs build state,
+    /// so it uses `tensorlake_recipe_rows`.
     ///
     /// A row that does not decode is an error, not skipped: names are unique
     /// and immutable, so a recipe missing from the list would keep its name
@@ -1084,11 +1188,7 @@ impl HelmStore {
                 if !users.is_empty() {
                     return Ok(Some(Refusal::InUse(users)));
                 }
-                let exists: bool = conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM tensorlake_recipes WHERE name = ?1)",
-                    [&name],
-                    |row| row.get(0),
-                )?;
+                let exists = recipe_exists(conn, &name)?;
                 Ok((!exists).then_some(Refusal::Missing))
             })
             .await
@@ -1436,8 +1536,8 @@ async fn delete_recipe_owned(
     drop(registration);
     // Read the previous observation after taking admission. A Delete that
     // just finished may have saved it while this request was arriving.
-    let recipe_state = match state.store.tensorlake_recipe_row(&name).await {
-        Ok(Some((_, recipe_state))) => recipe_state,
+    let recipe_state = match state.store.tensorlake_recipe_state(&name).await {
+        Ok(Some(recipe_state)) => recipe_state,
         Ok(None) => return refusal_response(&name, Refusal::Missing),
         Err(error) => return storage_failure("delete the recipe", error),
     };
@@ -1586,6 +1686,25 @@ pub(crate) mod tests_support {
                 .is_ok(),
             "creating {name} on {snapshot_id} must succeed"
         );
+    }
+
+    /// Leave a real recipe in the catalog with a build record this helm
+    /// cannot decode. A lookup that skips unreadable rows would lose its name.
+    pub(crate) async fn break_build_state(store: &HelmStore, name: &str) {
+        let recipe = name.to_owned();
+        store
+            .conn()
+            .call("break the recipe's build record", move |conn| {
+                let changed = conn.execute(
+                    "UPDATE tensorlake_recipes SET state_json = 'null' WHERE name = ?1",
+                    [recipe],
+                )?;
+                assert_eq!(changed, 1);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(store.tensorlake_recipe_state(name).await.is_err());
     }
 
     /// Put `spec` in the stored row of recipe `name` and return what was

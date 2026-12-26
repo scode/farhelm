@@ -120,8 +120,8 @@ impl Tunnels {
         events: Arc<FleetEvents>,
         fake: Option<(Arc<super::e2e::E2eTensorlake>, String)>,
     ) -> Option<TunnelLease> {
-        let definitions = match store.tensorlake_recipe_row(recipe).await {
-            Ok(Some((recipe, _))) => Ok(recipe.tunnels),
+        let definitions = match store.tensorlake_recipe_spec(recipe).await {
+            Ok(Some(recipe)) => Ok(recipe.tunnels),
             Ok(None) => Err("This host's recipe no longer exists"),
             Err(_) => Err("Farhelm could not read this host's recipe"),
         };
@@ -451,10 +451,25 @@ mod tests {
             .unwrap();
     }
 
+    /// A failed recipe read also produces a lease. Wait for the fake to
+    /// accept its tunnels before inspecting the destination on that lease.
+    async fn wait_for_up(view: &mut watch::Receiver<TunnelView>) {
+        let up = matches!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                view.wait_for(|view| view.state == TunnelState::Up),
+            )
+            .await,
+            Ok(Ok(_))
+        );
+        assert!(up, "expected Up, last view: {:?}", view.borrow());
+    }
+
     /// The marked fake pins retry status, the view's connection snapshot and
-    /// next-lease recipe reads. The real-worker tests separately observe
-    /// claimed ports and destination dials across an edit during a retry;
-    /// unchanged view metadata alone cannot establish that wire behavior.
+    /// next-lease recipe reads even if the build record is unreadable.
+    /// The real-worker tests separately observe claimed ports and destination
+    /// dials across an edit during a retry. Unchanged view metadata alone
+    /// cannot establish that wire behavior.
     #[farhelm_testtrace::test]
     async fn retries_recover_with_the_original_recipe_until_the_next_connection() {
         use crate::tensorlake::e2e::E2eTensorlake;
@@ -527,7 +542,7 @@ mod tests {
             .start_tunnels(&row, client, events.clone())
             .await
             .unwrap();
-        let mut view = service.0.tunnels.views.lock().unwrap()[&host].clone();
+        let mut view = service.0.tunnels.subscribe(host).unwrap();
         tokio::time::timeout(Duration::from_secs(5), view.wait_for(|view| matches!(&view.state, TunnelState::Retrying { reason: Some(reason), .. } if reason == "listener refused"))).await.unwrap().unwrap();
         recipe.tunnels[0].port = 9090;
         store
@@ -536,13 +551,7 @@ mod tests {
             .unwrap()
             .unwrap();
         std::fs::write(root.join("config.json"), "{}").unwrap();
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            view.wait_for(|view| view.state == TunnelState::Up),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        wait_for_up(&mut view).await;
         assert_eq!(
             service.tunnel_view(host).unwrap().tunnels[0].port,
             8080,
@@ -550,8 +559,11 @@ mod tests {
         );
         drop(lease);
         assert!(service.tunnel_view(host).is_none());
+        crate::environment::recipes::tests_support::break_build_state(&store, "inference").await;
         let (client, _peer_next) = connected_client().await;
         let next = service.start_tunnels(&row, client, events).await.unwrap();
+        let mut view = service.0.tunnels.subscribe(host).unwrap();
+        wait_for_up(&mut view).await;
         assert_eq!(
             service.tunnel_view(host).unwrap().tunnels[0].port,
             9090,
