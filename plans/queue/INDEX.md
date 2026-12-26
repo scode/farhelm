@@ -28,7 +28,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `grant-reach.md` — Explain where Always allow applies.
 - [pending] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
 - [complete] `settings-consent.md` — Keep explanations separate from consent.
-- [in-flight 0e4743] `interrupt-jobs.md` — Explain which commands Stop can end.
+- [complete] `interrupt-jobs.md` — Explain which commands Stop can end.
 - [complete] `suspend-limits.md` — Explain what survives a host reboot.
 - [complete] `restart-jobs.md` — Explain which jobs Restart can end.
 - [in-flight 926d2b] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
