@@ -2561,6 +2561,11 @@ retired: R-ZP6WB
   or agent do not extend a managed resource's lifetime. This includes accepting that archiving a checkout can break
   linked worktrees and permanent deletion can lose commits stored only in that checkout. The decision applies to other
   managed session resources too. Source: triage outcome `trashed-checkout-breaks-its-git-worktrees.md`.
+- 2026-12-26 (R-Y0FQK): The maintainer confirmed that “Start, and don't ask again on this host” approves the checkout
+  shown with the question. A reconnect could change the folder while the user was reading the question, which names only
+  the host. If the folder changes during a successful save, the host setting stays saved. The launcher reports both the
+  save and the refusal to launch. Source: Q1 of the launch-answers-tell-the-truth review, adopted in the
+  `hold-yolo-to-checkout` plan.
 
 ## Sessions list and session view
 

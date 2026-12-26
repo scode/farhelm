@@ -136,9 +136,12 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   both the one-time answer and Stop asking can survive a wake or a seen reconnect to that same installation.
 - R-W3WBW: "Stop asking" first sets the host to start YOLO sessions without asking, then retries; if the setting fails,
   nothing starts.
-- R-Y0FQK: If the launch changed before a YOLO answer could start it, nothing starts and the launcher, or for plain
-  Replace the session, says why (wording depends on whether the setting was saved; a source that is no longer listed in
-  detail).
+- R-Y0FQK: If the launch changes before a YOLO answer can start it, nothing starts and the launcher, or for plain
+  Replace the session, says why. For a connected checkout, Stop asking waits for a current preview and checks the
+  original folder before saving and again before launching. The launcher saves nothing if the launch has already changed
+  and reports a setting already saved. All three approving answers keep the original checkout folder unless the answer
+  itself starts a wake that offered allocation after wake. A folder change requires review before another launch
+  (disclosure lifetime and unlisted source in detail).
 - R-F8ZQN: An explicit YOLO choice on an agent with a guarded mode also offers launching guarded instead; Restart with
   offers it only when the resulting draft still differs from the stored launch.
 - R-W7PNN: A plain Replace of a saved YOLO agent launch, except one with Custom flags, offers Replace as guarded instead
@@ -683,12 +686,21 @@ the host has saved the setting, it says that the host now starts YOLO sessions w
 or refusal, until the next edit or launch. If saving the setting failed after an edit took the question away, the
 launcher gives that reason in the same place and for as long.
 
+For a connected managed checkout, a different folder from the first request counts as a changed launch for every
+approving answer. Stop asking checks the folder before saving and again before launching, waiting for a pending preview.
+A mismatch at either check asks the user to review the folder and press Launch again. If the setting was saved, leave it
+saved and report that separately from the refusal. A failed save follows R-W3WBW. Only an answer that starts a wake of
+the verified installation from a frame offering allocation after wake may use a newly allocated folder.
+
 An answer to plain Replace's question that starts a session covers only the launch and host that the question showed,
 and the reason appears on the session while Farhelm still shows it
 (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-WCVME). Accepted gap: while the window neither lists the
 session nor has it open, no message says that the setting was saved (R-WCVME).
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_checks_the_folder_before_saving,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_rechecks_the_folder_after_saving,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_says_what_it_saved_when_the_preview_after_its_wake_fails,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::stop_asking_says_what_it_saved_when_the_launch_after_its_wake_is_refused,
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_stale_permanent_answer_does_not_write_after_reconnect,
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_failed_stop_asking_after_an_edit_says_so_in_the_launcher,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_approving_answer_sends_nothing_once_the_source_changed,

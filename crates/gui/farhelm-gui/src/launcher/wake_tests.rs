@@ -15,9 +15,13 @@ use serde_json::json;
 use super::draft::Mode;
 use super::environment_launch_tests::answer_except;
 use super::launch_tests::{command_draft, creates};
-use super::view_tests::{fixture_hosts, launcher_with_hosts, name_of, shown_refusal};
+use super::view_tests::{
+    acme_agent, empty_custom_catalog, fixture_hosts, launcher_over, launcher_with_hosts, name_of,
+    saved_custom_draft, shown_refusal,
+};
 use super::yolo_tests::{refuse_for_yolo, yolo_command_draft};
 use crate::session_list::environment_tests::{changing, connected, suspended_at};
+use crate::session_list::tests::{listing, preferences, session};
 use crate::test_support::{advance, click, label, meta, settle};
 
 const RESUME: &str = "/api/hosts/12/resume";
@@ -237,6 +241,83 @@ fn new_stop_asking_carries_through_wake(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clone_stop_asking_carries_through_wake(cx: &mut TestAppContext) {
     answer_stop_asking_during_suspension(cx, Mode::Clone { source: "a".into() });
+}
+
+/// The launcher can refuse the launch itself once the answer's wake has worked. The host no longer asks before YOLO
+/// launches by then, so the form has to say so beside the refusal (R-Y0FQK). Specified for a custom agent, which is
+/// always YOLO, that is deleted while the host wakes.
+#[gpui::test]
+fn stop_asking_says_what_it_saved_when_the_launch_after_its_wake_is_refused(
+    cx: &mut TestAppContext,
+) {
+    let agent = acme_agent();
+    let mut hosts = fixture_hosts(&[0, 11]);
+    let mut host: HostView = serde_json::from_value(hosts.entries[1].value.clone()).unwrap();
+    host.state = connected_as(&host);
+    hosts.entries[1].value = serde_json::to_value(&host).unwrap();
+    let mut draft = saved_custom_draft();
+    draft.choose_host(host.id, "~".into());
+    draft.edit_folder("/work".into());
+    let mut agents = empty_custom_catalog(farhelm_proto::ui_channel::Availability::Available);
+    agents.meta = meta(&[&agent.id]);
+    agents.entries = vec![KeyedEntry {
+        key: agent.id.clone(),
+        value: serde_json::to_value(&agent).unwrap(),
+    }];
+    let (mut helm, cx) = launcher_over(
+        cx,
+        draft,
+        vec![
+            listing(&["a"], &[session("a")]),
+            hosts,
+            preferences(&[], None),
+            agents,
+        ],
+    );
+    click(cx, "launcher-launch");
+    let sent = wake_commands(&mut helm, cx);
+    let [create] = &sent[..] else {
+        panic!("one create expected, got {sent:?}")
+    };
+    refuse_for_yolo(&mut helm, cx, create.id);
+    push(&mut helm, cx, &mut host, suspended_at(100));
+    click(cx, "prompt-alternative-0");
+    let sent = answer_except(&mut helm, cx, |command| {
+        command.path == RESUME || command.path == "/api/sessions" || command.path == STOP_ASKING
+    });
+    let [write] = &sent[..] else {
+        panic!("only the host setting's write expected before any wake, got {sent:?}")
+    };
+    assert_eq!(write.path, STOP_ASKING);
+    helm.reply(write.id, 200, Some(json!({})));
+    settle(cx);
+    let sent = wake_commands(&mut helm, cx);
+    let [resume] = &sent[..] else {
+        panic!("one Resume expected once the setting saved, got {sent:?}")
+    };
+    assert_eq!(resume.path, RESUME);
+    helm.reply(resume.id, 200, None);
+    settle(cx);
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta(&[]),
+        upsert: Vec::new(),
+        remove: vec![agent.id],
+    });
+    settle(cx);
+    let connection = connected_as(&host);
+    push(&mut helm, cx, &mut host, connection);
+    assert!(
+        wake_commands(&mut helm, cx).is_empty(),
+        "nothing was launched"
+    );
+    let refusal = shown_refusal(cx).expect("the form came back with the reason");
+    assert!(refusal.contains("custom agent"), "{refusal}");
+    assert!(
+        name_of(cx, "launcher-yolo-setting-saved")
+            .is_some_and(|words| words.contains("without asking")),
+        "the saved setting is reported beside the refusal"
+    );
 }
 
 /// Press the permanent answer beside a suspended verified host, change the host with `change` (which returns the

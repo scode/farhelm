@@ -207,15 +207,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and the command line. From plan `agents-start-behind-wrappers`. Plan:
   `plans/queue/restart-and-teardown-follow-ups.md`.
 
-- **Keep launch approval tied to the checkout the user saw.** The question names the host. The folder is in the launcher
-  behind it. Hold **Start, and don't ask again on this host** to the original checkout just like the two one-time
-  answers (R-JKVMN, R-Y0FQK).
-  - Check before saving. If the folder changed, save nothing, launch nothing and ask the user to review it.
-  - Check again before launching. If it changed during the save, say the host setting was saved and stop for review.
-    Keep the exception for a sleeping host whose folder is only allocated on wake.
-
-  From plan `launch-answers-tell-the-truth`. Plan: `plans/queue/hold-yolo-to-checkout.md`.
-
 - **Say when a launch or restart might have gone through.** Carry the distinction between a lost reply after dispatch
   and a definite refusal through to both the launcher and the notification after switching sessions (R-Q8HQG).
   - If **Restart with…** loses the reply, say the agent may already have restarted and to check the session once the

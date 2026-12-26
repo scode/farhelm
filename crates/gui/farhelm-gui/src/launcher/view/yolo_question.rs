@@ -85,9 +85,13 @@ pub struct YoloAsk {
 /// changed" while the one-time answer beside it woke the host and launched (R-M95NG).
 #[derive(Clone, PartialEq)]
 pub(super) enum ShownYoloLaunch {
-    /// A connected host's request, compared whole: its pinned connection (`expected_incarnation`) included, so a
+    /// A non-checkout request, compared whole: its pinned connection (`expected_incarnation`) included, so a
     /// reconnect counts only once a frame has shown it.
     Connected(Rc<Request>),
+    /// A checkout can be between previews when the user answers. Pin the connection
+    /// and draft here. The original path is checked separately, so refreshing a
+    /// configuration revision alone cannot invalidate an otherwise identical launch.
+    Checkout(u64, Rc<crate::launcher::draft::LaunchDraft>),
     /// A verified installation the press would wake first ([`crate::launcher::draft::LaunchDraft::can_wake`]).
     Wake(Rc<ShownWake>),
 }
@@ -200,7 +204,7 @@ impl YoloState {
 }
 
 impl YoloAsk {
-    /// The checkout folder that an answer given once is held to: the refused request's own, even if a reconnect has
+    /// The checkout folder that every approving answer is held to: the refused request's own, even if a reconnect has
     /// made the form show another one beside the open question.
     fn asked_checkout(&self) -> Option<super::YoloCheckout> {
         let shown_wake = self.shown_checkout_wake;
@@ -363,7 +367,16 @@ impl Launcher {
         source: SourceConsent,
         cx: &App,
     ) -> Option<ShownYoloLaunch> {
-        if let Some(request) = self.request(false, source, cx) {
+        let request = self.request(false, source, cx);
+        if request.as_ref().and_then(Request::checkout_path).is_some()
+            || self.waits_only_for_preview(cx)
+        {
+            return Some(ShownYoloLaunch::Checkout(
+                self.chosen_host(cx)?.incarnation,
+                Rc::new(self.draft.clone()),
+            ));
+        }
+        if let Some(request) = request {
             return Some(ShownYoloLaunch::Connected(Rc::new(request)));
         }
         if self.refusal(cx).is_some() {
@@ -413,8 +426,12 @@ impl Launcher {
     /// once an edit retires the question, though the write runs on. Template shortcuts wait only for this, since a
     /// retired question's write can no longer launch and so cannot race a template applied meanwhile.
     pub(in crate::launcher) fn yolo_question_in_flight(&self, cx: &gpui::App) -> bool {
-        self.yolo_inline(cx)
-            .is_some_and(|inline| inline.in_flight(cx))
+        // The inline action also owns the two cancellable preview waits. Neither
+        // has a write outstanding, so a template or Reset can still replace the draft.
+        !self.checking_setting()
+            && self
+                .yolo_inline(cx)
+                .is_some_and(|inline| inline.in_flight(cx))
     }
 }
 
@@ -482,10 +499,9 @@ pub(super) enum YoloSettingResult {
     /// The host saved it. These words say nothing about the launch, so they need the lead ("Not launched." or "Restart
     /// error.") to say that it did not go ahead.
     Saved(HostSentence),
-    /// The host did not save it, and why. The words are the question's own ([`stop_asking_failed`]), which already say
-    /// that nothing was started, so the lead would say it twice, and in Restart with it would call a failed setting a
-    /// restart error.
-    NotSaved(HostSentence),
+    /// Complete on its own. A failed save explains the refusal itself. A successful
+    /// save awaiting a preview cannot yet say whether the session will start.
+    Standalone(HostSentence),
 }
 
 impl YoloSettingResult {
@@ -493,13 +509,13 @@ impl YoloSettingResult {
     pub(super) fn words(&self, lead: &str) -> HostSentence {
         match self {
             YoloSettingResult::Saved(words) => words.clone().prepend_text(format!("{lead} ")),
-            YoloSettingResult::NotSaved(words) => words.clone(),
+            YoloSettingResult::Standalone(words) => words.clone(),
         }
     }
 }
 
-/// The immediate answer refers to the first dispatch. The permanent answer saves a setting and checks its own shown
-/// launch ([`ShownYoloLaunch`]) again before continuing, so it has its own snapshot of the destination.
+/// Plain Replace distinguishes approval for this launch from a saved preference.
+/// In the launcher both approvals are bound to the same refused checkout.
 enum AnswerKind {
     Once,
     Permanent,
@@ -588,7 +604,7 @@ fn write_refused(owner: &Owner, attempt: Attempt, reason: HostSentence, cx: &mut
     if let Some(launcher) = &owner.launcher {
         let _ = launcher.update(cx, |launcher, _| {
             if !launcher.still_asks(&attempt) {
-                launcher.yolo_setting_result = Some(YoloSettingResult::NotSaved(reason.clone()));
+                launcher.report_setting(YoloSettingResult::Standalone(reason.clone()));
             }
         });
     }
@@ -612,7 +628,7 @@ fn stale_launcher_answer(
 ) {
     let _ = launcher.update(cx, |launcher, cx| {
         if setting_saved {
-            launcher.yolo_setting_result = Some(YoloSettingResult::Saved(
+            launcher.report_setting(YoloSettingResult::Saved(
                 HostSentence::new("launcher-yolo-setting-saved-words")
                     .host(&ask.host_name)
                     .text(
@@ -669,13 +685,10 @@ fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
     let (launching, checking, redrawing) = (launcher.clone(), launcher.clone(), launcher.clone());
     let telling = launcher.clone();
     Owner {
-        launch: Rc::new(move |ask, kind, mark, window, cx| {
+        launch: Rc::new(move |ask, _, mark, window, cx| {
             let _ = launching.update(cx, |launcher, cx| {
                 if let Some(target) = ask.target.clone() {
-                    let checkout = match kind {
-                        AnswerKind::Once => ask.asked_checkout(),
-                        AnswerKind::Permanent => None,
-                    };
+                    let checkout = ask.asked_checkout();
                     launcher.submit_or_wait_for_preview(
                         Some(super::YoloAnswer {
                             consent: Some(target),
@@ -779,11 +792,134 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
                 Tier::DangerOutline,
             )),
             move |ask: YoloAsk, attempt: Attempt, window, cx| {
-                stop_asking_then_launch(ask, attempt, owner.clone(), window, cx)
+                Permanent {
+                    ask,
+                    attempt,
+                    owner: owner.clone(),
+                    saved: false,
+                }
+                .resume(Mark::take(cx), window, cx)
             },
         )
         .starts_on_cancel()
         .loud()
+}
+
+/// The permanent answer owns one fallible attempt across both preview checks.
+/// Keep the answer press's mark through every wait, including the settings write.
+pub(super) struct Permanent {
+    ask: YoloAsk,
+    attempt: Attempt,
+    owner: Owner,
+    saved: bool,
+}
+
+impl Permanent {
+    /// A retired preview cannot send anything. Settle the inline action before
+    /// releasing its owner, even if an edit has already removed the question.
+    pub(super) fn cancel(self, cx: &mut App) {
+        self.attempt.succeeded(cx);
+    }
+
+    /// Recheck the original frame before either side effect. A reconnect can
+    /// supply a fresh preview, but never a fresh grant for a different folder.
+    pub(super) fn resume(self, mark: Mark, window: &mut Window, cx: &mut App) {
+        let Self {
+            ask,
+            attempt,
+            owner,
+            saved,
+        } = self;
+        if let Some(path) = ask.checkout_path.as_deref()
+            && let Some(entity) = owner.launcher.as_ref().and_then(WeakEntity::upgrade)
+        {
+            let launcher = entity.read(cx);
+            let live = launcher.still_asks(&attempt)
+                && ask
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| launcher.matches_yolo_target(target, cx));
+            if live && launcher.waits_only_for_preview(cx) && (owner.current)(&ask, &attempt, cx) {
+                entity.update(cx, |launcher, cx| {
+                    if saved {
+                        launcher.setting_saved(&ask);
+                    }
+                    launcher.wait_for_setting_preview(
+                        Box::new(Self {
+                            ask,
+                            attempt,
+                            owner,
+                            saved,
+                        }),
+                        mark,
+                        window,
+                        cx,
+                    )
+                });
+                return;
+            }
+            // The preview may have settled before the write reply. Report the same
+            // reason in either order, including a taken name that advanced the draft
+            // before the next candidate's preview was requested.
+            let advanced = matches!(&ask.shown, Some(ShownYoloLaunch::Checkout(_, draft))
+                if draft.checkout_title() != launcher.draft.checkout_title());
+            let (moved, failure) = match launcher.preview_answer(cx) {
+                Some(Err(words)) => (
+                    false,
+                    Some(HostSentence::new("launcher-checkout-dropped").host(words)),
+                ),
+                Some(Ok(preview)) => (preview.binding.cwd != path, None),
+                None => (false, None),
+            };
+            if live && (advanced || moved || failure.is_some()) {
+                attempt.succeeded(cx);
+                entity.update(cx, |launcher, cx| {
+                    if let Some(reason) = failure {
+                        launcher.wake_refused(reason, cx);
+                    } else {
+                        launcher.checkout_changed(cx);
+                    }
+                    if saved {
+                        launcher.setting_saved(&ask);
+                    }
+                });
+                return;
+            }
+        }
+        if !(owner.current)(&ask, &attempt, cx) {
+            attempt.succeeded(cx);
+            (owner.stale)(&ask, saved, cx);
+        } else if saved {
+            attempt.succeeded(cx);
+            (owner.launch)(&ask, AnswerKind::Permanent, mark, window, cx);
+            // The answer's own wake, or the preview after it, can still fail. The form then comes back with that
+            // refusal and has to say that the host setting was saved too (R-Y0FQK).
+            if let Some(launcher) = owner.launcher.as_ref().and_then(WeakEntity::upgrade)
+                && super::super::launch::wake_holds_launcher(launcher.entity_id(), cx)
+            {
+                launcher.update(cx, |launcher, _| launcher.setting_saved(&ask));
+            }
+        } else {
+            stop_asking_then_launch(ask, attempt, owner, mark, window, cx);
+        }
+    }
+}
+
+impl Launcher {
+    /// A reply can arrive after an edit retired the question. Compare future edits
+    /// to the draft at disclosure, not the earlier one that requested the write.
+    fn report_setting(&mut self, result: YoloSettingResult) {
+        self.yolo_setting_result = Some((Box::new(self.draft.clone()), result));
+    }
+
+    /// Keep the host-wide change visible beside the reason the session did not start.
+    fn setting_saved(&mut self, ask: &YoloAsk) {
+        self.report_setting(YoloSettingResult::Standalone(
+            HostSentence::new("launcher-yolo-setting-saved-words")
+                .host(&ask.host_name)
+                .text(" will now start YOLO sessions without asking."),
+        ));
+    }
 }
 
 /// The permanent answer: set the host to start YOLO sessions without asking (the host settings' own command, on the
@@ -794,15 +930,10 @@ fn stop_asking_then_launch(
     ask: YoloAsk,
     attempt: Attempt,
     owner: Owner,
+    mark: Mark,
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    if !(owner.current)(&ask, &attempt, cx) {
-        // Close a stale answer before it can write the setting or start a launch.
-        attempt.succeeded(cx);
-        (owner.stale)(&ask, false, cx);
-        return;
-    }
     let (Some(operations), Ok(command)) = (
         session::current_operations(cx),
         crate::hosts::start_yolo_without_asking_command(ask.host),
@@ -811,8 +942,6 @@ fn stop_asking_then_launch(
         attempt.failed(stop_asking_failed(&ask.host_name, &reason), cx);
         return;
     };
-    // The answer is the user's press the launch's moved-on check counts from, not the write's reply.
-    let mark = Mark::take(cx);
     let handle = window.window_handle();
     // The attempt settles from the write's reply; a write the store refuses to start settles it at once instead.
     let pending = Rc::new(std::cell::Cell::new(Some(attempt)));
@@ -837,23 +966,15 @@ fn stop_asking_then_launch(
                         write_refused(&on_reply, attempt, reason, cx);
                     }
                     Outcome::Done(_) | Outcome::Accepted(_) => {
-                        // Edits can retire the question. Registry changes can alter the request with the question
-                        // still open. In both cases the write can finish but the old consent cannot start a launch.
-                        let current = (on_reply.current)(&answered, &attempt, cx);
-                        attempt.succeeded(cx);
-                        if current {
-                            let _ = cx.update_window(handle, |_, window, cx| {
-                                (on_reply.launch)(
-                                    &answered,
-                                    AnswerKind::Permanent,
-                                    mark,
-                                    window,
-                                    cx,
-                                )
-                            });
-                        } else {
-                            (on_reply.stale)(&answered, true, cx);
-                        }
+                        let _ = cx.update_window(handle, |_, window, cx| {
+                            Permanent {
+                                ask: answered,
+                                attempt,
+                                owner: on_reply,
+                                saved: true,
+                            }
+                            .resume(mark, window, cx)
+                        });
                     }
                 }
             },

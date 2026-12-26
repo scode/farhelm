@@ -108,6 +108,9 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
 
 - R-SK9D8: A launch answer acts only after its source warning is shown; YOLO carries that permission through setting
   writes or preview waits, hook-setup through its setting write.
+- R-MC5FK: While the launcher's open YOLO question's host write is out, a template press changes nothing; once an edit
+  retires the question, presses apply again, since a retired question's write launches nothing (the launcher itself
+  stays held until the write settles, R-JGR7C, R-Y0FQK).
 - R-TBNWK: Escalation checks run on completed agent-switch transactions and template batches that switch agents or reset
   permissions to an agent's default (including cross-agent model/search picks and full template replays).
 - R-T7TEN: Between harnesses compare effective permissions, except that an agent no longer offered counts with the
@@ -377,6 +380,14 @@ answer carries it through its setting write, and a loading preview refuses it (R
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_answer_keeps_the_replace_warning_it_showed,
+review
+
+### R-MC5FK: No template press during the YOLO host write
+
+The hold on template presses follows the open question, not the write: an edit that retires the question also retires
+the only launch the write could send, so a template applied afterwards cannot race it.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_launcher_holds_still_while_stop_asking_is_out,
 review
 
 ### R-TBNWK: When escalation is checked
