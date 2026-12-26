@@ -92,8 +92,10 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
 
 **Save as template**
 
-- R-E3M68: The panel validates like the Templates editor and checks the name against the pushed templates collection
-  before the last-write-wins PUT; a concurrent write after the check is not caught.
+- R-E3M68: The panel stays anchored to the host identity and folder captured when it opened, validates like the
+  Templates editor, refuses saving a captured host/folder installation mismatch while both remain checked (R-EJQPF), and
+  checks the name against the pushed templates collection before the last-write-wins PUT; a concurrent write after the
+  check is not caught.
 - R-QYKWR: A successful Save as template closes the launcher and, unless the user moved on, opens Templates on the new
   template.
 
@@ -280,13 +282,20 @@ test:dispatch_tests.rs::a_press_after_a_shortcut_refusal_shows_its_own_reason
 
 ### R-E3M68: Save as template validates like the editor
 
-Beyond R-7TM3J: The inline panel removes unchecked fields through the editor's field identities, validates through the
-editor's compatibility rules and `check_template_shape`, and checks the name against the templates collection the helm
-pushes before the existing last-write-wins PUT. That collection is the fresh read, since the helm pushes every change,
-and one this window makes before its reply. This refuses ordinary collisions, not a concurrent write after the check;
-there is no new endpoint or version check.
+Beyond R-7TM3J: The inline panel freezes its candidate (including host installation identity, folder, and any
+installation mismatch from R-EJQPF) when it opens, so a host retarget while the panel is open neither rewrites nor
+re-checks it. On Save it removes unchecked fields through the editor's field identities, refuses saving a captured
+host/folder installation mismatch while both Host and a folder Destination remain checked (unticking either clears the
+refusal), validates through the editor's compatibility rules and `check_template_shape`, and checks the name against the
+templates collection the helm pushes before the existing last-write-wins PUT. That collection is the fresh read, since
+the helm pushes every change, and one this window makes before its reply. This refuses ordinary collisions, not a
+concurrent write after the check; there is no new endpoint or version check.
 
-enforced_by: test:save_tests.rs::a_spaced_or_taken_name_is_refused_without_a_write
+enforced_by: test:save_tests.rs::a_spaced_or_taken_name_is_refused_without_a_write,
+test:save_tests.rs::a_moved_folder_saves_only_apart_from_its_host,
+test:save_tests.rs::an_open_panel_keeps_the_installation_and_folder_it_offered,
+test:save_tests.rs::reopening_after_a_host_or_folder_pick_allows_both_fields,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::picking_the_host_again_allows_saving_a_pending_default
 
 ### R-QYKWR: A saved template opens in Templates
 

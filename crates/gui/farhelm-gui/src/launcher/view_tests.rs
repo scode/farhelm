@@ -58,9 +58,9 @@ pub(crate) fn fixture_hosts(positions: &[usize]) -> CollectionState {
     }
 }
 
-/// Replace the fixture's connected host installation, keeping its registry id. A pick keyed only by host id
-/// would still match the new installation, so callers check both the old history's removal and the next choice.
-pub(super) fn retarget_history_host(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+/// Replace the fixture's connected host installation, keeping its registry id. A history pick or saved template
+/// keyed only by host id would still match the new installation.
+pub(crate) fn retarget_history_host(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     let mut hosts = fixture_hosts(&[0]);
     let host = &mut hosts.entries[0].value;
     host["identity"] = serde_json::json!("replacement-installation");

@@ -1,11 +1,9 @@
 //! The launcher's inline Save as template panel: a template name, the checklist of what the launcher offers to keep,
 //! and Save and Cancel.
 //!
-//! R-MRGZF and R-THAAP: "New, Clone and Restart with offer "Save as template" (inline name and checklist)"; Save as
-//! template "refuses a taken name without overwriting; Enter in the name field saves without launching". "Escape
-//! returns to the launcher. Successful saving closes the launcher and opens the new template in the Templates editor;
-//! errors preserve the launcher draft." Ported from the old app's `SaveTemplatePanel` (`list/save_template.rs` at
-//! reference commit `24bc0580`) and its `.save-template-*` rules in `assets/app.css`.
+//! R-MRGZF and R-THAAP govern where the panel is offered and what a save does. Ported from the old app's
+//! `SaveTemplatePanel` (`list/save_template.rs` at reference commit `24bc0580`) and its `.save-template-*` rules
+//! in `assets/app.css`.
 //!
 //! Here's the TLDR of its rules:
 //!
@@ -13,9 +11,11 @@
 //!   which is host-supplied text and so drawn through the host-text element; the session name's Base name | Fixed name
 //!   choice with its help; and a line saying why, when the launcher's host or new environment can't be saved
 //!   ([`Candidate::host_omitted`]) and so is not offered.
-//! - **Saving.** The new-name check comes first, then the checked fields by the editor's rules, then the shape
-//!   check. Finally the name is checked against the store, which already holds every template this window
-//!   saved (the helm pushes a command's changes before its reply). A refusal is said in the panel. The save is
+//! - **Saving.** The panel warns about a host and folder from different installations as soon as both are checked.
+//!   Save makes the new-name check first, then refuses such a pair, then checks the fields by the editor's rules, then
+//!   the shape. Finally the name is checked against the store (R-6XCCZ), which already holds every template this window
+//!   saved (the helm pushes a command's changes before its reply). A refusal stays in the panel until the next edit.
+//!   The save is
 //!   `PUT /api/templates/{name}`, work under the template's key in the operation store, like the editor's save. While it
 //!   is in flight the panel holds still (its name field read-only, its controls busy), and so do the launcher's Cancel,
 //!   Close and Escape. The helm's refusal is said in the panel, the draft stays, and nothing is retried.
@@ -76,7 +76,8 @@ pub(crate) struct SavePanel {
     checked: Vec<Field>,
     /// The session name's kind as chosen here: `None` is a base name.
     name_kind: Option<TemplateNameKind>,
-    /// Why the last Save did not save, in the app's words or the helm's.
+    /// Why the last Save failed. An edit invalidates that answer. The warning about a mismatched folder, on the
+    /// other hand, applies for as long as both fields are checked.
     error: Option<HostSentence>,
     /// Whether the save is in flight.
     saving: bool,
@@ -102,11 +103,20 @@ impl SavePanel {
         // Enter in the name field saves, and never reaches the launcher's Launch (R-THAAP: "Enter in the name field
         // saves without launching"). Only a fresh press, as for Launch: Enter held a little too long would send a
         // refused save again with every repeat.
-        let name_events = name.subscribe(window, cx, |panel: &mut Self, event, window, cx| {
-            if let TextInputEvent::Submitted { held: false, .. } = event {
-                panel.save(window, cx);
-            }
-        });
+        let name_events =
+            name.subscribe(
+                window,
+                cx,
+                |panel: &mut Self, event, window, cx| match event {
+                    TextInputEvent::Submitted { held: false, .. } => panel.save(window, cx),
+                    TextInputEvent::Submitted { held: true, .. } => {}
+                    TextInputEvent::Changed => {
+                        if panel.error.take().is_some() {
+                            cx.notify();
+                        }
+                    }
+                },
+            );
         SavePanel {
             checked: candidate.checked.clone(),
             name_kind: candidate.fields.name_kind,
@@ -149,12 +159,24 @@ impl SavePanel {
         }
     }
 
-    /// Check the selected fields before the shape check so a custom model's whitespace gets the same
-    /// explanation here as on its editor row. Every save here creates a new name (R-Y9CTY).
+    /// The candidate records a mismatch only for an offered host and folder. The warning and refusal both
+    /// last exactly as long as the user asks to save that pair.
+    fn folder_conflict(&self) -> bool {
+        self.candidate.folder_host_mismatch
+            && self.checked.contains(&Field::Host)
+            && self.checked.contains(&Field::Destination)
+    }
+
+    /// Check the selected fields before the shape check so a custom model's whitespace gets the same explanation
+    /// here as on its editor row. Every save here creates a new name (R-Y9CTY). Only the name collision check needs
+    /// fresh data. A host change after opening cannot retarget this save (R-E3M68).
     fn refusal(&self, template: &LaunchTemplate, cx: &App) -> Option<HostSentence> {
         let plain = |reason: String| HostSentence::new("save-template-error-text").text(reason);
         if let Err(reason) = check_new_template_name(&template.name) {
             return Some(plain(capitalize_validation(reason)));
+        }
+        if self.folder_conflict() {
+            return Some(plain("Can't save this host and folder together.".into()));
         }
         let draft = fields::Draft {
             name: template.name.clone(),
@@ -261,8 +283,9 @@ impl SavePanel {
         }
     }
 
-    /// Check or uncheck `field`.
+    /// A changed checklist makes any refusal about the previous selection stale.
     fn toggle(&mut self, field: Field, on: bool, cx: &mut Context<Self>) {
+        self.error = None;
         self.checked.retain(|checked| *checked != field);
         if on {
             self.checked.push(field);
@@ -333,6 +356,7 @@ impl SavePanel {
                     let kind = *kind;
                     let _ = weak.update(cx, |panel, cx| {
                         panel.name_kind = kind;
+                        panel.error = None;
                         cx.notify();
                     });
                 })
@@ -360,18 +384,35 @@ impl SavePanel {
     }
 }
 
-/// A quiet 12-pixel line in the panel (`.save-template-panel > p`), named by its words for assistive technology. A
-/// label rather than a live status: its words are fixed while the panel is open, so there is nothing to announce.
-fn small_line(id: &'static str, text: SharedString, palette: &theme::Palette) -> impl IntoElement {
+/// The name hint and omission reason stay fixed while the panel is open, so a label suffices. The folder
+/// warning can appear on a tick and needs a status announcement.
+fn small_line(
+    id: &'static str,
+    text: SharedString,
+    ink: theme::Token,
+    role: Role,
+) -> impl IntoElement + gpui::Styled {
     div()
         .id(id)
         .debug_selector(move || id.into())
-        .role(Role::Label)
+        .role(role)
         .aria_label(text.clone())
         .text_size(metrics::TEXT_SM)
         .line_height(px(SMALL_LINE_HEIGHT))
-        .text_color(theme::color(palette.fg_1))
+        .text_color(theme::color(ink))
         .child(text)
+}
+
+/// Show the conflict before Save. A new pick in the launcher only takes effect in a newly opened panel.
+pub(super) fn folder_warning(palette: &theme::Palette) -> impl IntoElement + gpui::Styled {
+    small_line(
+        "save-template-folder-warning",
+        "This folder came from a different machine or Farhelm setup. Uncheck Host or Destination. \
+         To save both, cancel, choose the host or folder again, and reopen Save as template."
+            .into(),
+        palette.warn,
+        Role::Status,
+    )
 }
 
 impl Render for SavePanel {
@@ -390,7 +431,8 @@ impl Render for SavePanel {
                         small_line(
                             "save-template-name-kind-hint",
                             NAME_KIND_HELP.into(),
-                            palette,
+                            palette.fg_1,
+                            Role::Label,
                         )
                         .into_any_element(),
                     );
@@ -455,12 +497,15 @@ impl Render for SavePanel {
                     ),
             )
             .children(choices)
-            .children(
-                self.candidate
-                    .host_omitted
-                    .clone()
-                    .map(|reason| small_line("save-template-host-omitted", reason.into(), palette)),
-            )
+            .children(self.candidate.host_omitted.clone().map(|reason| {
+                small_line(
+                    "save-template-host-omitted",
+                    reason.into(),
+                    palette.fg_1,
+                    Role::Label,
+                )
+            }))
+            .children(self.folder_conflict().then(|| folder_warning(palette)))
             .children(self.error.clone().map(|error| {
                 div()
                     .id("save-template-error")

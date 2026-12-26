@@ -269,8 +269,8 @@ pub struct AgentChoices {
     /// Whether `permissions` is the user's own choice, so that Save as template starts with it checked (R-VB8K5):
     /// changed or cleared by hand, set by a launch template, or recorded by the agent launch that Clone, Restart with or
     /// a recent setup restored. A launch that recorded no permission its agent offers chose none, whatever default is
-    /// filled in for it; neither did a command launch. An agent switch keeps the mark only with the permission itself:
-    /// the new agent's default is nobody's choice ([`LaunchDraft::choose_harness`]).
+    /// filled in for it. Neither did a command launch. An agent switch keeps the mark for a level that stays selected,
+    /// including a shared safe default, except when leaving an agent on its built-in YOLO default.
     ///
     /// Apart from [`Self::permissions_explicit`], which answers whether choosing an agent can escalate and is set where
     /// nobody chose anything. Only Save as template reads this one.
@@ -448,11 +448,12 @@ pub struct LaunchDraft {
     /// history (a recent setup, a saved folder), a launch template that also names the host set it, or it is New's
     /// default decided for that installation (its last folder, or the open session's there). `None` for a folder the
     /// user typed or chose otherwise, one from a template that names no host, and a source's own folder. R-EJQPF keeps
-    /// such a folder bound to the installation it came from, so a path that exists on two installations, possibly
+    /// each folder with a recorded installation bound to it, so a path that exists on two installations, possibly
     /// holding different work, never quietly launches on the other. Once the host row names another installation, a
     /// folder the user took, or a template set, is refused ([`Self::folder_installation_moved`]), and one that is still
     /// the untouched default is decided again ([`Self::redecide_moved_default`]): the user's edit mark tells the two
-    /// apart.
+    /// apart. Save as template needs the binding even while the replacement default is pending, since it offers
+    /// the folder still on screen.
     pub folder_install: Option<Install>,
     /// Where the launch runs when it is not an existing host: a new disposable environment made from a recipe at a
     /// place, which the helm creates for this launch alone (`CONTRACT/environments-sandbox-sessions.md` and
@@ -1123,14 +1124,19 @@ impl LaunchDraft {
             deliberate.permissions = None;
         }
         let notice = reconciliation_notice(&deliberate, &after);
-        // The user's choice crosses to another agent only with the permission itself. The previous agent's default does
-        // not cross (R-8RFZD), even where the new agent's default, filled in for it, is the same level.
+        // Reconciliation drops the old default (R-8RFZD), but the user may have chosen that very level and still
+        // see it selected. A template reset leaves no stored level. Use the displayed default then, and otherwise
+        // the held level verbatim (even Guarded picked through search on a retired agent, R-6HS4Y).
         let previous = self.agent.harness;
         if previous != Some(harness) {
             let held = self.agent.permissions;
-            self.agent.permissions_chosen &= after.permissions == held
-                && previous
-                    .is_none_or(|agent| held.is_some() && held != agent.omitted_permission());
+            let shown = held.or(previous.and_then(LaunchHarness::omitted_permission));
+            self.agent.permissions_chosen &= after.permissions == shown
+                && previous.is_none_or(|agent| {
+                    shown.is_some()
+                        && (shown != agent.omitted_permission()
+                            || danger(shown) < danger(Some(LaunchPermission::Yolo)))
+                });
         }
         self.agent.harness = Some(after.harness);
         self.agent.model = after.model;
@@ -1226,11 +1232,30 @@ impl LaunchDraft {
         self.command.resume = text;
     }
 
-    /// Choose `host` as the target. `default_folder` is the folder New would seed for it, which replaces the folder
+    /// A host pick in the launcher or a template confirms the installation the registry names now (R-EJQPF).
+    /// While a checkout or new environment hides the folder, a retarget leaves its default settled. The
+    /// pick itself must then release the old binding and leave Launch waiting for the new default.
+    pub fn choose_registered_host(
+        &mut self,
+        host: i64,
+        default_folder: String,
+        hosts: &[HostView],
+    ) {
+        self.choose_host(host, default_folder);
+        // Only a settled, untouched default on the same host can still have a binding. Check after choose_host
+        // has brought back the folder from a new environment, even if a checkout still hides it.
+        if self.folder_moved(hosts) {
+            self.folder_install = None;
+            self.folder_default = FolderDefault::Pending;
+        }
+    }
+
+    /// Apply the pick without checking the registry. Use [`Self::choose_registered_host`] outside fixtures.
+    /// `default_folder` is the folder New would seed for it, which replaces the folder
     /// only while the user has not typed or picked one in this draft (R-QNDMB: "Changing the host re-seeds a folder the
     /// user has not typed or picked in that draft"). Choosing the host already chosen re-seeds nothing, so it cannot
-    /// re-seed a Clone's folder; it marks [`Self::host_chosen`] and ends a taken folder's tie to its installation
-    /// ([`Self::folder_install`]).
+    /// re-seed a Clone's folder. It marks [`Self::host_chosen`] and releases a picked folder or a pending default
+    /// from its old installation, so Save as template can include it with this host (R-EJQPF).
     ///
     /// A host is Existing host's choice, so picking one, from the Host menu, the search or a template, leaves a new
     /// environment first, which brings back the folder held before it ([`Self::folder_aside`]). The rules above then
@@ -1240,11 +1265,12 @@ impl LaunchDraft {
         if self.target.is_some() {
             self.place_on(None);
         }
-        // Picking the host already chosen still makes it the user's own choice, as the old picker did. It also answers
-        // a refusal of a folder the user took on another installation; an untouched default keeps its installation, so
-        // a later retarget still decides it again.
+        // Keep a settled default's binding on a same-host pick so a later retarget still decides it again.
         self.host_chosen = true;
-        if self.folder.is_touched() {
+        if self.host != Some(host)
+            || self.folder.is_touched()
+            || self.folder_default == FolderDefault::Pending
+        {
             self.folder_install = None;
         }
         if self.host == Some(host) {
@@ -1323,10 +1349,13 @@ impl LaunchDraft {
     /// another ([`FOLDER_INSTALLATION_MOVED`]). Only for a folder destination this draft may change: a managed checkout
     /// puts the folder aside, and Replace with and Restart with keep their own.
     pub fn folder_installation_moved(&self, hosts: &[HostView]) -> bool {
-        self.folder.is_touched()
-            && self.checkout.is_none()
-            && !self.holds(Field::Destination)
-            && self.folder_moved(hosts)
+        self.folder.is_touched() && self.folder_installation_mismatched(hosts)
+    }
+
+    /// Save as template captures the folder as shown, even an untouched default that Launch would wait to replace.
+    /// Both checks ignore a folder set aside for a checkout and a destination the launcher holds fixed.
+    pub fn folder_installation_mismatched(&self, hosts: &[HostView]) -> bool {
+        self.checkout.is_none() && !self.holds(Field::Destination) && self.folder_moved(hosts)
     }
 
     /// Whether the folder is still New's untouched default for an installation the host row no longer names, which
@@ -1340,13 +1369,13 @@ impl LaunchDraft {
 
     /// Decide New's default again when the host row it was decided for (the history's last folder, or the open
     /// session's) now names another installation and the folder is still that untouched default: it waits for the
-    /// new installation's history, as after a host change. Returns whether it did.
+    /// new installation's history, as after a host change. Returns true only when starting the wait. Keep the old
+    /// installation with the old folder until [`Self::settle_folder_default`] replaces both or the user picks again.
     pub fn redecide_moved_default(&mut self, hosts: &[HostView]) -> bool {
         if !self.default_moved(hosts) {
             return false;
         }
         self.folder_default = FolderDefault::Pending;
-        self.folder_install = None;
         true
     }
 

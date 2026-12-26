@@ -17,13 +17,14 @@
 //!   its phase is never cut off. Hover help repeats the name.
 //!
 //! Browsing never changes the draft. A pick of an existing host re-seeds an untouched folder through
-//! [`LaunchDraft::choose_host`]. New environments use the draft's placement choice and start in the environment home.
+//! [`LaunchDraft::choose_registered_host`]. New environments use the draft's placement choice and start in the
+//! environment home.
 //!
 //! New uses the open session's folder when it is on the chosen installation. Otherwise it uses the folder from
 //! the chosen host's latest ordinary folder launch, or `~` if none is recorded or the history read fails
 //! (`Launcher::settle_folder_default`).
 //!
-//! [`LaunchDraft::choose_host`]: crate::launcher::draft::LaunchDraft::choose_host
+//! [`LaunchDraft::choose_registered_host`]: crate::launcher::draft::LaunchDraft::choose_registered_host
 
 use std::time::{Duration, SystemTime};
 
@@ -314,13 +315,13 @@ impl Launcher {
 
     /// Choose `host` as the target. Picking the host already shown is still a pick: it makes the host the user's own
     /// choice ([`LaunchDraft::host_chosen`](crate::launcher::draft::LaunchDraft::host_chosen), which Save as template
-    /// reads), as the old picker did, while [`LaunchDraft::choose_host`](crate::launcher::draft::LaunchDraft::choose_host)
-    /// leaves the folder alone for the same host. That also leaves a new environment, which brings the host's folder
-    /// back.
+    /// reads). It also confirms the installation the host points to now, even when the pick brings back a
+    /// folder hidden behind a new environment.
     pub(super) fn pick_host(&mut self, host: i64, window: &mut Window, cx: &mut Context<Self>) {
         let open = open_session(cx);
         let folder = default_folder(self.store.read(cx).collections(), open.as_ref(), host);
-        self.draft.choose_host(host, folder);
+        let hosts = self.hosts(cx);
+        self.draft.choose_registered_host(host, folder, &hosts);
         self.host_picker.note = None;
         self.sync_fields(window, cx);
         self.changed(cx);

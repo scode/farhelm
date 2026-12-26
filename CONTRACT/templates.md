@@ -61,8 +61,9 @@ template commands are in the agent CLI parts.
   original text, never the numbered name.
 - R-0ZDVS: A saved template contains exactly the checked fields plus always the active launch kind; a new environment is
   stored as its recipe and place, never a host; a host without usable install identity is omitted.
-- R-THAAP: Save as template refuses a taken name without overwriting; Enter in the name field saves without launching;
-  success opens the template in the editor.
+- R-THAAP: Save as template refuses a taken name without overwriting. It warns and refuses when both Host and
+  Destination are checked and their installations differed when the panel opened (R-EJQPF). Enter in the name field
+  saves without launching. Success opens the template in the editor.
 
 **The Templates dialog**
 
@@ -323,6 +324,11 @@ GitHub repository is always checked. Remembered defaults, Clone's inherited host
 environment that New takes from an open environment session are offered unchecked. A new environment's folder is always
 its home, so it is not offered.
 
+Switching to another agent keeps Permissions checked when a chosen non-default permission survives the switch or when an
+explicitly chosen or restored safe default (such as Guarded) matches the new agent's default and stays selected; passive
+defaults stay unchecked, a switch that changes the displayed level clears the check, and an agent's built-in YOLO
+default never carries across agents.
+
 Why: a passive remembered value must not become a template edit.
 
 enforced_by:
@@ -332,6 +338,7 @@ test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_remembered_wrapper_pr
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::clone_checks_its_launch_choices_and_offers_its_placement_unchecked,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_launch_that_recorded_no_permission_checks_none,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::an_agent_switch_keeps_the_check_only_with_the_permission,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_shared_safe_default_keeps_only_a_chosen_or_restored_check,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::the_initial_prompt_is_checked_by_its_first_line_where_it_can_be_sent,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_chosen_repository_is_offered_checked_and_the_folder_is_not,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_new_environment_is_checked_once_it_is_the_users_choice,
@@ -351,10 +358,13 @@ test:crates/farhelm-helm/src/templates.rs::template_name_base_is_absent_in_reply
 
 ### R-0ZDVS: What Save as template stores
 
-The omitted host comes with an explanation, and so does an environment omitted because no recipe is chosen.
+The omitted host comes with an explanation, and so does an environment omitted because no recipe is chosen. A folder
+bound to a different installation than the host row named when the panel opened cannot be saved together with Host
+(R-EJQPF, R-THAAP).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::unchecking_a_field_and_choosing_fixed_change_what_is_saved,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_moved_folder_saves_only_apart_from_its_host,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_new_environment_is_saved_as_its_recipe_and_place_and_applies_again,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::an_environment_without_a_recipe_is_left_out_with_its_own_reason,
@@ -363,9 +373,16 @@ test:crates/gui/farhelm-gui/src/templates/save_tests.rs::the_panel_says_why_a_pl
 ### R-THAAP: Saving from the launcher
 
 Escape returns to the launcher. Successful saving closes the launcher and opens the new template in the Templates
-editor; errors preserve the launcher draft.
+editor; errors preserve the launcher draft. When it opens on a draft whose folder is bound to a previous installation of
+that host row (R-EJQPF), Save as template warns, and refuses to save while both Host and Destination are checked.
+Unchecking either ends that at once. Choosing the host or folder again ends it once the panel is reopened, since an open
+panel keeps the host identity and folder it captured.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_spaced_or_taken_name_is_refused_without_a_write,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_moved_folder_saves_only_apart_from_its_host,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::an_open_panel_keeps_the_installation_and_folder_it_offered,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::reopening_after_a_host_or_folder_pick_allows_both_fields,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::picking_the_host_again_allows_saving_a_pending_default,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::enter_saves_the_checked_fields_and_opens_the_new_template,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_refused_save_is_reported_and_keeps_the_launcher,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::escape_closes_the_panel_and_keeps_the_launcher

@@ -2384,10 +2384,6 @@ consequences.
   typed but not picked from the list, Save as template shows no Destination row and doesn't say why, so the saved
   template lacks the repository (`templates/save.rs:98`).
 
-- [`save-as-template-refusal-outlives-fix.md`](save-as-template-refusal-outlives-fix.md) — In Save as template, 'A
-  template named X already exists' stays on screen after the name is changed or the refused field is unticked, so the
-  new choice looks refused too (`templates/save_panel.rs:105`).
-
 - [`restart-with-refuses-updated-agent-settings.md`](restart-with-refuses-updated-agent-settings.md) — After a custom
   agent's command or a folder-trust switch changes in Settings, Restart with is the documented way to apply it, but it
   refuses with 'Change a setting before restarting' (`launcher/request.rs:472`).

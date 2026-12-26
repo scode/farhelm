@@ -14,7 +14,7 @@
 //! commit `24bc0580`.
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
-use farhelm_proto::ui_channel::CollectionChanges;
+use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -925,6 +925,67 @@ fn a_default_is_decided_again_on_a_retargeted_host(cx: &mut TestAppContext) {
     assert!(answer(&mut helm, cx, Some(&replacement)).is_empty());
     assert_eq!(draft(cx).folder.value(), "/srv/replacement");
     assert_eq!(draft(cx).folder_default, FolderDefault::Settled);
+}
+
+/// Launch can wait for a new default but Save as template captures what's on screen. While the replacement
+/// history is outstanding, checking both boxes must refuse the old folder. Picking the host again resolves the
+/// mismatch on reopening even if that read still hasn't answered.
+#[gpui::test]
+fn picking_the_host_again_allows_saving_a_pending_default(cx: &mut TestAppContext) {
+    // Save needs a readable template collection to check the new name.
+    let templates = CollectionState {
+        collection: Collection::Templates,
+        meta: test_support::meta(&[]),
+        entries: vec![],
+    };
+    let (mut helm, cx) = window_on(cx, None, fixture_hosts(&[0, 4, 8, 10]), vec![templates]);
+    assert!(cx.update(open_new));
+    settle(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1600.)));
+    assert!(answer(&mut helm, cx, Some(&remote_history())).is_empty());
+    assert_eq!(draft(cx).folder.value(), "/srv/remote-work");
+    push_host(&mut helm, cx, &[0, 4, 8, 10], "1", true);
+    assert!(draft(cx).folder_default_waiting());
+    assert!(
+        sent(&mut helm, cx)
+            .iter()
+            .any(|command| command.path.starts_with("/api/launch-history"))
+    );
+    test_support::click(cx, "launcher-save-template");
+    test_support::click(cx, "save-template-field-host");
+    assert_eq!(name_of(cx, "save-template-folder-warning"), None);
+    test_support::click(cx, "save-template-field-destination");
+    assert!(name_of(cx, "save-template-folder-warning").is_some());
+    test_support::click(cx, "save-template-name");
+    assert!(test_support::focus_in(cx, "save-template-name"));
+    cx.simulate_input("pending");
+    test_support::keys(cx, "enter");
+    assert!(
+        name_of(cx, "save-template-error")
+            .unwrap()
+            .contains("Can't save this host and folder together")
+    );
+    assert!(sent(&mut helm, cx).is_empty());
+    test_support::click(cx, "save-template-cancel");
+    pick_host_menu_row(cx, "launcher-host-option-1");
+    assert!(draft(cx).folder_default_waiting());
+    test_support::click(cx, "launcher-save-template");
+    test_support::click(cx, "save-template-field-destination");
+    assert_eq!(name_of(cx, "save-template-folder-warning"), None);
+    assert_eq!(draft(cx).folder.value(), "/srv/remote-work");
+    test_support::click(cx, "save-template-name");
+    assert!(test_support::focus_in(cx, "save-template-name"));
+    cx.simulate_input("both");
+    test_support::keys(cx, "enter");
+    let writes = sent(&mut helm, cx);
+    let [write] = &writes[..] else {
+        panic!("expected one template write, got {writes:?}");
+    };
+    assert_eq!(write.method, farhelm_helm_client::Method::Put);
+    assert_eq!(write.path, "/api/templates/both");
+    let body = write.body.as_ref().unwrap();
+    assert_eq!(body["host"], "replacement-install");
+    assert_eq!(body["destination"], json!({"folder":"/srv/remote-work"}));
 }
 
 /// The folder New took from the open session, untouched, is decided again too once that session's host row is
