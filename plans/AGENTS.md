@@ -81,13 +81,14 @@ This is not license to widen scope or cross fences. Keep these out of the fix:
   that need the maintainer"), or anything with a genuine design choice, tradeoff, or user-visible risk;
 - non-trivial refactors, new features, or unrelated drive-by cleanups outside what the plan touches.
 
-Verify the fix with whatever narrow check it calls for (`AGENTS.md`, "Tests and validation") and follow
-`.agents/spec-compliance-review.md`, "Repeating a review" (purely local wording, comment, citation, and inventory fixes
-close under Tier 0; a small code or test fix runs its narrow test and uses Tier 0 or Tier 1b as applicable). For the
-landing monitor, a fix folded into the stack counts as a landing fix and is noted briefly in the landing notes; if step
-2 would otherwise have skipped its spec review on a clean bookkeeping-only rebase, apply the normal review-repeat rule
-to the fix. Whenever you do leave an item as a leftover in the report or landing notes instead of fixing it, include a
-brief explanation of why it is a leftover (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer").
+Verify the fix with whatever narrow check it calls for (`AGENTS.md`, "Tests and validation"). After a stack review,
+follow `.agents/spec-compliance-review.md`, "Repeating a review" (purely local wording, comment, citation, and inventory
+fixes close under Tier 0; a small code or test fix runs its narrow test and uses Tier 0 or Tier 1b as applicable). For
+the landing monitor, a fix folded into the stack counts as a landing fix and is noted briefly in the landing notes; if
+step 2 would otherwise have skipped its spec review on a clean bookkeeping-only rebase, apply the normal review-repeat
+rule to the fix. Whenever you do leave an item as a leftover in the report or landing notes instead of fixing it,
+include a brief explanation of why it is a leftover (`plans/.agents/maintainer-writing.md`, "Writing for the
+maintainer").
 
 ## Layout
 
@@ -235,15 +236,15 @@ Blocked question it writes.
 The spec-compliance review (`.agents/spec-compliance-review.md`) normally runs at all three stages, as a fresh-context,
 read-only sub-agent on the calling session's own model (one per shard when the routing splits the rules into shards,
 that file's "Fan-out over shards"), exempt and not routed through galaxy-brain like the checks above: the planner runs
-it on every drafted plan (`plans/.agents/planning.md`, "The spec-compliance review at planning"), the executor on
-qualifying PRs and on the whole stack before delivery (`plans/.agents/executing.md`, "Executing one plan", steps 8 and
-11), and the monitor on each plan after its careful rebase (`plans/.agents/landing.md`, "A landing round", step 2,
-unless skipped on a clean bookkeeping-only rebase). `.agents/spec-compliance-review.md`, "Repeating a review", defines
-when each pass is finished and whether follow-up fixes close locally, defer to step 11, run as a scoped `--since` delta
-review, or require a full rerun, including for older goal files that say "repeat as required". A plan's goal file cannot
-waive the review or override that repeat rule. For the 59 outcomes recorded in #6855, the maintainer deferred the
-executor's review to landing whenever execution follows the plan (`plans/.agents/executing.md`, "Executing one plan"). A
-deferred review never qualifies for the clean-rebase skip.
+it on every drafted plan (`plans/.agents/planning.md`, "The spec-compliance review at planning"), the executor on the
+whole stack before delivery (`plans/.agents/executing.md`, "Executing one plan", step 11), and the monitor on each plan
+after its careful rebase (`plans/.agents/landing.md`, "A landing round", step 2, unless skipped on a clean
+bookkeeping-only rebase). `.agents/spec-compliance-review.md`, "Repeating a review", defines when each pass is finished
+and whether follow-up fixes close locally, run as a scoped `--since` delta review, or require a full rerun, including
+for older goal files that say "repeat as required". A plan's goal file cannot waive the review or override that repeat
+rule. For the 59 outcomes recorded in #6855, the maintainer deferred the executor's review to landing whenever execution
+follows the plan (`plans/.agents/executing.md`, "Executing one plan"). A deferred review never qualifies for the
+clean-rebase skip.
 
 The user-facing text review (`.agents/user-facing-text-review.md`) runs once at the very end of a plan whose stack adds
 or changes any user-visible in-app wording (`plans/.agents/executing.md`, "Executing one plan", step 11, right after the
@@ -314,8 +315,8 @@ Before step 1 of `plans/.agents/executing.md`, "Executing one plan" (reading the
   or before delivery)
 - `.agents/validation.md`
 - `.agents/test-evidence.md`
-- `.agents/spec-compliance-review.md` (the review steps 8 and 11 run, its "Repeating a review" rule, and what a finding
-  that needs the maintainer means)
+- `.agents/spec-compliance-review.md` (the review at step 11, its "Repeating a review" rule, and what a finding that
+  needs the maintainer means)
 - `.agents/user-facing-text-review.md` (the single final holistic wording review step 11 runs when the stack adds or
   changes user-visible in-app text)
 - the `scode-build-goal` skill's "Placing the files" section, which `plans/.agents/outside-files.md` derives the

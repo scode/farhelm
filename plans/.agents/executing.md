@@ -71,13 +71,13 @@ a usage error (exit 2) is a bad command line to fix and rerun, as that file says
 ## Executing one plan
 
 **Exception for the 59 pending outcomes recorded in #6855.** For a plan carrying the instruction
-`Defer spec review to landing (#6855)` for one of those outcomes, skip the independent spec reviews in steps 8 and 11
-while the work follows the plan. The landing monitor normally checks the same work again. With no executor review, the
-first condition for skipping that check fails, so the monitor reviews the full rebased change even in a round of one.
-Record “Spec review deferred to landing (#6855)” in the log and delivery report.
+`Defer spec review to landing (#6855)` for one of those outcomes, skip the step 11 spec review while the work follows
+the plan. The landing monitor normally checks the same work again. With no executor review, the first condition for
+skipping that check fails, so the monitor reviews the full rebased change even in a round of one. Record “Spec review
+deferred to landing (#6855)” in the log and delivery report.
 
 Before each push and again before delivery, compare the actual change with the plan, including its approved spec edits
-and decisions. If execution diverges from the plan or you cannot tell, use the normal reviews below for the rest of the
+and decisions. If execution diverges from the plan or you cannot tell, use the normal step 11 review for the rest of the
 run, covering the whole change before delivery. A choice the plan leaves to the executor is within plan. Keep the spec
 reading, checks, approval requirements, code review, tests and user-facing text review in either case. This exception
 does not let the executor decide an unapproved change that needs the maintainer.
@@ -167,36 +167,16 @@ does not let the executor decide an unapproved change that needs the maintainer.
    notes"). Never edit the section itself. Do not edit user-facing docs pages under `website/src/content/docs/` (other
    than `custom-agent-contract.md` for CLI custom-agent contract changes) or `scripts/docs-shots/` while executing a
    code/spec plan (`website/AGENTS.md`, "Regular changes do not edit docs pages"); if a subtle gotcha would otherwise be
-   easy to miss from the diff and `CONTRACT/`, drop a brief pointer note in `website/docs-notes.d/` instead. On any
-   qualifying PR, finish its ordinary code-review gate and resolve its code-review findings before launching the
-   spec-compliance review, so code fixes do not invalidate an already completed spec review and force a repeat. Every PR
-   that edits a spec file (a module's CONTRACT or INTERNALS, a product part, a `SHARED/` contract, a manifest, or a
-   `spec-lore/` HISTORY change that alters a maintainer confirmation or retired ID) gets one complete spec-compliance
-   review (`.agents/spec-compliance-review.md`, one per shard when the routing is split, each told whether it is the
-   lead, as its "Fan-out over shards" says) before the push that first carries the edit, given the diff inputs that
-   file's "Inputs" section names: the PR's base and head as git commit ids, the goal file with its `## Decisions`, and
-   its `## Spec compliance` section. On a PR that edits no spec file, screen its actual effects against the plan's
-   `## Spec compliance` `### Must change` list and `.agents/spec-compliance-review.md`, "Checks beyond the verdicts"
-   ("Co-change prompt": public interfaces, wire messages, database schema, CLI surface, installer/updater): if a planned
-   spec edit is missing, add it in this PR; if an unplanned boundary or concern changed, or you are unsure whether an
-   obligation changed, run this review even without a spec edit. Ordinary code-only PRs need no step-8 spec review
-   (normal code review and step 11 cover them). That holds for every plan, including one whose goal file predates the
-   review or does not mention it. Resolve findings and decide the follow-up tier under
-   `.agents/spec-compliance-review.md`, "Repeating a review": close purely local wording, comment and history fixes
-   without a review (Tier 0, without restarting ordinary code review, scope reassessment or unaffected runtime checks);
-   on an intermediate PR of a multi-PR plan, defer non-behavior spec or `HISTORY.md` fixes with no newly routed paths
-   (`--since <prev>` reports `newly_routed` empty) to step 11 (Tier 1a); run a fresh blind delta review via
-   `scripts/spec-for --diff <base>..<head> --since <prev>` when routing expanded or a localized spec or code fix
-   requires verification (Tier 1b); and run a full all-shard rerun only on root or category 1/2 rule changes, broad
-   redesigns or broken coverage (Tier 2) — or block under step 10 when a finding needs the maintainer or cannot be
-   resolved within the plan. For a genuine one-PR plan, one spec review commissioned for both step 8 and step 11 scopes
-   (exact base, final candidate, full plan reconciliation, current `## Decisions` and complete coverage) satisfies both
-   steps.
-9. Before every push of a plan bookmark, confirm step 8's spec-review trigger and code-only screen still hold for the PR
-   as amended (and, for a PR that already had a spec-compliance review, check any amendment since the last reviewed
-   revision against `.agents/spec-compliance-review.md`, "Repeating a review", using Tier 0, Tier 1a, Tier 1b `--since`
-   or Tier 2 as applicable), then run `queue status` and confirm the line still carries your claim id. If it does not,
-   stop pushing and treat the claim as released (step 1). Then push the records
+   easy to miss from the diff and `CONTRACT/`, drop a brief pointer note in `website/docs-notes.d/` instead.
+
+   Keep each PR's ordinary code review, spec reading, approved edits, tests and structural checks. Resolve code-review
+   findings as usual. Do not commission a spec-compliance review for an individual PR, even when it edits rules or
+   changes a public interface. This supersedes per-PR review instructions in older goal files, including on resume. The
+   unit of spec review is the finished plan. If a change needs an approval the plan lacks, block at step 10 as soon as
+   you know.
+9. Before every push of a plan bookmark, apply step 11's repeat rule if the whole stack has already been reviewed and
+   has since changed. Run `queue status` and confirm the line still carries your claim id. If it does not, stop pushing
+   and treat the claim as released (step 1). Then push the records
    (`cargo xtask records push plan/<slug> executor -m 'push <bookmark>'`), then the bookmark. After each push, record
    the pushed commits in the working log.
 10. Blocking: when the remaining work waits on a decision only the maintainer can make (the goal file's unattended
@@ -215,28 +195,23 @@ does not let the executor decide an unapproved change that needs the maintainer.
     `main@origin` to the landing monitor (`plans/.agents/landing.md`, "A landing round", step 2), so every finished plan
     goes through one serialized rebase at landing. Have the spec-compliance review run (one per shard when the routing
     is split, each told whether it is the lead, as its "Fan-out over shards" says) on the whole stack, from the stack's
-    base commit (the parent of its bottom PR from step 6, not a freshly fetched `main@origin`) to its tip, with the
-    inputs step 8 names (unless a one-PR plan's combined step-8 review already covers the final candidate and current
-    `## Decisions` with complete coverage and no changed premise). This full fresh blind stack pass is the pre-delivery
-    backstop that covers every step-8 Tier 1a deferral as well as cross-PR interactions. Fix every finding tagged "fix
-    in this work" in the owning PR, restructuring rather than correcting on top, and decide the follow-up tier under
-    `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 1a deferral never applies at step 11; close locally
-    verified text fixes under Tier 0; when a stack fix amends a PR and needs review, use a Tier 1b fresh blind delta
-    review routed by `scripts/spec-for --diff <stack-base>..<new-tip> --since <prev-tip>` — or a Tier 2 full whole-stack
-    rerun when required — adding the amended PR's own diff command only if later PRs reverted a path out of the net
-    stack diff, and giving both commit ranges so one review covers both obligations without doubling shards). A finding
-    tagged as needing the maintainer is a block (step 10), and an incomplete outcome is never delivered on: supply or
-    fix what it names and rerun the missing coverage, or block (step 10) when that cannot be done within the plan. Next,
-    if the whole stack's net diff adds or modifies any user-visible in-app wording (GUI labels, headings, help text,
-    tooltips, dialogs, errors, notices, placeholders, menus, or end-user CLI output), run one holistic user-facing text
-    review over `<stack-base>..<tip>` per `.agents/user-facing-text-review.md` (hard-coded to `gemini-4-neon` at `high`
-    effort via Antigravity; never run per-PR at step 8). Fold accepted wording fixes back into their owning PRs, update
-    any affected hardcoded-string unit tests (and GUI goldens if rendered scenes changed), verify affected tests pass
-    and check `.agents/spec-compliance-review.md`, "Repeating a review" (pure UI-copy fixes close locally under Tier 0;
-    run Tier 1b `--since` only if a spec rule's scope changed). For a plan with a `## Effort` section, confirm the
-    completed TODO(s) are gone and include the reassessment and next-step recommendation in the report. Leave the brief
-    alone for ordinary code plans or when the goal leaves it to review. Otherwise, for research and investigation plans,
-    confirm the stack records the findings and open questions in a dedicated section of the linked brief and
+    base commit (the parent of its bottom PR from step 6, not a freshly fetched `main@origin`) to its tip, using
+    `.agents/spec-compliance-review.md`, "Inputs". Give reviewers the goal file with its current `## Decisions` and
+    `## Spec compliance`. Review the final combined effect once, including for a one-PR plan. Fix each "fix in this
+    work" finding in its owning PR. Apply `.agents/spec-compliance-review.md`, "Repeating a review", to the resulting
+    stack as a whole, including later amendments. A finding tagged as needing the maintainer is a block (step 10), and
+    an incomplete outcome is never delivered on: supply or fix what it names and rerun the missing coverage, or block
+    (step 10) when that cannot be done within the plan. Next, if the whole stack's net diff adds or modifies any
+    user-visible in-app wording (GUI labels, headings, help text, tooltips, dialogs, errors, notices, placeholders,
+    menus, or end-user CLI output), run one holistic user-facing text review over `<stack-base>..<tip>` per
+    `.agents/user-facing-text-review.md` (hard-coded to `gemini-4-neon` at `high` effort via Antigravity; never run
+    per-PR at step 8). Fold accepted wording fixes back into their owning PRs, update any affected hardcoded-string unit
+    tests (and GUI goldens if rendered scenes changed), verify affected tests pass and check
+    `.agents/spec-compliance-review.md`, "Repeating a review" (pure UI-copy fixes close locally under Tier 0; run Tier
+    1b `--since` only if a spec rule's scope changed). For a plan with a `## Effort` section, confirm the completed
+    TODO(s) are gone and include the reassessment and next-step recommendation in the report. Leave the brief alone for
+    ordinary code plans or when the goal leaves it to review. Otherwise, for research and investigation plans, confirm
+    the stack records the findings and open questions in a dedicated section of the linked brief and
     `python3 -B scripts/todo-picker.py check` passes (`efforts/AGENTS.md`, "Reassessment"). Leave `Status:`, existing
     direction and decisions unchanged. Only plan review adds `## Review of <plan-slug>` or new TODOs for the effort.
     Never take later steps on the strength of the brief. Before writing the report, fold any small, obvious, unambiguous

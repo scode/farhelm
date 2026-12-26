@@ -21,9 +21,8 @@ calling flow, which routes them (the planning questions page, the block path, or
   page; and again on the written goal file before the planning PR when the maintainer's answers or any unreviewed change
   since the last reviewed draft alter planned behavior, approved rule wording, steps or routing. A problem caught here
   costs a paragraph; caught during execution it costs a rebuilt stack.
-- **Execution**: on any qualifying PR (`plans/.agents/executing.md`, "Executing one plan", step 8), and on the plan's
-  whole stack before delivery (step 11). For a one-PR plan, a single review commissioned for both scopes satisfies both
-  steps. For the outcomes from #6855 only, follow the exception in `plans/.agents/executing.md`, "Executing one plan".
+- **Execution**: once on the whole stack before delivery, never per PR (`plans/.agents/executing.md`, "Executing one
+  plan", step 11). The exception there for #6855 defers that review to landing when execution follows the plan.
 - **Landing**: once per plan after its careful rebase, reviewing the whole rebased stack plus what `main` gained and the
   round's other plans, unless skipped on a clean bookkeeping-only rebase (`plans/.agents/landing.md`, "A landing round",
   step 2).
@@ -231,12 +230,11 @@ At planning, derive two lists from the verdicts (do not repeat their evidence):
 The goal file records both lists and the concern answers in its `## Spec compliance` section. With shards, each reviewer
 derives the lists for its own rules and the caller joins them ("Fan-out over shards").
 
-During execution and at landing, check the work against that section and any later `## Decisions` that supersede it. On
-one PR, check the entries that belong to that PR, and require every rule edit the PR's behavior change needs; on the
-whole stack, reconcile the complete lists. Call out any rule edit the plan does not list: one that needs the maintainer
-goes through the approval path below; any other is reviewed on its merits as an explicit co-change. Reassess every
-concern answer against the actual diff and investigate each new "yes". If the plan predates `## Spec compliance`, say so
-and review against the applicable rules and its recorded decisions, without assuming any approval.
+During execution and at landing, check the work against that section and any later `## Decisions` that supersede it.
+Reconcile the complete lists against the whole stack. Call out any rule edit the plan does not list: one that needs the
+maintainer goes through the approval path below; any other is reviewed on its merits as an explicit co-change. Reassess
+every concern answer against the actual diff and investigate each new "yes". If the plan predates `## Spec compliance`,
+say so and review against the applicable rules and its recorded decisions, without assuming any approval.
 
 ## Checks beyond the verdicts
 
@@ -449,9 +447,9 @@ approval issue, mandatory fix or coverage gap.
 
 Apply these checks in order, keeping every finding visible (an `incomplete` headline must not hide a
 `needs the maintainer` finding). The repeat policy has three tiers beyond authority and coverage checks: Tier 0 (local
-close, no reviewer), Tier 1 (intermediate-PR deferral to step 11 when routing did not expand, or a fresh blind delta
-review via `--since <prev>`), and Tier 2 (a full fresh blind all-shard rerun). Every review pass — full or delta — runs
-as a fresh-context, blind sub-agent; never resume a prior reviewer to check its own follow-up.
+close, no reviewer), Tier 1b (a fresh blind delta review via `--since <prev>`), and Tier 2 (a full fresh blind all-shard
+rerun). Every review pass — full or delta — runs as a fresh-context, blind sub-agent; never resume a prior reviewer to
+check its own follow-up.
 
 1. **Authority first.** Check every proposed fix against "Rules that need the maintainer", regardless of author, size or
    file. An entry on the plan's `### Must change` list covers only the authorized change; preserve its product guarantee
@@ -461,7 +459,7 @@ as a fresh-context, blind sub-agent; never resume a prior reviewer to check its 
 2. **Incomplete is no pass.** Supply the missing input, fix the routing or checker error, and rerun the missing work. On
    identical inputs where peer shards completed cleanly, replace only the failed shard (including all lead duties if it
    was the lead). If the repair changes routing, coverage or the candidate's premises, recompute the listing and apply
-   items 3–6 below.
+   items 3–5 below.
 3. **Tier 0 — Close locally (no review) when positively determined.** Do not launch another spec-compliance review when
    the fix is fully determined by already-reviewed, mutually consistent authority: no changed behavior, obligation,
    exception, ordering, accepted gap, approval, test claim, ownership or routing, and no unexamined caller, concern or
@@ -475,39 +473,17 @@ as a fresh-context, blind sub-agent; never resume a prior reviewer to check its 
    non-empty) or new blast-radius obligation, it cannot close locally — go to item 4. Otherwise record the disposition
    as "fixed and verified locally" rather than claiming a clean rerun. Verified local prose, comment and spec fixes do
    not restart ordinary code review, scope reassessment or unaffected runtime tests.
-4. **Tier 1a — Defer to step 11 (intermediate PRs of a multi-PR plan only).** During `plans/.agents/executing.md`,
-   "Executing one plan", step 8, on an intermediate PR of a multi-PR plan (never on a one-PR plan, at step 11, at
-   landing or at planning), after that PR has completed one full blind review at `<prev>` and every `fix in this work`
-   finding has been applied, do not launch another review pass on that PR when all four conditions hold:
-   - no code behavior changed since `<prev>` (no changed guard, default, failure branch, ordering edge, weakened test or
-     behavior-changing code-review fix);
-   - no root spec (`INTERNALS.md`, `CONTRACT/global.md`) or category 1 or 2 rule under "Rules that need the maintainer"
-     changed meaning;
-   - `python3 -B scripts/spec-for check --warnings <touched paths>` passes with zero errors and no new undeclared-part
-     citation warning on touched paths; and
-   - `scripts/spec-for --diff <base>..<head> --since <prev>` reports **no newly routed paths** (`newly_routed` is empty:
-     no added product part, dependency, shared contract, trigger, tier escalation or dropped-obligation remapping beyond
-     `<base>..<prev>`).
-
-   Typical Tier 1a deferrals: adding a maintainer confirmation (`R-SMCM7`) or `retired:` ID to `HISTORY.md`, or adding a
-   localized spec exception or `made stale` update on a module whose CONTRACT, INTERNALS and dependents were already in
-   `<base>..<prev>`'s reviewed set. Record the disposition in the working log as "fixed after step-8 review;
-   re-verification deferred to step 11" with `<prev>` and `<head>` git commit IDs; step 11's full fresh blind stack
-   review covers the deferred edits before delivery. Whenever `newly_routed` is non-empty (for example, adding an
-   `implements` or `implements_rules` entry that newly routes a product part or widens pinned rules), do not defer — run
-   Tier 1b immediately so an unreviewed contract cannot hide until step 11.
-5. **Tier 1b — Scoped blind delta review (`scripts/spec-for --diff <base>..<head> --since <prev>`).** Whenever a
-   completed review at `<prev>` exists, items 3 and 4 do not apply, and item 6 does not require a full rerun, run a
-   fresh blind review routed by `scripts/spec-for --diff <base>..<head> --since <prev>` (one reviewer per shard of the
-   delta listing, with lead duties on its last shard, per "Fan-out over shards"). This covers:
+4. **Tier 1b — Scoped blind delta review (`scripts/spec-for --diff <base>..<head> --since <prev>`).** Whenever a
+   completed review at `<prev>` exists, item 3 does not apply, and item 5 does not require a full rerun, run a fresh
+   blind review routed by `scripts/spec-for --diff <base>..<head> --since <prev>` (one reviewer per shard of the delta
+   listing, with lead duties on its last shard, per "Fan-out over shards"). This covers:
    - manifest-only routing changes (`implements`, `implements_rules`, `depends`, `wire_depends`, `[[owns]]`,
-     `participants` or triggers), including on intermediate PRs when `newly_routed` is non-empty (`--since` routes only
-     the root files, the edited manifest and the newly routed or dropped-obligation files);
-   - `HISTORY.md` confirmations (`R-SMCM7`) or `retired:` IDs at step 11, at landing or on a one-PR plan (`--since`
-     routes only the root files, the owning module's CONTRACT/INTERNALS and the edited history file);
+     `participants` or triggers) (`--since` routes only the root files, the edited manifest and the newly routed or
+     dropped-obligation files);
+   - `HISTORY.md` confirmations (`R-SMCM7`) or `retired:` IDs (`--since` routes only the root files, the owning module's
+     CONTRACT/INTERNALS and the edited history file);
    - localized spec-body edits (new rules, exceptions, `made stale` updates or a newly touched `CONTRACT`, product part
-     or `SHARED` file) at step 11, at landing or on a one-PR plan (`--since` drops untouched areas and implementers from
-     `<base>..<prev>`); and
+     or `SHARED` file) (`--since` drops untouched areas and implementers from `<base>..<prev>`); and
    - narrow code-behavior fixes (a guard, default, failure branch, ordering edge, test fix or behavior-changing
      code-review fix confined to the touched module's delta scope).
 
@@ -516,8 +492,8 @@ as a fresh-context, blind sub-agent; never resume a prior reviewer to check its 
    full, checks `<prev>..<head>` against its delta rules, checks `<base>..<head>` against every file marked
    `(newly routed since <prev>)`, and verifies manifest honesty and `HISTORY.md` accuracy for the touched files. If
    `<prev>` no longer resolves in git (for example, an unpushed rewritten commit after a cross-host handoff), fall back
-   to item 6.
-6. **Tier 2 — Full fresh blind all-shard rerun (`scripts/spec-for --diff <base>..<head>`).** Require a full rerun over
+   to item 5.
+5. **Tier 2 — Full fresh blind all-shard rerun (`scripts/spec-for --diff <base>..<head>`).** Require a full rerun over
    the whole candidate whenever:
    - `<prev>..<head>` edits a root spec (`INTERNALS.md`, `CONTRACT/global.md`) or changes the meaning of a category 1 or
      2 rule under "Rules that need the maintainer";
@@ -531,18 +507,18 @@ as a fresh-context, blind sub-agent; never resume a prior reviewer to check its 
    specific case or changed premise the previous review no longer covers and batch all pending repairs first; no
    identifiable changed premise means no launch.
 
-Whenever a later independent review runs (including Tier 1b delta passes and across stages such as step 11 after step 8,
-or landing after step 11), keep the fresh reviewer blind to prior conclusions. Afterwards the caller compares the new
-findings against earlier settled wording and reopens a settled wording choice only on a new concrete failed case, a
-changed premise or evidence that the repair failed — never on a phrasing preference alone, never dismissing a
-`needs the maintainer` finding or a new substantive finding just because the rule ID appeared before, and always
-recording the finding and comparison basis in the working log when declining to reopen settled wording.
+Whenever a later independent review runs (including Tier 1b delta passes and across stages such as landing after step
+11), keep the fresh reviewer blind to prior conclusions. Afterwards the caller compares the new findings against earlier
+settled wording and reopens a settled wording choice only on a new concrete failed case, a changed premise or evidence
+that the repair failed — never on a phrasing preference alone, never dismissing a `needs the maintainer` finding or a
+new substantive finding just because the rule ID appeared before, and always recording the finding and comparison basis
+in the working log when declining to reopen settled wording.
 
 Record the review state briefly in the plan's working log (or the landing round record): reviewed base and head as git
 commit IDs, scope and completed shards, resulting head after fixes, and the disposition — local verification (Tier 0),
-intermediate-PR deferral to step 11 (Tier 1a), delta review since `<prev>` (Tier 1b), or the concrete changed premise
-that triggered a full rerun (Tier 2). In public reports, distinguish "reviewed clean at this revision", "reviewed, then
-verified via delta review", and "reviewed, then corrected locally".
+delta review since `<prev>` (Tier 1b), or the concrete changed premise that triggered a full rerun (Tier 2). In public
+reports, distinguish "reviewed clean at this revision", "reviewed, then verified via delta review", and "reviewed, then
+corrected locally".
 
 ## Output
 

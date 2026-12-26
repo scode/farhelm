@@ -184,8 +184,8 @@ Then, for each `[complete]` plan in queue order:
    after this list) when that cannot be done as part of the landing. Fix a "fix in this work" finding as part of the
    landing when the fix is obvious — and fold in any small, unambiguous detail a reviewer noted as optional or
    `record only` when it meets `plans/AGENTS.md`, "Trivial fixes go in the work, not the report" — and decide the
-   follow-up tier under `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 1a deferral never applies at
-   landing: close locally determined fixes under Tier 0, run a Tier 1b fresh blind delta review via
+   follow-up tier under `.agents/spec-compliance-review.md`, "Repeating a review" (close locally determined fixes under
+   Tier 0, run a Tier 1b fresh blind delta review via
    `scripts/spec-for --diff <rebased-base>..<new-tip> --since <prev-tip>` for localized fixes, or run a Tier 2 full
    rerun on root/category 1/2 changes, broad redesigns or broken coverage). One that needs a design decision, and any
    finding tagged as needing the maintainer, blocks the plan (the paragraph after this list);
