@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `ready-checkout-and-cache-follow-ups.md` — Background deletion of declined ready checkouts, daily cached-clone cleanup with Settings controls, and cache maintenance on failure.
 - [complete] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
 - [complete] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
-- [in-flight 654f2a] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
+- [complete] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
 - [complete] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
 - [complete] `shared-job-lifetime.md` — Explain when closing a session can end shared programs. (after `tab-job-lifetime.md`)
 - [pending] `recover-waiting.md` — Recover waiting messages after a host reboot.
