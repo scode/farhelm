@@ -434,6 +434,51 @@ fn cancel_inline_ssh_sign_in_keeps_the_destination_and_alias(cx: &mut TestAppCon
     assert!(helm.commands().is_empty());
 }
 
+/// Releasing the setup operation must not expose Add to Enter at the end of a password. Dismissal leaves the
+/// destination ready for the user to try again, without a second request to the helm.
+#[gpui::test]
+fn expired_add_question_keeps_the_draft(cx: &mut TestAppContext) {
+    let (mut helm, cx, _add) = open_rail_for_setup(cx);
+    open_dialog(cx);
+    type_text(cx, "dev@newbox");
+    click(cx, "add-host-submit");
+    let (probe, _) = one_probe(&mut helm);
+    helm.reply(probe, 202, Some(json!({"attempt": "this-check"})));
+    let asked = inline_question("this-check");
+    push_questions(&mut helm, &[asked], &[]);
+    settle(cx);
+    assert!(inline_answer_has_focus(cx));
+    keys(cx, "a b");
+    crate::sign_in::tests::expire_question(&mut helm, "question-this-check", &[], cx);
+    setup_completed(
+        &mut helm,
+        json!({"attempt":"this-check", "result":"failed", "reason":"SSH sign-in question expired"}),
+    );
+    settle(cx);
+    assert_eq!(probe_work(cx), None);
+    assert!(test_support::focus_in(cx, "ssh-sign-in-expired"));
+    keys(cx, "c enter escape");
+    assert!(any_open(cx));
+    assert_eq!(destination(cx), "dev@newbox");
+    assert!(label(cx, "ssh-sign-in-cancel").is_none());
+    assert!(helm.commands().is_empty());
+
+    // Recovery can leave the field outside the visible part of the dialog. Tab reveals it as it takes focus.
+    for _ in 0..16 {
+        if alias_focused(cx) {
+            break;
+        }
+        keys(cx, "tab");
+    }
+    assert!(alias_focused(cx));
+    type_text(cx, "newbox1");
+    assert_eq!(alias(cx), "newbox1");
+    keys(cx, "enter");
+    let (_, body) = one_probe(&mut helm);
+    assert_eq!(body["new_entry"]["alias"], "newbox1");
+    assert_eq!(body["target"]["destination"], "dev@newbox");
+}
+
 /// No question id exists while an SSH peer is still connecting. Closing Add must cancel its attempt, including
 /// when the pending reply crosses the dismissal. Otherwise its question can chime with no dialog to answer it.
 #[gpui::test]

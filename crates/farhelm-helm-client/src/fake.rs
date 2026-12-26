@@ -34,7 +34,7 @@ use crate::channel::{
     ChannelEvent, ChannelEvents, ChannelHandle, ChannelState, CommandError, Completion, Item, Lane,
     Method, Request,
 };
-use crate::collections::{decode_changes, decode_state};
+use crate::collections::{decode_changes, decode_expiry, decode_state};
 
 /// A command the GUI sent, as the fake received it.
 #[derive(Debug, Clone, PartialEq)]
@@ -140,7 +140,22 @@ impl FakeHelm {
             reason = "the fake is a test double: a panic here is how it reports a broken test, never a GUI behavior"
         )]
         let decoded = decode_changes(changes).expect("the fake helm's changes decode");
-        self.event(ChannelEvent::Changes(decoded));
+        self.event(ChannelEvent::Changes(Box::new(decoded)));
+    }
+
+    /// Retire expired SSH questions in the same push as their removal. Panics if the channel disconnected
+    /// or if the real client would reject the expiry.
+    pub fn push_with_expiry(&mut self, changes: CollectionChanges, expired: Vec<String>) {
+        assert!(
+            self.connection.is_some(),
+            "the fake helm pushes changes only while connected"
+        );
+        #[expect(
+            clippy::expect_used,
+            reason = "invalid expiry is a broken test fixture"
+        )]
+        let decoded = decode_expiry(changes, expired).expect("the fake helm's expiry decodes");
+        self.event(ChannelEvent::Changes(Box::new(decoded)));
     }
 
     /// The commands the GUI has sent since the last call, in order. Commands sent while the channel is not

@@ -30,10 +30,13 @@ use farhelm_helm_client::{Collections, PushedChanges, PushedState};
 use gpui::{App, Context};
 
 use crate::agent_startup;
+use farhelm_proto::ui_channel::Collection;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 /// One UI session's copy of the pushed collections.
 pub struct HelmStore {
     collections: Collections,
+    ssh_expiry: HashMap<String, Rc<Cell<bool>>>,
 }
 
 impl HelmStore {
@@ -42,7 +45,16 @@ impl HelmStore {
     pub(crate) fn from_snapshot(snapshot: &[PushedState], cx: &App) -> HelmStore {
         let mut collections = Collections::default();
         collections.install(&agent_startup::staged_snapshot(snapshot, cx));
-        HelmStore { collections }
+        HelmStore {
+            collections,
+            ssh_expiry: HashMap::new(),
+        }
+    }
+
+    /// The answer form and its owner can see the same removal in either order. Give both the helm's decision
+    /// before notifying either one. Only a still-open form needs to remember it beyond the removal itself.
+    pub(crate) fn ssh_expiry(&mut self, id: &str) -> Rc<Cell<bool>> {
+        self.ssh_expiry.entry(id.to_owned()).or_default().clone()
     }
 
     /// The pushed collections, for a view to read while it draws.
@@ -53,6 +65,16 @@ impl HelmStore {
     /// Apply one collection's changes, in channel order (through [`agent_startup::staged_changes`], like the
     /// snapshot), and notify the views that read the store.
     pub(crate) fn apply(&mut self, changes: &PushedChanges, cx: &mut Context<HelmStore>) {
+        if changes.collection == Collection::SshQuestions {
+            for id in &changes.expired_ssh_questions {
+                if let Some(expired) = self.ssh_expiry.get(id) {
+                    expired.set(true);
+                }
+            }
+            for id in &changes.remove {
+                self.ssh_expiry.remove(id);
+            }
+        }
         self.collections
             .apply(&agent_startup::staged_changes(changes, cx));
         cx.notify();

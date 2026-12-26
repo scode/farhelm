@@ -65,6 +65,11 @@ fn push_question(helm: &mut FakeHelm, shown: &[SshQuestion], cx: &mut VisualTest
 /// `reason`.
 fn finish(helm: &mut FakeHelm, reason: Option<&str>, cx: &mut VisualTestContext) {
     push_question(helm, &[], cx);
+    complete_attempt(helm, reason, cx);
+}
+
+/// A setup result can follow either a normal question removal or expiry.
+fn complete_attempt(helm: &mut FakeHelm, reason: Option<&str>, cx: &mut VisualTestContext) {
     let value = match reason {
         None => json!({ "attempt": ATTEMPT, "result": "ready" }),
         Some(reason) => json!({ "attempt": ATTEMPT, "result": "failed", "reason": reason }),
@@ -100,6 +105,24 @@ fn asked(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
     push_question(&mut helm, &[question()], cx);
     assert!(drawn(cx, ANSWER), "the premise: the question is shown");
     (helm, cx)
+}
+
+/// Failure releases the host but leaves the expired question in the editor. Dismiss must keep the unsaved
+/// address without sending either a late answer or a save.
+#[gpui::test]
+fn expired_address_question_waits_for_dismissal(cx: &mut TestAppContext) {
+    let (mut helm, cx) = asked(cx);
+    assert!(answer_focused(cx));
+    keys(cx, "a b");
+    crate::sign_in::tests::expire_question(&mut helm, QUESTION, &[], cx);
+    complete_attempt(&mut helm, Some("SSH sign-in question expired"), cx);
+    assert_eq!(host_work(cx), None);
+    assert!(drawn(cx, "ssh-sign-in-expired"));
+    keys(cx, "c enter");
+    click(cx, "ssh-sign-in-cancel");
+    assert!(!drawn(cx, PART));
+    assert_eq!(typed(cx), "newbox");
+    assert!(helm.commands().is_empty());
 }
 
 /// Type "newbox" into the Destination field, save it, and answer that save with the pending sign-in.

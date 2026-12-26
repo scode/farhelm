@@ -343,7 +343,8 @@ print("wrapper output")
 sys.exit(0 if mode == "missing" else 75)
 "##;
 
-/// One whole sign-in with the user's part played by `mode`.
+/// One whole sign-in with the user's part played by `mode`. In the timeout case check the same flag the UI
+/// channel sees, since a correct error on the host alone would still leave typing unprotected in the window.
 async fn sign_in_fixture(mode: &str, attempt: Attempt) -> anyhow::Result<()> {
     let stand_in = StandIn::new(mode);
     let mut changed = stand_in.changed.clone();
@@ -351,6 +352,7 @@ async fn sign_in_fixture(mode: &str, attempt: Attempt) -> anyhow::Result<()> {
     let mut on_question = |_: bool| {};
     let run = stand_in.establish(&attempt, TEST_WAIT, &mut on_question);
     tokio::pin!(run);
+    let mut expiry = None;
     if !matches!(
         mode,
         "early" | "early-exit" | "config" | "bad-config" | "wrapper" | "mixed" | "capitalized"
@@ -359,10 +361,11 @@ async fn sign_in_fixture(mode: &str, attempt: Attempt) -> anyhow::Result<()> {
             result = &mut run => panic!("SSH ended before asking: {result:?}"),
             ready = timeout(TEST_WAIT * 2, changed.changed()) => ready.unwrap().unwrap(),
         }
-        let shown = questions.list();
+        let (shown, flags) = questions.snapshot();
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].prompt, "Code:");
         if mode == "expire" {
+            expiry = Some((shown[0].id.clone(), flags));
             // Advance only while the stand-in is blocked waiting for
             // us. Process launch and teardown use the real clock.
             tokio::time::pause();
@@ -380,9 +383,14 @@ async fn sign_in_fixture(mode: &str, attempt: Attempt) -> anyhow::Result<()> {
             );
         }
     }
-    timeout(TEST_WAIT * 2, run)
+    let result = timeout(TEST_WAIT * 2, run)
         .await
-        .expect("SSH fixture and question must finish")
+        .expect("SSH fixture and question must finish");
+    if let Some((id, mut flags)) = expiry {
+        assert!(questions.list().is_empty());
+        assert_eq!(flags.take_expired(std::slice::from_ref(&id)), [id]);
+    }
+    result
 }
 
 /// A local diagnostic can include an echo from SSH. The ordinary error must

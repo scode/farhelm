@@ -1,8 +1,8 @@
 +++
 summary = "The helm's side of the UI channel: the seat (one UI per helm, displacement), pushed collections and how changes are found by re-running GETs, re-diff before each reply, the session-list query state."
-depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 implements = ["helm-connection","session-list","session-identity","terminal-core","session-view","settings-and-preferences"]
-implements_rules = ["R-AM9XZ","R-2P4J5","R-7Y32C","R-J5VZS","R-AHFM9","R-1QVQG","R-9AFPY","R-XRY0V"]
+implements_rules = ["R-AM9XZ","R-2P4J5","R-7Y32C","R-J5VZS","R-AHFM9","R-1QVQG","R-9AFPY","R-XRY0V","R-K0SBY"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/ui_channel_tests.rs"
@@ -60,7 +60,7 @@ live in `crates/farhelm-proto/src/ui_channel.rs`.
   carries the result of this channel's latest Rename past the reply bound, even when a filter hides the row. An
   unavailable list still carries a failure or unconfirmed outcome but withholds success until the next successful read.
 - R-EH422: Changes are sent per collection, keyed by id, and an entry is always replaced whole; there are no field-level
-  patches.
+  patches. A change that removes a timed-out SSH answer question also names it as expired.
 - R-YAEY1: Only successful, comparable projections are diffed: a failed or partial read is never an empty collection or
   evidence of deletion.
 - R-6XCCZ: When a command completes, the channel sends any remaining collection changes before the reply, so on "done"
@@ -211,7 +211,11 @@ review
 
 ### R-EH422: Whole entries, keyed by id
 
+When an SSH answer times out, the change removing it identifies the expired question IDs among the removals. The window
+needs both facts together to keep an open question from returning focus to a terminal (R-K0SBY).
+
 enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::ssh_expiry_travels_with_the_removal_of_only_the_timed_out_answer_prompt,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::the_diff_sends_added_and_replaced_entries_whole_and_names_removed_ones,
 review
 

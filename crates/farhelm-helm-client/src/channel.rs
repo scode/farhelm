@@ -44,7 +44,9 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
-use crate::collections::{PushedChanges, PushedState, decode_changes, decode_state};
+use crate::collections::{
+    DecodeError, PushedChanges, PushedState, decode_changes, decode_expiry, decode_state,
+};
 use crate::reconnect::{Backoff, TerminalLadder};
 use crate::ws::ConnectError;
 use farhelm_proto::ui_channel::ApiPath;
@@ -117,7 +119,8 @@ pub enum ChannelEvent {
     State(ChannelState),
     /// The whole pushed state, on every (re)connect. Replaces everything held before.
     Snapshot(Vec<PushedState>),
-    Changes(PushedChanges),
+    /// Boxed because a change is much larger than the other events.
+    Changes(Box<PushedChanges>),
 }
 
 /// Why a command has no reply: the session is resetting, or was never connected. Do nothing about it.
@@ -522,16 +525,13 @@ impl Task {
                         }
                     }
                     Some(ServerMessage::Changes(changes)) => {
-                        if !installed.contains(&changes.collection) {
-                            tracing::warn!(collection = ?changes.collection, "the helm pushed changes before their snapshot");
+                        if !self.emit_changes(&installed, decode_changes(changes)) {
                             break Ended::Broken { proven };
                         }
-                        match decode_changes(changes) {
-                            Ok(decoded) => self.emit(ChannelEvent::Changes(decoded)),
-                            Err(error) => {
-                                tracing::warn!(%error, "the helm's changes do not decode");
-                                break Ended::Broken { proven };
-                            }
+                    }
+                    Some(ServerMessage::SshQuestionsExpired { changes, expired }) => {
+                        if !self.emit_changes(&installed, decode_expiry(changes, expired)) {
+                            break Ended::Broken { proven };
                         }
                     }
                     Some(ServerMessage::Reply(reply)) => {
@@ -680,6 +680,29 @@ impl Task {
         if self.state.as_ref() != Some(&state) {
             self.state = Some(state.clone());
             self.emit(ChannelEvent::State(state));
+        }
+    }
+
+    /// Both forms of change must reach an installed collection in one event. A false return breaks the link
+    /// so the next snapshot can replace a store we no longer know how to update.
+    fn emit_changes(
+        &self,
+        installed: &[Collection],
+        changes: Result<PushedChanges, DecodeError>,
+    ) -> bool {
+        match changes {
+            Ok(decoded) if installed.contains(&decoded.collection) => {
+                self.emit(ChannelEvent::Changes(Box::new(decoded)));
+                true
+            }
+            Ok(decoded) => {
+                tracing::warn!(collection = ?decoded.collection, "the helm pushed changes before their snapshot");
+                false
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the helm's changes do not decode");
+                false
+            }
         }
     }
 

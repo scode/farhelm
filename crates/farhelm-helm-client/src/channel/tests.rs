@@ -681,6 +681,68 @@ async fn unknown_and_duplicate_reply_ids_break_the_channel() {
     }
 }
 
+/// Two questions can leave in the same push for different reasons. The window must see exactly which one
+/// expired with that removal, before an ordinary close could return keyboard focus to a terminal.
+#[tokio::test(start_paused = true)]
+async fn ssh_expiry_travels_with_the_removal() {
+    use farhelm_proto::ui_channel::KeyedEntry;
+
+    let mut harness = start();
+    let peer = harness.open(true);
+    let ServerMessage::Changes(mut removal) = changes(&[]) else {
+        unreachable!()
+    };
+    removal.collection = Collection::SshQuestions;
+    removal.remove = vec!["answered".into(), "expired".into()];
+    let mut meta = removal.meta.clone();
+    meta.order = removal.remove.clone();
+    let entries = meta
+        .order
+        .iter()
+        .map(|key| KeyedEntry {
+            key: key.clone(),
+            value: serde_json::json!({
+                "id": key, "attempt": key, "draft": key, "purpose": "setup",
+                "prompt": "Code", "notice": false, "expires_at": 123
+            }),
+        })
+        .collect();
+    peer.send(ServerMessage::Snapshot {
+        collections: vec![CollectionState {
+            collection: Collection::SshQuestions,
+            meta,
+            entries,
+        }],
+    });
+    assert_eq!(
+        harness.events.recv().await,
+        Some(ChannelEvent::State(ChannelState::Connecting))
+    );
+    let Some(ChannelEvent::Snapshot(snapshot)) = harness.events.recv().await else {
+        panic!("the question snapshot did not decode");
+    };
+    assert_eq!(snapshot[0].entries.len(), 2);
+    assert_eq!(
+        harness.events.recv().await,
+        Some(ChannelEvent::State(ChannelState::Connected))
+    );
+
+    let message = ServerMessage::SshQuestionsExpired {
+        changes: removal.clone(),
+        expired: vec!["expired".into()],
+    };
+    let frame = serde_json::to_vec(&message).unwrap();
+    peer.send(serde_json::from_slice(&frame).unwrap());
+    let event = tokio::time::timeout(Duration::from_secs(1), harness.events.recv())
+        .await
+        .unwrap();
+    let Some(ChannelEvent::Changes(applied)) = event else {
+        panic!("expected a single change for both removals");
+    };
+    assert_eq!(applied.remove, removal.remove);
+    assert_eq!(applied.expired_ssh_questions, ["expired"]);
+}
+
 /// The GUI's copy of pushed state is only right if every change lands on a collection a snapshot installed and every
 /// entry decodes. Each of those failures is a disagreement about the protocol, and the one recovery for it is the
 /// reset: break, reconnect, rebuild from a fresh snapshot. None of them may reach the GUI as an event. Each must break
@@ -714,6 +776,20 @@ async fn changes_the_gui_cannot_apply_break_the_channel() {
             not_installed,
         ),
         ("an undecodable entry", false, undecodable),
+        (
+            "expiry on an unrelated collection",
+            false,
+            ServerMessage::SshQuestionsExpired {
+                changes: CollectionChanges {
+                    remove: vec!["a".into()],
+                    ..match changes(&[]) {
+                        ServerMessage::Changes(c) => c,
+                        _ => unreachable!(),
+                    }
+                },
+                expired: vec!["a".into()],
+            },
+        ),
     ] {
         let peer = harness.open(true);
         if !before_snapshot {

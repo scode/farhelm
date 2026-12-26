@@ -254,20 +254,6 @@
   a terminal. Preserve normal clicks in active windows. Keep this Mac-specific.
 - Execution: planned in `plans/queue/mac-activation.md`
 
-## sign-in-question-vanishes-unannounced.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. The form closes at two minutes with no countdown. Focus
-  can return to a terminal while the user types. No actual password disclosure was observed. No live reproduction during
-  triage.
-- Decision: On 2026-12-26, “If a terminal isn’t ready yet, where should your typing go?” settled 4 items. The maintainer
-  chose “Protect all four — Keep expired sign-in open until dismissed. Keep typing inside template shortcuts, even when
-  refused, until Enter or Escape. Select a new terminal immediately and tell you when it’s too early to type. Medium to
-  large change.” A sign-in timeout must not redirect password typing. Update R-K0SBY, R-S0XCJ.
-- Completion criteria: Keep the expired sign-in question visible until explicitly dismissed. Prevent subsequent typing
-  from reaching the terminal. Keep the timeout and reject expired responses.
-- Execution: planned in `plans/queue/expired-signin.md`
-
 ## refused-sequence-typing-reaches-agent.md
 
 - Outcome: `fix spec+code`

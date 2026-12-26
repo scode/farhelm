@@ -96,8 +96,8 @@ impl Attempt {
         }
     }
 
-    /// Whatever this attempt shows the user, with a fresh id so that a late reply reaches nothing else. The app counts
-    /// down to `deadline`, which is also when the sign-in stops waiting.
+    /// A fresh id keeps late replies from reaching a later question. The window gets a wall time for display.
+    /// Only the sign-in's monotonic deadline determines expiry.
     fn question(
         &self,
         prompt: String,
@@ -879,6 +879,7 @@ impl InteractiveChild {
                 biased;
                 status = self.child.wait() => return status.context("waiting for the SSH sign-in client"),
                 _ = sleep_until(deadline) => {
+                    question.expire();
                     self.step = QUESTION_EXPIRED;
                     return Err(SignInNeeded.into());
                 }

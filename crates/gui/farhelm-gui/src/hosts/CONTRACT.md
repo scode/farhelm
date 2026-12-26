@@ -51,8 +51,9 @@ implements.
 - R-D7QG0: Red has its own host identity token, a shade distinct from the danger color in both themes.
 - R-XBDN6: Only the host mark's picture takes the host's tint (plus the optional terminal frame); its hover text
   describes the host's locality whatever icon and color the host chose.
-- R-D7K2G: An SSH sign-in answer form lives for one question ID and is dropped when that ID leaves the pending list; an
-  automatic open is decided and placed with the window's input marks and layer stack.
+- R-D7K2G: An SSH sign-in answer form lives for one question ID. On expiry clear the answer, refuse submission and keep
+  an inert question holding input until explicitly dismissed. Otherwise drop the form when its ID leaves the pending
+  list. An automatic open is decided and placed with the window's input marks and layer stack.
 - R-9XYC5: A host's reconnecting settings saves (destination, Tailscale and outbound tunnels) refuse while a launch is
   in flight, but launches do not refuse during them, so they are outside the host-registry set.
 
@@ -102,9 +103,16 @@ review
 ### R-D7K2G: The sign-in answer form's lifetime
 
 The form is shared by the attention popover, Add host and the address field in Host settings
-(`crates/gui/farhelm-gui/src/sign_in_form.rs`).
+(`crates/gui/farhelm-gui/src/sign_in_form.rs`). On expiry the editable form goes away with its ID. The expired question
+(R-K0SBY) has its own local lifetime, so removing the pending question leaves the notice in place (R-SH3DN). The helm
+identifies expired questions with their removal. The window cannot infer expiry from the display time or from a pending
+reply, since a reply follows the changes it caused (R-6XCCZ).
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_expired_question_keeps_typing_out_of_the_terminal_until_dismissed,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::the_helm_decides_whether_an_answer_arrived_in_time,
+test:add/tests.rs::expired_add_question_keeps_the_draft,
+test:settings/tests/new_address.rs::expired_address_question_waits_for_dismissal, review
 
 ### R-9XYC5: Reconnecting settings saves are one-sided
 
