@@ -2843,8 +2843,123 @@ fn missing_custom_agent_keeps_its_id_and_distinct_field_errors(cx: &mut TestAppC
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
 }
 
-/// A one-time conversation selector belongs to its chosen harness. Leaving for Bash and then pressing Enter on a
-/// different harness must perform a fresh start, even though that Enter both selects and launches.
+/// Exercise the real Enter handler with the host question disabled. The first
+/// agent gets no escalation banner, but the displayed Guarded mode still counts.
+fn check_agent_enter(
+    cx: &mut TestAppContext,
+    previous: Option<LaunchHarness>,
+    target: &str,
+    expected: LaunchHarness,
+    permission: LaunchPermission,
+) {
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    start.edit_folder("/src/app".into());
+    if let Some(agent) = previous {
+        start.choose_harness(agent, None, None);
+    }
+    let mut hosts = hosts();
+    hosts.entries[0].value["yolo_without_asking"] = true.into();
+    let (mut helm, cx) = launcher_with_hosts(cx, start, hosts);
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    super::replace_with_tests::tab_to_chip(cx, target);
+    assert!(read(cx, |launcher, _, cx| launcher
+        .chosen_host(cx)
+        .unwrap()
+        .yolo_without_asking));
+    assert_eq!(draft(cx).agent.harness, previous);
+    assert_eq!(
+        node_of(cx, "launcher-permissions-Guarded").unwrap().toggled,
+        Some(gpui::Toggled::True)
+    );
+    keys(cx, "enter");
+    if permission == LaunchPermission::Yolo {
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        assert_eq!(draft(cx).agent.harness, Some(expected));
+        assert_eq!(focused_id(cx).as_deref(), Some(target));
+        assert_eq!(
+            node_of(cx, "launcher-permissions-YOLO").unwrap().toggled,
+            Some(gpui::Toggled::True)
+        );
+        assert_eq!(
+            super::escalation_tests::banner(cx).is_some(),
+            previous.is_some()
+        );
+        // GPUI can redraw for the next key before it presents the new mode.
+        test_support::press(cx, "enter", false);
+        test_support::release(cx, "enter");
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        test_support::show_next_frame(cx);
+        test_support::press(cx, "enter", true);
+        test_support::release(cx, "enter");
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        keys(cx, "enter");
+    }
+    let sent = super::launch_tests::creates(&mut helm, cx);
+    assert_eq!(sent.len(), 1);
+    let selection: LaunchSelection =
+        serde_json::from_value(sent[0].body.as_ref().unwrap()["launch"].clone()).unwrap();
+    assert_eq!(selection.harness, expected);
+    assert_eq!(selection.permissions, Some(permission));
+}
+
+/// Switching agents must leave the escalation banner and Undo available before launch.
+#[gpui::test]
+fn enter_shows_the_higher_permission_before_launch(cx: &mut TestAppContext) {
+    check_agent_enter(
+        cx,
+        Some(LaunchHarness::Claude),
+        "launcher-harness-OpenCode",
+        LaunchHarness::OpenCode,
+        LaunchPermission::Yolo,
+    );
+}
+
+/// The default Guarded is visible even though a first pick suppresses the banner.
+#[gpui::test]
+fn enter_on_the_first_agent_waits_for_yolo_without_a_banner(cx: &mut TestAppContext) {
+    check_agent_enter(
+        cx,
+        None,
+        "launcher-harness-OpenCode",
+        LaunchHarness::OpenCode,
+        LaunchPermission::Yolo,
+    );
+}
+
+/// A change of agent alone must not cost a keyboard user a second Enter.
+#[gpui::test]
+fn enter_launches_another_guarded_agent_immediately(cx: &mut TestAppContext) {
+    check_agent_enter(
+        cx,
+        Some(LaunchHarness::Claude),
+        "launcher-harness-Codex",
+        LaunchHarness::Codex,
+        LaunchPermission::Guarded,
+    );
+}
+
+/// Approve has no segment before the first agent choice. Its lower risk must
+/// not make an ordinary Guarded launch take an extra Enter.
+#[gpui::test]
+fn a_hidden_remembered_mode_does_not_delay_guarded(cx: &mut TestAppContext) {
+    let mut start = LaunchDraft::new(Some(1), "~".into(), Some(LaunchPermission::Approve));
+    start.edit_folder("/src/app".into());
+    let (mut helm, cx) = launcher_with_hosts(cx, start, hosts());
+    super::replace_with_tests::tab_to_chip(cx, "launcher-harness-Codex");
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Approve));
+    assert!(node_of(cx, "launcher-permissions-Approve").is_none());
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    keys(cx, "enter");
+    let sent = super::launch_tests::creates(&mut helm, cx);
+    assert_eq!(sent.len(), 1);
+    let selection: LaunchSelection =
+        serde_json::from_value(sent[0].body.as_ref().unwrap()["launch"].clone()).unwrap();
+    assert_eq!(selection.harness, LaunchHarness::Codex);
+    assert_eq!(selection.permissions, Some(LaunchPermission::Guarded));
+}
+
+/// A shell hides the permission row. Show YOLO before launching, and keep the
+/// earlier agent's conversation out of the fresh start across both presses.
 #[gpui::test]
 fn enter_after_a_shell_switch_starts_a_fresh_conversation(cx: &mut TestAppContext) {
     let mut start = LaunchDraft::new(Some(1), "~".into(), None);
@@ -2858,6 +2973,10 @@ fn enter_after_a_shell_switch_starts_a_fresh_conversation(cx: &mut TestAppContex
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Bash));
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
     keys(cx, "shift-tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-harness-OpenCode"));
+    keys(cx, "enter");
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::OpenCode));
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-harness-OpenCode"));
     keys(cx, "enter");
     let sent = super::launch_tests::creates(&mut helm, cx);

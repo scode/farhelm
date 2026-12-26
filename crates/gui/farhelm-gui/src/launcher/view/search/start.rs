@@ -162,7 +162,7 @@ impl Launcher {
         };
         // This Enter launches too. Check before filling: the setup keeps the draft's initial prompt, which a template
         // may have set just now, unseen.
-        if keyboard && !self.last_frame_shows_template() {
+        if keyboard && !self.last_frame_shows_launch() {
             return false;
         }
         let mark = Mark::take(cx);

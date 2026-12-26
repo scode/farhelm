@@ -14,7 +14,7 @@
 //!   hover explains the mode in force and whose press opens the docs on permission modes.
 //! - **Custom flags**: under the permissions while Custom is chosen, with the words they parse to, or why they do not.
 //!
-//! Enter on a chip or segment applies it and launches (R-YPHS5), except Custom, which needs flags first.
+//! Enter on a chip or segment applies it before the launcher decides whether to launch (R-YPHS5).
 //! Enter on the closed effort select leaves its value alone. Only the former gesture can complete a draft
 //! that showed Replace as unavailable.
 //!
@@ -41,7 +41,7 @@ use crate::components::{
 use crate::focus::{self, Mark};
 use crate::harness;
 use crate::host_text::{HostSentence, HostText, Line};
-use crate::launcher::draft::{Edit, Field, Mode, RestartBaseline, Tab, harness_label};
+use crate::launcher::draft::{Edit, Field, Mode, RestartBaseline, Tab, danger, harness_label};
 use crate::launcher::request::capitalized;
 use crate::launcher::words::{
     EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT, HARNESS_PICKER_ORDER, PERMISSION_DOCS,
@@ -478,6 +478,16 @@ impl Launcher {
                 RadioGroup::option,
             )
         };
+        // Before the first pick only Guarded and YOLO have segments. A remembered
+        // agent-specific mode leaves neither selected. Use New's initial baseline
+        // then and after a shell, which hides the whole row.
+        let shown = match self.draft.agent.harness {
+            None if self.draft.agent.permissions != Some(LaunchPermission::Yolo) => {
+                Some(LaunchPermission::Guarded)
+            }
+            Some(harness) if harness.is_shell() => Some(LaunchPermission::Guarded),
+            _ => self.displayed_permission(),
+        };
         let chips = shells
             .into_iter()
             .map(option)
@@ -504,7 +514,20 @@ impl Launcher {
                 });
             })
             .on_enter(move |window, cx| {
-                let _ = on_enter.update(cx, |launcher, cx| launcher.press_after_choice(window, cx));
+                let _ = on_enter.update(cx, |launcher, cx| {
+                    // The chip has already reconciled the draft. Even a first pick that gets
+                    // no banner can replace the Guarded segment the user saw with YOLO.
+                    let agent = &launcher.draft.agent;
+                    if let Some(harness) = agent.harness
+                        && !harness.is_shell()
+                        && danger(harness.request_permission(agent.permissions)) > danger(shown)
+                    {
+                        launcher.launch_revision += 1;
+                        cx.notify();
+                        return;
+                    }
+                    launcher.press_after_choice(window, cx);
+                });
             });
         div()
             .id("launcher-harness-row")
@@ -586,12 +609,17 @@ impl Launcher {
         row("launcher-effort-row", "Effort", control, palette).into_any_element()
     }
 
-    /// Permissions (`.launch-composer-permissions-choice`): the modes the agent type offers, in the old order, and the
-    /// help button.
-    ///
-    /// Which segment shows as chosen is the old rule: the stored choice, or for no stored choice the agent's own
-    /// default mode (Guarded before any agent type, since New's default asks for it; YOLO for an agent whose omission
-    /// is YOLO), so an omission never shows as a choice the agent would not make.
+    /// Show the agent's own default on omission. Otherwise the form could suggest
+    /// Guarded for an agent that would actually start in YOLO.
+    fn displayed_permission(&self) -> Option<LaunchPermission> {
+        let agent = &self.draft.agent;
+        match agent.harness {
+            Some(harness) => agent.permissions.or(harness.omitted_permission()),
+            None => agent.permissions.or(Some(LaunchPermission::Guarded)),
+        }
+    }
+
+    /// Offer only the selected agent's modes, keeping the same order across agent switches.
     fn permission_row(
         &self,
         harness: Option<LaunchHarness>,
@@ -599,7 +627,6 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let permissions = self.draft.agent.permissions;
-        let omitted = harness.and_then(LaunchHarness::omitted_permission);
         let offers =
             |permission| harness.is_some_and(|harness| harness.offers_permission(permission));
         let mut group = RadioGroup::new(
@@ -642,11 +669,7 @@ impl Launcher {
                 Some(permission),
             ));
         }
-        let shown = match permissions {
-            Some(permission) => Some(permission),
-            None if harness.is_none() => Some(LaunchPermission::Guarded),
-            None => omitted,
-        };
+        let shown = self.displayed_permission();
         let (on_change, on_enter) = (cx.weak_entity(), cx.weak_entity());
         let group = group
             .compact_segments()

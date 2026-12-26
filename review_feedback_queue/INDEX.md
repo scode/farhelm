@@ -53,10 +53,6 @@ consequences.
   cannot start (not installed, failed clone, broken shell startup), the initial prompt the user typed is gone: no agent
   got it, the failed session does not show it, and Replace and Clone come up without it.
 
-- [`enter-launches-yolo-past-warning.md`](enter-launches-yolo-past-warning.md) — When Enter on an agent button switches
-  a Guarded setup to an agent that only runs in YOLO mode, the same key press launches it, so on a host set not to ask
-  the red warning and Undo are never seen.
-
 - [`unticked-approvals-follow-last-mode.md`](unticked-approvals-follow-last-mode.md) — Save as template lists
   'Approvals: Guarded' unticked and doesn't say that launches will then use the mode last chosen in New, which can later
   be YOLO (`templates/save.rs:143`).

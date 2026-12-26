@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-FD7CR) The launcher decides whether Enter can launch after a chip applies its choice. See the
+  maintainer's decision on higher permissions under R-YPHS5 in the root history.
+
 - 2026-12-26 (R-3K9DF) On 2026-12-24 the maintainer chose the rebuild in `slash-menu-keeps-the-pick`. A returned message
   can come from an agent's replay, so spell out hidden characters in its first slash word. Send that spelling as shown.
   Excluding names that need spelling out lets Tab write command names literally. A separate escaped copy shows even a

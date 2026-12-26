@@ -84362,3 +84362,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   host. Do not change placement behavior here. Check the corrected guidance in the affected paths.
 - Execution: change `yotymvtsupwyzsuusvwkmlrkkorklply`, bookmark `plan/sandbox-advice/01-outcome`
   [#6922](https://github.com/scode/farhelm/pull/6922/changes)
+
+## enter-launches-yolo-past-warning.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by inspection. Enter on an agent choice changes the agent and attempts to launch before the
+  updated mode is drawn. When the host does not separately ask about YOLO, Guarded can still be the last mode the user
+  saw. No interactive launch was run.
+- Decision: On 2026-12-26 the maintainer settled this part of Q4 with the rule “as long as what is visible on screen is
+  what is getting launched, everything is fine.” Ordinary editing and applying templates to the visible form are fine. A
+  single Enter must not launch with an unseen change from Guarded to YOLO.
+- Completion criteria: Reconcile R-YPHS5 with R-2456G and R-5RZZ4. Show the changed mode and allow a fresh launch
+  decision before proceeding when choosing an agent would silently increase permissions. Keep ordinary Enter launches
+  where the shown choice still applies. Test with the separate host question disabled.
+- Execution: change `lvwwtusslwxmkokzzkyztswyurpmroyn`, bookmark `plan/visible-yolo/01-outcome`,
+  [#6923](https://github.com/scode/farhelm/pull/6923/changes)

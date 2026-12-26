@@ -685,17 +685,17 @@ impl FailedRunPin {
 }
 
 /// The source permission this frame offers, with whether its action was available, whether it wakes the host first,
-/// and which template edits it showed. Only Replace with and Restart with have one: a press there ends the source's
+/// and which launch revision it showed. Only Replace with and Restart with have one. A press there ends the source's
 /// current run and chooses what follows it. The warning alone can't tell a refused action from a ready one, a launch
-/// on a connected host from one that starts a suspended host and its charges, or the launch before a template from the
-/// launch after it, so a change in any of the four waits to be shown again (R-XRNS6).
+/// on a connected host from one that starts a suspended host and its charges, or a launch before a template or
+/// permission increase from the one after it (R-XRNS6).
 #[derive(Clone, Copy, PartialEq)]
 struct SourceAction {
     consent: SourceConsent,
     available: bool,
     /// [`Launcher::press_wakes`] as the frame was drawn.
     wakes: bool,
-    template_revision: u64,
+    launch_revision: u64,
 }
 
 /// The automatic folder New or Clone offers for an installation, with its history state and wake eligibility.
@@ -722,11 +722,11 @@ pub(crate) struct Launcher {
     /// This launcher's own entity, to tell its launch in the slot from another's (`launch::another_busy`).
     id: EntityId,
     source_frame: ActionFrame<SourceAction>,
-    /// Counts applied template batches, so that a press made on a frame older than the last one can be told apart
-    /// even if two batches ended with the same template ([`Self::shows_last_template`], [`Self::shown_consent`]).
-    template_revision: u64,
-    /// The [`Self::template_revision`] each frame showed.
-    template_frame: ActionFrame<u64>,
+    /// Advance on template application and when Enter chooses an agent with higher permissions.
+    /// Even if two edits end at the same settings, a press that predates the last one can't launch them.
+    launch_revision: u64,
+    /// The [`Self::launch_revision`] each frame showed.
+    launch_frame: ActionFrame<u64>,
     /// [`Self::press_wakes`] as each frame showed it. Apart from [`SourceAction::wakes`] for a click, which has to know
     /// what was on screen when the button went down.
     wake_frame: ActionFrame<bool>,
@@ -774,7 +774,7 @@ pub(crate) struct Launcher {
     more_options_focus: gpui::FocusHandle,
     save_template_focus: gpui::FocusHandle,
     /// A push before the first frame of a template batch competes with the batch's own focus preference.
-    drawn_revision: u64,
+    template_awaits_draw: bool,
     /// What the last agent-choice edit cleared or refused, said under the agent choices until the next one.
     notice: Option<String>,
     /// Show the live refusal beside the main action after a press, including a stale permanent YOLO answer.
@@ -1154,8 +1154,8 @@ impl Launcher {
             another_was_busy: launch::another_busy(cx.entity_id(), cx),
             _launch_slot: launch::observe_slot(cx),
             source_frame: ActionFrame::default(),
-            template_revision: 0,
-            template_frame: ActionFrame::default(),
+            launch_revision: 0,
+            launch_frame: ActionFrame::default(),
             wake_frame: ActionFrame::default(),
             default_folder_frame: ActionFrame::default(),
             template_dropped_frame: ActionFrame::default(),
@@ -1220,7 +1220,7 @@ impl Launcher {
             lingering_region: cx.focus_handle(),
             more_options_focus: cx.focus_handle().tab_stop(true),
             save_template_focus: cx.focus_handle().tab_stop(true),
-            drawn_revision: 0,
+            template_awaits_draw: false,
             save_panel: None,
             save_refusal: None,
             _fields: fields,
@@ -1428,7 +1428,8 @@ impl Launcher {
                 model_set,
             }) => {
                 // An uncounted batch would leave an older button free to send these edits.
-                self.template_revision += 1;
+                self.launch_revision += 1;
+                self.template_awaits_draw = true;
                 // A hook answer can send the launch too. Withdraw it now, before a click can reach the old answer.
                 // The next render offers the edited launch through the question's usual presentation check, even if
                 // the destination didn't change. Restart with holds the agent type, so it can't open that question
@@ -1849,7 +1850,7 @@ impl Launcher {
     /// Only the footer button itself carries its own frame's snapshots into the handler.
     fn press_current(&mut self, after_choice: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.accepts_default_folder(self.default_folder_frame.current().as_ref(), cx)
-            || (!self.ends_a_run() && !self.last_frame_shows_template())
+            || (!self.ends_a_run() && !self.last_frame_shows_launch())
         {
             return;
         }
@@ -1860,10 +1861,10 @@ impl Launcher {
         self.press_at(source, Mark::take(cx), window, cx);
     }
 
-    /// Authorize Replace with or Restart with only if the presented action was available, no template has applied
-    /// since, and a press still wakes the host or not as shown. No other mode captures a [`SourceAction`]. A click can
-    /// reach the old handler before a redraw. Without permission the press can explain a live refusal, but does nothing
-    /// on a valid draft.
+    /// Authorize Replace with or Restart with only if the presented action was available, the launch revision
+    /// still matches, and a press still wakes the host or not as shown. Only these modes capture a [`SourceAction`].
+    /// A click can reach the old handler before a redraw. Without permission the press can explain a live refusal,
+    /// but does nothing on a valid draft.
     ///
     /// The host can go to sleep under a frame that showed it connected. The draft stays valid then, because a press on
     /// a sleeping host wakes it, so nothing else about the draft keeps that press from starting a billed sandbox
@@ -1877,7 +1878,7 @@ impl Launcher {
         after_choice: bool,
         cx: &App,
     ) -> Option<SourceConsent> {
-        (action.template_revision == self.template_revision
+        (action.launch_revision == self.launch_revision
             && action.wakes == self.press_wakes(cx)
             && (action.available || after_choice))
             .then_some(action.consent)
@@ -1898,19 +1899,18 @@ impl Launcher {
         )
     }
 
-    /// Whether the frame a press was made on showed the last applied template (R-TZDNA), given the
-    /// [`Self::template_revision`] that frame had shown, if any. A template can apply just before a press, when the
-    /// model list answers, and the press would then launch settings the user had not seen. With no template applied,
-    /// every press counts, also one made before the first frame was shown.
-    fn shows_last_template(&self, shown: Option<&u64>) -> bool {
-        self.template_revision == 0 || shown == Some(&self.template_revision)
+    /// A template can apply as the model list arrives (R-TZDNA), and an agent choice can raise
+    /// permissions (R-YPHS5). Both require a press after presentation. Until either happens,
+    /// this check leaves ordinary Enter launches alone, even before the first frame.
+    fn shows_launch_revision(&self, shown: Option<&u64>) -> bool {
+        self.launch_revision == 0 || shown == Some(&self.launch_revision)
     }
 
-    /// [`Self::shows_last_template`] for a key, which acts as it goes down on whatever the launcher showed last. Drawn
+    /// [`Self::shows_launch_revision`] for a key, which acts as it goes down on whatever the launcher showed last. Drawn
     /// is not enough: GPUI draws a changed window before it hands over a key (R-TS3VJ).
-    fn last_frame_shows_template(&self) -> bool {
-        let frame = self.template_frame.current();
-        self.shows_last_template(frame.as_ref().and_then(ShownAction::shown))
+    fn last_frame_shows_launch(&self) -> bool {
+        let frame = self.launch_frame.current();
+        self.shows_launch_revision(frame.as_ref().and_then(ShownAction::shown))
     }
 
     /// The only folder a history answer can change without a new user edit. Replace and Restart have their own guards.
@@ -3165,16 +3165,14 @@ impl Render for Launcher {
         // The setup question holds Launch only once it is open. A press while its setting is read is kept, by click as by
         // key, so the button must not look or act busy then.
         let launch_busy = holding || self.hook_inline(cx).is_some();
-        let template_action = self
-            .template_frame
-            .capture(self.template_revision, (), window);
+        let launch_action = self.launch_frame.capture(self.launch_revision, (), window);
         let wake_action = self.wake_frame.capture(self.press_wakes(cx), (), window);
         let source_action = if self.ends_a_run() {
             let action = SourceAction {
                 consent: source,
                 available: refusal.is_none() && !launch_busy,
                 wakes: self.press_wakes(cx),
-                template_revision: self.template_revision,
+                launch_revision: self.launch_revision,
             };
             Some(self.source_frame.capture(action, (), window))
         } else {
@@ -3307,7 +3305,7 @@ impl Render for Launcher {
         let covered = self
             .layer
             .is_some_and(|layer| layers::top_layer(window, cx) != Some(layer));
-        self.drawn_revision = self.template_revision;
+        self.template_awaits_draw = false;
         self.drawn_setup = setup.is_some() || (covered && self.drawn_setup);
         self.lingering_drawn = None;
         if !covered {
@@ -3835,12 +3833,12 @@ impl Render for Launcher {
                 if !launcher.accepts_default_folder(folder_action.as_ref(), cx) {
                     return;
                 }
-                // A click runs when the mouse button comes up. A template can apply and the host can fall asleep under a
-                // held button, so the frame that showed either must have been on screen when the button went down.
+                // A click runs on release. The launch revision and host wake state must already
+                // have been on screen when the button went down.
                 // Whether the action is available is not held to that: going down on Launch can itself apply the model
                 // typed in the field, which makes it available.
-                let saw_template =
-                    launcher.shows_last_template(template_action.shown_before_press(cx));
+                let saw_launch =
+                    launcher.shows_launch_revision(launch_action.shown_before_press(cx));
                 let saw_wake =
                     wake_action.shown_before_press(cx) == Some(&launcher.press_wakes(cx));
                 // A click authorizes only the source warning shown with this button. Using its
@@ -3850,10 +3848,10 @@ impl Render for Launcher {
                     if let Some(shown) = action.shown() {
                         let source = launcher
                             .shown_consent(shown, false, cx)
-                            .filter(|_| saw_template && saw_wake);
+                            .filter(|_| saw_launch && saw_wake);
                         launcher.press_at(source, Mark::take(cx), window, cx);
                     }
-                } else if saw_template {
+                } else if saw_launch {
                     launcher.press_at(None, Mark::take(cx), window, cx);
                 }
             })),
