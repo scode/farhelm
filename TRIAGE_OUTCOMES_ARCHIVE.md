@@ -81214,3 +81214,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rkmuknykmwpx`, bookmark
   `plan/rules-sessions-and-launching/06-older-sessions`,
   [#6643](https://github.com/scode/farhelm/pull/6643/changes).
+
+## trailing-consent-rules-misstate-replace-and-gaps.md
+
+- Outcome: `fix spec`
+- Assessment: Someone reading the rules would believe that a refused Replace has always already started the new session,
+  and that buttons pause for only an instant after a question changes. Both are wrong in some cases, so a later change
+  could be built on the wrong promise. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  CONTRACT/destructive-consent.md, R-SBZ3E (summary ~27, detail ~169) says a refused Replace already created its
+  session. R-2PHC8 ('single Replace refuses up front before creating anything') and R-QT4W7 (the live read must confirm
+  the failed run before creation) contradict that. R-MSEN9 (~92) calls the gaps one frame long, while R-G7ACS and
+  R-2PHC8 describe gaps that last until the user answers. Bucket: `other`. 'other' fits: text only.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-SBZ3E, R-MSEN9.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Limit the
+  first statement to a refusal of the final delete, and name the longer gaps in the second. No code change.
+- Execution: Fixed as decided. Change `wpvwvxryskqp`, bookmark
+  `plan/rules-sessions-and-launching/07-refused-consent`,
+  [#6644](https://github.com/scode/farhelm/pull/6644/changes).

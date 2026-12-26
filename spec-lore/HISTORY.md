@@ -1339,6 +1339,9 @@ retired: R-CVE73
   `trailing-skipped-delete-of-refused-host-shows-no-status.md`. The plan's execution applied the same decision to a
   session whose later launch has a host the supervisor cannot read (R-6EKEX), a second lasting unknown that reached main
   after the maintainer approved the wording.
+- 2026-12-24 (R-SBZ3E, R-MSEN9): both rules now say what the app already did. A Replace can also be refused before it
+  creates anything, and the accepted failed-run gaps last as long as the question or launcher stays open, not one frame;
+  source: triage outcome `trailing-consent-rules-misstate-replace-and-gaps.md`.
 
 ## Keyboard focus rulebook
 
