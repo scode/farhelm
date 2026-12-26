@@ -58,11 +58,12 @@
 //!   progress independently, and a second batch has queues of its own. Filtering, a failed listing, Clear and new marks
 //!   change nothing a batch does. A refusal stays on its own row and the next row goes on. The queues belong to the UI
 //!   session, and a reset drops them with the store and its holds.
-//! - **A finished batch clears its own targets**, including busy refusals. A host change that rules out plain Stop
-//!   takes the row out of that set, so it keeps its mark. Clearing happens only if no marking choice was made since it
-//!   was accepted ([`super::marking::Marks::revision`]: a gesture, Clear, the marked menu or a bulk question opening);
-//!   otherwise it leaves every mark alone. When a focused control disappears with the bar, the focus coordinator
-//!   recovers to the open session's terminal or the window's other resting place.
+//! - **A finished batch clears its own targets**, including failures and busy refusals. Two checks at dispatch take a
+//!   row out of that set (R-Q4DVY). The host can rule out plain Stop, or the session can have changed since the
+//!   Restart/Replace press or answer. Clearing happens only if no marking choice was made since acceptance
+//!   ([`super::marking::Marks::revision`]). Otherwise the batch leaves every mark alone. When a focused control
+//!   disappears with the bar, the focus coordinator recovers to the open session's terminal or the window's other
+//!   resting place.
 //! - **A bulk Delete holds the automatic selection back** until every admitted Delete has settled, queued ones and
 //!   other hosts' included: a queued Delete is held in the operation store as a Delete, which the list's settle
 //!   already counts as one in flight, so it never opens a session still waiting to be deleted. A Stop batch holds
@@ -89,8 +90,8 @@
 //!   in for asking: the helm creates the replacement before it removes the source, so a refused removal leaves both
 //!   sessions (R-HEN3Y).
 //! - **Paced as Stop and Delete are**, in the same per-host queues ([`Queued`]): one request at a time per host, hosts
-//!   independently, each row held in the operation store until its turn, a refusal on its own row, and the batch's own
-//!   marks cleared once it finishes. A row shows "Restarting…" or "Replacing…" once its request has waited two seconds
+//!   independently, each row held in the operation store until its turn and a refusal on its own row.
+//!   A row shows "Restarting…" or "Replacing…" once its request has waited two seconds
 //!   ([`super::outcome::row_wait_line`]), and a Replace's YOLO question asks on its row or, for the
 //!   open session while that row is not drawn, in the pane ([`super::replace_yolo`]).
 //! - **What it leaves out.** A retired containerized session, silently and keeping its mark, as Stop leaves it.
@@ -107,10 +108,11 @@
 //!   is still sent, as the open session's header sends it, and the helm's refusal stays on its row.
 //! - **Focus and marks.** A press from the keyboard that asks nothing hands focus to "N marked", since the button goes
 //!   once a restarted session lists as running; an answer moves focus there too. A Replace counts "moved on" from that
-//!   press, or from the question's answer, however late its turn comes. The batch clears its own targets' marks when it
-//!   finishes, as Stop's and Delete's do; a row it left out keeps its mark.
+//!   press, or from the question's answer, however late its turn comes. A row left out at the press keeps its mark.
+//!   So does a row skipped because it changed while the question was open or while queued. A row refused because a
+//!   host change is in flight loses its mark with the rest of the batch.
 //!
-//! **The not-started line.** A bulk action that skips a busy row, or an action on one session that finds it busy once
+//! **The not-started line.** A bulk action that refuses a busy row, or an action on one session that finds it busy once
 //! it is confirmed, leaves "<action>: not started, " and the operation store's shared reason on the row
 //! ([`not_started`]), in the store's slot for the session, so the row, its menu, and the open session's header and card
 //! draw it as any other line of the session's ([`super::outcome`]), and the session's next operation clears it.
@@ -1019,7 +1021,7 @@ pub(super) enum BulkQuestion {
 struct Batch {
     /// [`super::marking::Marks::revision`] when the batch was accepted: a later choice keeps the batch from clearing.
     revision: u64,
-    /// The marks to clear on completion. Busy rows count, but a late host exclusion still keeps its mark.
+    /// The marks to clear on completion. Refusals count. Dispatch can still drop a skipped row ([`Batch::keep_mark`]).
     targets: Vec<String>,
     /// Each host still busy with the batch, with its rows not sent yet, each held in the operation store. A host stays
     /// while its last request is in flight, with nothing left queued, and goes when that request settles.
@@ -1028,6 +1030,14 @@ struct Batch {
     /// included, and also one the list stopped showing before the answer. The others sent nothing, so this is how they
     /// learn that it was refused ([`SessionList::share_refusal`]).
     shared: HashMap<i64, Vec<String>>,
+}
+
+impl Batch {
+    /// Give up the batch's claim to clear a skipped row. Marking it again here would undo a user's intervening
+    /// unmark and count as a new marking choice, keeping the other rows marked too.
+    fn keep_mark(&mut self, key: &str) {
+        self.targets.retain(|target| target != key);
+    }
 }
 
 /// One row a batch holds and sends in its host's turn. One queue serves every bulk lifecycle action, asked or not, so
@@ -1419,8 +1429,9 @@ impl SessionList {
     /// still marked (an answer may lose a target, never gain one).
     ///
     /// An answer can land after a listing changed and before the question was reworded for it. A Restart/Replace target
-    /// that the reword would have dropped is dropped here instead, with the same line, and so keeps its mark. The later
-    /// check at its turn ([`Target::changed_since_press`]) would leave a line about waiting, and clear the mark.
+    /// that the reword would have dropped is dropped here instead, with the same line, and so keeps its mark.
+    /// [`Target::changed_since_press`] would catch a changed run at dispatch but say it changed while queued.
+    /// It doesn't check the environment, so a suspension alone would go unnoticed by that check.
     ///
     /// A target the list only stopped showing is dropped without a line, since it has no row to carry one. A notice then
     /// says how many were skipped ([`report_skipped`]), leaving out those that a whole-environment Delete sent for a
@@ -1606,9 +1617,7 @@ impl SessionList {
             // and no observer runs inside, so nothing ever sees the row free between its hold and its request.
             release(&target.key, cx);
             if target.exclude_stop(cx) {
-                if let Some(batch) = self.current.current(cx).bulk.batches.get_mut(&id) {
-                    batch.targets.retain(|key| *key != target.key);
-                }
+                batch.keep_mark(&target.key);
                 continue;
             }
             // The hold refused everything else on the row, so this finds the row as admission left it; checked all the
@@ -1618,6 +1627,7 @@ impl SessionList {
                 continue;
             }
             if target.changed_since_press(cx) {
+                batch.keep_mark(&target.key);
                 leave_line(
                     &target.key,
                     target.work(),

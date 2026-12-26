@@ -82,7 +82,7 @@ sessions-lifecycle, and the main pane in session-view.
   marked sibling holds back its host. A failed Stop in Stop and suspend prevents suspension there but leaves the other
   Stops and other hosts independent.
 - R-Q4DVY: A finished batch clears admitted targets, including failures, unless a newer marking choice, marked menu,
-  bulk question or bulk activity check intervened. Skipped rows keep their marks.
+  bulk question or bulk activity check intervened. Skipped rows keep their marks (which rows count as skipped: detail).
 - R-JB2D0: Pending bulk rows do not prevent opening sessions, marking other rows, Clear or actions on other rows.
 - R-Y9ZAR: Automatic selection after Delete waits for every admitted Delete to settle and skips the sessions being
   deleted that R-6B2BH names; pending Stops do not delay it.
@@ -563,7 +563,11 @@ test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_busy_row_gets_t
 An accepted batch clears its own targets when every completion has finished, including when some rows failed or were
 refused, but only if the user has made no newer marking choice and opened no marked-actions menu or bulk question.
 Otherwise it leaves the current marks alone, its original targets included, even if that newer menu or question was then
-cancelled. A row that the bulk Stop host check excludes at dispatch (R-X4PSX) leaves the batch and keeps its mark.
+cancelled. A row that the bulk Stop host check excludes at dispatch (R-X4PSX), or a bulk Restart/Replace row skipped at
+its turn because it changed while waiting (R-4B1FS, R-T6SEX), leaves the batch and keeps its mark. This includes a
+queued Stop whose environment is now being deleted. A row not sent for another reason (the row is busy, a host change is
+in flight, or a Delete or Restart/Replace is held back by an environment Delete still running there) counts as refused
+and clears with the batch.
 
 Starting a bulk activity check counts as a newer marking choice for earlier batches. Before acceptance, keep only
 original targets still displayed and marked. Environment actions leave excluded rows marked. Once admitted, even a
@@ -571,6 +575,12 @@ failed row or one refused for a busy sibling follows the ordinary batch completi
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_the_marks_of_a_later_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_row_that_changes_while_it_waits_is_not_sent,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_session_skipped_after_confirmation_stays_marked,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_waiting_skip_preserves_a_newer_selection,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_busy_row_says_it_was_not_started_and_the_rest_go_on,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::an_activity_read_protects_marks_from_an_older_completion,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_a_target_marked_again,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_the_marks_under_a_later_menu
