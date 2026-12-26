@@ -123,8 +123,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-D4WDY: A helm keeps its ownership identity across updates, restarts and reconnects.
 - R-FS03P: The supervisor refuses a helm other than its owner and reports who owns it and when that helm last connected,
   also when it refuses the helm for its protocol version.
-- R-T95MM: Take over is an explicit user action that moves the host and its sessions to this Farhelm and ends the
-  previous helm's connection.
+- R-T95MM: Take over always asks before moving the host and its sessions to this Farhelm and disconnecting the previous
+  helm. Explain that this installation replaces the credentials the previous one delivered. Choosing None removes the
+  corresponding copies, possibly the last ones. On this machine removal of both files is best effort (R-QXX9C).
 - R-QPEP8: A listed host owned by another helm shows Take over in Hosts and refuses Setup, Update and uninstall until it
   is taken over. Exceptions, in detail: on another protocol version, where taking over is impossible, ownership alone
   doesn't block Setup and Update; and where nothing answers, Setup and Update are refused only while Hosts still shows
@@ -675,11 +676,15 @@ test:crates/farhelm-supervisor/src/service/connection.rs::a_helm_on_another_prot
 
 A new Farhelm can recover a host after the old registry is lost by adding the host again and confirming Take over.
 
-Taking over this machine's local host also removes the credential files another Farhelm delivered there (R-QXX9C).
+Add host and the host menu ask the same question. Explain what this installation's choices replace or remove on the host
+for Claude and Codex API endpoints and the GitHub token, without showing secrets. A newly added SSH host starts with
+nothing selected, so Farhelm tries to remove both files. Taking over this machine's local host also calls for both
+removals (R-QXX9C).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover,
 test:crates/farhelm-helm/src/provisioning.rs::takeover_discovery_waits_for_one_user_confirmation,
-test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_discovered_owner_requires_takeover_confirmation
+test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_discovered_owner_requires_takeover_confirmation,
+test:crates/gui/farhelm-gui/src/hosts/remedies/tests.rs::a_frozen_row_sends_the_owner_the_user_saw
 
 ### R-QPEP8: A host owned elsewhere
 
