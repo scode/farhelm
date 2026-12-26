@@ -311,6 +311,26 @@ impl Action {
     }
 }
 
+/// The title comes first in a bulk row. Its consequence must stand alone, with no question of its own
+/// and no colon introducing a title that won't follow. This covers Stop and suspend's rows too.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct BulkStatement(SharedString);
+
+impl BulkStatement {
+    /// Check the app's own words before combining them with any host text. A session title can
+    /// legitimately contain a question mark.
+    pub(super) fn new(text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        debug_assert!(text.ends_with('.') && !text.contains('?'), "{text}");
+        Self(text)
+    }
+
+    /// Keep the original with the frozen target for comparison on a reword.
+    pub(super) fn text(&self) -> SharedString {
+        self.0.clone()
+    }
+}
+
 /// One target as a bulk Stop, Delete or Restart/Replace drew it: what its row in the question shows and what its
 /// request carries.
 ///
@@ -329,8 +349,8 @@ pub(super) struct Target {
     host_name: HostText,
     /// What the row's status said when the target was frozen.
     status: Status,
-    /// What the action does to the session: the row question's own consequence.
-    consequence: String,
+    /// What the action does to this session, stated in full since the title precedes it.
+    consequence: BulkStatement,
     /// Whether a Delete row adds the managed checkout's line.
     managed: bool,
     /// The precondition the request carries, frozen from the same row.
@@ -453,21 +473,24 @@ impl Target {
             // the provider's Stop help (not the row question's Stop and suspend note: the batch offers no such answer).
             (Lifecycle::Stop, _) => (
                 match Environment::of(row, collections) {
-                    Some(environment) => {
-                        format!("{} {}", stop::consequence(row), environment.ui.stop_help())
-                    }
-                    None => stop::consequence(row),
+                    Some(environment) => BulkStatement::new(format!(
+                        "{} {}",
+                        stop::bulk_consequence(row).text(),
+                        environment.ui.stop_help()
+                    )),
+                    None => stop::bulk_consequence(row),
                 },
                 Guard::Stop(stop::guard(row)),
             ),
             // Both environment lanes cover all tabs. Session Delete still requires the failed run.
             (Lifecycle::Delete, Some(asked)) => (
-                asked.lane_consequence().to_owned(),
+                asked.bulk_lane_consequence(),
                 Guard::Delete(delete::guard(row)),
             ),
-            (Lifecycle::Delete, None) => {
-                (delete::consequence(row), Guard::Delete(delete::guard(row)))
-            }
+            (Lifecycle::Delete, None) => (
+                delete::bulk_consequence(row),
+                Guard::Delete(delete::guard(row)),
+            ),
         };
         Target {
             // An environment's checkouts go with it or are discarded, so its rows have no managed-checkout line.
@@ -490,10 +513,8 @@ impl Target {
         pending: Option<i64>,
     ) -> Target {
         let consequence = match how {
-            How::Restart { stop_if_running } => {
-                restart::bulk_consequence(row, stop_if_running).to_owned()
-            }
-            How::Replace(_) => replace::consequence(row),
+            How::Restart { stop_if_running } => restart::bulk_consequence(row, stop_if_running),
+            How::Replace(_) => replace::bulk_consequence(row),
         };
         let start = Start {
             how,
@@ -517,7 +538,7 @@ impl Target {
         key: &str,
         row: &SessionRow,
         collections: &Collections,
-        consequence: String,
+        consequence: BulkStatement,
         guard: Guard,
         pending: Option<i64>,
     ) -> Target {
@@ -1978,13 +1999,13 @@ fn words(action: Action, targets: &[Target]) -> Words {
 /// Delete takes, the first carries the full warning and the others a short line that they go the same way. Repeating
 /// the warning would bury which sessions these are, and leaving out their rows, as the old app did, asks for a yes to
 /// deletions it never names.
-fn consequences(targets: &[Target]) -> impl Iterator<Item = SharedString> {
+fn consequences(targets: &[Target]) -> impl Iterator<Item = BulkStatement> {
     let mut warned = HashSet::new();
     targets.iter().map(move |target| match &target.environment {
         Some(asked) if target.whole() && !warned.insert(target.host) => {
-            asked.ui.also_deleted_whole().into()
+            BulkStatement::new(asked.ui.also_deleted_whole())
         }
-        _ => target.consequence.clone().into(),
+        _ => target.consequence.clone(),
     })
 }
 
@@ -2142,7 +2163,7 @@ impl Render for Rows {
                     .child(
                         div()
                             .mt(px(8.))
-                            .child(HostSentence::new(id("consequence")).text(consequence)),
+                            .child(HostSentence::new(id("consequence")).text(consequence.text())),
                     )
                     .when(target.managed, |row| {
                         // A sentence too, so a screen reader gets this warning like the one above it (R-R6TZG).

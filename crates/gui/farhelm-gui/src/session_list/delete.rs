@@ -41,7 +41,7 @@
 //! The open session's header asks its own Delete question (`session_pane/header.rs`), and the Delete shortcut asks it
 //! through the header, from these same functions ([`begin`]): beside the header's Delete button, and even for a session
 //! with nothing alive, as R-PWN9D's header Delete does. A bulk Delete of the marked sessions (`super::bulk`) sends each
-//! of them the request its row would, through [`start`], with its guard and consequence from the same functions, and
+//! of them the request its row would, through [`start`], sharing the guard and status wording, and
 //! an environment session's through `super::environment_delete`'s own start.
 //!
 //! **This window's own Delete is evidence.** The selection rules drop a selected session once a complete, unfiltered
@@ -64,6 +64,7 @@ use farhelm_proto::{DeleteGuard, FailedRun, SessionDeleteOutcome};
 use gpui::{App, BorrowAppContext as _, Context, Global, SharedString, Window};
 use serde_json::Value;
 
+use super::bulk::BulkStatement;
 use super::environment_delete::{self, AskAgain};
 use super::{SessionList, delete_notice, environment, menu, outcome};
 use crate::components::{HoverHelp, Tier};
@@ -93,36 +94,56 @@ pub(super) fn guard(row: &SessionRow) -> DeleteGuard {
 /// ([`super::stop::may_run_after_error`]) until the listing shows that agent ended ([`super::stop::shows_agent_ended`]).
 /// Then say only that it failed. The guard can count an agent as ended even when cleanup is unconfirmed (R-CF6Z6).
 /// For terminal agents and shells, name the failed launch. The program may have run before creation failed (R-NDD3T).
-pub(super) fn consequence(row: &SessionRow) -> String {
+fn deleted_program(row: &SessionRow) -> String {
     use farhelm_proto::SessionStatus;
     // A shell session runs a shell where others run an agent; Stop and Replace name it the same way.
     let program = super::stop::program_word(row);
-    let agent = match &row.info.status {
+    match &row.info.status {
         SessionStatus::Running | SessionStatus::Waiting | SessionStatus::Idle => {
-            format!("still running — deleting kills the {program}:")
+            format!("still running — deleting kills the {program}")
         }
         SessionStatus::Unknown => {
-            format!("status unknown — the {program} may still be running and will be killed:")
+            format!("status unknown — the {program} may still be running and will be killed")
         }
-        SessionStatus::Exited { .. } => "delete anyway:".to_owned(),
+        SessionStatus::Exited { .. } => {
+            format!("the {program} has already ended. Deleting removes the session")
+        }
         SessionStatus::Interrupted => format!(
-            "interrupted by a host reboot or a Farhelm update, ending the {program}. Deleting discards this session:"
+            "a host reboot or a Farhelm update ended the {program}. Deleting discards this session"
         ),
         SessionStatus::Error { .. }
             if super::stop::may_run_after_error(row) && super::stop::shows_agent_ended(row) =>
         {
-            format!("the {program} failed; deleting discards the session:")
+            format!("the {program} failed. Deleting discards the session")
         }
         SessionStatus::Error { .. } if super::stop::may_run_after_error(row) => {
             format!(
-                "the {program} failed and may still be running; deleting kills it and discards the session:"
+                "the {program} failed and may still be running. Deleting kills it and discards the session"
             )
         }
         SessionStatus::Error { .. } => {
-            format!("the {program}'s launch failed; deleting discards the session:")
+            format!("the {program}'s launch failed. Deleting discards the session")
         }
+    }
+}
+
+/// Only a single Delete can introduce the quoted title with "Delete anyway".
+fn consequence(row: &SessionRow) -> String {
+    let agent = if matches!(row.info.status, farhelm_proto::SessionStatus::Exited { .. }) {
+        "delete anyway:".to_owned()
+    } else {
+        format!("{}:", deleted_program(row))
     };
     with_tabs("deleting", row.info.tabs.len(), &agent)
+}
+
+/// A bulk row already named the session. State the outcome even if the program exited.
+pub(super) fn bulk_consequence(row: &SessionRow) -> BulkStatement {
+    BulkStatement::new(with_tabs(
+        "deleting",
+        row.info.tabs.len(),
+        &format!("{}.", deleted_program(row)),
+    ))
 }
 
 /// A destructive question's consequence for a session with `tabs` terminal tabs: the tab clause first, saying that
@@ -650,6 +671,10 @@ mod tests {
             consequence(&shell),
             "Still running — deleting kills the shell:"
         );
+        assert_eq!(
+            bulk_consequence(&shell).text().as_ref(),
+            "Still running — deleting kills the shell."
+        );
         let unknown = session("a")
             .launch(bash.clone())
             .status(json!({"state": "unknown"}))
@@ -664,7 +689,7 @@ mod tests {
             .row();
         assert_eq!(
             consequence(&failed),
-            "The shell's launch failed; deleting discards the session:"
+            "The shell's launch failed. Deleting discards the session:"
         );
         assert_eq!(
             consequence(&session("a").row()),
@@ -749,7 +774,7 @@ mod tests {
         );
         assert_eq!(
             consequence(&direct),
-            "The agent failed and may still be running; deleting kills it and discards the session:"
+            "The agent failed and may still be running. Deleting kills it and discards the session:"
         );
         assert!(
             super::super::replace::consequence(&direct)
@@ -784,7 +809,7 @@ mod tests {
         assert_eq!(guard(&terminal), DeleteGuard::NothingAlive);
         assert_eq!(
             consequence(&terminal),
-            "The agent's launch failed; deleting discards the session:"
+            "The agent's launch failed. Deleting discards the session:"
         );
         assert!(
             super::super::replace::consequence(&terminal).starts_with(
@@ -836,7 +861,7 @@ mod tests {
         );
         assert_eq!(
             consequence(&ended),
-            "The agent failed; deleting discards the session:"
+            "The agent failed. Deleting discards the session:"
         );
         assert_eq!(
             super::super::replace::consequence(&ended),
@@ -860,7 +885,7 @@ mod tests {
         assert_eq!(
             consequence(&tabbed),
             "1 terminal tab is still open — deleting closes it and anything running inside. \
-             The agent failed; deleting discards the session:"
+             The agent failed. Deleting discards the session:"
         );
         let (warning, guard) = super::super::replace::launcher_warning(&tabbed);
         assert_eq!(guard, DeleteGuard::AgentEnded);

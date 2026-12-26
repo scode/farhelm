@@ -40,6 +40,7 @@ use farhelm_proto::{SessionStopOutcome, SessionStopRequest, StreamKind};
 use gpui::{App, Context, SharedString, Window};
 use serde_json::{Value, json};
 
+use super::bulk::BulkStatement;
 use super::environment;
 use super::{SessionList, menu, outcome};
 use crate::components::{HoverHelp, Tier};
@@ -119,9 +120,9 @@ pub(crate) fn program_word(row: &SessionRow) -> &'static str {
     }
 }
 
-/// The question's one sentence: whether the agent is stopped (not when it has ended) and how many tabs close. The
-/// tabless wordings are never asked from a row (a row without tabs does not ask), but a later surface whose tab count
-/// moves while it asks can reach them.
+/// Only single Stop asks this question. [`begin`] requires tabs and freezes their count, so the
+/// zero-tab cases are fallbacks for callers building a question directly. Both bulk actions
+/// use [`bulk_consequence`] even when there's only one target.
 pub(crate) fn consequence(row: &SessionRow) -> String {
     let ended = shows_agent_ended(row);
     let program = program_word(row);
@@ -133,6 +134,42 @@ pub(crate) fn consequence(row: &SessionRow) -> String {
         (tabs, false) => format!("Stop the {program} and close {tabs} terminal tabs?"),
         (tabs, true) => format!("Close {tabs} terminal tabs?"),
     }
+}
+
+/// Both bulk Stop questions can include a tabless session because another row made the batch ask.
+/// Even after the program exited, Stop can reap background jobs it left behind (R-A4QZ1).
+pub(super) fn bulk_consequence(row: &SessionRow) -> BulkStatement {
+    let program = program_word(row);
+    let tabs = row.info.tabs.len();
+    let noun = if tabs == 1 {
+        "terminal tab"
+    } else {
+        "terminal tabs"
+    };
+    if shows_agent_ended(row) {
+        return if tabs == 0 {
+            BulkStatement::new("Stopping cleans up any remaining processes.")
+        } else {
+            BulkStatement::new(format!("Stopping closes {tabs} {noun}."))
+        };
+    }
+    // A failed direct agent or one with no status can still have a live process. Keep that
+    // uncertainty visible when explaining what the Stop guard permits.
+    let mut words = match row.info.status {
+        farhelm_proto::SessionStatus::Error { .. } => {
+            "The agent failed and may still be running. Stopping ends it and its processes"
+                .to_owned()
+        }
+        farhelm_proto::SessionStatus::Unknown => {
+            format!("The {program} may still be running. Stopping ends it and its processes")
+        }
+        _ => format!("Stopping ends the {program} and its processes"),
+    };
+    if tabs > 0 {
+        words.push_str(&format!(" and closes {tabs} {noun}"));
+    }
+    words.push('.');
+    BulkStatement::new(words)
 }
 
 /// What a confirmed Stop acts on: the session, by the key the helm files it under, its host, and the preconditions of the
@@ -443,9 +480,8 @@ pub(crate) fn in_flight(key: &str, cx: &App) -> bool {
 mod tests {
     use super::*;
 
-    /// The wording is the old `stop_consequence` table: an ended agent is never claimed to be stopped, and a tab count
-    /// is spelled with its noun's number. Specified: every cell of the table, for no, one and three tabs, live and
-    /// ended.
+    /// Both the single question and the bulk statement name the same losses. An ended agent must
+    /// never be claimed as stopped, even when the user is about to lose all of its terminal tabs.
     #[test]
     fn the_consequence_names_the_agent_only_while_it_lives_and_counts_the_tabs() {
         let row = |tabs: usize, ended: bool| -> SessionRow {
@@ -462,14 +498,45 @@ mod tests {
             };
             serde_json::from_value(entry).unwrap()
         };
-        for (tabs, ended, words) in [
-            (0, false, "Stop the agent?"),
-            (0, true, "Stop this session?"),
-            (1, false, "Stop the agent and close 1 terminal tab?"),
-            (1, true, "Close 1 terminal tab?"),
-            (3, false, "Stop the agent and close 3 terminal tabs?"),
-            (3, true, "Close 3 terminal tabs?"),
+        for (tabs, ended, words, bulk) in [
+            (
+                0,
+                false,
+                "Stop the agent?",
+                "Stopping ends the agent and its processes.",
+            ),
+            (
+                0,
+                true,
+                "Stop this session?",
+                "Stopping cleans up any remaining processes.",
+            ),
+            (
+                1,
+                false,
+                "Stop the agent and close 1 terminal tab?",
+                "Stopping ends the agent and its processes and closes 1 terminal tab.",
+            ),
+            (
+                1,
+                true,
+                "Close 1 terminal tab?",
+                "Stopping closes 1 terminal tab.",
+            ),
+            (
+                3,
+                false,
+                "Stop the agent and close 3 terminal tabs?",
+                "Stopping ends the agent and its processes and closes 3 terminal tabs.",
+            ),
+            (
+                3,
+                true,
+                "Close 3 terminal tabs?",
+                "Stopping closes 3 terminal tabs.",
+            ),
         ] {
+            assert_eq!(bulk_consequence(&row(tabs, ended)).text().as_ref(), bulk);
             assert_eq!(
                 consequence(&row(tabs, ended)),
                 words,

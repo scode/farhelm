@@ -568,7 +568,7 @@ fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &m
     assert!(consequence(cx, "a").starts_with(CLOSES_ONE_TAB));
     assert_eq!(
         consequence(cx, "b"),
-        "Still running — restarting stops the agent, then resumes the conversation:"
+        "Restart stops the agent, then resumes the conversation."
     );
     assert!(
         consequence(cx, "c").starts_with("Still running — replacing kills the agent"),
@@ -840,7 +840,7 @@ fn the_question_follows_tabs_and_a_session_that_can_resume(cx: &mut TestAppConte
     );
     assert_asks(cx, "Restart 1 session and replace 2?");
     assert!(consequence(cx, "b").starts_with(CLOSES_ONE_TAB));
-    assert_eq!(consequence(cx, "c"), "Restarting resumes the conversation:");
+    assert_eq!(consequence(cx, "c"), "Restarting resumes the conversation.");
 
     push(
         &mut fake,

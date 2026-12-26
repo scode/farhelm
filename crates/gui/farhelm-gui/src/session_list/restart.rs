@@ -46,6 +46,7 @@ use farhelm_proto::{
 use gpui::{App, Window};
 use serde_json::json;
 
+use super::bulk::BulkStatement;
 use super::{menu, outcome};
 use crate::components::{HoverHelp, Tier, capitalize_validation};
 use crate::host_text::{HostSentence, HostText};
@@ -408,39 +409,37 @@ pub(super) fn direct_consent(row: &SessionRow, skipped: bool) -> bool {
     skipped && row.info.status == SessionStatus::Running
 }
 
-/// The question's one sentence. The question opens only on an agent that reads working ([`asks`]), and a question is
-/// frozen when it opens, so this is the only sentence it can show; the old app's other wordings were for an open
-/// question it redrew as the status moved, which the prompt never does.
-const CONSEQUENCE: &str =
-    "Still running — restarting stops the agent and its whole process tree first:";
+/// Only a working agent opens this question. Spell out what survives so the user can tell Restart
+/// from Replace or Stop without cancelling to check the button help.
+const CONSEQUENCE: &str = "The agent is working. Restart stops it and its processes, then resumes this conversation. Terminal tabs stay open.";
 
 /// What a bulk Restart/Replace question says of a row it restarts with `stop_if_running` ([`direct_consent`]), in the
-/// shape of [`super::replace::consequence`], which its Replace rows use. A row reaches the question only once it ended
+/// same list as [`super::replace::bulk_consequence`]. A row reaches the question only once it ended
 /// or lost its terminal, so an agent named here is one that may have outlived its terminal, or a directly integrated
 /// agent that failed. Without consent a Restart of a working agent is refused (R-2AHS7), so the row must not promise
 /// one.
-pub(super) fn bulk_consequence(row: &SessionRow, stop_if_running: bool) -> &'static str {
+pub(super) fn bulk_consequence(row: &SessionRow, stop_if_running: bool) -> BulkStatement {
     if super::stop::shows_agent_ended(row) {
-        return "Restarting resumes the conversation:";
+        return BulkStatement::new("Restarting resumes the conversation.");
     }
-    match row.info.status {
+    BulkStatement::new(match row.info.status {
         SessionStatus::Running if !stop_if_running => {
-            "Still working — restarting resumes the conversation, but only if the agent has stopped working by then:"
+            "The agent is working. If it's still working when Restart runs, Farhelm won't stop it or resume the conversation."
         }
         SessionStatus::Running | SessionStatus::Waiting | SessionStatus::Idle => {
-            "Still running — restarting stops the agent, then resumes the conversation:"
+            "Restart stops the agent, then resumes the conversation."
         }
         SessionStatus::Unknown => {
-            "Status unknown — the agent may still be running. Restarting stops it, then resumes the conversation:"
+            "The agent may still be running. Restart stops it, then resumes the conversation."
         }
         SessionStatus::Error { .. } | SessionStatus::Exited { .. } | SessionStatus::Interrupted => {
-            "The agent failed and may still be running. Restarting stops it, then resumes the conversation:"
+            "The agent failed and may still be running. Restart stops it, then resumes the conversation."
         }
-    }
+    })
 }
 
 /// What a confirmed Restart acts on: the session, by the key the helm files it under. Its consent is always to stop
-/// the working agent first, since that is what the only sentence it asks with says.
+/// the working agent first, as the question says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frozen {
     pub(crate) key: String,
@@ -660,26 +659,28 @@ mod tests {
     fn a_bulk_restart_row_says_whether_it_stops_the_agent() {
         let says = |status: Value, agent: &str, stop: bool| {
             bulk_consequence(&row(status, "resume", agent), stop)
+                .text()
+                .to_string()
         };
         let working = json!({"state": "running"});
         assert_eq!(
             says(working.clone(), "claude", false),
-            "Still working — restarting resumes the conversation, but only if the agent has stopped working by then:"
+            "The agent is working. If it's still working when Restart runs, Farhelm won't stop it or resume the conversation."
         );
-        let running = "Still running — restarting stops the agent, then resumes the conversation:";
+        let running = "Restart stops the agent, then resumes the conversation.";
         assert_eq!(says(working, "claude", true), running);
         assert_eq!(says(json!({"state": "idle"}), "claude", false), running);
         assert_eq!(
             says(json!({"state": "unknown"}), "claude", false),
-            "Status unknown — the agent may still be running. Restarting stops it, then resumes the conversation:"
+            "The agent may still be running. Restart stops it, then resumes the conversation."
         );
         let mut failed =
             json!({"state": "error", "detail": "protocol failed", "failed_run": "ab".repeat(16)});
         assert_eq!(
             says(failed.clone(), "antigravity-acp", false),
-            "The agent failed and may still be running. Restarting stops it, then resumes the conversation:"
+            "The agent failed and may still be running. Restart stops it, then resumes the conversation."
         );
-        let ended = "Restarting resumes the conversation:";
+        let ended = "Restarting resumes the conversation.";
         failed["agent_ended"] = json!(true);
         assert_eq!(says(failed, "antigravity-acp", false), ended);
         let exited = json!({"state": "exited", "exit_code": 0});
