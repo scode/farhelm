@@ -7620,17 +7620,40 @@ impl Drop for KillOnDrop {
     }
 }
 
+/// A process that Farhelm takes for the first stage of a launch whose host
+/// serves `socket`, for as long as the caller keeps it.
+///
+/// Farhelm signals a recorded first stage only while its command line still
+/// ends in the host's `--socket <path>` (the verified signal, R-BY6RJ), so
+/// this carries those as `sh`'s positional arguments. A stand-in without
+/// them could never be ended, and a test that finds it alive would show
+/// nothing. It loops rather than `exec`ing a long `sleep`, which would
+/// replace that command line.
+#[cfg(target_os = "linux")]
+fn stand_in_first_stage(socket: &Path) -> KillOnDrop {
+    KillOnDrop(
+        std::process::Command::new("sh")
+            .args(["-c", "while :; do sleep 1; done", "sh", "--socket"])
+            .arg(socket)
+            .spawn()
+            .expect("start a stand-in first stage"),
+    )
+}
+
 /// Why: a launch's first stage exits once its host is up, and a first stage
 /// still running means the launch may not be settled yet. A retried create
-/// waits for it and ends it (R-FHJE0), but a supervisor's start must add no
-/// waiting or process ending of its own (R-7NVTN): it leaves such a launch
-/// unadopted, and the next start or a retry looks again.
+/// waits for it and ends it (R-FHJE0). A start does not, for a session the
+/// database lists: it leaves such a launch unadopted, and the next start or
+/// a retry looks again (R-HQJ57).
 ///
 /// Specified: an unconfirmed launch (launch 0) whose host runs and whose
 /// record names a live process with its real start identity as the first
-/// stage. The next supervisor adopts nothing, leaves the row launching
-/// with no address, and that process is still running. Once the process
-/// has ended, the supervisor after it adopts the host and confirms it.
+/// stage, with a first stage's command line. The next supervisor adopts
+/// nothing, leaves the row launching with no address, and that process is
+/// still running. The signal a retried create uses then ends it, so it
+/// survived the start because the start let it live, not because nothing
+/// could have ended it. After that, the next supervisor adopts the host and
+/// confirms it.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs() {
@@ -7640,12 +7663,7 @@ async fn a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs() {
     let state = StateDir::new();
     let id = uuid::Uuid::new_v4().to_string();
     let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
-    let mut starter = KillOnDrop(
-        std::process::Command::new("sleep")
-            .arg("600")
-            .spawn()
-            .expect("start a stand-in first stage"),
-    );
+    let mut starter = stand_in_first_stage(&socket);
     let identity =
         crate::hosts::HostProcess::current(starter.0.id()).expect("the first stage's identity");
     let artifacts = LaunchArtifacts::for_launch(state.path(), &id, 0);
@@ -7675,7 +7693,16 @@ async fn a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs() {
         "the start signalled nothing"
     );
 
-    starter.0.kill().expect("end the first stage");
+    let ended = crate::hosts::terminate_verified(&identity, &socket)
+        .await
+        .expect("the stand-in passes for the launch's first stage");
+    assert!(
+        matches!(
+            ended,
+            crate::hosts::Termination::Terminated | crate::hosts::Termination::Killed
+        ),
+        "{ended:?}"
+    );
     starter.0.wait().expect("reap the first stage");
     let sup = restarted_supervisor(&state).await;
     let runtime = published_runtime(&sup, &id).await;
@@ -10173,18 +10200,7 @@ async fn a_restart_with_no_runtime_settles_the_rows_own_launch_first() {
     )
     .await;
     let tree = UnmarkedTree::reported(&dir, &socket).await;
-    // The settle signals a recorded first stage only while its command line
-    // still ends in the host's `--socket <path>` (the verified signal), so
-    // the stand-in carries those as `sh`'s positional arguments. It loops
-    // rather than `exec`ing a long `sleep`, which would replace that
-    // command line.
-    let mut starter = KillOnDrop(
-        std::process::Command::new("sh")
-            .args(["-c", "while :; do sleep 1; done", "sh", "--socket"])
-            .arg(&socket)
-            .spawn()
-            .expect("start a stand-in first stage"),
-    );
+    let mut starter = stand_in_first_stage(&socket);
     let identity =
         crate::hosts::HostProcess::current(starter.0.id()).expect("the first stage's identity");
     let (sup, record, _scope_ops) = unadopted_launch(&state, &id, &socket, identity, false).await;
