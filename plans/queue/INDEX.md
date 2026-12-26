@@ -6,7 +6,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [held] `keep-typed-messages.md` — Give every message in the Farhelm interface one recorded fate on its host, and bring back under Up each one the agent never got. (after `stop-first-then-clear.md`, `failed-restart-keeps-conversation.md`, `keep-dictated-speech.md`)
 - [held] `accept-six-edge-cases.md` — Record four accepted edge cases in the rules, with no change in behavior.
 - [complete] `recipes-and-containers-settings.md` — Show the current state of recipe builds, leftover containers and failed deletions, and guard paid build buttons. (after `host-commands-do-not-wait.md`, `containers-leave-nothing-behind.md`)
-- [landing 0bdd20] `menus-and-help-stay-clear.md` — Keep hover help off open menus, open links near the window's edge at fractional scaling, and correct small texts.
 - [in-flight 3b1ede] `tests-gui-sessions.md` — Repair or add seven checks of the session list, the unreachable-host card, dictation, focus and file links. (after `keep-dictated-speech.md`, `host-settings-keep-edits.md`, `session-pane-cards-offer-help.md`)
 - [complete] `tests-direct-agent.md` — Refuse a late permission request whose command Farhelm no longer knows, count cut bytes correctly, and repair six tests. (after `direct-approvals-show-the-action.md`)
 - [complete] `screen-readers-hear-changes.md` — Announce warnings, failures and progress to screen readers, make questions readable, and say why Sign in has to wait.
