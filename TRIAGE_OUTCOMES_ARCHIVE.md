@@ -83226,3 +83226,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   send. About 25 lines, tests included.
 - Execution: Fixed as decided. Change `vpyxopuzvzqt`, bookmark `plan/tests-gui-sessions/01-pane-checks`,
   [#6729](https://github.com/scode/farhelm/pull/6729/changes).
+
+## recovery-preference-moved-on-test-cannot-fail.md
+
+- Outcome: `fix code`
+- Assessment: After you act elsewhere, the app must not pull keyboard focus back to an earlier control. The test for
+  this would still pass if that protection were lost, so focus could start jumping unnoticed. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/focus_tests.rs around :3322-3352: the
+  key press draws a frame that still shows the control, which ends the preference before the check at focus.rs:801 is
+  reached (arm_preferred :770, preferred_target :796). The shipped code follows R-RW94D and R-8E0C9. Not verified: Found
+  by reading; I did not remove the check and run the test. Bucket: `other`.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Hide the control in the same update as the action, and use a mouse press instead of a key press.
+  About 12 lines, tests included.
+- Execution: Fixed as decided. Change `qxpmzwplzmup`, bookmark `plan/tests-gui-sessions/02-focus-moved-on`,
+  [#6730](https://github.com/scode/farhelm/pull/6730/changes).
