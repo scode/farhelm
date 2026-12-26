@@ -337,22 +337,6 @@
   once per batch and respect Skip session confirmations. Keep existing protections.
 - Execution: planned in `plans/queue/confirm-stop-work.md`
 
-## delete-question-hides-other-computers-sandbox.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. The row indicates another helm. The question mentions lost
-  files but omits origin and possible active use elsewhere. It starts on Cancel. No live reproduction during triage.
-- Decision: On 2026-12-26, “Should Delete ask again if a sandbox reconnects while you’re deciding?” settled 2 items. The
-  maintainer chose “Update the warning and ask again — Show where the sandbox came from and its last known state. After
-  reconnecting, ask about deleting just the chosen sessions instead. Medium change.” Show the sandbox’s origin and last
-  known state at the decision. Update R-PQ18N, R-AGMPB. In the maintainer’s words, “Assuming this is reasonably
-  straightforward, otherwise it is not worth the complexity.”
-- Completion criteria: Name the other computer where known and explain that work may still be active elsewhere.
-  Distinguish last known state from live knowledge and keep Cancel as the default. Proceed only if reasonably
-  straightforward. If this requires substantial complexity, stop before implementing and report that it fell outside the
-  approved scope.
-- Execution: planned in `plans/queue/sandbox-origin.md`
-
 ## bulk-delete-keeps-stale-sandbox-delete.md
 
 - Outcome: `fix spec+code`

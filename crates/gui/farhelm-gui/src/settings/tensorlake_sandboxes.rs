@@ -33,8 +33,9 @@
 //!   <time>" when there are none. A discovery failure keeps the last discovery rows and shows the reason above them.
 //!   Each answered read also gives the current cleanup rows, even during an outage. A cleanup supersedes discovery
 //!   by ID and removes the cached discovery row, so finishing cleanup cannot bring that row back during the outage.
-//! - **Delete always asks**, inline under the list, naming the sandbox, with focus on Cancel since it cannot be undone,
-//!   and the answer acts on the row as it was asked about. While a Delete is out, Refresh and every Delete are
+//! - **Delete always asks** inline under the list. The question names the sandbox, repeats its origin and last known
+//!   state, warns about possible use elsewhere and starts on Cancel (R-AGMPB). The answer acts on the row as it was
+//!   asked about. While a Delete is out, Refresh and every Delete are
 //!   unavailable. A row whose cleanup failed offers Retry cleanup, which asks the same question; a running cleanup shows
 //!   Cleaning up…. Both come from the helm's list, so they survive closing Settings. A refused Delete shows the helm's
 //!   words under the list, and the helm's answer at its bound (the cleanup carries on) is such a refusal; either way the
@@ -369,6 +370,21 @@ impl Sandboxes {
         self.delete_failure = None;
         self.asked = Some(row.id.clone());
         let name = HostText::from_host(row.name.clone());
+        // A tag doesn't name the computer. A false flag covers both our own tag and no recognizable tag.
+        let warning = if row.from_another_helm {
+            "This sandbox is from another helm and may still be in use on another computer."
+        } else {
+            "This sandbox may still be in use elsewhere."
+        };
+        // A cleanup replaces the discovery row. Keep its reason visible while the question hides
+        // the row's error, since the sandbox itself may already be gone.
+        let (label, value) = match &row.cleanup {
+            Some(OrphanCleanup::Failed { reason }) => ("Cleanup unfinished: ", reason),
+            _ => ("Last known state: ", &row.state),
+        };
+        let state = HostSentence::new("tensorlake-sandboxes-question-state")
+            .text(label)
+            .host(&HostText::from_host(value.clone()));
         let list = cx.weak_entity();
         let question = Question::new(
             HostSentence::new(SharedString::from(format!("{ID}-question")))
@@ -384,6 +400,8 @@ impl Sandboxes {
             ),
             row,
         )
+        .line(warning)
+        .line(state)
         .line(
             "Its files, sessions and snapshots will be deleted, except any snapshot that a recipe on this helm uses as \
              its base.",
@@ -393,8 +411,7 @@ impl Sandboxes {
             HoverHelp::tooltip("Keep this sandbox"),
             Tier::Neutral,
         ))
-        // Deleting a sandbox cannot be undone, so focus starts on Cancel. No rule names this question's start; it
-        // follows R-4PAGG's start for deleting a sandbox host.
+        // R-AGMPB: the sandbox may still hold someone else's work.
         .starts_on_cancel();
         let question = prompt::ask_inline(
             question,

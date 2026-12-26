@@ -29,9 +29,8 @@ Confidence: confirmed from source.
 
 Possible cover: R-AGMPB (`CONTRACT/environments-recipes.md`) and R-D3VYB (`CONTRACT/tensorlake-hosts.md`) concern
 leftover sandboxes and their deletion, and neither accepts the shorter wording. The plan `deletes-spare-what-you-use`
-adds the exception for a recipe's base to this sentence and nothing else.
-`delete-question-hides-other-computers-sandbox.md` is about the same question not saying that the sandbox may belong to
-another computer; one edit can serve both.
+adds the exception for a recipe's base to this sentence and nothing else. The question now also says where the sandbox
+came from and its last known state, but still not that unpushed work in it is lost.
 
 This came from the whole-product user-experience review at the reviewed commit. It was read from source, and nothing was
 run.
