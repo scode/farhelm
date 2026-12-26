@@ -17,10 +17,6 @@ consequences.
   with a template that starts a sandbox says the template "sets a host" and to use `farhelm agent create --host`, which
   starts the session on that host without the sandbox.
 
-- [`stopping-turn-ends-background-commands-unsaid.md`](stopping-turn-ends-background-commands-unsaid.md) — Pressing
-  Escape to stop an Antigravity (Farhelm) turn also ends commands left running from earlier turns, such as a dev server;
-  the transcript says only 'Turn cancelled' and no help text warns of it.
-
 - [`reboot-drops-queued-prompts-silently.md`](reboot-drops-queued-prompts-silently.md) — When a host reboots while
   prompts wait for a directly integrated agent, they are gone, and neither the recovery card nor the restarted
   conversation says that there were any.

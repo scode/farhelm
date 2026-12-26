@@ -30,6 +30,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and the maintainer's approval of the
   `dictation-kept-recording-follow-ups` plan.
 
+- 2026-12-26 (R-7SXR6) The maintainer chose to explain in Stop turn's help and the cancellation message that cancelling
+  an Antigravity (Farhelm) turn can also end commands started in earlier turns. Keep cleanup unchanged and add no
+  question. Source: triage outcome `stopping-turn-ends-background-commands-unsaid.md`.
+
 - 2026-12-26 (R-3J7J9, R-EF4P7) A failed save puts the recording at risk if Farhelm quits, but Send still has everything
   in memory. Only a later start warns about possibly missing audio. Continuing can't restore it. This follows the
   council's recommendation in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and the maintainer's
