@@ -146,6 +146,18 @@ impl Rows<'_> {
             .into_any_element()
     }
 
+    /// The start and resume commands can appear together. Give their identical agent advice distinct label IDs
+    /// so each input keeps its own help in the accessibility tree.
+    fn command_row(&self, field: Field, placeholders: &'static str) -> Vec<AnyElement> {
+        let mut row = self.text_row(field, placeholders);
+        let agent = self.editor.draft.fields.agent;
+        if let Some(text) = agent.and_then(crate::harness::command_hint) {
+            let id = format!("templates-{}-agent-hint", field.key());
+            row.push(hint(id, text, self.palette).into_any_element());
+        }
+        row
+    }
+
     /// A field that is one labelled input and its hint (Wrapper prefix, Initial prompt, Command, Resume command).
     fn text_row(&self, field: Field, hint_text: &'static str) -> Vec<AnyElement> {
         vec![
@@ -380,18 +392,17 @@ impl Rows<'_> {
                 ),
                 hint(
                     "templates-yolo-hint",
-                    "Tells Farhelm whether this command skips safety checks. Farhelm doesn't inspect the command \
-                     itself.",
+                    "Tells Farhelm whether this command skips safety checks. Farhelm trusts your answer.",
                     palette,
                 )
                 .into_any_element(),
             ],
-            Field::Command => self.text_row(
+            Field::Command => self.command_row(
                 field,
                 "Placeholders: {cwd} for the working folder and {farhelm_args} for Farhelm's flags. Each must be its \
                  own argument.",
             ),
-            Field::Resume => self.text_row(
+            Field::Resume => self.command_row(
                 field,
                 "Leave blank to use the default. Placeholders: {cwd}, {farhelm_args}, {conversation}. Each must be \
                  its own argument.",

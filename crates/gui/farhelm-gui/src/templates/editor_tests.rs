@@ -911,6 +911,54 @@ fn saved_cursor_approvals_are_checked_against_the_replacement(cx: &mut TestAppCo
     assert!(saves(&mut helm).is_empty());
 }
 
+/// Either command can prevent tracking. Both must expose the Claude caveat under separate IDs even when drawn
+/// together, and editing the agent must remove it from both without losing their placeholder help.
+#[gpui::test]
+fn both_command_fields_explain_the_settings_clash(cx: &mut TestAppContext) {
+    let command = template(
+        "command",
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            agent: Some(LaunchHarness::Claude),
+            command: Some("run {farhelm_args}".into()),
+            resume_command: Some(Some("run {conversation} {farhelm_args}".into())),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[command], None);
+    // Keep the resume field and its help in view with both commands present.
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1600.)));
+    settle(cx);
+    open_editor(&mut helm, "template-open-command", cx);
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Claude));
+    let hint = crate::harness::command_hint(LaunchHarness::Claude).unwrap();
+    for key in ["command", "resume"] {
+        assert!(
+            label(cx, &format!("templates-{key}-hint"))
+                .unwrap()
+                .contains("{farhelm_args}")
+        );
+        assert_eq!(
+            label(cx, &format!("templates-{key}-agent-hint")).as_deref(),
+            Some(hint)
+        );
+    }
+    assert!(painted(cx).contains("--settings"));
+
+    click(cx, "templates-agent");
+    click(cx, "templates-agent-option-Codex");
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Codex));
+    for key in ["command", "resume"] {
+        assert!(
+            label(cx, &format!("templates-{key}-hint"))
+                .unwrap()
+                .contains("{farhelm_args}")
+        );
+        assert!(!drawn(cx, &format!("templates-{key}-agent-hint")));
+    }
+    assert!(!painted(cx).contains("--settings"));
+}
+
 /// A Command template's agent type lists exactly the built-in types a command may declare, so neither the shells nor
 /// a directly integrated agent such as Antigravity (Farhelm) (R-GFBK1). Why this matters: applying a command
 /// template that declares one is refused, so the editor must not offer to write it.

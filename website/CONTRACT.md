@@ -46,7 +46,7 @@ parts = ["harness-custom","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/custom-commands.md"
-parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup","harness-cursor","harness-grok","harness-codex","agent-integration","harness-antigravity","direct-agents"]
+parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup","harness-cursor","harness-grok","harness-codex","harness-claude","agent-integration","harness-antigravity","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/goose.md"

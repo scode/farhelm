@@ -177,10 +177,6 @@ consequences.
   a Guarded setup to an agent that only runs in YOLO mode, the same key press launches it, so on a host set not to ask
   the red warning and Undo are never seen.
 
-- [`claude-command-settings-flag-clash.md`](claude-command-settings-flag-clash.md) — If a custom command declared as
-  Claude has its own --settings, Claude keeps only one of it and Farhelm's: either the user's deny rules are silently
-  dropped, or Restart never becomes available.
-
 - [`codex-example-approval-first-only.md`](codex-example-approval-first-only.md) — The docs recommend codex
   {farhelm_args} --approve-for-me as a custom command, but that flag covers only the first conversation; after /new or
   /clear Codex uses the user's own, possibly looser, settings.

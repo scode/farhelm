@@ -2715,7 +2715,7 @@ impl Launcher {
                     "launcher-yolo",
                     "Runs in YOLO mode",
                     HoverHelp::tooltip(
-                        "Whether this command skips safety checks. Farhelm trusts your answer and doesn't inspect the command.",
+                        "Whether this command skips safety checks. Farhelm trusts your answer.",
                     ),
                     Role::RadioGroup,
                 )
@@ -2723,7 +2723,7 @@ impl Launcher {
                 .option(RadioOption::new(
                     "Yes (YOLO)",
                     HoverHelp::tooltip(
-                        "This command skips approval prompts and safety checks. Farhelm marks it as YOLO without inspecting it.",
+                        "This command skips approval prompts and safety checks. Farhelm marks it as YOLO.",
                     ),
                     true,
                 ))
@@ -2873,7 +2873,7 @@ impl Launcher {
                 .into_any_element(),
             );
         }
-        if self.draft.command.agent.is_some() {
+        if let Some(agent) = self.draft.command.agent {
             fields.push(
                 help_line(
                     "Put {farhelm_args} in the command where Farhelm adds its own arguments.",
@@ -2881,6 +2881,9 @@ impl Launcher {
                 )
                 .into_any_element(),
             );
+            if let Some(hint) = crate::harness::command_hint(agent) {
+                fields.push(help_line(hint, palette).into_any_element());
+            }
             if !matches!(self.draft.mode, Mode::RestartWith(_)) {
                 let (on_resume, on_resume_enter) = (weak.clone(), weak.clone());
                 fields.push(

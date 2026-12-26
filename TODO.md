@@ -95,13 +95,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `returned-prompt-count-first`. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan:
   `plans/queue/keep-typed-messages.md`.
 
-- **Test live Claude behavior with two `--settings` flags and reconcile custom commands and older sessions.** Run a live
-  check against a current Claude binary with two `--settings` flags in both orders (including a deny rule) and record
-  the tested version. Update the older internal rule (`R-KRQ5X`) and `hook_refusal` comment with the verified result,
-  and decide whether user-written Claude commands (`review_feedback_queue/claude-command-settings-flag-clash.md`) and
-  existing stored sessions carrying `--settings` need a warning or fix. Keep the Custom permission flags refusal either
-  way. From plan `paste-flags-and-proxy-secrets`. Plan: `plans/queue/claude-settings-flag-clash.md`.
-
 - **Keep the active typing line smoothly in view as an agent-form answer box wraps.** Whenever a growing answer box in
   `direct_agent/view/question_dock.rs` grows from soft wrapping, `Shift+Enter`, or the revealed hidden-character copy
   wrapping above the box, scroll smoothly just far enough to keep the typing cursor visible without fighting manual
