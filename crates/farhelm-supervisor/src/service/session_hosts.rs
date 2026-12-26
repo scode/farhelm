@@ -1127,7 +1127,7 @@ impl SessionHosts {
                 RecordedHost::Ours {
                     tag:
                         HostTag {
-                            role: HostRole::Tab { tab_id, scoped },
+                            role: HostRole::Tab { tab_id, scoped, .. },
                             ..
                         },
                     ..
@@ -1636,6 +1636,7 @@ mod tests {
         for placeholder in [false, true] {
             for scoped in [false, true] {
                 let tab = HostTab {
+                    number: None,
                     tab_id: uuid::Uuid::new_v4().to_string(),
                     created_ns: 0,
                     scoped,
@@ -1707,6 +1708,7 @@ mod tests {
             hosts: Vec::new(),
             agent_hosts: Vec::new(),
             tabs: vec![HostTab {
+                number: None,
                 tab_id: uuid::Uuid::new_v4().to_string(),
                 created_ns: 0,
                 scoped: false,
@@ -1755,6 +1757,7 @@ mod tests {
             hosts: Vec::new(),
             agent_hosts: Vec::new(),
             tabs: vec![HostTab {
+                number: None,
                 tab_id: "t1".to_owned(),
                 created_ns: 0,
                 scoped: false,
@@ -1812,6 +1815,7 @@ mod tests {
                 hosts: Vec::new(),
                 agent_hosts: Vec::new(),
                 tabs: vec![HostTab {
+                    number: None,
                     tab_id: "t1".to_owned(),
                     created_ns: 0,
                     scoped: false,
@@ -1863,6 +1867,7 @@ mod tests {
             hosts: Vec::new(),
             agent_hosts: Vec::new(),
             tabs: vec![HostTab {
+                number: None,
                 tab_id: "t1".to_owned(),
                 created_ns: 0,
                 scoped: false,
@@ -1921,6 +1926,7 @@ mod tests {
             agent_hosts: Vec::new(),
             tabs: Vec::new(),
             placeholder_tabs: vec![HostTab {
+                number: None,
                 tab_id: "listed".into(),
                 created_ns: u64::MAX,
                 scoped: false,

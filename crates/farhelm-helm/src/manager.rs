@@ -17091,8 +17091,10 @@ mod tests {
     async fn raw_unknown_breaks_idle_even_when_the_cache_keeps_idle() {
         let mut idle = session("one", 100);
         idle.status = SessionStatus::Idle;
-        idle.tabs
-            .push(farhelm_proto::TabInfo { id: "shell".into() });
+        idle.tabs.push(farhelm_proto::TabInfo {
+            id: "shell".into(),
+            number: None,
+        });
         let harness = crate::rest_harness::helm_listing(vec![idle]).await;
         let host = crate::rest_harness::local_id(&harness.store).await;
         let activity = || harness.manager.activity().snapshot(host);

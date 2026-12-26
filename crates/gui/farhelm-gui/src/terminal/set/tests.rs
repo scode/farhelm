@@ -908,7 +908,8 @@ fn tab_shortcuts_do_nothing_with_only_the_main_terminal(cx: &mut TestAppContext)
 // ---- Tabs that come and go -----------------------------------------------------------------------------------------
 
 /// The tab list is the helm's: a tab opened elsewhere (by an agent, say) must appear and attach without a reload, and
-/// one closed elsewhere must go, with its stream, while its siblings stay attached; the names follow the places.
+/// one closed elsewhere must go, with its stream, while its siblings stay attached. These older tabs have no
+/// stored numbers, so their names follow their places.
 /// Specified: from t1 and t2, a push of t1, t2 and t3 opens one stream, for t3, at the shared size, and the strip lists
 /// three terminals; a push of t1 and t3 closes t2's stream, leaves t1's and t3's open, and the strip names t3 "Terminal
 /// 2".
@@ -3648,14 +3649,16 @@ fn escape_closes_the_all_tabs_list_with_focus_back_on_its_button(cx: &mut TestAp
 /// A × in the all-tabs list closes a tab that may be scrolled far out of the strip, from a list that must go before the
 /// question opens; a question hung from the list's row would hang from nothing, and one hung from the tab's own × from
 /// a place off screen (the plan's acceptance criterion). Specified: with twenty tabs, the list open, a press on
-/// Terminal 3's × closes the list and opens one question, "Close Terminal 3?", below the all-tabs button and across
-/// it, with nothing sent; confirming sends exactly one DELETE, for t3.
+/// the third tab's × asks about its stored number, Terminal 23, below the all-tabs button and across it.
+/// Confirming sends exactly one DELETE, for t3.
 #[gpui::test]
 fn closing_from_the_all_tabs_list_asks_under_the_all_tabs_button(cx: &mut TestAppContext) {
     use super::{ALL_TABS_ID, ALL_TABS_MENU_ID};
     let ids = tab_ids(20);
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let mut window = open(cx, snapshot(&refs));
+    let mut initial = snapshot(&refs);
+    initial[0].entries[0].value["tabs"][2]["number"] = json!(23);
+    let mut window = open(cx, initial);
     tab_requests(&mut window.helm);
     click(window.cx, ALL_TABS_ID);
     click(window.cx, "session-terminal-all-tabs-close-t3");
@@ -3665,7 +3668,7 @@ fn closing_from_the_all_tabs_list_asks_under_the_all_tabs_button(cx: &mut TestAp
     );
     assert_eq!(
         window.questions(),
-        (Some("Close Terminal 3?".to_owned()), 1)
+        (Some("Close Terminal 23?".to_owned()), 1)
     );
     let toggle = test_support::bounds(window.cx, ALL_TABS_ID);
     let question = test_support::bounds(window.cx, "prompt");
@@ -5290,44 +5293,100 @@ fn the_all_tabs_list_leaves_one_close_question_open(cx: &mut TestAppContext) {
     assert_eq!(deleted(&mut window.helm), [] as [String; 0]);
 }
 
-/// The close question acts on the tab it was opened for, by its id, not on whatever tab now sits at the place its name
-/// gave: tabs come and go from other clients while the question is open, and a question that followed the place would
-/// kill a shell the user never chose (old `terminal-tabs.spec.ts`, "a confirm prompt renumbers with the strip while
-/// still targeting its own tab"; here the question keeps the name it opened with, a recorded deviation). A tab list
-/// push is not an answer either, so the question stays open through it. Specified: with t1, t2 and t3, Terminal 2's ×
-/// opens "Close Terminal 2?"; a push listing t2 and t3 renumbers the strip to "Terminal 1" (t2) and "Terminal 2" (t3)
-/// and leaves the question open, still named "Close Terminal 2?"; confirming it sends exactly one DELETE, for t2.
+/// An older supervisor gives tabs no numbers. When t1 goes, t2 becomes Terminal 1 and "Close Terminal 2?"
+/// would now seem to mean t3. Withdraw it without closing either shell (R-2805S).
 #[gpui::test]
-fn a_close_question_closes_its_own_tab_after_the_strip_renumbers(cx: &mut TestAppContext) {
+fn a_close_question_goes_when_its_tab_is_renamed(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&["t1", "t2", "t3"]));
     tab_requests(&mut window.helm);
     click(window.cx, "session-terminal-close-t2");
     assert_eq!(
         window.questions(),
-        (Some("Close Terminal 2?".to_owned()), 1),
-        "the premise: t2's question is open"
+        (Some("Close Terminal 2?".to_owned()), 1)
     );
 
     window.push_tabs(&["t2", "t3"]);
     let set = window.set();
     assert_eq!(
         window.cx.update(|_, cx| set.read(cx).tab_ids()),
-        ["t2", "t3"],
-        "the premise: t1 went"
+        ["t2", "t3"]
     );
     assert_eq!(window.strip_labels(), ["Agent", "Terminal 1", "Terminal 2"]);
+    assert_eq!(window.questions(), (None, 0));
+    assert_eq!(deleted(&mut window.helm), [] as [String; 0]);
+}
+
+/// The close chord reads the last frame on screen. If the row already gave Terminal 2's name to
+/// another shell, even a question opened in that same update must go away unanswered.
+#[gpui::test]
+fn a_close_chord_between_a_rename_and_its_draw_leaves_no_question(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1", "t2", "t3"]));
+    click(window.cx, T2_TAB);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t2".to_owned(), true)))
+    );
+    tab_requests(&mut window.helm);
+    let set = window.set();
+    window.cx.update(|w, cx| {
+        push_tabs_undrawn(&set, &["t2", "t3"], cx);
+        assert_eq!(set.read(cx).chosen(), Some("t2"));
+        assert_eq!(set.read(cx).tabs[0].label, "Terminal 1");
+        assert!(TerminalSet::close_shown(&set, w, cx));
+    });
+    settle(window.cx);
+    assert_eq!(window.questions(), (None, 0));
+    assert_eq!(deleted(&mut window.helm), [] as [String; 0]);
+}
+
+/// A supervisor that can read a tab's tag again can supply the number without changing a single id.
+/// The question about the placeholder's old name must go, even though its anchor hasn't moved.
+#[gpui::test]
+fn a_close_question_goes_when_a_placeholder_learns_its_number(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    tab_requests(&mut window.helm);
+    click(window.cx, "session-terminal-close-t1");
     assert_eq!(
         window.questions(),
-        (Some("Close Terminal 2?".to_owned()), 1),
-        "the renumbering did not close the question, which keeps its name"
+        (Some("Close Terminal 1?".to_owned()), 1)
     );
 
-    click(window.cx, "prompt-confirm");
+    let mut learned = row("a", &["t1"]);
+    learned.value["tabs"][0]["number"] = json!(7);
+    window.push_row(learned);
+    assert_eq!(window.strip_labels(), ["Agent", "Terminal 7"]);
+    assert_eq!(window.questions(), (None, 0));
+    assert_eq!(deleted(&mut window.helm), [] as [String; 0]);
+}
+
+/// Losing an earlier tab moves the anchor but leaves the name and the user's choice intact. The
+/// confirmation must still close t2, even though t3 now occupies the second slot.
+#[gpui::test]
+fn a_close_question_survives_a_change_of_position_with_the_same_number(cx: &mut TestAppContext) {
+    let mut initial = snapshot(&["t1", "t2", "t3"]);
+    for i in 0..3 {
+        initial[0].entries[0].value["tabs"][i]["number"] = json!(i + 1);
+    }
+    let mut window = open(cx, initial);
+    tab_requests(&mut window.helm);
+    click(window.cx, "session-terminal-close-t2");
     assert_eq!(
-        deleted(&mut window.helm),
-        ["t2"],
-        "t2, not t3 now at its place"
+        window.questions(),
+        (Some("Close Terminal 2?".to_owned()), 1)
     );
+
+    let mut remaining = row("a", &["t2", "t3"]);
+    remaining.value["tabs"][0]["number"] = json!(2);
+    remaining.value["tabs"][1]["number"] = json!(3);
+    window.push_row(remaining);
+    assert_eq!(window.strip_labels(), ["Agent", "Terminal 2", "Terminal 3"]);
+    assert_eq!(
+        window.questions(),
+        (Some("Close Terminal 2?".to_owned()), 1)
+    );
+    click(window.cx, "prompt-confirm");
+    assert_eq!(deleted(&mut window.helm), ["t2"]);
 }
 
 /// A refused close must change nothing but say so: the tab stays listed, its terminal stays attached and takes typing,

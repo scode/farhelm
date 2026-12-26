@@ -80,6 +80,7 @@ fn session_list_body() -> SessionListBody {
         restart_offer: RestartOffer::Resume,
         tabs: vec![TabInfo {
             id: "tab-1".to_string(),
+            number: None,
         }],
         github_repo: Some(repo.clone()),
         working_copy: Some(WorkingCopyInfo {

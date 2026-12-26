@@ -14,6 +14,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Protocol changelog
 
+- 2026-12-26 (R-ATZEG, R-PEVNX, R-GHG95): an older peer can ignore a tab's number because Close and attach still name
+  the tab by id. The protocol version stays the same. Source is the `shell-tab-numbers-guard-and-wording` plan.
+
 - 2026-12-26 (R-MG4R6, R-GHG95) Protocol 121 adds the `superseded` stop reason for a turn overtaken by another prompt.
   An older viewer cannot decode it. From plan `chat-malformed-requests-and-transcript`.
 

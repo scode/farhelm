@@ -502,7 +502,10 @@ mod tests {
             helm.fleet.edit(host, |script| {
                 let mut waiting = session("waiting", 100);
                 waiting.status = SessionStatus::Waiting;
-                waiting.tabs.push(TabInfo { id: "shell".into() });
+                waiting.tabs.push(TabInfo {
+                    id: "shell".into(),
+                    number: None,
+                });
                 let mut other = session("other", 101);
                 other.status = status.clone();
                 script.sessions = vec![waiting, other];

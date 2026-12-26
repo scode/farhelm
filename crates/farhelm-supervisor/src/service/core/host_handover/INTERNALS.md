@@ -65,9 +65,9 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
 - R-3EY1R: A Delete that aborts an unavailable runtime without finishing may leave it eligible for re-adoption. Delete's
   retry then acts through the replacement runtime.
 - R-NN9S9: A tab re-adoption checks the cell still holds that exact tab handle with no failed close; a tab runtime that
-  ran keeps its stamp, scope and adopted process through retries, a startup placeholder learns its stamp and scope from
-  the tag, and an `Unidentified`, `UnreadableTag` or `UnreadableTabRecord` startup placeholder is never retried (details
-  in detail).
+  ran keeps its stamp, scope, stable number and adopted process through retries, a startup placeholder learns its stamp,
+  scope and stable number from the tag, and an `Unidentified`, `UnreadableTag` or `UnreadableTabRecord` startup
+  placeholder is never retried (details in detail).
 - R-DK22X: A missing agent socket during re-adoption keeps the unavailable handle while the pinned host or child is not
   confirmed gone, so Delete can still use those identities.
 
@@ -309,12 +309,13 @@ enforced_by: review
 
 ### R-NN9S9: Re-adopting a tab
 
-A failed close belongs to the reap. A tab runtime that ran keeps its creation stamp and scope through retry outcomes,
-while a startup placeholder learns both from the recovered host's tag. Failed tab retries keep the earlier runtime's
-adopted process through every placeholder. A tab found gone gets a gone handle carrying that process, so the normal reap
-confirms that process ended and removes the launch record before forgetting the tab. A startup tab whose interrupted
-start could not be settled and left an `Unidentified` placeholder is final and not retried, as is one whose record
-(`UnreadableTabRecord`) or whose host's tag (`UnreadableTag`) could not be read.
+A failed close belongs to the reap. A tab runtime that ran keeps its creation stamp, scope and stable number through
+retry outcomes, while a startup placeholder learns all three from the recovered host's tag (a version 1 tag has no
+number). Failed tab retries keep the earlier runtime's adopted process through every placeholder. A tab found gone gets
+a gone handle carrying that process, so the normal reap confirms that process ended and removes the launch record before
+forgetting the tab. A startup tab whose interrupted start could not be settled and left an `Unidentified` placeholder is
+final and not retried, as is one whose record (`UnreadableTabRecord`) or whose host's tag (`UnreadableTag`) could not be
+read.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_of_a_tab_obeys_the_cell_and_stop_fences,

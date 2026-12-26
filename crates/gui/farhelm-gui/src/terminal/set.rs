@@ -7,7 +7,7 @@
 //! `tabs.rs` and the tab half of `session_view.rs` (reference commit `24bc0580`). Here's the TLDR of the mechanics:
 //!
 //! - **The tabs are the helm's list.** The set follows the open session's pushed row: its `tabs`, in creation order,
-//!   each named by its place ("Terminal 1", "Terminal 2"), as `CONTRACT/terminal-tabs.md` gives tabs no names. A tab
+//!   each named "Terminal N" from its stored number or a fallback (R-PEVNX, [`farhelm_proto::tab_numbers`]). A tab
 //!   opened from another client appears; one closed or reaped anywhere goes, and its terminal and stream with it. A
 //!   reaped tab says nothing on its way out (its terminal's status line stays silent for a tab that was attached and
 //!   then closed).
@@ -116,8 +116,7 @@
 //!   comes in, it supplies the initial tab list. The terminal shown after restoration receives upload notices left by
 //!   the old view.
 //!
-//! The close question names the tab as it was named when it opened (the old one renamed itself as tabs before it
-//! closed). It acts on the tab's id either way.
+//! A close question follows the tab's id, but only while its name still matches the question (R-2805S).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -126,8 +125,8 @@ use std::time::Duration;
 
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_helm_client::{ApiPath, Method};
-use farhelm_proto::StreamKind;
 use farhelm_proto::ui_channel::SessionRow;
+use farhelm_proto::{StreamKind, TabInfo};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EntityId,
     FocusHandle, Global, HoverListenerMode, Hsla, InteractiveElement as _, IntoElement,
@@ -219,11 +218,6 @@ const INERT_OPACITY: f32 = 0.45;
 /// The element id of the tab for shell tab `id`.
 pub(crate) fn tab_element_id(id: &str) -> String {
     format!("session-terminal-tab-{id}")
-}
-
-/// A tab's place-based name: "Terminal 1" for the first.
-pub(crate) fn tab_label(index: usize) -> String {
-    format!("Terminal {}", index + 1)
 }
 
 /// The element id of shell tab `id`'s × button. The wrapper drawn around it names whether the × shows in its debug
@@ -736,8 +730,8 @@ fn closing(key: &str, id: &str, cx: &App) -> bool {
 /// question. Its press in the strip falls outside the question and has closed it already; the all-tabs list can open
 /// over the question, as that hangs from the list's own button, so there it is closed here.
 ///
-/// The question names the tab as it was named when it opened and acts on its id, so a tab before it closing in the
-/// meantime closes the right one. It goes, unanswered, when its tab leaves the strip or the set goes. The set records
+/// The question acts on the tab's id. Its place can change while it is open, but a new name withdraws the question
+/// (R-2805S). For example, a tab with no stored number can take over the name of one that just closed. The set records
 /// the question's layer ([`TerminalSet::asking`]), so the strip's × stays shown while its question is open, even once
 /// the pointer has left the tab for the question.
 fn ask_to_close(
@@ -787,11 +781,14 @@ fn ask_to_close(
     let on_confirm = move |id: String, _: &mut Window, cx: &mut App| {
         let _ = confirmed.update(cx, |set, cx| set.close_tab(&id, cx));
     };
-    // The tab, not the set: the question's anchor may outlive the tab, or there may be none
-    // ([`AllTabsMenu::close_tab`]).
+    // The anchor can outlive the tab and a tab can outlive its name. Check both id and name
+    // even for a question opened without an anchor ([`AllTabsMenu::close_tab`]).
     let about = id.to_owned();
+    let asked_label = label.to_owned();
     let subject = Some(Subject::when(set.clone(), move |set, _| {
-        set.tabs.iter().all(|tab| tab.id != about)
+        !set.tabs
+            .iter()
+            .any(|tab| tab.id == about && tab.label == asked_label)
     }));
     let asked = if anchor.drawn_bounds().is_some() {
         prompt::ask_anchored(
@@ -949,6 +946,9 @@ struct RefusedClose {
 struct Tab {
     /// The helm's id for it, never parsed.
     id: String,
+    /// The strip, All tabs and close questions all use the same name. Even an unnumbered tab
+    /// gets one, and it can depend on the numbers of tabs later in the list (R-PEVNX).
+    label: String,
     /// Its terminal, while it is among the first [`MAX_ATTACHED_TABS`].
     terminal: Option<Entity<AttachedTerminal>>,
     /// Follows the terminal's attach outcome while this set can still be restoring the tab.
@@ -1012,8 +1012,8 @@ enum Restore {
 }
 
 /// The shell tab the strip drew as the shown one, with what the close chord needs the user to have seen of it: its
-/// place-based name in that draw ([`tab_label`]), which the chord's question names and which a tab before it closing
-/// changes, and whether its × was enabled then. The last is what keeps a press made while the × showed a close in
+/// name in that draw (a question about a stale name closes at once in [`ask_to_close`]), and whether its ×
+/// was enabled then. The last is what keeps a press made while the × showed a close in
 /// flight from acting on a later draw that re-enabled it (the helm refused that close, say) before that draw is on
 /// screen (R-XEHXG, R-TS3VJ). It also carries whether that draw skipped the close question, so the chord asks, or
 /// closes without asking, as the × the user saw would have (R-DT3YT, R-CR7XB).
@@ -1965,11 +1965,11 @@ impl TerminalSet {
             .unwrap_or(self.opening_by_pointer || self.pointer_open_unresolved)
     }
 
-    /// The ids of the shell tabs the pushed row lists, in order; `None` while the store has no row for the session.
-    fn listed_tabs(&self, cx: &App) -> Option<Vec<String>> {
+    /// The pushed shell tabs in strip order. A missing row says nothing about which tabs remain.
+    fn listed_tabs(&self, cx: &App) -> Option<Vec<TabInfo>> {
         let store = session::current_store(cx)?;
         let row = store.read(cx).collections().get::<SessionRow>(&self.key)?;
-        Some(row.info.tabs.iter().map(|tab| tab.id.clone()).collect())
+        Some(row.info.tabs.clone())
     }
 
     /// Bring the tabs in line with the pushed row: keep the terminals of tabs still listed, make terminals for new
@@ -1992,8 +1992,18 @@ impl TerminalSet {
             .take_if(|restore| matches!(restore, Restore::WaitingForRow(_)));
         // Most pushes change something else about the row (its activity, its status): nothing to do then. A tab whose
         // terminal could not be made (the font did not measure) is tried again at the next change of the list.
+        // A placeholder can learn its number without any ids changing. Compare the names
+        // we draw so the store remains the sole owner of the pushed numbers (R-H800G).
+        let labels: Vec<_> = farhelm_proto::tab_numbers(&listed)
+            .into_iter()
+            .map(|shown| format!("Terminal {shown}"))
+            .collect();
         let unchanged = listed.len() == self.tabs.len()
-            && listed.iter().zip(&self.tabs).all(|(id, tab)| *id == tab.id);
+            && listed
+                .iter()
+                .zip(&labels)
+                .zip(&self.tabs)
+                .all(|((info, label), tab)| info.id == tab.id && *label == tab.label);
         if unchanged {
             if waiting_for_row.is_some() {
                 self.take_carried(cx);
@@ -2003,7 +2013,7 @@ impl TerminalSet {
         let Some(session) = self.session.upgrade() else {
             return;
         };
-        let listed_ids: HashSet<&str> = listed.iter().map(String::as_str).collect();
+        let listed_ids: HashSet<&str> = listed.iter().map(|tab| tab.id.as_str()).collect();
         self.confirmed_closed
             .retain(|id| listed_ids.contains(id.as_str()));
         self.post_refused_closes(|tab| !listed_ids.contains(tab), cx);
@@ -2019,15 +2029,22 @@ impl TerminalSet {
             .map(|tab| (tab.id.clone(), tab))
             .collect();
         let metrics = crate::terminal::CellMetrics::measure(super::text_size::current(cx), cx);
-        for (index, id) in listed.into_iter().enumerate() {
-            let mut tab = old.remove(&id).unwrap_or_else(|| Tab {
-                guard: CloseGuard(cx.new(|_| self.disarm_new_tab(&id))),
-                id,
-                terminal: None,
-                _attach: None,
-                focus: cx.focus_handle().tab_stop(true),
-                close_focus: cx.focus_handle().tab_stop(true),
-            });
+        for (index, (TabInfo { id, .. }, label)) in listed.into_iter().zip(labels).enumerate() {
+            // Keep the attachment and focus even when only the label changed.
+            let mut tab = if let Some(mut tab) = old.remove(&id) {
+                tab.label = label;
+                tab
+            } else {
+                Tab {
+                    guard: CloseGuard(cx.new(|_| self.disarm_new_tab(&id))),
+                    id,
+                    label,
+                    terminal: None,
+                    _attach: None,
+                    focus: cx.focus_handle().tab_stop(true),
+                    close_focus: cx.focus_handle().tab_stop(true),
+                }
+            };
             if tab.terminal.is_none()
                 && index < MAX_ATTACHED_TABS
                 && let Some(metrics) = metrics
@@ -2338,6 +2355,7 @@ impl TerminalSet {
             .map(|tab| {
                 (
                     tab.id.clone(),
+                    tab.label.clone(),
                     tab.focus.clone(),
                     tab.close_focus.clone(),
                     tab.guard.clone(),
@@ -2349,7 +2367,7 @@ impl TerminalSet {
         // The controls that scroll, which a fade must not paint over while one holds focus ([`paint_edge_fades`]).
         let mut fade_guarded: Vec<FocusHandle> = listed
             .iter()
-            .flat_map(|(_, focus, close_focus, _)| [focus.clone(), close_focus.clone()])
+            .flat_map(|(_, _, focus, close_focus, _)| [focus.clone(), close_focus.clone()])
             .collect();
         if layout == StripLayout::Scrolling {
             fade_guarded.extend([agent_focus.clone(), add_focus.clone()]);
@@ -2421,8 +2439,7 @@ impl TerminalSet {
             StripLayout::Pinned => (Vec::new(), Some(main_tab)),
             StripLayout::Scrolling => (vec![main_tab], None),
         };
-        for (index, (id, focus, close_focus, guard)) in listed.into_iter().enumerate() {
-            let label = tab_label(index);
+        for (id, label, focus, close_focus, guard) in listed {
             let closing = closing(&key, &id, cx);
             let selected = opening.is_none() && chosen.as_deref() == Some(id.as_str());
             let anchor = Anchor::for_element(
@@ -2571,10 +2588,10 @@ impl TerminalSet {
         // What this frame shows, for the close chord ([`Self::close_shown`]).
         let this = set.read(cx);
         let drawn_choice = chosen.as_ref().and_then(|id| {
-            let index = this.tabs.iter().position(|tab| &tab.id == id)?;
+            let tab = this.tabs.iter().find(|tab| &tab.id == id)?;
             Some(DrawnTab {
                 id: id.clone(),
-                label: tab_label(index),
+                label: tab.label.clone(),
                 closable: !inert && !this.confirmed_closed.contains(id) && !closing(&key, id, cx),
                 skips_questions: skips,
             })
@@ -3512,7 +3529,7 @@ impl TerminalSet {
     ) -> bool {
         // With no row for the session, as when its host's cap cuts an old one (R-CTQCG), the strip keeps its tabs.
         let listed = match self.listed_tabs(cx) {
-            Some(listed) => listed.iter().any(|tab| tab == id),
+            Some(listed) => listed.iter().any(|tab| tab.id == id),
             None => self.tabs.iter().any(|tab| tab.id == id),
         };
         if self.parked || !listed {
@@ -3899,15 +3916,19 @@ impl Render for AllTabsMenu {
             return focus::scroll_region(panel, &self.scroll).into_any_element();
         };
         let menu = cx.weak_entity();
-        let (key, chosen, opening, inert, ids) = {
+        let (key, chosen, opening, inert, tabs) = {
             let set = set.read(cx);
-            let ids: Vec<String> = set.tabs.iter().map(|tab| tab.id.clone()).collect();
+            let tabs: Vec<_> = set
+                .tabs
+                .iter()
+                .map(|tab| (tab.id.clone(), tab.label.clone()))
+                .collect();
             (
                 set.key.clone(),
                 set.chosen.clone(),
                 set.opening.as_ref().map(Opening::words),
                 set.inert,
-                ids,
+                tabs,
             )
         };
         // Read once per draw, as the strip does: a row's × acts on the value this list was drawn with.
@@ -3929,8 +3950,7 @@ impl Render for AllTabsMenu {
             .into_any_element()
         };
         let mut rows = vec![agent];
-        for (index, id) in ids.into_iter().enumerate() {
-            let label = tab_label(index);
+        for (id, label) in tabs {
             let (row, close) = self
                 .rows
                 .entry(id.clone())

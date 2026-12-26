@@ -79,6 +79,7 @@ shipped format stays readable forever) and R-HJRFR (golden fixtures are added to
 Why: a running host outlives every release.
 
 enforced_by: test:crates/farhelm-supervisor/src/hosts/tag.rs::version_one_tags_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/hosts/tag.rs::v2_golden_fixtures,
 test:crates/farhelm-terminal-emulator/tests/snapshot_golden.rs::golden_blobs_restore_to_their_recorded_state, review
 
 ### R-MAH6H: The stop command is permanent

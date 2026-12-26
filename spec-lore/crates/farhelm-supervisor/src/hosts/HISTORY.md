@@ -104,3 +104,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   since the host can fall silent during the close. A startup placeholder can keep a child pinned by an earlier runtime
   even when the platform supplied no host process identity. See the planning answers for
   `close-and-delete-frozen-shell-tabs`.
+
+## Shell tab numbers
+
+- 2026-12-26 (R-30NDZ, R-263MH): a tab's host already keeps its tag across supervisor restarts. The maintainer chose to
+  keep the tab's number there too. A supervisor that only reads version 1 shows numbered tabs as unavailable but leaves
+  them running. Agents still write version 1. Source is the approval of `shell-tab-numbers-guard-and-wording`.

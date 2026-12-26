@@ -11,6 +11,7 @@
 use super::*;
 use crate::hosts::HostName;
 use crate::hosts::dir::ensure_hosts_dir;
+use crate::hosts::tag::TAG_VERSION;
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -237,8 +238,8 @@ fn unavailable<'a>(registry: &'a HostRegistry, name: &str) -> &'a UnavailableHos
 /// an orphan would lose that terminal for good. Spec: in one socket
 /// directory, stand-ins serving the golden `agent`, `tab-scoped`,
 /// `tab-unscoped` and `agent-negative-generation` tags are live, with each
-/// tag decoded and the stand-in's `Info` kept; a stand-in whose tag has
-/// version 2 is unavailable for that version with its `Info` kept, one with
+/// tag decoded and the stand-in's `Info` kept. A stand-in serving the
+/// next tag version is unavailable with its `Info` kept, one with
 /// a foreign tag for not being Farhelm's, one welcoming with protocol 2 for
 /// that version, a silent one for timing out, one that never answers
 /// `Info` for that, and a busy one as busy, each naming this process as
@@ -268,7 +269,7 @@ async fn a_mixed_directory_is_sorted_into_its_classes() {
         Answer::Host(info_with(103, golden_tag("agent-negative-generation"))),
     );
     let mut newer = golden_tag("agent");
-    newer[4..6].copy_from_slice(&2u16.to_be_bytes());
+    newer[4..6].copy_from_slice(&(TAG_VERSION + 1).to_be_bytes());
     dir.stand_in("newer-tag", Answer::Host(info_with(104, newer)));
     dir.stand_in(
         "foreign",
@@ -320,6 +321,7 @@ async fn a_mixed_directory_is_sorted_into_its_classes() {
             (
                 "tab-2",
                 &HostRole::Tab {
+                    number: None,
                     tab_id: "6b1c0d3e-2f4a-4b5c-8d6e-7f8091a2b3c4".into(),
                     scoped: true
                 }
@@ -327,6 +329,7 @@ async fn a_mixed_directory_is_sorted_into_its_classes() {
             (
                 "tab-1",
                 &HostRole::Tab {
+                    number: None,
                     tab_id: "t".into(),
                     scoped: false
                 }
@@ -356,7 +359,7 @@ async fn a_mixed_directory_is_sorted_into_its_classes() {
     }
     match &unavailable(&registry, "newer-tag").why {
         WhyUnavailable::Tag { tag, info } => {
-            assert_eq!(*tag, UnreadableTag::UnknownVersion(2));
+            assert_eq!(*tag, UnreadableTag::UnknownVersion(TAG_VERSION + 1));
             assert_eq!(info.host_pid, 104);
         }
         other => panic!("newer-tag: {other:?}"),
@@ -535,6 +538,7 @@ async fn tabs_come_in_creation_order_and_duplicate_ids_are_flagged() {
             session_id: "s1".into(),
             created_ns,
             role: HostRole::Tab {
+                number: None,
                 tab_id: tab_id.into(),
                 scoped: false,
             },

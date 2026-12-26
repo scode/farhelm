@@ -15693,8 +15693,8 @@ mod tests {
     }
 
     /// A host can stay offline across a helm upgrade. Reading its cached
-    /// tabs must ignore the old child samples without losing the session,
-    /// changing its status or reordering the tabs.
+    /// tabs must ignore the old child samples and accept absent numbers
+    /// without losing the session, changing its status or reordering the tabs.
     #[farhelm_testtrace::test]
     async fn cached_tabs_survive_removal_of_child_samples() {
         let (dir, store) = fresh_store().await;
@@ -15721,8 +15721,14 @@ mod tests {
             .await
             .unwrap();
         expected.tabs = vec![
-            farhelm_proto::TabInfo { id: "tab-2".into() },
-            farhelm_proto::TabInfo { id: "tab-1".into() },
+            farhelm_proto::TabInfo {
+                id: "tab-2".into(),
+                number: None,
+            },
+            farhelm_proto::TabInfo {
+                id: "tab-1".into(),
+                number: None,
+            },
         ];
         assert_eq!(store.cached_sessions(host).await.unwrap(), vec![expected]);
     }

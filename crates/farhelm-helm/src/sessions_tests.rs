@@ -3698,6 +3698,7 @@ async fn a_late_open_after_disconnect_lists_the_tab_and_advances_its_number() {
             req_id,
             tab: TabInfo {
                 id: "opened".into(),
+                number: None,
             },
         })
         .await;
@@ -9959,8 +9960,14 @@ async fn get_session_passes_a_non_empty_tabs_list_through() {
         workspace_trust_prompt: false,
         restart_settling: false,
         tabs: vec![
-            farhelm_proto::TabInfo { id: "tab-1".into() },
-            farhelm_proto::TabInfo { id: "tab-2".into() },
+            farhelm_proto::TabInfo {
+                id: "tab-1".into(),
+                number: None,
+            },
+            farhelm_proto::TabInfo {
+                id: "tab-2".into(),
+                number: None,
+            },
         ],
         ..rest_harness::session("sess-1", 1_700_000_000)
     }])
@@ -11195,7 +11202,10 @@ async fn rename_session_forwards_the_title_verbatim() {
             status: SessionStatus::Running,
             annotation: None,
             restart_offer: RestartOffer::Resume,
-            tabs: vec![TabInfo { id: "tab-1".into() }],
+            tabs: vec![TabInfo {
+                id: "tab-1".into(),
+                number: None,
+            }],
             github_repo: None,
             working_copy: None,
             notifications: Vec::new(),
@@ -11516,8 +11526,8 @@ async fn rename_session_invalid_title_returns_400_with_supervisor_message() {
 
 /// `POST /api/sessions/{id}/tabs` happy path (PLAN_M4.md item 5): the
 /// scripted `TabOpened` reply's `TabInfo` must round-trip through the
-/// success body under a `tab` key — the shape a client needs before it
-/// can attach the new tab via `?tab=<id>` on `term_ws`.
+/// success body under a `tab` key. The client can then show the new
+/// tab's number and attach by id before the next listing.
 #[farhelm_testtrace::test]
 async fn open_tab_happy_path_returns_200_with_tab() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -11540,7 +11550,10 @@ async fn open_tab_happy_path_returns_200_with_tab() {
         writer
             .write_control(&ControlMsg::TabOpened {
                 req_id,
-                tab: TabInfo { id: "tab-1".into() },
+                tab: TabInfo {
+                    id: "tab-1".into(),
+                    number: Some(7),
+                },
             })
             .await
             .unwrap();
@@ -11563,6 +11576,7 @@ async fn open_tab_happy_path_returns_200_with_tab() {
         .unwrap();
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["tab"]["id"], "tab-1");
+    assert_eq!(value["tab"]["number"], 7);
 
     peer.await.unwrap();
 }
@@ -14001,7 +14015,9 @@ async fn a_session_created_on_an_identity_less_host_is_routable_at_once() {
 
 /// A host that carries out every Stop and tab request it gets, for tests about
 /// what the helm records from the replies. Opening a tab always answers with
-/// the id `opened`, and every Stop reply carries `notice`.
+/// the id `opened` and a number distinct from its list position, so a
+/// number reconstructed from that position would fail the test. Every
+/// Stop reply carries `notice`.
 async fn obliging_peer(peer_side: tokio::io::DuplexStream, notice: Option<&'static str>) {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
     use farhelm_proto::{ControlMsg, TabInfo};
@@ -14022,6 +14038,7 @@ async fn obliging_peer(peer_side: tokio::io::DuplexStream, notice: Option<&'stat
                 req_id,
                 tab: TabInfo {
                     id: "opened".into(),
+                    number: Some(7),
                 },
             },
             ControlMsg::CloseTab { req_id, .. } => ControlMsg::TabClosed { req_id },
@@ -14031,15 +14048,13 @@ async fn obliging_peer(peer_side: tokio::io::DuplexStream, notice: Option<&'stat
     }
 }
 
-/// The listed status and tab ids of the session titled `title`.
-///
 /// Read from the merged list, which is what the UI channel pushes. The
 /// single-session route would ask the host and so say nothing about what the
 /// helm has recorded.
-async fn listed(
+async fn listed_session(
     harness: &rest_harness::Harness,
     title: &str,
-) -> (farhelm_proto::SessionStatus, Vec<String>) {
+) -> farhelm_proto::SessionInfo {
     let (_, value) = get_json(harness, "/api/sessions").await;
     let row = value["sessions"]
         .as_array()
@@ -14047,7 +14062,16 @@ async fn listed(
         .iter()
         .find(|row| row["title"] == title)
         .unwrap_or_else(|| panic!("{title} is not listed: {value}"));
-    let session: farhelm_proto::SessionInfo = serde_json::from_value(row.clone()).unwrap();
+    serde_json::from_value(row.clone()).unwrap()
+}
+
+/// For assertions about which tabs remain after a mutation, only the
+/// ids matter. A tab can change its displayed name without being replaced.
+async fn listed(
+    harness: &rest_harness::Harness,
+    title: &str,
+) -> (farhelm_proto::SessionStatus, Vec<String>) {
+    let session = listed_session(harness, title).await;
     let tabs = session.tabs.into_iter().map(|tab| tab.id).collect();
     (session.status, tabs)
 }
@@ -14055,8 +14079,9 @@ async fn listed(
 /// Spec (R-86HKJ): once opening a tab, closing a tab or stopping a session has
 /// answered, the list already shows the result, on a host with an identity
 /// (whose rows are in the database) and on one without (whose rows are in
-/// memory). A listing that the host was asked for before those changes cannot
-/// undo them.
+/// memory). That includes the new tab's number, so the strip can name it
+/// immediately. A listing that the host was asked for before those changes
+/// cannot undo them.
 ///
 /// Why: these replies carry no `SessionInfo`, so nothing used to be recorded.
 /// A stopped session kept reading as running, and a closed tab stayed in the
@@ -14074,7 +14099,10 @@ async fn stop_and_tab_changes_are_listed_before_their_replies() {
         let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
         let peer = tokio::spawn(obliging_peer(peer_side, None));
         let mut worker = rest_harness::session("worker", 900);
-        worker.tabs = vec![TabInfo { id: "old".into() }];
+        worker.tabs = vec![TabInfo {
+            id: "old".into(),
+            number: None,
+        }];
         let (builder, host) = rest_harness::FleetBuilder::new()
             .await
             .refresh_every(Duration::from_secs(3600))
@@ -14113,12 +14141,20 @@ async fn stop_and_tab_changes_are_listed_before_their_replies() {
                 .is_empty(),
             "a timely open must not settle another window's waiting line"
         );
+        let opened = listed_session(&harness, "worker").await;
+        assert_eq!(opened.status, SessionStatus::Running);
         assert_eq!(
-            listed(&harness, "worker").await,
-            (
-                SessionStatus::Running,
-                vec!["old".to_string(), "opened".to_string()]
-            ),
+            opened.tabs,
+            [
+                TabInfo {
+                    id: "old".into(),
+                    number: None
+                },
+                TabInfo {
+                    id: "opened".into(),
+                    number: Some(7)
+                },
+            ],
             "after opening a tab, identity {identity:?}"
         );
 
@@ -14191,7 +14227,10 @@ async fn a_stop_records_only_what_its_reply_proves() {
         // The answer of a host that has classified it, so that the helm does
         // not ask for a new listing.
         session.unknown_authoritative = id == "unknown";
-        session.tabs = vec![TabInfo { id: "kept".into() }];
+        session.tabs = vec![TabInfo {
+            id: "kept".into(),
+            number: None,
+        }];
         session
     })
     .collect();

@@ -14,11 +14,12 @@
 //! only. The host itself
 //! carries none, so no marker sweep ever ends it.
 //!
-//! Its client tag names the session, the tab's id, whether its child runs in
-//! a scope of its own, and its creation time, which orders the session's
-//! host tabs (a new tab is stamped past the session's newest, so a clock
-//! stepped backwards cannot reorder them). A tab has no stored row: the tag is what a tab host is
-//! recognized by, and the session's runtimes for its tab hosts live in its
+//! Its client tag (R-30NDZ) names the session, the tab's id and stable
+//! number (R-PEVNX), whether its child runs in a scope of its own,
+//! and its creation time, which orders the session's host tabs. A new
+//! tab is stamped past the session's newest, so a clock stepped backwards
+//! cannot reorder them. A tab has no stored row. The tag is what a tab
+//! host is recognized by, and the session's runtimes for its tab hosts live in its
 //! session cells ([`HostTab`], `SessionCells::host_tabs`), where the tab
 //! strip, lookup, the reap, Stop and Delete read them.
 //! Stop closes them through the same per-tab close after reaping its agent;
@@ -96,7 +97,7 @@
 //! While the supervisor runs, a placeholder or a runtime that became
 //! unavailable is tried again when its reason may pass (`host_handover`,
 //! "Adopting again"). The retry looks only at its socket, keeps the tab's
-//! id, and preserves a known creation stamp and scope across outcomes. A
+//! id, and preserves a known creation stamp, number and scope across outcomes. A
 //! startup placeholder learns those from a readable tag. A host found gone
 //! stays as a finished tab for the ordinary reap, which checks the adopted
 //! process or settles the record before removing it. A tab marked for
@@ -104,6 +105,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -140,6 +142,10 @@ use crate::terminal_process::TerminalProbe;
 pub(crate) struct HostTab {
     /// The tab's id (`TabInfo::id`), as its tag carries it.
     pub(crate) tab_id: String,
+    /// The tag's stable number, absent on a version 1 tab or until a
+    /// startup placeholder learns it. A temporary label belongs only
+    /// to the listing that assigned it (R-PEVNX).
+    pub(crate) number: Option<NonZeroU32>,
     /// The tag's creation stamp, which orders the session's host tabs.
     /// `u64::MAX` for a startup placeholder whose tag could not be read,
     /// which then lists last. Once learned, kept across re-adoptions even
@@ -190,10 +196,12 @@ pub(crate) struct HostTab {
 }
 
 impl HostTab {
-    /// The ID belongs to the tab and stays the same as its shell starts and ends jobs.
+    /// Report the stored number only. The app assigns temporary labels
+    /// from the whole list, and only the ID identifies a tab for Close.
     pub(crate) fn tab_info(&self) -> TabInfo {
         TabInfo {
             id: self.tab_id.clone(),
+            number: self.number.map(NonZeroU32::get),
         }
     }
 
@@ -242,8 +250,8 @@ impl HostTab {
         self.retry_at = Some(tokio::time::Instant::now() + retry_delay(self.failed_ends));
     }
 
-    /// A startup tab whose host cannot be used: its creation stamp and
-    /// scope are not known, so it lists last. Re-adoption can later learn
+    /// A startup tab whose host cannot be used. Its creation stamp,
+    /// number and scope are unknown, so it lists last. Re-adoption can learn
     /// them from the tag; a failed retry of a known tab keeps its old
     /// metadata instead of reverting to these defaults. Close and Delete
     /// settle its record afresh (R-KW9AD).
@@ -255,6 +263,7 @@ impl HostTab {
     ) -> HostTab {
         HostTab {
             tab_id: tab_id.to_string(),
+            number: None,
             created_ns: u64::MAX,
             scoped: false,
             host: HostTerminal::unavailable(socket, reason, peer),
@@ -266,7 +275,7 @@ impl HostTab {
         }
     }
 
-    /// Carry known tab facts across a retry without reclassifying a
+    /// Keep the tab's stamp, number and scope across a retry without reclassifying a
     /// successfully adopted runtime. Only a failed placeholder inherits
     /// the old pinned process; a new runtime owns its newly adopted peer,
     /// even if its task already made it unavailable before installation.
@@ -280,10 +289,11 @@ impl HostTab {
             self.host = old.host.unavailable_again(reason, peer);
         }
         // A startup placeholder learns these facts from its first usable
-        // tag. Later outcomes must neither reorder a known tab nor lose
-        // the scope that its eventual close must stop.
-        if old.created_ns != u64::MAX {
+        // tag. A number proves the tag was readable even for a stamp
+        // that happens to equal the placeholder sentinel.
+        if old.created_ns != u64::MAX || old.number.is_some() {
             self.created_ns = old.created_ns;
+            self.number = old.number;
             self.scoped = old.scoped;
         }
         self
@@ -402,6 +412,26 @@ pub(crate) fn reap_due_host_tabs(cell: &HostTabs) -> Vec<String> {
         .collect()
 }
 
+/// The lifecycle claim serializes this choice with other opens. A hidden
+/// tab can still be named by a cleanup failure, and an unnumbered tab can
+/// already have a name on screen. Reserve both (R-PEVNX). If there
+/// is no larger number, refuse the open before starting a shell.
+fn next_tab_number(cell: &HostTabs) -> Option<NonZeroU32> {
+    let tabs = host_tabs_of(cell);
+    let listed: Vec<_> = tabs
+        .iter()
+        .filter(|tab| !tab.finished())
+        .map(HostTab::tab_info)
+        .collect();
+    let highest = tabs
+        .iter()
+        .filter_map(|tab| tab.number.map(NonZeroU32::get))
+        .chain(farhelm_proto::tab_numbers(&listed))
+        .max()
+        .unwrap_or(0);
+    NonZeroU32::new(highest.checked_add(1)?)
+}
+
 /// The creation stamp for a new tab of the session whose host tabs `cell`
 /// holds: now, but never at or below the newest stamp already there, so
 /// that a wall clock stepped backwards between two opens cannot list the
@@ -472,6 +502,12 @@ impl Supervisor {
     ) -> Result<TabInfo, RequestError> {
         let session_id = entry.info.id.as_str();
         let tab_id = uuid::Uuid::new_v4().to_string();
+        let number = next_tab_number(&entry.session.host_tabs).ok_or_else(|| {
+            RequestError::new(
+                ErrorKind::Conflict,
+                "No higher terminal tab number is available in this session.",
+            )
+        })?;
         // Before anything starts: without a scope there is no tab (R-CEY1Z).
         let scope_prefix = self.tab_scope_prefix(session_id, &tab_id).await?;
         let scoped = !scope_prefix.is_empty();
@@ -486,6 +522,7 @@ impl Supervisor {
             created_ns: next_creation_stamp(&entry.session.host_tabs),
             role: HostRole::Tab {
                 tab_id: tab_id.clone(),
+                number: Some(number),
                 scoped,
             },
         };
@@ -511,6 +548,7 @@ impl Supervisor {
         let mut spawning = Some(spawning);
         let tab = HostTab {
             tab_id: tab_id.clone(),
+            number: Some(number),
             created_ns: tag.created_ns,
             scoped,
             host,
@@ -1132,13 +1170,15 @@ impl Supervisor {
             .map_err(check_failed)?;
         let mut root = None;
         if let RecordedHost::Ours { tag, .. } = &host {
-            let HostRole::Tab { scoped, .. } = tag.role else {
+            let HostRole::Tab { scoped, number, .. } = tag.role else {
                 unreachable!("the checked tag names this tab")
             };
             // Remember even a first close's tag before pinning. A later
             // attempt may find the host silent or already gone.
-            let learned_stamp = tab.created_ns != tag.created_ns && !tab.finished();
+            let listing_changed =
+                (tab.created_ns != tag.created_ns || tab.number != number) && !tab.finished();
             tab.scoped = scoped;
+            tab.number = number;
             tab.created_ns = tag.created_ns;
             {
                 let mut tabs = entry
@@ -1148,12 +1188,13 @@ impl Supervisor {
                     .unwrap_or_else(|e| e.into_inner());
                 if let Some(current) = tabs.iter_mut().find(|current| current.host == tab.host) {
                     current.scoped = scoped;
+                    current.number = number;
                     current.created_ns = tag.created_ns;
                 }
             }
-            // Learning when this tab opened can reorder the strip even
-            // when we refuse the close below (R-MQYER).
-            if learned_stamp {
+            // Reading the tag can reorder or rename tabs even when
+            // we refuse the close below (R-MQYER).
+            if listing_changed {
                 self.hint_sessions_changed();
             }
         }
@@ -1912,7 +1953,7 @@ pub(in crate::service) fn names_tab(tag: &HostTag, session_id: &str, wanted_tab:
 /// Adopt the live host the scan or a settle found for this tab at `socket`, as
 /// recovered: its runtime, a placeholder when it cannot be used, or `None`
 /// when it ended first. Identity was checked by [`names_tab`] before this
-/// call, so the tab's creation stamp and scope come from its tag.
+/// call, so the tab's creation stamp, number and scope come from its tag.
 async fn adopt_tab(
     session_id: &str,
     tab_id: &str,
@@ -1920,9 +1961,9 @@ async fn adopt_tab(
     host: LiveHost,
     options: HostTerminalOptions,
 ) -> Option<HostTab> {
-    let (created_ns, scoped) = match &host.tag.role {
-        HostRole::Tab { scoped, .. } => (host.tag.created_ns, *scoped),
-        HostRole::Agent { .. } => (u64::MAX, false),
+    let (created_ns, number, scoped) = match &host.tag.role {
+        HostRole::Tab { scoped, number, .. } => (host.tag.created_ns, *number, *scoped),
+        HostRole::Agent { .. } => (u64::MAX, None, false),
     };
     let host = match HostTerminal::adopt_found(host, Adoption::Recovered, options).await {
         Ok(host) => {
@@ -1944,6 +1985,7 @@ async fn adopt_tab(
     };
     Some(HostTab {
         tab_id: tab_id.to_string(),
+        number,
         created_ns,
         scoped,
         host,
@@ -2166,6 +2208,7 @@ mod tests {
     fn driven(tab_id: &str, created_ns: u64, host: &HostTerminal) -> HostTab {
         HostTab {
             tab_id: tab_id.to_string(),
+            number: None,
             created_ns,
             scoped: false,
             host: host.clone(),
@@ -2306,6 +2349,29 @@ mod tests {
     fn a_failed_ends_retry_backs_off_to_a_minute() {
         let secs = |failures| retry_delay(failures).as_secs();
         assert_eq!([1, 2, 3, 6, 7, 40].map(secs), [1, 2, 4, 32, 60, 60]);
+    }
+
+    /// A hidden tab still holds its number until cleanup finishes. A
+    /// version 1 tab holds only its displayed number. Reusing either one
+    /// would give a notice or the strip two tabs with the same name.
+    /// With the last tab removed the session starts again at 1.
+    #[farhelm_testtrace::test]
+    async fn a_new_tab_numbers_past_hidden_and_displayed_tabs() {
+        let mut hidden = placeholder("hidden", 1);
+        hidden.number = NonZeroU32::new(7);
+        hidden.host_ended = true;
+        let cell = host_tab_cell(vec![hidden, placeholder("legacy", 2)]);
+        let listed = listed_host_tabs(&cell, false);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "legacy");
+        assert_eq!(listed[0].number, None);
+        assert_eq!(next_tab_number(&cell), NonZeroU32::new(8));
+        cell.lock().unwrap()[0].number = Some(NonZeroU32::MAX);
+        assert_eq!(next_tab_number(&cell), None, "never wrap back to zero");
+        cell.lock().unwrap().remove(0);
+        assert_eq!(next_tab_number(&cell), NonZeroU32::new(2));
+        cell.lock().unwrap().clear();
+        assert_eq!(next_tab_number(&cell), NonZeroU32::new(1));
     }
 
     /// A new tab's stamp is past every stamp already in the session, even

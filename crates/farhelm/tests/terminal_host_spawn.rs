@@ -464,6 +464,7 @@ async fn the_host_carries_no_markers_and_no_credential_but_its_child_does() {
         session_id: session.into(),
         created_ns: farhelm_supervisor::hosts::tag::creation_stamp(),
         role: HostRole::Tab {
+            number: None,
             tab_id: tab.into(),
             scoped: false,
         },

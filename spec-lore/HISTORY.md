@@ -39,6 +39,15 @@ where a later entry describes one of those decisions at more length, it repeats 
   the host. The maintainer chose a separate note that survives switching chats, including for a setting still waiting
   during a turn. The app never retries an interrupted action. From plan `chat-reconnect-and-reload-warnings`.
 
+- 2026-12-26 (R-PEVNX) The maintainer chose the number after the highest shell tab number in use, counting from 1 again
+  when none remain. Filling gaps would put Terminal 1 to the right of Terminal 3. A separate counter would need a
+  database change. Tabs already open at the update can still change names. See plan
+  `shell-tab-numbers-guard-and-wording`, entry C.
+- 2026-12-26 (R-2805S, R-GQ2XD) An open terminal tab close question also closes, unanswered, when the tab's shown name
+  changes, since "Close Terminal 2?" could otherwise come to name another tab. See the `TODO.md` entry "Give shell tabs
+  stable lifetime numbers and guard open close questions against renumbering" and approval of plan
+  `shell-tab-numbers-guard-and-wording`.
+
 - 2026-12-26 (R-YPHS5, R-FD7CR) The maintainer decided that a single Enter must never launch in YOLO while the user
   still sees Guarded. The host's choice to skip the YOLO question stands. The launcher gives the user a chance to see
   the change first. See triage outcome `enter-launches-yolo-past-warning.md`.

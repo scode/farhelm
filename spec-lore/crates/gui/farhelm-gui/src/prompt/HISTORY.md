@@ -8,6 +8,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Confirmed Forget also hands off to the host row after 20 seconds and clears the earlier refusal. The maintainer
   adopted Q2 and Q3 in `product-council/decisions/2026-12-26-host-commands-do-not-wait-review.md`.
 
+- 2026-12-26 (R-2805S, R-GQ2XD): an open terminal tab close question also closes, unanswered, when the tab's shown name
+  changes, since "Close Terminal 2?" could otherwise come to name another tab. Source: the `TODO.md` entry "Give shell
+  tabs stable lifetime numbers and guard open close questions against renumbering" and approval of plan
+  `shell-tab-numbers-guard-and-wording`.
 - 2026-12-26 (R-45WFZ) A waiting confirmation's answers become available again without changing a word. They wait for a
   presented frame so a press aimed at a disabled button cannot start a session. Source: plan
   `menu-escape-focus-and-waiting-forms`, TODO `pf-020`.

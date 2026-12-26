@@ -9139,7 +9139,10 @@ mod tests {
         ] {
             let mut info = session_info("target", status);
             if tabs {
-                info.tabs.push(farhelm_proto::TabInfo { id: "tab".into() });
+                info.tabs.push(farhelm_proto::TabInfo {
+                    id: "tab".into(),
+                    number: None,
+                });
             }
             assert_eq!(agent_delete_guard(&info, true).unwrap(), expected);
             assert_eq!(
@@ -9166,9 +9169,10 @@ mod tests {
         assert!(agent_delete_guard(&direct, false).is_err());
         // With a tab open too, the guard still cannot claim the agent ended:
         // `AgentEnded` would be refused for that same live agent.
-        direct
-            .tabs
-            .push(farhelm_proto::TabInfo { id: "tab".into() });
+        direct.tabs.push(farhelm_proto::TabInfo {
+            id: "tab".into(),
+            number: None,
+        });
         assert_eq!(
             agent_delete_guard(&direct, true).unwrap(),
             DeleteGuard::Unconditional
@@ -9179,9 +9183,10 @@ mod tests {
             agent_delete_guard(&terminal, true).unwrap(),
             DeleteGuard::NothingAlive
         );
-        terminal
-            .tabs
-            .push(farhelm_proto::TabInfo { id: "tab".into() });
+        terminal.tabs.push(farhelm_proto::TabInfo {
+            id: "tab".into(),
+            number: None,
+        });
         assert_eq!(
             agent_delete_guard(&terminal, true).unwrap(),
             DeleteGuard::AgentEnded
@@ -9208,7 +9213,10 @@ mod tests {
             agent_delete_guard(&ended, false).unwrap(),
             DeleteGuard::NothingAlive
         );
-        ended.tabs.push(farhelm_proto::TabInfo { id: "tab".into() });
+        ended.tabs.push(farhelm_proto::TabInfo {
+            id: "tab".into(),
+            number: None,
+        });
         assert!(agent_delete_guard(&ended, false).is_err());
         assert_eq!(
             agent_delete_guard(&ended, true).unwrap(),

@@ -53,6 +53,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   marked it for retry. A placeholder never reports a shell exit. Once its host is confirmed gone, a failed sweep must
   therefore mark it for retry even when the close found it gone in the first place. The retry then sweeps only.
 
+- 2026-12-26 (R-BWNEN): the maintainer chose one above the highest number held or shown, so a new tab normally follows
+  the others in number as well as in opening order. Reusing the highest number once its tab goes avoids storing a
+  counter in the database. Source is the approval of `shell-tab-numbers-guard-and-wording`.
+
 ## Earlier behavior
 
 - undated (R-C1KZ2, R-0QARV, R-DJRXS): until 2026-11 a host's child got `TERM_PROGRAM=tmux`, the private tmux server's

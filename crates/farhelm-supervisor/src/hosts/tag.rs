@@ -6,7 +6,7 @@
 //! adopt a host after a restart is therefore here: which session it belongs to, and
 //! whether it runs that session's agent (and for which launch generation) or
 //! one of its terminal tabs (which one, whether it runs in a scope of its
-//! own, and when it was created, for ordering tabs).
+//! own, its number if known, and when it was created, for ordering tabs).
 //!
 //! The encoding is as permanent as a wire format. A host keeps its tag for as
 //! long as it runs, across every update of the supervisor that reads it, so a
@@ -17,37 +17,41 @@
 //!   `FHTG` and a big-endian u16 version. A later version changes only what
 //!   follows them.
 //! - A version, once shipped, is never changed. New fields mean a new
-//!   version, written only once every supported reader understands it; the
-//!   golden fixtures in `tests/fixtures/host-tag/v<N>/` pin each version's
-//!   exact bytes, and stay for good.
+//!   version. A build that does not know a version keeps the host and shows
+//!   its terminal as unavailable (R-NFG8B, R-X6EM7), so a release that writes
+//!   a new version accepts that for anyone who goes back to an older one.
+//!   The golden fixtures in `tests/fixtures/host-tag/v<N>/` pin each
+//!   version's exact bytes, and stay for good.
 //! - Decoding is strict, and failure is not an error that drops the host: a
 //!   tag that is not Farhelm's, of a version this build does not know, or
 //!   malformed decodes to [`UnreadableTag`]. The caller keeps such a host and
 //!   shows it as unavailable; it is never an orphan to reclaim, because a
 //!   newer supervisor may own it and come back.
 //!
-//! Version 1's layout, all integers big-endian:
+//! Tag layout (R-30NDZ), all integers big-endian:
 //!
 //! | Bytes | Field        | Meaning                                                 |
 //! | ----- | ------------ | ------------------------------------------------------- |
 //! | 4     | magic        | `FHTG`                                                  |
-//! | 2     | version      | 1                                                       |
-//! | 1     | role         | 1 agent, 2 tab                                          |
+//! | 2     | version      | 1 or 2                                                  |
+//! | 1     | role         | 1 agent (version 1 only), 2 tab                         |
 //! | 8     | `created_ns` | spawn time, nanoseconds since the Unix epoch            |
 //! | 2 + n | session id   | u16 length, then 1 to [`MAX_ID_LEN`] bytes of UTF-8     |
 //! |       | agent:       | `generation`, i64: the launch generation                |
 //! |       | tab:         | tab id (u16 length + 1 to [`MAX_ID_LEN`] bytes of UTF-8), |
 //! |       |              | then `scoped`, u8 0 or 1: the tab runs in its own scope |
+//! | 4     | version 2    | tab number, a nonzero u32 (absent in version 1)        |
 //!
 //! Nothing follows the last field.
 
 use std::fmt;
+use std::num::NonZeroU32;
 
 /// The first four bytes of every Farhelm tag, in every version.
 pub const TAG_MAGIC: [u8; 4] = *b"FHTG";
 
-/// The tag version this build writes.
-pub const TAG_VERSION: u16 = 1;
+/// The highest tag version this build reads. Only numbered tabs need it.
+pub const TAG_VERSION: u16 = 2;
 
 /// Longest session or tab id a tag holds, in bytes. Farhelm's ids are UUIDs
 /// (36 bytes); the bound leaves room for any id a store could hold while
@@ -62,11 +66,9 @@ const ROLE_TAB: u8 = 2;
 pub struct HostTag {
     /// The session the host belongs to.
     pub session_id: String,
-    /// When the host was spawned, in nanoseconds since the Unix epoch
-    /// ([`creation_stamp`]). It orders a session's tabs, which have no stored
-    /// record of their own; a wall clock rather than a counter, so that
-    /// ordering needs nothing persisted. A clock stepped backwards can misorder
-    /// tabs opened across the step, which costs only their order on screen.
+    /// Spawn time in nanoseconds since the Unix epoch ([`creation_stamp`]).
+    /// This stamp orders tabs independently of their numbers (R-SS40A).
+    /// See R-BWNEN for how the opener chooses it.
     pub created_ns: u64,
     /// The agent's terminal, or one of the session's tabs.
     pub role: HostRole,
@@ -82,7 +84,13 @@ pub enum HostRole {
     /// A terminal tab. `scoped` says whether the tab's program runs in the
     /// tab's own systemd scope, which closing the tab must then stop; a tab
     /// has no stored row to record that anywhere else.
-    Tab { tab_id: String, scoped: bool },
+    Tab {
+        tab_id: String,
+        scoped: bool,
+        /// The number assigned when the tab opened (R-PEVNX). Version 1
+        /// has none, even if the app happens to show a number now.
+        number: Option<NonZeroU32>,
+    },
 }
 
 /// A tag this build will not write: an id is empty or longer than
@@ -136,22 +144,34 @@ pub fn creation_stamp() -> u64 {
 }
 
 impl HostTag {
-    /// The tag's bytes, in the current version ([`TAG_VERSION`]).
+    /// Only numbered tabs need version 2. Keeping agents and unnumbered
+    /// tabs on version 1 lets an older supervisor still adopt them.
     pub fn encode(&self) -> Result<Vec<u8>, TagError> {
         let mut out = Vec::with_capacity(64);
         out.extend_from_slice(&TAG_MAGIC);
-        out.extend_from_slice(&TAG_VERSION.to_be_bytes());
-        out.push(match self.role {
-            HostRole::Agent { .. } => ROLE_AGENT,
-            HostRole::Tab { .. } => ROLE_TAB,
-        });
+        let (version, role) = match self.role {
+            HostRole::Agent { .. } => (1u16, ROLE_AGENT),
+            HostRole::Tab { number: None, .. } => (1, ROLE_TAB),
+            HostRole::Tab {
+                number: Some(_), ..
+            } => (2, ROLE_TAB),
+        };
+        out.extend_from_slice(&version.to_be_bytes());
+        out.push(role);
         out.extend_from_slice(&self.created_ns.to_be_bytes());
         put_id(&mut out, "session id", &self.session_id)?;
         match &self.role {
             HostRole::Agent { generation } => out.extend_from_slice(&generation.to_be_bytes()),
-            HostRole::Tab { tab_id, scoped } => {
+            HostRole::Tab {
+                tab_id,
+                scoped,
+                number,
+            } => {
                 put_id(&mut out, "tab id", tab_id)?;
                 out.push(u8::from(*scoped));
+                if let Some(number) = number {
+                    out.extend_from_slice(&number.get().to_be_bytes());
+                }
             }
         }
         Ok(out)
@@ -168,6 +188,7 @@ impl HostTag {
             .map_err(|_| UnreadableTag::Malformed("no version"))?;
         match version {
             1 => decode_v1(reader).map_err(UnreadableTag::Malformed),
+            2 => decode_v2(reader).map_err(UnreadableTag::Malformed),
             other => Err(UnreadableTag::UnknownVersion(other)),
         }
     }
@@ -195,6 +216,7 @@ fn decode_v1(mut r: Reader<'_>) -> Result<HostTag, &'static str> {
             generation: i64::from_be_bytes(r.take(8)?.try_into().expect("eight bytes")),
         },
         ROLE_TAB => HostRole::Tab {
+            number: None,
             tab_id: r.id()?,
             scoped: match r.u8()? {
                 0 => false,
@@ -212,6 +234,18 @@ fn decode_v1(mut r: Reader<'_>) -> Result<HostTag, &'static str> {
         created_ns,
         role,
     })
+}
+
+/// A version 2 body is exactly a version 1 tab body with four bytes
+/// appended. Keeping the old reader strict catches trailing bytes too.
+fn decode_v2(r: Reader<'_>) -> Result<HostTag, &'static str> {
+    let (body, bytes) = r.rest.split_last_chunk::<4>().ok_or("no tab number")?;
+    let mut tag = decode_v1(Reader { rest: body })?;
+    let HostRole::Tab { number, .. } = &mut tag.role else {
+        return Err("version 2 requires a tab");
+    };
+    *number = Some(NonZeroU32::new(u32::from_be_bytes(*bytes)).ok_or("zero tab number")?);
+    Ok(tag)
 }
 
 /// Reads a tag's fields front to back. Every read fails, rather than guess,
@@ -286,6 +320,7 @@ mod tests {
                     created_ns: 1_793_000_000_123_456_789,
                     role: HostRole::Tab {
                         tab_id: "6b1c0d3e-2f4a-4b5c-8d6e-7f8091a2b3c4".into(),
+                        number: None,
                         scoped: true,
                     },
                 },
@@ -297,11 +332,27 @@ mod tests {
                     created_ns: u64::MAX,
                     role: HostRole::Tab {
                         tab_id: "t".into(),
+                        number: None,
                         scoped: false,
                     },
                 },
             ),
         ]
+    }
+
+    /// Both values of the scope flag with a number that exercises
+    /// every byte, so a change to its width or byte order is visible.
+    fn v2_fixtures() -> Vec<(&'static str, HostTag)> {
+        let tab = |scoped| HostTag {
+            session_id: "s".into(),
+            created_ns: 10,
+            role: HostRole::Tab {
+                tab_id: "t".into(),
+                scoped,
+                number: NonZeroU32::new(0x1234_5678),
+            },
+        };
+        vec![("tab-scoped", tab(true)), ("tab-unscoped", tab(false))]
     }
 
     /// Bytes as the fixture files hold them: 16 per line, in hex, the
@@ -328,8 +379,21 @@ mod tests {
     /// the fixture, and the directory's files are exactly the fixtures'.
     #[test]
     fn version_one_tags_match_the_golden_fixtures() {
-        for (name, tag) in v1_fixtures() {
-            let path = golden_dir(1).join(format!("{name}.hex"));
+        check_fixtures(1, v1_fixtures());
+    }
+
+    /// A running tab keeps these bytes across upgrades. Both scoped
+    /// and unscoped tabs must keep their number when read back.
+    #[test]
+    fn v2_golden_fixtures() {
+        check_fixtures(2, v2_fixtures());
+    }
+
+    /// Compare both directions independently and catch a fixture that
+    /// stopped being exercised even though its file is still checked in.
+    fn check_fixtures(version: u16, fixtures: Vec<(&str, HostTag)>) {
+        for (name, tag) in &fixtures {
+            let path = golden_dir(version).join(format!("{name}.hex"));
             let golden = std::fs::read_to_string(&path)
                 .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
             let bytes = tag.encode().unwrap();
@@ -338,14 +402,14 @@ mod tests {
                 .split_whitespace()
                 .map(|pair| u8::from_str_radix(pair, 16).unwrap())
                 .collect();
-            assert_eq!(HostTag::decode(&from_file), Ok(tag), "{name}");
+            assert_eq!(HostTag::decode(&from_file).as_ref(), Ok(tag), "{name}");
         }
-        let mut files: Vec<String> = std::fs::read_dir(golden_dir(1))
+        let mut files: Vec<String> = std::fs::read_dir(golden_dir(version))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         files.sort();
-        let mut names: Vec<String> = v1_fixtures()
+        let mut names: Vec<String> = fixtures
             .iter()
             .map(|(name, _)| format!("{name}.hex"))
             .collect();
@@ -365,15 +429,17 @@ mod tests {
     #[ignore = "writes tests/fixtures/host-tag; run by hand only when adding fixtures"]
     fn write_golden_fixtures() {
         use std::io::Write as _;
-        std::fs::create_dir_all(golden_dir(TAG_VERSION)).unwrap();
-        for (name, tag) in v1_fixtures() {
-            let path = golden_dir(TAG_VERSION).join(format!("{name}.hex"));
-            match std::fs::File::create_new(&path) {
-                Ok(mut file) => file
-                    .write_all(hex(&tag.encode().unwrap()).as_bytes())
-                    .unwrap(),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("writing {}: {error}", path.display()),
+        for (version, fixtures) in [(1, v1_fixtures()), (2, v2_fixtures())] {
+            std::fs::create_dir_all(golden_dir(version)).unwrap();
+            for (name, tag) in fixtures {
+                let path = golden_dir(version).join(format!("{name}.hex"));
+                match std::fs::File::create_new(&path) {
+                    Ok(mut file) => file
+                        .write_all(hex(&tag.encode().unwrap()).as_bytes())
+                        .unwrap(),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => panic!("writing {}: {error}", path.display()),
+                }
             }
         }
     }
@@ -383,13 +449,13 @@ mod tests {
     ///
     /// Why: a supervisor downgraded below the release that wrote a newer tag
     /// must keep that host (and show it as unavailable) rather than misread
-    /// it or reclaim it as an orphan. Spec: the magic, then version 2 or
+    /// it or reclaim it as an orphan. Spec: the magic, then the next version or
     /// `u16::MAX`, followed by nothing or by a valid version 1 body, gives
     /// `UnknownVersion` with that number; version 0 does too.
     #[test]
     fn an_unknown_version_is_unreadable() {
         let v1_body = &v1_fixtures()[0].1.encode().unwrap()[6..];
-        for version in [0u16, 2, u16::MAX] {
+        for version in [0u16, TAG_VERSION + 1, u16::MAX] {
             for body in [&[][..], v1_body] {
                 let mut bytes = TAG_MAGIC.to_vec();
                 bytes.extend_from_slice(&version.to_be_bytes());
@@ -402,16 +468,16 @@ mod tests {
         }
     }
 
-    /// Bytes that are not a Farhelm tag, and version 1 tags that break the
+    /// Bytes that are not a Farhelm tag, and tags that break their version's
     /// layout, read as unreadable rather than as some tag.
     ///
     /// Why: a lenient decoder would hand a supervisor a session id it never
     /// wrote, and an unreadable host is kept and shown, never guessed at.
     /// Spec: an empty tag, a foreign one and one with only part of the magic
-    /// are `NotFarhelm`; a version 1 tag cut short at every length, with a
+    /// are `NotFarhelm`. Either version cut short at every length, with a
     /// byte appended, with an unknown role, with a scope flag of 2, with a
     /// zero-length or over-long id, or with an id that is not UTF-8 is
-    /// `Malformed`.
+    /// `Malformed`. Version 2 also rejects agents and a zero tab number.
     #[test]
     fn foreign_and_malformed_tags_are_unreadable() {
         for foreign in [&b""[..], b"test tag", b"FHT", b"fhtg\x00\x01"] {
@@ -419,7 +485,7 @@ mod tests {
         }
         let malformed =
             |bytes: &[u8]| matches!(HostTag::decode(bytes), Err(UnreadableTag::Malformed(_)));
-        for (_, tag) in v1_fixtures() {
+        for (_, tag) in v1_fixtures().into_iter().chain(v2_fixtures()) {
             let bytes = tag.encode().unwrap();
             for cut in TAG_MAGIC.len()..bytes.len() {
                 assert!(malformed(&bytes[..cut]), "{tag:?} cut at {cut}");
@@ -446,6 +512,17 @@ mod tests {
         let mut not_utf8 = tab;
         not_utf8[17] = 0xff;
         assert!(malformed(&not_utf8), "session id not UTF-8");
+
+        // Neither shape was ever written. Treating it as a real tag
+        // would let a corrupted host claim an agent or tab.
+        let mut agent = v1_fixtures()[0].1.encode().unwrap();
+        agent[4..6].copy_from_slice(&2u16.to_be_bytes());
+        assert!(malformed(&agent), "version 2 agent");
+        agent.extend_from_slice(&1u32.to_be_bytes());
+        assert!(malformed(&agent), "version 2 agent with a number");
+        let mut zero = v2_fixtures()[0].1.encode().unwrap();
+        zero.last_chunk_mut::<4>().unwrap().fill(0);
+        assert!(malformed(&zero), "zero tab number");
     }
 
     /// The largest tag this build writes fits the host's `MAX_TAG`, and ids
@@ -463,6 +540,7 @@ mod tests {
             created_ns: u64::MAX,
             role: HostRole::Tab {
                 tab_id: "t".repeat(MAX_ID_LEN),
+                number: Some(NonZeroU32::MAX),
                 scoped: true,
             },
         };
@@ -491,6 +569,7 @@ mod tests {
             created_ns: 0,
             role: HostRole::Tab {
                 tab_id: "t".repeat(MAX_ID_LEN + 1),
+                number: None,
                 scoped: false,
             },
         };

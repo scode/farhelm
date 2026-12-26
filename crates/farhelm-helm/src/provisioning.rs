@@ -10087,6 +10087,7 @@ master.touch()
         session.tabs = (0..tabs)
             .map(|index| farhelm_proto::TabInfo {
                 id: format!("{title}-tab-{index}"),
+                number: None,
             })
             .collect();
         session

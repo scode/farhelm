@@ -2,7 +2,7 @@
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
 depends = ["crates/farhelm-proto/src/launch","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-supervisor/src/agent_kind"]
-implements_rules = ["R-5SAXR","R-E7RV8","R-GY219","R-8XZ82","R-J2P84","R-W8CDF","R-2D97P","R-JWW47","R-W2PMD","R-RHA5A","R-VZRF9","R-V8Z4G","R-GHTWC","R-MHSFN","R-KBW56","R-632BV","R-S2GM6"]
+implements_rules = ["R-5SAXR","R-E7RV8","R-GY219","R-8XZ82","R-J2P84","R-W8CDF","R-1TMAS","R-PEVNX","R-2D97P","R-JWW47","R-W2PMD","R-RHA5A","R-VZRF9","R-V8Z4G","R-GHTWC","R-MHSFN","R-KBW56","R-632BV","R-S2GM6"]
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","agent-cli-launch","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","harness-antigravity","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices","hosts-provisioning"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
@@ -156,6 +156,10 @@ supervisor use the protocol; they live here because both ends must agree on them
 
 **Session fields**
 
+- R-ATZEG: `TabInfo.number` is a tab's stable number, optional and omitted when absent, so replies from older
+  supervisors and older cached rows still decode without a protocol bump (R-GHG95, R-W8FW7). Zero counts as absent, and
+  no request names a tab by number. The supervisor and app use one function for displayed numbers (R-PEVNX, mixed
+  versions in detail).
 - R-399SH: `DeleteSession.guard` is always required; Stop and Delete independently guard tabs and either an ended agent
   or (for a non-ended direct Error) the displayed failed run (never both); hello excludes peers lacking the guard (flag
   mapping in detail).
@@ -540,6 +544,17 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_aborts_and_awaits_on_sustained_no_progress,
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_waits_through_progress_and_returns_on_completion,
 review
+
+### R-ATZEG: A tab's number on the wire
+
+Decoding accepts zero rather than failing, since one bad value would otherwise reject the whole session list. The
+supervisor and the app derive shown numbers through one shared function (R-PEVNX), so a Stop's notice names tabs as the
+strip does when both run the same version of it on the same tabs. Otherwise a name in the notice can differ from the
+strip's (accepted). An older helm ignores the field and numbers tabs by position, and a tab without a stored number is
+named from a list that may have changed. That costs only a word in a message, because Close and attach use the tab's ID.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::tab_numbers_round_trip_in_lists_and_open_replies,
+test:crates/farhelm-proto/src/lib.rs::tab_numbers_reserve_stored_numbers_before_filling_gaps
 
 ### R-399SH: Delete guard
 

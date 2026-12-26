@@ -2802,6 +2802,7 @@ mod tests {
         ended.start ^= 1;
         let old = crate::hosts::HostTerminal::gone_for_test(ended);
         super::super::core::HostTab {
+            number: None,
             tab_id: uuid::Uuid::new_v4().to_string(),
             created_ns: 1,
             scoped: false,
