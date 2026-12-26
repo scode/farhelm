@@ -7,7 +7,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `slash-menu-keeps-the-pick.md` — Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked. (after `keep-typed-messages.md`, `menus-act-on-what-you-chose.md`, `approvals-show-hidden-text.md`)
 - [pending] `returned-prompt-missing-file-row.md` — Put returned-prompt missing-file reminders on their own unclamped row above the editor and hide the Up recall hint while a question form is open. (after `keep-typed-messages.md`)
 - [pending] `recent-agent-views.md` — Keep the five most recently visited Farhelm conversations attached so switching back skips replay. (after `keep-typed-messages.md`)
-- [pending] `host-setup-update-and-uninstall-follow-ups.md` — Host setup, update, uninstall, and logout-warning follow-ups.
+- [in-flight a0afc8] `host-setup-update-and-uninstall-follow-ups.md` — Host setup, update, uninstall, and logout-warning follow-ups.
 - [pending] `ignore-remote-shell-startup-banners.md` — Ignore ordinary remote shell startup banners and explain remaining startup noise cleanly.
 - [pending] `credential-delivery-follow-ups.md` — Credential delivery isolation, cleanup retries, SSH sweep, and error wording.
 - [pending] `tensorlake-snapshot-and-setup-follow-ups.md` — Tensorlake snapshot deletion coordination, recipe read narrowing, and unfinished sandbox wording.
