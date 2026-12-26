@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`tab-closes-ask-and-report`](reports/tab-closes-ask-and-report.report.md) landed 2026-12-25 in #6337, #6338, #6339, #6340, #6341, #6342, #6343, #6344: Keep terminal tabs usable beside the recovery card, ask once before closing one, and always show why a close failed.
 - [`templates-apply-what-they-show`](reports/templates-apply-what-they-show.report.md) landed 2026-12-25 in #6292, #6293, #6294, #6295, #6296, #6297, #6298, #6299: Make templates apply and launch what they show, warn when a set of them raises permissions, and let a stopped rename be finished.
 - [`agents-start-behind-wrappers`](reports/agents-start-behind-wrappers.report.md) landed 2026-12-25 in #6358, #6359, #6360, #6361, #6362, #6363, #6364, #6365, #6366, #6367: Stop sudo programs from being reported as stopped, keep late conversation reports, and correct launch and Restart messages.
 - [`status-follows-the-agent`](reports/status-follows-the-agent.report.md) landed 2026-12-25 in #6372, #6373, #6374, #6375, #6377, #6378, #6379, #6380, #6381, #6382, #6383: Keep session dots, ages, sounds and alerts true to what the agent did, across resizes, restarts and late timers.
