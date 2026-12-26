@@ -144,6 +144,12 @@ open = ["crates/farhelm-helm/src/store","crates/farhelm-supervisor/src/store","d
 content = ["CREATE TABLE","ALTER TABLE","DROP TABLE","PRAGMA","user_version","SCHEMA_VERSION","WINDOW_STATE_VERSION","PREPARATION_STATE_VERSION","serde\\((default|rename|alias)"]
 
 [[trigger]]
+name = "persistent-hook-capture"
+question = "Does the installed command still attribute reports to the agent and arm the setup diagnostic?"
+paths = ["crates/farhelm-supervisor/src/agent_kind/grok.rs","crates/farhelm-supervisor/src/agent_kind/antigravity.rs","crates/farhelm-supervisor/src/agent_kind/persistent_hooks.rs"]
+open = ["crates/farhelm-supervisor/src/service/capture/INTERNALS.md"]
+
+[[trigger]]
 name = "running-sessions"
 question = "Could a session started by an older farhelm, or a resumed conversation, hand this build something it no longer accepts, or reach a path this change moves or deletes?"
 paths = ["crates/farhelm/src/**","crates/farhelm-supervisor/src/launch.rs","crates/farhelm-supervisor/src/agent_kind/**","crates/farhelm-supervisor/src/procs.rs","crates/farhelm-supervisor/src/procs/**","crates/farhelm-supervisor/src/pi_extension.rs","crates/farhelm-supervisor/assets/**","crates/farhelm-supervisor/src/hook_report.rs","crates/farhelm-supervisor/src/version_lock.rs","crates/farhelm-supervisor/src/session_hold.rs","crates/farhelm-supervisor/src/app_bundle.rs","crates/farhelm-supervisor/src/service/core/host_restart.rs","crates/farhelm-supervisor/src/service/core/host_handover.rs","crates/farhelm-supervisor/src/service/core/host_reclaim.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-helm/src/units.rs","crates/farhelm-helm/units/**","scripts/install.sh","crates/terminal-host/**","crates/agent-host/**","crates/farhelm-supervisor/src/direct_agent/**","crates/farhelm-supervisor/src/service/core/direct_agents.rs","crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/**"]

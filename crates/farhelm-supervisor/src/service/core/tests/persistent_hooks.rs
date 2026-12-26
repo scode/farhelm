@@ -124,16 +124,20 @@ async fn persistent_hook_install_arms_the_launch_before_spawn() {
     let command = config["hooks"]["SessionStart"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
-    assert_eq!(
-        shell_words::split(command).unwrap(),
-        [
-            sup.session_farhelm_exe_str.as_str(),
-            "internal",
-            "hook",
-            "--vendor",
-            "grok"
-        ]
-    );
+    // Only the stable forwarder exists. Checking the versioned binary would silently discard the report.
+    use std::os::unix::fs::PermissionsExt as _;
+    let forwarder = &sup.session_farhelm_exe;
+    assert!(!sup.farhelm_exe.exists());
+    std::fs::create_dir_all(forwarder.parent().unwrap()).unwrap();
+    std::fs::write(forwarder, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+    std::fs::set_permissions(forwarder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", command])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"internal\nhook\n--vendor\ngrok\n");
+    assert!(output.stderr.is_empty());
     let row = sup.store.session("grok").await.unwrap().unwrap();
     assert!(row.launch_hooked);
     assert!(row.setup_persistent_hooks_on_create);

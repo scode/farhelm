@@ -663,10 +663,6 @@ consequences.
   app, the approval card for a remote agent's localhost link says that the link points to the user's own machine, and
   Allow opens whatever runs there.
 
-- [`uninstall-leaves-grok-and-antigravity-hooks.md`](uninstall-leaves-grok-and-antigravity-hooks.md) — The consent text
-  for Farhelm's Grok and Antigravity hooks (`farhelm-gui/src/hook_setup.rs`, `consent()`) says that they quietly do
-  nothing outside Farhelm, which stops being true once Farhelm is uninstalled.
-
 - [`two-long-paths-joined-as-one.md`](two-long-paths-joined-as-one.md) — `path_links`
   (`farhelm-grid-model/src/paths.rs`) counts several absolute paths that each take two lines as a chain of cuts, so none
   of them links (`R-1TGWM`).

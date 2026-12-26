@@ -44,6 +44,15 @@ where a later entry describes one of those decisions at more length, it repeats 
   replaced and every earlier edit. The accepted exceptions are delayed pastes from another program on Wayland and rare
   edits other than pastes that expose a hidden character.
 
+- 2026-12-26 (R-VH2PB): The maintainer kept the hook files because another installation may share them. Older commands
+  gain the guard when an updated supervisor successfully refreshes the files before an opted-in start. The
+  [Grok Build guide](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/custom-hooks.md)
+  specifies `sh -c` for commands with shell syntax, including ours.
+  [Antigravity](https://antigravity.google/docs/hooks/?tab=cli) specifies `sh` on Linux and macOS. This means the guard
+  can use POSIX syntax regardless of the login shell. Versions present at the documentation check on this date were Grok
+  Build 2.0.15 (public 1.0.106) and Antigravity 1.6.4. No live hook was run. Source: Q1 of
+  `product-council/decisions/2026-12-26-host-uninstall-is-complete-review.md`.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.
