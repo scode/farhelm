@@ -1422,7 +1422,10 @@ impl HostSettingsDialog {
             HoverHelp::tooltip(keep_help),
             Tier::Neutral,
         ))
-        .starts_on_cancel();
+        .starts_on_cancel()
+        // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
+        // control in use when their empty space is clicked.
+        .keeps_focus_on_empty_click();
         let mark = Mark::take(cx);
         let dialog = cx.weak_entity();
         // The question is opened from the dialog, so it closes with it if the host goes meanwhile (the layer manager's

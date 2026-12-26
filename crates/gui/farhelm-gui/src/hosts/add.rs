@@ -48,7 +48,9 @@
 //!   manual (`manual`), the helm's refusal (a duplicate or taken alias, an unusable destination, the 504 that says the
 //!   check carries on), and a reply that cannot be read all show in the dialog's error line, both fields kept for
 //!   correction. A destination with no supervisor (`provisionable`) goes on to setup; [`super::setup`]'s module docs
-//!   say how, and when a refused setup reopens the dialog ([`reopen`]).
+//!   say how, and when a refused setup reopens the dialog ([`reopen`]). A machine another Farhelm manages
+//!   (`owned-elsewhere`) opens the take-over question ([`ask_takeover`]), or, once the user has moved on, a line that
+//!   says to press Add again, which asks then.
 //! - **SSH sign-in.** A pending setup question appears below the destination and keeps the draft while it waits.
 //!   The draft holds the check until the matching setup master answers. Cancel ends the check without clearing the
 //!   fields. If a supervisor was added, its sessions connection can ask after the dialog closes.
@@ -69,8 +71,9 @@
 //! already open moves no focus and opens nothing, which is all R-V4P1S withholds from a late
 //! result. `discovered` closes the dialog either way, since the dialog is its own subject (the rule
 //! [`crate::operations::Settled::user_moved_on`] documents for Rename's success), and the layer manager returns focus
-//! only if it is still inside. If the user closed the dialog before the reply, the reply reaches nobody. The setup
-//! confirmation is the one outcome that would open something; [`super::setup`] says how the same rule applies to it.
+//! only if it is still inside. If the user closed the dialog before the reply, the reply reaches nobody. The
+//! take-over question and the setup confirmation are the outcomes that would open something. Neither opens once the user
+//! has moved on: the first waits for another Add, and [`super::setup`] says what the second does.
 
 mod tensorlake;
 #[cfg(test)]
@@ -589,13 +592,18 @@ pub(super) fn read_reply(outcome: &Outcome) -> Reply {
     }
 }
 
-/// Setup reruns and agent Add may explain the refusal but cannot confirm it.
+/// Setup reruns and agent Add may explain the refusal but cannot confirm it. The words therefore offer no take-over;
+/// the user's own Add adds [`ADD_TO_TAKE_OVER`].
 pub(super) fn ownership_problem(owner: &HelmOwnerRefusal) -> Problem {
     Problem::Helm(HostText::from_host(format!(
         "Another Farhelm ({}) manages this host.",
         owner.tag
     )))
 }
+
+/// What follows [`ownership_problem`] when the user's own Add found another owner after they moved on, so its question
+/// did not open: without it the line reads as a dead end, though pressing Add again asks.
+const ADD_TO_TAKE_OVER: &str = " Press Add again to take it over.";
 
 /// A one-use takeover question carries the ownership report from the Add
 /// probe. The normal setup preference cannot approve it.
@@ -650,7 +658,10 @@ pub(crate) fn ask_takeover(
             "The other Farhelm will lose access to the host and its sessions unless it takes it back."
         ))
         .width(px(WIDTH))
-        .starts_on_cancel();
+        .starts_on_cancel()
+        // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
+        // control in use when their empty space is clicked.
+        .keeps_focus_on_empty_click();
     prompt::ask(
         question,
         None,
@@ -1259,7 +1270,11 @@ impl AddHostDialog {
             Reply::TakeOver { probe_id, owner } => {
                 let mark = self.probe_mark;
                 if focus::has_moved_on(&mark, cx) {
-                    self.problem = Some(ownership_problem(&owner).sentence(error_line()));
+                    self.problem = Some(
+                        ownership_problem(&owner)
+                            .sentence(error_line())
+                            .text(ADD_TO_TAKE_OVER),
+                    );
                 } else {
                     let destination = self.destination.draft().value().clone();
                     let dialog = cx.weak_entity();

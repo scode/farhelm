@@ -1021,6 +1021,28 @@ fn re_run_probes_the_registered_destination_and_sets_up_under_the_hosts_key(
     assert!(!any_open(cx), "a rerun's refusal opens nothing");
 }
 
+/// The question is about a host in the list, so it must go when the host does (R-2805S). Left open, its Set up would be
+/// refused under a row that no longer exists, and the user would see nothing happen.
+///
+/// Specified: with the question of `build-box`'s Re-run open, a pushed hosts list without `build-box` closes it and
+/// nothing is sent. A sandbox's creation question does the same (`hosts/environment_tests.rs`,
+/// `a_sandboxs_rerun_question_closes_when_the_sandbox_is_gone`).
+#[gpui::test]
+fn a_reruns_question_closes_when_its_host_is_gone(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel_with_a_failed_setup(cx, false);
+    let probe = choose_rerun(&mut helm, cx);
+    helm.reply(probe, 200, Some(plan_reply()));
+    settle(cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Set up host · build-box"),
+        "the premise: the question opened"
+    );
+    crate::hosts::remove::tests::push_removed(&mut helm, cx);
+    assert!(!any_open(cx), "the question went with its host");
+    assert_eq!(helm.commands(), [], "and set up nothing");
+}
+
 /// Restoring the question during Re-run takes effect before the held plan can install on a registered host.
 #[gpui::test]
 fn rerun_asks_when_setup_confirmation_is_restored_during_the_probe(cx: &mut TestAppContext) {

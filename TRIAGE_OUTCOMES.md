@@ -730,29 +730,6 @@
   is unavailable, as is already done after a question. About 80 lines, tests included.
 - Execution: planned in `plans/queue/trash-counts-and-warnings.md`
 
-## take-over-question-loses-cancel-focus.md
-
-- Outcome: `fix code`
-- Assessment: You add a machine that another Farhelm manages, and Farhelm asks whether to take it over, with the
-  keyboard on Cancel. If you click the question's text and then press Enter, Farhelm takes the machine and its sessions
-  instead of cancelling. The question about discarding unsaved host settings does the same and drops your edits.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. hosts/add.rs, ask_takeover (about
-  606-664), builds its question with starts_on_cancel() and no keeps_focus_on_empty_click(). hosts/settings.rs,
-  ask_discard (about 1229-1262), does the same. prompt.rs:330 defaults the flag to false, prompt.rs:1779 makes the
-  confirming answer the main action, and layers.rs:815-824 says that a click on empty space or label text then focuses
-  the dialog, where Enter presses that action (R-JM7S7). Siblings set the flag, for example hosts/remove.rs:317. R-K8WN2
-  lists "the dialogs that share the host and Settings installer" and names its known gaps, without these two. Not
-  verified: Focus behavior was read, not run. That these two questions belong to "the dialogs that share the host and
-  Settings installer" is a reading of the rule, though the sibling code reads it the same way. Bucket: `high`. `high` is
-  defensible. The other Farhelm can take the machine back, but a take-over of this computer's own host also removes
-  credentials delivered there.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Set the same keep-focus option on both questions as their siblings do, and extend the existing
-  take-over test with a click on the text followed by Enter. About 35 lines, tests included.
-- Execution: planned in `plans/queue/host-setup-questions-hold.md`
-
 ## connection-screens-silent-to-screen-readers.md
 
 - Outcome: `fix code`
@@ -2838,45 +2815,6 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Reword
   R-4NQ49 to say that the preference is saved once and shown when stored, with a failure reported. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
-## add-host-hides-take-over-remedy.md
-
-- Outcome: `fix code`
-- Assessment: You add a machine that another Farhelm manages, and click elsewhere while it is being checked. The dialog
-  then says only that another Farhelm manages the machine, not that pressing Add again would let you take it over.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/add.rs
-  around :1258-1261: when the user has moved on, the take-over reply is shown through `ownership_problem` (:593-598),
-  "Another Farhelm (...) manages this host." The setup path in the same case uses `setup::MOVED_ON`, which does give a
-  next step. R-V4P1S rightly withholds the question; R-0GZCQ asks for an actionable error. Not verified: Not run.
-  Bucket: `other`.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Add a sentence such as "Press Add again to take it over." in this case, with a test. About 35
-  lines, tests included.
-- Execution: planned in `plans/queue/host-setup-questions-hold.md`
-
-## setup-question-outlives-removed-host.md
-
-- Outcome: `fix code`
-- Assessment: You have the question to set up an existing host again open when that host is removed elsewhere, such as
-  from another window or by an agent. The question stays, and pressing Set up closes it with nothing done and no
-  message. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. hosts/setup.rs: `confirm`
-  (about :341) and `confirm_creation` (about :421) pass `None` as the question's subject, while hosts/uninstall.rs
-  `confirm` passes `Subject::when` with `hosts::settings::gone` (hosts/settings.rs:296). `submit_plan` (about :571-585)
-  puts a registered host's refusal under its row, which no longer exists. Not verified: That the helm refuses the setup,
-  so nothing is installed or billed, is taken from the finding; I did not re-read the helm side. Bucket: `other`.
-  `other` is right: nothing happens to any machine. What settles it: R-2805S (CONTRACT/keyboard-focus.md): "Each dialog,
-  menu, popup list or confirmation goes away when the user closes it, when whatever opened it closes it, or when the
-  thing it is about is gone". The fix is the subject the sibling host questions already pass.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Pass the existing host-gone subject for registered targets in both setup questions, with a test.
-  About 45 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
-  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
-  maintainer.
-- Execution: planned in `plans/queue/host-setup-questions-hold.md`
 
 ## step-explanation-rules-contradict.md
 

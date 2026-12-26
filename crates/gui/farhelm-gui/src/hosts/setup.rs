@@ -46,7 +46,8 @@
 //!   since even a skipped confirmation starts with that probe. The question has the row's name and mark and no Back.
 //!   The setting that controls it is Tensorlake's own
 //!   "Create Tensorlake sandboxes without asking". The account must allow skipping both at the press and when the
-//!   plan arrives. A failed account read requires the question.
+//!   plan arrives. A failed account read requires the question. A rerun's question closes when its host leaves the
+//!   registry ([`Target::subject`]), since no row would be left to show what an answer led to.
 //! - **During a launch.** A submission and a rerun refuse to start while a session launch is in flight
 //!   ([`super::launch_in_flight`]), as Add does. A new host's Add host reopens saying so, as for a helm refusal, while
 //!   the user has not moved on, and otherwise the Hosts panel's line says "Add host: not started, …", as it prefixes a
@@ -91,7 +92,7 @@ use crate::components::{Button, HoverHelp, Role, Tier, copy_button, with_hover_h
 use crate::environment_ui::{CreationSummary, StandaloneUi};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
-use crate::layers;
+use crate::layers::{self, Subject};
 use crate::operations::{Command, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Question};
 use crate::session;
@@ -191,6 +192,19 @@ impl Target {
             Target::Registered { .. } | Target::Environment(_) => false,
         }
     }
+
+    /// What the target's question is about, whose removal closes the question (R-2805S): a registered host's entry.
+    /// Without it, an answer after the host was removed elsewhere would be refused under a row that no longer exists,
+    /// so the user would see nothing. A host or sandbox being added has no entry yet, so nothing can take it away.
+    fn subject(&self, cx: &App) -> Option<Subject> {
+        let Target::Registered { host, .. } = self else {
+            return None;
+        };
+        let (store, key) = (session::current_store(cx)?, HostView::key(*host));
+        Some(Subject::when(store, move |store, _| {
+            super::settings::gone(store, &key)
+        }))
+    }
 }
 
 /// A Tensorlake sandbox's creation, as its confirmation shows it and Back or a refusal reopens Add host with it.
@@ -248,6 +262,7 @@ pub(crate) fn asks_first(cx: &App) -> bool {
 pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
     let mark = offer.mark;
     let from_agent = offer.target.is_from_agent();
+    let subject = offer.target.subject(cx);
     let (name, (icon, color)) = match &offer.target {
         Target::Environment(sandbox) => {
             confirm_creation(
@@ -339,7 +354,7 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
         .keeps_focus_on_empty_click();
     let asked = prompt::ask(
         question,
-        None,
+        subject,
         &mark,
         |offer, window, cx| {
             let offer = Offer {
@@ -372,6 +387,7 @@ fn confirm_creation(
     cx: &mut App,
 ) {
     let mark = offer.mark;
+    let subject = offer.target.subject(cx);
     let back = matches!(offer.target, Target::Environment(_));
     let title = HostSentence::new("sandbox-title")
         .text(ui.create_title())
@@ -420,7 +436,7 @@ fn confirm_creation(
         .keeps_focus_on_empty_click();
     prompt::ask(
         question,
-        None,
+        subject,
         &mark,
         |offer, window, cx| {
             let offer = Offer {

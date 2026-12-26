@@ -3243,7 +3243,8 @@ fn use_default_sits_on_the_checkouts_card_heading(cx: &mut TestAppContext) {
 /// Why this matters: R-DBKX9 has a close over an unsaved draft ask first, and the checkout folder now waits on the
 /// footer's Save as the credential choices do, so a close that dropped a typed folder silently would lose it; the
 /// question must name what a Discard drops (R-CYFE7). Specified: with a folder typed, Escape asks "Discard unsaved
-/// changes in Checkouts?" with focus on Keep editing, which keeps the dialog and the typed folder; with a GitHub token
+/// changes in Checkouts?" with focus on Keep editing; a click on the question's text leaves focus there (R-K8WN2), so
+/// the Enter after it keeps the dialog and the typed folder; with a GitHub token
 /// chosen too, the footer's Close asks "Discard unsaved changes in Checkouts and Credentials?", and Discard closes the
 /// dialog, sending nothing.
 #[gpui::test]
@@ -3257,7 +3258,9 @@ fn an_unsaved_folder_asks_before_a_close_discards_it(cx: &mut TestAppContext) {
         Some("Discard unsaved changes in Checkouts?")
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
-    click(cx, "prompt-cancel");
+    click(cx, "prompt-body");
+    keys(cx, "enter");
+    assert!(!drawn(cx, "prompt"), "Enter answered the question");
     assert!(drawn(cx, "host-settings"), "Keep editing kept the dialog");
     assert_eq!(folder_text(cx), "/srv/unsaved", "and the typed folder");
 
