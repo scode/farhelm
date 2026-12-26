@@ -21,7 +21,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight a3073a] `chat-malformed-requests-and-transcript.md` — Invalid chat permission choices, ID-after-body damaged requests, tilde code fences, and truthful overtaken turns.
 - [in-flight 7306d0] `chat-shortened-file-edits.md` — Improve shortened file edits in the chat view: room sharing, omitted-part counts, around-difference excerpts, and real pre-cut totals.
 - [pending] `session-activity-and-status-follow-ups.md` — Post-resize activity input clear, Restart age/read/chime preservation, away-death and turn-start timestamps, and agent-host wording. (after `keep-typed-messages.md`)
-- [pending] `close-and-delete-frozen-shell-tabs.md` — Let confirmed ended-session Delete and tab Close end verified frozen shell tabs directly.
+- [in-flight e2c452] `close-and-delete-frozen-shell-tabs.md` — Let confirmed ended-session Delete and tab Close end verified frozen shell tabs directly.
 - [pending] `shell-tab-numbers-guard-and-wording.md` — Stable shell tab numbers, post-exit close prompt, and tab-close/recovery-card/tooltip wording.
 - [pending] `durable-launch-records-and-force-delete.md` — Write launch and tab records durably per host boot and add a warned force-delete override for stuck sessions.
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
