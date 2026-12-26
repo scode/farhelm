@@ -4525,9 +4525,13 @@ fn tokenless_claude_document(url: &str) -> serde_json::Value {
     expected
 }
 
-/// Unlike the subscription cleanup, this upgrade must reach ordinary SSH
-/// hosts too. Only the shared launch file needs resending, once, over the
-/// supervisor connection. The separate GitHub token is already current.
+/// Unlike the subscription cleanup, the tokenless upgrade must reach ordinary
+/// SSH hosts too. The shared file gets the placeholder and keeps Codex's
+/// bearer. Schema 119 also sends the unchanged GitHub token once.
+///
+/// Schema 119 alone would trigger both requests. The store test
+/// `schema_111_invalidates_only_explicitly_tokenless_claude_stamps`
+/// checks the write at 111 before the later migration can mask it.
 #[farhelm_testtrace::test]
 async fn schema_111_refreshes_tokenless_claude_on_ssh_hosts_once() {
     let mut f = SshFixture::new().await;
@@ -4559,16 +4563,90 @@ async fn schema_111_refreshes_tokenless_claude_on_ssh_hosts_once() {
     );
     drop(f.connect().await);
     let requests = f.supervisor.take();
-    assert_eq!(requests.len(), 1);
+    assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].0, CredentialFileSlot::AgentCredentials);
     assert_eq!(
         agent_document(requests[0].1.as_ref()),
         tokenless_claude_document(url)
     );
+    assert_eq!(requests[1].0, CredentialFileSlot::GithubToken);
+    assert_eq!(requests[1].1.as_deref(), Some("fictional-github-first"));
     drop(f.connect().await);
     assert_eq!(f.delivery.warning(f.row.id), None);
     assert!(f.supervisor.take().is_empty());
     assert!(f.operations().is_empty());
+}
+
+/// A settled record can hide a leftover temporary copy. After the upgrade
+/// the next ordinary connection must send both files again, even when that
+/// means two removals. A failed cleanup retries on reconnect. Once both
+/// succeed the host should see nothing more (R-42X20, R-FZTH7).
+#[farhelm_testtrace::test]
+async fn schema_119_reconciles_both_ssh_files_once_and_retries_failed_cleanup() {
+    use CredentialFileSlot::{AgentCredentials, GithubToken};
+
+    for configured in [true, false] {
+        let mut f = SshFixture::new().await;
+        let url = "https://first.example/v1";
+        if configured {
+            f.choose(Some(url), true, true).await;
+        }
+        drop(f.connect().await);
+        let expected = f.supervisor.take();
+        if configured {
+            assert_eq!(expected.len(), 2);
+            assert_eq!(expected[0].0, AgentCredentials);
+            assert_eq!(
+                agent_document(expected[0].1.as_ref()),
+                both_agents(url, FIRST)
+            );
+            assert_eq!(expected[1].0, GithubToken);
+            assert_eq!(expected[1].1.as_deref(), Some("fictional-github-first"));
+        } else {
+            assert_eq!(expected, [(AgentCredentials, None), (GithubToken, None)]);
+        }
+        drop(f.connect().await);
+        assert_eq!(f.delivery.warning(f.row.id), None);
+        assert!(f.supervisor.take().is_empty(), "premise: already settled");
+
+        f.store
+            .conn()
+            .call("model an SSH host before the one-time check", |conn| {
+                conn.execute_batch("PRAGMA user_version = 118;")?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop((f.store, f.delivery));
+        f.store = HelmStore::open(&f._root.path().join("helm.db"))
+            .await
+            .unwrap();
+        f.delivery = CredentialDelivery::new(f.store.clone(), f.backend.clone());
+
+        if configured {
+            // The supervisor gives the same I/O reply for a failed cleanup
+            // as for a failed install. Neither settles the slot (R-4FXJF).
+            f.supervisor
+                .answer(Answer::Diagnostic("permission denied", 1));
+            drop(f.connect().await);
+            assert_eq!(f.supervisor.take(), expected);
+            assert!(
+                f.delivery
+                    .warning(f.row.id)
+                    .unwrap()
+                    .contains("permission denied")
+            );
+            f.supervisor.answer(Answer::Synced);
+        }
+        drop(f.connect().await);
+        assert_eq!(f.supervisor.take(), expected);
+        assert_eq!(f.delivery.warning(f.row.id), None);
+        drop(f.connect().await);
+        assert!(f.supervisor.take().is_empty());
+        assert_eq!(f.delivery.warning(f.row.id), None);
+        assert!(f.operations().is_empty());
+        assert!(f.supervisor.others.lock().unwrap().is_empty());
+    }
 }
 
 /// Decode a delivered launch credentials file.

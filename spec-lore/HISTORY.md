@@ -495,6 +495,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   The maintainer authorized independent delivery and reporting and retry of temporary-copy cleanup on replacement in
   `credential-delivery-follow-ups`. On a sandbox or container, a warning can mean the new file is in place but an older
   copy remains. The save says so. Ordinary SSH supervisors give the same failure for both cases.
+- 2026-12-26 (R-42X20): the maintainer approved extending the one-time check to ordinary SSH hosts. An interrupted
+  delivery could leave copies there too, even on a host with no credentials selected. The check uses the supervisor
+  connection and leaves the user's Git and agent settings alone. Source is the `credential-delivery-follow-ups` plan.
 - 2026-12-24 (R-QXX9C): the maintainer decided that the cleanup a take-over calls for is recorded before taking over
   ("Record that cleanup is due before taking over"), so that taking over the local host removes the other Farhelm's
   files even when this one restarts in between. This replaces retrying only while the helm keeps running. Source: triage

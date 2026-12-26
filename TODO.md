@@ -77,38 +77,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   plans `warn-sessions-end-at-logout` and `sandbox-setup-recovers`. Plan:
   `plans/queue/menu-escape-focus-and-waiting-forms.md`.
 
-- **Keep Codex API credentials intact during a sandbox setup rerun after a failed take-over.** When Farhelm clears its
-  delivered-credential record before attempting a take-over, keep remembering that Codex credentials were delivered
-  there (forgetting only Claude and GitHub delivery stamps, matching how lost replies and post-update sweeps already
-  work) so a follow-up setup rerun leaves an existing shared credentials file alone while the next full connection to
-  the supervisor still updates or removes both agents' credentials. From plan `removed-credentials-stay-removed`. Plan:
-  `plans/queue/credential-delivery-follow-ups.md`.
-
-- **Decouple API credential failures from GitHub token changes, and warn and retry on failed temporary-copy cleanup
-  during sandbox and container credential replacements.** Across sandboxes, containers, and ordinary SSH hosts, a
-  failure delivering or removing API credentials — from an undeletable temporary copy, a full disk, or another write
-  error — must never stop Farhelm from removing or updating a GitHub token on the same host (and vice versa); attempt
-  both while keeping the delivery lock and stopping on a superseded connection, record each success independently,
-  report both failures if both fail, and consider per-slot timeout budgets if straightforward. In the same work, when
-  replacing a credential file on a sandbox or container (including removing only Claude's or Codex's token while keeping
-  the other, or rotating a GitHub token), apply the replacement, warn if an old temporary copy could not be removed, and
-  retry cleanup on reconnect to match ordinary SSH hosts (keeping GitHub CLI helper setup out of retry loops if simple).
-  From plan `removed-credentials-stay-removed`. Plan: `plans/queue/credential-delivery-follow-ups.md`.
-
-- **Reword the error shown when Farhelm cannot save its pre-take-over cleanup note.** Replace the generic
-  credential-delivery storage error on this specific failure (with user-facing wording review) so it says plainly that
-  this take-over attempt stopped before contacting the host because Farhelm could not save its local cleanup note, and
-  that Retry (or another connection attempt) will go ahead with the take-over using the existing confirmation until
-  Farhelm restarts — without claiming an earlier lost-reply attempt never reached the host. From plan
-  `removed-credentials-stay-removed`. Plan: `plans/queue/credential-delivery-follow-ups.md`.
-
-- **Run the one-time post-update sweep for leftover temporary credential copies on ordinary SSH hosts.** Give ordinary
-  SSH hosts the same one-time check the next time they connect after updating, removing any leftover temporary
-  credential copies over the existing supervisor connection without running host setup or changing personal Git or agent
-  settings, and retrying on reconnect if cleanup fails. Update the draft release note to drop the SSH-host exception if
-  this ships in the same release. From plan `removed-credentials-stay-removed`. Plan:
-  `plans/queue/credential-delivery-follow-ups.md`.
-
 - **Show a persistent note when a reconnect cuts off a stop, setting change, `/clear`, or queued-message take-back.**
   Plan this after `stop-first-then-clear` and `keep-typed-messages` land. Whenever any reconnect — an ordinary network
   drop or an internal reattach — interrupts an unconfirmed stop, model/effort/mode setting change, `/clear`, or Escape

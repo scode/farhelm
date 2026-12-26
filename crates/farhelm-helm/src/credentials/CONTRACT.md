@@ -122,7 +122,8 @@ R-..." adds only what this module does past that product rule.
   only by the delivery component, except that identity adoption removes its state-file stamps. A schema upgrade may
   rewrite or remove stamps for retired credentials or invalidate stamps to force reconciliation (R-VRQS8). Schema 111
   invalidates tokenless Claude launch stamps on recipe and ordinary SSH hosts. Schema 115 invalidates every environment
-  host's Claude launch and GitHub stamps once, so credentials left behind earlier are removed.
+  host's Claude launch and GitHub stamps once, and schema 119 every ordinary SSH host's, so credentials and copies left
+  behind earlier are removed.
 
 **Connections and replacement pushes**
 
@@ -384,7 +385,8 @@ credentials save. Update relies on reconnection to apply recipe changes. Failure
 
 Every connected ordinary SSH host runs a delivery pass at connection, whether or not it has choices. A NULL delivery
 record means this helm has never reconciled the host, so with nothing selected the first pass removes both state files
-and records its stamps; after that, a host nobody configured sends nothing at connection.
+and records its stamps; after that, a host nobody configured sends nothing at connection until its stamps are made
+unknown again, for example by a take-over (R-VFXDK) or a schema step (R-FZTH7).
 
 Why: the supervisor's state directory may still hold files from an earlier registry entry for the same machine (removing
 a host leaves its supervisor untouched, R-NJ35R) or from another helm, and the supervisor would hand them to every
@@ -394,6 +396,7 @@ enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend_failures_leave_saved_values_and_safe_warnings,
 test:/crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::credential_delivery_warning_does_not_abort_tensorlake_setup,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_unconfigured_ssh_hosts_first_connect_removes_both_files_once,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_119_reconciles_both_ssh_files_once_and_retries_failed_cleanup,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_re_added_ssh_hosts_first_connect_removes_files_left_from_before,
 review
 
@@ -480,6 +483,10 @@ These schema upgrades in `store.rs` depend on the record's JSON field names (R-V
   not match the host. `$.codex_environment` stays, since it still guards early setup. Ordinary SSH hosts are not
   touched. gh's Git helper setup therefore runs once more where a token is selected (R-GEKT5). The `json_valid` guard
   skips malformed records.
+- Schema 119 sets every known `$.claude_environment` and `$.github` stamp on an ordinary SSH host to null, so its next
+  connection writes or removes both files over the supervisor connection, which also removes leftover copies (R-4FXJF,
+  R-42X20). No host setup or gh setup runs and no agent or Git settings are edited there (R-2DMB9).
+  `$.codex_environment` stays. The `json_valid` guard skips malformed records.
 
 enforced_by:
 test:/crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
@@ -488,6 +495,8 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_111_refreshes_tokenless_claude_on_ssh_hosts_once,
 test:/crates/farhelm-helm/src/store.rs::schema_115_forgets_every_environment_hosts_deliveries_once,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_115_removes_credentials_an_earlier_release_left_behind_once,
+test:/crates/farhelm-helm/src/store.rs::schema_119_forgets_every_ordinary_ssh_hosts_deliveries_once,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_119_reconciles_both_ssh_files_once_and_retries_failed_cleanup,
 review
 
 ### R-XVWGW: The connection's lifetime lease

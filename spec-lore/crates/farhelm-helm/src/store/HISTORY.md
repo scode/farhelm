@@ -29,6 +29,10 @@ rule.
 - 2026-12-24 (R-D550Q): helm schema 115 forgot every environment host's Claude launch and GitHub delivery stamps, the
   one-time check for leftover credentials that the maintainer adopted at planning of `removed-credentials-stay-removed`.
 
+- 2026-12-26 (R-D550Q): helm schema 119 forgot the same two stamps on ordinary SSH hosts so their next connection clears
+  temporary copies too. The Codex stamp stays because an unknown Claude stamp already forces a refresh of the shared
+  file. Source is the `credential-delivery-follow-ups` plan.
+
 ## Decisions
 
 - 2026-12-24 (R-SQ5AE, R-7D4YH): the maintainer approved a second way for an environment row to leave the store, for a
