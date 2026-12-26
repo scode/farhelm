@@ -84,7 +84,8 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
   selected (a double-click, triple-click or Shift-click) is still copied. A quick Option-click (Alt-click) on a link
   Farhelm would act on goes to the link and doesn't move the program's cursor.
 - R-MAM83: A visible continuation of a wrapped web link resolves to the whole address.
-- R-X7G70: Closing a terminal abandons its file check; an unfinished save goes on and reports in a notice (R-9XT34).
+- R-X7G70: Closing a terminal abandons its file check and cancels its contents copy, which a notice reports (R-NY7J3).
+  An unfinished save goes on and reports in a notice (R-9XT34).
 
 **Link displays**
 
@@ -412,12 +413,15 @@ test:set/tests.rs::a_tab_chosen_again_shows_no_hover_the_pointer_left_behind
 
 enforced_by: test:attached/tests.rs::an_address_begun_above_the_view_hovers_and_opens_whole
 
-### R-X7G70: File checks end with their terminal, saves don't
+### R-X7G70: File checks and contents copies end with their terminal, saves don't
 
 The operation store holds running saves, so a save outlives its terminal but not a reset or Quit, after which the helm
-removes what it staged.
+removes what it staged. The file links hold a contents copy's read, and their terminal or chat cancels it when it goes,
+even if something else still holds the links. A reset ends a copy without a notice of its own, even when the terminal or
+chat goes away before it sees the reset (R-EYM56).
 
 enforced_by: test:files/tests.rs::a_save_outlives_the_hover_and_the_terminal,
+test:files/tests.rs::leaving_with_the_file_display_open_cancels_one_copy,
 test:crates/farhelm-helm/src/downloads.rs::cancelled_desktop_save_removes_staging_and_aborts_the_host
 
 ### R-MFT3Y: The link display shows the whole target

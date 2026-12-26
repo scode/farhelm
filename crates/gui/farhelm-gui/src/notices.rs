@@ -10,8 +10,8 @@
 //! Notifications panel draw the records that the helm pushes to the store. The sound owner decides when to play
 //! status chimes.
 //!
-//! A notice can carry the host values it names. The banners for an interrupted upload, an ended download and a refused
-//! tab close keep the session's title, and the file names, the saved path or the host's message, as host text, so they
+//! A notice can carry the host values it names. The banners for an interrupted upload, an ended download, an unfinished
+//! copy and a refused tab close keep the title, file names, saved path or host's message as host text, so they
 //! remain safe to draw after the session row and terminal are gone. The one for a host command keeps the host's name as
 //! its row in Hosts shows it.
 
@@ -64,6 +64,8 @@ pub enum Notice {
     /// [`Notice::InterruptedUpload`], which reports a batch whose end is unknown: this is one save, and its end is
     /// known.
     DownloadEnded(Rc<EndedDownload>),
+    /// A file-contents copy ended without writing, and its status line can't tell the user why (R-NY7J3).
+    CopyInterrupted(Rc<InterruptedCopy>),
     /// Closing a terminal tab was refused, or could not confirm its cleanup, and the strip that showed the reason, or
     /// would have, is gone or has dropped the tab (R-W9PAV, `terminal::set`). If the user comes back to the session and
     /// the tab is still listed, its line shows there as well.
@@ -182,6 +184,7 @@ impl Notice {
             }
             Notice::InterruptedUpload(upload) => upload.sentence().accessible_name(),
             Notice::DownloadEnded(download) => download.sentence().accessible_name(),
+            Notice::CopyInterrupted(copy) => copy.sentence().accessible_name(),
             Notice::KeptRecording(kept) => kept.sentence().accessible_name(),
             Notice::TabCloseRefused(refused) => refused.sentence().accessible_name(),
             Notice::MicrophoneNotChanged(action, reason) => {
@@ -217,6 +220,7 @@ impl Notice {
         match self {
             Notice::InterruptedUpload(upload) => upload.sentence().with_id(id),
             Notice::DownloadEnded(download) => download.sentence().with_id(id),
+            Notice::CopyInterrupted(copy) => copy.sentence().with_id(id),
             Notice::KeptRecording(kept) => kept.sentence().with_id(id),
             Notice::TabCloseRefused(refused) => refused.sentence().with_id(id),
             Notice::HostCommand(command) => command.sentence().with_id(id),
@@ -360,6 +364,66 @@ fn next_occurrence() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// What stopped a copy. A local refusal stays app text. A message from the host must stay escaped even when the
+/// failure moves from a terminal's status line to a banner.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) enum CopyReason {
+    Ours(String),
+    Hosts(HostText),
+}
+
+impl CopyReason {
+    /// Both the line and the banner use the original reason, including its direction isolation.
+    pub(crate) fn append(&self, line: HostSentence) -> HostSentence {
+        match self {
+            Self::Ours(words) => line.text(words.clone()),
+            Self::Hosts(words) => line.host(words),
+        }
+    }
+}
+
+/// A copy that didn't reach the clipboard. The file and title belong to the click, even if the session has since
+/// been renamed or deleted. Without a failure reason, losing the terminal or chat itself cancelled the read.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct InterruptedCopy {
+    occurrence: u64,
+    file: HostText,
+    title: Option<HostText>,
+    reason: Option<CopyReason>,
+}
+
+impl InterruptedCopy {
+    /// Assign a fresh identity even for a second attempt to copy the same file.
+    pub(crate) fn new(file: HostText, title: Option<HostText>, reason: Option<CopyReason>) -> Self {
+        Self {
+            occurrence: next_occurrence(),
+            file,
+            title: title.filter(|title| !title.raw().is_empty()),
+            reason,
+        }
+    }
+
+    /// Dismiss follows this copy across redraws, independently of the words of its notice.
+    pub(crate) fn key(&self) -> u64 {
+        self.occurrence
+    }
+
+    /// The visible and spoken words share the same escaped file, title and reason (R-V5WP6).
+    fn sentence(&self) -> HostSentence {
+        let line = HostSentence::new(("notice-copy", self.key()))
+            .text("Copying ")
+            .host(&self.file);
+        let line = match &self.title {
+            Some(title) => line.text(" from ").host(title),
+            None => line,
+        };
+        match &self.reason {
+            Some(reason) => reason.append(line.text(" failed: ")),
+            None => line.text(" was cancelled. Nothing was copied."),
+        }
+    }
+}
+
 /// One ended save into Downloads, with what the user needs to recognize it once its terminal is out of view. The status
 /// line keeps one for a failure it shows, in case it has to become a notice after all. Each has its own identity, so
 /// two saves of one file give two notices that are dismissed separately.
@@ -428,6 +492,21 @@ pub enum Opening {
 }
 
 impl DownloadEnd {
+    /// Saving alone is a success only if the user didn't ask to open the file as well (R-M97AP).
+    pub(crate) fn neutral_banner(&self) -> bool {
+        match self {
+            Self::Saved {
+                opening: None | Some(Opening::Opened),
+                ..
+            } => true,
+            Self::Failed(_)
+            | Self::Saved {
+                opening: Some(Opening::Refused(_) | Opening::Unanswered | Opening::NotOffered),
+                ..
+            } => false,
+        }
+    }
+
     /// The one wording of a save's end. `named` is the file and the title of its session, for a place where nothing
     /// else says which save it is. The terminal's own line leaves it out.
     pub(crate) fn sentence(

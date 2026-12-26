@@ -80,9 +80,10 @@ ideographic and full-width marks that end a printed path or web address.
   images of a fixed built-in set of raster formats, independent of the user's list of types to open (AVIF refused).
 - R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with a reason (stays until
   next click). A copy refused because its disclosure wasn't shown in full (clipped, covered, closed or held back,
-  R-FAJVX) says it cannot copy. A cancelled one says it was skipped without falsely claiming a newer copy succeeded
-  (R-1JGRX). If the file stops arriving partway, say it could not be read to the end and the host may have disconnected,
-  without blaming the helm.
+  R-FAJVX) says it cannot copy. One cancelled by a newer write or copy says it was skipped without falsely claiming a
+  newer copy succeeded (R-1JGRX). A copy cut off because its terminal or chat went away, or failing where its status
+  isn't in view, reports in a notice (detail). If the file stops arriving partway, say it could not be read to the end
+  and the host may have disconnected, without blaming the helm.
 - R-1JGRX: Any later clipboard write inside Farhelm (a selection, a copy shortcut or button, a program's clipboard
   write) or starting another file-contents copy that begins reading cancels a pending contents copy at the click, even
   if that newer copy later fails; copies in other apps are not seen.
@@ -453,7 +454,32 @@ notice that finishes while a failure shows is not shown.
 A copy whose file stops arriving partway says that the file could not be read to the end and that the host may have
 disconnected, never that the connection to the helm was lost.
 
-enforced_by:
+A copy ends with its terminal or chat. Whatever takes that away while the window stays connected, such as opening
+another session, closing the tab or deleting the session, cancels the copy, and a notice that stays until dismissed
+names the file and, when it has a nonempty title, the session, and says that nothing was copied. A chat kept running out
+of view goes on with its copy, and so do its shell tabs, but only for as long as it is kept (R-CZFGC). Letting it go
+cancels the copy with the same notice. A copy that fails while its terminal or chat isn't the one shown, or is dimmed
+under the unreachable-host card (R-WHJ9X), gives the reason in such a notice, and a copy's failure that is on the line
+when that card goes up moves to one, as a download's does (R-9XT34). No notice follows a copy that succeeds out of view,
+one that a newer clipboard write or copy had already cancelled (R-1JGRX), or one that a window reset or Quit ends.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_sessions_cancels_the_terminals_copy,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::deleting_a_session_cancels_its_copy,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_a_tab_cancels_its_copy,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_chat_cancels_its_copy_when_the_prompt_settles,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_copy_that_fails_in_a_parked_chat_reports_in_a_notice,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_copy_that_fails_in_a_dimmed_chat_reports_in_a_notice,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_that_fails_in_a_dimmed_terminal_posts_its_reason,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_that_fails_behind_another_tab_posts_its_reason,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_hidden_copy_can_still_succeed_silently,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::failures_a_copys_failure_replaced_move_to_notices_when_the_terminal_is_dimmed,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::leaving_with_the_file_display_open_cancels_one_copy,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::leaving_after_a_newer_write_abandons_the_copy_silently,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::only_the_latest_copy_reaches_the_clipboard,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::quitting_abandons_the_copy_silently,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_reset_ends_a_copy_silently,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_that_drops_the_terminal_reports_only_the_connection_loss,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::displacement_ends_a_copy_silently,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_click_puts_the_contents_on_the_clipboard_without_saving,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_after_escape_closed_the_file_preview_says_to_hover_again,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_clipped_display_says_it_could_not_copy,

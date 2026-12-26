@@ -41,8 +41,8 @@
 //!
 //! An admitted click saves the file into Downloads, and opens the save on the platform's modifier-click
 //! ([`download`]); with Shift added to that modifier it copies the file's contents into the clipboard instead
-//! ([`copy`]). The status line at the top of the terminal says how either went, unless a save ends while that terminal
-//! isn't the one shown or is dimmed under the unavailable card: then a notice does (R-9XT34).
+//! ([`copy`]). A save that ends or a copy that fails out of view or under the unavailable card reports in a
+//! notice, as does a copy cut off when its terminal goes away (R-9XT34, R-NY7J3).
 //!
 //! Checks go through the UI session's transfers (`UiSession::transfers`), which the terminal hands over as it is made;
 //! tests serve fake ones through the connection, the same path (`Connection::serve_transfers`).
@@ -89,7 +89,7 @@ const FILE_REFUSAL: &str = Hidden::NotVisible
 /// The display's element id, which tests and the bridge find it by.
 const PANEL_ID: &str = "terminal-file-disclosure";
 
-/// The file checks, saves and copies of one terminal. Dropping the entity drops its check and its copy. Its saves go
+/// The file checks, saves and copies of one terminal. The owner cancels its copy on release. Its saves go
 /// on: the operation store holds them, and each reports in a notice when there is no terminal left to report in
 /// ([`download`]).
 pub(crate) struct FileLinks {
@@ -106,13 +106,12 @@ pub(crate) struct FileLinks {
     downloads: HashSet<OpKey>,
     /// Whether the owner exists and draws its status line: it is the surface its session's pane draws, rather than
     /// behind another tab or parked, and isn't dimmed under the unavailable card's veil (R-WHJ9X). Asked when a save
-    /// ends ([`FileLinks::shown`]). The owner has to say it: these links can outlive it, held by the popover of an open
-    /// file display.
+    /// ends or a copy fails ([`FileLinks::shown`]). A deferred hover update can still hold these links after the
+    /// owner has gone.
     on_screen: OnScreen,
-    /// The copy in flight, if any ([`copy`]). There is at most one: a new copy replaces it, which abandons its read.
-    /// Order against every other clipboard write in the app, other terminals' copies included, comes from the app's
-    /// write count instead ([`copy`]'s module docs, "The newer copy wins"); this slot only saves the abandoned read.
-    copying: Option<Task<()>>,
+    /// The read and the information its owner needs to report a cancellation. A new copy here drops the previous
+    /// read silently. Copies elsewhere supersede it through the clipboard count (R-1JGRX).
+    copying: Option<copy::Copying>,
 }
 
 /// How a [`FileLinks`]' owner says whether it is on screen. It should hold its owner weakly.
@@ -233,6 +232,12 @@ impl Check {
 }
 
 impl FileLinks {
+    /// Start at the admitted click in tests of the session pane's lifetime. The pointer tests cover admission.
+    #[cfg(test)]
+    pub(crate) fn start_test_copy(&mut self, cx: &mut Context<Self>) {
+        self.copy("/work/notes.txt".into(), Some(4), Platform::Mac, cx);
+    }
+
     /// The file links of a terminal of session `session`, checking through `transfers`. `on_screen` says whether the
     /// terminal is there, drawn in its session's pane and not dimmed, and answers no once it is gone.
     pub(crate) fn new(

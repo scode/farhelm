@@ -1124,8 +1124,8 @@ pub(super) fn kept_recording_notices(_: &SceneState, _: &mut Window, _: &mut App
         .into_any_element()
 }
 
-/// The notices for downloads that ended out of view: one saved, one saved and asked to open but refused, from a session
-/// without a title, and one that failed. They pin how a file name, a title, a path and a reason read in one sentence.
+/// A save and a save-and-open share the neutral fill. A refused open still gets the same alert as a failed save,
+/// even though the file reached Downloads.
 pub(super) fn ended_download_notices(_: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
     let host = |text: &str| HostText::from_host(text);
     let notice = |sequence, file: &str, title: &str, end| {
@@ -1147,6 +1147,15 @@ pub(super) fn ended_download_notices(_: &SceneState, _: &mut Window, _: &mut App
         ))
         .child(notice(
             2,
+            "notes.txt",
+            "Review the release",
+            DownloadEnd::Saved {
+                path: host("/Users/me/Downloads/notes.txt"),
+                opening: Some(Opening::Opened),
+            },
+        ))
+        .child(notice(
+            3,
             "overview.png",
             "",
             DownloadEnd::Saved {
@@ -1155,7 +1164,7 @@ pub(super) fn ended_download_notices(_: &SceneState, _: &mut Window, _: &mut App
             },
         ))
         .child(notice(
-            3,
+            4,
             "trace.json",
             "Review the release",
             DownloadEnd::Failed(host("The host disconnected before the whole file arrived.")),

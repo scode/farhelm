@@ -29,9 +29,8 @@
 //!   through [`PerSession`]). A parked session is not shown: nothing draws it, so it takes no
 //!   keys (focus on an undrawn handle takes none, `crate::focus`), and neither the automatic seen mark, which follows
 //!   the open session (`session_list::selection`), nor the pane's interaction watch, which reports attention only for
-//!   the open session, sees it. The rest of the set carries on too: its shell tabs stay attached, and a transfer
-//!   started in it finishes rather than being cut off by the switch (R-CZFGC). A press still held on a shell tab's
-//!   link or text selection does not: it ends as on a tab switch (R-DVRZ1, [`TerminalSet::hide_shown_terminal`]).
+//!   the open session, sees it. R-CZFGC covers its shell tabs and transfers. A press still held on a shell tab's
+//!   link or text selection ends as on a tab switch (R-DVRZ1, [`TerminalSet::hide_shown_terminal`]).
 //! - **One UI session.** The terminal is made with the current UI session's opener and retires with that session. The
 //!   pane keeps it in [`PerSession`], which compares the current UI session with the one it was made under each time
 //!   the pane reaches it, drawing included, so a terminal made for an earlier connection is never drawn or focused. The

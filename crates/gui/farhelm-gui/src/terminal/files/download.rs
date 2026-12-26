@@ -30,8 +30,8 @@
 //! A save can take minutes, and the user need not wait for it: the operation store holds it, so it goes on after its
 //! session is left or its tab closed. If its terminal isn't the one shown when it ends, or is dimmed under the
 //! unavailable card, a notice reports it instead of the line (R-9XT34). A failure that is still on the line when that
-//! card goes up moves to a notice too, with any failed save it replaced there ([`FileLinks::dimmed`]). A reset still
-//! ends the save, with the generic notice alone (R-1ZM6T), and so does Quit.
+//! card goes up moves to a notice too, with any failed save or copy it replaced there ([`FileLinks::dimmed`]).
+//! A reset still ends the save, with the generic notice alone (R-1ZM6T), and so does Quit.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -63,12 +63,9 @@ pub(super) const SENTENCE_ID: &str = "terminal-file-message";
 pub(super) struct Status {
     pub(super) line: HostSentence,
     leaves: Leaves,
-    /// The failed save the line is about, if it is about one: what the notice needs if the line gets dimmed before the
-    /// user has pressed it away ([`FileLinks::dimmed`]).
-    failed: Option<Rc<EndedDownload>>,
-    /// The failed saves whose lines this failure replaced, oldest first, for the same use. The line shows the newest
-    /// failure only (R-GJ3JZ), but a host that drops away fails everything it was sending at once.
-    replaced: Vec<Rc<EndedDownload>>,
+    /// The failures the line replaced and the one it shows, oldest first. A host that drops away can fail all its
+    /// transfers at once. The line shows only the last one, but [`FileLinks::dimmed`] reports them all.
+    failures: Vec<Notice>,
     /// Takes a success away after [`SUCCESS_SHOWN`]; dropping it, with the status, cancels that.
     _fade: Option<ticker::Deadline>,
 }
@@ -191,36 +188,50 @@ impl FileLinks {
             match ended.end() {
                 DownloadEnd::Saved { .. } => self.show(line, Leaves::Fading, cx),
                 DownloadEnd::Failed(_) => {
-                    self.show(line, Leaves::AtPress, cx);
-                    if let Some(status) = &mut self.status {
-                        status.failed = Some(ended.clone());
-                    }
+                    self.show_failure(line, Notice::DownloadEnded(ended.clone()), cx);
                 }
             }
-        } else if self.status_leaves() == Some(Leaves::Replaced) {
-            self.status_left(cx);
+        } else {
+            self.clear_finished_progress(cx);
         }
         shown
     }
 
+    /// A hidden tab can come back. Retire stale progress then and there, keeping any unread failure.
+    pub(super) fn clear_finished_progress(&mut self, cx: &mut Context<Self>) {
+        if self.status_leaves() == Some(Leaves::Replaced) {
+            self.status_left(cx);
+        }
+    }
+
+    /// A failure stays on the line until pressed away. Keep its notice ready in case the card hides it first.
+    pub(super) fn show_failure(
+        &mut self,
+        line: HostSentence,
+        notice: Notice,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(line, Leaves::AtPress, cx);
+        if let Some(status) = &mut self.status {
+            status.failures.push(notice);
+        }
+    }
+
     /// The unavailable card is going up over the terminal, which draws no status line until the card goes. A failed
-    /// save still on the line moves to a notice, and the line goes back to what still runs. So does every failed save
-    /// that the line's failure replaced, each to a notice of its own.
+    /// save or copy still on the line moves to a notice, and so does every failure it replaced (R-9XT34, R-NY7J3).
     ///
     /// A host that drops away usually gets here this way: the helm fails the host's transfers first and only then
     /// reports the host gone, so the failure is on the line for an instant before the card hides it. The terminal, and
     /// the line with it, may never come back: the user can open another session, or the host can return with the
     /// session interrupted. A failure the user has read but not pressed away is repeated, which nothing here can tell.
-    /// A copy's failure stays on the line, since only downloads promise a notice (R-9XT34).
     pub(crate) fn dimmed(&mut self, cx: &mut Context<Self>) {
         let Some(status) = &mut self.status else {
             return;
         };
-        for replaced in std::mem::take(&mut status.replaced) {
-            notices::post(Notice::DownloadEnded(replaced), cx);
-        }
-        if let Some(failed) = status.failed.take() {
-            notices::post(Notice::DownloadEnded(failed), cx);
+        if !status.failures.is_empty() {
+            for notice in status.failures.drain(..) {
+                notices::post(notice, cx);
+            }
             self.status_left(cx);
         }
     }
@@ -235,7 +246,7 @@ impl FileLinks {
     /// failure still showing: it is dropped unseen, since the failure explains something the user is still waiting to
     /// read about and the success would have faded on its own anyway.
     ///
-    /// A failure takes over the failed saves of the failure it replaces, since those may not have been read yet and
+    /// A failure takes over the failures it replaces, since those may not have been read yet and
     /// [`Self::dimmed`] still owes them a notice. Any other line drops them: it follows a click, which counts as having
     /// read them.
     pub(super) fn show(&mut self, line: HostSentence, leaves: Leaves, cx: &mut Context<Self>) {
@@ -248,18 +259,14 @@ impl FileLinks {
                 let _ = files.update(cx, |files, cx| files.status_left(cx));
             })
         });
-        let replaced = match self.status.take() {
-            Some(mut old) if leaves == Leaves::AtPress => {
-                old.replaced.extend(old.failed);
-                old.replaced
-            }
+        let failures = match self.status.take() {
+            Some(old) if leaves == Leaves::AtPress => old.failures,
             _ => Vec::new(),
         };
         self.status = Some(Status {
             line,
             leaves,
-            failed: None,
-            replaced,
+            failures,
             _fade: fade,
         });
         cx.emit(StatusShown);
@@ -294,8 +301,7 @@ impl FileLinks {
                 self.status = Some(Status {
                     line: HostSentence::new(SENTENCE_ID).text(words),
                     leaves: Leaves::Replaced,
-                    failed: None,
-                    replaced: Vec::new(),
+                    failures: Vec::new(),
                     _fade: None,
                 });
                 cx.notify();

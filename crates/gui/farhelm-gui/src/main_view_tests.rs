@@ -17,7 +17,8 @@ use crate::hosts::HostQuestion;
 use crate::hosts::tests::{connected, host, hosts};
 use crate::main_view::MainView;
 use crate::notices::{
-    self, DownloadEnd, DroppedTransfer, EndedDownload, HostCommand, InterruptedUploads,
+    self, DownloadEnd, DroppedTransfer, EndedDownload, HostCommand, InterruptedCopy,
+    InterruptedUploads, Opening,
 };
 use crate::notices::{KeptRecording, Notice, RefusedTabClose, SkippedSessions, SkippedWhy};
 use crate::session_list::menu_tests::snapshot;
@@ -111,7 +112,26 @@ fn announced_words(cx: &mut VisualTestContext) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Why this matters: a notice says that something went wrong while the user was somewhere else, so with a screen reader
+/// Red must still call attention to a refused or unconfirmed open, even when the download itself worked.
+#[test]
+fn only_a_fully_successful_download_gets_a_neutral_banner() {
+    let saved = |opening| DownloadEnd::Saved {
+        path: HostText::from_host("notes.txt"),
+        opening,
+    };
+    assert!(saved(None).neutral_banner());
+    assert!(saved(Some(Opening::Opened)).neutral_banner());
+    for opening in [
+        Opening::NotOffered,
+        Opening::Unanswered,
+        Opening::Refused(HostText::from_host("No app")),
+    ] {
+        assert!(!saved(Some(opening)).neutral_banner());
+    }
+    assert!(!DownloadEnd::Failed(HostText::from_host("Not found")).neutral_banner());
+}
+
+/// Why this matters: a notice may be the only report of what happened while the user was elsewhere, so with a screen reader
 /// it is lost unless it is read out by itself (R-AMCX3). What is read out must be only the words: a live setting
 /// reaches everything inside its element, so on the banner or the whole notice area it would read out the buttons too.
 ///
@@ -151,6 +171,11 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
             host("trace.json"),
             None,
             failed,
+        ))),
+        Notice::CopyInterrupted(Rc::new(InterruptedCopy::new(
+            host("notes.txt"),
+            Some(host("Review\u{202e} changes")),
+            None,
         ))),
         Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(None, host("Still running.")))),
         Notice::HostSetupNotStarted,

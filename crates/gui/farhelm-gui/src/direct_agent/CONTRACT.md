@@ -129,11 +129,13 @@ it on a later switch (`session_pane.rs`, "Except while a directly integrated age
 reuses that owner, on the same attachment. A UI-session reset or displacement still retires it, as does the store
 showing the session gone, retired or in its recovery card (the agent's surface never attaches behind that card,
 R-S4T8H). A surface held out of view takes no keys and marks nothing read. The pane holds the whole set, so whatever
-else the user started in it carries on out of view as it would on screen: its shell tabs stay attached, and a download,
-a Cmd-click save that then opens the file, or a contents copy that then writes the clipboard finishes rather than being
-cut off by the switch. A download that ends while the chat isn't shown reports in a notice (R-9XT34). A mouse press
-still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is abandoned, as on
-a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept (R-2P4J5).
+else the user started in it carries on out of view as it would on screen: its shell tabs stay attached, and a contents
+copy goes on, and then writes the clipboard, for as long as the set is kept. A copy still reading when the set is
+dropped is cancelled. A download or a Cmd-click save goes on whether or not the set is parked. A download that ends
+while the chat isn't shown, or a contents copy that fails or is cancelled then, reports in a notice (R-9XT34, R-NY7J3).
+A mouse press still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is
+abandoned, as on a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept
+(R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_the_session_cancels_a_shell_tabs_link_press,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_answer_on_its_way_settles_while_another_session_is_open,
@@ -141,6 +143,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surf
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:tests.rs::a_cmd_press_pending_when_the_view_goes_inert_opens_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_on_its_way_settles_while_another_session_is_open,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_chat_cancels_its_copy_when_the_prompt_settles,
+test:tests.rs::a_copy_that_fails_in_a_parked_chat_reports_in_a_notice,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_switch_with_nothing_submitted_lets_the_stream_go,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_back_during_a_send_settles_it_without_resending,

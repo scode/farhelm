@@ -2355,7 +2355,7 @@ pub struct DirectAgentView {
     drawn_at: SystemTime,
     /// Told the pane's size after each frame, so the set can fit its hidden shell tabs.
     measured: Option<Measured>,
-    _session: [Subscription; 2],
+    _session: [Subscription; 3],
     _store: session::ObservingCurrent,
     _size_steps: Subscription,
     _tunnels: Subscription,
@@ -2391,6 +2391,7 @@ impl DirectAgentView {
                 }
             }),
             cx.observe_release(session, |view, _, cx| view.retire(cx)),
+            cx.on_release(|view, cx| view.links.owner_released(cx)),
         ];
         let tunnels = Tunnels::for_session(&target.session, cx);
         let tunnel_watch = cx.observe(&tunnels, |_, _, cx| cx.notify());
@@ -3034,6 +3035,12 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(crate) fn transcript(&self) -> &Transcript {
         &self.transcript
+    }
+
+    /// Leave a read pending on this chat's actual file links, for the parked-chat test.
+    #[cfg(test)]
+    pub(crate) fn start_test_copy(&self, cx: &mut App) {
+        self.links.start_test_copy(cx);
     }
 
     /// A point on the painted link for tests that switch tabs with the mouse button down.
@@ -3691,6 +3698,7 @@ impl DirectAgentView {
             return;
         }
         self.retired = true;
+        self.links.retire_copy(cx);
         self.interrupt_voice(Stopped::Disconnected, cx);
         self.forget_stops();
         self.opener = None;

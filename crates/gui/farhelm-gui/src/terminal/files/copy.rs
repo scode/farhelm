@@ -1,6 +1,6 @@
 //! What a copy-contents click on a file link does: read the file's bytes from its host into memory, decide what they
-//! are, and put them on the clipboard, saying how it went on the status line at the top of the terminal (R-3RJ9Q,
-//! R-NY7J3).
+//! are, and put them on the clipboard. Failures out of view and cancellations when the owner goes get a notice
+//! (R-3RJ9Q, R-NY7J3).
 //!
 //! NOTE: The contents go to the clipboard only as one of a short, explicit list of things: text (valid UTF-8 with no
 //! NUL byte, which covers source, logs with escape sequences, and SVG), or, on macOS, a raster image whose extension is
@@ -34,14 +34,18 @@
 //! replacing it abandons the earlier read on the helm at once, which saves moving up to 10 MB nobody will use; a copy
 //! cancelled by any other write reads on to the end and then stands down.
 
+use std::rc::Rc;
+
 use farhelm_helm_client::TransferError;
 use farhelm_input_mapping::Platform;
-use gpui::{ClipboardItem, Context, Image, ImageFormat};
+use gpui::{App, ClipboardItem, Context, Image, ImageFormat, Task};
 
 use super::download::{Leaves, SENTENCE_ID};
 use super::{FileLinks, failure, format_size};
 use crate::components;
 use crate::host_text::{HostSentence, HostText};
+use crate::notices::{self, CopyReason as Reason, InterruptedCopy, Notice};
+use crate::session;
 
 /// The largest file a copy reads: 10 MB in decimal bytes, like the host's own download limit, so the hover's sizes and
 /// this cap use one unit. A clipboard is not where a bigger file belongs.
@@ -179,14 +183,38 @@ fn format_name(format: ImageFormat) -> &'static str {
     }
 }
 
-/// Why a copy failed, by whose words say so: the app's own (a refusal before reading, the cap, the classifier), drawn
-/// as app text, or the helm's or host's, drawn as host text so that hidden characters in them show.
-enum Reason {
-    Ours(String),
-    Hosts(HostText),
+/// Dropping the task abandons the read. Keep the click's names outside it so the owner can report a cancellation
+/// even after the session has disappeared from the listing.
+pub(super) struct Copying {
+    file: HostText,
+    title: Option<HostText>,
+    started: u64,
+    _read: Task<()>,
 }
 
 impl FileLinks {
+    /// The UI session retired. Its generic notice covers the copy, including when displacement caused the reset.
+    pub(crate) fn retire_copy(&mut self) {
+        self.copying = None;
+    }
+
+    /// End the read with the terminal or chat (R-X7G70). Waiting for the last reference to the links to go away
+    /// could let the read write the clipboard after the user left. If a reset already took the UI session away
+    /// before this owner's retirement callback ran, the reset still covers the interruption. The app's quit
+    /// flag lives with recordings even when voice is off.
+    pub(crate) fn owner_released(&mut self, cx: &mut App) {
+        if let Some(copy) = self.copying.take()
+            && session::current_ui_session(cx).is_some()
+            && !crate::voice::recordings::quitting(cx)
+            && components::clipboard_writes(cx) == copy.started
+        {
+            notices::post(
+                Notice::CopyInterrupted(Rc::new(InterruptedCopy::new(copy.file, copy.title, None))),
+                cx,
+            );
+        }
+    }
+
     /// Copy the contents of `path` (the host's resolved path, which the host reopens) into the clipboard. `size` is the
     /// hover's size, which refuses an oversized file before anything is read; the read enforces the cap again, since
     /// the file may have grown since. `platform` is the hover's, which decides whether images copy.
@@ -197,7 +225,8 @@ impl FileLinks {
     /// will read counts as such a write, which cancels a copy pending in another terminal, and the read's late write
     /// checks the count. A copy refused here, before reading, counts nothing and leaves this terminal's copy in flight
     /// too, since it will never write (R-1JGRX: a refused copy cancels no earlier one); its failure holds the status
-    /// line over the earlier copy's success (R-GJ3JZ).
+    /// line over the earlier copy's success (R-GJ3JZ). The click captures the names a later failure or cancellation
+    /// needs if it can't use that line.
     pub(super) fn copy(
         &mut self,
         path: String,
@@ -205,8 +234,11 @@ impl FileLinks {
         platform: Platform,
         cx: &mut Context<Self>,
     ) {
+        let file = HostText::from_host(path.rsplit('/').next().unwrap_or(&path));
+        let title = session::title(&self.session, cx);
         if let Some(reason) = refused_before_reading(&path, size, platform) {
-            self.copy_failed(Reason::Ours(reason), cx);
+            // The click is still being handled by the owner. It is in view and can't be borrowed again via shown().
+            self.copy_failed(file, title, Reason::Ours(reason), true, cx);
             return;
         }
         // A check succeeded, so the session has transfers; without them there is nothing to ask.
@@ -220,15 +252,20 @@ impl FileLinks {
         let started = components::clipboard_writes(cx);
         // The cap fits `usize` on every platform the app builds for.
         let reading = transfers.download_bytes(&self.session, &path, COPY_MAX_BYTES as usize);
-        // Replacing the task drops the earlier copy's, as dropping the file links drops this one: either abandons the
-        // read. A copy that gets here is therefore still the latest.
-        self.copying = Some(cx.spawn(async move |files, cx| {
+        let task = cx.spawn(async move |files, cx| {
             let read = reading.await;
             let _ = files.update(cx, |files, cx| {
-                files.copying = None;
-                files.read(&path, read, platform, started, cx);
+                if let Some(copy) = files.copying.take() {
+                    files.read(&path, read, platform, copy, cx);
+                }
             });
-        }));
+        });
+        self.copying = Some(Copying {
+            file,
+            title,
+            started,
+            _read: task,
+        });
         self.show(
             HostSentence::new(SENTENCE_ID).text("Copying…"),
             Leaves::Replaced,
@@ -236,7 +273,7 @@ impl FileLinks {
         );
     }
 
-    /// A copy's read finished: put what it read on the clipboard, or say why not. `started` is the app's clipboard
+    /// A copy's read finished: put what it read on the clipboard, or say why not. `copy.started` is the app's clipboard
     /// write count when the copy started; a count that moved since means a newer copy cancelled this one, whatever the
     /// read brought, a failure included: the user has moved on to a later clipboard write or a newer contents copy
     /// (which counts at its click and may itself still fail), so this copy's outcome no longer matters to them.
@@ -245,24 +282,28 @@ impl FileLinks {
         path: &str,
         read: Result<Vec<u8>, TransferError>,
         platform: Platform,
-        started: u64,
+        copy: Copying,
         cx: &mut Context<Self>,
     ) {
-        if components::clipboard_writes(cx) != started {
+        if components::clipboard_writes(cx) != copy.started {
             return self.show(
                 HostSentence::new(SENTENCE_ID).text(SKIPPED),
                 Leaves::Fading,
                 cx,
             );
         }
+        let failed = |files: &mut Self, reason, cx: &mut Context<Self>| {
+            files.copy_failed(copy.file, copy.title, reason, files.shown(cx), cx);
+        };
         let bytes = match read {
             Ok(bytes) => bytes,
             Err(TransferError::TooLarge { .. }) => {
-                return self.copy_failed(Reason::Ours(too_large()), cx);
+                return failed(self, Reason::Ours(too_large()), cx);
             }
             Err(TransferError::BodyCutShort(cause)) => {
                 tracing::warn!(%cause, "file contents copy ended before EOF");
-                return self.copy_failed(
+                return failed(
+                    self,
                     Reason::Ours(
                         "the file could not be read to the end — the host may have disconnected. Try again."
                             .into(),
@@ -271,13 +312,13 @@ impl FileLinks {
                 );
             }
             Err(error) => {
-                return self.copy_failed(Reason::Hosts(failure(&error, "Copy refused")), cx);
+                return failed(self, Reason::Hosts(failure(&error, "Copy refused")), cx);
             }
         };
         let item = match classify(path, bytes, platform) {
             Ok(Clip::Text(text)) => ClipboardItem::new_string(text),
             Ok(Clip::Image(image)) => ClipboardItem::new_image(&image),
-            Err(reason) => return self.copy_failed(Reason::Ours(reason), cx),
+            Err(reason) => return failed(self, Reason::Ours(reason), cx),
         };
         // Best effort, as every clipboard write in the app is (R-3FK26): GPUI reports no failure to report here. Counted
         // like every app clipboard write (R-KB6F9). No pending copy needs this count today, since this copy's click
@@ -291,13 +332,23 @@ impl FileLinks {
         );
     }
 
-    /// Say why a copy failed, until the next press, as a failed save does.
-    fn copy_failed(&mut self, reason: Reason, cx: &mut Context<Self>) {
-        let line = HostSentence::new(SENTENCE_ID).text("Copy failed: ");
-        let line = match reason {
-            Reason::Ours(words) => line.text(words),
-            Reason::Hosts(words) => line.host(&words),
-        };
-        self.show(line, Leaves::AtPress, cx);
+    /// Keep the reason on the line until a press or promote it to a banner when the user can't see the line.
+    fn copy_failed(
+        &mut self,
+        file: HostText,
+        title: Option<HostText>,
+        reason: Reason,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let line = reason.append(HostSentence::new(SENTENCE_ID).text("Copy failed: "));
+        let notice =
+            Notice::CopyInterrupted(Rc::new(InterruptedCopy::new(file, title, Some(reason))));
+        if shown {
+            self.show_failure(line, notice, cx);
+        } else {
+            notices::post(notice, cx);
+            self.clear_finished_progress(cx);
+        }
     }
 }
