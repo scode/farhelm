@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [pending] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
 - [in-flight 6a8865] `active-downloads-list.md` — Compact active-downloads list with progress, Cancel, and unseen finished results. (after `file-transfer-errors-and-banners.md`)
-- [blocked] `background-file-uploads.md` — Let ordinary file uploads finish across session switches.
+- [pending] `background-file-uploads.md` — Let ordinary file uploads finish across session switches.
 - [complete] `delete-trash-and-bell-notices.md` — Persist Delete/Replace and sandbox notices in Notifications, Checkout Trash real errors, slow-delete notice, and bell Copy ID.
 - [pending] `late-action-bell-notifications.md` — Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in Notifications. (after `delete-trash-and-bell-notices.md`)
 - [landing a4c54c] `approval-card-focus-and-shortcut.md` — Approval-card focus continuity, safe return to dialogs, global focus shortcut, and heading/refusal cleanups.

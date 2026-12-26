@@ -884,21 +884,47 @@ their view and citing the plan.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-26 (claim fe8fc2).
+### 2026-12-26: answer to a blocked question
 
-When an upload finishes while you're on another session or tab, should the path have the same Copy button as other paths
-Farhelm shows without typing? Either way, Farhelm would never type the path later.
+The question, as the executor put it:
 
-The background upload plan says “Waiting paths use the existing passive upload strip. No Copy or Insert buttons, no new
-layout.” Both plans were queued together. The file transfer change has since landed. The current rule for a path the
-terminal can't take says “the path is shown instead of typed and stays until dismissed, with a Copy button except while
-the terminal is dimmed as unavailable” (R-FSQB0). The strip also promises “An uploaded path that was shown rather than
-typed has a Copy button and stays until dismissed” (R-QGTVP).
+> Blocked on 2026-12-26 (claim fe8fc2).
+>
+> When an upload finishes while you're on another session or tab, should the path have the same Copy button as other
+> paths Farhelm shows without typing? Either way, Farhelm would never type the path later.
+>
+> The background upload plan says “Waiting paths use the existing passive upload strip. No Copy or Insert buttons, no
+> new layout.” Both plans were queued together. The file transfer change has since landed. The current rule for a path
+> the terminal can't take says “the path is shown instead of typed and stays until dismissed, with a Copy button except
+> while the terminal is dimmed as unavailable” (R-FSQB0). The strip also promises “An uploaded path that was shown
+> rather than typed has a Copy button and stays until dismissed” (R-QGTVP).
+>
+> I recommend keeping the existing strip unchanged, including Copy and Dismiss. Add “or the user is on another session
+> or tab” to the reasons to show a path in the first rule and keep the second rule as written. This gives you the same
+> way to recover a long path however it got there. The alternative is to add “except for paths that arrived while the
+> user was elsewhere” to both Copy guarantees. That honors the plan's literal wording but leaves those paths to be
+> transcribed by hand. Neither option adds an Insert button.
 
-I recommend keeping the existing strip unchanged, including Copy and Dismiss. Add “or the user is on another session or
-tab” to the reasons to show a path in the first rule and keep the second rule as written. This gives you the same way to
-recover a long path however it got there. The alternative is to add “except for paths that arrived while the user was
-elsewhere” to both Copy guarantees. That honors the plan's literal wording but leaves those paths to be transcribed by
-hand. Neither option adds an Insert button.
+The maintainer's answer:
+
+The landing monitor answered this on the maintainer's behalf (`plans/.agents/landing.md`, "Answering blocks"), and took
+the executor's recommendation.
+
+A path that arrives while the user is on another session or tab is shown in the same strip as every other path that
+Farhelm shows instead of typing. It gets the same **Copy** and **Dismiss** buttons, and it stays until it is dismissed.
+As with the other paths, **Copy** is missing while the terminal is dimmed as unavailable. There is still no Insert
+button and no new layout, and Farhelm never types that path later.
+
+Why: the plan's default was to reuse the existing strip as it is. When the plan was written, the strip had no buttons.
+The change about file transfers has since given it **Copy** and **Dismiss**. Leaving **Copy** out for these paths alone
+would add a special case, and the user would have to copy a long path by hand.
+
+For the rules, start from the text on main. In the rule on uploads that don't block typing (R-FSQB0), add "the user is
+on another session or tab" to the reasons why a path is shown instead of typed, and keep the promise about **Copy**. The
+rule on the strip (R-QGTVP) stays as it is. This replaces the words "No Copy or Insert buttons" in the plan's third
+default and anything in the plan that repeats them. The changelog fragment and the tests should describe the strip with
+**Copy**.
+
+If the maintainer changes their mind later, that is a follow-up and no reason to stop this plan.
