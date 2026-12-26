@@ -43,7 +43,7 @@ impl Launcher {
                         || (harness.uses_custom_catalog() && !self.draft.conversation.is_empty())))
         });
         let label = offered.map(conversation_label);
-        let (required, conversation_error) = self.conversation_attention(blocker);
+        let (required, conversation_error) = self.conversation_attention(blocker.is_some());
         let wrapper_error = self.draft.wrapper_error();
         let must_open = required || conversation_error.is_some() || wrapper_error.is_some();
         self.more_options_open |= must_open;
@@ -281,8 +281,8 @@ impl Launcher {
 
     /// Keep the required selector open while the catalog is unread. Validation of the entered name waits for an
     /// actual registration to declare what it supports.
-    fn conversation_attention(&self, blocker: Option<&str>) -> (bool, Option<String>) {
-        if blocker.is_some() {
+    fn conversation_attention(&self, blocked: bool) -> (bool, Option<String>) {
+        if blocked {
             return (
                 self.draft.requires_conversation()
                     && self.draft.agent.custom_registration.is_unread(),
@@ -298,7 +298,8 @@ impl Launcher {
     /// A press can arrive before a redraw following a draft edit. Recheck whether folding would hide a field
     /// that needs attention, and leave the draft's values and any launch refusal alone.
     fn toggle_more_options(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let (required, error) = self.conversation_attention(self.custom_restart_refusal(cx));
+        let (required, error) =
+            self.conversation_attention(self.custom_restart_refusal(cx).is_some());
         if required || error.is_some() || self.draft.wrapper_error().is_some() {
             return;
         }

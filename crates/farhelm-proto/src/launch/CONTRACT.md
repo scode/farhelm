@@ -159,8 +159,9 @@ rule here names the shared type or function every side uses, so no side keeps it
 
 **Custom agent IDs**
 
-- R-7K330: Custom agent ID word reservations apply only at registration creation and CLI `--agent` parsing; stored
-  launches, templates, and registrations validate shape only so older IDs keep working (R-8TTK1 exception in detail).
+- R-7K330: Custom agent ID word reservations apply only at registration creation, CLI `--agent` parsing and Restart
+  with…'s offer to register a deleted agent again; stored launches, templates, and registrations validate shape only so
+  older IDs keep working (R-8TTK1 exception in detail).
 
 ## Rules
 
@@ -504,7 +505,8 @@ enforced_by: review
 ### R-7K330: The ID reservation guards new IDs only
 
 `custom_agents::validate_id` (the shape plus the reservation) guards creating a registration (`CustomAgent::validate`)
-and the agent CLI's `--agent`, which tries the built-in words first. Everything else that meets an ID checks only
+and the agent CLI's `--agent`, which tries the built-in words first. Restart with… also asks it before offering to
+register a deleted agent again, since Save would refuse the ID. Everything else that meets an ID checks only
 `validate_id_shape`: an edit of an existing registration and a launch compiled from one (`CustomAgent::validate_saved`),
 a stored session launch, and a template when it is saved or applied. An edit cannot introduce a reserved word, because
 it keeps the ID of the row it rewrites.

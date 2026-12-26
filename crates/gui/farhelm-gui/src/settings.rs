@@ -969,8 +969,8 @@ struct CheckoutFields {
     post_clone: Entity<CheckoutField>,
 }
 
-/// A focus request that outlives the input event because its target still needs to load. The mark limits it to the
-/// initiating input, and the window lets a read that answers outside the draw pass hand focus over.
+/// A read or write still has the requested control disabled. The mark limits the handover to the
+/// initiating input, and the window lets the completion hand focus over outside the draw pass.
 struct Handover {
     target: Target,
     mark: Mark,
@@ -1239,9 +1239,8 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Unavailable switches, and the ntfy form's quiet-hours selects while it is locked, are untracked. Let their
-    /// ordinary read unlock them before asking the focus coordinator to wait for the frame that draws the available
-    /// control. A later key or click ends the handover.
+    /// Disabled controls are untracked. Wait for the section to unlock the control before asking the
+    /// coordinator to wait for the frame that draws it enabled. A later key or click ends the handover.
     fn finish_handover(&mut self, cx: &mut Context<Self>) {
         let Some(handover) = &self.focus_on else {
             return;
@@ -1324,9 +1323,7 @@ impl SettingsDialog {
                 let section = self.tensorlake_section.as_ref()?.read(cx);
                 section.create_ssh_key_focus(cx)
             }
-            Target::CustomAgentResumption => {
-                Some(self.custom_editor()?.read(cx).resumption_focus())
-            }
+            Target::CustomAgentResumption => self.custom_editor()?.read(cx).resumption_focus(),
             Target::CustomAgentName => Some(self.custom_editor()?.read(cx).name_focus(cx)),
             Target::LinkedRecipe => self.recipes.as_ref()?.read(cx).linked_focus(cx),
             Target::Transfer(control) => self.transfer.as_ref()?.read(cx).search_focus(control),
@@ -1380,9 +1377,16 @@ impl SettingsDialog {
         }
     }
 
+    /// A Restart with link knows the ID the session needs. Only the Add editor knows whether it can still accept it.
+    fn prefill_add_custom_agent(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = self.custom_agents.get(&None) {
+            editor.update(cx, |editor, cx| editor.prefill_id(id, window, cx));
+        }
+    }
+
     /// Move focus to `target` on the page just shown, for a search result or a [`Link`], and say whether it could take
-    /// focus now. One whose own read still has to answer gets focus from [`Self::finish_handover`] when it does; for
-    /// any other that is missing, focus stays where it is.
+    /// focus now. Controls waiting on a read or write get focus from [`Self::finish_handover`] when
+    /// available. For any other missing control, focus stays where it is.
     ///
     /// NOTE: Call this, not [`Self::finish_handover`], while handling a click or key. That one updates the window
     /// through its handle, which fails without a word while the window is already being updated, as it is in every
@@ -1407,6 +1411,7 @@ impl SettingsDialog {
                 | Target::NtfyQuietHour(_)
                 | Target::TensorlakeAsk
                 | Target::TensorlakeSshKey
+                | Target::CustomAgentResumption
         );
         self.focus_on = waits.then(|| Handover {
             target,

@@ -309,12 +309,15 @@ pub enum HelmMarker {
     /// elapsed and the Replace goes on. A 504 without it is a Replace that
     /// ended.
     ReplaceReplyBound,
+    /// [`crate::http::RESTART_REGISTRATION_HEADER`]. The launcher knows the
+    /// ID it submitted and can offer to add that agent in Settings.
+    RestartRegistrationMissing,
 }
 
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 15] = [
+    pub const ALL: [HelmMarker; 16] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
@@ -330,6 +333,7 @@ impl HelmMarker {
         HelmMarker::StopAndSuspendCleanupIncomplete,
         HelmMarker::ReplacementExists,
         HelmMarker::ReplaceReplyBound,
+        HelmMarker::RestartRegistrationMissing,
     ];
 
     /// The response header that states this marker, and the one value it
@@ -381,6 +385,10 @@ impl HelmMarker {
             HelmMarker::ReplaceReplyBound => {
                 (http::REPLACE_TIMEOUT_HEADER, http::REPLACE_REPLY_BOUND)
             }
+            HelmMarker::RestartRegistrationMissing => (
+                http::RESTART_REGISTRATION_HEADER,
+                http::RESTART_REGISTRATION_MISSING,
+            ),
         }
     }
 }
@@ -2073,6 +2081,12 @@ mod tests {
                 "x-farhelm-replace-timeout",
                 "helm-reply-bound",
                 "replace_reply_bound",
+            ),
+            (
+                HelmMarker::RestartRegistrationMissing,
+                "x-farhelm-restart-registration",
+                "missing",
+                "restart_registration_missing",
             ),
         ];
         assert_eq!(

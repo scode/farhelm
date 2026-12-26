@@ -61,22 +61,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   next send so it does not contradict a ready editor after Restart. Leave the rare multi-viewer retraction quirk alone.
   From plan `returned-prompt-count-first`. Plan: `plans/queue/returned-prompt-missing-file-row.md`.
 
-- **Return launcher focus to a safe non-billing control when a Settings button disappears, and carry the required custom
-  agent ID into Add custom agent for Restart with…** Keep both pieces in one plan:
-  - When closing Settings removes a focused launcher Settings button (`open_setup` on New sandbox's setup line from
-    `sandbox-launcher-polish`, or `open_fix` on a launcher refusal alert from `settings-links-at-control`), send focus
-    to a safe non-billing control (such as Open Settings → Recipes in New sandbox, kept visible for that return if
-    needed, or an existing safe control like Cancel in Restart with…) instead of Build snapshot or Launch, while leaving
-    focus alone if the user moved elsewhere or clicked without focusing the button.
-  - Name the exact required custom agent ID everywhere Restart with… explains a deleted custom agent (including the
-    greyed Restart menu entry), carry that ID into Add custom agent without marking an untouched form dirty or
-    overwriting an existing draft, and keep "Supports session resumption" an explicit user choice while explaining that
-    Agent-tab sessions require it (unlike Command-tab sessions).
-  - Note: the sandbox/container changed-host-identity wording requested alongside these already landed in `#6416`
-    (`88e5b7bc7`). From plan `settings-links-at-control`.
-
-  Plan: `plans/queue/launcher-focus-and-custom-id.md`.
-
 - Keep the five most recently visited Farhelm interface conversations attached, including the open one, so switching
   back to a connected conversation skips transcript replay. Preserve pending work and leave terminal sessions alone.
   Skip benchmarks. Plan: `plans/queue/recent-agent-views.md`.
@@ -101,8 +85,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   **More options** on the Agent tab of New session, a harmless non-launching control on the Command tab (not Cancel,
   since a stray Enter discards the draft), and **Refresh** in Settings → Containers (instead of falling onto a leftover
   container's Delete button or the next host's logout-setting button). Fix both places in one small standalone change
-  following the same safe-focus rule as the open launcher Settings-button TODO, without waiting for that entry's
-  custom-agent work. From plans `warn-sessions-end-at-logout` and `sandbox-setup-recovers`.
+  following the focus rule the launcher already uses for a Settings button that disappears (R-9BKQW, R-RW94D). From
+  plans `warn-sessions-end-at-logout` and `sandbox-setup-recovers`.
 
 - **Keep host setup and automatic Update warnings visible after the host row closes.** Any host setup or automatic
   Update that finishes with a warning — not only a refused logout-survival check — should leave a persistent,

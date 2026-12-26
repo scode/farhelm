@@ -12,7 +12,8 @@
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::launcher::TemplateFields;
 use farhelm_proto::ui_channel::{
-    Availability, Collection, CollectionChanges, CollectionState, KeyedEntry, SessionRow,
+    Availability, Collection, CollectionChanges, CollectionState, HelmMarker, KeyedEntry,
+    SessionRow,
 };
 use farhelm_proto::{
     LaunchEffort, LaunchEffortValue, LaunchHarness, LaunchPermission, SessionInfo,
@@ -521,41 +522,74 @@ fn turning_resumption_back_on_from_the_refusal_readies_restart_with(cx: &mut Tes
     assert!(restarts(&mut helm, cx).is_empty());
 }
 
-/// R-9BKQW: a deleted agent has no page to open, so the way back is to register it again, whichever way the session was
-/// launched. Specified, for an agent launch and for a command launch that names the agent: the agent is deleted while an
-/// edited Restart with is open; pressing Restart shows the reason with a button; the button opens Add custom agent with
-/// focus on Display name; Escape returns to Restart with, on the button, with the draft and the reason as they were.
-/// Nothing is sent.
-#[gpui::test]
-fn a_deleted_agents_refusal_leads_to_add_custom_agent(cx: &mut TestAppContext) {
+/// Both sources of the refusal (a catalog push and a restart reply) owe the same advice for the same launch.
+fn acme_deletion_cases() -> [(Value, &'static str); 2] {
     let command_launch = json!({
         "kind": "command", "command": "acme-code {farhelm_args}", "yolo": false,
         "agent": "custom", "custom_agent": "acme-code",
         "resume": "acme-code --resume {conversation} {farhelm_args}",
     });
-    for (launch, words) in [
+    [
         (
             acme_agent_launch(),
-            "This custom agent is no longer registered. Register it again to restart it",
+            "The custom agent with ID acme-code was deleted. To use Restart with…, register it again in Settings and turn on \"Supports session resumption\".",
         ),
         (
             command_launch,
-            "This custom agent was deleted. Register it again in Settings before restarting",
+            "The custom agent with ID acme-code was deleted. To use Restart with…, register it again in Settings.",
         ),
-    ] {
+    ]
+}
+
+/// Give each tab a real edit so only the registration stands between the draft and a restart.
+fn edited_acme(cx: &mut TestAppContext, launch: Value) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx) = window_with_acme(cx);
+    helm.push(a_runs_acme(launch, "resume"));
+    settle(cx);
+    assert!(restart_with(cx, "a"));
+    edit_draft(cx, |draft| match draft.tab {
+        super::draft::Tab::Agent => {
+            draft.choose_custom_model("fast-v2", None);
+        }
+        super::draft::Tab::Command => draft.edit_command("acme-code --fast {farhelm_args}".into()),
+    });
+    (helm, cx)
+}
+
+/// Check the destination as well as the button. A link to a retained registration would open the wrong page.
+fn open_add_acme(cx: &mut VisualTestContext) {
+    assert_eq!(
+        name_of(cx, FIX).as_deref(),
+        Some("Open Settings → Custom agents")
+    );
+    test_support::click(cx, FIX);
+    assert_eq!(
+        name_of(cx, "settings-heading").as_deref(),
+        Some("Add custom agent")
+    );
+    assert!(
+        focus_in(cx, "custom-agent-name"),
+        "focus is on {:?}",
+        focused_id(cx)
+    );
+    assert!(
+        crate::session_list::tests::texts_within(&test_support::frame(cx), "custom-agent-id")
+            .iter()
+            .any(|line| line.text == "acme-code"),
+        "the link carries the required ID"
+    );
+}
+
+/// R-9BKQW: a deleted agent has no page to open, so the way back is to register it again, whichever way the session was
+/// launched. Specified, for an agent launch and for a command launch that names the agent: the agent is deleted while an
+/// edited Restart with is open. Pressing Restart opens the way to Add custom agent with the required ID already
+/// filled in and focus on Display name. Escape returns directly to the button with the draft and reason as they were.
+/// Nothing is sent.
+#[gpui::test]
+fn a_deleted_agents_refusal_leads_to_add_custom_agent(cx: &mut TestAppContext) {
+    for (launch, words) in acme_deletion_cases() {
         let mut app = cx.new_app();
-        let (mut helm, cx) = window_with_acme(&mut app);
-        helm.push(a_runs_acme(launch, "resume"));
-        settle(cx);
-        assert!(restart_with(cx, "a"), "{words}");
-        edit_draft(cx, |draft| match draft.tab {
-            super::draft::Tab::Agent => {
-                draft.choose_custom_model("fast-v2", None);
-            }
-            super::draft::Tab::Command => {
-                draft.edit_command("acme-code --fast {farhelm_args}".into())
-            }
-        });
+        let (mut helm, cx) = edited_acme(&mut app, launch);
         helm.push(CollectionChanges {
             collection: Collection::CustomAgents,
             meta: test_support::meta(&[]),
@@ -573,23 +607,7 @@ fn a_deleted_agents_refusal_leads_to_add_custom_agent(cx: &mut TestAppContext) {
         );
         // Taken only now, because the draft also holds what is known of the agent's registration.
         let before = draft(cx);
-        assert_eq!(
-            name_of(cx, FIX).as_deref(),
-            Some("Open Settings → Custom agents"),
-            "{words}"
-        );
-
-        test_support::click(cx, FIX);
-        assert_eq!(
-            name_of(cx, "settings-heading").as_deref(),
-            Some("Add custom agent"),
-            "{words}"
-        );
-        assert!(
-            focus_in(cx, "custom-agent-name"),
-            "{words}: focus is on {:?}",
-            focused_id(cx)
-        );
+        open_add_acme(cx);
         keys(cx, "escape");
         assert_eq!(name_of(cx, "settings-heading"), None, "Settings closed");
         assert_eq!(focused_id(cx).as_deref(), Some(FIX), "{words}");
@@ -597,6 +615,270 @@ fn a_deleted_agents_refusal_leads_to_add_custom_agent(cx: &mut TestAppContext) {
         assert_eq!(draft(cx), before, "{words}");
         assert!(restarts(&mut helm, cx).is_empty(), "{words}");
     }
+}
+
+/// Keep the last usable registration through a failed refresh. The draft can still submit, but the helm
+/// may no longer find the agent when it handles the restart.
+fn retain_acme(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    let mut meta = test_support::meta(&["acme-code"]);
+    meta.availability = Availability::Unavailable {
+        error: "refresh failed".into(),
+    };
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta.clone(),
+        upsert: vec![],
+        remove: vec![],
+    });
+    settle(cx);
+    cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        let catalog = store.read(cx).collections();
+        assert_eq!(catalog.meta(Collection::CustomAgents), Some(&meta));
+        assert!(
+            catalog
+                .get::<farhelm_proto::custom_agents::CustomAgent>("acme-code")
+                .is_some()
+        );
+    });
+}
+
+/// Report deletion through the restart reply alone. A catalog removal would mask a lost marker.
+fn refuse_missing_acme(helm: &mut FakeHelm, cx: &mut VisualTestContext, id: u64) {
+    helm.reply_marked(
+        id,
+        404,
+        vec![HelmMarker::RestartRegistrationMissing],
+        Some(json!("registration not found")),
+    );
+    settle(cx);
+}
+
+/// A failed refresh retains the old entry and lets Restart go out. The helm can still find the registration
+/// missing. Both tabs need the same link and advice as for a local deletion. The row and header need the
+/// ID and the tab's own requirements too, since the launcher may wait behind a notice. Restoring the ID
+/// under Settings must lift the refusal, preserve the edit and leave a second Enter on Cancel.
+#[gpui::test]
+fn a_restart_refused_for_a_missing_registration_offers_the_same_fix(cx: &mut TestAppContext) {
+    for (launch, words) in acme_deletion_cases() {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = edited_acme(&mut app, launch);
+        retain_acme(&mut helm, cx);
+        let before = draft(cx);
+        let restart = pressed(&mut helm, cx);
+        let body = restart.body.unwrap();
+        let field = match before.tab {
+            super::draft::Tab::Agent => "with",
+            super::draft::Tab::Command => "with_command",
+        };
+        assert_eq!(body[field]["custom_agent"], json!("acme-code"), "{body}");
+        refuse_missing_acme(&mut helm, cx, restart.id);
+        assert_eq!(shown_refusal(cx), Some(format!("Restart error. {words}")));
+        assert_eq!(launch_help(cx).as_deref(), Some(words));
+        let expected = match before.tab {
+            super::draft::Tab::Agent => {
+                "Restart: Custom agent deleted. Restart with… requires \"Supports session resumption\" for ID acme-code"
+            }
+            super::draft::Tab::Command => {
+                "Restart: Custom agent deleted. Restart with… requires ID acme-code"
+            }
+        };
+        for line in ["session-header-outcome-a", "session-outcome-a"] {
+            assert_eq!(name_of(cx, line).as_deref(), Some(expected), "{line}");
+        }
+        open_add_acme(cx);
+        assert!(
+            test_support::drawn(cx, FIX),
+            "the retained entry did not clear the refusal"
+        );
+        helm.push(acme_registered(true));
+        settle(cx);
+        keys(cx, "escape");
+        assert_eq!(focused_id(cx).as_deref(), Some("launcher-cancel"));
+        assert_eq!(shown_refusal(cx), None);
+        assert!(!test_support::drawn(cx, FIX));
+        assert_eq!(draft(cx), before);
+        assert!(restarts(&mut helm, cx).is_empty());
+    }
+}
+
+/// The notice owes the user the error that sent the form there (R-G2CDR), even when they already fixed
+/// it from the session row. A subsequent failed refresh retains the restored entry, so both tabs
+/// must offer a working Restart on the first frame back.
+#[gpui::test]
+fn registering_again_while_restart_with_waits_behind_its_notice(cx: &mut TestAppContext) {
+    for (launch, _) in acme_deletion_cases() {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = edited_acme(&mut app, launch);
+        retain_acme(&mut helm, cx);
+        let ready = "Relaunch this session with these settings";
+        assert_eq!(launch_help(cx).as_deref(), Some(ready));
+        let sent = pressed(&mut helm, cx);
+        keys(cx, "x");
+        refuse_missing_acme(&mut helm, cx, sent.id);
+        assert!(!any_open(cx), "the refusal waits behind its notice");
+        let outcome = name_of(cx, "session-header-outcome-a").unwrap();
+        let words = outcome.strip_prefix("Restart: ").unwrap();
+        assert!(words.contains("acme-code"), "{words}");
+        helm.push(acme_registered(true));
+        settle(cx);
+        cx.update(|_, cx| {
+            let store = crate::session::current_store(cx).unwrap();
+            let catalog = store.read(cx).collections();
+            assert_eq!(
+                catalog.meta(Collection::CustomAgents),
+                Some(&acme_registered(true).meta)
+            );
+            assert!(
+                catalog
+                    .get::<farhelm_proto::custom_agents::CustomAgent>("acme-code")
+                    .is_some()
+            );
+        });
+        retain_acme(&mut helm, cx);
+        assert!(!any_open(cx));
+
+        test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+        assert_eq!(shown_refusal(cx), Some(format!("Restart error. {words}")));
+        assert!(
+            !test_support::drawn(cx, FIX),
+            "the ID is already registered"
+        );
+        assert_eq!(launch_help(cx).as_deref(), Some(ready));
+        let retry = pressed(&mut helm, cx);
+        assert_eq!(retry.body, sent.body);
+    }
+}
+
+/// Command checks the registration cached on the draft. Editing the resume command and pressing
+/// Restart again must keep the deletion in force. A competing host change temporarily takes precedence
+/// on a new press, just as it does in hover help.
+#[gpui::test]
+fn a_command_keeps_the_deletion_across_edits_and_reports_the_current_blocker(
+    cx: &mut TestAppContext,
+) {
+    let [_, (launch, words)] = acme_deletion_cases();
+    let (mut helm, cx) = edited_acme(cx, launch);
+    retain_acme(&mut helm, cx);
+    let sent = pressed(&mut helm, cx);
+    refuse_missing_acme(&mut helm, cx, sent.id);
+    click_in_body(cx, "launcher-resume-command");
+    assert!(focus_in(cx, "launcher-resume-command"));
+    keys(cx, "end");
+    cx.simulate_input(" --fast");
+    settle(cx);
+    let resume = draft(cx).command.resume;
+    assert!(resume.ends_with(" --fast"), "{resume}");
+    assert_eq!(launch_help(cx).as_deref(), Some(words));
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(shown_refusal(cx), Some(format!("Restart error. {words}")));
+    assert!(restarts(&mut helm, cx).is_empty());
+
+    cx.simulate_mouse_move(point(px(0.), px(0.)), None, Modifiers::none());
+    super::launch_tests::start_host_change(cx, super::launch_tests::HostChange::Remove);
+    let busy = "Wait for the host change to finish";
+    assert_eq!(launch_help(cx).as_deref(), Some(busy));
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(shown_refusal(cx), Some(format!("Restart error. {busy}")));
+    assert!(restarts(&mut helm, cx).is_empty());
+    assert_eq!(shown_refusal(cx), Some(format!("Restart error. {words}")));
+    helm.push(acme_registered(false));
+    settle(cx);
+    let retry = pressed(&mut helm, cx);
+    assert_eq!(retry.body.unwrap()["with_command"]["resume"], json!(resume));
+}
+
+/// A retained registration would keep the conversation required forever after the helm reported deletion.
+/// The field must go away, and editing another field or pressing Restart cannot make the stale entry usable.
+/// Once registered again the conversation must come back with the value the user typed.
+#[gpui::test]
+fn a_missing_registration_reply_lifts_the_conversation_requirement(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with_acme(cx);
+    helm.push(a_runs_acme(acme_agent_launch(), "not_captured"));
+    settle(cx);
+    assert!(restart_with(cx, "a"));
+    assert!(draft(cx).requires_conversation());
+    click_in_body(cx, "launcher-conversation");
+    assert!(super::view_tests::focused(
+        cx,
+        super::view_tests::Field::Conversation
+    ));
+    cx.simulate_input("conv-7");
+    settle(cx);
+    retain_acme(&mut helm, cx);
+    let sent = pressed(&mut helm, cx);
+    assert_eq!(sent.body.unwrap()["conversation"], json!("conv-7"));
+    refuse_missing_acme(&mut helm, cx, sent.id);
+
+    let help = launch_help(cx).expect("Restart explains the missing registration");
+    assert!(
+        help.contains("acme-code") && help.contains("Supports session resumption"),
+        "{help}"
+    );
+    assert_eq!(shown_refusal(cx), Some(format!("Restart error. {help}")));
+    assert_eq!(
+        name_of(cx, "launcher-custom-restart-blocked"),
+        Some(help.clone())
+    );
+    assert!(!test_support::drawn(cx, "launcher-conversation-row"));
+    assert!(test_support::drawn(cx, "launcher-wrapper-row"));
+    click_in_body(cx, "launcher-wrapper");
+    assert!(super::view_tests::focused(
+        cx,
+        super::view_tests::Field::Wrapper
+    ));
+    cx.simulate_input("env");
+    settle(cx);
+    assert_eq!(draft(cx).agent.wrapper, "env");
+    click_in_body(cx, "launcher-more-options");
+    assert!(
+        !test_support::drawn(cx, "launcher-wrapper-row"),
+        "More options can fold"
+    );
+    test_support::click(cx, "launcher-launch");
+    assert!(restarts(&mut helm, cx).is_empty());
+    assert_eq!(shown_refusal(cx), Some(format!("Restart error. {help}")));
+    assert!(!test_support::drawn(cx, "launcher-conversation-row"));
+
+    helm.push(acme_registered(true));
+    settle(cx);
+    assert_eq!(shown_refusal(cx), None);
+    assert!(test_support::drawn(cx, "launcher-conversation-row"));
+    assert_eq!(draft(cx).agent.wrapper, "env");
+    assert_eq!(draft(cx).active_conversation(), Some("conv-7"));
+    let retry = pressed(&mut helm, cx);
+    assert_eq!(retry.body.unwrap()["conversation"], json!("conv-7"));
+}
+
+/// A deletion pushed before the reply does not explain an unrelated 404, even if its text looks like one.
+/// Keep the actual failure and offer no registration fix until another press checks the draft.
+#[gpui::test]
+fn an_unmarked_restart_failure_keeps_its_own_words_after_deletion(cx: &mut TestAppContext) {
+    let (mut helm, cx) = edited_acme(cx, acme_agent_launch());
+    let restart = pressed(&mut helm, cx);
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: test_support::meta(&[]),
+        upsert: vec![],
+        remove: vec!["acme-code".into()],
+    });
+    helm.reply(
+        restart.id,
+        404,
+        Some(json!("the custom agent is no longer registered")),
+    );
+    settle(cx);
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Restart error. the custom agent is no longer registered")
+    );
+    assert!(!test_support::drawn(cx, FIX));
+    test_support::click(cx, "launcher-launch");
+    assert!(
+        test_support::drawn(cx, FIX),
+        "the catalog confirmed deletion"
+    );
+    assert!(restarts(&mut helm, cx).is_empty());
 }
 
 /// The Command tab checks the registration cached on the draft. A push restoring it must redirect focus to Cancel
@@ -678,6 +960,75 @@ fn restoring_a_commands_agent_under_settings_returns_to_cancel(cx: &mut TestAppC
             Some("launcher-cancel"),
             "{timing:?}"
         );
+        assert!(restarts(&mut helm, cx).is_empty());
+    }
+}
+
+/// A session can supply text that a local registration would never accept. The menu must still open for Command
+/// launches after deletion, and only Agent launches need the switch. Their status, hover and alert must all spell
+/// out the ID, even with More options and the alert visible together.
+#[gpui::test]
+fn a_deleted_agents_id_is_escaped_everywhere_restart_with_explains_it(cx: &mut TestAppContext) {
+    check_unusable_deleted_id(cx, "old\u{202e}id", "old<U+202E>id");
+}
+
+/// A word Farhelm reserved after the session was saved has a valid shape, but Save would refuse it. Offering Add
+/// for it would send the user to a form that cannot help.
+#[gpui::test]
+fn a_reserved_deleted_id_offers_no_settings_button(cx: &mut TestAppContext) {
+    check_unusable_deleted_id(cx, "cursor", "cursor");
+}
+
+/// Restart with on both tabs names `id` as `shown`, says that it can't be registered again and offers no setting.
+fn check_unusable_deleted_id(cx: &mut TestAppContext, id: &str, shown: &str) {
+    let mut agent = acme_agent_launch();
+    agent["selection"]["custom_agent"] = json!(id);
+    let command = json!({
+        "kind": "command", "command": "acme-code {farhelm_args}", "yolo": false,
+        "agent": "custom", "custom_agent": id,
+        "resume": "acme-code --resume {conversation} {farhelm_args}",
+    });
+    for (launch, needs_switch) in [(agent, true), (command, false)] {
+        let mut app = cx.new_app();
+        // The Agent editor has to open before the catalog confirms deletion. A Command launch can open afterwards.
+        let availability = if needs_switch {
+            Availability::Unavailable {
+                error: "unread".into(),
+            }
+        } else {
+            Availability::Available
+        };
+        let (mut helm, cx) = window_on(
+            &mut app,
+            Some("a"),
+            fixture_hosts(&[0, 4, 8, 10]),
+            vec![empty_custom_catalog(availability)],
+        );
+        helm.push(a_runs_acme(launch, "resume"));
+        settle(cx);
+        assert_eq!(cx.update(|_, cx| restart_with_unavailable("a", cx)), None);
+        assert!(restart_with(cx, "a"));
+        if needs_switch {
+            helm.push(CollectionChanges {
+                collection: Collection::CustomAgents,
+                meta: test_support::meta(&[]),
+                upsert: vec![],
+                remove: vec![],
+            });
+            settle(cx);
+        }
+        let help = launch_help(cx).expect("Restart explains the missing registration");
+        assert!(help.contains(shown), "{help}");
+        assert_eq!(help.contains(id), id == shown);
+        assert_eq!(help.contains("Supports session resumption"), needs_switch);
+        assert!(help.contains("can't register this ID again"), "{help}");
+        test_support::click(cx, "launcher-launch");
+        // Adding an agent in Settings cannot bring this ID back, so the refusal must not offer it.
+        assert!(!test_support::drawn(cx, FIX));
+        assert_eq!(shown_refusal(cx), Some(format!("Restart error. {help}")));
+        if needs_switch {
+            assert_eq!(name_of(cx, "launcher-custom-restart-blocked"), Some(help));
+        }
         assert!(restarts(&mut helm, cx).is_empty());
     }
 }

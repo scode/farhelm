@@ -14,7 +14,8 @@ what custom integrations are written against.
 **Registration**
 
 - R-X0YPF: Settings → **Custom agents** registers a user program for every host and environment of this helm, with an
-  ID, a display name, one executable and switches for resumption and reporting.
+  ID, a display name, one executable and switches for resumption and reporting. **Supports session resumption** starts
+  unchecked. Its permanent help explains why Agent tab sessions need it to restart and Command tab sessions don't.
 - R-8TTK1: A custom agent ID is lowercase letters or digits with internal hyphens, at most 32 characters, not a built-in
   harness name or reserved word, and never changes; one saved before its word became built-in is the exception in
   detail.
@@ -31,7 +32,8 @@ what custom integrations are written against.
   supplies the YOLO answer for its command in the app and the CLI.
 - R-ZKT83: A template that declares Custom cannot save an explicit No as its YOLO answer.
 - R-H4WEE: Existing launches keep their commands and capabilities when a registration changes; Restart with recompiles
-  using the current registration.
+  using the current registration. For a deleted registration it names the exact required ID, escaped per R-07RYQ, and
+  explains that Agent tab sessions require **Supports session resumption**.
 - R-RJFDG: The session list shows a custom agent's current display name, falling back to the saved ID when the
   registration is deleted.
 
@@ -60,7 +62,9 @@ what custom integrations are written against.
 ### R-X0YPF: Registering a custom agent
 
 Each registration has a stable ID, an editable display name, one executable name or path, and separate switches for
-session resumption and for reporting.
+session resumption and for reporting. Only the user turns on **Supports session resumption**, even when adding a deleted
+registration back. The help beside it always explains that sessions started from the Agent tab require it to restart and
+that Command tab sessions use their own resume command.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::creating_and_deleting_a_custom_agent_follows_the_catalog,
@@ -115,7 +119,14 @@ enforced_by: review
 
 ### R-H4WEE: Registration changes and existing launches
 
-enforced_by: review
+Wherever Restart with… explains a deleted registration, including in the Restart menu, it names the exact ID the session
+needs, escaped per R-07RYQ. For sessions started from the Agent tab it explains that **Supports session resumption**
+must be on. Command tab sessions still need the registration they declared, but use their own resume command regardless
+of that switch (R-XR5J9).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_deleted_agents_id_is_escaped_everywhere_restart_with_explains_it,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_deleted_agents_restart_menu_names_the_escaped_id, review
 
 ### R-RJFDG: The name in the session list
 

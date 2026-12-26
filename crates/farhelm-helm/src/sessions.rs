@@ -56,6 +56,7 @@
 //! also serve the agent relay, whose caller supplies its own ownership.
 
 use crate::approvals::LaunchWaits;
+use crate::custom_agents::missing_agent;
 use crate::manager;
 use crate::workspace_trust::{
     TrustDestination, TrustResolvedLaunch, configured_launch_workspace_trust,
@@ -2939,10 +2940,11 @@ async fn create_mode(
                 .to_string(),
         )),
         (Some(selection), None) => {
-            resolve_registered_launch(store, LaunchRequest::Agent { selection }).await
+            resolve_registered_launch(store, LaunchRequest::Agent { selection }, missing_agent)
+                .await
         }
         (None, Some(command)) => {
-            resolve_registered_launch(store, LaunchRequest::Command(command)).await
+            resolve_registered_launch(store, LaunchRequest::Command(command), missing_agent).await
         }
     }
 }
@@ -2950,13 +2952,24 @@ async fn create_mode(
 /// Resolve what a caller asked to launch into the launch a supervisor
 /// runs: an agent type and its choices composed by this helm's catalog
 /// (`launches::compile`), or a command launch checked by the
-/// command-launch rules of `CONTRACT/session-creation.md`. Both refusals are the caller's to fix, so both are
-/// `InvalidRequest`. Incoming workspace trust is retained on the wire only
+/// command-launch rules of `CONTRACT/session-creation.md`. Invalid choices and malformed commands give
+/// `InvalidRequest`. A missing custom agent gives `NotFound`. Incoming workspace trust is retained on the wire only
 /// for compatibility; the destination-aware composition phase supplies it
 /// from Settings after this local validation succeeds.
 pub(crate) fn resolve_launch_request(
     request: LaunchRequest,
     custom: Option<&farhelm_proto::custom_agents::CustomAgent>,
+) -> anyhow::Result<SessionLaunch> {
+    resolve_launch_or(request, custom, missing_agent)
+}
+
+/// Only the checks that need a registration may report its absence. In
+/// particular a malformed command still gets its own validation error even
+/// if its registration is gone. Restart with… needs to tell these apart.
+fn resolve_launch_or(
+    request: LaunchRequest,
+    custom: Option<&farhelm_proto::custom_agents::CustomAgent>,
+    missing: fn() -> anyhow::Error,
 ) -> anyhow::Result<SessionLaunch> {
     match request {
         LaunchRequest::Agent { mut selection } => {
@@ -2972,11 +2985,8 @@ pub(crate) fn resolve_launch_request(
                 if selection.custom_agent.is_none() {
                     return Err(invalid_request("select a registered custom agent".into()));
                 }
-                crate::launches::compile_custom(
-                    selection,
-                    custom.ok_or_else(crate::custom_agents::missing_agent)?,
-                )
-                .map_err(invalid_request)
+                crate::launches::compile_custom(selection, custom.ok_or_else(missing)?)
+                    .map_err(invalid_request)
             } else {
                 crate::launches::compile(selection).map_err(invalid_request)
             }
@@ -2991,7 +3001,7 @@ pub(crate) fn resolve_launch_request(
             if let Some(id) = &command.custom_agent
                 && !custom.is_some_and(|agent| &agent.id == id)
             {
-                return Err(crate::custom_agents::missing_agent());
+                return Err(missing());
             }
             Ok(SessionLaunch::Command(command))
         }
@@ -3006,6 +3016,7 @@ pub(crate) fn resolve_launch_request(
 async fn resolve_registered_launch(
     store: &store::HelmStore,
     request: LaunchRequest,
+    missing: fn() -> anyhow::Error,
 ) -> anyhow::Result<(SessionLaunch, Option<crate::custom_agents::Registration>)> {
     let id = match &request {
         LaunchRequest::Agent { selection } => selection.custom_agent.as_deref(),
@@ -3015,7 +3026,11 @@ async fn resolve_registered_launch(
         Some(id) => store.custom_agent(id).await?,
         None => None,
     };
-    let launch = resolve_launch_request(request, registered.as_ref().map(|found| &found.agent))?;
+    let launch = resolve_launch_or(
+        request,
+        registered.as_ref().map(|found| &found.agent),
+        missing,
+    )?;
     Ok((launch, registered.map(|found| found.registration)))
 }
 
@@ -3711,6 +3726,14 @@ pub(crate) async fn restart_session(
         .await
         {
             Ok((claim, session)) => session_reply(&claim.entry_uuid, session),
+            Err(e) if e.is::<RestartRegistrationMissing>() => {
+                let mut response = http_error(missing_agent());
+                let (name, value) = HelmMarker::RestartRegistrationMissing.header();
+                response
+                    .headers_mut()
+                    .insert(name, HeaderValue::from_static(value));
+                response
+            }
             Err(e) => http_error(e),
         }
     })
@@ -3758,6 +3781,12 @@ struct RestartTarget<'a> {
     expected_incarnation: Option<u64>,
 }
 
+/// Only a local catalog miss on the edit warrants the Add custom agent
+/// offer. A supervisor can send the same status and words (R-YFS7C).
+#[derive(Debug, thiserror::Error)]
+#[error("missing custom agent registration for Restart with…")]
+struct RestartRegistrationMissing;
+
 /// Resolve a restart's optional edit and selector before the typed dispatch tail.
 ///
 /// Only the client supplies the selector. Agent and plain restarts continue
@@ -3787,7 +3816,11 @@ async fn resolve_and_restart_session(
     // Restart with records no launch history or remembered settings, so the
     // registration the edit was compiled from is not needed past this point.
     let with = match with {
-        Some(request) => Some(resolve_registered_launch(&state.store, request).await?.0),
+        Some(request) => Some(
+            resolve_registered_launch(&state.store, request, || RestartRegistrationMissing.into())
+                .await?
+                .0,
+        ),
         None => None,
     };
     if let Some(value) = conversation.as_ref() {

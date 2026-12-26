@@ -66,7 +66,10 @@ error rule and its full list of best-effort exceptions are in the global part.
   the dialog underneath keeps its draft. When Settings closes, the launcher and Add host bring those messages up to date
   (limits in detail). If a pushed change while Settings is open, closing it or the subsequent account read removes a
   launcher Settings button that holds focus or would receive it back, focus goes to Open Settings → Recipes in New
-  sandbox and Cancel elsewhere. Other messages may name a setting in words only.
+  sandbox and Cancel elsewhere. For a deleted custom agent whose ID can be registered again, Restart with… fills in the
+  required ID on an empty Add custom agent form without marking it edited, overwriting a draft or checking **Supports
+  session resumption**. Focus starts on **Display name**. Typing a name keeps the ID. Clearing the form also counts as
+  no edit. Other messages may name a setting in words only.
 - R-JAXZF: When Settings closes, focus returns to where it was before Settings opened (R-DK175), if that is still
   available.
 
@@ -340,10 +343,16 @@ review
 
 The messages: the launcher's refusal after Launch for a missing Tensorlake API key or SSH key, or for a recipe whose
 sandbox size is invalid, whose disk is too small for its snapshot or whose setup details are unavailable; Restart with's
-refusal after Restart for a custom agent that was deleted or no longer supports resumption; New sandbox's setup line,
-while a key is missing (R-DHHS2); Add host's line about a missing Tensorlake API key (R-Y8MF7); a changed host identity,
-where the SSH destination can be edited; a failed What's new opt-out; and a failed "don't ask again" for host setup or
-removal, when it is reported in a window notice. In the Restart menu, only lost resumption has the entry (R-3TSBX).
+refusal after Restart for a custom agent that was deleted (unless Farhelm can't register its ID again) or no longer
+supports resumption; New sandbox's setup line, while a key is missing (R-DHHS2); Add host's line about a missing
+Tensorlake API key (R-Y8MF7); a changed host identity, where the SSH destination can be edited; a failed What's new
+opt-out; and a failed "don't ask again" for host setup or removal, when it is reported in a window notice. In the
+Restart menu, only lost resumption has the entry (R-3TSBX).
+
+For a deleted registration, the button opens **Add custom agent** with focus on **Display name**. It fills in the
+session's required ID only on an empty form, preserving any existing draft. Typing a display name leaves that ID alone.
+Opening the page saves nothing and leaves **Supports session resumption** unchecked. The supplied ID alone counts as no
+edit, as does clearing the form. Neither shows an edited dot or prompts on close.
 
 The refusal about unavailable setup details goes away without a recheck, and the next Launch gives it again if it still
 holds; a launcher waiting behind its notice keeps it (R-G2CDR). Other settings keep their own rules: the checkout folder

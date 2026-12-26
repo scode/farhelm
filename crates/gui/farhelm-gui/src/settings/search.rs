@@ -55,7 +55,7 @@ pub(super) enum Target {
     TensorlakeAsk,
     /// Create SSH key. Only a [`super::Link`] goes there; searching does not list it.
     TensorlakeSshKey,
-    /// The shown registered agent's "Supports session resumption". Only a [`super::Link`] goes there.
+    /// Search and restart links share the shown custom agent editor's resumption checkbox.
     CustomAgentResumption,
     /// The shown custom agent page's Display name. Only a [`super::Link`] goes there.
     CustomAgentName,
@@ -670,12 +670,7 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                     Target::Transfer(transfer::Control::Import),
                 ),
             ]),
-            Section::AddCustomAgent => entries.push(add(
-                "custom-agent-command",
-                "Command",
-                &[super::custom_agents::COMMAND_HELP],
-                Target::Top,
-            )),
+            Section::AddCustomAgent => entries.extend(custom_agent_entries(None)),
             Section::CustomAgent(_) => {}
         }
         if choices_last {
@@ -684,6 +679,34 @@ fn catalog(platform: Platform) -> Vec<Entry> {
     }
     entries.retain(|entry| entry.target != Target::Tunnels || terminal::shown_on(platform));
     entries
+}
+
+/// Keep the searchable controls in drawing order on both Add and saved registrations. The
+/// agent's name and ID narrow either result. Only Command indexes the registered executable.
+fn custom_agent_entries(agent: Option<&CustomAgent>) -> [Entry; 2] {
+    let section = agent.map_or(Section::AddCustomAgent, |agent| {
+        Section::CustomAgent(agent.id.clone())
+    });
+    let mut command = Entry::new(
+        section.clone(),
+        "custom-agent-command",
+        "Command",
+        [super::custom_agents::COMMAND_HELP],
+        Target::Top,
+    );
+    let mut resumption = Entry::new(
+        section,
+        "custom-agent-resumption",
+        "Supports session resumption",
+        [super::custom_agents::RESUME_HELP],
+        Target::CustomAgentResumption,
+    );
+    if let Some(agent) = agent {
+        resumption.registration_words = vec![agent.display_name.clone(), agent.id.clone()];
+        command.registration_words = resumption.registration_words.clone();
+        command.registration_words.push(agent.command.clone());
+    }
+    [command, resumption]
 }
 
 fn key_entry(section: Section, place: tensorlake_key::Place) -> Entry {
@@ -818,19 +841,7 @@ impl Search {
         let mut entries = Vec::new();
         if let Some(store) = session::current_store(cx) {
             for agent in store.read(cx).collections().ordered::<CustomAgent>() {
-                let mut entry = Entry::new(
-                    Section::CustomAgent(agent.id.clone()),
-                    "custom-agent-command",
-                    "Command",
-                    [super::custom_agents::COMMAND_HELP],
-                    Target::Top,
-                );
-                entry.registration_words = vec![
-                    agent.display_name.clone(),
-                    agent.id.clone(),
-                    agent.command.clone(),
-                ];
-                entries.push(entry);
+                entries.extend(custom_agent_entries(Some(agent)));
             }
         }
         let end = self

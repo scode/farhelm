@@ -37,8 +37,8 @@ pub(crate) enum Link {
     TensorlakeSshKey,
     /// "Supports session resumption" on the page of the registered agent with this ID.
     CustomAgentResumption(String),
-    /// Display name on Add custom agent, to register an agent again.
-    AddCustomAgent,
+    /// Display name on Add custom agent, with the raw ID the session needs to restart.
+    AddCustomAgent(String),
     /// The Edit button of the recipe with this name (its name, never its label: R-MGEX3). Edit is where both a sandbox
     /// size and a disk are changed, and a stray press of it bills nothing, unlike Rebuild snapshot beside it.
     Recipe(String),
@@ -67,7 +67,7 @@ impl Link {
                 Section::CustomAgent(id.clone()),
                 Target::CustomAgentResumption,
             ),
-            Link::AddCustomAgent => (Section::AddCustomAgent, Target::CustomAgentName),
+            Link::AddCustomAgent(_) => (Section::AddCustomAgent, Target::CustomAgentName),
             // The page itself is told which recipe ([`Self::open`]), since a target is `Copy`.
             Link::Recipe(_) => (Section::Recipes, Target::LinkedRecipe),
         }
@@ -101,6 +101,9 @@ impl Link {
         dialog.update(cx, |dialog, cx| {
             if let Link::Recipe(name) = self {
                 dialog.link_recipe(name, cx);
+            }
+            if let Link::AddCustomAgent(id) = self {
+                dialog.prefill_add_custom_agent(id, window, cx);
             }
             dialog.focus_or_wait(target, mark, window, cx);
         });

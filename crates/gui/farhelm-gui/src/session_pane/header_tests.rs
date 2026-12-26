@@ -2190,7 +2190,7 @@ fn only_lost_resumption_adds_a_setting_to_restarts_menu(cx: &mut TestAppContext)
             "deleted",
             acme_session(),
             None,
-            "This custom agent is no longer registered.",
+            "The custom agent with ID acme-code was deleted.",
             false,
         ),
         (
@@ -2230,6 +2230,48 @@ fn only_lost_resumption_adds_a_setting_to_restarts_menu(cx: &mut TestAppContext)
         assert!(!drawn(cx, REPLACE_SETTING), "{name}");
         assert_eq!(pending(&mut fake), [], "{name}");
     }
+}
+
+/// A deleted Agent registration keeps the editor closed, so the menu itself must say which ID and capability
+/// to restore. A malformed ID from a session must not reorder the instructions, on screen or in spoken help.
+#[gpui::test]
+fn a_deleted_agents_restart_menu_names_the_escaped_id(cx: &mut TestAppContext) {
+    let mut row = acme_session();
+    row.value["launch"]["selection"]["custom_agent"] = json!("old\u{202e}id");
+    let mut snapshot = snapshot_of(vec![row], false);
+    snapshot.push(acme_listed(None));
+    let (_fake, cx) = open_main(cx, snapshot);
+    test_support::click(cx, RESTART_CARET);
+    let item = "session-header-restart-options-with";
+    let reason = hover(cx, item).expect("the disabled menu item explains the refusal");
+    assert!(reason.contains("old<U+202E>id"), "{reason}");
+    assert!(reason.contains("Supports session resumption"));
+    assert_eq!(
+        label_of(cx, "restart-with-menu-reason"),
+        Some(reason.clone())
+    );
+    assert_eq!(
+        test_support::spoken_description(cx, "Restart with…"),
+        Some(reason)
+    );
+    assert!(!drawn(cx, RESTART_SETTING));
+}
+
+/// An upgrade can reserve a formerly valid ID. Deleting the registration after that leaves no way to
+/// add it back, even though a plain Restart can still use the saved launch.
+#[gpui::test]
+fn a_reserved_restart_id_does_not_suggest_registering_it_again(cx: &mut TestAppContext) {
+    let mut row = acme_session();
+    row.value["launch"]["selection"]["custom_agent"] = json!("grok-build");
+    let mut snapshot = snapshot_of(vec![row], false);
+    snapshot.push(acme_listed(None));
+    let (_fake, cx) = open_main(cx, snapshot);
+    test_support::click(cx, RESTART_CARET);
+    let reason = hover(cx, "session-header-restart-options-with").unwrap();
+    assert!(reason.contains("grok-build"), "{reason}");
+    assert!(reason.contains("can't register this ID again"), "{reason}");
+    assert!(reason.contains("Supports session resumption"), "{reason}");
+    assert!(reason.contains("If Restart is available"), "{reason}");
 }
 
 /// R-3TSBX, R-TB8SP, R-9BKQW: the entry is the menu's last one, so every key that means "last" has to reach it, or a

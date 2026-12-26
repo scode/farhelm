@@ -351,6 +351,173 @@ pub(super) fn heading(cx: &mut VisualTestContext) -> Option<String> {
 
 // ---- Opening, the sections, and focus ------------------------------------------------------------------------------
 
+/// Exercise the same link as a restart refusal, with a catalog that can receive the new registration before Save
+/// answers. A different existing agent lets us check that Add is still available after the page changes.
+fn add_from_restart<'a>(
+    cx: &'a mut TestAppContext,
+    id: &str,
+) -> (FakeHelm, &'a mut VisualTestContext) {
+    let (helm, cx, gear) = open_rail_with_example_code(cx);
+    cx.update(|window, cx| {
+        super::Link::AddCustomAgent(id.into())
+            .open(&gear, &Mark::take(cx), window, cx)
+            .expect("the link opens Settings");
+    });
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Add custom agent"));
+    (helm, cx)
+}
+
+/// Read the actual input values the Save action would use, including the ID before any edit.
+fn add_draft(cx: &mut VisualTestContext) -> CustomAgent {
+    cx.update(|_, cx| {
+        let dialog = layers::last_opened::<super::SettingsDialog>(cx).unwrap();
+        let dialog = dialog.read(cx);
+        assert_eq!(dialog.shown, Section::AddCustomAgent);
+        dialog.custom_editor().unwrap().read(cx).edit_revision(cx).0
+    })
+}
+
+/// A caption's dot has no accessible node. Look for the six-pixel marker in the strip immediately above the
+/// input, bounded by the shared label height and gap. The positive case checks that a real edit paints it there.
+fn id_dot(cx: &mut VisualTestContext) -> bool {
+    test_support::redraw(cx);
+    let field = bounds(cx, "custom-agent-id");
+    let label_bottom = field.top() - px(super::choices::LABEL_GAP);
+    let label_top = label_bottom - px(super::choices::LABEL_LINE_HEIGHT);
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        test_support::painted_boxes(window).iter().any(|painted| {
+            let rect = painted.bounds;
+            rect.size == size(px(6.), px(6.)).scale(scale)
+                && rect.top() >= label_top.scale(scale)
+                && rect.bottom() <= label_bottom.scale(scale)
+                && rect.left() >= field.left().scale(scale)
+                && rect.right() <= field.right().scale(scale)
+        })
+    })
+}
+
+/// An untouched or empty Add page has no work for Save, Discard or the close question. Check the section mark
+/// through its accessible label and the ID marker independently, since the field has its own comparison.
+fn assert_clean_add(cx: &mut VisualTestContext) {
+    assert_eq!(
+        label(cx, section_button(Section::AddCustomAgent)).as_deref(),
+        Some("+ Add custom agent")
+    );
+    assert!(!id_dot(cx));
+    let nodes = frame(cx);
+    for id in [
+        "custom-agent-save-add-custom-agent",
+        "custom-agent-discard-add-custom-agent",
+    ] {
+        assert!(
+            nodes
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(id))
+                .unwrap()
+                .disabled,
+            "{id}"
+        );
+    }
+}
+
+/// Following the link is navigation. Neither accepting the suggested ID nor clearing the form should ask to
+/// save changes, and neither should opt the program into a resume flag it might not support.
+#[gpui::test]
+fn a_restart_id_and_an_empty_add_form_both_close_without_a_question(cx: &mut TestAppContext) {
+    for clear in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = add_from_restart(&mut app, "original-id");
+        assert_eq!(add_draft(cx).id, "original-id");
+        assert_eq!(switch_on(cx, "custom-agent-resumption"), Some(false));
+        if clear {
+            fill(cx, "custom-agent-id", "");
+            assert_eq!(add_draft(cx).id, "");
+        }
+        assert_clean_add(cx);
+        keys(cx, "escape");
+        assert!(!any_open(cx));
+        assert!(sent(&mut helm).is_empty());
+    }
+}
+
+/// An untrusted session value must neither reorder the input nor become a different ID when the input strips
+/// line breaks. A word Farhelm reserved since could never be saved. Opening Add with any of them should leave
+/// ordinary ID generation intact.
+#[gpui::test]
+fn an_unusable_restart_id_leaves_add_blank(cx: &mut TestAppContext) {
+    for id in ["old\u{202e}id", "acme\n-code", "cursor"] {
+        let mut app = cx.new_app();
+        let (_helm, cx) = add_from_restart(&mut app, id);
+        assert_eq!(add_draft(cx).id, "", "{id:?}");
+        assert_clean_add(cx);
+        fill(cx, "custom-agent-name", "Another Agent");
+        assert_eq!(add_draft(cx).id, "another-agent");
+    }
+}
+
+/// A display name could generate a perfectly valid ID that still cannot restart this session. Discard must keep
+/// the suggestion independent of the name. Once saved, the next Add must suggest its own ID again.
+#[gpui::test]
+fn discard_keeps_the_restart_id_and_save_releases_it(cx: &mut TestAppContext) {
+    let (mut helm, cx) = add_from_restart(cx, "original-id");
+    assert_eq!(add_draft(cx).id, "original-id");
+    fill(cx, "custom-agent-id", "replacement");
+    assert!(id_dot(cx));
+    click(cx, "custom-agent-discard-add-custom-agent");
+    assert_eq!(add_draft(cx).id, "original-id");
+    assert_clean_add(cx);
+    fill(cx, "custom-agent-name", "Other Name");
+    assert_eq!(add_draft(cx).id, "original-id");
+    assert!(!id_dot(cx));
+    fill(cx, "custom-agent-command", "my-agent");
+    click(cx, "custom-agent-save-add-custom-agent");
+    let (create, body) = one_command(&mut helm, Method::Post, "/api/custom-agents");
+    assert_eq!(body["id"], "original-id");
+    assert_eq!(body["supports_resumption"], false);
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta(&["example-code", "original-id"]),
+        upsert: vec![KeyedEntry {
+            key: "original-id".into(),
+            value: body.clone(),
+        }],
+        remove: vec![],
+    });
+    helm.reply(create, 201, Some(body));
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Other Name"));
+    click_section(cx, Section::AddCustomAgent);
+    assert_eq!(add_draft(cx).id, "");
+    fill(cx, "custom-agent-name", "Another Agent");
+    assert_eq!(add_draft(cx).id, "another-agent");
+}
+
+/// A clean prefill and a dirty draft with an empty ID are both occupied. Exercise the guard directly because
+/// opening another link ordinarily creates a new Settings dialog.
+#[gpui::test]
+fn a_restart_link_never_overwrites_an_add_draft(cx: &mut TestAppContext) {
+    let (_helm, cx) = add_from_restart(cx, "original-id");
+    for dirty in [false, true] {
+        if dirty {
+            fill(cx, "custom-agent-id", "");
+            fill(cx, "custom-agent-command", "my-agent");
+        }
+        let before = add_draft(cx);
+        assert_eq!(before.id, if dirty { "" } else { "original-id" });
+        assert_eq!(before.command, if dirty { "my-agent" } else { "" });
+        cx.update(|window, cx| {
+            let dialog = layers::last_opened::<super::SettingsDialog>(cx).unwrap();
+            dialog.update(cx, |dialog, cx| {
+                dialog.prefill_add_custom_agent("different-id", window, cx)
+            });
+        });
+        settle(cx);
+        assert_eq!(add_draft(cx), before);
+    }
+}
+
 /// The catalog owns navigation even when it is empty. An external delete before a PUT settles takes the user
 /// back to Add while retaining the draft and its receipt. A confirmed Delete retires the draft.
 /// Delete asks the shared inline question, frozen on the registration's name and ID and starting on Cancel, since a

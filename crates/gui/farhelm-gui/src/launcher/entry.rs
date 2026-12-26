@@ -59,7 +59,7 @@ use super::launch;
 use super::view::yolo_question::{self, GuardedAction, replace_owner};
 use super::view::{Launcher, Note, Shown, open, open_noted};
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::offers::HostKind;
 use crate::prompt;
 use crate::session_list::restart;
@@ -411,7 +411,8 @@ pub(crate) fn restart_with_setting(session: &str, cx: &App) -> Option<Link> {
         .filter(|link| matches!(link, Link::CustomAgentResumption(_)))
 }
 
-/// The ID of the custom agent an agent launch runs.
+/// Only Agent launches depend on the registration for resumption. A Command launch has its own resume command
+/// and can still open the editor to repair a deleted declaration (R-GAJC1).
 fn custom_agent(row: &SessionRow) -> Option<&str> {
     row.info
         .launch
@@ -426,11 +427,17 @@ fn restart_with_reason_from_catalog(
     collections: &Collections,
 ) -> Option<HostSentence> {
     restart_with_reason(row).or_else(|| {
-        let registration = CustomRegistration::read(collections, custom_agent(row)?);
+        let id = custom_agent(row)?;
+        let registration = CustomRegistration::read(collections, id);
         if registration.is_unread() {
             return None;
         }
-        registration.restart_refusal().map(restart_with_menu_reason)
+        Some(
+            match registration.restart_refusal(id, "restart-with-menu-reason")? {
+                Line::App(words) => restart_with_menu_reason(&words),
+                Line::Sentence(sentence) => sentence,
+            },
+        )
     })
 }
 

@@ -10206,6 +10206,76 @@ async fn restart_with_a_command_launch_forwards_it_and_refuses_bad_shapes() {
     peer.await.unwrap();
 }
 
+/// A registration can disappear after the launcher checks it. Both tabs need
+/// the Add custom agent offer in that case. A supervisor returning the same
+/// 404 and even the same words must never be able to trigger it.
+#[farhelm_testtrace::test]
+async fn restart_with_marks_only_a_missing_custom_registration() {
+    use axum::http::StatusCode;
+    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+    use farhelm_proto::{ControlMsg, ErrorKind};
+    use serde_json::json;
+
+    let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+    let peer = tokio::spawn(async move {
+        let (r, w) = tokio::io::split(peer_side);
+        let mut reader = FrameReader::new(r);
+        let mut writer = FrameWriter::new(w);
+        handshake(&mut reader, &mut writer, "supervisor")
+            .await
+            .unwrap();
+        // Only the last request should get this far.
+        let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+        let ControlMsg::RestartSession {
+            req_id,
+            with: Some(launch),
+            ..
+        } = request
+        else {
+            panic!("expected RestartSession, got {request:?}");
+        };
+        assert_eq!(launch.display_command(), "other-agent");
+        writer
+            .write_control(&ControlMsg::Error {
+                req_id,
+                kind: ErrorKind::NotFound,
+                message: crate::custom_agents::missing_agent().to_string(),
+                create_unaccepted: false,
+            })
+            .await
+            .unwrap();
+    });
+    let harness = rest_harness::spliced_helm(client_side).await;
+    let uri = harness.local_session_uri("/api/sessions/sess-1/restart");
+    let (name, value) = farhelm_proto::ui_channel::HelmMarker::RestartRegistrationMissing.header();
+    assert!(
+        harness
+            .store
+            .custom_agent("acme-code")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    for edit in [
+        json!({"with": {"harness": "custom", "custom_agent": "acme-code"}}),
+        json!({"with_command": {
+            "agent": "custom", "custom_agent": "acme-code", "yolo": true,
+            "command": "acme {farhelm_args}", "resume": "acme {conversation} {farhelm_args}"
+        }}),
+    ] {
+        let (status, headers, body) = post_json(&harness, &uri, edit).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body, crate::custom_agents::missing_agent().to_string());
+        assert_eq!(headers[name], value);
+    }
+    let other = json!({"with_command": {"command": "other-agent", "yolo": false}});
+    let (status, headers, body) = post_json(&harness, &uri, other).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body, crate::custom_agents::missing_agent().to_string());
+    assert!(!headers.contains_key(name));
+    peer.await.unwrap();
+}
+
 /// Spec: a create or replace-with body still carrying a field launch kinds
 /// retired (`invocation`, `agent_kind`, `resume_template`) is refused with
 /// a 400 naming that field and what replaced it, before anything is sent
