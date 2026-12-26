@@ -154,7 +154,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   suspension, post-Stop recovery and the neutral deadline notice.
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
   Errors pin the snapshot's failed run across Stop/Delete/Replace (even with confirmations skipped), and a run or
-  ended-state change requires a fresh action or bulk answer (accepted same-text bulk re-arming gap in detail).
+  ended-state change requires a fresh action or bulk answer (accepted same-text bulk re-arming gap in detail). When a
+  direct Error counts as ended, Delete and Replace say the agent failed without claiming it ended, may still run or
+  never started.
 - R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the Replace-with request, marked as
   copied from the source (R-2ET33), with the original host incarnation, the Delete guard and a Guarded permission
   selection.
@@ -525,11 +527,11 @@ A directly integrated agent's Error can still mean a live process (R-NDD3T, R-N0
 agent ended (`agent_ended`). Until then, Stop, session Delete and Replace (including Replace with) carry the failed run
 from that same snapshot. Refuse before teardown and require a fresh action if the run has changed or cannot be
 identified, even when the new run shows the same Error. Once the row shows the agent ended, they take the ended-agent
-guards and carry no run, Delete and Replace word it as an agent that failed and ended (not one that may still run or
-never started), and a tabless row's Delete from the row menu needs no question, as for any ended session (the header
-Delete still asks, R-PWN9D, and an environment's Delete always asks). A change of run, or of whether the agent is shown
-ended, in an open bulk Stop, Delete, or Stop and suspend question requires a fresh answer even when all the words stay
-the same.
+guards and carry no run. Delete and Replace word it as an agent that failed (without claiming it may still run, has
+ended, or never started). A tabless row's Delete from the row menu needs no question, as for any ended session (the
+header Delete still asks, R-PWN9D, and an environment's Delete always asks). A change of run, or of whether the agent is
+shown ended, in an open bulk Stop, Delete, or Stop and suspend question requires a fresh answer even when all the words
+stay the same.
 
 Accepted gap: that fresh answer needs only one frame of the reworded question on screen (R-45WFZ). When a newer run
 failed with the same error text, the user sees no change, and Confirm then carries the newer run (R-G7ACS).

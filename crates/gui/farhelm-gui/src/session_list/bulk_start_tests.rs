@@ -985,8 +985,8 @@ fn a_restarted_session_whose_failed_run_changed_leaves_the_question(cx: &mut Tes
 
 /// Why this matters: a failed agent that exits, or that the user stops, is still the run the question listed, and now
 /// less would end. Dropping it would make the user press again for nothing. Specified: with confirmations skipped, a's
-/// failed run may still run; once its listing shows that same run ended, a stays listed with its new words, and
-/// Confirm sends its Replace with the ended-agent guard and no failed run.
+/// failed run may still run. Once its listing counts that same run as ended, a stays listed. The question says
+/// the agent failed without promising cleanup, and Confirm sends the ended-agent guard and no failed run.
 #[gpui::test]
 fn a_listed_failed_run_that_ends_stays_in_the_question(cx: &mut TestAppContext) {
     let run = "ab".repeat(16);
@@ -1015,11 +1015,12 @@ fn a_listed_failed_run_that_ends_stays_in_the_question(cx: &mut TestAppContext) 
         )],
         cx,
     );
+    let row = consequence(cx, "a");
     assert!(
-        consequence(cx, "a").contains("failed and has ended"),
-        "{}",
-        consequence(cx, "a")
+        row.contains("The agent failed, but replacing still discards"),
+        "{row}"
     );
+    assert!(!row.contains("has ended"), "{row}");
     settle_queries(&mut fake);
     confirm(cx);
     let sent = settle_queries(&mut fake);

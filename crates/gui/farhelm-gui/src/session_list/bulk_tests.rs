@@ -1725,16 +1725,9 @@ fn a_new_failed_run_requires_a_fresh_bulk_answer_even_with_identical_words(
     );
 }
 
-/// Why this matters: a failed directly integrated agent's row keeps showing Error after its agent ends, so the status
-/// word does not change when the listing starts reporting that the agent ended, but what Delete does to it does: the
-/// question drawn while the agent might run warned that deleting kills it and guarded its run, and the one drawn after
-/// says it ended and guards on that instead. An answer to the first question must not authorize the second, or a
-/// Delete would go out under a consequence the user never saw (R-G7ACS, R-T55JR).
-///
-/// Specified: with the bulk Delete question open over a failed direct agent with one tab, whose row says it may still
-/// be running, a listing reporting the same run's agent ended rewords the row to say the agent failed and has ended,
-/// and a press on Confirm before the reworded question is drawn sends nothing. Confirming the reworded question sends
-/// the ended-agent guard (`only_if_agent_ended`) and no `failed_run`.
+/// The status stays Error when the listing starts counting the agent as ended, but the user's consent changes.
+/// Bulk Delete must drop the warning about killing the agent without claiming cleanup succeeded. A click before
+/// the new question is drawn sends nothing. Only a fresh answer sends the ended-agent guard (R-G7ACS, R-T55JR).
 #[gpui::test]
 fn an_ended_failed_agent_requires_a_fresh_bulk_answer(cx: &mut TestAppContext) {
     let run = "ab".repeat(16);
@@ -1779,13 +1772,12 @@ fn an_ended_failed_agent_requires_a_fresh_bulk_answer(cx: &mut TestAppContext) {
     test_support::settle(cx);
     assert!(lifecycle(fake.commands()).0.is_empty());
     assert_eq!(question_rows(cx), ["a"]);
+    let row = label_of(cx, "bulk-target-consequence-a").expect("Delete still lists the failed run");
     assert!(
-        texts(cx)
-            .iter()
-            .any(|text| text.contains("failed and has ended")),
-        "the row was reworded: {:?}",
-        texts(cx)
+        row.contains("The agent failed; deleting discards the session"),
+        "{row}"
     );
+    assert!(!row.contains("has ended"), "{row}");
     assert!(
         !texts(cx)
             .iter()
