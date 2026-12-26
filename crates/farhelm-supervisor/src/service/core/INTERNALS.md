@@ -27,8 +27,8 @@ where they add to one. Terminals across supervisor restarts are the child module
   the frozen `session_launch_v1` bytes.
 - R-2VF7V: Restart with stores the replacement launch in the transaction that opens the new launch generation, before
   anything spawns, with the working directory fixed.
-- R-JYCGP: Restart-mechanics tests bind a conversation through `record_conversation_for_test`, which exists only under
-  `cfg(test)` and the `test-seams` feature.
+- R-JYCGP: Restart-mechanics tests that previously restarted a plain command fresh bind a conversation through
+  `record_conversation_for_test`, available only under `cfg(test)` or the `test-seams` feature.
 
 **Hook injection**
 

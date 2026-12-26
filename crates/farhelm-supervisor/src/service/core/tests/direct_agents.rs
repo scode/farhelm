@@ -2009,9 +2009,40 @@ pub(super) async fn stored_direct_session_shaped(
     restart: Option<RestartPrograms>,
     before_reload: impl FnOnce(),
 ) -> StoredDirect {
+    let mut row = direct_row(&uuid::Uuid::new_v4().to_string(), 1);
+    row.captured_conversation = captured.map(str::to_string);
+    stored_direct_session_from_row(
+        state,
+        script,
+        checkpoint,
+        row,
+        faults,
+        scoped,
+        restart,
+        before_reload,
+    )
+    .await
+}
+
+/// Like [`stored_direct_session_shaped`], with a row supplied by the test.
+/// Restart checks the working directory that reload copied into the live entry,
+/// so the test must set it before reload. The fixture fills in the address,
+/// running outcome and scope flag from this launch.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+async fn stored_direct_session_from_row(
+    state: &StateDir,
+    script: &str,
+    checkpoint: Vec<u8>,
+    mut row: crate::store::StoredSession,
+    faults: FaultHooks,
+    scoped: bool,
+    restart: Option<RestartPrograms>,
+    before_reload: impl FnOnce(),
+) -> StoredDirect {
     use crate::direct_agent::runtime::tests::agent_host_in;
-    let id = uuid::Uuid::new_v4().to_string();
-    let socket = agent_host_in(state.path(), &id, 1, script, checkpoint).await;
+    let id = row.id.clone();
+    let socket = agent_host_in(state.path(), &id, row.generation, script, checkpoint).await;
     let name = socket
         .file_name()
         .and_then(|name| name.to_str())
@@ -2021,10 +2052,8 @@ pub(super) async fn stored_direct_session_shaped(
         let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
             .await
             .expect("supervisor");
-        let mut row = direct_row(&id, 1);
         row.terminal_address = name;
         row.outcome = LastOutcome::Running;
-        row.captured_conversation = captured.map(str::to_string);
         row.launch_scoped = scoped;
         sup.store
             .insert_session(row, None)
@@ -4603,6 +4632,131 @@ async fn check_failed_start_with_a_running_agent(outcome: NewHost) {
         .end_agent_host(&stored.socket, &stored.id)
         .await
         .expect("end the previous host");
+}
+
+/// Chat checks its own working directory. Losing it must refuse Restart
+/// before the running agent or its viewer loses the connection (R-2S528).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_missing_folder_refuses_restart_and_keeps_chat_connected() {
+    check_chat_after_folder_refusal(false).await;
+}
+
+/// An alias can still be searchable while naming the wrong directory.
+/// Restart must reject that target and leave the original chat usable.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_repointed_folder_refuses_restart_and_keeps_chat_connected() {
+    check_chat_after_folder_refusal(true).await;
+}
+
+/// Give Restart consent to stop a resumable session so only the folder stands
+/// in its way. A local permission refusal exercises the viewer, but only a
+/// fresh reply on that same channel proves the agent is still listening.
+#[cfg(target_os = "linux")]
+async fn check_chat_after_folder_refusal(repoint: bool) {
+    use crate::direct_agent::runtime::Link;
+    use std::os::unix::fs::symlink;
+
+    let state = StateDir::new();
+    let root = state.path().canonicalize().unwrap();
+    let alias = root.join("work");
+    let original = root.join("original");
+    std::fs::create_dir(&original).unwrap();
+    symlink(&original, &alias).unwrap();
+    let mut row = direct_row(&uuid::Uuid::new_v4().to_string(), 1);
+    row.cwd = alias.to_str().unwrap().to_owned();
+    row.canonical_cwd = Some(alias.canonicalize().unwrap().to_str().unwrap().to_owned());
+    row.captured_conversation = Some("s1".into());
+    let stored = stored_direct_session_from_row(
+        &state,
+        SH_AGENT,
+        launch(None),
+        row,
+        FaultHooks::default(),
+        true,
+        None,
+        || {},
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the captured conversation to open", |status| {
+        status.link == Link::Connected
+            && status.session_status() == SessionStatus::Idle
+            && status
+                .core
+                .as_ref()
+                .and_then(|core| core.conversation.as_deref())
+                == Some("s1")
+    })
+    .await;
+    let mut viewer = attached_viewer(&stored.sup, &stored.id).await;
+    assert!(said(&transcript_of(&viewer.on(2)[0])).is_empty());
+    let before = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(before.captured_conversation.as_deref(), Some("s1"));
+    assert!(before.launch_scoped);
+    assert_eq!(alias.canonicalize().unwrap(), original);
+    std::fs::remove_file(&alias).unwrap();
+    let expected = if repoint {
+        let other = root.join("other");
+        std::fs::create_dir(&other).unwrap();
+        symlink(&other, &alias).unwrap();
+        assert_eq!(alias.canonicalize().unwrap(), other);
+        format!(
+            "working directory {} now resolves to {}, not to {}",
+            alias.display(),
+            other.display(),
+            original.display()
+        )
+    } else {
+        assert!(!alias.try_exists().unwrap());
+        format!("working directory does not exist: {}", alias.display())
+    };
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect_err("Restart must refuse the changed working directory");
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("{error:#}"));
+    assert_eq!(refused.kind, ErrorKind::InvalidRequest);
+    assert!(
+        refused.message.starts_with(&expected),
+        "{}",
+        refused.message
+    );
+    assert_eq!(published_runtime(&stored.sup, &stored.id).await, runtime);
+    assert!(!runtime.is_closed(), "Restart closed the original runtime");
+    assert_eq!(runtime.status().link, Link::Connected);
+    assert_still_attached(&mut viewer, "no longer waiting").await;
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::SendPrompt {
+                text: "after refusal".into(),
+                attachments: Vec::new(),
+                recordings: Vec::new(),
+                prompt_id: "after-refusal".into(),
+            },
+        )
+        .await;
+    viewer
+        .until("the original agent to answer after refusal", |peer| {
+            said(peer.on(2)).contains("echo 2")
+        })
+        .await;
+    assert!(viewer.detached.is_empty());
+    assert!(!any_kill(&stored.scope_ops));
+    let after = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(after.generation, before.generation);
+    drop(viewer);
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the agent host");
 }
 
 /// Why: a Restart first settles the agent hosts of the session's earlier

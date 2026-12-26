@@ -249,12 +249,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
   From plan `host-commands-do-not-wait`. Plan: `plans/queue/slow-host-remove-and-forget.md`.
 
-- **Test that a refused Restart leaves a running chat agent connected.** Remove or repoint its working folder, request
-  Restart and verify refusal and continued contact with the original agent. The terminal test cannot catch a change that
-  moves chat's own folder checks after teardown (R-2S528, R-RASGT). Use the existing direct-agent tests in
-  `crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs`. From plan `tests-supervisor-sessions`. Plan:
-  `plans/queue/chat-restart-missing-folder-test.md`.
-
 - **Require a fresh modifier press for dictation when returning to Farhelm on a Mac.** Switching windows with Command
   down must neither open the microphone nor send an unfinished hands-free recording (R-6VHWT, R-QSGV2). Read the live
   macOS modifiers on activation. Require release and a new press for any already held, and accept the first deliberate
