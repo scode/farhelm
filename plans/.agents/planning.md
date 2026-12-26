@@ -232,10 +232,10 @@ with these overrides on top of the skill's own rules:
   planned new text (marking which changes were confirmed with the maintainer and which follow directly from the settled
   behavior), and the answers to the planning checklist of concerns. Each spec edit on the must-change list is an
   explicit step in the plan, in the PR whose code makes the old rule false. The section cites the execution-time review
-  (`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11) and `.agents/spec-compliance-review.md`,
-  "Repeating a review" — do not write a separate re-review loop policy into the goal file — and says that a rule change
-  it does not list, if it needs the maintainer, is a block. Verified local text and spec corrections do not restart
-  ordinary code review, scope reassessment or unaffected runtime checks.
+  (`plans/.agents/executing.md`, "Executing one plan", step 11, once for the whole stack) and
+  `.agents/spec-compliance-review.md`, "Repeating a review" — do not write a separate re-review loop policy into the
+  goal file — and says that a rule change it does not list, if it needs the maintainer, is a block. Verified local text
+  and spec corrections do not restart ordinary code review, scope reassessment or unaffected runtime checks.
 - Stack and PRs: the stack's base is `main@origin`, or the plan's own open PRs when it resumes, never another plan's
   PRs; set up per `plans/.agents/executing.md`, "Executing one plan". Bookmarks are `plan/<slug>/<nn>-<short-name>`. PRs
   stay drafts; the executor never marks one ready and never merges. Within a run, a PR that needs correcting is
