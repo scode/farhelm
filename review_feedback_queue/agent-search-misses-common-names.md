@@ -17,8 +17,9 @@ fallback (crates/gui/farhelm-gui/src/launcher/search.rs:868-869), unless a folde
 
 To verify, call `search` with no agent and each of the three queries.
 
-A fix would give agents a few extra search words. The queued `trailing-launcher-search-farhelm-picks-antigravity.md`
-proposes explicit search words for another reason, so both can share one mechanism.
+A fix would give agents a few extra search words. The settled `trailing-launcher-search-farhelm-picks-antigravity.md`
+considered explicit search words too, but ranks an agent matched only by the words in parentheses after its name lower
+instead, so there is no mechanism to share yet.
 
 Confidence: confirmed from source. Bucket: `other`; Launch then says that an agent is missing, and the example chip
 shows `claude`. R-1EK0W specifies the words `bash` and `zsh`, and R-CZ78B the fallback; neither accepts this. This

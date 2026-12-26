@@ -82639,3 +82639,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xstxoqmxnuov`, bookmark
   `plan/launcher-finds-agents-and-models/07-enter-on-agent`,
   [#6710](https://github.com/scode/farhelm/pull/6710/changes).
+
+## trailing-launcher-search-farhelm-picks-antigravity.md
+
+- Outcome: `fix code`
+- Assessment: You type "farhelm" in the launcher's search to find a folder or recent setup with that name. The first,
+  highlighted result is the agent "Antigravity (Farhelm)", so pressing Enter changes the agent instead of picking your
+  folder. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/search.rs:510
+  `harness_word` lowercases the full label, which contains "farhelm" (crates/farhelm-proto/src/launch.rs:222), and agent
+  rows match by containing the text. Agents are ordered before folders and recent setups, and `default_index` (:901)
+  falls back to the first row. R-EYQVX and R-T7A0N do not accept this. The changelog fragment
+  antigravity-farhelm-name.md says that `farhelm` finds the agent on purpose, but not that it comes first. Bucket:
+  `other`. `other` is right: the wrong choice is visible and easily undone.
+- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
+  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
+  `fix code`.
+- Completion criteria: Rank an agent that matches only through the word in parentheses below folder and recent matches,
+  or give agents explicit search words. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `trszkuxltmnz`, bookmark
+  `plan/launcher-finds-agents-and-models/08-farhelm-ranking`,
+  [#6711](https://github.com/scode/farhelm/pull/6711/changes).

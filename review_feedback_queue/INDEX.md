@@ -1247,10 +1247,6 @@ consequences.
   app, the approval card for a remote agent's localhost link says that the link points to the user's own machine, and
   Allow opens whatever runs there.
 
-- [`trailing-launcher-search-farhelm-picks-antigravity.md`](trailing-launcher-search-farhelm-picks-antigravity.md) —
-  Since the rename to "Antigravity (Farhelm)", launcher searches such as `helm` or `farhelm` preselect that agent ahead
-  of matching folders and hide the session-name row (`launcher/search.rs:510`).
-
 - [`long-prompt-file-refused-as-not-utf-eight.md`](long-prompt-file-refused-as-not-utf-eight.md) — `read_initial_prompt`
   (`farhelm/src/main.rs:1264`) cuts a prompt file at 64 KiB before decoding it, so a too-long file with non-ASCII text
   can be refused as not UTF-8 and the limit is never named.

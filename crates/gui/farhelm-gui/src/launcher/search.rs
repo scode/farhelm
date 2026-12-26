@@ -28,10 +28,10 @@
 //!
 //! Every row is a draft choice the view applies through the draft's own edit methods, the same ones a hand edit uses
 //! (a template row through the templates' application path); this module only builds rows. The group order is the old
-//! one.
+//! one, with the one exception that [`Group`] names.
 //! - **From the launch history** (`super::view::history`'s reads of the chosen host's and of the helm's new
 //!   environments): saved folders, the host's alone, offered after a typed path's "Use this path"; whole recent setups,
-//!   last, ranked as the recent setups strip ranks them but neither capped nor narrowed by the draft, each naming where
+//!   ranked as the recent setups strip ranks them but neither capped nor narrowed by the draft, each naming where
 //!   it ran; and models from past launches outside the current catalog suggestions, each with the agent type it ran
 //!   with. Older known models get their own group.
 //!
@@ -293,7 +293,8 @@ pub(super) fn experimental_template(name: &str, collections: &Collections) -> bo
         })
 }
 
-/// The groups rows are shown in, in this order; an empty group is left out.
+/// The groups rows are shown in, in this order; an empty group is left out. One exception: Harnesses follows Recent
+/// setups when its agents match only through the words after their names (R-EYQVX, [`matches_only_in_parentheses`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Names,
@@ -538,6 +539,21 @@ impl Row {
 /// A harness's search word: its label, lowercased (`opencode`, not the protocol's `open_code`).
 fn harness_word(harness: LaunchHarness) -> String {
     harness_label(harness).to_ascii_lowercase()
+}
+
+/// Whether `lower`, a lowercased query, finds `harness` only in the parentheses that end its name (`farhelm` in
+/// "Antigravity (Farhelm)"). Those words say who draws the agent's interface, not which agent it is. Many folders and
+/// setups hold the same words, and someone typing them is more likely after one of those.
+///
+/// Read from the name's shape, so that no agent has to be named here. A query that spans both parts, such as
+/// `gravity (`, matches the name as well.
+fn matches_only_in_parentheses(harness: LaunchHarness, lower: &str) -> bool {
+    let word = harness_word(harness);
+    word.ends_with(')')
+        && word
+            .rfind('(')
+            .map(|at| word.split_at(at))
+            .is_some_and(|(name, suffix)| suffix.contains(lower) && !name.contains(lower))
 }
 
 /// Whether `value` looks like a path, which offers "Use this path": it starts with `/`, `~` or `.`, or holds a `/`.
@@ -932,7 +948,20 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     }
     // The rows above are already built in group order. The sort is a guard: whatever order a later kind of row is
     // added in, the rows still come out in group order, and the stable sort keeps each group's rows as built.
-    rows.sort_by_key(|row| row.group() as u8);
+    //
+    // It moves one group. Agents found only by the words after their names follow folders and recent setups, which are
+    // preselected before them (R-EYQVX). The whole group moves or none of it, or its heading would appear twice.
+    let agents_last = scope == Scope::All
+        && rows.iter().all(|row| match row {
+            Row::Harness(harness) if row.group() == Group::Harnesses => {
+                matches_only_in_parentheses(*harness, &lower)
+            }
+            _ => true,
+        });
+    rows.sort_by_key(|row| {
+        let group = row.group();
+        (agents_last && group == Group::Harnesses, group as u8)
+    });
     let family = inputs.catalog.unwrap_or_default().iter().find(|model| {
         harness.is_none_or(|chosen| model.offered_by(chosen)) && model.matches_family_word(value)
     });
