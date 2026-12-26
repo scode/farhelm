@@ -1500,15 +1500,19 @@ A refused click holds its link back, web or file: no display opens for it and no
 reaches another link or leaves, the surface goes inert, or a redraw draws another link, or none, at its place (a row
 rebuilt with other text ends the hold with the hover, and so does another row there with the same link, so a different
 link drawn there is never held back), so a second click with the pointer still in place is refused again rather than
-borrowing a display that reopened under it. A display drawn over a pointer that has not moved (taller than the room
-above and below it, so the layer manager's clamp pushed it back over the pointer) holds its link back the same way, as a
-terminal's does (R-8CCXS, R-5V0FF), and a click on the link then gets the "not visible" refusal, except on a file over
-the download limit, whose click stays silent. A refusal takes the file status line's place, and a newer file status (a
-save or copy starting or finishing) replaces the refusal and ends the hold. While the hold lasts the explanation is
-raised above the approval cards through the layer manager's refusal slot (R-FV5SS), sharing the terminal's handoff
-between the ordinary line and the raised copy, both set in the transcript's terminal font and line height so raising it
-changes neither its look nor its wrapping; the hold also keeps the display closed, so the raised line never covers it
-(R-2B4KQ). A new press in the transcript takes the explanation down.
+borrowing a display that reopened under it. Losing the hover with the pointer still inside the display's last drawn
+bounds holds the link back the same way (R-8CCXS, R-5V0FF). A late display can land on a pointer that moved along the
+link, and an approval card can take the hover inside a dismissed display's bounds. For web links and downloadable files,
+advise enlarging the window on click only if the display was too tall beside its original pointer position
+(`disclosure::too_tall_beside`). Otherwise advise moving the pointer away and hovering again (R-7RPY1, R-FAJVX). A click
+on a file over the download limit stays silent.
+
+A refusal takes the file status line's place. A newer file status (a save or copy starting or finishing) replaces the
+refusal and ends the hold. While the hold lasts the explanation is raised above the approval cards through the layer
+manager's refusal slot (R-FV5SS), sharing the terminal's handoff between the ordinary line and the raised copy, both set
+in the transcript's terminal font and line height so raising it changes neither its look nor its wrapping; the hold also
+keeps the display closed, so the raised line never covers it (R-2B4KQ). A new press in the transcript takes the
+explanation down.
 
 A web address opens as printed except for the disclosure and tunnel rules in R-99F5K. In the Mac app, hovering over a
 loopback address (its parsed host in R-RN9SB's set, whether or not it can be tunneled) reads the session's tunnels
@@ -1523,6 +1527,8 @@ through the app's browser opener. Other web addresses have no display. The tunne
 line in the transcript's top overlay, hidden while the surface is inert.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
+test:tests.rs::a_file_preview_held_back_over_a_moved_pointer_still_fits,
+test:tests.rs::a_click_after_escape_closed_the_file_preview_says_to_hover_again,
 test:tests.rs::a_recording_copies_only_what_it_discloses,
 test:tests.rs::a_label_discloses_its_escaped_target_without_opening_it,
 test:tests.rs::opening_and_closing_a_line_hold_back_the_link_under_the_pointer,

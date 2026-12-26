@@ -638,6 +638,18 @@ impl Files<'_> {
         })
     }
 
+    /// Put away a preview that would have admitted a click, using Escape's dismissal. The pointer must still
+    /// rest on the ready file so the next click tests the missing preview and not a pending check.
+    fn dismiss_preview(&mut self) {
+        assert!(self.display_counts());
+        self.cx.update(|window, cx| {
+            assert!(crate::layers::dismiss_top(window, cx));
+        });
+        settle(self.cx);
+        redraw(self.cx);
+        assert!(!self.shown() && self.pointer());
+    }
+
     /// Whether the file display is drawn.
     fn shown(&mut self) -> bool {
         self.cx.debug_bounds(PANEL_ID).is_some()
@@ -1058,15 +1070,100 @@ fn output_replacing_a_held_back_over_limit_path_checks_the_new_path(cx: &mut Tes
 
 // ---- Admission -------------------------------------------------------------------------------------------------------
 
-/// The display is the whole safeguard, so a click must not transfer anything the user could not fully see, and the
-/// refusal's advice must work. Specified (R-FAJVX: "A click on a file whose disclosure painted but is clipped or
-/// covered is refused with an explanation of how to move the pointer or enlarge the window"; the old "clipping refuses
-/// transfer and shows failure after its own click"): with a ready check whose display ran past the window's bottom edge
-/// when last drawn, a click is not admitted and the top of the terminal says the old words; hovering again, at another
-/// cell of the path, checks afresh and a click then is admitted.
+const FILE_NOT_SHOWN: &str = "Can't download file: the file preview wasn't fully shown when you clicked. Move the pointer away and hover again.";
+const COPY_NOT_SHOWN: &str = "Can't copy file: the file preview wasn't fully shown when you clicked. Move the pointer away and hover again.";
+
+/// Escape closed a preview that fit. Enlarging the window won't help. Each click, including the second press of
+/// a double-click and a fresh attempt at the same spot, must explain how to see the preview again (R-FAJVX).
+#[gpui::test]
+fn a_closed_file_preview_says_to_hover_again_on_every_click(cx: &mut TestAppContext) {
+    let [plain, _, open, copy] = Files::every_click_chord();
+    for (modifiers, words) in [
+        (plain, FILE_NOT_SHOWN),
+        (open, FILE_NOT_SHOWN),
+        (copy, COPY_NOT_SHOWN),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.on(Platform::Mac);
+        h.show(vec![row(6, "/work/report.pdf", false)], None);
+        let on = h.at_cell(3, 6);
+        h.checked(on, "/work/report.pdf", 10);
+        h.dismiss_preview();
+
+        for count in [1, 2, 1] {
+            h.nth_click_at(on, count, modifiers);
+            assert_eq!(
+                h.refusal().as_deref(),
+                Some(words),
+                "{modifiers:?}, {count}"
+            );
+            assert!(h.admitted().is_empty() && h.copied().is_empty());
+        }
+        app.quit();
+    }
+}
+
+/// A popover can take the hover where the dismissed preview used to be. The terminal holds the preview back
+/// because its last bounds include the pointer, even though it fit above the pointer when it opened (R-8CCXS).
+#[gpui::test]
+fn a_hold_over_a_dismissed_file_preview_says_to_hover_again(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.cx.simulate_resize(gpui::size(px(820.), px(500.)));
+    let text = format!("{}report.txt", " ".repeat(67));
+    h.show(vec![row(20, &text, false)], None);
+    // Near the bottom right the preview opens above the pointer and shifts left to fit. Moving up within the
+    // same cell reaches those bounds without reopening the preview.
+    let on = h.at_cell(73, 20) + point(px(0.), px(6.));
+    h.checked(on, "report.txt", 10);
+    let panel = test_support::bounds(h.cx, PANEL_ID);
+    h.dismiss_preview();
+    let there = on - point(px(0.), px(14.));
+    assert!(panel.contains(&there) && !panel.contains(&on));
+    h.rest_on(there);
+    assert!(!h.shown() && h.pointer());
+    h.cover_at(there - point(px(8.), px(8.)), false);
+    test_support::show_next_frame(h.cx);
+    assert!(test_support::bounds(h.cx, "terminal-test-cover").contains(&there));
+    let owner = h.owner.clone();
+    assert!(h.cx.update(|_, cx| owner.read(cx).file_disclosure_held_back("report.txt")));
+    h.cx.update(|window, cx| {
+        assert!(crate::layers::dismiss_top(window, cx));
+    });
+    settle(h.cx);
+    redraw(h.cx);
+    assert!(h.cx.debug_bounds("terminal-test-cover").is_none());
+    h.click(there);
+    assert_eq!(h.refusal().as_deref(), Some(FILE_NOT_SHOWN));
+    assert!(h.admitted().is_empty());
+}
+
+/// The refusal belongs to the link, even when output puts a new path in exactly the same cells. Without moving
+/// the pointer, the replacement gets its own check, preview and chance to download (R-7V1TS).
+#[gpui::test]
+fn output_replacing_a_refused_file_checks_the_new_path(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.show(vec![row(6, "/work/report.txt", false)], None);
+    let on = h.at_cell(3, 6);
+    h.checked(on, "/work/report.txt", 10);
+    h.stage_off_window();
+    h.click(on);
+    assert_eq!(h.refusal().as_deref(), Some(FILE_REFUSAL));
+    h.rewrite(vec![row(6, "/work/report.pdf", false)], None, 2);
+    let answer = h.check("/work/report.pdf");
+    h.answer(answer, ready("/work/report.pdf", 10));
+    assert!(h.display_counts());
+    h.click(on);
+    assert_eq!(h.admitted(), ["/work/report.pdf"]);
+}
+
+/// The preview ran past the window's bottom edge. A repeat click must remember that it didn't fit even though
+/// the first refusal closed it. Changing the action to Copy changes only the verb. Moving to another cell of the
+/// path checks afresh and lets the user see the whole preview and download the file (R-FAJVX).
 #[gpui::test]
 fn a_click_whose_file_details_are_not_fully_visible_is_refused(cx: &mut TestAppContext) {
     let mut h = harness(cx);
+    h.on(Platform::Mac);
     h.show(vec![row(6, "/work/report.pdf", false)], None);
     let on = h.at_cell(3, 6);
     h.rest_on(on);
@@ -1081,6 +1178,13 @@ fn a_click_whose_file_details_are_not_fully_visible_is_refused(cx: &mut TestAppC
         "and the terminal says why"
     );
     assert!(!h.shown(), "the display does not sit over the explanation");
+    h.nth_click_at(on, 2, Modifiers::none());
+    assert_eq!(h.refusal().as_deref(), Some(FILE_REFUSAL));
+    h.click(on);
+    assert_eq!(h.refusal().as_deref(), Some(FILE_REFUSAL));
+    h.click_with(on, copy_chord(Platform::Mac));
+    assert_eq!(h.refusal().as_deref(), Some(COPY_REFUSAL));
+    assert!(h.admitted().is_empty() && h.copied().is_empty());
 
     let again = h.at_cell(5, 6);
     h.rest_on(again);
@@ -1146,7 +1250,8 @@ fn a_file_panel_held_back_over_its_pointer_explains_the_refusal(cx: &mut TestApp
 }
 
 /// A covering popover may disappear on mouse down. The release preserves the frame's refusal even when the blocker
-/// overlaps only the stripe of an otherwise visible file panel.
+/// overlaps only the stripe of an otherwise visible file panel. A second click must remember the cover even
+/// though there's nothing left on screen to detect.
 #[gpui::test]
 fn a_covered_file_panel_refuses_the_transfer_even_if_the_press_dismisses_the_cover(
     cx: &mut TestAppContext,
@@ -1176,12 +1281,11 @@ fn a_covered_file_panel_refuses_the_transfer_even_if_the_press_dismisses_the_cov
     h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
     settle(h.cx);
     assert_eq!(h.admitted(), Vec::<String>::new());
-    assert_eq!(
-        h.refusal().as_deref(),
-        Some(
-            "Can't download file: the file preview is covered by another panel. Move the pointer and hover again."
-        )
-    );
+    let words = "Can't download file: the file preview is covered by another panel. Move the pointer and hover again.";
+    assert_eq!(h.refusal().as_deref(), Some(words));
+    h.click(on);
+    assert_eq!(h.refusal().as_deref(), Some(words));
+    assert!(h.admitted().is_empty());
 }
 
 /// A drag across a link must never download it (R-Y6G4A: "Dragging across a terminal link never ... downloads a

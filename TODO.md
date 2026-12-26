@@ -49,15 +49,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
   and recovery checks pass. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-codex.md`.
 
-- **Give file-path click refusals accurate hover-again advice and keep repeat clicks from clearing the explanation
-  silently.** Cover download, open, and copy in terminals and conversations: when no preview was open (`Hidden::Absent`
-  in `terminal/disclosure.rs`), advise moving the pointer away and hovering again instead of enlarging the window
-  (keeping enlarge-window advice only when the preview truly does not fit, and keeping early clicks before a preview
-  first appears silent), and preserve refusal explanations on repeat clicks
-  (`review_feedback_queue/closed-file-preview-says-enlarge-window.md`,
-  `review_feedback_queue/terminal-second-click-refused-file-silent.md`). From plan `link-preview-refusal-advice`. Plan:
-  `plans/queue/file-link-refusal-advice.md`.
-
 - **Give the returned-prompt missing-file reminder its own row above the editor.** Whenever returned Antigravity prompts
   lost attachments, show the missing-file re-attach reminder on its own dedicated unclamped row above the editor
   (removing the file hint from the two-line main note) so it is never cut off on narrow panes, keeping the editor and

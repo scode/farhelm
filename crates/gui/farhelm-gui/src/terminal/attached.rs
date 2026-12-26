@@ -495,7 +495,7 @@ pub struct AttachedTerminal {
     /// reopen over the refusal. An adjacent cell of the same link is enough to hover again. Also set when the panel
     /// opened over the resting pointer itself ([`AttachedTerminal::display_covers_pointer`]), so it does not close and
     /// reopen forever; with no panel shown, a click on its link is refused, unless the panel was a file over the
-    /// download limit's ([`HeldBackFile::refusable`]). For a held-back file panel, output that puts another link under
+    /// download limit's ([`HeldBackFile::refusal`]). For a held-back file panel, output that puts another link under
     /// the resting pointer also ends the wait ([`AttachedTerminal::held_back_file`]). Set only by
     /// [`AttachedTerminal::hold_back`].
     refusal_waits_for_hover: bool,
@@ -507,8 +507,8 @@ pub struct AttachedTerminal {
     /// advice can outlast a panel that would now fit. Rewritten as each hold begins and read only during one, so nothing
     /// clears it.
     held_back_too_large: Option<String>,
-    /// The file disclosure held back because it painted over its own pointer, whether for a downloadable file or one
-    /// over the download limit. Retain its identity after the layer and host check are dropped, for two jobs that
+    /// The file disclosure held back after a refusal or because it painted over its own pointer.
+    /// Retain its identity after the layer and host check are dropped, for two jobs that
     /// differ by file: for any held-back file, `render` ends the hold when output replaces the path under the resting
     /// pointer, so the new path gets its own check; only for a downloadable one may a click on that path explain why
     /// it cannot transfer the file ([`HeldBackFile`]).
@@ -2732,23 +2732,29 @@ impl Render for AttachedTerminal {
                 // panel, uncover the pointer and open it again on the next frame, without end. Hold the panel back
                 // instead, keeping the hover, until the pointer reaches another cell. Any panel is held back, and any
                 // file panel is remembered, a file over the download limit's included, but only a downloadable file's
-                // can have its click refused ([`HeldBackFile::refusable`]); readiness is read before the hold below
+                // can have its click refused ([`HeldBackFile::refusal`]). Read readiness before the hold below
                 // withdraws it.
                 if !*hovered && owner.display_covers_pointer(window) {
-                    owner.held_back_file = owner
-                        .disclosure
-                        .as_ref()
-                        .filter(|shown| shown.link.kind == LinkKind::Path)
-                        .map(|shown| HeldBackFile {
-                            refusable: owner.file_hover_ready(&shown.link, cx),
-                            link: shown.link.clone(),
-                        });
-                    // Not every panel found here was too large: see the note on `display_covers_pointer`.
+                    // The last bounds of a dismissed panel can still cover the pointer.
                     let too_large = owner
                         .disclosure
                         .as_ref()
                         .filter(|shown| disclosure::too_tall_beside(&shown.drawn, shown.at))
                         .map(|shown| shown.link.uri.clone());
+                    owner.held_back_file = owner
+                        .disclosure
+                        .as_ref()
+                        .filter(|shown| shown.link.kind == LinkKind::Path)
+                        .map(|shown| HeldBackFile {
+                            refusal: owner.file_hover_ready(&shown.link, cx).then_some(
+                                if too_large.is_some() {
+                                    Hidden::NotVisible
+                                } else {
+                                    Hidden::Absent
+                                },
+                            ),
+                            link: shown.link.clone(),
+                        });
                     owner.hold_back(too_large);
                     cx.notify();
                     return;
@@ -2904,18 +2910,13 @@ impl LinkClick {
     }
 }
 
-/// A file panel held back because it painted over its own pointer ([`AttachedTerminal::held_back_file`]). Two facts are
-/// kept apart because they answer different questions: which path the hold is for, which every held-back file panel
-/// needs so output that replaces the path ends the hold, and whether a click on it may be refused, which only a
-/// downloadable file's may.
+/// What survives the loss of the panel and its host check. Even an over-limit file needs a link identity
+/// so replacing the path ends the hold. Only a downloadable file has a refusal to repeat (R-8CCXS).
 struct HeldBackFile {
     /// The link whose panel was held back.
     link: TerminalLink,
-    /// The check had found a downloadable file when the panel was held back, so a click on the path gets the "not
-    /// visible" refusal. A file over the download limit is held back the same way (the flicker is the same), but a
-    /// click on it could not transfer anything even with the panel in view, so it stays silent rather than advising the
-    /// user to enlarge the window (R-8CCXS).
-    refusable: bool,
+    /// Keep the reason because the next click may ask to copy instead of download.
+    refusal: Option<Hidden>,
 }
 
 /// A primary press that landed on a link, followed to its release: the link it was on, and where it was pressed, so a
@@ -2930,9 +2931,8 @@ struct LinkPress {
     /// The file disclosure the press was about ([`disclosure::file_press_counts`]). A new stat cannot borrow that
     /// panel's authorization even if the terminal restores the original path text before release.
     file_disclosure: Option<u64>,
-    /// A downloadable file's painted panel was held back over this link at press time ([`HeldBackFile::refusable`]).
-    /// It can explain a refusal but cannot transfer.
-    file_held_back: bool,
+    /// A hold at press time can explain a refusal but can never authorize a transfer.
+    file_held_back: Option<Hidden>,
     /// A later press of a double- or triple-click. Its release opens nothing, since the first click already did what the
     /// link does; it can only refuse again ([`AttachedTerminal::link_released`]).
     repeated: bool,
@@ -3105,8 +3105,8 @@ impl AttachedTerminal {
     /// view finds no link over it ([`TerminalView::link_at`]).
     ///
     /// Only the first click of a double- or triple-click opens the link, or it would open twice (R-MMYJW, R-M5XPE). The
-    /// press of a later one has cleared a refused click's explanation, though, so while a refused web link is held
-    /// back, or a file's display is held back over the pointer, the release refuses again (R-MMYJW, R-M5XPE). It does so
+    /// press of a later one has cleared a refused click's explanation, though, so while a web link or downloadable
+    /// file is held back, the release refuses again (R-MMYJW, R-M5XPE). It does so
     /// even over the word or line that its press selected.
     fn link_released(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.link_press.take() else {
@@ -3139,9 +3139,9 @@ impl AttachedTerminal {
         // link's activation downloaded without reading the link choice (terminal.js:1050 and :1104), which only
         // `activateWeb` passed on (terminal.js:1012).
         if press.link.file_path().is_some() {
-            let refusal = if press.file_held_back {
+            let refusal = if let Some(reason) = press.file_held_back {
                 self.files.update(cx, |files, cx| files.clear_status(cx));
-                Some(Hidden::NotVisible)
+                Some(reason)
             } else {
                 // A normal press closes the layer but keeps its disclosure record until release. Replacing the hover
                 // replaces that record, even if the same printed path comes back before mouse-up.
@@ -3160,8 +3160,14 @@ impl AttachedTerminal {
                 })
             };
             let action = ClickAction::of(event.modifiers, self.platform);
-            if let Some(words) = refusal.and_then(|reason| reason.file_words(action)) {
-                self.refuse(words, press.link, press.visibility, cx);
+            if let Some(reason) = refusal
+                && let Some(words) = reason.file_words(action)
+            {
+                self.refuse(words, press.link.clone(), Err(reason), cx);
+                self.held_back_file = Some(HeldBackFile {
+                    link: press.link,
+                    refusal: Some(reason),
+                });
             }
             return;
         }
@@ -3204,7 +3210,8 @@ impl AttachedTerminal {
     }
 
     /// Refuse the click on `link` with `words`: show them, raised above the approval cards while the pointer is still on
-    /// the link, and hold its panel back until the pointer reaches another cell. `visibility` is what the press saw.
+    /// the link, and hold its panel back until the pointer reaches another cell. A file cover can show up as late
+    /// as release, so use the visibility that actually refused the click.
     fn refuse(
         &mut self,
         words: &'static str,
@@ -3440,14 +3447,13 @@ impl AttachedTerminal {
         self.disclosure.as_ref().map(|shown| shown.drawn.clone())
     }
 
-    /// The file panel for `path` painted over its pointer and has been suppressed for this hover, and a click on the
-    /// path may be refused for it: a downloadable file's panel, never one over the download limit
-    /// ([`HeldBackFile::refusable`]).
+    /// Whether a click on this held path has an explanation. An over-limit file also suppresses the panel
+    /// but stays silent.
     #[cfg(test)]
     pub(super) fn file_disclosure_held_back(&self, path: &str) -> bool {
         self.held_back_file
             .as_ref()
-            .filter(|held| held.refusable)
+            .filter(|held| held.refusal.is_some())
             .and_then(|held| held.link.file_path())
             .as_deref()
             == Some(path)
@@ -4525,7 +4531,8 @@ impl AttachedTerminal {
             file_held_back: self
                 .held_back_file
                 .as_ref()
-                .is_some_and(|held| held.refusable && held.link == link),
+                .filter(|held| held.link == link)
+                .and_then(|held| held.refusal),
             file_disclosure: self
                 .disclosure
                 .as_ref()
@@ -4541,7 +4548,7 @@ impl AttachedTerminal {
             repeated,
         });
         // A copy click on a file link whose check found a downloadable file (the press was about its disclosure, or a
-        // panel held back over it can explain a refusal) is about the file, not the text. A click only
+        // hold can explain a refusal) is about the file, not the text. A click only
         // counts with nothing selected ([`AttachedTerminal::link_released`]), and Shift is the selection's extending
         // modifier (and Linux's forcing one), so without this an earlier selection would grow to the link and swallow
         // the copy. So the selection goes, and the press starts none. The copy gesture is read with the terminal's own
@@ -4554,7 +4561,7 @@ impl AttachedTerminal {
         let on_file = press.as_ref().is_some_and(|press| {
             press.link.file_path().is_some()
                 && (press.file_disclosure.is_some()
-                    || press.file_held_back
+                    || press.file_held_back.is_some()
                     || repeated && self.file_hover_ready(&press.link, cx))
         });
         let copy_press =

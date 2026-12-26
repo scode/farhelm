@@ -26,8 +26,8 @@
 //!   the checked one's ([`FileLinks::ready_for`]). The press must come after the answer's display reached the screen
 //!   (R-M5XPE). A click that starts before that stays silent unless the display was clipped or covered (R-FAJVX), and
 //!   one while a check is pending or unsuccessful always does.
-//! - The display is the safeguard. A click on a downloadable file whose display was outside the window or covered by a
-//!   pointer-blocking surface is refused with the old app's explanation.
+//! - The display is the safeguard. Even after it closes, the owner can explain a refusal using the reason the
+//!   click couldn't proceed (R-FAJVX).
 //! - A printed path gets an underline and a pointing hand only once its check found a downloadable file. A file over
 //!   the limit gets its disclosure without either, and a click on it, however modified and whether its disclosure is
 //!   shown, clipped, covered or held back, does nothing and explains nothing: there is nothing it could have done.
