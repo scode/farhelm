@@ -150,12 +150,12 @@ use std::collections::VecDeque;
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption,
-    DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LIST, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
-    DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind,
-    PendingChange, PendingKind, PermissionOption, PermissionOptionKind, PermissionOutcome,
-    PermissionRequest, PlanEntry, PlanStatus, PromptRecording, QuestionAction, QuestionAnswer,
-    QuestionOutcome, SessionMeta, StopReason, StopTarget, ToolBody, ToolKind, ToolLocation,
-    ToolOutcome, diff_as_drawn, queued_prompt_bytes,
+    ContextUsage, DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LIST,
+    DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
+    DirectAgentOutput, ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption,
+    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
+    PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta, StopReason,
+    StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn, queued_prompt_bytes,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -171,8 +171,8 @@ use super::driver::{
     Rehydrate, SessionEnd, StepBound, held_prompt_label, is_false,
 };
 use super::transcript::{
-    MAX_KEPT_LABEL, MAX_KEPT_LIST, OUTPUT_LOST_TEXT, clamp_label, clamp_text, fit_body,
-    fit_locations, fits_stream_id, tool_wire_id, wire_id, wire_path,
+    MAX_KEPT_LABEL, MAX_KEPT_LIST, OUTPUT_LOST_TEXT, clamp_label, clamp_text, context_fits,
+    fit_body, fit_locations, fits_stream_id, tool_wire_id, wire_id, wire_path,
 };
 use crate::store::DirectConfigOverrides;
 
@@ -485,7 +485,7 @@ pub(crate) struct AcpState {
     /// writes it.
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     open_tools: VecDeque<String>,
-    #[serde(deserialize_with = "tolerant")]
+    #[serde(deserialize_with = "tolerant_meta")]
     meta: SessionMeta,
     #[serde(deserialize_with = "tolerant")]
     plan: Vec<PlanEntry>,
@@ -708,6 +708,37 @@ struct CallRef {
 /// [`AcpState::calls`], never by this ID.
 fn mint_call_id(run_tag: u64, number: u64) -> String {
     format!("c{run_tag:016x}-{number}")
+}
+
+/// A checkpoint short on space can omit the reading without changing
+/// the live driver's metadata or anything the agent needs to continue.
+pub(super) fn omit_context(saved: &mut Value) -> bool {
+    saved
+        .get_mut("meta")
+        .and_then(Value::as_object_mut)
+        .and_then(|meta| meta.remove("context"))
+        .is_some()
+}
+
+/// A bad optional reading mustn't cost a restored session its settings.
+/// Check it separately before applying the ordinary metadata fallback.
+fn tolerant_meta<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SessionMeta, D::Error> {
+    let mut value = Value::deserialize(deserializer)?;
+    if let Some(meta) = value.as_object_mut()
+        && meta
+            .get("context")
+            .is_some_and(|pair| context_usage(pair).is_none())
+    {
+        meta.remove("context");
+    }
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// ACP v1 reports the current window in tokens. Neither count alone
+/// says how full it is. Ignore cost and any private fields.
+/// https://agentclientprotocol.com/protocol/v1/schema
+fn context_usage(pair: &Value) -> Option<ContextUsage> {
+    ContextUsage::new(pair.get("used")?.as_u64()?, pair.get("size")?.as_u64()?)
 }
 
 /// Read a value of the stream's own types, falling back to its default when
@@ -1196,19 +1227,22 @@ impl SavedChoices {
 }
 
 impl AcpState {
+    /// Context and Restart both follow the first advertised option of
+    /// the category, by choice ID even if the agent renames it.
+    fn active_choice(&self, category: ConfigCategory) -> Option<String> {
+        self.meta
+            .config_options
+            .iter()
+            .find(|option| option.category == category)
+            .map(|option| option.current.clone())
+    }
+
     /// Switching models can change or remove the effort option. Always
     /// take both IDs from the same configuration, as a clear does.
     fn active_choices(&self) -> SavedChoices {
-        let current = |category| {
-            self.meta
-                .config_options
-                .iter()
-                .find(|option| option.category == category)
-                .map(|option| option.current.clone())
-        };
         SavedChoices {
-            model: current(ConfigCategory::Model),
-            effort: current(ConfigCategory::Effort),
+            model: self.active_choice(ConfigCategory::Model),
+            effort: self.active_choice(ConfigCategory::Effort),
         }
     }
 
@@ -2733,6 +2767,9 @@ impl AcpDriver {
     /// switch, but never the old current mode to confirm Guarded.
     fn apply_opening_config(&mut self, options: Option<&[Value]>, clear: bool) {
         let meta = &mut self.state.meta;
+        // Even a Restart into the same conversation needs a new sample.
+        // A refused clear never gets here.
+        meta.context = None;
         meta.current_mode = None;
         if !clear || options.is_some() {
             let mode_id = self.adapter.mode_config_option_id();
@@ -2768,7 +2805,13 @@ impl AcpDriver {
         out: &mut Effects,
     ) {
         let mode_id = self.adapter.mode_config_option_id();
+        // Compare the same choice IDs a clear carries. Labels and the
+        // effort menu can change without changing the context window.
+        let model = self.state.active_choice(ConfigCategory::Model);
         self.state.meta.config_options = config_options(options, mode_id);
+        if self.state.active_choice(ConfigCategory::Model) != model {
+            self.state.meta.context = None;
+        }
         // A load replays historical updates. They cannot establish an
         // opening mode or count as switches in this run.
         if let Some(id) = mode_id
@@ -3074,6 +3117,9 @@ impl AcpDriver {
     /// current mode does not ask ([`Self::after_supervisor_restart`]). With
     /// several such switches the last one is shown.
     ///
+    /// A retired model change forgets the context reading, since the window
+    /// it described may no longer be the one in use (R-GB1W8).
+    ///
     /// A change not yet written to the agent goes too: its kind is shared
     /// with other protocol traffic, so the unsent kinds `on_gap` gets cannot
     /// single it out, and the warning is true of it as well. Startup steps
@@ -3082,6 +3128,7 @@ impl AcpDriver {
     fn retire_setting_changes(&mut self, through: u64, why: CutShort, out: &mut Effects) {
         let mut retired = Vec::new();
         let mut switches = Vec::new();
+        let mut settings = Vec::new();
         let mode_option = self.adapter.mode_config_option_id();
         self.state.requests.retain(|request| {
             if request.id > through {
@@ -3095,9 +3142,11 @@ impl AcpDriver {
                 option_id,
                 value,
                 startup: false,
-                ..
+                explicit_override,
+                effort_override,
             } = &request.call
             {
+                settings.push((option_id.clone(), *explicit_override, *effort_override));
                 retired.push(format!(
                     "setting {} to {}",
                     clamp_label(option_id),
@@ -3127,6 +3176,11 @@ impl AcpDriver {
                 retired.join(", ")
             ),
         );
+        if settings.iter().any(|(option, explicit, effort)| {
+            self.explicit_change(option, *explicit, *effort) == Some(Carried::Model)
+        }) {
+            self.set_context(None, out);
+        }
         // Replay the switches in the order they were asked for, from the
         // mode shown now: each one into a mode that does not ask, from any
         // other mode, would have latched had its answer been read
@@ -3163,6 +3217,24 @@ impl AcpDriver {
         out.event(DirectAgentOutput::SessionMetaUpdated(
             self.state.meta.clone(),
         ));
+    }
+
+    /// Whether a setting request changes the model or the effort. The
+    /// request says so itself, except one from an earlier format, which has
+    /// only the live options to go by ([`Call::SetConfig`]).
+    fn explicit_change(
+        &self,
+        option_id: &str,
+        explicit_override: Option<bool>,
+        effort_override: bool,
+    ) -> Option<Carried> {
+        match explicit_override {
+            _ if self.is_mode_config_option(option_id) => None,
+            None => self.state.model_or_effort(option_id),
+            Some(false) => None,
+            Some(true) if effort_override => Some(Carried::Effort),
+            Some(true) => Some(Carried::Model),
+        }
     }
 
     /// The user's `/clear`: open a fresh conversation, or do nothing and say
@@ -3947,13 +4019,7 @@ impl AcpDriver {
                 result,
             ) => {
                 let is_mode = self.is_mode_config_option(&option_id);
-                let explicit = match explicit_override {
-                    _ if is_mode => None,
-                    None => self.state.model_or_effort(&option_id),
-                    Some(false) => None,
-                    Some(true) if effort_override => Some(Carried::Effort),
-                    Some(true) => Some(Carried::Model),
-                };
+                let explicit = self.explicit_change(&option_id, explicit_override, effort_override);
                 let mut bare = false;
                 let refused = result.is_err();
                 let mut accepted = !refused && !self.setting_superseded(id, &option_id);
@@ -4004,6 +4070,7 @@ impl AcpDriver {
                             }
                             None => {
                                 bare = true;
+                                let model = self.state.active_choice(ConfigCategory::Model);
                                 if let Some(option) = self
                                     .state
                                     .meta
@@ -4012,6 +4079,16 @@ impl AcpDriver {
                                     .find(|option| option.id == option_id)
                                 {
                                     option.current.clone_from(&value);
+                                }
+                                // A bare success can also confirm a model
+                                // after its control disappeared from the menu.
+                                let new_model = if accepted && explicit == Some(Carried::Model) {
+                                    Some(value.clone())
+                                } else {
+                                    self.state.active_choice(ConfigCategory::Model)
+                                };
+                                if new_model != model {
+                                    self.state.meta.context = None;
                                 }
                             }
                         }
@@ -4675,7 +4752,27 @@ impl AcpDriver {
         }
     }
 
-    fn on_update(&mut self, update: Value, plan: &LaunchPlan, out: &mut Effects) {
+    /// A usage-only publication replaces all metadata on older viewers
+    /// too. Skip it if a live replacement could trim their commands.
+    /// Keep the reading for a later settings refresh with room for it.
+    fn set_context(&mut self, context: Option<ContextUsage>, out: &mut Effects) {
+        if self.state.meta.context != context {
+            self.state.meta.context = context;
+            if context_fits(&self.state.meta) {
+                out.event(DirectAgentOutput::SessionMetaUpdated(
+                    self.state.meta.clone(),
+                ));
+            }
+        }
+    }
+
+    fn on_update(
+        &mut self,
+        session_id: Option<&str>,
+        update: Value,
+        plan: &LaunchPlan,
+        out: &mut Effects,
+    ) {
         let kind = update
             .get("sessionUpdate")
             .and_then(Value::as_str)
@@ -4770,11 +4867,20 @@ impl AcpDriver {
                     ));
                 }
             }
-            // Farhelm keeps its own session titles and activity times and
-            // doesn't display usage. Reporting these routine updates as
-            // unhandled made a healthy turn look broken (R-GB1W8).
+            // Unlike other updates, usage must name this conversation.
+            // Ready excludes both load history and startup configuration.
+            "usage_update" => {
+                if self.state.phase == Phase::Ready
+                    && session_id.is_some()
+                    && session_id == self.state.session_id.as_deref()
+                    && let Some(context) = context_usage(&update)
+                {
+                    self.set_context(Some(context), out);
+                }
+            }
+            // Farhelm keeps its own session titles and activity times.
             // https://agentclientprotocol.com/protocol/v1/session-list
-            "usage_update" | "session_info_update" => {}
+            "session_info_update" => {}
             other => {
                 let other = if other.is_empty() { "update" } else { other };
                 self.unhandled(other, out);
@@ -5459,15 +5565,13 @@ impl DirectAgentDriver for AcpDriver {
             }
             (Some("session/update"), None) => {
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
-                let ours = match (
-                    params.get("sessionId").and_then(Value::as_str),
-                    &self.state.session_id,
-                ) {
+                let session_id = params.get("sessionId").and_then(Value::as_str);
+                let ours = match (session_id, &self.state.session_id) {
                     (Some(theirs), Some(ours)) => theirs == ours,
                     _ => true,
                 };
                 if ours && let Some(update) = params.get("update") {
-                    self.on_update(update.clone(), plan, out);
+                    self.on_update(session_id, update.clone(), plan, out);
                 }
             }
             (Some(other), None) => self.unhandled(&format!("notification {other}"), out),
@@ -5723,6 +5827,9 @@ impl DirectAgentDriver for AcpDriver {
         if self.state.phase == Phase::NotStarted {
             return;
         }
+        // Even a gap during a clear that leaves the old conversation
+        // open may have hidden a model switch.
+        self.set_context(None, out);
         // Before the phase match: a gap during a clear returns early
         // below, but the run goes on minting after it ([`GAP_CALL_STRIDE`]).
         // A form or a permission request shown in the lost output took a

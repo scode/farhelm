@@ -37,9 +37,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- Show a context gauge and percentage beside the prompt in Antigravity (Farhelm) whenever the agent reports usage and
-  space permits. Show exact counts on hover. Plan: `plans/queue/direct-agent-usage.md`.
-
 - **Rebuild the chat view's slash menu so that a pick stays a pick.** The menu works out what Enter means from the
   draft's text, the agent's current command list and the last few frames, and its rule needs about 3,400 words of
   exceptions. Record what the draft is (typed text, a picked command, or a message sent before) beside its text, keep

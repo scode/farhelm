@@ -414,8 +414,8 @@
 //!
 //! ## The row cache
 //!
-//! The rows, each row's sentence and its link targets are laid out once per change of the transcript model (its
-//! generation: an event or a fold) and kept between frames, so a frame that changes nothing there (a clock tick, a
+//! The rows, each row's sentence and its link targets are laid out once per row generation (a fold or an event other
+//! than a metadata update) and kept between frames, so a frame that changes nothing there (a clock tick, a
 //! hover, a scroll, which GPUI redraws the view for by itself) recognizes no links and lays out no markdown again. A
 //! change still makes every row again from the whole model, but a row equal to the row at the same index before keeps
 //! its sentence and link targets, so only the rows that differ (while a reply streams, the last one, and while the
@@ -2490,6 +2490,9 @@ pub struct DirectAgentView {
     /// The prompt strip's shape in the last frame drawn. The budgets of the editor and of an open form take its height
     /// from here.
     strip_fit: prompt_strip::StripFit,
+    /// The request, open form or minimized form's Answer row, whichever is closest above the prompt strip.
+    /// Context help can use the space between them (e.g. attachment chips) but must leave the answers uncovered.
+    context_clearance: Option<Rc<crate::components::HelpClearance>>,
     /// Made at the first draw, which has the window a text input needs.
     composer: Option<Composer>,
     scroll: ScrollHandle,
@@ -2671,6 +2674,7 @@ impl DirectAgentView {
             pane_height: px(0.),
             pane_width: px(0.),
             strip_fit: prompt_strip::StripFit::default(),
+            context_clearance: None,
             composer: None,
             scroll: ScrollHandle::new(),
             following: true,
@@ -9114,6 +9118,16 @@ impl DirectAgentView {
                 // The least width keeps the status and the turn's time readable, and the row wraps before it.
                 .child(label.flex_1().min_w(px(ACTIVITY_LEAST_WIDTH)))
                 .child(controls)
+                .when(
+                    !self.dock_open() && self.transcript.ask().is_none(),
+                    |row| {
+                        row.children(
+                            self.context_clearance
+                                .as_ref()
+                                .and_then(|area| area.track()),
+                        )
+                    },
+                )
                 .into_any_element(),
             None => framed(label).into_any_element(),
         };
@@ -9717,6 +9731,11 @@ impl DirectAgentView {
             div()
                 .id(ASK_BAR_ID)
                 .debug_selector(|| ASK_BAR_ID.into())
+                .children(
+                    self.context_clearance
+                        .as_ref()
+                        .and_then(|area| area.track()),
+                )
                 .min_h_0()
                 .flex()
                 .flex_col()
@@ -11140,14 +11159,22 @@ impl Render for DirectAgentView {
         }
         // The strip goes on the editor. Where a form or nothing at all is in the editor's place, it stands by itself at
         // the bottom of the pane.
+        // Prepare the strip first. Only while its help waits or shows does the protected row need to
+        // record its bounds. That row prepaints before the strip, including when a form puts it last.
+        self.context_clearance = (self.transcript.meta().context.is_some()
+            && (self.transcript.ask().is_some() || self.question_waits()))
+        .then(Rc::default);
         let settings = self.prompt_strip(window, cx);
         let padded = self.use_padding();
-        self.strip_fit = settings.fit(self.pane_width, self.metrics, padded, window);
+        let fit = settings.fit(self.pane_width, self.metrics, padded, window);
+        self.strip_fit.replace(fit, window, cx);
         let has_settings = settings.has_settings();
         let settings = settings.draw(
             &self.strip_fit,
             self.strip_fit.height(padded),
             self.gutter(),
+            window,
+            cx,
         );
         let (attached, standalone) = if composer.is_some() && !self.dock_open() {
             (Some((settings, has_settings)), None)

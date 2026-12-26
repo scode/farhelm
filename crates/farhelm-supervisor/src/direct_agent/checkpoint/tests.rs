@@ -892,6 +892,10 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         let expected: DirectAgentOutput = serde_json::from_value(view["snapshot"].clone())
             .unwrap_or_else(|error| panic!("{name}'s view holds a snapshot: {error}"));
         assert_eq!(snapshot, expected, "{name} restores differently");
+        assert!(
+            matches!(snapshot, DirectAgentOutput::Snapshot(ref state) if state.meta.context.is_none()),
+            "{name}: no golden writer reported context"
+        );
         assert_eq!(view["status"], json!(status), "{name} restores differently");
         expected_files.push(format!("{name}.blob"));
         expected_files.push(format!("{name}.view.json"));
@@ -1239,6 +1243,34 @@ fn reconciliation_settles_each_message_against_the_hosts_positions() {
         event,
         DirectAgentOutput::Notice { kind: NoticeKind::Warning, text } if text.contains("not delivered")
     )));
+}
+
+/// When the checkpoint fits exactly without context, adding a reading
+/// must cost neither the interrupted load's history nor pending work.
+/// Compare the entire body to catch changes to the driver's saved actions
+/// that a transcript comparison alone wouldn't see.
+#[test]
+fn a_full_checkpoint_omits_only_context() {
+    let mut body = mid_turn_core().checkpoint_body();
+    assert!(body.driver["meta"].is_object());
+    assert!(!body.runtime.transcript.is_empty());
+    assert!(!body.runtime.intents.is_empty());
+    // Simulate a budget overrun in the set-aside history, which the
+    // fallback would normally discard in its entirety.
+    let delta = |n| DirectAgentOutput::ThoughtDelta {
+        text: "x".repeat(n),
+    };
+    body.runtime.set_aside = Some(vec![delta(0)]);
+    let padding = CHECKPOINT_BUDGET - 6 - serde_json::to_vec(&body).expect("encodes").len();
+    body.runtime.set_aside = Some(vec![delta(padding)]);
+    let expected = serde_json::to_vec(&body).expect("encodes");
+    assert_eq!(expected.len() + 6, CHECKPOINT_BUDGET);
+    body.driver["meta"]["context"] = json!({"used": u64::MAX, "size": u64::MAX});
+    let blob = encode(body);
+    assert!(
+        blob[6..] == expected,
+        "only the context pair should be omitted"
+    );
 }
 
 /// Why: a checkpoint must always fit the host's bound; a budget bug must

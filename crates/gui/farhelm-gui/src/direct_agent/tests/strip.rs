@@ -1,11 +1,11 @@
-//! The prompt strip as a user sees it (R-QHC43, R-P2FZ3): the agent's settings on the editor's top edge, the elbow that
-//! ties them to the draft, and the block caret in it.
+//! The prompt strip as a user sees it (R-QHC43, R-P2FZ3). Settings and context share the editor's top edge.
+//! The elbow ties them to the draft, which has a block caret.
 //!
 //! What fits where is a matter of text widths, so the tests of the layout use the real text system. They read a frame
-//! back as [`Drawn`], the strip's parts by position. Which hint the strip gives without settings, and what is in the
-//! pane above it, is tested in `tests.rs`.
+//! back as [`Drawn`], the parts that keep their place as readings change. The context tests check what was
+//! painted in the space between them. The choice of key hint and the pane above the strip are tested in `tests.rs`.
 
-use farhelm_proto::direct_agent::QuestionRequest;
+use farhelm_proto::direct_agent::{ContextUsage, QuestionRequest};
 use gpui::{Bounds, Pixels, ScaledPixels};
 
 use super::super::view::prompt_strip::{ELBOW_ID, HINT_ID, QUEUED_ID, RIBBON_ID, setting_id};
@@ -18,6 +18,18 @@ use crate::theme;
 
 /// The strip's words for each setting, in the order it shows them.
 const LABELS: [&str; 3] = ["Model", "Effort", "Permissions"];
+
+const CONTEXT: &str = "direct-agent-context";
+const GAUGE: &str = "direct-agent-context-gauge";
+const EXACT: &str = "Context · 442,500 of 1,048,576 tokens";
+
+/// The mockup's reading has a fractional percentage. Only the exact counts tell it apart from other readings at 42%.
+fn sample() -> SessionMeta {
+    SessionMeta {
+        context: ContextUsage::new(442_500, 1_048_576),
+        ..SessionMeta::default()
+    }
+}
 
 /// One setting as shown: its painted label, its painted value and the name assistive technology gets for the pair.
 pub(super) type Pair = (String, String, String);
@@ -83,6 +95,8 @@ struct Drawn {
     pane: Bounds<Pixels>,
     strip: Bounds<Pixels>,
     ribbon: Option<Bounds<Pixels>>,
+    /// The key hint can be truncated. A reading must leave even a partial hint alone.
+    hint: Option<(Bounds<Pixels>, Vec<String>)>,
     settings: Vec<Placed>,
     /// The queue's count and the experimental mark.
     ends: Vec<Bounds<Pixels>>,
@@ -234,6 +248,16 @@ impl Harness<'_> {
             pane: node_bounds(&nodes, VIEW_ID),
             strip: node_bounds(&nodes, STATUS_ID),
             ribbon: self.cx.debug_bounds(RIBBON_ID),
+            hint: nodes
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(HINT_ID))
+                .map(|node| {
+                    let words = texts_within(&nodes, HINT_ID)
+                        .into_iter()
+                        .map(|text| text.text.to_string())
+                        .collect();
+                    (node.bounds, words)
+                }),
             settings,
             ends,
         }
@@ -631,24 +655,554 @@ fn the_block_caret_shows_only_where_typing_goes(cx: &mut TestAppContext) {
     assert_eq!(h.blocks().len(), 1);
 }
 
+// ---- Context on the strip ----------------------------------------------------------------------------------------
+
+impl Harness<'_> {
+    /// Which parts of the reading made it onto the strip. A visible reading must fit in full, even at the very
+    /// first width that draws it. The hint, ribbon and queue are measured from the frame, independently of the fit.
+    #[track_caller]
+    fn context_parts(&mut self, expected: &str) -> (bool, bool) {
+        let drawn = self.strip();
+        let nodes = test_support::frame(self.cx);
+        let words: Vec<_> = texts_within(&nodes, STATUS_ID)
+            .into_iter()
+            .filter(|text| text.text.starts_with("Context"))
+            .collect();
+        let gauge = self.cx.debug_bounds(GAUGE);
+        let Some(group) = self.cx.debug_bounds(CONTEXT) else {
+            assert!(words.is_empty() && gauge.is_none(), "{words:?} {gauge:?}");
+            return (false, false);
+        };
+        let [text] = words.as_slice() else {
+            panic!("expected one reading, saw {words:?}")
+        };
+        assert_eq!(text.text.as_ref(), expected);
+        assert!(
+            text.visible_bounds.size.width >= text.bounds.size.width - px(1.),
+            "{text:?}"
+        );
+        let start = drawn
+            .ribbon
+            .or_else(|| drawn.hint.map(|(at, _)| at))
+            .map_or(drawn.strip.left(), |at| at.right());
+        let end = drawn
+            .ends
+            .iter()
+            .map(|at| at.left())
+            .fold(drawn.strip.right(), Pixels::min);
+        assert!(group.left() >= start, "{group:?} overlaps {start:?}");
+        assert!(
+            group.right() < end && text.bounds.right() <= group.right() + px(1.),
+            "{group:?} {end:?} {text:?}"
+        );
+        assert!(
+            group.top() >= drawn.strip.top() && group.bottom() <= drawn.strip.bottom(),
+            "{group:?} {:?}",
+            drawn.strip
+        );
+        if let Some(at) = gauge {
+            assert!(
+                group.left() <= at.left() && at.right() < text.bounds.left(),
+                "{at:?} {text:?}"
+            );
+        }
+        (true, gauge.is_some())
+    }
+
+    /// The reading travels with a plain label even when there is no room for any of it on screen. Check the tree
+    /// GPUI sends to the platform, since the driver's role alone can't tell whether the label interrupts the user.
+    #[track_caller]
+    fn heard_context(&mut self, expected: Option<&str>) {
+        test_support::redraw(self.cx);
+        let tree = test_support::accessibility_tree(self.cx);
+        let readings: Vec<_> = tree
+            .iter()
+            .filter_map(|node| {
+                let aria = &node["aria"];
+                let words = aria["value"]
+                    .as_str()
+                    .filter(|words| words.starts_with("Context"))?;
+                assert_eq!(aria["role"], "Label");
+                assert!(
+                    matches!(aria["live"].as_str(), None | Some("Off")),
+                    "{aria}"
+                );
+                Some(words)
+            })
+            .collect();
+        assert_eq!(readings, expected.as_slice());
+    }
+}
+
+/// Find the first whole-pixel width that shows a part of the reading. Use a strip with the key hint and no
+/// settings so there is just one transition per part. Stacking settings can free space when the pane narrows.
+fn first_width(h: &mut Harness<'_>, part: &'static str) -> u16 {
+    let mut shows = |width: u16| {
+        h.pane_width(f32::from(width));
+        h.present();
+        h.cx.debug_bounds(part).is_some()
+    };
+    let (mut low, mut high) = (320, 1600);
+    assert!(
+        !shows(low) && shows(high),
+        "the premise: {part} comes into view"
+    );
+    while high - low > 1 {
+        let middle = u16::midpoint(low, high);
+        if shows(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    high
+}
+
+/// A usage tick must never borrow space from settings or the hint. Compare each layout with its own baseline,
+/// then straddle each transition by one pixel. Even a single digit must give way wherever 100% wouldn't fit.
+#[test]
+fn context_uses_only_the_space_left_on_the_strip() {
+    for queue in [false, true] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.cx.simulate_resize(gpui::size(px(2000.), px(720.)));
+            h.cx.simulate_accessibility_activation();
+            let held: &[&str] = if queue { &["one", "two"] } else { &[] };
+            h.attach(holding(snapshot(Vec::new(), turn_one(), Vec::new()), held));
+            for points in [TextSize::DEFAULT.points(), TextSize::MAX] {
+                h.zoom(points);
+                for meta in [
+                    SessionMeta::default(),
+                    reported([
+                        Some("Gemini 4 Neon with a long name"),
+                        Some("Very high"),
+                        Some("Ask every time"),
+                    ]),
+                ] {
+                    for width in [320., 430., 431., 2000.] {
+                        let case = format!("{points} pt, {width} px, queue {queue}");
+                        h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+                        h.pane_width(width);
+                        h.present();
+                        let before = h.strip();
+                        assert_eq!(before.ends.len(), if queue { 2 } else { 1 }, "{case}");
+                        assert_eq!(
+                            before.hint.is_some(),
+                            !queue && meta.config_options.is_empty(),
+                            "{case}"
+                        );
+                        before.check(&case);
+                        h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+                            context: sample().context,
+                            ..meta.clone()
+                        }));
+                        assert_eq!(h.strip(), before, "{case}");
+                        let parts = h.context_parts("Context 42%");
+                        if width == 2000. {
+                            assert_eq!(parts, (true, true), "{case}");
+                        }
+                        h.heard_context(Some(EXACT));
+                    }
+                }
+                if !queue {
+                    h.send(DirectAgentOutput::SessionMetaUpdated(sample()));
+                    let words = first_width(&mut h, CONTEXT);
+                    let gauge = first_width(&mut h, GAUGE);
+                    assert!(words < gauge);
+                    for (width, expected) in [
+                        (words - 1, (false, false)),
+                        (words, (true, false)),
+                        (gauge - 1, (true, false)),
+                        (gauge, (true, true)),
+                    ] {
+                        h.pane_width(f32::from(width));
+                        h.present();
+                        for percent in [0, 100] {
+                            h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+                                context: ContextUsage::new(percent, 100),
+                                ..SessionMeta::default()
+                            }));
+                            assert_eq!(
+                                h.context_parts(&format!("Context {percent}%")),
+                                expected,
+                                "{points} pt, {width} px"
+                            );
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Empty segments matter just as much as filled ones. Inspect the boxes GPUI actually painted, left to right,
+/// through both color thresholds and a drop from full. One token short of a full u64::MAX window catches rounding
+/// through floating point, which would read 100% instead of 99%.
+#[test]
+fn context_keeps_its_eight_segments_through_changes_of_level() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        assert!(h.idles());
+        let dim = theme::color(theme::TERMINAL.ansi[7]).opacity(0.8);
+        let amber = theme::color(theme::TERMINAL.ansi[3]);
+        let red = theme::color(theme::DARK.danger);
+        let empty = theme::color(theme::DARK.border);
+        for (used, size, percent, count, ink) in [
+            (0, 100, 0, 0, dim),
+            (442_500, 1_048_576, 42, 3, dim),
+            (7_499, 10_000, 74, 6, dim),
+            (75, 100, 75, 6, amber),
+            (8_999, 10_000, 89, 7, amber),
+            (90, 100, 90, 7, red),
+            (u64::MAX - 1, u64::MAX, 99, 7, red),
+            (u64::MAX, u64::MAX, 100, 8, red),
+            (1, 100, 1, 1, dim),
+        ] {
+            h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+                context: ContextUsage::new(used, size),
+                ..SessionMeta::default()
+            }));
+            assert_eq!(
+                h.context_parts(&format!("Context {percent}%")),
+                (true, true)
+            );
+            let gauge = test_support::bounds(h.cx, GAUGE);
+            assert_eq!(gauge.size, gpui::size(px(54.), px(9.)));
+            let mut boxes = h.cx.update(|window, _| {
+                let at = gauge.scale(window.scale_factor());
+                test_support::painted_boxes(window)
+                    .into_iter()
+                    .filter(|b| {
+                        at.contains(&b.bounds.center()) && b.bounds.size.width < at.size.width
+                    })
+                    .filter_map(|b| Some((b.bounds.left().as_f32(), b.fill?.as_solid()?)))
+                    .collect::<Vec<_>>()
+            });
+            boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(boxes.len(), 8, "{percent}%: {boxes:?}");
+            for (i, (_, color)) in boxes.into_iter().enumerate() {
+                assert_eq!(
+                    color,
+                    if i < count { ink } else { empty },
+                    "{percent}% segment {i}"
+                );
+            }
+        }
+    });
+}
+
+/// Once someone starts reading the help, incoming samples must leave it alone. Hovering again, even over the
+/// gauge instead of the percentage, should give the new exact counts. The longest possible counts still fit.
+#[test]
+fn context_help_freezes_until_the_next_hover() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.cx.simulate_resize(gpui::size(px(PANE.0), px(640.)));
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            sample(),
+        ));
+        let check = |h: &mut Harness<'_>, expected: &str| {
+            test_support::redraw(h.cx);
+            let shown =
+                h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                    .unwrap();
+            assert_eq!(shown.text.as_ref(), expected);
+            let card = test_support::bounds(h.cx, "tooltip-card");
+            let window = h.cx.update(|window, _| window.visual_viewport_bounds());
+            assert_eq!(card.intersect(&window), card);
+        };
+        let words = texts_within(&test_support::frame(h.cx), STATUS_ID);
+        let label = words
+            .iter()
+            .find(|text| text.text == "Context 42%")
+            .unwrap();
+        h.rest_on(label.bounds.center());
+        assert!(!h.tooltip_shown());
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        check(&mut h, EXACT);
+        h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+            context: ContextUsage::new(u64::MAX, u64::MAX),
+            ..SessionMeta::default()
+        }));
+        assert!(h.paints("Context 100%"));
+        check(&mut h, EXACT);
+        h.rest_on(gpui::point(px(1.), px(1.)));
+        assert!(!h.tooltip_shown());
+        let at = test_support::center(h.cx, GAUGE);
+        h.rest_on(at);
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        check(
+            &mut h,
+            "Context · 18,446,744,073,709,551,615 of 18,446,744,073,709,551,615 tokens",
+        );
+    });
+}
+
+/// A question can arrive under an already open tooltip. Both the current and a fresh hover must leave room
+/// for an answer. Usage itself should still be visible, including when the strip stands alone under the form.
+#[test]
+fn context_yields_to_requests_and_forms() {
+    for form in [false, true] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(advertising(
+                snapshot(Vec::new(), None, Vec::new()),
+                sample(),
+            ));
+            h.choose();
+            h.resize(420.);
+            h.present();
+            let at = test_support::center(h.cx, CONTEXT);
+            h.rest_on(at);
+            advance(h.cx, crate::layers::HOVER_DELAY);
+            let tip =
+                h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                    .unwrap();
+            assert_eq!(tip.text.as_ref(), EXACT);
+            h.present();
+            assert!(test_support::drawn(h.cx, "tooltip-card"));
+            if form {
+                h.open_form(questions::export_format("q1"));
+            } else {
+                h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+                    "r1", None,
+                )));
+                h.present();
+                assert!(h.has_element(ASK_BAR_ID));
+            }
+            // The open form moves the strip to the bottom of the pane. A footer button can now be under
+            // the stationary pointer, and its own help is legitimate. The context card must be gone either way.
+            if test_support::drawn(h.cx, "tooltip-card") {
+                let shown =
+                    h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                        .unwrap();
+                assert_ne!(
+                    shown.owner, tip.owner,
+                    "form={form}, still showing {}",
+                    shown.text
+                );
+                assert_ne!(shown.text.as_ref(), EXACT, "form={form}");
+                assert!(
+                    form && test_support::bounds(h.cx, DOCK_ID).contains(&at),
+                    "unexpected help at the old strip position: {}",
+                    shown.text
+                );
+            }
+            h.rest_on(gpui::point(px(1.), px(1.)));
+            assert_eq!(h.context_parts("Context 42%"), (true, true));
+            let at = test_support::center(h.cx, CONTEXT);
+            h.rest_on(at);
+            advance(h.cx, crate::layers::HOVER_DELAY);
+            h.present();
+            assert!(!test_support::drawn(h.cx, "tooltip-card"));
+
+            h.minimum_pane();
+            h.zoom(TextSize::MAX);
+            let nodes = test_support::frame(h.cx);
+            let controls = node_bounds(&nodes, if form { DOCK_ID } else { ASK_OPTIONS_ID });
+            assert!(controls.bottom() <= node_bounds(&nodes, STATUS_ID).top());
+            assert_eq!(controls.intersect(&node_bounds(&nodes, VIEW_ID)), controls);
+            let before = h.strip();
+            h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta::default()));
+            assert_eq!(h.strip(), before);
+        });
+    }
+}
+
+/// Losing the reading and getting a request in one delivery leaves no context group to track.
+/// Check the first paint, since deferred cleanup of the old owner would hide a one-frame overlap.
+#[test]
+fn a_request_never_paints_under_the_previous_readings_help() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            sample(),
+        ));
+        h.choose();
+        h.present();
+        let at = test_support::center(h.cx, CONTEXT);
+        h.rest_on(at);
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        h.present();
+        let card = test_support::bounds(h.cx, "tooltip-card");
+        let view = h.view.clone();
+        h.cx.update(|window, cx| {
+            // The same card could fall back to the pointer if all we cleared were its old coordinates.
+            let size = card.scale(window.scale_factor()).size;
+            let painted = |window: &gpui::Window| {
+                test_support::painted_boxes(window)
+                    .iter()
+                    .any(|b| b.bounds.size == size && b.fill.is_some())
+            };
+            assert!(painted(window));
+            window.set_driver_enabled(true);
+            view.update(cx, |view, cx| {
+                view.deliver_batch_now(
+                    vec![
+                        DirectAgentOutput::SessionMetaUpdated(SessionMeta::default()),
+                        DirectAgentOutput::PermissionRequested(three_way_ask("r1", None)),
+                    ],
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+            let nodes = window.driver_nodes();
+            assert!(node_bounds(nodes, ASK_BAR_ID).intersects(&card));
+            assert!(
+                !nodes
+                    .iter()
+                    .any(|node| node.element_id.as_deref() == Some(CONTEXT))
+            );
+            assert!(!painted(window));
+        });
+        settle(h.cx);
+        assert!(!h.tooltip_shown());
+    });
+}
+
+/// With a draft, the question waits above the attachment rows. A wrapped card fits below Answer until
+/// a permission request takes priority and trims the chips to one row. The pointer never leaves the strip.
+#[test]
+fn context_help_uses_the_space_below_a_minimized_question() {
+    use super::super::view::CHIPS_ID;
+
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.remount_with_chips("", 32);
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            SessionMeta {
+                context: ContextUsage::new(u64::MAX, u64::MAX),
+                ..SessionMeta::default()
+            },
+        ));
+        h.choose();
+        h.pane_width(650.);
+        h.send(DirectAgentOutput::QuestionRequested(
+            questions::export_format("q1"),
+        ));
+        h.present();
+        assert!(!h.has_element(DOCK_ID));
+        let nodes = test_support::frame(h.cx);
+        let row = node_bounds(&nodes, "direct-agent-activity-row");
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some("direct-agent-question-answer"))
+        );
+        let chips = test_support::bounds(h.cx, CHIPS_ID);
+        let at = test_support::center(h.cx, CONTEXT);
+        h.rest_on(at);
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        h.present();
+        let card = test_support::bounds(h.cx, "tooltip-card");
+        assert!(card.top() >= row.bottom());
+        assert!(card.intersects(&chips));
+        let shown =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                .unwrap();
+        assert_eq!(
+            shown.text.as_ref(),
+            "Context · 18,446,744,073,709,551,615 of 18,446,744,073,709,551,615 tokens",
+        );
+
+        h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+            "r1", None,
+        )));
+        h.present();
+        assert!(test_support::bounds(h.cx, CONTEXT).contains(&at));
+        assert!(test_support::bounds(h.cx, ASK_BAR_ID).intersects(&card));
+        // The tooltip can still own the hover. It's the actual painted card that must yield.
+        assert!(!test_support::drawn(h.cx, "tooltip-card"));
+    });
+}
+
+/// The strip outlives its connection. A retained reading must disappear from the screen and the accessible
+/// label at disconnect, through catch-up and on exit. Both a snapshot and a live replacement can omit it.
+#[test]
+fn context_belongs_to_the_live_attachment() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.cx.simulate_accessibility_activation();
+        let idle = || snapshot(Vec::new(), None, Vec::new());
+        let absent = |h: &mut Harness<'_>| {
+            assert_eq!(h.context_parts(""), (false, false));
+            h.heard_context(None);
+        };
+        let present = |h: &mut Harness<'_>| {
+            assert_eq!(h.context_parts("Context 42%"), (true, true));
+            h.heard_context(Some(EXACT));
+        };
+        h.attach(in_phase(
+            DirectAgentPhase::Starting,
+            advertising(idle(), sample()),
+        ));
+        absent(&mut h);
+        h.send(phase_changed(DirectAgentPhase::Ready));
+        h.send(DirectAgentOutput::SessionMetaUpdated(sample()));
+        present(&mut h);
+        h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta::default()));
+        absent(&mut h);
+        h.send(DirectAgentOutput::SessionMetaUpdated(sample()));
+        present(&mut h);
+
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        absent(&mut h);
+        h.fake().attach();
+        h.fake().announce();
+        settle(h.cx);
+        assert!(h.read(|view, _| view.awaiting_snapshot()));
+        absent(&mut h);
+        h.fake().output(idle());
+        h.fake().replay_complete();
+        h.present();
+        assert!(h.idles());
+        absent(&mut h);
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(advertising(idle(), sample()));
+        present(&mut h);
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        absent(&mut h);
+    });
+}
+
 /// Why: the settings are something to read, not controls. As tab stops they would stand between the user and the editor
 /// (R-7Q1B1).
 ///
-/// Spec: with all three settings shown, Shift+Tab goes from the editor to the transcript and Tab back to the editor and
-/// then out of the surface.
-#[gpui::test]
-fn the_strip_adds_no_tab_stops(cx: &mut TestAppContext) {
-    let mut h = showing(cx, ["Neon", "Low", "Auto"]);
-    h.choose();
-    keys(h.cx, "shift-tab");
-    assert_eq!(
-        test_support::focused_id(h.cx).as_deref(),
-        Some(TRANSCRIPT_STOP_ID)
-    );
-    keys(h.cx, "tab");
-    assert!(h.editor_focused());
-    keys(h.cx, "tab");
-    assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(AFTER_ID));
+/// Spec: with all three settings and context shown, Shift+Tab goes from the editor to the transcript and Tab back to
+/// the editor and then out of the surface.
+#[test]
+fn the_strip_adds_no_tab_stops() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            SessionMeta {
+                context: sample().context,
+                ..reported(["Neon", "Low", "Auto"].map(Some))
+            },
+        ));
+        h.choose();
+        assert!(h.editor_focused());
+        assert!(h.paints("Context 42%"));
+        keys(h.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(TRANSCRIPT_STOP_ID)
+        );
+        keys(h.cx, "tab");
+        assert!(h.editor_focused());
+        keys(h.cx, "tab");
+        assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(AFTER_ID));
+    });
 }
 
 /// Why: the times on the activity line change every second. If the strip or the editor were measured from anything that
@@ -690,8 +1244,8 @@ fn a_tick_moves_nothing() {
 ///
 /// Spec: with a turn running, output takes a conversation from a line to more than the pane holds, with a character
 /// typed after each part, and the strip and the editor don't move. After scrolling back to the start, more output and
-/// typing leave the first line where it is and are counted on the pill. Pressing the pill shows the newest line, and
-/// the strip, the editor and the whole draft are still there.
+/// typing leave the first line where it is. The pill counts output alone, even as context changes. Pressing it shows
+/// the newest line, and the strip, the editor and the whole draft are still there.
 #[test]
 fn reading_back_while_the_agent_writes_leaves_the_draft_alone() {
     with_real_text_system(|cx| {
@@ -726,6 +1280,17 @@ fn reading_back_while_the_agent_writes_leaves_the_draft_alone() {
         settle(h.cx);
         assert_eq!(h.scroll().0, px(0.), "the premise: back at the start");
         let first = h.row_bounds("line 1");
+        let generation = h.read(|view, _| view.transcript().generation());
+        h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+            context: sample().context,
+            ..reported(["Neon", "Low", "Auto"].map(Some))
+        }));
+        assert!(h.paints("Context 42%"));
+        assert_eq!(h.read(|view, _| view.transcript().generation()), generation);
+        assert_eq!(h.row_bounds("line 1"), first);
+        assert_eq!(h.pill(), None);
+        assert_eq!(places(&mut h), before);
+        assert!(h.editor_focused());
         for line in 61..=65 {
             write(&mut h, line);
             assert_eq!(h.row_bounds("line 1"), first, "line {line}");

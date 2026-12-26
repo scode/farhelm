@@ -43,7 +43,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES, DIRECT_AGENT_MAX_LIST,
+    ContextUsage, DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES, DIRECT_AGENT_MAX_LIST,
     DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DIRECT_AGENT_MAX_PATH_BYTES, DIRECT_AGENT_MAX_SNAPSHOT_EVENTS,
     DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PermissionRequest,
     PlanEntry, RESTART_SEPARATOR, SessionMeta, ToolBody, ToolLocation, ToolOutcome, diff_as_drawn,
@@ -62,7 +62,9 @@ pub(crate) const TRANSCRIPT_BYTES: usize = 2 * 1024 * 1024;
 /// The transcript's event budget.
 pub(crate) const TRANSCRIPT_EVENTS: usize = 8192;
 
-/// Room a snapshot leaves for its own envelope beyond what is measured.
+/// Room for the snapshot envelope and the optional context reading.
+/// Even two 20-digit counts cost at most 68 bytes including keys,
+/// braces and a separating comma.
 const SNAPSHOT_SLACK: usize = 4 * 1024;
 
 /// The most encoded bytes of the current run's checkout-preparation notices
@@ -263,7 +265,13 @@ fn text_room(with_text: impl Fn(String) -> DirectAgentOutput) -> usize {
 /// sent live is cut, since a live event past the stream's bound would end
 /// every viewer's attachment. Neither is kept in the transcript at all
 /// ([`Transcript::push`]).
-pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
+pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
+    if let DirectAgentOutput::SessionMetaUpdated(meta) = &mut event
+        && meta.context.is_some()
+        && !context_fits(meta)
+    {
+        meta.context = None;
+    }
     if encoded_len(&event) <= MAX_EVENT_BYTES {
         return vec![event];
     }
@@ -417,7 +425,17 @@ fn shed_other_modes(meta: &mut SessionMeta) {
     meta.modes.truncate(1);
 }
 
-/// Cut `meta` until `fits` holds: commands first, then configuration
+/// A reading may go to viewers only if *any* reading fits beside the
+/// complete metadata in a live update. Even a viewer that ignores context
+/// replaces its command list on every such update. A snapshot can hold
+/// more than the live event, and even one more digit could cost a command.
+pub(super) fn context_fits(meta: &SessionMeta) -> bool {
+    let mut largest = meta.clone();
+    largest.context = ContextUsage::new(u64::MAX, u64::MAX);
+    encoded_len(&DirectAgentOutput::SessionMetaUpdated(largest)) <= MAX_EVENT_BYTES
+}
+
+/// Cut `meta` after omitting context: commands first, then configuration
 /// choices other than the current ones, modes other than the current one,
 /// and last the configuration options' tail, halving it. The current mode
 /// is never cut, so the result fits any bound the current mode fits.
@@ -1280,7 +1298,8 @@ fn merge_delta(
 /// turn, pending permissions, waiting forms and queued prompts) and the most recent
 /// transcript that fits one stream message.
 ///
-/// The state is always whole when it takes at most half the stream's
+/// Context gets only the space left after fitting everything else.
+/// The remaining state is whole when it takes at most half the stream's
 /// output bound; when it takes more (an agent advertising enormous lists),
 /// its least important parts give way, in order, until it does: commands,
 /// configuration choices other than the current one, the plan's tail,
@@ -1305,6 +1324,14 @@ pub(crate) fn snapshot(
     state.transcript.clear();
     let base_len =
         |state: &DirectAgentSnapshot| encoded_len(&DirectAgentOutput::Snapshot(state.clone()));
+    // Charge context against the state limit and the live event limit.
+    // For transcript selection it comes out of SNAPSHOT_SLACK, so it can
+    // never cost a row that a viewer without the reading would have had.
+    if state.meta.context.is_some() && (base_len(&state) > limit / 2 || !context_fits(&state.meta))
+    {
+        state.meta.context = None;
+    }
+    let context = state.meta.context.take();
     // The plan gives way between the meta's choices and its modes, so the
     // steps are taken one by one here rather than through `fit_meta`.
     if base_len(&state) > limit / 2 {
@@ -1325,6 +1352,7 @@ pub(crate) fn snapshot(
     }
     let base = base_len(&state);
     let events = &transcript.events;
+    state.meta.context = context;
     // Where the newest events that fit begin, with `reserved` bytes and
     // events already spoken for. Each event adds its own bytes and a
     // separating comma.
@@ -1471,6 +1499,7 @@ mod tests {
                 })
                 .collect(),
             mid_turn_prompts: true,
+            context: None,
         }
     }
 
@@ -1644,6 +1673,76 @@ mod tests {
             transcript: Vec::new(),
             earlier_omitted: false,
         }
+    }
+
+    /// A small reading would fit now but a later reading with more digits
+    /// would cost commands. Omit both from the start, even in snapshots
+    /// that have plenty of space.
+    #[test]
+    fn context_must_fit_the_live_event_at_its_largest() {
+        let mut state = snapshot_state();
+        state.meta.commands = (0..MAX_KEPT_LIST)
+            .map(|n| CommandInfo {
+                name: format!("cmd-{n}"),
+                description: Some("\u{1}".repeat(330)),
+            })
+            .collect();
+        let event =
+            |state: &DirectAgentSnapshot| DirectAgentOutput::SessionMetaUpdated(state.meta.clone());
+        state.meta.context = ContextUsage::new(1, 1);
+        let padding = MAX_EVENT_BYTES - encoded_len(&event(&state));
+        assert!(padding < MAX_KEPT_LIST * (MAX_KEPT_LABEL - 330));
+        for (n, cmd) in state.meta.commands.iter_mut().enumerate() {
+            let add = padding / MAX_KEPT_LIST + usize::from(n < padding % MAX_KEPT_LIST);
+            cmd.description
+                .as_mut()
+                .expect("label")
+                .push_str(&"x".repeat(add));
+        }
+        assert_eq!(encoded_len(&event(&state)), MAX_EVENT_BYTES);
+        let mut without = state.clone();
+        without.meta.context = None;
+        for n in [1, u64::MAX] {
+            state.meta.context = ContextUsage::new(n, n);
+            assert_eq!(fit_event(event(&state)), [event(&without)]);
+            assert_eq!(
+                snapshot(state.clone(), &Transcript::default()),
+                DirectAgentOutput::Snapshot(without.clone())
+            );
+        }
+    }
+
+    /// Even when the transcript fills its budget exactly, the snapshot
+    /// reserve holds the largest reading without costing the oldest event.
+    #[test]
+    fn context_never_costs_a_snapshot_event() {
+        let mut state = snapshot_state();
+        let base = encoded_len(&DirectAgentOutput::Snapshot(state.clone()));
+        let mut transcript = Transcript::default();
+        let delta = |n| DirectAgentOutput::ThoughtDelta {
+            text: "x".repeat(n),
+        };
+        let overhead = encoded_len(&delta(0)) + 1;
+        let mut room = DIRECT_AGENT_MAX_OUTPUT_MESSAGE - SNAPSHOT_SLACK - base;
+        while room >= MAX_EVENT_BYTES {
+            transcript.push(delta(MAX_EVENT_BYTES - overhead));
+            room -= MAX_EVENT_BYTES;
+        }
+        assert!(room > overhead);
+        transcript.push(delta(room - overhead));
+        assert_eq!(
+            base + transcript.bytes() + transcript.len(),
+            DIRECT_AGENT_MAX_OUTPUT_MESSAGE - SNAPSHOT_SLACK
+        );
+        let DirectAgentOutput::Snapshot(mut expected) = snapshot(state.clone(), &transcript) else {
+            panic!("snapshot")
+        };
+        assert!(!expected.earlier_omitted);
+        state.meta.context = ContextUsage::new(u64::MAX, u64::MAX);
+        expected.meta.context = state.meta.context;
+        let after = snapshot(state, &transcript);
+        assert!(after.encode().expect("encodes").len() <= DIRECT_AGENT_MAX_OUTPUT_MESSAGE);
+        assert_eq!(after, DirectAgentOutput::Snapshot(expected));
     }
 
     /// Why: R-ZE9PQ, R-6A50T. While a run starts or after its start failed,
@@ -2727,6 +2826,7 @@ mod tests {
                     config_options: config_options.clone(),
                     commands: commands.clone(),
                     mid_turn_prompts: true,
+                    context: ContextUsage::new(u64::MAX, u64::MAX),
                 },
                 plan: plan.clone(),
                 turn: Some(ActiveTurn {
@@ -2758,6 +2858,7 @@ mod tests {
                 "{kind} modes"
             );
             assert_eq!(state.pending_questions, pending_questions, "{kind} modes");
+            assert_eq!(state.meta.context, None, "{kind} modes");
             assert_eq!(state.queued_prompts, queued_prompts, "{kind} modes");
             assert_eq!(
                 state.meta.current_mode.as_ref(),

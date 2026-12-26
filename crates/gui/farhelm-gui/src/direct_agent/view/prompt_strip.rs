@@ -3,7 +3,8 @@
 //! The strip takes the place of both the editor's own rule and the line of settings that used to be under it
 //! (R-QHC43). It shows, in this order, the model, the effort and the permission mode as the agent reports them, and at
 //! its far end how many prompts are queued and whether the integration is experimental. A thin rule runs through what
-//! is left between the two, so the strip is the editor's edge at any width.
+//! is left between the two, so the strip is the editor's edge at any width. The agent's context reading takes only
+//! space the rule can spare once the rest of the strip fits.
 //!
 //! There is one strip. It is attached to the editor while the editor is in view. Where there is none to attach it to,
 //! under an open form or once the agent takes no more prompts, the same strip stands alone at the bottom of the pane.
@@ -24,6 +25,7 @@
 //!
 //! The strip's height is part of the editor's and the form's budgets, so [`StripFit`] is the one place that knows it.
 
+use farhelm_proto::direct_agent::ContextUsage;
 use gpui::{Bounds, PathBuilder};
 
 use super::*;
@@ -72,6 +74,11 @@ const LABEL_GAP: f32 = 6.;
 /// The least of the rule that shows between the settings and the far end, and the space the far end keeps from it.
 const RULE_LEAST: f32 = 6.;
 const END_GAP: f32 = 6.;
+const HINT_PADDING: f32 = 4.;
+
+const CONTEXT_ID: &str = "direct-agent-context";
+const GAUGE_ID: &str = "direct-agent-context-gauge";
+const SEGMENTS: usize = 8;
 
 /// The editor's spacing from the strip above it and the pane's edge below it.
 pub(super) const EDITOR_PADDING: (f32, f32) = (3., 9.);
@@ -201,6 +208,9 @@ pub(super) struct Strip {
     experimental: bool,
     /// The editor's keys, only where there is neither a setting nor a queue to show.
     hint: Option<&'static str>,
+    context: Option<ContextUsage>,
+    context_help: bool,
+    clearance: Option<Rc<crate::components::HelpClearance>>,
 }
 
 /// How a [`Strip`] is laid out at one width and text size.
@@ -217,9 +227,154 @@ pub(super) struct StripFit {
     text: Pixels,
     /// The height of the strip's words alone and with its spacing.
     height: (Pixels, Pixels),
+    /// None leaves the exact reading accessible on the rule.
+    context: Option<ContextFit>,
+}
+
+/// Room for the percentage, with the gauge only where all eight segments fit (R-3VV6W).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ContextFit {
+    cell: Pixels,
+    gauge: bool,
+    segment: Pixels,
+    gap: Pixels,
+}
+
+impl ContextFit {
+    /// Reserve the widest reading so a tick can never change which parts of the strip fit. The caller already
+    /// allowed for the minimum rule and the usual gap to the queue or experimental mark.
+    fn fit(spare: Pixels, text: Pixels, has_end: bool, window: &Window) -> Option<Self> {
+        let width = |words: &'static str| {
+            terminal_width(window, words.into(), text, gpui::FontWeight::NORMAL)
+        };
+        let cell = width("0");
+        let extra = if has_end { cell - px(END_GAP) } else { px(0.) };
+        let label = cell + width("Context 100%") + extra;
+        if spare < label {
+            return None;
+        }
+        // Dimensions at the strip's default 13 px. Keep edges on whole pixels at other sizes too.
+        let segment = (text * (5. / 13.)).round();
+        let gap = (text * (2. / 13.)).round();
+        let gauge = spare >= label + cell + segment * SEGMENTS as f32 + gap * (SEGMENTS - 1) as f32;
+        Some(Self {
+            cell,
+            gauge,
+            segment,
+            gap,
+        })
+    }
+}
+
+/// Given a valid pair (R-MG4R6), widen before multiplying so even the last token of a
+/// u64-sized window distinguishes 99% from 100%.
+fn percent(usage: ContextUsage) -> usize {
+    (100 * u128::from(usage.used) / u128::from(usage.size)) as usize
+}
+
+/// Round the *displayed* percentage to the nearest segment. Only an empty or full reading gets an empty or full bar.
+fn filled(percent: usize) -> usize {
+    match percent {
+        0 => 0,
+        100 => SEGMENTS,
+        _ => ((percent * SEGMENTS + 50) / 100).clamp(1, SEGMENTS - 1),
+    }
+}
+
+/// Hover and assistive technology get the same exact counts, even for a nonzero reading displayed as 0%.
+fn context_label(usage: ContextUsage) -> SharedString {
+    let grouped = |n: u64| {
+        let mut digits = n.to_string();
+        let len = digits.len();
+        for offset in (3..len).step_by(3) {
+            digits.insert(len - offset, ',');
+        }
+        digits
+    };
+    format!(
+        "Context · {} of {} tokens",
+        grouped(usage.used),
+        grouped(usage.size)
+    )
+    .into()
+}
+
+/// A single hover target and accessible label. The counts stay frozen while open, but a request that arrives
+/// under the pointer still gets its space back.
+fn context_reading(
+    usage: ContextUsage,
+    fit: ContextFit,
+    text: Pixels,
+    help: bool,
+    clearance: Option<Rc<crate::components::HelpClearance>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let percent = percent(usage);
+    let color = match percent {
+        // The terminal's bright red has too little contrast against its own background at the strip's text size.
+        90.. => theme::color(theme::DARK.danger),
+        75.. => tone_color(Tone::Warning),
+        _ => tone_color(Tone::Dim),
+    };
+    let label = context_label(usage);
+    let group = div()
+        .id(CONTEXT_ID)
+        .debug_selector(|| CONTEXT_ID.into())
+        .role(Role::Label)
+        .aria_label(label.clone())
+        .flex_none()
+        .ml(fit.cell)
+        .flex()
+        .items_center()
+        .gap(fit.cell)
+        .whitespace_nowrap()
+        .text_color(color)
+        .when(fit.gauge, |group| {
+            let lit = filled(percent);
+            group.child(
+                div()
+                    .debug_selector(|| GAUGE_ID.into())
+                    .flex_none()
+                    .flex()
+                    .gap(fit.gap)
+                    .children((0..SEGMENTS).map(|i| {
+                        div()
+                            .w(fit.segment)
+                            .h((text * (9. / 13.)).round())
+                            .rounded(px(1.))
+                            .bg(if i < lit {
+                                color
+                            } else {
+                                theme::color(theme::DARK.border)
+                            })
+                    })),
+            )
+        })
+        .child(format!("Context {percent}%"));
+    let help = help.then(|| HoverHelp::tooltip(label).avoiding(clearance));
+    with_hover_help(
+        group,
+        &CONTEXT_ID.into(),
+        help.as_ref(),
+        false,
+        None,
+        window,
+        cx,
+    )
+    .into_any_element()
 }
 
 impl StripFit {
+    /// Withdraw the old card in the very frame the context group goes away. A request may arrive
+    /// in the same batch that clears the reading or leaves too little room to draw it.
+    pub(super) fn replace(&mut self, next: Self, window: &mut Window, cx: &mut App) {
+        if self.context.is_some() && next.context.is_none() {
+            crate::components::withdraw_hover_help(CONTEXT_ID, window, cx);
+        }
+        *self = next;
+    }
+
     /// The strip's height, with its spacing or, in a short pane, without.
     pub(super) fn height(&self, padded: bool) -> Pixels {
         if padded { self.height.1 } else { self.height.0 }
@@ -347,14 +502,6 @@ impl Strip {
             px(SMALL_LINE) + value_line(short),
             px(SMALL_LINE) + value_line(secondary) + px(STACK_PADDING),
         );
-        if self.settings.is_empty() {
-            return StripFit {
-                height: row,
-                text: secondary,
-                ..StripFit::default()
-            };
-        }
-        let measured = self.measure(secondary, window);
         // Before the first layout there is no width yet. The row is what most panes end up with.
         let room = if width > px(0.) {
             width - px(2. * PANE_PADDING)
@@ -369,6 +516,32 @@ impl Strip {
                     px(0.)
                 }
         };
+        let context = |spare, text| {
+            self.context.filter(|_| width > px(0.))?;
+            let has_end = self.queued.is_some() || self.experimental;
+            ContextFit::fit(spare, text, has_end, window)
+        };
+        if self.settings.is_empty() {
+            // Even an empty ribbon can have the editor's key hint, including the two-cell gutter before it.
+            let reading = self.context.and_then(|_| {
+                let hint = self.hint.map_or(px(0.), |words| {
+                    metrics.char_width() * 2.
+                        + px(2. * HINT_PADDING)
+                        + terminal_width(window, words.into(), secondary, gpui::FontWeight::NORMAL)
+                });
+                context(
+                    room - hint - end(self.measure(secondary, window).ends.0),
+                    secondary,
+                )
+            });
+            return StripFit {
+                height: row,
+                text: secondary,
+                context: reading,
+                ..StripFit::default()
+            };
+        }
+        let measured = self.measure(secondary, window);
         let around =
             |spacing: Spacing| {
                 let count = self.settings.len() as f32;
@@ -399,6 +572,7 @@ impl Strip {
                         cells,
                         text: secondary,
                         height: row,
+                        context: context(room - words - around(spacing), secondary),
                     };
                 }
             }
@@ -424,7 +598,8 @@ impl Strip {
             (TIGHT, false, measured.ends.0),
             (TIGHT, true, measured.ends.1),
         ] {
-            if sum(&whole) + around(spacing) + end(ends) <= room {
+            let occupied = sum(&whole) + around(spacing) + end(ends);
+            if occupied <= room {
                 return StripFit {
                     stacked: true,
                     ends_stacked,
@@ -432,6 +607,7 @@ impl Strip {
                     cells: whole,
                     text,
                     height: stack,
+                    context: context(room - occupied, text),
                 };
             }
         }
@@ -442,12 +618,20 @@ impl Strip {
             cells: share(room - around(TIGHT) - end(measured.ends.1), &wanted),
             text,
             height: stack,
+            context: None,
         }
     }
 
     /// Draw the strip, `height` tall, across the pane. `gutter` is the draft's, which the rule crosses before a key
     /// hint so that the elbow has something to come from.
-    pub(super) fn draw(self, fit: &StripFit, height: Pixels, gutter: Pixels) -> AnyElement {
+    pub(super) fn draw(
+        self,
+        fit: &StripFit,
+        height: Pixels,
+        gutter: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let rule = || div().h(px(1.)).bg(theme::color(theme::DARK.border));
         let ribbon = fit
             .spacing
@@ -478,7 +662,7 @@ impl Strip {
         let ends = (queued.is_some() || exp.is_some()).then(|| {
             div()
                 .flex_none()
-                .pl(px(END_GAP))
+                .pl(fit.context.map_or(px(END_GAP), |fit| fit.cell))
                 .flex()
                 .map(|ends| {
                     if small {
@@ -489,6 +673,25 @@ impl Strip {
                 })
                 .children(queued)
                 .children(exp)
+        });
+        let line = rule()
+            .flex_1()
+            .min_w(px(RULE_LEAST))
+            .id("direct-agent-rule")
+            .when_some(
+                self.context.filter(|_| fit.context.is_none()),
+                |line, usage| line.role(Role::Label).aria_label(context_label(usage)),
+            );
+        let reading = self.context.zip(fit.context).map(|(usage, context)| {
+            context_reading(
+                usage,
+                context,
+                fit.text,
+                self.context_help,
+                self.clearance,
+                window,
+                cx,
+            )
         });
         div()
             .id(STATUS_ID)
@@ -508,12 +711,13 @@ impl Strip {
                 strip.child(rule().flex_none().w(gutter)).child(
                     div()
                         .min_w_0()
-                        .px(px(4.))
+                        .px(px(HINT_PADDING))
                         .truncate()
                         .child(HostSentence::new(HINT_ID).text(hint)),
                 )
             })
-            .child(rule().flex_1().min_w(px(RULE_LEAST)))
+            .child(line)
+            .children(reading)
             .children(ends)
             .into_any_element()
     }
@@ -683,6 +887,14 @@ impl DirectAgentView {
             queued,
             experimental: self.experimental,
             hint,
+            // A reconnect keeps the old transcript until the new attachment supplies its own snapshot.
+            context: self
+                .transcript
+                .meta()
+                .context
+                .filter(|_| self.is_live() && self.ready() && self.closed().is_none()),
+            context_help: !self.inert,
+            clearance: self.context_clearance.clone(),
         }
     }
 
@@ -723,6 +935,45 @@ impl DirectAgentView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The gauge reports the same rounded-down percentage as the text. A window one token short of full must
+    /// still read 99%, even where converting the counts to floating point would lose that last token.
+    #[test]
+    fn context_uses_the_displayed_percent_and_reserves_the_endpoints() {
+        for (used, size, expected, segments) in [
+            (0, 100, 0, 0),
+            (9, 1000, 0, 0),
+            (1, 100, 1, 1),
+            (189, 1000, 18, 1),
+            (19, 100, 19, 2),
+            (442_500, 1_048_576, 42, 3),
+            (749, 1000, 74, 6),
+            (75, 100, 75, 6),
+            (899, 1000, 89, 7),
+            (90, 100, 90, 7),
+            (u64::MAX - 1, u64::MAX, 99, 7),
+            (u64::MAX, u64::MAX, 100, 8),
+        ] {
+            let usage = ContextUsage::new(used, size).expect("valid pair");
+            let shown = percent(usage);
+            assert_eq!(
+                (shown, filled(shown)),
+                (expected, segments),
+                "{used} of {size}"
+            );
+        }
+    }
+
+    /// The percentage can hide a small nonzero count. Hover and screen readers retain every digit, with separators
+    /// even beyond the range real models currently use.
+    #[test]
+    fn context_label_groups_the_actual_counts() {
+        let usage = ContextUsage::new(1_000, u64::MAX).expect("valid pair");
+        assert_eq!(
+            &*context_label(usage),
+            "Context · 1,000 of 18,446,744,073,709,551,615 tokens"
+        );
+    }
 
     /// Why: a value cut before it has to be, or a label cut at all, is what the strip exists to avoid (R-QHC43).
     ///

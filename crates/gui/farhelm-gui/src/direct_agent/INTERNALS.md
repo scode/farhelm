@@ -517,12 +517,12 @@ goes once neither the call nor that line is retained.
 
 Laying out rows, building their host sentences and finding their links is the costly part of a frame. So a closed work
 group lays out nothing but its header, and working out which items belong to which group takes one pass over the
-retained items per change, not one per call or per frame. Model changes bump the row generation. Reuse sentences and
-link targets for unchanged entries at the same index. A completed delimiter can also change the preceding row. Panning
-redraws without rebuilding row content. Keep sparse rows sparse and retire horizontal and sizing state with its table
-occurrence. The selection is dropped when one of its rows changes, or a row above it, since its indices could then name
-other rows. A work group's header above it is the exception: it changes with every call the agent makes, moves nothing,
-and the user may be copying from that very work.
+retained items per change, not one per call or per frame. Every fold and every event except a live metadata replacement
+bumps the row generation. Reuse sentences and link targets for unchanged entries at the same index. A completed
+delimiter can also change the preceding row. Panning redraws without rebuilding row content. Keep sparse rows sparse and
+retire horizontal and sizing state with its table occurrence. The selection is dropped when one of its rows changes, or
+a row above it, since its indices could then name other rows. A work group's header above it is the exception: it
+changes with every call the agent makes, moves nothing, and the user may be copying from that very work.
 
 What a table's rows say about its columns (R-PW8TS) is kept per table in `Sizes`. Measure each complete row once, at
 most 4,096 bytes of a cell, and keep only the widths of the pieces its lines can break into, never a `ShapedLine`. Keep

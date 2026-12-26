@@ -557,7 +557,7 @@ impl PlacedBeside {
 
 /// What a frame of [`PlacedBeside`] paints, as its prepaint decided.
 pub(super) enum Painting {
-    /// A focused stop has no bounds, or the card would cover an open popover that keeps its space.
+    /// The control disappeared, a focused stop has no bounds, or the card would cover a protected control or popover.
     Nothing,
     /// The card alone: the fallback placement, ordinary help, or help keyboard focus owns.
     Card,
@@ -605,7 +605,7 @@ impl Element for PlacedBeside {
         self.painted.set(None);
         let size = window.layout_bounds(*card).size;
         let area = crate::desktop::linux_title_bar::content_area(window);
-        // The place, and for beside help the control as its tracker drew it, which the cues need.
+        // Keep the tracked control for the overlap check and, for beside help, the cues.
         let (placed, tracked) = match &self.against {
             Against::Beside {
                 target,
@@ -656,16 +656,26 @@ impl Element for PlacedBeside {
                     let Some(placed) = self.vertical(control.bounds, size, area) else {
                         return Painting::Nothing;
                     };
-                    (placed, None)
+                    (placed, Some(control))
                 }
+                None if control.hidden() => return Painting::Nothing,
                 None => (at_pointer(*at, size, area), None),
             },
         };
         self.side.set(placed.side);
         let offset = placed.origin - bounds.origin;
         let offset = point(offset.x.round(), offset.y.round());
+        // The card can wrap or move as the window narrows. Only here do we have the box it would actually
+        // paint. A withheld card must leave no cover over a link either.
+        let card_bounds = Bounds::new(bounds.origin + offset, size);
+        if tracked
+            .and_then(|target| target.avoid)
+            .is_some_and(|area| area.intersects(&card_bounds))
+        {
+            return Painting::Nothing;
+        }
         window.with_element_offset(offset, |window| self.card.prepaint(window, cx));
-        self.covers.add(Bounds::new(bounds.origin + offset, size));
+        self.covers.add(card_bounds);
         let (Some(notch_y), Some(target), Against::Beside { notches, ring, .. }) =
             (placed.notch_y, tracked, &mut self.against)
         else {

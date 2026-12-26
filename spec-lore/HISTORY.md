@@ -9,6 +9,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-25 (R-3VV6W): The maintainer approved the context gauge beside the prompt and asked to keep the segments
+  visible even below amber. A compaction threshold should appear only when known. The `direct-agent-usage` plan records
+  the request and the approved mockup.
 - 2026-12-24 (R-7KJS4, R-MSEN9): the maintainer accepted closing a newly opened tab before its first listing when the
   list already showed another tab. Source: triage outcome `just-opened-tab-closed-uncounted.md`, plan
   `accept-six-edge-cases`.

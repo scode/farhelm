@@ -630,8 +630,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
 - R-PS4ZX: Checkpoints stay under the 16 MiB slot (shedding oldest transcript past 2 MiB / 8192 events, retaining a
   bounded current-run startup-notice prefix while starting or failed, and fitting tool events before keeping; meta and
-  plan updates are cut live and not kept); unwritten agent messages are bounded too, refusing new input (except a
-  retraction, which sends nothing, R-HCKBW) and pausing journal reads until drained (bounds and gaps in detail).
+  plan updates are cut live and not kept, and optional context gives way first at size limits). Unwritten agent messages
+  are bounded too, refusing new input (except a retraction, which sends nothing, R-HCKBW) and pausing journal reads
+  until drained (bounds and gaps in detail).
 
 **What the user does reaches the agent once**
 
@@ -667,6 +668,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a
   waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line
   can count as lost output, which is always noticed, or make later permission requests be cancelled (R-2G0T3; detail).
+  Consume session info and usage quietly. Keep only valid context for the current ready run, conversation and model
+  (validation and resets in detail).
 - R-FW5K0: On a connection that was offered ACP forms, hold each form of the open turn for the user and answer its
   request exactly once, in the agent's own names and types. Refuse a malformed one as invalid, cancel one that comes
   outside the conversation's open turn, and decline whole, with a warning, one Farhelm cannot show or check as meant or
@@ -692,7 +695,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   refused for good or gone, Restart, or transcript replacement. Phase, queue, pending-change and turn uncertainty
   changes are live only. The snapshot supplies all four, including lost continuity even without a retained gap. Keep the
   uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit,
-  or once the protocol stream closed or was given up on with an Error (ordering in detail).
+  or once the protocol stream closed or was given up on with an Error (ordering in detail). In snapshots and live
+  metadata, drop context before it costs any other data. Omit it from both and skip usage-only updates unless the full
+  metadata fits a live update with the largest pair (detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint (a retraction from one does nothing, silently); runtime
   refusals go to that viewer alone without closing, naming the prompt, the question and attempt, or the clear when it
@@ -996,24 +1001,24 @@ The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall 
 budget (12 MiB) stays well below that. While the run is starting or failed, trimming the transcript past its 2 MiB /
 8192-event bound retains a bounded prefix of the current run's checkout-preparation notices and drops the oldest other
 events instead, marking the drop. A checkpoint that would exceed its budget is a bug, never a reason to stop
-checkpointing: the oldest transcript, which is only display history, is still shed first until it fits, ahead of the
-state the agent's protocol needs. A single event is cut to fit its own bound, with one exception: a permission request
-is shown and held whole (R-2G0T3), and only the transcript's record of it is cut. A waiting question is held whole too,
-beside the permission requests, and its bounds (R-7KWMV) keep all of them together small. Its resolved event, the whole
-form with the answers, fits one event's bound by those bounds and is never cut. The saved questions, the agent's own
-property names and option values included, take at most 128 KiB together. The session's meta and plan are kept whole by
-the driver, which resolves a launch's or a clear's settings against the whole lists (R-A6JEC), but an update viewers are
-sent live gives way in the order a snapshot's state does (R-ZE9PQ), since one past the stream's bound would end every
-viewer's attachment. Neither is kept in the transcript: every snapshot carries the current meta and plan beside it, so a
-kept update would only take room, and a run of large ones could push a conversation clear's warnings (R-650Q4) out of
-every snapshot. A restore drops one an earlier build kept there. A tool call event is measured as the whole encoded
-event: its paths, labels and escaped text count, and one that its paths still keep past the bound, or whose body has
-more parts than the stream allows (R-77XBE) once the text part about a cut diff is added, as an older checkpoint's can,
-keeps the paths that fit and at most 64 of the parts that fit, and says how many it left out. The text part that says a
-diff was cut (R-BGGMT) comes last, uses up none of the 64 and never counts as left out. An update that carries no body
-says nothing: its paths are cut without a count, since a body added to hold one would replace what the call's drawer
-shows. That cut is made before the event is kept or shown, so a checkpoint holds tool events as viewers saw them, and a
-restore fits each again and keeps it, whichever build wrote it.
+checkpointing. Omit optional context first, then shed the oldest transcript until it fits, ahead of the state the
+agent's protocol needs. A single event is cut to fit its own bound, with one exception: a permission request is shown
+and held whole (R-2G0T3), and only the transcript's record of it is cut. A waiting question is held whole too, beside
+the permission requests, and its bounds (R-7KWMV) keep all of them together small. Its resolved event, the whole form
+with the answers, fits one event's bound by those bounds and is never cut. The saved questions, the agent's own property
+names and option values included, take at most 128 KiB together. Apart from optional context, the session's meta and
+plan are kept whole by the driver, which resolves a launch's or a clear's settings against the whole lists (R-A6JEC),
+but an update viewers are sent live gives way in the order a snapshot's state does (R-ZE9PQ), since one past the
+stream's bound would end every viewer's attachment. Neither is kept in the transcript: every snapshot carries the
+current meta and plan beside it, so a kept update would only take room, and a run of large ones could push a
+conversation clear's warnings (R-650Q4) out of every snapshot. A restore drops one an earlier build kept there. A tool
+call event is measured as the whole encoded event: its paths, labels and escaped text count, and one that its paths
+still keep past the bound, or whose body has more parts than the stream allows (R-77XBE) once the text part about a cut
+diff is added, as an older checkpoint's can, keeps the paths that fit and at most 64 of the parts that fit, and says how
+many it left out. The text part that says a diff was cut (R-BGGMT) comes last, uses up none of the 64 and never counts
+as left out. An update that carries no body says nothing: its paths are cut without a count, since a body added to hold
+one would replace what the call's drawer shows. That cut is made before the event is kept or shown, so a checkpoint
+holds tool events as viewers saw them, and a restore fits each again and keeps it, whichever build wrote it.
 
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
@@ -1058,6 +1063,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_last_line_wi
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_agent_is_read_again_once_it_reads_its_input,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_step_sends_more_than_the_declared_bound,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_oversized_body_sheds_its_oldest_transcript,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_full_checkpoint_omits_only_context,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_drops_its_oldest_events_past_its_budget,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_answered_question_is_kept_whole,
@@ -1511,8 +1517,13 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_
 
 ### R-GB1W8: Unknown updates and requests
 
-`usage_update` and `session_info_update` are routine updates Farhelm has no use for. They are consumed without a notice
-and without checking their fields. A notice already in a transcript stays.
+Ignore `session_info_update` without checking its fields. Take `usage_update` only from a ready conversation's
+`session/update` with its exact `sessionId`, outside load replay. Replace the last reading only for a changed pair of
+unsigned 64-bit token counts with `size > 0` and `used <= size`, including decreases to zero. Both updates stay quiet,
+even for missing or invalid counts. Publishing metadata adds no activity of its own (R-R1Z4Y). Keep the reading across
+turns, ordinary settings refreshes and unsuccessful clears. Forget it on a new run, a conversation switch, a change of
+active model ID, a model change the user gave up on (R-HCKBW) or lost output. Recovery uses only that run's recovered
+metadata and ordered journal tail. A notice already in a transcript stays.
 
 Output on the protocol stream that is not a protocol message is noticed a few times, quoted except where R-FW5K0 forbids
 it, and otherwise skipped, except that a damaged protocol message is handled as an overlong line is, as lost output that
@@ -1532,6 +1543,12 @@ An unhandled request under the ID of one that still waits gets no refusal. It en
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::updates_map_onto_the_stream_and_unknown_ones_show_once,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::context_replaces_the_pair_only_for_valid_changes_in_this_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::context_waits_for_live_usage_after_load_and_configuration,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::context_follows_the_active_model_across_updates_and_replies,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::context_survives_turns_and_failed_clears_but_not_a_gap_or_switch,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_model_change_forgets_the_context_reading,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::context_follows_adoption_but_not_restart,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::noise_is_noticed_a_few_times_and_unknown_requests_are_refused,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_damaged_request_between_turns_is_always_noticed,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::requests_with_unbounded_ids_are_refused,
@@ -1901,12 +1918,16 @@ checkpoint already holds, so a runtime that re-adopts the host serves the same p
 
 The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. While the phase is
 starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation
-notices ahead of the newest-suffix transcript. When the state would take more than half the output bound, the commands,
-configuration choices other than the current ones, the plan's tail, modes other than the current one and the
-configuration options' tail give way, in that order; pending requests, waiting questions and held prompts never do. What
-the host waits for between turns never gives way in a snapshot. A mode the agent lists more than once is kept once at
-opening, in configuration updates and replies, and when restoring a run saved by an earlier build, so the current mode
-is a single entry.
+notices ahead of the newest-suffix transcript. Omit the optional context reading first whenever including it would
+displace other data or trigger a fallback, in snapshots and live updates alike. Also omit it from both and skip
+usage-only updates if the untrimmed metadata with the largest pair would exceed the live event limit. Otherwise a change
+in the number of digits could cost an attached viewer its commands.
+
+When the state would take more than half the output bound, the commands, configuration choices other than the current
+ones, the plan's tail, modes other than the current one and the configuration options' tail give way, in that order;
+pending requests, waiting questions and held prompts never do. What the host waits for between turns never gives way in
+a snapshot. A mode the agent lists more than once is kept once at opening, in configuration updates and replies, and
+when restoring a run saved by an earlier build, so the current mode is a single entry.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unanswered_change_reaches_viewers_through_snapshots_and_live_changes_alone,
@@ -1927,6 +1948,9 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::context_must_fit_the_live_event_at_its_largest,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::context_never_costs_a_snapshot_event,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::context_never_replaces_a_larger_command_list_with_a_cut_one,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_starting_or_failed_snapshot_puts_the_runs_startup_notices_ahead,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_pinned_snapshot_fills_the_event_bound_and_reserves_only_unreached_notices,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_phase_reaches_viewers_through_snapshots_and_live_changes_alone,

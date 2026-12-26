@@ -143,6 +143,12 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   message waits and the connected conversation has been on screen. Otherwise it changes nothing, keeps the draft where
   the app can tell, and says what is in the way (detail). A strip on the editor's top edge shows the settings the agent
   reports, as Model, Effort and Permissions, and never what the launch asked for (detail).
+- R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) shows the last available context reading for
+  this run, conversation and model on the prompt strip, even when idle or waiting for an answer (resets and size limits
+  in detail). Use spare space only, dropping the eight segments before the percentage (rounding in detail). Use dim fill
+  and text, amber from 75% and red from 90%. Give exact counts on hover unless that would cover a request or form, and
+  to assistive technology even when the reading doesn't fit. Keep the hover fixed while open. Add no Tab stop or
+  announcements. Infer no token totals or compaction threshold.
 
 **Durability and the transcript**
 
@@ -1009,6 +1015,31 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_keeps_the_viewers_mode
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_reboot_keeps_the_viewers_model_and_effort,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_and_clear_forget_an_unavailable_effort_after_warning_once,
 test:crates/farhelm/tests/e2e/direct_agents.rs::agent_restart_keeps_the_choices_but_new_sessions_use_the_launch, review
+
+### R-3VV6W: Context beside the prompt
+
+Show how much of the context window the agent last reported using, as `Context 42%`. Divide tokens used by the reported
+capacity and round the percentage down. Show eight segments to its left at every level that fits (R-F20D9). Round the
+displayed percentage to the nearest eighth, ties up, filling none at 0%, all at 100% and one to seven otherwise. Empty
+segments take the rule's color. The filled segments and text are dim below 75%, amber from 75% and red from 90%. Change
+back as soon as the reading drops.
+
+Hovering over the group shows the exact counts with thousands separators, e.g. `Context · 442,500 of 1,048,576 tokens`.
+Keep that reading fixed while the help is open. Withhold or dismiss the help if it would obscure a request or form.
+Expose the current counts on demand through the strip even where only assistive technology can read them. Add no Tab
+stop or announcements.
+
+Hide the reading while disconnected, starting or closed. On reconnect wait for the new attachment's snapshot or a later
+update. A new run (including Restart), a new conversation, a change of active model (or one the user gave up waiting
+for, which the agent may still have made) or lost output requires a fresh reading. Leave it out when unavailable,
+including when other data needs the space in the session metadata (R-MG4R6). Omit input and output totals and the
+compaction marker.
+
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_uses_only_the_space_left_on_the_strip,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_keeps_its_eight_segments_through_changes_of_level,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_help_freezes_until_the_next_hover,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_yields_to_requests_and_forms,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_belongs_to_the_live_attachment
 
 ### R-RRTQ6: Host-side durability
 

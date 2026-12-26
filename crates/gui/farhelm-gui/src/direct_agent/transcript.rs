@@ -849,8 +849,13 @@ impl SinceDraw {
 }
 
 impl Transcript {
-    /// Apply one event: a snapshot rebuilds everything but the fold choices; anything else adds to what is there.
+    /// A snapshot replaces the transcript apart from fold choices. Live metadata belongs to the prompt strip and
+    /// slash menu. It still counts in stream order, but even frequent context updates leave the row cache alone.
     pub(crate) fn apply(&mut self, event: DirectAgentOutput) {
+        if matches!(event, DirectAgentOutput::SessionMetaUpdated(_)) {
+            self.add(event);
+            return;
+        }
         self.generation += 1;
         match event {
             DirectAgentOutput::Snapshot(snapshot) => self.rebuild(snapshot),
@@ -1655,8 +1660,8 @@ impl Transcript {
         self.turn
     }
 
-    /// Counts the changes that can change [`Transcript::rows`]: every applied event and every fold. Equal numbers mean
-    /// equal rows, which is what lets the view keep its laid-out rows between frames.
+    /// Every fold and every event except a live metadata replacement bumps this number. Equal numbers mean equal
+    /// rows, which lets the view keep its laid-out rows between frames.
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }

@@ -211,6 +211,15 @@ impl CheckpointProtocol {
     }
 }
 
+/// Let each driver omit just the context reading from an oversized
+/// checkpoint. The encoder retries before shedding any history.
+fn omit_driver_context(protocol: &str, saved: &mut serde_json::Value) -> bool {
+    match CheckpointProtocol::named(protocol) {
+        Some(CheckpointProtocol::Acp) => acp::omit_context(saved),
+        None => false,
+    }
+}
+
 /// Refuse driver state that the checkpoint format its header names cannot
 /// hold (`checkpoint`, R-AE47K). State this build cannot read at all is
 /// left for [`restore_driver`] to refuse, as is a protocol it does not
