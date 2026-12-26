@@ -128,6 +128,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
   Plan: `plans/queue/launcher-focus-and-custom-id.md`.
 
+- Keep the five most recently visited Farhelm interface conversations attached, including the open one, so switching
+  back to a connected conversation skips transcript replay. Preserve pending work and leave terminal sessions alone.
+  Skip benchmarks. Plan: `plans/queue/recent-agent-views.md`.
+
 ## Plan follow-ups
 
 - **Keep prompts an Antigravity (Farhelm) agent never got, on the host.** When the agent ends, fails or loses its
