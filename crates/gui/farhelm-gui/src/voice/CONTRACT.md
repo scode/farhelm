@@ -63,7 +63,8 @@ once confirmed (R-2P4J5).
   nothing. On the first failed write, redraw to warn, stop appending and mark later descriptions incomplete. At start
   treat a missing stop reason as incomplete too. Preserve that warning across continuations (R-3J7J9).
 - R-QSGV2: Track the configured physical side through release. Any intervening key immediately cancels the gesture and
-  leaves the chord to its usual recipient unless R-6VHWT consumes the cancelling key and its repeats.
+  leaves the chord to its usual recipient unless R-6VHWT consumes the cancelling key and its repeats. On Mac activation
+  clear pending lone presses and wait for all live macOS modifier flags to be up.
 
 ## Rules
 
@@ -164,5 +165,8 @@ Track the physical modifier from press to release. The aggregate Option flag alo
 Right Option. A second key disqualifies the press immediately, even if that key is released before the modifier. The
 tracker leaves the chord to its usual recipient unless R-6VHWT consumes the cancelling key and its repeats.
 
-enforced_by: test:tests.rs::modifier_edges_require_a_clean_pair,
+On Mac activation start from the live logical modifiers with no lone press pending. Until all are up, even a repeated
+report carrying physical side information cannot begin a gesture.
+
+enforced_by: test:tests.rs::modifier_edges_require_a_clean_pair, test:tests.rs::modifier_activation_waits_for_all_up,
 test:tests.rs::modifier_overlap_disarms_until_all_released

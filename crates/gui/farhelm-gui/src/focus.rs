@@ -812,7 +812,12 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         window.defer(cx, |window, _| window.refresh());
     });
     // After the window's first frame exists, not inside its construction (a cookbook trap).
-    window.defer(cx, recover);
+    window.defer(cx, |window, cx| {
+        // An already active window need not get another activation.
+        // By now its session pane has registered the voice shortcut.
+        actions::voice_activated(window, cx);
+        recover(window, cx);
+    });
     Attachment {
         root,
         _state: state,
@@ -820,7 +825,9 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         // A release can go to another application. Never carry a held
         // dictation key across that gap.
         _activation: cx.observe_window_activation(window, |_, window, cx| {
-            if !window.is_window_active() {
+            if window.is_window_active() {
+                actions::voice_activated(window, cx);
+            } else {
                 actions::voice_blur(window, cx);
             }
         }),

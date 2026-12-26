@@ -256,6 +256,21 @@ pub struct ModifierTracker {
 }
 
 impl ModifierTracker {
+    /// Tests of missed releases need to know whether the press reached us.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> bool {
+        self.held
+    }
+
+    /// A key held when the window became active has no press here. Even
+    /// if the next event identifies its side, wait for all keys to come up.
+    pub(crate) fn at_activation(flags: gpui::Modifiers) -> Self {
+        Self {
+            held: flags.modified(),
+            candidate: None,
+        }
+    }
+
     /// True disqualifies a lone modifier. The caller knows whether
     /// that gesture still owns a recording and can consume the key.
     pub fn key_down(&mut self) -> bool {

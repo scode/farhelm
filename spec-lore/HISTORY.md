@@ -71,6 +71,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   deleting them before it asks. An ordinary failure keeps surviving snapshots in use. The next build must leave those
   alone when it retries cleanup.
 
+- 2026-12-26 (R-6VHWT, R-QSGV2) The maintainer adopted Q2 of the `keyboards-type-their-letters` council review.
+  Switching windows with Command down must neither open the microphone nor send unfinished speech. Even someone
+  deliberately holding the shortcut before returning has to release all modifiers and press again. This relies on macOS
+  reporting the current flags as the window becomes active.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.
