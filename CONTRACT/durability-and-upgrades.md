@@ -48,8 +48,10 @@ container and sandbox specifics are in the environments parts.
 
 - R-RATX7: Whenever the supervisor comes back it classifies interruption: after a boot, sessions last known running show
   as Interrupted, a lost-track state, not a claim.
-- R-CZ0W6: Known-exited sessions keep their status; an exit during downtime without a reboot shows exited with the
-  retained exit code, or an unknown code, never an invented one.
+- R-CZ0W6: Known-exited sessions keep their status, except where R-6BT3F says otherwise after an older supervisor
+  database is restored, and when the supervisor gives up for good on reading a directly integrated agent or cannot read
+  a later launch's host (in detail); an exit during downtime without a reboot shows exited with the retained exit code,
+  or an unknown code, never an invented one.
 - R-8D35C: An interrupted session's terminal contents are gone (there is no conversation history store), but the
   conversation itself is recoverable.
 - R-2DFP2: An interrupted session shows a centered neutral card explaining that a reboot or update ended the agent, with
@@ -278,15 +280,18 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_session_res
 
 ### R-CZ0W6: Known exits keep their status
 
-Sessions already known exited (including user-stopped ones) keep their status. An exit during supervisor downtime with
-no reboot involved shows as exited, with the true exit code when the surviving terminal still holds it, and an unknown
-code otherwise. Reporting a code the terminal genuinely retains is not guessing; inventing one where nothing retains it
-would be.
+Sessions already known exited (including user-stopped ones) keep their status, with these exceptions. After an older
+supervisor database is restored, R-6BT3F says what a session shows. When the supervisor refuses a directly integrated
+agent's host for good, the session shows no status even if it was known to have exited (R-N0Z5E, R-A2A3P), because its
+agent may still be running. The same holds for any agent when the supervisor cannot read a later launch's host, or
+cannot list its launch records in full (R-6EKEX). An exit during supervisor downtime with no reboot involved shows as
+exited, with the true exit code when the surviving terminal still holds it, and an unknown code otherwise. Reporting a
+code the terminal genuinely retains is not guessing; inventing one where nothing retains it would be.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/boot_id_durable_outcome.rs::a_reboot_interrupts_live_sessions_and_preserves_ended_ones,
 test:crates/farhelm/tests/e2e/host_restarts.rs::an_exit_while_no_supervisor_was_attached_is_recorded_with_its_code,
-review
+test:crates/farhelm-supervisor/src/service/status.rs::a_host_refused_for_good_lists_as_an_authoritative_unknown, review
 
 ### R-8D35C: Terminal contents are gone, the conversation is not
 

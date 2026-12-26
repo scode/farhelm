@@ -80865,3 +80865,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xkrzwswl`, bookmark
   `plan/rules-hosts-and-app/09-installer-order-and-links`,
   [#6631](https://github.com/scode/farhelm/pull/6631/changes).
+
+## trailing-refused-host-unknown-product-spec-conflict.md
+
+- Outcome: `fix spec`
+- Assessment: When Farhelm permanently gives up reading a directly integrated agent, its session shows no status, even
+  if it was listed as exited before. The product rules still promise that it stays exited, so a later change could bring
+  back the less safe display and look correct. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. R-CZ0W6 (CONTRACT/durability-and-upgrades.md:251): "Sessions already known exited (including user-stopped
+  ones) keep their status." The detail of R-4MQ7F (CONTRACT/agent-integration.md:181-182): "After a supervisor restart
+  the helm keeps the last known status, if it has one, while the supervisor reports unknown (R-PR742)." R-N0Z5E, R-BDDCN
+  and R-PR742 and the code (session_status in crates/farhelm-supervisor/src/service/status.rs) make a permanent refusal
+  an authoritative unknown that replaces a recorded exit. R-NDD3T and R-A2A3P explain a missing status only as not
+  classified yet. Correction, already noted in the file: R-4MQ7F is in CONTRACT/agent-integration.md. Bucket: `other`.
+  `other` is right: only the text is wrong.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-CZ0W6, R-4MQ7F, R-A2A3P.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
+  exception to R-CZ0W6 and R-4MQ7F, and one line on the lasting no-status case to R-A2A3P or R-NDD3T. No code change.
+- Execution: Fixed as decided. Change `lxstrpmz`, bookmark
+  `plan/rules-hosts-and-app/10-session-given-up-on`,
+  [#6632](https://github.com/scode/farhelm/pull/6632/changes).
