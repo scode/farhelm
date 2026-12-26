@@ -83,14 +83,16 @@ the test in R-8E0C9.
 **Opening and closing**
 
 - R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, ordinary host removal and
-  permanent trash deletion start on the confirming button, or on Cancel when it is disabled; host setup, uninstalling
-  Farhelm from a host and creating a sandbox in Add host start on Cancel (R-DJG9G), as does deleting a disposable
-  sandbox or container host or a saved credential, replacing the configuration through an import, **Forget this host**,
-  or forgetting what no saved Tensorlake key can confirm (R-4PAGG).
+  permanent trash deletion start on the confirming button, or on Cancel when it is disabled. Bulk Delete with any
+  sandbox or container session starts on Cancel even when connected (R-4PAGG). Host setup, uninstalling Farhelm from a
+  host and creating a sandbox in Add host start on Cancel (R-DJG9G), as does deleting a disposable sandbox or container
+  host or a saved credential, replacing the configuration through an import, **Forget this host**, or forgetting what no
+  saved Tensorlake key can confirm (R-4PAGG).
 - R-4PAGG: Prompts that warn of an unexpected risk, and confirmations that irreversibly delete a disposable sandbox or
   container host or a saved credential, replace the active configuration through an import, forget a container host with
   everything Farhelm tracks on it (**Forget this host**, R-S6JK2), or forget what no saved Tensorlake key can confirm
-  (R-ZSN74, R-G6YCY), start on Cancel.
+  (R-ZSN74, R-G6YCY), start on Cancel. So does bulk Delete with any sandbox or container session, whether deleting
+  individual sessions or whole environments.
 - R-VHSJ2: The Restart with launcher starts on Cancel.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
@@ -511,15 +513,25 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_region_that_scrolls
 
 ### R-YNKQ8: Confirmations the user asked for start on the confirming button
 
-A new Enter therefore goes ahead: from a row's menu, Delete then Enter deletes.
+For an ordinary session, from a row's menu, Delete then Enter deletes. A fresh Enter confirms a single session's Delete
+on a connected sandbox or container. It also confirms bulk Stop, bulk Delete without sandbox or container sessions (even
+with running sessions or open tabs), and permanent trash deletion. For bulk Delete with a sandbox or container session
+see R-4PAGG.
 
 Why: the user has already made their intent clear.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_tracks_hidden_programs_and_tabs,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_pins_tab_loss_even_when_every_session_has_ended,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::delete_then_enter_asks_about_a_live_session_and_enter_deletes_it,
 test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::the_question_names_everything_and_starts_on_cancel
 
 ### R-4PAGG: Unexpected risk, disposable host or credential deletion, configuration import and Forget this host start on Cancel
+
+Bulk Delete starts on Cancel if even one listed session belongs to a sandbox or container. This applies to the marked
+bar even with one mark, and to the combined marked menu when offered (R-3VDST). A connected session whose checkout skips
+Trash can be buried in a batch. That is why this exception to R-KJ5VF applies only to bulk Delete. Deleting a whole
+sandbox or container still starts on Cancel.
 
 An example is a warning before a YOLO launch on a host set to ask for confirmation. A confirmation that irreversibly
 deletes a disposable sandbox or container host also starts on Cancel, and so does the configuration import question,
@@ -528,6 +540,7 @@ Cancel too (R-RW2E7). So does **Forget this host**: the machine may only be swit
 a Tensorlake key is saved is a warning of an unexpected risk (R-QAZZH).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_starts_on_cancel_for_one_buried_connected_container,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_machines_deletion_starts_on_cancel_and_enter_keeps_it,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_same_version_import_starts_on_cancel_and_sends_the_inspected_digest,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::enter_on_the_import_question_keeps_the_configuration,

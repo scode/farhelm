@@ -24,7 +24,8 @@
 //!   by the same policy ([`super::stop::asks`], [`super::delete::asks_row`]): a Stop with terminal tabs or a Delete of
 //!   anything alive, unless Skip session confirmations is on ([`super::menu::skips_questions`]), and always the Deletes
 //!   that switch never skips (R-CR7XB; "Environment sessions" below has more on theirs).
-//!   Restart/Replace has a policy of its own ("Asks only about tabs" below).
+//!   [`warnings`] keeps the risks of Stop and Delete visible above the rows in sidebar order. Restart/Replace
+//!   has a policy of its own ("Asks only about tabs" below).
 //!   A row left out of the batch never makes the rest ask. Otherwise the batch starts at the press (R-BTHWQ).
 //!   Opening the question counts as a marking choice.
 //! - **The question's answer authorizes only what it drew.** One row per target with its
@@ -165,7 +166,7 @@ use super::environment_delete::{self, Lane};
 use super::status::{self, EndedWords, Live};
 use super::{SessionList, delete, marking, menu, outcome, replace, restart, retired, stop};
 use crate::components::{HoverHelp, Tier};
-use crate::environment_ui::{BULK_STOP_UNRESOLVED, ProviderUi};
+use crate::environment_ui::{self, BULK_STOP_UNRESOLVED, ProviderUi};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity;
@@ -1875,6 +1876,11 @@ struct Words {
     help: String,
 }
 
+/// Even a bulk question can have just one target left after a reword.
+fn session_noun(count: usize) -> &'static str {
+    if count == 1 { "session" } else { "sessions" }
+}
+
 /// The bulk question's [`Words`] for `action` on `targets`. A whole-environment Delete changes the title and the
 /// answer, so the destructive scope is never only in the rows; environment Deletes that ask their Farhelm keep the
 /// ordinary title, since each still deletes just its session unless it is the last, and say so in the help. A
@@ -1884,12 +1890,9 @@ fn words(action: Action, targets: &[Target]) -> Words {
         return Words {
             title: "Delete marked sessions and whole environments?".to_owned(),
             answer: "Delete sessions and environments".to_owned(),
-            help: "Delete all listed sessions, along with any sandboxes or containers marked for full deletion and \
-                   everything inside them"
-                .to_owned(),
+            help: environment_ui::BULK_DELETE_WHOLE_HELP.to_owned(),
         };
     }
-    let noun = |count: usize| if count == 1 { "session" } else { "sessions" };
     let verb = match action {
         Action::Lifecycle(action) => action.label(),
         Action::Start => {
@@ -1904,7 +1907,7 @@ fn words(action: Action, targets: &[Target]) -> Words {
                     return Words {
                         title: format!(
                             "Restart {restarts} {} and replace {replaces}?",
-                            noun(restarts)
+                            session_noun(restarts)
                         ),
                         answer: "Restart and replace sessions".to_owned(),
                         help: "Restart and replace the listed sessions".to_owned(),
@@ -1913,10 +1916,9 @@ fn words(action: Action, targets: &[Target]) -> Words {
             }
         }
     };
-    let noun = noun(targets.len());
+    let noun = session_noun(targets.len());
     let help = if targets.iter().any(|target| target.environment.is_some()) {
-        "Delete the listed sessions. Any sandbox or container whose last session is deleted will be removed too."
-            .to_owned()
+        environment_ui::BULK_DELETE_HELP.to_owned()
     } else {
         format!("{verb} the listed sessions")
     };
@@ -1941,13 +1943,67 @@ fn consequences(targets: &[Target]) -> impl Iterator<Item = SharedString> {
     })
 }
 
-/// The bulk question about `targets`: "Stop 2 sessions?" or "Restart 1 session and replace 2?" ([`words`]), with one
-/// row per target in its body ([`Rows`]), and the old dialog's answers and their help. Its answer acts on `targets` as
-/// frozen here. A bulk Delete starts on Cancel if any target destroys an entire environment, since that
-/// can also destroy work in unmarked sessions. Rewording keeps the open question's focus. The asker sets where closing
-/// returns focus ([`SessionList`]'s `ask_bulk`).
+/// What the user could lose even if the affected row is out of sight (R-MVW5B, R-FMMJV). Count sessions with
+/// tabs. An environment Delete covers all tabs and its row stays the same when a second tab opens, so a count
+/// of individual tabs would go stale without another reason to reword.
+fn warnings(targets: &[Target]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for lane in [Lane::Whole, Lane::Session] {
+        let providers = targets
+            .iter()
+            .filter_map(|target| target.environment.as_ref())
+            .filter(|asked| asked.lane == lane)
+            .map(|asked| asked.ui);
+        lines.extend(environment_ui::bulk_delete_warning(
+            providers,
+            lane == Lane::Whole,
+        ));
+    }
+
+    // Both guards freeze the row's answer to stop::shows_agent_ended. The status word can say Waiting
+    // for Unknown, and an Error can outlive its process. Neither word tells us whether the program ended.
+    let (mut running, mut tabs) = (0, 0);
+    for target in targets {
+        let (may_run, has_tabs) = match target.guard {
+            Guard::Stop(stop) => (!stop.refuse_if_agent_running, !stop.refuse_if_tabs_open),
+            Guard::Delete(guard) => match guard {
+                // DeleteGuard::for_session gives Unconditional only to a live or possibly live row with tabs.
+                DeleteGuard::Unconditional => (true, true),
+                DeleteGuard::AgentEnded => (false, true),
+                DeleteGuard::NoTabs => (true, false),
+                DeleteGuard::NothingAlive => (false, false),
+                DeleteGuard::FailedRun {
+                    refuse_if_tabs_open,
+                    ..
+                } => (true, !refuse_if_tabs_open),
+            },
+            Guard::Start(_) => continue,
+        };
+        running += usize::from(may_run);
+        tabs += usize::from(has_tabs);
+    }
+    if running > 0 {
+        lines.push(format!(
+            "{running} {} may still be running.",
+            session_noun(running)
+        ));
+    }
+    if tabs > 0 {
+        lines.push(format!(
+            "Open terminal tabs in {tabs} {} will close.",
+            session_noun(tabs)
+        ));
+    }
+    lines
+}
+
+/// Freeze the warnings and rows together on opening and on every reword. Even a session-lane Delete can
+/// permanently discard a checkout, and in a batch that row can be out of sight. Either environment lane
+/// therefore starts a bulk Delete on Cancel (R-4PAGG). Only the initial focus matters here (R-DAVT7).
+/// The asker sets where closing returns focus ([`SessionList`]'s `ask_bulk`).
 fn question(action: Action, targets: Targets) -> Question<Targets> {
-    let whole_delete = targets.iter().any(Target::whole);
+    let environment_delete = targets.iter().any(|target| target.environment.is_some());
+    let band = warnings(&targets);
     let Words {
         title,
         answer,
@@ -1965,12 +2021,13 @@ fn question(action: Action, targets: Targets) -> Question<Targets> {
     ))
     .keeps_focus_on_empty_click()
     .width(px(QUESTION_WIDTH))
+    .top_band(band)
     .scroll_stop("Sessions affected")
     .body(move |targets: &Targets, _, cx| {
         let targets = targets.clone();
         cx.new(|_| Rows { targets })
     });
-    if whole_delete {
+    if environment_delete {
         question.starts_on_cancel()
     } else {
         question
