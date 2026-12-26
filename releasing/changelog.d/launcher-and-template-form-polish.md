@@ -10,3 +10,6 @@ host now connects to another machine, you can no longer save it together with a 
 
 The session launcher warns you and offers Undo when a template resets approvals to a riskier default. After
 several templates, the notice about cleared settings describes the choices you actually lost.
+
+If the launcher already shows a taken name such as `docs`, applying a template that numbers that name now picks
+a free one such as `docs-2`. This works whether you typed the original name or another template set it.

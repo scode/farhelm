@@ -169,6 +169,7 @@ impl Launcher {
         // A pending listing belongs to the discarded draft even if the folder stays the same.
         self.browse.forget_pending();
         self.draft = *banner.escalation.undo;
+        self.invalidate_preview_after_undo();
         if folders(&self.draft) != before {
             self.drop_folder_highlight();
             self.folder_picked();

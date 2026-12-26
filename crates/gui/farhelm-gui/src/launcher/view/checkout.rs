@@ -13,9 +13,8 @@
 //!   field and `gh:` search filter the same history in place. A valid typed `owner/repo` always appears first.
 //!   Enter in the repository field accepts the highlighted choice without launching.
 //! - **The preview** (`POST /api/github-checkout-preview`) is asked for whenever what it answers for changes: the host,
-//!   its connection and installation, the repository (or choosing it again), the checkout's name, the agent choices and
-//!   the configuration revision last observed (R-ZN25R: "Host, installation, destination, title, agent or observed
-//!   configuration changes invalidate an undispatched checkout preview"). Launch waits for it
+//!   its connection and installation, the repository (or choosing it again), the checkout's name and the base it
+//!   numbers from (if any), the agent choices and the configuration revision last observed (R-ZN25R). Launch waits for it
 //!   ([`super::super::request::Preview`]).
 //! - **Latest wins, one read at a time**, for the preview, as the folder check does (`latest`): an answer counts only
 //!   while the launcher still asks what it was asked, so a late answer can neither bring back an old destination nor
@@ -111,21 +110,23 @@ struct PreviewKey {
     incarnation: u64,
     identity: String,
     repo: GithubRepo,
-    /// How many times a repository was chosen, so choosing the same one again asks again.
-    chosen: u64,
+    /// Repository picks and name edits can start another search with identical inputs before the next draw.
+    generation: u64,
     title: String,
+    /// A "taken" reply ends the search for an exact title or the last candidate of a series. The same title as
+    /// a new base starts its own search, e.g. `docs-50` can now advance to `docs-50-2` (R-M7QSN).
+    numbered_base: Option<String>,
     /// The agent choices as the draft holds them: R-ZN25R lists "agent" changes among what invalidates a preview.
     agent: (Tab, AgentChoices, CommandChoices),
     /// The configuration revision last observed when this was asked.
     revision: Option<i64>,
-    /// How many times the preview was asked for again without the draft changing (a lost race, a saved checkout
-    /// folder), so it is asked again.
+    /// Requests for a fresh preview independent of draft edits (a lost race, a saved checkout folder or Undo).
     retry: u64,
 }
 
 impl PreviewKey {
-    /// Whether this key is `earlier` with only the name changed: what the taken-name rule's move to the next numbered
-    /// candidate does, and nothing else (a host, repository, revision or agent change differs elsewhere too).
+    /// A hidden launch may follow a move to the next candidate. Only the title changes in that case, so a change
+    /// in the base must fail this comparison too.
     fn renamed_from(&self, earlier: &PreviewKey) -> bool {
         self.title != earlier.title
             && PreviewKey {
@@ -381,8 +382,9 @@ impl Launcher {
             incarnation: host.incarnation,
             identity: host.identity.unwrap_or_default(),
             repo,
-            chosen: checkout.chosen,
+            generation: self.draft.preview_generation,
             title: self.draft.checkout_title(),
+            numbered_base: self.draft.numbered_base(),
             agent: (
                 self.draft.tab,
                 self.draft.agent.clone(),
@@ -606,6 +608,12 @@ impl Launcher {
         self.checkout.armed.is_some()
     }
 
+    /// Undo restores the old draft's preview generation too. Repeating an edit could otherwise reuse an answer
+    /// from the discarded draft, even before the restored form has drawn.
+    pub(super) fn invalidate_preview_after_undo(&mut self) {
+        self.checkout.retry += 1;
+    }
+
     /// This launcher's create came back refused ([`super::super::launch::RefusedLaunch`]): if the helm proved it never
     /// accepted a managed checkout's create, ask for a new preview (see the module docs).
     pub(super) fn checkout_refused(&mut self, unaccepted: bool) {
@@ -707,9 +715,12 @@ impl Launcher {
                 let _ = launcher.update(cx, |launcher, cx| {
                     let finished = launcher.checkout.preview.finish(&key, Some(answer));
                     if finished.kept {
-                        // A numbered default name that is taken moves on; its next candidate is then previewed, since
-                        // the name is part of what the preview answers for.
-                        if occupied && launcher.draft.advance_checkout_name(&key.title) {
+                        // A visible launcher follows the draft on redraw. An edit since the last draw may have
+                        // changed the base without changing the title. The old reply cannot advance the new search.
+                        if occupied
+                            && launcher.preview_key(cx).as_ref() == Some(&key)
+                            && launcher.draft.advance_checkout_name(&key.title)
+                        {
                             launcher.checkout.advanced_from = Some(key.clone());
                         }
                         cx.notify();

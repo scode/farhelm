@@ -62,9 +62,8 @@ pub fn check_checkout_preview_title(title: &str) -> Result<(), &'static str> {
 ///
 /// The literal base is first, followed by `-2` through `-50`. This only
 /// proposes names: callers advance after an occupied preview and the host
-/// still admits the chosen directory atomically. Destination ownership stays
-/// with the caller, which starts a fresh sequence when the host, the
-/// repository or the base name changes: this type is not told of any of them.
+/// still admits the chosen directory atomically. The sequence remembers
+/// only the suffix, so the caller decides when to start a fresh one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckoutNameSequence {
     suffix: u32,

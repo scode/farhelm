@@ -186,15 +186,11 @@ pub struct Checkout {
     pub query: String,
     /// The chosen repository, canonical lowercase.
     pub repo: Option<GithubRepo>,
-    /// How many times a repository has been chosen in this draft. Choosing one again, even the same repository, asks
-    /// the helm for a new preview, as the old launcher did (its `preview_revision`), so the count is part of what a
-    /// preview answers for; nothing else reads it.
-    pub chosen: u64,
     /// Where a numbered default name stands: Clone's `<title>-clone`, or a launch template's base name, moves on to
     /// `-2` and up to `-50` each time the helm previews its candidate as taken ([`LaunchDraft::advance_checkout_name`]).
     /// It starts over for another repository or host, since what is taken there says nothing about here (R-YVWZJ:
-    /// "Changing hosts or repositories restarts the suffix search"), and for another base name
-    /// ([`LaunchDraft::edit_name`]).
+    /// "Changing hosts or repositories restarts the suffix search"). A new base or a return to numbering after an
+    /// exact name starts over too ([`LaunchDraft::edit_name`]).
     pub naming: CheckoutNameSequence,
 }
 
@@ -425,6 +421,10 @@ pub struct LaunchDraft {
     pub folder: Draft<String>,
     /// The managed checkout chosen instead of the folder, or `None` for a folder destination. See [`Checkout`].
     pub checkout: Option<Checkout>,
+    /// Repository picks and changes to the checkout title or its numbering base start a fresh preview. Keep the
+    /// generation here because a template batch can drop the checkout and choose the same repository again before
+    /// the next draw. Automatic suffix advances stay in the same generation so a hidden launch can follow them.
+    pub preview_generation: u64,
     /// The repository of the managed checkout a Clone's source was in, if it was in one: the Clone starts on a new
     /// checkout of it, named after the source while that repository stays chosen ([`Self::checkout_title`]). `None` for
     /// every other draft.
@@ -447,7 +447,7 @@ pub struct LaunchDraft {
     pub environment_chosen: bool,
     /// How a launch template set the session name: a base name a managed checkout numbers when taken, or a fixed one
     /// that keeps its spelling (R-YT3JS). `None` for a name the user typed, or no name at all. Only
-    /// template application sets it ([`Self::set_template_name_kind`]), and [`Self::edit_name`] clears it, because
+    /// template application sets it ([`Self::set_name`]), and [`Self::edit_name`] clears it, because
     /// typing a name makes it the user's exact name. It is the draft's own record of where the name came from, so
     /// Save as template and the managed-checkout name pill read it here rather than in a parallel record.
     pub name_kind: Option<TemplateNameKind>,
@@ -590,6 +590,7 @@ impl LaunchDraft {
             host,
             folder: Draft::load(folder),
             checkout: None,
+            preview_generation: 0,
             clone_source: None,
             name: Draft::load(String::new()),
             host_chosen: false,
@@ -623,10 +624,10 @@ impl LaunchDraft {
         draft.seed_launch(&session.launch);
         match clone_repository(session) {
             Some(Some(repo)) => {
+                draft.preview_generation += 1;
                 draft.checkout = Some(Checkout {
                     query: repo_identifier(&repo),
                     repo: Some(repo.clone()),
-                    chosen: 1,
                     naming: CheckoutNameSequence::default(),
                 });
                 draft.clone_source = Some(repo);
@@ -700,6 +701,7 @@ impl LaunchDraft {
             host,
             folder: Draft::load(session.cwd.clone()),
             checkout: None,
+            preview_generation: 0,
             clone_source: None,
             name: Draft::load(session.title.clone()),
             host_chosen: false,
@@ -1446,11 +1448,9 @@ impl LaunchDraft {
         if self.holds(Field::Destination) {
             return;
         }
-        let chosen = self.checkout.as_ref().map_or(0, |checkout| checkout.chosen);
         self.checkout = Some(Checkout {
             query: text,
             repo: None,
-            chosen,
             naming: CheckoutNameSequence::default(),
         });
     }
@@ -1464,7 +1464,7 @@ impl LaunchDraft {
             return;
         }
         let previous = self.checkout.take();
-        let chosen = previous.as_ref().map_or(0, |checkout| checkout.chosen) + 1;
+        self.preview_generation += 1;
         // Choosing the repository already chosen keeps its name search where it was; another starts it over.
         let naming = previous
             .filter(|checkout| checkout.repo.as_ref() == Some(&repo))
@@ -1473,7 +1473,6 @@ impl LaunchDraft {
         self.checkout = Some(Checkout {
             query: repo_identifier(&repo),
             repo: Some(repo),
-            chosen,
             naming,
         });
     }
@@ -1546,27 +1545,37 @@ impl LaunchDraft {
     /// The session name, typed or accepted from `name:`. It becomes the user's exact name: a template's name kind no
     /// longer applies (R-DAS1X: "Typing in Name or accepting `name:` makes it the user's exact name and removes the
     /// pill").
-    ///
-    /// A name with other text is a new base for a managed checkout's numbering, so the search for a free name starts
-    /// over: that `review` and `review-2` are taken says nothing about `docs` (R-M7QSN). So does the first name given to
-    /// an untouched one even when the text is the same, since a Clone's untouched title was numbered from
-    /// `<title>-clone`, another base. Setting the same name again keeps its place, sparing previews of names already
-    /// found taken.
     pub fn edit_name(&mut self, text: String) {
-        if (!self.name.is_touched() || *self.name.value() != text)
+        self.set_name(text, None);
+    }
+
+    /// Apply the text and its kind together so repeating a template base never passes through an exact name.
+    /// A real intervening edit ends the search even when another template in the same batch restores the original
+    /// base before the launcher draws (R-M7QSN). The next preview must be distinct from the one still in flight.
+    pub(crate) fn set_name(&mut self, text: String, kind: Option<TemplateNameKind>) {
+        let old_base = self.numbered_base();
+        let first_clone_edit = old_base.is_some() && !self.name.is_touched();
+        let exact_title_changed = self.checkout.as_ref().is_some_and(|c| c.repo.is_some())
+            && old_base.is_none()
+            && self.checkout_title() != text;
+        if !self.name.edit(text) {
+            return;
+        }
+        self.name_kind = kind;
+
+        // Clone's untouched default has its own sequence even if a template literally names `<title>-clone`.
+        if (first_clone_edit || exact_title_changed || old_base != self.numbered_base())
             && let Some(checkout) = &mut self.checkout
         {
             checkout.naming = CheckoutNameSequence::default();
+            self.preview_generation += 1;
         }
-        let _ = self.name.edit(text);
-        self.name_kind = None;
     }
 
-    /// Record that a launch template set the session name, and with which kind. Called by template application
-    /// right after it puts the template's name in through [`Self::edit_name`]; there is no hand edit that sets a
-    /// kind, so this is one of the few things template application sets directly (R-P14BV).
+    /// Let fixtures reuse the draft's text as a template name. Real templates supply both parts to [`Self::set_name`].
+    #[cfg(test)]
     pub fn set_template_name_kind(&mut self, kind: TemplateNameKind) {
-        self.name_kind = Some(kind);
+        self.set_name(self.name.value().clone(), Some(kind));
     }
 
     /// Drop a retired container choice, as a template's explicit `container: null` asks. No hand edit removes one (the

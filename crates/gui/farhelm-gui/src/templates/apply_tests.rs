@@ -1238,7 +1238,10 @@ fn a_repository_destination_chooses_that_repository() {
         (chosen.owner.as_str(), chosen.name.as_str()),
         ("example", "project")
     );
-    assert_eq!(checkout.chosen, 1, "chosen as a hand pick is, once");
+    assert_eq!(
+        draft.preview_generation, 1,
+        "chosen as a hand pick is, once"
+    );
     assert_eq!(
         draft.folder, folder_before,
         "the folder is set aside, not changed"
@@ -1782,7 +1785,7 @@ fn a_templates_name_kind_lasts_until_the_name_is_typed() {
 
 /// R-M7QSN: a template base name "takes its first free candidate from the base", so a second template's base starts its
 /// own search. Carrying the first one's number over would name the checkout and the session `docs-3` with `docs` free.
-/// The same base again keeps its place, since its text did not change and the names before it are known to be taken.
+/// Reapplying the same base without an intervening exact name keeps its place.
 /// Specified: with a repository chosen and base `review` moved on to `review-3`, applying `review` again leaves
 /// `review-3`, and applying `docs` gives `docs`.
 #[test]
@@ -1808,6 +1811,88 @@ fn a_different_base_name_starts_its_own_numbering() {
     assert_eq!(draft.checkout_title(), "review-3");
     fixture.apply(&mut draft, &[named("docs")]).unwrap();
     assert_eq!(draft.checkout_title(), "docs");
+}
+
+/// An exact name between two applications of the same base ends the old search. Otherwise a folder freed in the
+/// meantime would be skipped. Without the intervening edit the same template keeps its current number (R-M7QSN).
+#[test]
+fn an_exact_name_restarts_numbering_when_the_base_returns() {
+    let fixture = Fixture::new();
+    let named = |name_kind| {
+        template(
+            "docs",
+            TemplateFields {
+                name: Some("docs".into()),
+                name_kind,
+                ..TemplateFields::default()
+            },
+        )
+    };
+    for exact in [None, Some(TemplateNameKind::Fixed)] {
+        let mut draft = new_draft();
+        draft.choose_repository(farhelm_proto::parse_github_repo("example/project").unwrap());
+        fixture.apply(&mut draft, &[named(None)]).unwrap();
+        assert!(draft.advance_checkout_name("docs"));
+        assert_eq!(draft.checkout_title(), "docs-2");
+        fixture.apply(&mut draft, &[named(None)]).unwrap();
+        assert_eq!(draft.checkout_title(), "docs-2");
+
+        match exact {
+            Some(kind) => {
+                fixture.apply(&mut draft, &[named(Some(kind))]).unwrap();
+            }
+            None => draft.edit_name("docs".into()),
+        }
+        assert_eq!(draft.name_kind, exact);
+        assert_eq!(draft.checkout_title(), "docs");
+        assert!(draft.numbered_base().is_none());
+        fixture.apply(&mut draft, &[named(None)]).unwrap();
+        assert_eq!(draft.checkout_title(), "docs");
+        assert!(draft.advance_checkout_name("docs"));
+        assert_eq!(draft.checkout_title(), "docs-2");
+    }
+}
+
+/// A batch replays all the name edits before the next draw. Going through a fixed name starts a fresh preview
+/// even when the first and last bases are both unsuffixed `docs`. Reapplying the base alone keeps the preview.
+/// A batch that also goes through a folder drops and recreates the checkout, so cover that separately.
+#[test]
+fn a_fixed_name_mid_batch_starts_a_fresh_preview_for_the_same_base() {
+    let fixture = Fixture::new();
+    let named = |id: &str, kind| {
+        template(
+            id,
+            TemplateFields {
+                name: Some("docs".into()),
+                name_kind: Some(kind),
+                ..TemplateFields::default()
+            },
+        )
+    };
+    for via_folder in [false, true] {
+        let mut draft = new_draft();
+        draft.choose_repository(farhelm_proto::parse_github_repo("example/project").unwrap());
+        let mut base = named("numbered", TemplateNameKind::Base);
+        let mut fixed = named("exact", TemplateNameKind::Fixed);
+        fixture
+            .apply(&mut draft, std::slice::from_ref(&base))
+            .unwrap();
+        assert_eq!(draft.numbered_base().as_deref(), Some("docs"));
+        let first = draft.preview_generation;
+        fixture
+            .apply(&mut draft, std::slice::from_ref(&base))
+            .unwrap();
+        assert_eq!(draft.preview_generation, first);
+
+        if via_folder {
+            fixed.fields.destination = Some(TemplateDestination::Folder("/work".into()));
+            base.fields.destination = Some(TemplateDestination::Github("example/project".into()));
+        }
+        fixture.apply(&mut draft, &[fixed, base]).unwrap();
+        assert_eq!(draft.numbered_base().as_deref(), Some("docs"));
+        assert_eq!(draft.checkout_title(), "docs");
+        assert_ne!(draft.preview_generation, first);
+    }
 }
 
 /// The snapshot reads the host by its usable install identity and leaves out text that does not parse, so Save as
