@@ -52,8 +52,7 @@
 //!   is open. Under a compositor's decorations and on macOS the content area is the whole window. The pills and the
 //!   approval region are still placed against the whole window.
 //! - **A dialog is modal.** It draws a veil over the window that takes every click. A click on its empty space (label
-//!   text included: labels are no longer selectable, so the GPUI migration settled on 2026-11-13 that a click on one
-//!   counts as empty space) keeps focus on the control in use in the dialogs R-K8WN2 lists, and moves focus to the
+//!   text included, even when selectable) keeps focus on the control in use in the dialogs R-K8WN2 lists, and moves focus to the
 //!   dialog itself in the others ([`Dialog::keeps_focus_on_empty_click`]); a click on a menu's empty space keeps focus
 //!   on its item. Tab stays inside the topmost layer, dialog or menu alike (the focus coordinator walks GPUI's tab
 //!   order within [`trap`]), unless it is the popover below that lets Tab through. Closing any layer returns focus to
@@ -842,8 +841,8 @@ pub struct Dialog {
     /// What Enter does while the dialog itself has focus: its enabled main action, if it has exactly one (R-JM7S7:
     /// "Enter on a focused dialog container presses its enabled main action"). `None` does nothing.
     pub main_action: Option<MainAction>,
-    /// Whether a primary click on the dialog's empty space (or its label text, which counts as empty space now that
-    /// labels are not selectable) keeps focus on the control in use. R-K8WN2 lists the dialogs
+    /// Whether a primary click on empty space, including selectable label text, keeps focus on the
+    /// control in use. R-K8WN2 lists the dialogs
     /// that do: the session launcher, Restart with, the dialogs that share the host and Settings installer, and the
     /// session row and header Stop, Restart, Replace and Delete questions. Every other dialog passes `false`, and such
     /// a click focuses the dialog itself, as a click on a web dialog's background did; Enter then presses its main
@@ -1087,15 +1086,29 @@ pub struct AnchoredDialog {
 struct DialogOptions {
     placement: DialogPlacement,
     dismiss_on_outside_press: bool,
-    shortcut: Option<DialogShortcut>,
+    shortcuts: Option<DialogShortcuts>,
 }
 
-/// A dialog-local action also has to work when the layer container holds fallback focus. Put its key context and
-/// handler there so the same binding covers the dialog and every control inside it.
-struct DialogShortcut {
+/// Bind actions at the layer container so they reach the dialog even when no control inside has focus.
+struct DialogShortcuts {
     context: &'static str,
+    bindings: Vec<DialogShortcut>,
+}
+
+/// One action in the dialog's key context. A focused child gets first refusal, as for a text field's Copy.
+pub(crate) struct DialogShortcut {
     action: Box<dyn gpui::Action>,
     run: MainAction,
+}
+
+impl DialogShortcut {
+    /// Erase the action type so one dialog can handle several different shortcuts.
+    pub(crate) fn new(action: impl gpui::Action, run: MainAction) -> Self {
+        Self {
+            action: Box::new(action),
+            run,
+        }
+    }
 }
 
 /// Where a dialog sits over its veil ([`Dialog::placement`]).
@@ -1125,27 +1138,27 @@ pub fn open_dialog(
     open_dialog_inner(dialog, None, mark, window, cx)
 }
 
-/// Open a dialog with an action in its own key context, available also from the layer container's fallback focus.
-pub(crate) fn open_dialog_with_shortcut(
+/// A shortcut belongs to the whole dialog, including its container and its header and footer controls.
+pub(crate) fn open_dialog_with_shortcuts(
     dialog: Dialog,
     context: &'static str,
-    action: impl gpui::Action,
-    run: MainAction,
+    bindings: Vec<DialogShortcut>,
     mark: &Mark,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<LayerId> {
-    let shortcut = DialogShortcut {
-        context,
-        action: Box::new(action),
-        run,
-    };
-    open_dialog_inner(dialog, Some(shortcut), mark, window, cx)
+    open_dialog_inner(
+        dialog,
+        Some(DialogShortcuts { context, bindings }),
+        mark,
+        window,
+        cx,
+    )
 }
 
 fn open_dialog_inner(
     dialog: Dialog,
-    shortcut: Option<DialogShortcut>,
+    shortcuts: Option<DialogShortcuts>,
     mark: &Mark,
     window: &mut Window,
     cx: &mut App,
@@ -1166,7 +1179,7 @@ fn open_dialog_inner(
         Kind::Dialog(DialogOptions {
             placement,
             dismiss_on_outside_press,
-            shortcut,
+            shortcuts,
         }),
         view,
         container,
@@ -2861,8 +2874,8 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
         let depth = if index < raised { index + 2 } else { index + 6 };
         let id = layer.id;
         let main_action = layer.main_action.clone();
-        let shortcut = match &layer.kind {
-            Kind::Dialog(options) => options.shortcut.as_ref(),
+        let shortcuts = match &layer.kind {
+            Kind::Dialog(options) => options.shortcuts.as_ref(),
             Kind::Popover { .. } => None,
         };
         let container = layer.container.clone();
@@ -2881,13 +2894,16 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
             .when(!passes, |content| {
                 focus::track(content, &layer.container, layer.empty_press)
             })
-            .when_some(shortcut, |content, shortcut| {
-                let run = shortcut.run.clone();
+            .when_some(shortcuts, |content, shortcuts| {
+                let mut content = content.key_context(shortcuts.context);
+                for shortcut in &shortcuts.bindings {
+                    let run = shortcut.run.clone();
+                    content = content
+                        .on_boxed_action(shortcut.action.as_ref(), move |_, window, cx| {
+                            run(window, cx)
+                        });
+                }
                 content
-                    .key_context(shortcut.context)
-                    .on_boxed_action(shortcut.action.as_ref(), move |_, window, cx| {
-                        run(window, cx)
-                    })
             })
             // Enter on the dialog itself presses its main action; a held or modified Enter does not.
             .on_key_down(move |event, window, cx| {

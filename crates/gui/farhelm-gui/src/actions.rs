@@ -445,7 +445,8 @@ actions!(
         SelectAllInTerminal,
         /// Copy the focused terminal's selection to the clipboard (Cmd+C on a Mac, WebKit's copy in the old app's
         /// terminal). The terminal handles it; with nothing selected it does nothing. The Mac Edit menu's Copy
-        /// dispatches it too, and a focused text field handles it as its own copy (`components::EditCommand`).
+        /// dispatches it too. A focused text field handles it as its own copy (`components::EditCommand`), and Settings
+        /// copies selected help text.
         CopyTerminalSelection,
         /// Open the Keyboard shortcuts dialog (R-NV6YA: Cmd+/ on a Mac, Ctrl+Shift+/ on
         /// Linux, by the physical Slash key; a row in [`PHYSICAL_KEYS`]). Runs once per press (`ONCE_PER_PRESS`). The

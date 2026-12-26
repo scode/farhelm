@@ -109,6 +109,40 @@ pub(super) fn help_style(cx: &App) -> Div {
         .text_color(theme::color(theme::palette(cx).fg_1))
 }
 
+/// Keep the mark outside the click target. Only the inline switch and its short label can grant consent.
+pub(super) fn consent_heading(
+    agent: LaunchHarness,
+    switch: crate::components::Checkbox,
+    cx: &App,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_size(px(13.))
+        .line_height(px(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(agent_mark(agent, cx))
+        .child(switch.inline_primary())
+}
+
+/// Consent saves immediately. Give each paragraph its own selection outside the switch, including paths
+/// someone may need to copy to undo an installation. Keep the same label value as ordinary help.
+pub(super) fn consent_help(
+    id: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let id = id.into();
+    let text = description.into();
+    help_style(cx)
+        .id(id.clone())
+        .debug_selector(|| id.to_string())
+        .role(Role::Label)
+        .aria_value(text.clone())
+        .child(crate::components::selectable_text("selection", text))
+}
+
 /// Keep the visible help readable in the accessibility tree. Label values supply the text to platform adapters.
 pub(crate) fn help(
     id: impl Into<ElementId>,

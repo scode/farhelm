@@ -15,8 +15,7 @@ pub(super) struct HookSwitch {
     pub(super) read_started: bool,
 }
 
-/// The agent's hook setup opt-in and its consequences stay in one click target. The hint preference has its own
-/// switch and can change independently.
+/// A click on the switch saves immediately, so the removal path and consent text must stay outside it.
 pub(super) fn row(
     agent: HookAgent,
     switch: &HookSwitch,
@@ -25,34 +24,26 @@ pub(super) fn row(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let contents = div()
-        .flex()
-        .items_start()
-        .gap(px(8.))
-        .child(card::agent_mark(agent.harness(), cx))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(card::switch_copy(LABEL, "", cx))
-                .child(card::help("hook-setup-consent", agent.consent(), cx))
-                .child(card::help("hook-setup-removal", agent.removal(), cx)),
-        );
+    let toggle = switch
+        .state
+        .consent_switch(agent.id(), LABEL, TOOLTIP, on_toggle, window, cx)
+        .accessible_description(format!("{} {}", agent.consent(), agent.removal()))
+        .focus(&switch.focus);
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(
-            switch
-                .state
-                .consent_switch(agent.id(), LABEL, TOOLTIP, on_toggle, window, cx)
-                .content(contents)
-                .accessible_description(format!("{} {}", agent.consent(), agent.removal()))
-                .focus(&switch.focus),
-        )
+        .child(card::consent_heading(agent.harness(), toggle, cx))
+        .child(card::consent_help(
+            format!("{}-consent", agent.id()),
+            agent.consent(),
+            cx,
+        ))
+        .child(card::consent_help(
+            format!("{}-removal", agent.id()),
+            agent.removal(),
+            cx,
+        ))
         .children(configured::failure(
             agent.error_id(),
             "Could not load or save hook setup: ".into(),

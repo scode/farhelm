@@ -145,10 +145,6 @@ consequences.
   Restart/Replace can't find a session's saved conversation, it refuses and says to refresh. Pressing it again deletes
   that session and starts an empty one, without asking and with no hint that the button now does something else.
 
-- [`consent-text-toggles-switch.md`](consent-text-toggles-switch.md) — The paragraphs explaining an agent's folder trust
-  or hook setup are part of the switch: a click in the text, for example to select the file path it names, turns the
-  permission on or off for all hosts at once, without a question.
-
 - [`interrupted-sessions-deleted-without-question.md`](interrupted-sessions-deleted-without-question.md) — After a host
   reboot, Delete in a session's row menu, or on any number of marked interrupted sessions, removes them on one click
   with no question and no undo, although Restart could have resumed them. The open session's Delete asks.

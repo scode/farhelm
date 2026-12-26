@@ -296,7 +296,7 @@ fn open_dialog(
         .read(cx)
         .start(&section, cx)
         .unwrap_or_else(|| container.clone());
-    let layer = layers::open_dialog_with_shortcut(
+    let layer = layers::open_dialog_with_shortcuts(
         Dialog {
             view: dialog.clone().into(),
             container: container.clone(),
@@ -323,13 +323,24 @@ fn open_dialog(
             dismiss_on_outside_press: false,
         },
         SEARCH_CONTEXT,
-        crate::actions::SearchSettings,
-        Rc::new({
-            let dialog = dialog.downgrade();
-            move |window, cx| {
-                let _ = dialog.update(cx, |dialog, cx| dialog.search.focus(window, cx));
-            }
-        }),
+        vec![
+            layers::DialogShortcut::new(
+                crate::actions::SearchSettings,
+                Rc::new({
+                    let dialog = dialog.downgrade();
+                    move |window, cx| {
+                        let _ = dialog.update(cx, |dialog, cx| dialog.search.focus(window, cx));
+                    }
+                }),
+            ),
+            // The Edit menu's Copy, for the selectable help. It belongs to the whole dialog so that it works
+            // before the read answers, when the dialog itself holds focus. The copy keys need nothing here: the
+            // root view handles them in every layer (`crate::root::wrap`).
+            layers::DialogShortcut::new(
+                crate::actions::CopyTerminalSelection,
+                Rc::new(crate::components::copy_selected_text),
+            ),
+        ],
         mark,
         window,
         cx,

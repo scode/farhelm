@@ -11,9 +11,9 @@
 //!
 //! This module does not lay anything out; size, background and font stay with the root view that knows its window.
 
-use gpui::{App, Context, Div, IntoElement, ParentElement as _, Window};
+use gpui::{App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Window};
 
-use crate::{focus, layers};
+use crate::{components, focus, layers};
 
 /// What a root view keeps for its window's overlays and focus: the window's layer stack and its focus state. Dropping
 /// it detaches both from the window.
@@ -48,5 +48,11 @@ pub fn wrap(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    focus::root(element, &attachment.focus).children(layers::overlay(window, cx))
+    focus::root(element, &attachment.focus)
+        // Selected text belongs to the window, so it can be copied while focus is in any layer above it. Kit's Root
+        // would write the clipboard without counting the write (R-KB6F9); here the action is taken before it gets there.
+        .on_action(|_: &gpui_base::input::Copy, window, cx| {
+            components::copy_selected_text(window, cx)
+        })
+        .children(layers::overlay(window, cx))
 }

@@ -64,10 +64,16 @@ pub struct Checkbox {
     disabled: bool,
     value_unknown: bool,
     switch: bool,
-    inline: bool,
+    inline: Option<InlineLabel>,
     on_toggle: Option<OnToggle>,
     on_enter: Option<MainAction>,
     focus: Option<FocusHandle>,
+}
+
+/// A heading's secondary control uses quiet ink. A primary consent switch keeps the usual label contrast.
+enum InlineLabel {
+    Quiet,
+    Normal,
 }
 
 impl Checkbox {
@@ -93,7 +99,7 @@ impl Checkbox {
             disabled: false,
             value_unknown: false,
             switch: false,
-            inline: false,
+            inline: None,
             on_toggle: None,
             on_enter: None,
             focus: None,
@@ -143,7 +149,13 @@ impl Checkbox {
     /// then its text). Changes nothing on a plain checkbox, only on a [`Checkbox::switch`]; the words take the
     /// surrounding text size.
     pub fn inline(mut self) -> Self {
-        self.inline = true;
+        self.inline = Some(InlineLabel::Quiet);
+        self
+    }
+
+    /// Limit the target to the switch and label without making a primary setting look secondary.
+    pub(crate) fn inline_primary(mut self) -> Self {
+        self.inline = Some(InlineLabel::Normal);
         self
     }
 
@@ -272,9 +284,10 @@ impl RenderOnce for Checkbox {
         let custom_words = self.content.is_some();
         let words = div()
             .when(custom_words, |words| words.flex_1().min_w_0())
-            .when(self.switch && self.inline, |words| {
-                words.text_color(theme::color(palette.fg_1))
-            })
+            .when(
+                self.switch && matches!(self.inline, Some(InlineLabel::Quiet)),
+                |words| words.text_color(theme::color(palette.fg_1)),
+            )
             .child(
                 self.content
                     .unwrap_or_else(|| self.label.clone().into_any_element()),
@@ -312,7 +325,7 @@ impl RenderOnce for Checkbox {
             .text_color(theme::color(palette.fg_0));
         // A Settings row (`.setting-row`) put its words at the left and the switch at the far right, 16 pixels apart at
         // least, with the whole row a click target; a checkbox, and an inline switch, sit before their words.
-        control = if self.switch && self.inline {
+        control = if self.switch && self.inline.is_some() {
             control.gap(px(4.)).child(mark).child(words)
         } else if self.switch {
             control

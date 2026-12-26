@@ -4290,6 +4290,182 @@ fn open_trust_at(
     );
 }
 
+/// Select a help paragraph the way a user does, by dragging across its rendered text.
+fn select_help(cx: &mut VisualTestContext, paragraph: &'static str) {
+    let area = bounds(cx, paragraph);
+    let start = area.origin + gpui::point(px(1.), px(6.));
+    let end = area.bottom_right() - gpui::point(px(1.), px(6.));
+    let modifiers = gpui::Modifiers::none();
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, modifiers);
+    cx.simulate_mouse_move(end, gpui::MouseButton::Left, modifiers);
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, modifiers);
+    settle(cx);
+}
+
+/// Press the platform's copy key and check the clipboard and that the write was counted, which is what stops a slower
+/// file copy from landing over it (R-KB6F9).
+fn copy_key_counts(cx: &mut VisualTestContext, expected: &str) {
+    let before = cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    keys(
+        cx,
+        if cfg!(target_os = "macos") {
+            "cmd-c"
+        } else {
+            "ctrl-c"
+        },
+    );
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert!(
+        copied.as_deref().is_some_and(|s| s.contains(expected)),
+        "{copied:?}"
+    );
+    assert_eq!(
+        cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+        before + 1
+    );
+}
+
+/// Drag across the rendered text and check both the shortcut and Edit menu. Each successful copy
+/// must displace a pending file copy, even when the switch has yet to take focus.
+fn copy_consent_help(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    paragraph: &'static str,
+    expected: &str,
+) {
+    click(cx, paragraph);
+    assert!(sent(helm).is_empty());
+    select_help(cx, paragraph);
+    copy_key_counts(cx, expected);
+    let before = cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    cx.update(|window, cx| {
+        window.dispatch_action(Box::new(crate::actions::CopyTerminalSelection), cx)
+    });
+    settle(cx);
+    assert_eq!(
+        cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+        before + 1
+    );
+    assert!(sent(helm).is_empty());
+}
+
+/// The center of the inline control falls on its short label. It must still send exactly one choice.
+fn click_consent_label(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    switch: &'static str,
+    route: &str,
+) {
+    assert_eq!(switch_on(cx, switch), Some(false));
+    click(cx, switch);
+    let (save, body) = one_put(helm, route);
+    assert_eq!(body, json!({ "enabled": true }));
+    helm.reply(save, 204, None);
+    settle(cx);
+}
+
+/// Trust saves immediately across hosts, so reading the disclosure must leave the choice alone.
+#[gpui::test]
+fn selecting_trust_help_does_not_grant_trust(cx: &mut TestAppContext) {
+    let (mut helm, cx, gear) = open_rail(cx, &Preferences::default());
+    let agent = TrustAgent::Codex;
+    cx.update(|window, cx| {
+        super::open_at_agent_trust(agent, &gear, &Mark::take(cx), window, cx);
+    });
+    settle(cx);
+    let reads = sent_reads(&mut helm);
+    assert!(dialog_holds_focus(cx));
+    copy_consent_help(
+        &mut helm,
+        cx,
+        "settings-codex-trust-help-0",
+        agent.help()[0],
+    );
+    assert!(dialog_holds_focus(cx));
+    answer_trust(&mut helm, &reads, false, cx);
+    copy_consent_help(
+        &mut helm,
+        cx,
+        "settings-codex-trust-help-0",
+        agent.help()[0],
+    );
+    click_consent_label(&mut helm, cx, agent.id(), TRUST_PATHS[agent.index()]);
+}
+
+/// Copying the cleanup path must not opt back into installation on the next launch.
+#[gpui::test]
+fn selecting_hook_removal_help_does_not_install_hooks(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    click_section(cx, Section::Agent(HookAgent::Grok.harness()));
+    let reads = sent_reads(&mut helm);
+    let [(read, route)] = reads.as_slice() else {
+        panic!("{reads:?}")
+    };
+    helm.reply(*read, 200, Some(json!({ "enabled": false })));
+    settle(cx);
+    click(cx, "settings-grok-hook-setup-consent");
+    assert!(sent(&mut helm).is_empty());
+    copy_consent_help(
+        &mut helm,
+        cx,
+        "settings-grok-hook-setup-removal",
+        "~/.grok/hooks/farhelm.json",
+    );
+    click_consent_label(&mut helm, cx, HookAgent::Grok.id(), route);
+}
+
+/// Selected help stays selected when a question opens over Settings, but the copy key then starts in the question's
+/// layer. Why: GPUI Kit's own root copy would take it from there without counting the write, and a file copy still
+/// being read would then replace the path the user had just copied (R-KB6F9). Specified: with two unsaved pages, help
+/// selected on a third and "Save changes before closing?" open over it, the copy key copies the help as one counted
+/// write, and the question stays unanswered.
+#[gpui::test]
+fn help_copied_under_a_question_still_counts(cx: &mut TestAppContext) {
+    let collection = Collection::CustomAgents;
+    let (mut helm, cx, _gear) = open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![CollectionState {
+            collection,
+            meta: meta(&["example-code"]),
+            entries: vec![KeyedEntry {
+                key: "example-code".into(),
+                value: json!({
+                    "id": "example-code",
+                    "display_name": "Example Code",
+                    "command": "~/bin/example",
+                    "supports_resumption": false,
+                    "supports_reporting": false,
+                }),
+            }],
+        }],
+    );
+    open_settings(cx);
+    click_nav(cx, "settings-section-custom-example-code");
+    fill(cx, "custom-agent-command", "~/bin/example-v2");
+    click_section(cx, Section::AddCustomAgent);
+    fill(cx, "custom-agent-name", "Fixture Agent");
+    click_section(cx, Section::Agent(HookAgent::Grok.harness()));
+    for (read, _) in sent_reads(&mut helm) {
+        helm.reply(read, 200, Some(json!({ "enabled": false })));
+    }
+    settle(cx);
+    select_help(cx, "settings-grok-hook-setup-removal");
+    keys(cx, "escape");
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Save changes before closing?"),
+        "the premise: the question is open"
+    );
+    assert!(
+        !dialog_holds_focus(cx),
+        "the premise: focus is above Settings"
+    );
+    copy_key_counts(cx, "~/.grok/hooks/farhelm.json");
+    assert!(drawn(cx, "prompt"), "copying answers nothing");
+}
+
 /// The failure line drawn under `agent`'s block, by its accessible name.
 fn trust_failure(cx: &mut VisualTestContext, agent: TrustAgent) -> Option<String> {
     frame(cx)
