@@ -20,7 +20,8 @@
 //!   while its saved Custom flags are shown (R-P2C21). A shell counts as none for agent and model words only: it takes
 //!   no permission or effort (R-8TXJ4), so those words must not put one on its draft.
 //! - **The name fallback.** Unlabelled text that matched nothing else offers "Set session name", so typing a name and
-//!   pressing Enter names the session.
+//!   pressing Enter names the session. An effort word is held back from it while the chosen agent's efforts are not
+//!   known yet (R-PZ31S): the user means the effort, and the results say why it is not there.
 //!
 //! - **Templates** are offered only under `tl:` (`tl:` alone lists them all), from the templates' own rows
 //!   (`crate::templates::rows`, which the quick switcher and the Cmd+J list share), matched by their rule.
@@ -108,6 +109,32 @@ pub fn scoped(query: &str) -> (Scope, &str) {
     }
 }
 
+/// Whether `value` is an effort's whole word, in any case. "Default" is not among them: it names no effort of the list.
+fn is_effort_word(value: &str) -> bool {
+    EFFORT_ORDER
+        .iter()
+        .any(|effort| value.eq_ignore_ascii_case(&effort_word(Some(*effort))))
+}
+
+/// Whether the query asks for an effort that only the model list could offer, and the list is not there: the Agent
+/// tab's `harness` is a built-in agent type with efforts, and `value` is an effort word or stands under `effort:`.
+/// Which efforts the agent offers is not guessed; the results say that they are loading, or that the read failed
+/// (R-PZ31S). A custom agent's efforts do not come from the list.
+fn effort_waits_for_catalog(
+    scope: Scope,
+    value: &str,
+    harness: Option<LaunchHarness>,
+    inputs: &Inputs<'_>,
+) -> bool {
+    inputs.catalog.is_none()
+        && harness.is_some_and(|harness| harness.offers_effort() && !harness.uses_custom_catalog())
+        && match scope {
+            Scope::Effort => true,
+            Scope::All => is_effort_word(value),
+            _ => false,
+        }
+}
+
 /// Whether `value` is a word that only makes sense once an agent type is chosen, asked on the Agent tab with none
 /// chosen, or with one Farhelm no longer offers, which counts as none (R-6HS4Y): an effort or permission label, or one
 /// of their bare words (whole words only, so a name like "highway" stays a name). A shell does not count as none here.
@@ -120,9 +147,7 @@ fn needs_harness(scope: Scope, value: &str, agent_without_harness: bool) -> bool
         Scope::Effort | Scope::Perms => true,
         Scope::All => {
             value.eq_ignore_ascii_case(DEFAULT_EFFORT_WORD)
-                || EFFORT_ORDER
-                    .iter()
-                    .any(|effort| value.eq_ignore_ascii_case(&effort_word(Some(*effort))))
+                || is_effort_word(value)
                 || SearchPermission::ALL
                     .iter()
                     .any(|permission| value.eq_ignore_ascii_case(permission.word()))
@@ -537,9 +562,9 @@ pub struct Inputs<'a> {
     /// The catalog's models, or `None` while there are none to offer: its read is out, or it failed.
     pub catalog: Option<&'a [LaunchCatalogModel]>,
     pub custom_agents: &'a [&'a farhelm_proto::custom_agents::CustomAgent],
-    /// Whether the catalog's read is still out, which a `model:` query with no rows says ("Loading models…") instead
-    /// of warning that nothing matched. A failed read is not pending: there is nothing to wait for, so it warns
-    /// (R-PZ31S allows the loading reason only for a pending list).
+    /// Whether the catalog's read is still out, which a query for a model or an effort with no rows says ("Loading
+    /// models…", "Loading efforts…") instead of warning that nothing matched. A failed read is not pending: there is
+    /// nothing to wait for, so it warns (R-PZ31S allows the loading reason only for a pending list).
     pub catalog_pending: bool,
     /// Every host the registry lists; the search leaves out session-owned ones itself, as the old one did.
     pub hosts: &'a [HostView],
@@ -874,9 +899,15 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     }
 
     // The name fallback: unlabelled text that offered nothing else names the session, unless it is a word that needs an
-    // agent type first.
+    // agent type first, or an effort word whose rows only the unread model list could give.
     let needs_harness = needs_harness(scope, value, agent_without_harness);
-    if rows.is_empty() && scope == Scope::All && !value.is_empty() && !needs_harness {
+    let effort_waits = effort_waits_for_catalog(scope, value, harness, inputs);
+    if rows.is_empty()
+        && scope == Scope::All
+        && !value.is_empty()
+        && !needs_harness
+        && !effort_waits
+    {
         rows.push(Row::Name(value.to_owned()));
     }
     // The rows above are already built in group order. The sort is a guard: whatever order a later kind of row is
@@ -887,7 +918,11 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     });
     let default = default_index(scope, &lower, &rows, family, preferred_harness);
     let message = if rows.is_empty() && reason.is_none() {
-        empty_message(scope, value, needs_harness, inputs)
+        if effort_waits {
+            Some(efforts_unread_message(inputs.catalog_pending))
+        } else {
+            empty_message(scope, value, needs_harness, inputs)
+        }
     } else {
         None
     };
@@ -948,6 +983,22 @@ fn default_index(
             })
         })
         .unwrap_or(0)
+}
+
+/// Why an effort query has no rows before the model list, which names each model's efforts, is read. After a failed read
+/// it points to the Retry the form shows with the error (`super::view`'s `catalog_error_line`).
+fn efforts_unread_message(catalog_pending: bool) -> Message {
+    if catalog_pending {
+        Message {
+            text: "Loading efforts…",
+            warning: false,
+        }
+    } else {
+        Message {
+            text: "Couldn't load efforts. Use Retry next to the model list error, then try again.",
+            warning: true,
+        }
+    }
 }
 
 /// Whether the form shows a Model field: on the Agent tab, with no agent type yet or an offered one that takes a model.

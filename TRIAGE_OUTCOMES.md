@@ -831,25 +831,6 @@
   match, as repositories and templates do. About 90 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
-## effort-word-names-session-while-models-load.md
-
-- Outcome: `fix code`
-- Assessment: You open the launcher, type "high" to set the effort level, and press Enter before the model list has
-  loaded. The session gets the name "high" and the effort stays unchanged, with nothing saying that the list was still
-  loading. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/search.rs:780 takes
-  effort levels from the model list and treats an unloaded list as empty, so no effort row exists, and with an agent
-  chosen the text falls to the row that names the session. `empty_message` (:950) has a loading text for models but not
-  for effort. Words naming a model family are guarded by an early return. The test
-  `effort_rows_follow_the_agent_and_its_model` covers the unloaded list only with the explicit `effort:` form. Bears on
-  R-CZ78B and R-PZ31S. Not verified: How long the window lasts; probably short, but it lasts as long as the list cannot
-  be loaded. Bucket: `other`. `other` is right: the name is visible and can be changed.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
-- Completion criteria: While the model list is unread, show a loading message for known effort words instead of the name
-  row, and add a loading text for the effort search. About 50 lines, tests included.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
 ## recovery-preference-moved-on-test-cannot-fail.md
 
 - Outcome: `fix code`

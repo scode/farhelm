@@ -980,6 +980,79 @@ fn effort_rows_follow_the_agent_and_its_model() {
     assert!(Draft::command().rows("effort:").is_empty());
 }
 
+/// Until the model list is read, an effort word or an `effort:` query over a built-in agent with efforts offers no rows
+/// and says that the efforts are loading, or that they could not be loaded. `effort:default` still offers its row, since
+/// Default does not come from the list. Why: "high" and Enter used to name the session "high" while the effort stayed
+/// unchanged.
+#[test]
+fn effort_words_wait_for_the_model_list() {
+    let unread = |pending| Draft {
+        catalog: None,
+        catalog_pending: pending,
+        ..Draft::agent(Some(LaunchHarness::Codex))
+    };
+    for (pending, text) in [
+        (true, "Loading efforts…"),
+        (
+            false,
+            "Couldn't load efforts. Use Retry next to the model list error, then try again.",
+        ),
+    ] {
+        for query in ["high", "HIGH", "minimal", "effort:high"] {
+            let results = unread(pending).search(query);
+            assert!(results.rows.is_empty(), "{query}: {results:?}");
+            assert_eq!(
+                results.message,
+                Some(Message {
+                    text,
+                    warning: !pending
+                }),
+                "{query}"
+            );
+        }
+        assert_eq!(unread(pending).rows("effort:default"), efforts(&[None]));
+    }
+}
+
+/// The wait covers only whole effort words over an agent whose efforts the model list names. A longer word, a custom
+/// agent, an agent without efforts, the Command tab, and a list that has been read keep naming the session, and rows
+/// that do match still show. During the wait itself, `name:` still names the session with the word. Why: anywhere else
+/// there is nothing to wait for, so the word gets the name row that other unmatched text gets (R-CZ78B).
+#[test]
+fn only_an_awaited_effort_word_is_held_back_from_the_name_row() {
+    let unread = |draft| Draft {
+        catalog: None,
+        catalog_pending: true,
+        ..draft
+    };
+    let codex = || Draft::agent(Some(LaunchHarness::Codex));
+    assert_eq!(unread(codex()).rows("highway"), name("highway"));
+    assert_eq!(unread(codex()).rows("default"), name("default"));
+    assert_eq!(unread(codex()).rows("name:high"), name("high"));
+    for harness in [LaunchHarness::Custom, LaunchHarness::OpenCode] {
+        assert_eq!(
+            unread(Draft::agent(Some(harness))).rows("high"),
+            name("high"),
+            "{harness:?}"
+        );
+    }
+    assert_eq!(unread(Draft::command()).rows("high"), name("high"));
+    assert_eq!(
+        codex().rows("ultra"),
+        name("ultra"),
+        "a read list settles that no model offers it"
+    );
+    let with_folder = unread(with_history(
+        Some(LaunchHarness::Codex),
+        Vec::new(),
+        &["/work/high"],
+    ));
+    assert_eq!(
+        with_folder.rows("high"),
+        vec![Row::Folder("/work/high".to_owned())]
+    );
+}
+
 /// With an agent type chosen on the Agent tab, model rows are that agent's catalog models; with none, or on the
 /// Command tab, every agent's, each with its owner, in catalog order. An unlabelled colon id still finds its model, and
 /// under `model:` the exact id is preselected even when a longer one comes first. Why: choosing another agent's model

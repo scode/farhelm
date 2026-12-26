@@ -1343,10 +1343,6 @@ consequences.
   (launcher/search.rs:975) has no loading, failed or not-connected case for launch history, so `recent:` and `folder:`
   claim nothing matches when nothing was read (R-PZ31S, R-0GZCQ).
 
-- [`effort-word-names-session-while-models-load.md`](effort-word-names-session-while-models-load.md) — With an agent
-  chosen and the model list pending or failed, launcher search offers an effort word such as `high` as the session name,
-  and `effort:high` warns of no match (launcher/search.rs:867, 973).
-
 - [`recovery-preference-moved-on-test-cannot-fail.md`](recovery-preference-moved-on-test-cannot-fail.md) — Test gap:
   `a_recovery_preference_is_refused_once_the_user_moved_on` draws a frame that ends the preference first, so it passes
   without the `has_moved_on` check (`focus_tests.rs:3327`; `R-RW94D`).
