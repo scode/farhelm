@@ -167,7 +167,7 @@
 //! caught here; the reconnect loop in `run` has the same window.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -197,7 +197,7 @@ use super::transcript::{
 };
 use crate::hosts::HostProcess;
 use crate::hosts::agent_client::{AgentConnection, AgentEvent, CheckpointReply};
-use crate::hosts::client::{ClientDeadlines, ClientError, ConnectError};
+use crate::hosts::client::{ClientDeadlines, ClientError, ConnectError, Unavailable};
 use crate::hosts::tag::{HostRole, HostTag, TAG_VERSION, UnreadableTag};
 use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
 use crate::store::DirectConfigOverrides;
@@ -5147,6 +5147,52 @@ struct ReplayStart {
     offset: u64,
 }
 
+const CONNECTION_LOST: &str =
+    "Farhelm lost its connection to the process holding the conversation history";
+const NO_ANSWER: &str = "The process holding the conversation history didn't answer in time";
+const READ_FAILED: &str =
+    "Farhelm couldn't read the conversation history from the process holding it";
+
+/// What a failed request tells the user of a chat session. The shared
+/// client's diagnostics name a terminal host and can include the peer's
+/// own text. Keep those in the log. Even an orderly close can just be a
+/// takeover by another connection, so it tells us nothing about exit.
+pub(crate) fn conversation_read_error(socket: &Path, error: ClientError) -> &'static str {
+    tracing::warn!(socket = %socket.display(), ?error, "reading from an agent host failed");
+    match error {
+        ClientError::Closed => CONNECTION_LOST,
+        ClientError::Timeout => NO_ANSWER,
+        ClientError::Host { .. }
+        | ClientError::Malformed(_)
+        | ClientError::Io(_)
+        | ClientError::ReadAlreadyStarted
+        | ClientError::EventQueueFull
+        | ClientError::InvalidRequest(_)
+        | ClientError::InputWindowFull { .. } => READ_FAILED,
+    }
+}
+
+/// Connecting includes the first request for the run's identity, so a
+/// peer that closes or sends a bad answer can fail here too. Busy means
+/// the connection deadline passed without a usable answer (R-ESHTV).
+pub(crate) fn conversation_connect_error(socket: &Path, error: ConnectError) -> &'static str {
+    tracing::warn!(socket = %socket.display(), ?error, "connecting to an agent host failed");
+    const CANNOT_CONNECT: &str =
+        "Farhelm couldn't connect to the process holding the conversation history";
+    match error {
+        ConnectError::Busy { .. } => NO_ANSWER,
+        ConnectError::Gone(_) => CANNOT_CONNECT,
+        ConnectError::Unavailable { reason, .. } => match reason {
+            Unavailable::Timeout => NO_ANSWER,
+            Unavailable::Closed => CONNECTION_LOST,
+            Unavailable::NotAccepting | Unavailable::Io(_) => CANNOT_CONNECT,
+            Unavailable::Malformed(_)
+            | Unavailable::Refused { .. }
+            | Unavailable::UnsupportedVersion(_) => READ_FAILED,
+        },
+    }
+}
+
 /// Start reading a host from its stored checkpoint and rebuild the core that
 /// checkpoint holds. The caller settles the core against `info`
 /// ([`Core::reconcile`]) and feeds it the events that follow
@@ -5167,18 +5213,25 @@ async fn start_replay(
     kind: farhelm_proto::AgentKind,
 ) -> Result<ReplayStart, Ended> {
     if let Err(error) = connection.start_read(info.checkpoint_offset).await {
-        return Err(Ended::Lost(error.to_string()));
+        return Err(Ended::Lost(
+            conversation_read_error(connection.socket(), error).into(),
+        ));
     }
     // The stream starts with the stored checkpoint (a read at its offset
     // always gets it first).
     let (seq, offset, blob) = match connection.next_event().await {
         Ok(AgentEvent::Checkpoint { seq, offset, blob }) => (seq, offset, blob),
-        Ok(other) => {
-            return Err(Ended::Lost(format!(
-                "the host's stream did not start with its checkpoint: {other:?}"
-            )));
+        Ok(_) => {
+            // An output event can hold the conversation itself.
+            tracing::warn!(socket = %connection.socket().display(),
+                "agent host stream did not start with its checkpoint");
+            return Err(Ended::Lost(READ_FAILED.into()));
         }
-        Err(error) => return Err(Ended::Lost(error.to_string())),
+        Err(error) => {
+            return Err(Ended::Lost(
+                conversation_read_error(connection.socket(), error).into(),
+            ));
+        }
     };
     // A definitive Restart rollback can leave the row a generation
     // ahead of its host. Use the actual tag, once both the tag and
@@ -5278,14 +5331,18 @@ pub(crate) async fn read_host_run(
         core.reconcile(info);
         let mut interrupted_load = None;
         while !(core.deferred || core.caught_up_with(info)) {
-            let event = connection
-                .next_event()
-                .await
-                .map_err(|error| Ended::Lost(error.to_string()))?;
+            let event = connection.next_event().await.map_err(|error| {
+                Ended::Lost(conversation_read_error(connection.socket(), error).into())
+            })?;
             if matches!(event, AgentEvent::Exited { .. }) && core.set_aside.is_some() {
                 interrupted_load = Some(core.restart_transcript());
             }
             if let Some(ended) = apply_event(Some(&mut core), event, seq, now_ms()) {
+                if let Ended::Lost(reason) = ended {
+                    tracing::warn!(socket = %connection.socket().display(), %reason,
+                        "agent host replay failed");
+                    return Err(Ended::Lost(READ_FAILED.into()));
+                }
                 return Err(ended);
             }
         }
@@ -5299,13 +5356,14 @@ pub(crate) async fn read_host_run(
             reason, stopped, ..
         })) => Err(HostRunUnread::Unusable { reason, stopped }),
         Ok(Err(Ended::Lost(reason) | Ended::Refused(reason))) => Err(HostRunUnread::NotNow(reason)),
-        Ok(Err(Ended::Gone | Ended::Closed)) => Err(HostRunUnread::NotNow(
-            "the process holding it ended".to_string(),
-        )),
-        Err(_) => Err(HostRunUnread::NotNow(format!(
-            "timed out after {} seconds",
-            limit.as_secs()
-        ))),
+        // Only connecting can establish Gone. This read already has a
+        // connection and at most knows that it lost it.
+        Ok(Err(Ended::Gone | Ended::Closed)) => Err(HostRunUnread::NotNow(CONNECTION_LOST.into())),
+        Err(error) => {
+            tracing::warn!(socket = %connection.socket().display(), ?limit, %error,
+                "agent host replay timed out");
+            Err(HostRunUnread::NotNow(NO_ANSWER.into()))
+        }
     }
 }
 

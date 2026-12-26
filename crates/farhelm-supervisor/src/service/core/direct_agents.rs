@@ -85,7 +85,7 @@ use crate::agent_kind::IntegrationSnapshot;
 use crate::direct_agent::driver::LaunchPlan;
 use crate::direct_agent::runtime::{
     CarriedRun, ClosingReading, HostRunUnread, KnownRun, Link, RuntimeConfig, Stopped,
-    read_host_run,
+    conversation_connect_error, conversation_read_error, read_host_run,
 };
 use crate::direct_agent::transcript::open_call_endings;
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
@@ -743,6 +743,35 @@ enum RefusedAction {
     Delete,
 }
 
+/// What to do when Restart can't recover a settled launch's history.
+/// A failed connection can recover on retry. Only suggest the destructive
+/// fallback after that, and only if the app can ask to delete the session.
+/// An Error needs an identified run only while the agent isn't shown as
+/// ended (R-1P2ZG, R-JGQCF). The supervisor can't tell whether deleting
+/// the session will take a whole environment with it.
+pub(super) fn history_read_refusal(
+    shown: &farhelm_proto::SessionInfo,
+    unread: HostRunUnread,
+) -> String {
+    let blocked = shown.failed_run_guard() == Some(FailedRun::Unknown);
+    match unread {
+        HostRunUnread::NotNow(why) => {
+            let mut message = format!("{why}, so nothing was restarted. Try again.");
+            if !blocked {
+                message.push_str(
+                    " If it keeps failing, you can try deleting the session. That removes the \
+                     session and the conversation history shown in Farhelm. The agent's own \
+                     copy stays on disk unless a sandbox or container is deleted with the session.",
+                );
+            }
+            message
+        }
+        HostRunUnread::Unusable { reason, stopped } => {
+            stopped_direct_refusal(blocked, stopped, &reason, RefusedAction::Restart)
+        }
+    }
+}
+
 /// The refusal for an action on a session whose runtime stopped trying its
 /// host, naming only what the user can do about the cause ([`Stopped`]).
 /// Delete is named exactly where it ends the host
@@ -755,10 +784,8 @@ enum RefusedAction {
 /// - a tag that is not this session's, or not one this build trusts: the
 ///   cause, and that Farhelm leaves that host alone. Nothing the user can
 ///   do through Farhelm ends it, so no way out is named;
-/// - any other: deleting the session, which ends the host. A tag
-///   accepted by teardown can still fail to identify the particular
-///   agent on an Error row (`identified` is then false). Qualify the
-///   advice in that case.
+/// - any other: deleting the session, which ends the host. Qualify the
+///   advice if a missing run ID blocks Delete from an Error row.
 ///
 /// Where the refused action is itself a Delete that would end the host, only
 /// its promise that the agent had ended was wrong, so the way out is to
@@ -771,7 +798,7 @@ enum RefusedAction {
 /// the desktop app, a remote host's has no restart control, and a
 /// supervisor that restarts reads the host the same way.
 fn stopped_direct_refusal(
-    identified: bool,
+    delete_blocked_on_error: bool,
     stopped: Stopped,
     reason: &str,
     action: RefusedAction,
@@ -824,7 +851,7 @@ fn stopped_direct_refusal(
         };
         format!("nothing was {verb}; {way_out}")
     };
-    let caveat = if stopped.delete_ends_host() && !identified {
+    let caveat = if stopped.delete_ends_host() && delete_blocked_on_error {
         ". If the session shows Error, deletion is blocked because the failed run can't be identified"
     } else {
         ""
@@ -852,7 +879,7 @@ pub(crate) fn undeletable_direct_host(entry: &SessionEntry) -> Option<super::Req
         super::RequestError::new(
             super::ErrorKind::Conflict,
             stopped_direct_refusal(
-                status.run_id().is_some(),
+                status.run_id().is_none(),
                 stopped,
                 reason,
                 RefusedAction::Delete,
@@ -919,7 +946,7 @@ pub(super) fn direct_restart_may_stop(
             Some((stopped, reason)) => Err(RequestError::new(
                 ErrorKind::Conflict,
                 stopped_direct_refusal(
-                    status.run_id().is_some(),
+                    status.run_id().is_none(),
                     stopped,
                     reason,
                     RefusedAction::Restart,
@@ -1172,7 +1199,7 @@ pub(super) fn continues_none_refusal(captured: Option<&str>) -> String {
 pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Path) -> String {
     match status.stopped_for_good() {
         Some((stopped, reason)) => stopped_direct_refusal(
-            status.run_id().is_some(),
+            status.run_id().is_none(),
             stopped,
             reason,
             RefusedAction::Stop,
@@ -1238,7 +1265,7 @@ pub(crate) fn unproven_end_stop_refusal(entry: &SessionEntry) -> Option<String> 
 pub(super) fn unreadable_direct_delete_refusal(status: &DirectStatus, socket: &Path) -> String {
     match status.stopped_for_good() {
         Some((stopped, reason)) => stopped_direct_refusal(
-            status.run_id().is_some(),
+            status.run_id().is_none(),
             stopped,
             reason,
             RefusedAction::Delete,
@@ -2560,6 +2587,19 @@ impl Supervisor {
         id: &str,
         running: Option<&Path>,
     ) -> anyhow::Result<EarlierLaunches> {
+        // The connection errors already name the process. Only a runtime
+        // holding the current launch rules out that launch as the cause.
+        let connection_refusal = |why: &str| {
+            let status = if running.is_some() {
+                "That process belongs to an earlier run and may still be running"
+            } else {
+                "That process may still be running"
+            };
+            anyhow::Error::new(super::RequestError::new(
+                super::ErrorKind::Conflict,
+                format!("{why}. {status}, so nothing was restarted. Try again."),
+            ))
+        };
         let mut earlier = EarlierLaunches::default();
         for path in self.launch_records_of(id).await? {
             // Tab records name tab hosts, whose shells are not the agent's.
@@ -2602,8 +2642,16 @@ impl Supervisor {
             }
             match self
                 .check_recorded_agent_host(id, generation, &path, &record)
-                .await?
-            {
+                .await
+                .map_err(|error| {
+                    // Only Restart is looking for the conversation here.
+                    // A failed start's rollback checks a process that may
+                    // never have opened one. Keep its launch diagnostics.
+                    match error.downcast::<ConnectError>() {
+                        Ok(error) => connection_refusal(conversation_connect_error(&socket, error)),
+                        Err(other) => other,
+                    }
+                })? {
                 CheckedLaunchHost::Gone => {}
                 CheckedLaunchHost::Ours {
                     socket,
@@ -2611,12 +2659,8 @@ impl Supervisor {
                 } => {
                     // The connection started no stream and sent no input,
                     // so no record can come before an `Info` reply.
-                    let (child, info) = pin_child(&mut *connection).await.with_context(|| {
-                        format!(
-                            "the agent host recorded in {} stopped answering before its child \
-                             was read",
-                            path.display()
-                        )
+                    let (child, info) = pin_child(&mut *connection).await.map_err(|error| {
+                        connection_refusal(conversation_read_error(&socket, error))
                     })?;
                     match child {
                         Child::Running(root) => earlier.roots.push(root),
@@ -2670,10 +2714,9 @@ impl Supervisor {
     /// The host is read before anything stops, over the connection the settle
     /// kept (R-K6QFQ), and becomes [`EarlierLaunches::carried`]. A refusal
     /// drops that connection with the rest and leaves every host and record
-    /// as it was. It names what the user can do: try again when the host
-    /// could not be read in time, or update Farhelm or delete the session
-    /// when this build cannot read its state (R-HADPJ, R-0GZCQ). Starting the
-    /// new agent without the history would be the silent loss this prevents.
+    /// as it was. A lost connection calls for a retry before suggesting
+    /// Delete, which an unidentified failed run can block (R-1P2ZG, R-JGQCF).
+    /// Starting without the history would lose it silently.
     ///
     /// Prompts `old` still held are added to the ones the host's run held,
     /// so the new run names them all as not delivered.
@@ -2722,19 +2765,12 @@ impl Supervisor {
             Err(unread) => {
                 warn!(session = %id, generation, socket = %socket.display(), ?unread,
                     "could not read the earlier agent host whose transcript a restart needs");
-                let message = match unread {
-                    HostRunUnread::NotNow(why) => format!(
-                        "Farhelm couldn't read this session's conversation history ({why}), so \
-                         nothing was restarted. Try again."
-                    ),
-                    HostRunUnread::Unusable { reason, stopped } => stopped_direct_refusal(
-                        crate::service::status::entry_info(entry).failed_run()
-                            != Some(FailedRun::Unknown),
-                        stopped,
-                        &reason,
-                        RefusedAction::Restart,
-                    ),
-                };
+                // No need to check undeletable_direct_host here. A runtime
+                // that refused its host for good already failed
+                // direct_restart_may_stop, and we only get here if no
+                // runtime followed the run.
+                let message =
+                    history_read_refusal(&crate::service::status::entry_info(entry), unread);
                 return Err(RequestError::new(ErrorKind::Conflict, message).into());
             }
         };
@@ -3834,8 +3870,7 @@ impl Supervisor {
         // R-399SH), so naming Delete there would mostly send the user to
         // another refusal.
         // With no runtime, the host refusing may be the row's own launch's
-        // rather than an earlier one's, so the refusals then say only "an
-        // agent host".
+        // rather than an earlier one's. Don't call it an earlier launch then.
         let whose = if old.is_some() {
             "an earlier agent host"
         } else {
@@ -3849,6 +3884,10 @@ impl Supervisor {
             Err(error) => {
                 warn!(session = %id, error = %format!("{error:#}"),
                     "a recorded agent host of a session being restarted may still run");
+                // A connection failure already explains the risk and the retry.
+                if error.is::<RequestError>() {
+                    return Err(error);
+                }
                 let message = if error.downcast_ref::<SessionHostUnsettled>().is_some() {
                     format!(
                         "{whose} of this session may still be running ({error:#}), so nothing \

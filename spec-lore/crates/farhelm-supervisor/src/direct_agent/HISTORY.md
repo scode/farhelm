@@ -224,6 +224,12 @@ cited rule; nothing here is a current rule.
   agent that survived it. In that case Restart now sweeps by marker too, warns and keeps the replacement as launching. A
   host already gone at the first look still allows restoration. Source is the failed-start cleanup TODO, plan
   `chat-restart-and-helper-cleanup`, PR 2.
+- 2026-12-26 (R-BQ832): A connection failure while reading the old conversation used to offer only a retry and refer to
+  a terminal host. Restart now describes the connection failure and explains what deleting the session would remove if
+  retrying keeps failing. An unidentified Error blocks that advice only while the agent is not shown ended. The earlier
+  check of the recorded processes keeps its narrower advice. A guarded Delete would also refuse a process it could not
+  reach or whose child it could not read. Source: the history-read TODO from `failed-restart-keeps-conversation`, plan
+  `chat-restart-and-helper-cleanup`.
 
 ## Startup reclaim
 
