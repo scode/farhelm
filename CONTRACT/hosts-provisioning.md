@@ -57,9 +57,9 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 
 - R-WXT75: Remote updates use the same one-use plan mechanism as setup; an Update click or the enabled automatic-update
   setting authorizes the update without a confirmation prompt.
-- R-V0PFN: Update never downgrades: it installs the helm's own build, and a host that reports a newer build, or has a
-  newer one installed while nothing answers, is refused with both versions named (a program that is missing, or that
-  finishes without giving a readable version, doesn't block it).
+- R-V0PFN: Update and Setup of an SSH host never downgrade. They install the helm's own build, refusing with both
+  versions named whenever Update sees a host reporting a newer build, or either finds a newer build installed while
+  nothing answers (a program that is missing, or that finishes without giving a readable version, doesn't block them).
 - R-27MHZ: An Update that installed a release the helm downloaded fails, naming both versions, if the supervisor that
   answers afterwards reports an older build.
 - R-XFK4F: Update refuses a host whose supervisor reports a database schema newer than the helm's build can open; that
@@ -270,17 +270,25 @@ enforced_by: test:crates/farhelm-helm/src/provisioning.rs::any_remote_linger_fai
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::the_menus_update_plans_then_confirms_under_the_hosts_key, review
 
-### R-V0PFN: Update never downgrades
+### R-V0PFN: Setup and Update never downgrade
 
-The user updates the helm instead. When nothing answers, planning and confirmation each ask the installed program for
-its version. If it gives none that can be compared, Update goes ahead, since Update is also how a stopped host is
-started again (R-N565P) and a missing program is put back. A connection that fails, or a program that doesn't answer in
-time, stops the Update instead, because it says nothing about the installed version.
+The user updates Farhelm on this computer instead. A running supervisor found by Setup is used as it is, without
+installing (R-5JEKM, R-DMXPN), whereas Update refuses a running host reporting a newer build. When nothing answers,
+planning and confirmation for both Setup of an SSH host (Add host and rerunning a failed setup) and Update each ask the
+installed program for its version. If it gives none that can be compared, they go ahead, since Setup installs on a fresh
+machine and Update is also how a stopped host is started again (R-N565P) and a missing program is put back. A connection
+that fails, or a program that doesn't answer in time, stops the Setup or Update instead, because it says nothing about
+the installed version. Setting up a sandbox doesn't ask, because it installs on a machine made for Farhelm. A base that
+already holds supervisor state is refused instead (R-1435D).
 
-Accepted gap: while nothing answers, Update checks neither the host's database version (R-XFK4F) nor the upgrade floor
-(R-KFY6N), and it refuses because of another owner only while Hosts still shows Take over (R-QPEP8).
+Accepted gap: while nothing answers, neither checks the host's database version (R-XFK4F) nor the upgrade floor
+(R-KFY6N), and they refuse because of another owner only while Hosts still shows Take over (R-QPEP8).
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_running_a_newer_farhelm,
+test:crates/farhelm-helm/src/provisioning.rs::setup_refuses_a_stopped_host_with_a_newer_farhelm,
+test:crates/farhelm-helm/src/provisioning.rs::setup_stops_when_the_version_check_loses_its_connection,
+test:crates/farhelm-helm/src/provisioning.rs::setup_goes_ahead_without_a_comparable_installed_version,
+test:crates/farhelm-helm/src/provisioning.rs::confirmed_add_reprobes_and_uses_a_new_supervisor_as_is,
 test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_stopped_host_with_a_newer_farhelm,
 test:crates/farhelm-helm/src/provisioning.rs::update_asks_the_program_it_would_replace_on_a_stopped_host,
 test:crates/farhelm-helm/src/provisioning.rs::update_goes_ahead_on_a_stopped_host_without_a_newer_farhelm,

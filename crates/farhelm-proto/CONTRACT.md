@@ -120,8 +120,8 @@ supervisor use the protocol; they live here because both ends must agree on them
   value leaves age unknown and false.
 - R-X5DJ0: The age signal adds `old_version`/`newer_version` to the connected REST state without changing the phase or
   routing; incompatible protocol shows `Needs update`, or `Too new` when the peer's is higher.
-- R-HQCDG: A development helm (0.0.0 with a prerelease) never calls a peer newer and never refuses Update as a
-  downgrade; it judges skew by protocol version alone.
+- R-HQCDG: A development helm (0.0.0 with a prerelease) never calls a peer newer and never refuses Setup or Update as a
+  downgrade. It judges skew by protocol version alone.
 - R-4R937: `farhelm_proto::version::UPGRADE_FLOOR` holds the release's minimum supported update source, currently
   `0.39.0`.
 - R-DV5XJ: The floor comparison uses SemVer precedence without build metadata and never treats a development build or
@@ -425,7 +425,7 @@ review
 
 Beyond R-15A3P (a newer supervisor reads `Too new` and gets no Update): a development helm is version `0.0.0` with a
 prerelease, what every build from source reports. It sorts below every release, so it never calls a connected peer newer
-and never refuses Update as a downgrade; a skewed host with the higher protocol still reads `Too new` there.
+and never refuses Setup or Update as a downgrade. A skewed host with the higher protocol still reads `Too new` there.
 
 enforced_by: test:crates/farhelm-proto/src/version.rs::a_development_build_is_zero_zero_zero_with_a_prerelease, review
 

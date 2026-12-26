@@ -660,41 +660,43 @@ fn owner_refusal(owner: &farhelm_proto::HelmOwnerRefusal) -> String {
     )
 }
 
-/// Why Update must not run against a host where a newer build was `found`, or
-/// `None` when it may: `host_build` is what its supervisor reports, or what
-/// its installed program does when nothing answers.
+/// Refuse an install over a known newer build (R-V0PFN). Only Update can
+/// replace a running supervisor. Setup uses one that answers as it is.
 ///
-/// Update installs this helm's own build, so on a host that has a
-/// newer one it is a downgrade (R-V0PFN: Update never downgrades a host).
-/// That is not merely a step back: an older supervisor refuses a database
-/// written with a newer schema, its unit restarts on the failure, and the
-/// host stays unreachable until the newer build is reinstalled by hand.
-/// A build that does not parse as a version on either side leaves the order
-/// unknown, and Update stays allowed, as the host list's version advisories
-/// treat an unknown order.
-/// `helm_build` is this helm's own build ([`ProvisioningService::helm_build`]).
+/// Both actions install this helm's build, so a downgrade could leave
+/// the host unreachable (R-K25S1).
+/// As with the host list's version advisories, an unparseable version on
+/// either side leaves the order unknown. The install can go ahead then.
 fn downgrade_refusal(found: FoundBuild, host_build: &str, helm_build: &str) -> Option<String> {
     crate::hosts::build_is_newer(host_build, helm_build).then(|| {
-        let found = match found {
+        let description = match found {
             FoundBuild::Running => format!("This host runs Farhelm {host_build}"),
-            FoundBuild::Installed => format!(
+            FoundBuild::InstalledForSetup | FoundBuild::InstalledForUpdate => format!(
                 "No supervisor is answering on this host, but Farhelm {} is installed there",
                 peer_text(host_build)
             ),
         };
+        if matches!(found, FoundBuild::InstalledForSetup) {
+            return format!(
+                "{description}. Setup would install the older version {helm_build}. \
+                 Update Farhelm on this computer first."
+            );
+        }
         format!(
-            "{found}, which is newer than this helm's {helm_build}. Update never installs an \
+            "{description}, which is newer than this helm's {helm_build}. Update never installs an \
              older version over a newer one, so update this helm instead."
         )
     })
 }
 
-/// Where [`downgrade_refusal`]'s host build comes from, since a stopped host
-/// must not be described as running one.
+/// Which install [`downgrade_refusal`] would prevent. Only Update can
+/// install over a running supervisor, and a stopped host needs different
+/// wording because the build was found on disk.
 #[derive(Clone, Copy)]
 enum FoundBuild {
     Running,
-    Installed,
+    InstalledForSetup,
+    InstalledForUpdate,
 }
 
 /// Why Update must not run against a host whose supervisor reports
@@ -1534,6 +1536,9 @@ impl ProvisioningService {
                     &reach,
                     &probe_id,
                 )?;
+                if let Some(refusal) = self.silent_downgrade_refusal(&target, &plan).await? {
+                    return Err(ProvisioningRequestError::Refused(refusal).into());
+                }
                 let confirmation = plan.confirmation();
                 let mut memory = self.memory.lock().await;
                 memory.remember_approval(&probe_id);
@@ -1812,7 +1817,7 @@ impl ProvisioningService {
         Ok(host)
     }
 
-    /// This helm's own build, the version Update would install.
+    /// This helm's own build, the version Setup or Update would install.
     fn helm_build(&self) -> String {
         #[cfg(test)]
         if let Some(build) = self
@@ -2252,11 +2257,7 @@ impl ProvisioningService {
             &reach,
             &probe_id,
         )?;
-        if silent
-            && let Some(refusal) = self
-                .silent_downgrade_refusal(&target, &plan.farhelm_path)
-                .await?
-        {
+        if silent && let Some(refusal) = self.silent_downgrade_refusal(&target, &plan).await? {
             return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
                 refusal,
             )));
@@ -3711,6 +3712,12 @@ impl ProvisioningService {
                              folders, system or processor changed. Choose Re-run from this host's menu to try again.",
                         )
                         .await?;
+                        if let Some(refusal) = self
+                            .silent_downgrade_refusal(original_target, &pending.plan)
+                            .await?
+                        {
+                            return Err(BackendFailure::new(refusal, ""));
+                        }
                         Ok(Revalidation::Execute)
                     }
                 }
@@ -3856,9 +3863,8 @@ impl ProvisioningService {
                              folders, system or processor changed. Choose Update from this host's menu to try again.",
                         )
                         .await?;
-                        if let Some(refusal) = self
-                            .silent_downgrade_refusal(target, &pending.plan.farhelm_path)
-                            .await?
+                        if let Some(refusal) =
+                            self.silent_downgrade_refusal(target, &pending.plan).await?
                         {
                             return Err(BackendFailure::new(refusal, ""));
                         }
@@ -4087,27 +4093,34 @@ impl ProvisioningService {
         }
     }
 
-    /// [`downgrade_refusal`] for a host where nothing answers, from what its
-    /// installed program says. Update is also how a stopped host is started
-    /// again, so without this it quietly put an older version there.
+    /// Check what is installed when no supervisor answers. Setup and Update
+    /// both check again at confirmation because the host can have been
+    /// updated elsewhere since planning. A failed connection stops the run,
+    /// but a missing program is normal on a fresh host.
     ///
     /// An entry with no recorded program is looked up by name, on the host's
     /// PATH first, so that lookup can find another program than the one at
-    /// `destination`, which Update writes over. Both are asked then.
+    /// the plan's destination. Both are asked then.
     async fn silent_downgrade_refusal(
         &self,
         target: &ProbeTarget,
-        destination: &Path,
+        plan: &ProvisioningPlan,
     ) -> Result<Option<String>, BackendFailure> {
+        let found = match plan.operation {
+            ProvisioningOperation::Add => FoundBuild::InstalledForSetup,
+            ProvisioningOperation::Update => FoundBuild::InstalledForUpdate,
+            ProvisioningOperation::Uninstall => unreachable!("uninstall installs no program"),
+        };
+        let destination = plan.farhelm_path.as_path();
         let destination = (destination != target.probe_farhelm).then(|| ProbeTarget {
             probe_farhelm: destination.to_owned(),
             ..target.clone()
         });
         for target in std::iter::once(target).chain(&destination) {
             let installed = self.backend.installed_version(target).await?;
-            if let Some(refusal) = installed.and_then(|installed| {
-                downgrade_refusal(FoundBuild::Installed, &installed, &self.helm_build())
-            }) {
+            if let Some(refusal) = installed
+                .and_then(|installed| downgrade_refusal(found, &installed, &self.helm_build()))
+            {
                 return Ok(Some(refusal));
             }
         }

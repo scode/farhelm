@@ -295,10 +295,6 @@ consequences.
   `log_late_failure` (`sessions.rs:4059`), though the reply says the hosts list will show the result (accepted today by
   R-AJ1SR, R-3575J, R-19PR4 and R-HH78C; borderline `high`/`other`).
 
-- [`setup-rerun-downgrades-silent-host.md`](setup-rerun-downgrades-silent-host.md) — rerunning a failed setup on a host
-  whose supervisor doesn't answer plans an Add (`provisioning/service.rs:1360`) with no version, database or owner
-  check, so it can install an older Farhelm or miss another owner (R-QPEP8).
-
 - [`approval-hides-right-to-left-prompt.md`](approval-hides-right-to-left-prompt.md) — On a directly integrated agent's
   surface, a sentence that mixes Hebrew or Arabic with file names shows its parts in the wrong order within a row
   (`host_text.rs`, R-67S0N).

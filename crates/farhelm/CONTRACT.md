@@ -103,9 +103,9 @@ test:crates/farhelm/tests/build_info_cli.rs::build_info_reports_an_unmarked_test
 
 ### R-1ABB0: The version output
 
-Update asks a host's installed program for its version when nothing answers there (R-V0PFN). A helm that can't read the
-output goes ahead, so a changed format would silently turn that refusal off in every helm already released. Release
-validation checks the same format (R-Q0D7T).
+Setup of an SSH host and Update ask a host's installed program for its version when nothing answers there (R-V0PFN). A
+helm that can't read the output goes ahead, so a changed format would silently turn that refusal off in every helm
+already released. Release validation checks the same format (R-Q0D7T).
 
 enforced_by: test:crates/farhelm/tests/build_info_cli.rs::version_output_is_what_released_helms_read, review
 
