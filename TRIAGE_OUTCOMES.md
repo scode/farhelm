@@ -4499,24 +4499,6 @@
   the session gone. About 80 lines, tests included.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## tunnel-origin-binding-untested.md
-
-- Outcome: `fix code`
-- Assessment: When an agent asks to open a web page through a tunnel, your approval counts only for the connection that
-  asked. If that check disappeared, an old approval could act on a newer connection, and no test would notice.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The check is in open_from
-  (crates/farhelm-helm/src/tunnels.rs:380-388). Its test (2034-2139) moves the session, so routing fails first and the
-  test sees NotFound, not the Conflict this check returns. No other test reaches that branch; open_agent_url is called
-  only from browser.rs:163 and this test. R-GR4N4 names only this test. Bucket: `other`. Other fits, since the check
-  itself is present and correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Hold the request, reconnect the same host and session, then expect the conflict refusal with no
-  tunnel and no browser opened. About 80 lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-connections.md`
-
 ## upload-filename-forwarding-untested.md
 
 - Outcome: `fix code`
