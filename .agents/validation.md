@@ -798,7 +798,10 @@ systemd or SSH substrate ran.
   render budget (`MAX_SCENE_RENDERS`, several times the most any scene of the catalog needs) fails within seconds with a
   message naming it, and the rest of the batch still renders; and the render phase has a wall-clock deadline
   (`--render-timeout SECONDS`, 30 minutes by default) after which the runner kills its renderers, prints their partial
-  output with the appearance each was stuck on, reports the missing renders and exits 124.
+  output with the appearance each was stuck on, reports the missing renders and exits 124. When the task has boats, run
+  all of this there instead, except the publish: `scripts/boat/boat-tests.ts goldens` (`.agents/boat.md`, "GPUI goldens
+  on a boat") takes the same `--update` and `--scene`, brings the pictures back and prints the publish command for them,
+  which needs `--captures`.
 - `python3 -B scripts/test-check-gui-goldens.py` — checks the golden runner with a stand-in renderer: private comparison
   references and captures keep earlier failures available, the renderer holds the update's capture lock, and a full
   update receives a completion marker only after rendering. Compare and update fail when an expected appearance never
@@ -1388,14 +1391,16 @@ systemd or SSH substrate ran.
   Run them, with `deno check`, when the harness changes; seconds, no sandbox. Using the harness itself is described in
   `.agents/tensorlake.md`.
 - `deno check scripts/boat/boat-tests.ts`, `deno test -A scripts/boat/boat-tests.ts` and
-  `shellcheck scripts/boat/sandbox/*.sh` — the boat harness's own checks (its leases and `exec`, the Rust shard, GPUI
-  and docs screenshot runners, and the pool in `scripts/boat/pool.ts`, whose tests run through the import): when a lease
-  holds its members, when release and `down` may delete them and what they then report, which members a renewal covers,
-  lease durations, which members a lease prefers, member locks refusing a second holder, what the warm-tree sync
-  (`sandbox/sync-tree.sh`, run locally against temporary directories) keeps, replaces and deletes, the shard
-  configuration dropping only the local fixture build and keeping the scoped Podman setup, how an exec's output frames
-  are read (an exec without its exit frame is never trusted, nor taken for a success) and how `boat new`'s are (a line
-  that is not JSON hides no sandbox id), how a docs run's pages spread over its members with the same page's shots kept
+  `shellcheck scripts/boat/sandbox/*.sh` — the boat harness's own checks (its leases and `exec`, the GPUI goldens'
+  command, the Rust shard, GPUI and docs screenshot runners, and the pool in `scripts/boat/pool.ts`, whose tests run
+  through the import): when a lease holds its members, when release and `down` may delete them and what they then
+  report, which members a renewal covers, lease durations, which members a lease prefers, member locks refusing a second
+  holder, what the warm-tree sync (`sandbox/sync-tree.sh`, run locally against temporary directories) keeps, replaces
+  and deletes, the shard configuration dropping only the local fixture build and keeping the scoped Podman setup, how an
+  exec's output frames are read (an exec without its exit frame is never trusted, nor taken for a success) and how
+  `boat new`'s are (a line that is not JSON hides no sandbox id), that a goldens run points the runner at the pictures
+  it was sent, is silent about the boat's Mesa only when it is this machine's version, and names the pictures it brought
+  back rather than the boat's paths, how a docs run's pages spread over its members with the same page's shots kept
   together, when a malformed count (a docs member limit, `--budget`, `--count` or `--shards`) is refused, which old
   outputs a selected docs run clears, the default sandbox name prefix, when a target directory outside the checkout is
   linked to the sandbox tree's `target/` (and which checkout and target paths are refused), and that a `--reuse-stage`
