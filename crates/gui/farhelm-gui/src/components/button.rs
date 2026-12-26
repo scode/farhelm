@@ -187,6 +187,39 @@ pub enum Tier {
     Waiting,
 }
 
+impl Tier {
+    /// A new tier needs an explicit decision about whether focus can return to it from a card (R-EN4P4).
+    fn is_destructive(self) -> bool {
+        match self {
+            Self::Danger | Self::DangerGhost | Self::DangerOutline => true,
+            Self::Ghost
+            | Self::Neutral
+            | Self::Primary
+            | Self::PrimaryOutline
+            | Self::OnBanner
+            | Self::RowMenu { .. }
+            | Self::Rail
+            | Self::Chip
+            | Self::Link
+            | Self::Readout
+            | Self::UpdateReady { .. }
+            | Self::Nav
+            | Self::QuickMark { .. }
+            | Self::NumberKey { .. }
+            | Self::TemplateRow
+            | Self::BrowseRow
+            | Self::FieldRemove
+            | Self::IconChoice
+            | Self::Tunnel
+            | Self::TerminalTab
+            | Self::TerminalTabClose { .. }
+            | Self::ColorChoice
+            | Self::HostUpdate { .. }
+            | Self::Waiting => false,
+        }
+    }
+}
+
 /// The [`Tier::QuickMark`] box's padding, vertical then horizontal (`.templates-quick-mark`: `10px 5px`).
 const QUICK_MARK_PAD: (f32, f32) = (10., 5.);
 /// The [`Tier::Tunnel`] pill's padding, vertical then horizontal (`.session-tunnel-toggle`: `2px 4px`).
@@ -692,8 +725,7 @@ impl Button {
     /// - one beside a field that the user goes on typing in: the SSH sign-in form's;
     /// - Copy and Dismiss over a terminal, so typing can continue there after either click (R-PQ114);
     /// - one whose own question is open beside it, which it does not ask again: a shell tab's × (`terminal::set`);
-    /// - one in the approval area, which goes away with its card. Focus left on it would then move to whichever control
-    ///   of the dialog underneath is nearest, which can be Delete in a question that started on Cancel (R-EN4P4).
+    /// - one in the approval area, so answering with the mouse leaves the keyboard alone (R-EN4P4).
     pub fn keeps_focus_on_press(mut self) -> Self {
         self.keeps_focus = true;
         self
@@ -1514,7 +1546,7 @@ impl RenderOnce for Button {
             } else {
                 focus::OnPress::Control
             };
-            let button = focus::track(button, &focus, on_press);
+            let button = focus::track_button(button, &focus, on_press, self.tier.is_destructive());
             // Registered before the activation below, so the owner's handler sees each key first.
             match self.on_key {
                 Some(on_key) => {

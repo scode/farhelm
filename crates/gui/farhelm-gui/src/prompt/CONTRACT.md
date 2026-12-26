@@ -75,6 +75,8 @@ never on what is current when the answer arrives.
   fallback per R-GN61V).
 - R-DQ0GN: An option set on a question asked a way that ignores it fails a debug build.
 - R-0WP18: A question is centered over a veil, anchored beside its control, or inline in its owner, with the same rules.
+- R-BTVHC: Centered and anchored questions register Cancel as their layer's safe-return control, so returning focus from
+  an approval card never lands on an answer marked destructive.
 - R-4F46F: An inline question is not a layer; it takes focus unless the user moved on, and returns it inside its owner.
 - R-KB8RG: Escape on an inline question is Cancel and does not reach the owner's dialog.
 - R-930QX: Enter or Space on an inline question's answer other than Cancel acts only when the whole answer is in view in
@@ -328,6 +330,19 @@ owns it (the launcher's YOLO question in its body), with the same rules in all t
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_anchored_question_sits_below_its_anchor_and_closes_like_a_menu,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_yolo_question_does_not_open_as_a_layer
+
+### R-BTVHC: Returning to a question from an approval card
+
+Even when a question starts on its confirming answer (R-YNKQ8), focus returning from an approval card (R-EN4P4) goes to
+Cancel if the question's prior control is gone or destructive. Cancel stays focusable even while an answer is in flight.
+That keeps the return from reaching the question's container, where Enter can confirm it (R-JM7S7).
+
+An inline question has no layer of its own. In a dialog, its owner's layer supplies the safe-return control. On the
+page, focus goes home instead of back to a destructive answer (R-EN4P4).
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_over_delete_returns_to_cancel,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_after_the_prior_control_vanishes_returns_to_cancel,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_never_returns_to_a_destructive_questions_container, review
 
 ### R-4F46F: Inline questions
 

@@ -596,8 +596,9 @@ impl RenderOnce for MenuItem {
         // The help is already in the description composed above, so here it is the tooltip alone.
         let item =
             super::with_hover_help(item, &self.id, &self.help, false, Some(&focus), window, cx);
+        let item = focus::track_button(item, &focus, on_press, self.danger);
         let item = super::activate_on_click(
-            super::activate_on_enter_or_space(focus::track(item, &focus, on_press), key_handler),
+            super::activate_on_enter_or_space(item, key_handler),
             handler,
         );
         // Act on a pointer move. GPUI can also report hover on a redraw after a mouse-down switches input modality.

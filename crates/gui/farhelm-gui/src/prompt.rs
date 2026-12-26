@@ -2033,6 +2033,9 @@ fn ask_inner<T: Clone + 'static>(
             cx,
         ),
     }?;
+    // A question can start on Delete. Coming back from an approval card has a different default (R-EN4P4).
+    let cancel = prompt.read(cx).cancel_focus.clone();
+    layers::set_safe_return(layer, &cancel, window, cx);
     prompt.update(cx, |prompt, _| prompt.layer = Some(layer));
     Some((layer, prompt))
 }

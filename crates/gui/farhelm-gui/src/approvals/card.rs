@@ -17,9 +17,8 @@
 //!
 //! The card does not decide what an answer does: each answer button calls the region's `on_answer`, which sends it.
 //!
-//! NOTE: nothing on the card takes keyboard focus from a press, on any platform (R-EN4P4). The card can go at any moment,
-//! and focus left on it would then move to the nearest control of a dialog underneath. Every control added here has to
-//! say so: a button with [`Button::keeps_focus_on_press`], a scroll stop with [`focus::OnPress::Keep`].
+//! NOTE: a press leaves the keyboard where the user put it (R-EN4P4). Every control added here has to opt in,
+//! a button with [`Button::keeps_focus_on_press`], a scroll stop with [`focus::OnPress::Keep`].
 
 use std::cell::Cell;
 use std::rc::Rc;

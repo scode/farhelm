@@ -53,7 +53,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
   page), focus moves only inside the topmost one, into a layer opened above it or onto an approval card, and a screen
   reader's request for anything else is undone (gaps in detail); a move between parts of one control starts from the
   part holding focus.
-- R-GTEKC: An element tracks a focus handle only through `focus::track`, whose press rule replaces GPUI's.
+- R-GTEKC: An element tracks a focus handle only through `focus::track` or its button variant `focus::track_button`.
+  Both use the same press rule in place of GPUI's.
 - R-57V6P: On the page, a result that arrives later moves focus only through `focus::focus_control`.
 - R-V4D20: Inside the open dialog, a move to another control goes through `focus::focus_in_layer`.
 - R-895Y0: Both do nothing once the user has moved on; `focus_in_layer` also refuses once focus left the dialog.
@@ -141,17 +142,21 @@ A screen reader can ask to focus any control without going through the coordinat
 it is open, a request for something outside the topmost such layer, the layers opened above it and the approval cards is
 undone after the next frame, or at the next key press if that comes first. That key then does nothing, unless an armed
 key capture (R-ZTWH0) or cancelling dictation takes it, so it never runs what the request landed on (R-2J825). Focus
-returns to the control that had it, on an approval card included, or to the closest one in the topmost layer if that is
-gone. A menu and its submenus count as one layer here, so focus may be on an item of the parent menu while a submenu is
-open (R-714H9). A question drawn in the page or in a form (R-4F46F), a popover that never takes focus (R-X9JFN) and one
-that lets Tab through (R-6Z885) are no such layers, and focus may leave them. The same undo applies to a press on the
-control an open menu or question hangs from, which leaves the layer open and, on Linux, focuses that control. Accepted
-gap: text an input method commits without a key press before then can still go to the control the request named. Known
-gap, not accepted: so can the text of a key that an input method takes, because such a key does not bring focus back.
+returns to the control that had it, on an approval card included. If a control inside the topmost layer is gone, focus
+moves to the closest remaining one there (R-KR9GC). If a control on an approval card is gone, focus returns as R-EN4P4
+says, so it never lands on a destructive control by proximity.
+
+A menu and its submenus count as one layer here, so focus may be on an item of the parent menu while a submenu is open
+(R-714H9). A question drawn in the page or in a form (R-4F46F), a popover that never takes focus (R-X9JFN) and one that
+lets Tab through (R-6Z885) are no such layers, and focus may leave them. The same undo applies to a press on the control
+an open menu or question hangs from, which leaves the layer open and, on Linux, focuses that control. Accepted gap: text
+an input method commits without a key press before then can still go to the control the request named. Known gap, not
+accepted: so can the text of a key that an input method takes, because such a key does not bring focus back.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_stays_inside_the_topmost_dialog,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_request_for_a_control_behind_a_dialog_leaves_typing_in_the_dialog,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_key_right_after_a_request_behind_a_dialog_presses_nothing,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_stray_request_as_the_card_vanishes_returns_to_cancel,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_focus_request_leaves_neither_the_menu_nor_its_question,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_press_on_the_open_menus_own_button_leaves_focus_in_it,
 review
@@ -159,8 +164,8 @@ review
 ### R-GTEKC: Tracking focus goes through the coordinator
 
 GPUI focuses any element that tracks a focus handle when it is pressed, with any mouse button, so tracking focus goes
-through the coordinator too (`focus::track`), which applies its own press rule in place of GPUI's to a press of every
-mouse button. GPUI's `track_focus` is banned outside it.
+through the coordinator too (`focus::track` and `focus::track_button`). Both use the same handler for every mouse
+button. GPUI's `track_focus` is banned outside the coordinator.
 
 enforced_by: lint:crates/gui/clippy.toml::gpui::InteractiveElement::track_focus, check:scripts/check-gui-lints.py
 
@@ -222,7 +227,8 @@ being cleaned up). The code that applies the update then names the target, with 
 before the update don't count as moving on, and a press after it does. If a dialog or menu covers the layer the control
 was in, nothing loses focus yet, so the target is kept with the covering layer instead (`layers::return_instead_to`):
 closing that layer moves focus to the target when the control it would return focus to (R-DK175) is gone, and otherwise
-returns focus as usual.
+returns focus as usual. When the covering layer opened from a focused approval card and that card is gone, the named
+target can replace a missing control in the covered layer only if it is safe to focus (R-EN4P4).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_newer_focus_move_replaces_a_waiting_one,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::focus_follows_a_sandbox_and_goes_to_refresh_when_it_is_gone,
@@ -232,6 +238,7 @@ test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_build_finished
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_waiting_focus_in_layer_survives_recovery_from_a_control_that_vanished,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::recovery_in_the_next_frame_goes_to_the_preferred_control,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::closing_a_dialog_goes_to_the_control_named_for_one_that_went_under_it,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::returning_from_a_card_uses_the_covered_dialogs_named_target,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_speaks_only_for_the_next_frame,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_is_refused_once_the_user_moved_on,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_is_dropped_by_a_newer_focus_move,
@@ -328,8 +335,8 @@ enforced_by: review
 After every in-process test step: exactly one element holds focus, the frame on screen draws it, and while a layer that
 keeps Tab inside it (a dialog, a question over the page, a menu with its submenus) is open, it is inside the topmost
 such layer (or a layer opened above it) or in an agent approval card. A card is any control inside the layer manager's
-approval region; that region is the one place outside the layer the invariant accepts, and nothing else in the
-coordinator treats it specially. The harness runs `focus::invariant_violation` after every step.
+approval region. That region is the one place outside the layer the invariant accepts. R-EN4P4 says where focus returns
+when a card control goes away. The harness runs `focus::invariant_violation` after every step.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::the_invariant_catches_focus_on_an_element_the_frame_does_not_draw
