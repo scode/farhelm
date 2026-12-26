@@ -3388,6 +3388,7 @@ fn init_and_fetch(
 /// Use the same permanent lock and pack threshold as a background refresh. Both
 /// detachment settings keep cleanup inside this guard's lifetime; this does not
 /// replace a cache on failure or count maintenance as a checkout for eviction.
+/// A failed first clone or an eviction can leave just the lock and nothing to do.
 pub(crate) fn consolidate_repo_cache(
     cache: &Path,
     mut make_git: impl FnMut() -> std::process::Command,
@@ -3399,6 +3400,12 @@ pub(crate) fn consolidate_repo_cache(
         let physical = crate::repo_cache::current(cache, &lock)
             .map_err(|e| format!("could not read cache selection: {e}"))?;
         let path = physical.as_deref().unwrap_or(cache);
+        if !path
+            .try_exists()
+            .map_err(|e| format!("could not inspect cache: {e}"))?
+        {
+            return Ok(());
+        }
         let mut gc = make_git();
         gc.args(CACHE_CLEANUP_CONFIG)
             .arg("--git-dir")
@@ -3799,6 +3806,7 @@ mod tests {
     fn consolidation_core_locks_cache_and_preserves_checkout_use() {
         let directory = tempfile::tempdir().unwrap();
         let cache = directory.path().join("state/acme/repo.git");
+        std::fs::create_dir_all(&cache).unwrap();
         let lock = crate::repo_cache::acquire(&cache).unwrap();
         let modified = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::File::open(cache.with_extension("lock"))
@@ -3837,10 +3845,7 @@ mod tests {
             "cleanup must release the cache flock"
         );
         assert_eq!(other.modified().unwrap(), recorded_modified);
-        assert!(
-            !cache.exists(),
-            "cleanup must not initialize an absent cache"
-        );
+        assert!(cache.read_dir().unwrap().next().is_none());
     }
 
     /// Store the failed exec's error for the parent, then leave immediately.

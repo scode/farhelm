@@ -190,10 +190,11 @@ checkouts-trash part.
   priority, with a deadline of about ten minutes.
 - R-ZDHZA: In background spare builds, ordinary Git hooks and filters run; Farhelm's post-clone command, trust edit and
   agent do not.
-- R-3FFNQ: When a spare is needed, the background attempt's cache refresh consolidates accumulated packs before cloning,
-  otherwise it only consolidates the cache; that cleanup runs under the cache lock, so a later launch of that repository
-  can wait for it (known gap).
-- R-YVD31: A background attempt's failure is logged; a failed build leaves no spare, so a later launch clones normally.
+- R-3FFNQ: When a spare is needed, the background attempt's cache refresh consolidates accumulated packs before cloning.
+  When none is needed or preparing or building it fails, the attempt consolidates the cache on its own unless cancelled
+  or out of time. Cleanup holds the cache lock, so a later launch of that repository can wait for it (known gap).
+- R-YVD31: A background attempt's failure is logged. A failed build leaves no spare, so a later launch clones normally.
+  After a failed preparation or build the attempt still maintains the repository cache unless cancelled or out of time.
 - R-EXM5Q: One live supervisor builds one spare at a time per host; same-repository requests coalesce, and there is no
   automatic retry after failure.
 - R-BWWFN: A spare becomes available only as a complete clone, and concurrent launches can take it only once.
@@ -911,11 +912,15 @@ enforced_by: review
 
 Known gap: a later launch of the same repository may wait for background cleanup.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_consolidates_accumulated_cache_packs, review
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_consolidates_accumulated_cache_packs,
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::failed_spare_still_consolidates_once_without_publishing,
+review
 
 ### R-YVD31: A failed build
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::failed_spare_still_consolidates_once_without_publishing,
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::cache_pass_respects_stop_policy_and_deadline, review
 
 ### R-EXM5Q: One build at a time
 

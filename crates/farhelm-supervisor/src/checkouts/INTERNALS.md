@@ -75,7 +75,7 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 - R-RAZEW: Spare cleanup runs under the sweep's nonblocking repository lock, skips held locks, and evicts ready spares
   on the caches' 30-day observation.
 - R-MYDGV: Missing ready content alone never lets the record forget a location that still has a claim; a cleanup failure
-  keeps the record (exception: R-9D0NT) and does not by itself end the background attempt.
+  keeps the record (exception: R-9D0NT). Neither it nor a failed preparation ends the attempt before cache maintenance.
 - R-RX9VA: Record reads stop at 16 MiB and namespace scans at 100,000 iterator calls; exhausting either refuses cleanup
   and keeps the evidence.
 
@@ -131,8 +131,9 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
   guard's environment, before the login shell; the persisted `BuildSpec` holds no secret.
 - R-W6W7S: A background spare build fetches with foreground cleanup settings so cleanup finishes inside the cache lock;
   the clone never runs cleanup.
-- R-YP1CQ: With spares off or a spare already ready, an attempt only runs `gc --auto` on the cache; the two modes are
-  exclusive.
+- R-YP1CQ: With spares off, a spare already ready or a failed preparation, an attempt only runs `gc --auto` on the
+  cache. After a failed build it runs that once in the time left, unless cancelled, and publishes nothing. With no
+  cache on disk the cache-only pass succeeds without running Git.
 - R-DJWKX: Both modes take the cache flock inside the helper after login startup; the supervisor never holds it around
   the login shell.
 - R-HZE9X: A build starts only with an empty ready slot; right after taking the flock and before any Git, a clone helper
@@ -371,7 +372,8 @@ test:crates/farhelm-supervisor/src/spare_checkouts.rs::cache_eviction_and_spare_
 ### R-MYDGV: A surviving claim keeps its location
 
 A cleanup failure is logged, at the current checkout root as well as at an old one, and the attempt goes on. Preparation
-makes its own checks of the current root; when it refuses, the attempt ends without consolidating the cache.
+makes its own checks of the current root. When it refuses or the root cannot be verified, the failure is logged and the
+attempt only consolidates the cache (R-YP1CQ).
 
 A folder that can't be removed, for example because it is nested too deeply (R-93NKP) or holds write-protected folders,
 doesn't stop the cleanup of the others. Each later cleanup tries it again.
@@ -381,6 +383,8 @@ Known gap, an exception to R-CH45P: folders that can't be removed add up (R-RAE6
 enforced_by:
 test:crates/farhelm-supervisor/src/spare_checkouts.rs::undeletable_leftovers_stop_neither_the_cleanup_nor_the_next_build,
 test:crates/farhelm-supervisor/src/service/spare_builder.rs::a_missing_old_root_does_not_stop_the_attempt,
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_missing_root_keeps_the_cache_attempt,
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::failed_spare_still_consolidates_once_without_publishing,
 test:crates/farhelm-supervisor/src/spare_checkouts.rs::old_root_is_remembered_until_its_live_claim_is_gone
 
 ### R-RX9VA: Cleanup bounds
@@ -578,9 +582,10 @@ review
 Beyond R-3FFNQ: the shared synchronous cache core takes an explicit cleanup policy. Visible launches disable cleanup
 (R-PY7ND). Background spare builds keep `gc.autoDetach=false`, `maintenance.autoDetach=false` and `gc.autoPackLimit=10`
 on their cache fetch, so Git consolidates accumulated packs sooner and finishes before the cache lock is released. When
-no spare is needed, the attempt only consolidates the cache (R-YP1CQ).
+no spare is needed, or preparing or building one fails, the attempt consolidates the cache on its own (R-YP1CQ).
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_consolidates_accumulated_cache_packs
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_consolidates_accumulated_cache_packs,
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::failed_spare_still_consolidates_once_without_publishing
 
 ### R-YP1CQ: Cache-only attempts
 
@@ -588,7 +593,14 @@ Beyond R-4PYXC: the command is
 `git -c gc.autoDetach=false -c maintenance.autoDetach=false -c gc.autoPackLimit=10 --git-dir <cache> gc --auto`, with no
 fetch or clone. Cache-only work never marks the cache as used by a checkout and does not change the eviction policy.
 
+A fallback pass never authorizes publishing the failed building folder. A repository with no cache on disk has nothing
+to consolidate, which is success.
+
 enforced_by: test:crates/farhelm/tests/spare_builder.rs::spare_builder_cache_only_uses_guarded_login_and_no_checkout,
+test:crates/farhelm/tests/spare_builder.rs::spare_builder_cache_only_succeeds_without_a_cache,
+test:crates/farhelm/tests/spare_builder.rs::spare_builder_cache_only_failure_has_no_completion,
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::failed_spare_still_consolidates_once_without_publishing,
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::cache_pass_respects_stop_policy_and_deadline,
 test:crates/farhelm-supervisor/src/launch.rs::consolidation_core_locks_cache_and_preserves_checkout_use
 
 ### R-DJWKX: Where the cache flock is taken
