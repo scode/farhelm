@@ -93,3 +93,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`delete-jobs`](reports/delete-jobs.report.md) landed 2026-12-26 in #6896: Explain what Delete can stop after an agent exits.
 - [`confirm-trash-row`](reports/confirm-trash-row.report.md) landed 2026-12-26 in #6897: Confirm permanent deletion from Trash.
 - [`confirm-old-template`](reports/confirm-old-template.report.md) landed 2026-12-26 in #6898: Confirm irreversible template deletion.
+- [`confirm-tensorlake-key`](reports/confirm-tensorlake-key.report.md) landed 2026-12-26 in #6899: Confirm clearing a saved Tensorlake key.
