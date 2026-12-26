@@ -1271,6 +1271,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   run. Waiting for the pane's new scope, with a limit, before the check looks like the fix. Farhelm itself isn't
   affected. Evidence and run ids are in `FLAKES.md`, 2026-12-25.
 
+- **A test of the tool with which agents drive the desktop app can find a stopped process before the system has cleared
+  it away.** `ProcessTreeTest.test_a_compositor_that_never_comes_up_is_stopped` in `scripts/test-gui-agent.py` checks
+  that a killed child is gone with a call that still answers for a process nobody has reaped yet. It failed once on a
+  loaded machine. The last check of `test_stop_tree_stops_every_process_under_a_matching_root` beside it has the same
+  gap. Using the tool's own `running` check instead looks like the fix. The tool itself isn't affected. Evidence and run
+  ids are in `FLAKES.md`, 2026-12-26.
+
 ### Difficult deflake
 
 - **A test about a session whose terminal program refuses to start can get another reason than the refusal.**

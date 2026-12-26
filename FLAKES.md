@@ -167,3 +167,31 @@ the host's refusal is what failed the create: the session's terminal host did no
 Class: fixture-premise
 
 Cause: established
+
+## 2026-12-26 — `ProcessTreeTest.test_a_compositor_that_never_comes_up_is_stopped` in `scripts/test-gui-agent.py`
+
+This test of the tool with which agents drive the desktop app starts a stand-in compositor that never comes up, and
+checks that its child process is gone once the start has failed. It asks `proc_start` in `scripts/gui-agent.py`, which
+still answers for a process that has ended but that its new parent has not reaped yet. The tool itself waits with
+`running`, which counts such a process as gone. So the test can look in the moment between the two and find the child.
+`test_stop_tree_stops_every_process_under_a_matching_root` in the same class ends with the same check, but has not been
+seen to fail by itself.
+
+```text
+AssertionError: '36035969' is not None : the compositor's child must be stopped
+```
+
+- It failed alone among 98 tests, on a shared Linux x86-64 development machine with a load average of about 20, where
+  other builds and tests were running. That run was not recorded. The whole script passed right afterwards (run
+  `66d3342e-2905-4305-9cd3-bb4e3872442b`).
+- Tree: a clean snapshot of a landing round's stack that changes neither the test nor the tool.
+- Both tests together, 120 times, six at once, on the same machine: 0 failures (`df51bc79-7c89-4bdf-94d3-2ced4b9f413e`).
+- Both tests under a parent that adopts orphans and never reaps them: both failed with these messages
+  (`e8eeebf9-9d34-43fb-b789-a5825ade9675`). That shows the mechanism, though not how often it happens.
+- FLAKES.md and its archive have no earlier entry for it. The deflake sweep does not run this script, so
+  `deflake/known-flakes.txt` has no line for it.
+- Disposition: open. Checking with `running` and the child's start time, taken while it is alive, looks like the fix.
+
+Class: peer-lifecycle
+
+Cause: established
