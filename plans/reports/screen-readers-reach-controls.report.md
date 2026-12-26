@@ -190,3 +190,174 @@ Skipped:
   asked for three small corrections, which I made and checked myself, without another review: one rule's summary did not
   mention what the rule now says about menu commands, one history note pointed at the wrong question, and a group's Move
   up and Move down did not have the short form yet. After that I only corrected the new test.
+
+### Landing
+
+#### What else landed
+
+Six plans landed together in this round.
+
+- Before this one: `recipes-and-containers-settings` (#6683 to #6690); `screen-readers-hear-changes` (#6660 to #6670).
+- After it: `launcher-finds-agents-and-models` (#6649, #6650, #6682, #6704, #6705, #6707, #6710 and #6711);
+  `replies-match-session-changes` (#6712 to #6720); `agent-commands-answer-cleanly` (#6698 to #6703).
+
+Three of the other plans meet this one:
+
+- `screen-readers-hear-changes` lands right before it. See the change to names below.
+- `launcher-finds-agents-and-models` changes the launcher's messages, which this plan lets the keyboard scroll. The two
+  fit.
+- `replies-match-session-changes` turns off Save and Create when their session is gone. This plan makes a screen reader
+  say that they are unavailable.
+
+Main had gained all fifteen plans of the round before this one (#6540 to #6695, with gaps), and 24 test PRs of the round
+before that one. `host-setup-questions-hold` and `menus-and-help-stay-clear` among them had changed host menus and
+dialogs, so I joined four PRs by hand (#6652, #6654, #6655 and #6656). While I checked the round, you merged two more
+fixes in the app. #6734 ignores the later clicks of a double-click on permission requests, forms and approval cards.
+#6739 puts the warning at the top of the question about importing settings. #6734 changes some buttons that this plan
+reports as unavailable while they wait, such as the answers to a permission request, but not how they are read out.
+#6739 touches nothing that this plan changes. The rest that main gained is one small correction to a message, a fix for
+dictation apps on a Mac, a test fix, and bookkeeping.
+
+#### The landing's review
+
+Two reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. One more read all six plans against each other and against what main gained, partly in samples. They worked by
+reading, before #6734 and #6739 came in. I read those two against the round myself. They found no bug. One rule
+described a gap too narrowly, which I corrected as described below. That gap still waits for your answer; nothing new
+needs a decision.
+
+**The landing decided two things about what a screen reader says:**
+
+- **All waiting buttons and commands are named the same way (#6655).** The report recommends "Sign in: wait for the
+  pending launch to finish" for two other plans, which still said "Sign in unavailable: …". I made that change for both.
+  It covers Sign in, the host commands that wait for a launch, and greyed answers of questions.
+- **A host command that waits for a launch doesn't say its reason twice (#6654).** The reason is in its name, so its
+  description has only the line you see in the menu. The rule on this (R-95RYK) says so.
+
+These are new spoken words, so I ran the wording review on them (Gemini 4 Neon, high effort). It found the names with a
+one-part reason clear. For reasons of two sentences, as on "Stop and suspend", it wanted a capital letter after the
+colon and, on Linux, no comma after the final period. I left both, because the words stay the same. It also wanted the
+sentence about Linux taken out of the draft for the release, because public notes leave Linux desktop behavior out. I
+left that to the person who edits the release notes.
+
+I also corrected texts:
+
+- The rule about focus in dialogs (R-XBPQ5) said that only text entered without a key press can still reach what is
+  behind the dialog. It now also names the other case from the report, a key that an input method takes, as a known gap
+  that you have **not** accepted (#6652).
+- One rule's short form was shortened to fit (#6652), one number in the index of the rules was out of date (#6655), and
+  one rule now lists another test (#6654).
+
+I checked these corrections myself, without another review, because they change no behavior.
+
+#### What changed in the report
+
+- **"Two queued plans still use a spoken name that this plan removed"** is settled, as described above.
+- **The first open question** says that the rule describes the gap too narrowly. It doesn't any more. The question
+  itself, whether you accept the gap, is still open.
+- "Two kinds of button already had the word in their name": there were more after the rebase. All of them have lost it.
+- "How a menu command is described" has one more exception: a host command that waits for a launch, as described above.
+- The quick-launch pill was left to `screen-readers-hear-changes`. That plan doesn't cover it.
+- The PRs are no longer drafts. The test results in the report are from before the landing's rebase onto a newer main,
+  also those it calls "final". The results below are from after it.
+
+#### Leftovers
+
+Of the executor's six open points, one is settled: the names in the two other plans. Five still stand:
+
+- **Whether you accept that text from an input method can reach the control behind a dialog** in the instant before
+  focus is back. It takes a screen reader that asks for something there at that moment. The executor recommends
+  accepting it, and so do I. If you do, one sentence in the rule changes, which then calls this gap accepted too.
+- No key closes the Open-Source Notices window on a Mac. The finding stays in the review queue.
+- A button scrolled out of view in the launcher's messages can still be pressed.
+- Messages in five other dialogs still don't scroll from the keyboard.
+- The quick-launch pill can be read, but its changes are not announced. The executor left it to
+  `screen-readers-hear-changes`, which doesn't cover it, so nothing tracks it now. I left it because no plan of this
+  round asks for it. It needs a small task if you want it.
+
+The executor's reasons in the report still hold for all but the last. Nobody has tried any of this with a real screen
+reader.
+
+From the landing's reviewers: some waiting buttons, such as Sign in and Update all, have the reason both in their name
+and in their description, so a screen reader can say it twice. It was so before this plan. I left it, because it is
+longer but not wrong.
+
+#### Checks
+
+Checks run now, on the six plans of this round together. What lands is the content of commit 581f6aec, which includes
+#6734 and #6739. Merging gives the commits new ids. A few runs are from earlier states of the round, and each says so.
+Between those states and 581f6aec, the landing changed only tests, comments, the text of rules, a release entry and
+review records. The only other difference is #6734, #6739 and a TODO entry from main. Both of these PRs change only the
+app. #6741 reached main while this round was landing and is not in 581f6aec. It changes only an explanation in
+`vendor/README.md`, next to one that `screen-readers-hear-changes` adds, so I rebased the plans that were still to land
+and kept both texts. What lands otherwise equals 581f6aec. After that rebase I repeated only the checks that read the
+documentation, and they passed.
+
+On the test worker (Linux on arm64):
+
+- On 581f6aec: all unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 6277 passed, and
+  the 19 others are ignored by design (run 16b1f8bc-52a9-4768-8463-b4b42adf1d0a).
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+- On an earlier state, 9c6722f2: the two suites that drive the real app,
+  `scripts/test-worker/test-worker.sh gui smoke lifecycle`. Of 49 steps in the first, 48 passed, and the one that pastes
+  is always skipped on Linux (run ca8e533b-a334-4799-9f7b-49e21540c289). Every step of the second passed (run
+  77df37e3-720b-4946-a460-3254976e628e).
+- On an earlier state, 0274a3b7: Farhelm's own tests of the interface toolkit,
+  `cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support` with the test files that
+  `.agents/validation.md` lists; all passed (run c72167ce-c649-4714-b044-3162b98dc9cd). The toolkit has not changed
+  since.
+
+Two earlier runs of the app's tests, while I fitted the plans to main, failed: 5 of 6274 tests (run
+b68987b9-7795-43fe-986b-eb5399ac1d86), then one (run 582861ab-1900-439c-a1a2-a13c6b5af790). These tests, some from main
+and some from the plans, still expected what one side alone did. I adapted them, and they pass in the run above.
+
+On a rented cloud machine (Linux on x86_64):
+
+- On an earlier state, fa014cc6: all tests except the app's,
+  `cargo nextest run --locked --workspace --exclude farhelm-gui`; 7654 passed, one failed, and the 180 others are
+  ignored by design (run 2630b34c-4530-4b36-b402-10fe82e6406b). The end-to-end tests are among them, also the one that
+  builds a real container image. One of those that passed checked nothing, because it needs zsh and the machine had
+  none.
+- **The one failure is a known fault in a test, not in this round's work.** The test is
+  `a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server`. It looks too early whether tmux has moved its
+  program to a place of its own, and fails before it reaches what it is about. FLAKES.md and TODO.md already describe it
+  with that cause, and no plan of this round changes the test. On the final tree I ran it alone on the same machine, and
+  it passed (run b73f8a20-da23-4c37-a02b-e8039bc9175a).
+
+On a Mac hosted by GitHub, started for this landing because `screen-readers-reach-controls` changes how the interface
+toolkit reports to a screen reader on each system:
+
+- On 581f6aec: the tests of the app, of the desktop program around it, of the terminal's text model and of the key
+  mapping, `cargo nextest run --locked -p farhelm-desktop -p farhelm-gui -p farhelm-grid-model -p farhelm-input-mapping`
+  (run 75456827-84eb-4da1-8d91-26f5a3ce2ca9). It started 6653 tests, left out the 19 that are ignored by design, and
+  ended as a success. GitHub's copy of the log lost lines, the closing summary among them: it shows 5543 of the tests
+  passing and none failing, so for the rest the evidence is the run's own successful result. Also the tests of the
+  interface toolkit's Mac part, `cargo test --locked -p gpui_platform_macos --lib` (run
+  63521959-de1d-4184-b6dc-7410d9c94129): 23 passed, and one is ignored because it needs someone logged in at the Mac.
+  Both are in GitHub's run 51893164635.
+
+On the development machine, all on 581f6aec:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all match (run
+  497ffb48-2eb8-45f3-93b7-e2e9119ca8c7).
+- `python3 -B scripts/test-gui-agent.py`, the tests of the tool with which agents drive the app; 98 of 98 passed (run
+  843c9257-f174-43b9-9ff7-c1598ee7f79d).
+- These passed: `python3 -B scripts/spec-for check` (0 errors, also at each of the round's 51 commits),
+  `cargo fmt --all --check`, `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`, and
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter. Farhelm's patches to the interface toolkit
+  still rebuild the changed files from the originals.
+- `dprint check` (Markdown formatting) on the changed files names only two files that main already had unformatted.
+
+Skipped:
+
+- A real screen reader. An unattended run can't judge what one says.
+- Trying the changes by hand, on Linux or on a Mac. The tests draw the real window in a simulation, and the suites above
+  drive the real app through its basic steps.
+- Real agents. They cost money and need their own request. The tests use stand-ins.
+- A real Tensorlake account. Tests imitate it.
+- The tests of the installer. The round changes nothing that they cover.
+- Repeating the deliberate mistakes with which the plans showed that their new tests can fail. Those runs are from
+  before the rebase. The reviewers judged only by reading that the tests can still fail.
+- The project's own on-demand CI. Landing does not require it. The run on a hosted Mac above was a separate one, made
+  for this landing.
