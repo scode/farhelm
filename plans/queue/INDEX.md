@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
 - [pending] `keep-typed-messages.md` — Give every message in the Farhelm interface one recorded fate on its host, and bring back under Up each one the agent never got. (after `stop-first-then-clear.md`, `failed-restart-keeps-conversation.md`, `keep-dictated-speech.md`)
 - [pending] `slash-menu-keeps-the-pick.md` — Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked. (after `keep-typed-messages.md`, `menus-act-on-what-you-chose.md`, `approvals-show-hidden-text.md`)
-- [complete] `direct-agent-reply-spacing.md` — Keep each reply’s bullet and age beside its first line in the Farhelm interface.
+- [landing be1149] `direct-agent-reply-spacing.md` — Keep each reply’s bullet and age beside its first line in the Farhelm interface.
 - [complete] `direct-agent-usage.md` — Show reported context usage beside the prompt in Antigravity (Farhelm).
 - [complete] `form-multiline-defaults.md` — Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms while keeping unsafe characters and formatted-field line breaks rejected.
 - [complete] `provisioning-tests-need-binary.md` — Move the three real host install, update and uninstall tests to the `farhelm` crate so Cargo always builds a fresh binary and they never silently skip.
