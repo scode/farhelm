@@ -48,6 +48,10 @@ microphone problem interrupted you, you can resume with **Continue** or choose a
 Double-clicking **Discard**, **Continue** or **Send** on a kept recording leaves the next recording alone.
 **Hide notice** keeps the recording in its session, while **Discard** deletes it immediately.
 
+If Farhelm can't save a recording, it warns you while you speak. You can still send all of it before quitting.
+After a restart, the recording and its notice warn if the end or another part may be missing. If the disk stayed
+full, Farhelm may have been unable to save that warning either.
+
 If you press Send while Farhelm is listening and macOS doesn't close the microphone within 10 seconds, Farhelm sends
 nothing, says so and keeps the recording, which may lack the last moment of speech. You can send it from its session or
 record again.

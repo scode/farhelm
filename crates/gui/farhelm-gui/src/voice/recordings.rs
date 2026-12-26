@@ -126,6 +126,8 @@ pub(crate) struct Waiting {
     pub session: String,
     pub title: String,
     pub reason: Stopped,
+    /// Part of the audio may have been missing when the recording was read back.
+    pub incomplete: bool,
     /// Another Send may add a second copy on the host.
     pub maybe_uploaded: bool,
     pub length: Duration,
@@ -141,6 +143,8 @@ pub(crate) struct Kept {
     pub id: RecordingId,
     /// `None` while it uploads. Then there is nothing to decide, so the bar has no buttons.
     pub reason: Option<Stopped>,
+    /// A possible gap in recovered audio, independent of whether saving works now.
+    pub incomplete: bool,
     /// Another Send may add a second copy on the host.
     pub maybe_uploaded: bool,
     pub length: Duration,
@@ -156,8 +160,8 @@ pub(crate) struct Kept {
     pub announce: bool,
 }
 
-/// Views observe this entity. It notifies when what a bar shows changes and never for audio: a meter tick is not a
-/// reason to redraw a terminal (R-22S1P).
+/// Views observe this entity for changes to a bar or an indicator, including the first failed save.
+/// Receiving another buffer alone is no reason to redraw a terminal (R-22S1P).
 pub(crate) struct Recordings {
     /// Oldest first.
     all: Vec<Recording>,
@@ -193,13 +197,13 @@ pub(crate) fn open(folder: PathBuf, cx: &mut App) {
     }
 }
 
-/// Redraw `view` whenever a recording is kept, continued, delivered or thrown away. The view decides by session key
-/// whether that's any of its business.
+/// Redraw `view` whenever a recording is kept, continued, delivered, thrown away or first fails to save.
+/// The view decides by session key whether that's any of its business.
 pub(crate) fn watch<T: 'static>(cx: &mut Context<T>) -> Option<Subscription> {
     observe(cx, |_, cx| cx.notify())
 }
 
-/// Call `changed` whenever a recording is kept, continued, delivered or thrown away.
+/// Call `changed` for the same transitions as [`watch`], including the first failed save.
 pub(crate) fn observe<T: 'static>(
     cx: &mut Context<T>,
     mut changed: impl FnMut(&mut T, &mut Context<T>) + 'static,
@@ -216,7 +220,7 @@ pub(crate) fn begin(subject: Subject, samples: Vec<i16>, cx: &mut App) -> Option
         .unwrap_or_default()
         .as_millis() as u64;
     let id = Uuid::new_v4();
-    holder(cx)?.update(cx, |recordings, _| {
+    holder(cx)?.update(cx, |recordings, cx| {
         let Subject {
             session,
             title,
@@ -234,6 +238,10 @@ pub(crate) fn begin(subject: Subject, samples: Vec<i16>, cx: &mut App) -> Option
             upload: None,
         });
         recordings.append(id, samples);
+        // Without a folder no writer will report the failure. Warn on the first audio, even if the meter is idle.
+        if !saved {
+            cx.notify();
+        }
     });
     Some(RecordingId(id))
 }
@@ -582,6 +590,16 @@ pub(crate) fn take(id: RecordingId, cx: &mut App) -> Option<(Vec<i16>, String)> 
     })
 }
 
+/// Whether the live recording still has a disk copy, counting writes that haven't reported a failure yet.
+pub(crate) fn is_saved(id: RecordingId, cx: &App) -> bool {
+    holder(cx).is_some_and(|holder| {
+        holder
+            .read(cx)
+            .get(id.0)
+            .is_some_and(|recording| recording.saved)
+    })
+}
+
 /// The oldest recording waiting at `session`, or else one that is uploading there: a recording that needs the user goes
 /// before one that doesn't. A live recording's pill and a message about one go before the bar, so ask only when the
 /// surface draws neither.
@@ -601,6 +619,7 @@ pub(crate) fn kept(session: &str, cx: &App) -> Option<Kept> {
     Some(Kept {
         id: RecordingId(first.id),
         reason: first.waiting().cloned(),
+        incomplete: first.description.incomplete,
         maybe_uploaded: first.maybe_uploaded(),
         length: length(first.samples.len()),
         count: waiting().count(),
@@ -628,6 +647,7 @@ pub(crate) fn waiting(cx: &App) -> Vec<Waiting> {
                 session: recording.description.session.clone(),
                 title: recording.description.title.clone(),
                 reason: recording.waiting()?.clone(),
+                incomplete: recording.description.incomplete,
                 maybe_uploaded: recording.maybe_uploaded(),
                 length: length(recording.samples.len()),
                 saved: recording.saved,
@@ -775,10 +795,16 @@ impl Recordings {
             // Audio after a gap would run two parts together as if nothing were missing. Once a recording's file has
             // failed, leave it at the part that was written.
             let mut failed = HashSet::new();
-            while let Ok((id, change)) = changes.recv().await {
+            while let Ok((id, mut change)) = changes.recv().await {
                 let deleting = matches!(change, Change::Delete);
-                if matches!(change, Change::Append(_)) && failed.contains(&id) {
-                    continue;
+                if failed.contains(&id) {
+                    // The disk might take an ordinary stop after refusing audio. Mark that description,
+                    // even if it was queued before the failure came back. Never try an extra write.
+                    match &mut change {
+                        Change::Append(_) => continue,
+                        Change::Describe(description) => description.incomplete = true,
+                        Change::Delete => {}
+                    }
                 }
                 let folder = folder.clone();
                 let result = cx

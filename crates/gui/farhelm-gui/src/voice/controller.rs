@@ -263,6 +263,9 @@ impl Surface {
 pub(crate) struct Status {
     pub target: EntityId,
     pub toggle: bool,
+    /// The live recording has audio a quit could lose. Read afresh in [`status`] since the writer can fail
+    /// between microphone events.
+    pub not_saved: bool,
     /// Remember the gesture across microphone switches and preference changes.
     lone_modifier: bool,
     pub uid: Option<String>,
@@ -297,6 +300,7 @@ impl Status {
         Self {
             target,
             toggle: true,
+            not_saved: false,
             lone_modifier: false,
             uid,
             label: None,
@@ -426,11 +430,19 @@ pub(crate) struct Controller {
     serial: u64,
 }
 
+/// The indicator for this frame. A microphone switch keeps the same recording, so the warning follows it
+/// even while the new input is opening. Once Send takes over the indicator goes away.
 pub(crate) fn status(cx: &App) -> Option<Status> {
     let controller = current(cx)?;
     let state = controller.read(cx);
     if let Some(capture) = &state.capture {
-        return (capture.intent != Intent::Send).then(|| capture.status.clone());
+        return (capture.intent != Intent::Send).then(|| {
+            let mut status = capture.status.clone();
+            status.not_saved = capture
+                .recording
+                .is_some_and(|id| !recordings::is_saved(id, cx));
+            status
+        });
     }
     state.message.as_ref().map(|(status, _)| status.clone())
 }
@@ -438,10 +450,11 @@ pub(crate) fn status(cx: &App) -> Option<Status> {
 /// Surface layout tests mount the editor without the session pane that routes microphone events.
 /// Use the transient status slot to draw the hold hint or hands-free controls without a live stream.
 #[cfg(test)]
-pub(crate) fn show_listening(target: EntityId, held: bool, cx: &mut App) {
+pub(crate) fn show_listening(target: EntityId, held: bool, not_saved: bool, cx: &mut App) {
     let status = Status {
         target,
         toggle: !held,
+        not_saved,
         lone_modifier: true,
         uid: None,
         label: Some("Studio USB Microphone with a long device name".into()),
@@ -519,6 +532,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
         stream: 0,
         label: None,
         toggle: false,
+        not_saved: false,
         lone_modifier,
         phase: Phase::Opening,
         uid: preference(cx, |p| p.voice_input_device_uid.clone()),
@@ -1197,8 +1211,8 @@ impl Controller {
                 let event = rx.recv().await.unwrap_or_else(|_| {
                     VoiceEvent::Failed("Microphone stopped. Try recording again.".into())
                 });
-                // Audio needs no surface and no redraw. It counts whatever
-                // the stream was asked to do next.
+                // Audio counts whatever the stream was asked to do next. Only a change in save status
+                // needs a redraw, which the holder requests itself.
                 let event = match event {
                     VoiceEvent::Samples(samples) => {
                         let heard = owner.update(cx, |state, cx| {

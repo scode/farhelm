@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-37E83) A normal stop can save its reason after a failed append. The optional `incomplete` field keeps
+  the warning through that stop and later continuations, without another write to a disk that just refused one. This
+  follows the council's recommendation in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md` and the
+  maintainer's approval of the `dictation-kept-recording-follow-ups` plan.
+
 - 2026-12-24 (R-22S1P): the maintainer chose to fix the rare cases where Farhelm "would act wrongly or leave you stuck".
   Send waiting without end for macOS to close the microphone is one of them. Nobody has seen macOS hang there. The
   planner chose the ten seconds, because closing can be slow and a report that comes too early costs another Send, and

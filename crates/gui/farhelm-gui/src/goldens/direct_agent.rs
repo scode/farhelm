@@ -314,7 +314,7 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
         Frame::Listening | Frame::VoiceApproval => {
             // An inactive window deliberately leaves the level meter at rest.
             window.activate_window();
-            controller::show_listening(view.entity_id(), frame == Frame::Listening, cx);
+            controller::show_listening(view.entity_id(), frame == Frame::Listening, false, cx);
             let controller::Phase::Listening { level, .. } = controller::status(cx).unwrap().phase
             else {
                 unreachable!()
