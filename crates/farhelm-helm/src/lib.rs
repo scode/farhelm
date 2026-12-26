@@ -235,6 +235,9 @@ mod middleware;
 mod provisioning;
 #[cfg(feature = "test-seams")]
 pub use provisioning::CLAUDE_TOKENLESS_AUTH_TOKEN;
+#[cfg(feature = "test-seams")]
+#[doc(hidden)]
+pub use provisioning::provisioning_test_seams;
 pub use provisioning::{LocalSupervisorDiscovery, discover_local_supervisor};
 /// The release trust boundary shared with the desktop updater: the compiled-in
 /// key ring, release-checksum verification, and purpose-bound verification for

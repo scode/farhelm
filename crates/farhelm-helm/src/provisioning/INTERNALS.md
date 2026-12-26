@@ -294,7 +294,7 @@ supervisor whose process-only policy left hosts alive before systemd forgot its 
 installed `farhelm internal stop-terminal-hosts --state-dir <state dir>`, run with the binary the plan names, which is
 still in place because the lib directory goes after this step.
 
-enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_stop_ends_a_live_terminal_host
+enforced_by: test:/crates/farhelm/tests/provisioning_real.rs::uninstall_stop_ends_a_live_terminal_host
 
 ### R-D5CQS: When `stop-terminal-hosts` runs
 

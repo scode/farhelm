@@ -839,7 +839,7 @@ pub(crate) struct CredentialDelivery {
 impl CredentialDelivery {
     /// Bind delivery to the same already-selected backend as host setup. The
     /// manager must receive this object before its first actor can connect.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-seams"))]
     pub(super) fn new(store: HelmStore, backend: Arc<dyn ProvisioningBackend>) -> Arc<Self> {
         Self::with_places(
             store,

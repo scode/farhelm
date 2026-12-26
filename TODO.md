@@ -49,13 +49,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
   and recovery checks pass. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-codex.md`.
 
-- **Make the three host install, update, and uninstall tests fail loudly instead of silently skipping when `farhelm` is
-  not built.** Commit `d827e57d0` (`#6196`) already fixed `debug_farhelm()` in `crates/farhelm-helm/src/provisioning.rs`
-  to walk up five ancestors for Rust 1.100+'s test binary layout, but its callers still print `SKIPPED` and return green
-  whenever the workspace debug `farhelm` binary has not been built yet. Locate or build the binary automatically (or
-  fail loudly when it is missing) so ordinary runs cannot silently pass without exercising host install, update, and
-  uninstall. From plan `direct-agent-antigravity-questions`. Plan: `plans/queue/provisioning-tests-need-binary.md`.
-
 - **Dim blocked Antigravity question-form action buttons and explain open approval dialogs.** Open question forms
   (`crates/gui/farhelm-gui/src/direct_agent/view/question_dock.rs`) should dim `Submit`, `Decline`, and
   `Cancel question` whenever they cannot act (during the 0.4-second safety pause, when the window is inactive or

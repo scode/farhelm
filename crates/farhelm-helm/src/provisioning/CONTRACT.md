@@ -7,6 +7,11 @@ implements_rules = ["R-VH2PB","R-C5RDQ"]
 mixed = ["crates/farhelm-helm/src/provisioning"]
 
 [[owns]]
+path = "crates/farhelm/tests/provisioning_real.rs"
+tag = "permanent"
+reason = "Cargo builds farhelm and supplies CARGO_BIN_EXE_farhelm to integration tests in its own package"
+
+[[owns]]
 path = "crates/farhelm-helm/src/provisioning.rs"
 tag = "permanent"
 reason = "module file beside its directory"
@@ -852,8 +857,8 @@ Sessions on the host keep whatever the old binary handed them, so the new one mu
 across versions is the running-sessions shared contract.
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_preserve_an_operable_session,
-test:/crates/farhelm-helm/src/provisioning.rs::local_provisioning_and_update_preserve_a_running_session, review
+test:/crates/farhelm/tests/provisioning_real.rs::provisioning_and_update_over_ssh_preserve_an_operable_session,
+test:/crates/farhelm/tests/provisioning_real.rs::local_provisioning_and_update_preserve_a_running_session, review
 
 ### R-GK76R: Reruns converge
 
@@ -894,7 +899,7 @@ detaches management, while those hosts keep owning the session processes until t
 or Farhelm is uninstalled from the host, which ends them on purpose.
 
 enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders_to_its_exact_reviewed_text,
-test:/crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_preserve_an_operable_session
+test:/crates/farhelm/tests/provisioning_real.rs::provisioning_and_update_over_ssh_preserve_an_operable_session
 
 ### R-JDFW5: `TimeoutStopSec=90`
 

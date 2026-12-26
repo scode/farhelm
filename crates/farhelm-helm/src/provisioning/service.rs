@@ -392,7 +392,7 @@ pub(crate) enum RunTask {
 struct RunEnded;
 
 /// Process-local orchestration authority for probes and one run per host.
-pub(crate) struct ProvisioningService {
+pub struct ProvisioningService {
     backend: Arc<dyn ProvisioningBackend>,
     pub(super) setup_sign_in: Option<Arc<super::setup_sign_in::SetupSignIn>>,
     delivery: Arc<CredentialDelivery>,
@@ -1104,7 +1104,10 @@ impl ProvisioningService {
         }))
     }
 
-    #[cfg(test)]
+    /// Keep the production run machinery while the fixture chooses its
+    /// backend, payload and install paths. A real install test must control
+    /// all three to keep its writes inside the fixture.
+    #[cfg(any(test, feature = "test-seams"))]
     pub(super) fn injected(
         store: HelmStore,
         manager: Arc<ConnectionManager>,
@@ -1133,11 +1136,17 @@ impl ProvisioningService {
             add_confirmations: Arc::default(),
             plan_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PLANS),
             progress_read_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PROGRESS_READS),
+            #[cfg(test)]
             fail_registry_sync: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
             registry_sync_gate: std::sync::Mutex::new(None),
+            #[cfg(test)]
             automatic_admission_gate: std::sync::Mutex::new(None),
+            #[cfg(test)]
             run_end_gate: std::sync::Mutex::new(None),
+            #[cfg(test)]
             panic_session_launch: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
             helm_build_override: std::sync::Mutex::new(None),
         })
     }
@@ -1230,10 +1239,7 @@ impl ProvisioningService {
     /// loses only the reply. The probe then runs to its end, so one that
     /// finds a running supervisor still registers the host, as the
     /// registration step already did on its own.
-    pub(super) async fn probe(
-        self: &Arc<Self>,
-        request: ProbeRequest,
-    ) -> anyhow::Result<ProbeResponse> {
+    pub async fn probe(self: &Arc<Self>, request: ProbeRequest) -> anyhow::Result<ProbeResponse> {
         let service = Arc::clone(self);
         crate::run_owned(async move { service.probe_owned(request).await }).await
     }
@@ -1860,10 +1866,7 @@ impl ProvisioningService {
     /// Everything from the claim on runs on a task this service owns
     /// (R-S6GA7): a claimed host left
     /// behind by a dropped request would refuse every later run as busy.
-    pub(super) async fn start_add(
-        self: &Arc<Self>,
-        request: AddRequest,
-    ) -> anyhow::Result<RunAccepted> {
+    pub async fn start_add(self: &Arc<Self>, request: AddRequest) -> anyhow::Result<RunAccepted> {
         let tensorlake = {
             let mut memory = self.memory.lock().await;
             let plan = memory.tensorlake_plans.remove(&request.probe_id);
@@ -2025,10 +2028,7 @@ impl ProvisioningService {
     /// With no local plan reachable at all, there is no stale local plan
     /// for a newly written unit to lose a race against — see the note in
     /// [`Self::start_update`].
-    pub(super) async fn plan_update(
-        self: &Arc<Self>,
-        host: HostId,
-    ) -> anyhow::Result<HostPlanResponse> {
+    pub async fn plan_update(self: &Arc<Self>, host: HostId) -> anyhow::Result<HostPlanResponse> {
         self.plan_update_guarded(host, None).await
     }
 
@@ -2067,8 +2067,8 @@ impl ProvisioningService {
     /// local rows on purpose, so it enters here instead. This seam
     /// deliberately exposes no HTTP surface and no production caller: the
     /// panel cannot reach it, which is the whole point of the rule above.
-    #[cfg(test)]
-    pub(super) async fn plan_update_for_local_executor_tests(
+    #[cfg(any(test, feature = "test-seams"))]
+    pub async fn plan_update_for_local_executor_tests(
         self: &Arc<Self>,
         host: HostId,
     ) -> anyhow::Result<HostPlanResponse> {
@@ -2311,7 +2311,7 @@ impl ProvisioningService {
     /// Re-run) and its automatic retry record stay as they were. Only this
     /// manual confirmation refuses; the automatic update
     /// ([`Self::start_automatic_update`]) still waits for the lock.
-    pub(super) async fn start_update(
+    pub async fn start_update(
         self: &Arc<Self>,
         host: HostId,
         request: ProvisionRequest,
@@ -2462,7 +2462,7 @@ impl ProvisioningService {
     /// [`Self::start_uninstall`] removes anything.
     /// Like discovery and UPDATE planning, this owns the probe through cleanup:
     /// a closed confirmation panel loses the answer, not the probe's SSH helpers.
-    pub(super) async fn plan_uninstall(
+    pub async fn plan_uninstall(
         self: &Arc<Self>,
         host: HostId,
     ) -> anyhow::Result<HostPlanResponse> {
@@ -3036,7 +3036,7 @@ impl ProvisioningService {
     /// Consume one host-bound UNINSTALL plan and only then claim the run.
     /// On a helm-owned task for [`Self::start_update`]'s reason: a dropped
     /// request must not leave the host marked busy.
-    pub(super) async fn start_uninstall(
+    pub async fn start_uninstall(
         self: &Arc<Self>,
         host: HostId,
         request: ProvisionRequest,
@@ -3462,8 +3462,10 @@ impl ProvisioningService {
         task
     }
 
-    #[cfg(test)]
-    pub(super) async fn abort_run(&self, host: HostId) {
+    /// On a test timeout, wait for the installer task to drop before
+    /// the fixture starts removing the unit it was installing.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub async fn abort_run(&self, host: HostId) {
         let task = self.memory.lock().await.tasks.remove(&host);
         if let Some(task) = task {
             task.abort();
@@ -4827,7 +4829,7 @@ impl ProvisioningService {
 
     /// Read the retained run, returning an explicit idle view for a valid
     /// host that has never been provisioned by this helm process.
-    pub(super) async fn view(&self, host: HostId) -> anyhow::Result<ProvisioningView> {
+    pub async fn view(&self, host: HostId) -> anyhow::Result<ProvisioningView> {
         let _slot = self
             .progress_read_slots
             .acquire()

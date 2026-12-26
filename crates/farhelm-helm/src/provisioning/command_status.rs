@@ -70,7 +70,7 @@ impl Tag {
     /// Recover the tag from the final wrapper suffix on a test's lowered SSH
     /// or Podman script argument. Shell quoting does not change the hex word.
     /// Stand-ins that replace the payload can therefore keep using this wrapper.
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-seams", target_os = "linux")))]
     pub(super) fn in_command(command: &tokio::process::Command) -> Option<Self> {
         let script = command.as_std().get_args().last()?.to_str()?;
         let (_, suffix) = script.rsplit_once(&format!(" {MARKER} "))?;

@@ -98,7 +98,8 @@ second clippy run on floating stable is needed.
 - `sh -n scripts/install.sh && shellcheck scripts/install.sh scripts/test-install-sh.sh`
 - `bash -n scripts/devbuild-mac.sh && bash -n scripts/test-provision-centos.sh`, and `shellcheck` on both scripts. The
   scripts handle an absent pin in the CentOS setup and multiline active-toolchain output in Mac devbuild. The workspace
-  Rust selection covers the devbuild's remote-update startup preference.
+  Rust selection covers the devbuild's remote-update startup preference. The CentOS script selects the SSH test in
+  `farhelm`'s `provisioning_real` and supplies the musl binary via `FARHELM_TEST_BINARY`.
 - `scripts/build-desktop-binary.sh --self-test` and `shellcheck scripts/build-desktop-binary.sh` (the desktop archive's
   build command; the self-test builds nothing)
 - `bash -n scripts/build-podman-test-payloads.sh` and `shellcheck scripts/build-podman-test-payloads.sh` (the focused

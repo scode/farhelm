@@ -115,6 +115,6 @@ works: from inside the directory, `node --test omp-conversation.test.mjs` runs o
 - `scripts/test-install-sh.sh --farhelm target/debug/farhelm` — one monolithic pass over every install.sh scenario, no
   per-scenario selection, after `cargo build -p farhelm`. The locked install work it reaches has narrow Rust module
   tests (`cargo nextest run -p farhelm-supervisor -E 'test(/installation::/)'`); start there for a failure inside it.
-- `scripts/test-provision-centos.sh` — already narrow where it counts: the cargo part is a single named test
-  (`provisioning_and_update_over_ssh_preserve_an_operable_session`); the cost is the docker container and the one-time
-  musl payload build, which caches across runs.
+- `scripts/test-provision-centos.sh` runs only `provisioning_and_update_over_ssh_preserve_an_operable_session` in
+  `farhelm`'s `provisioning_real` test binary. Most of the cost is the docker container and the one-time musl payload
+  build, which caches across runs.

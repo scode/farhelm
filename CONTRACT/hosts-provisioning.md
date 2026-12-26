@@ -150,7 +150,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 
 ### R-1GV0H: The helm sets up hosts itself
 
-enforced_by: test:crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_preserve_an_operable_session
+enforced_by:
+test:crates/farhelm/tests/provisioning_real.rs::provisioning_and_update_over_ssh_preserve_an_operable_session
 
 ### R-TVFTQ: Discovery first
 
@@ -173,7 +174,7 @@ setup.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concrete_plan_without_touching_the_host,
-test:crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_preserve_an_operable_session, review
+test:crates/farhelm/tests/provisioning_real.rs::provisioning_and_update_over_ssh_preserve_an_operable_session, review
 
 ### R-KTTYS: Say exactly what setup will do
 

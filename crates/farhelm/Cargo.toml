@@ -61,6 +61,8 @@ tracing-subscriber.workspace = true
 async-trait.workspace = true
 # The real Podman cleanup test runs the helm's ordinary probe with an
 # owned storage root instead of opening the account's normal store.
+# The provisioning tests use the helm's real installer with a test
+# layout and simulated linger. Neither fixture belongs in a release.
 farhelm-helm = { workspace = true, features = ["test-seams"] }
 # The e2e tests install fault and gate hooks on the supervisors they build
 # (`SupervisorSeams::faults`). The feature compiles those hooks in for test
