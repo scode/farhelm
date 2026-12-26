@@ -3225,6 +3225,10 @@ retired: R-0TFT7
   Farhelm's into one `--append-system-prompt` was the alternative not taken. Source: triage outcomes
   `omp-custom-system-prompt-overridden.md` and `codex-custom-flags-repeat-farhelm-flags.md`, plan
   `agents-start-behind-wrappers`.
+- 2026-12-24 (R-W3WBW, R-Y0FQK): the maintainer decided that an action that fails is reported where the user acted, and
+  approved both rules' wording. When saving "don't ask again" fails after an edit took the YOLO question away, the
+  launcher now gives the reason. Until then only the host's row in Hosts showed it. Source: triage outcome
+  `trailing-failed-retired-yolo-write-silently-dropped.md` and the planning answers for `launcher-environments-explain`.
 
 ## Agent CLI
 

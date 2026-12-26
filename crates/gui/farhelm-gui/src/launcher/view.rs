@@ -793,9 +793,10 @@ pub(crate) struct Launcher {
     /// so the launcher holds still until every write it started has said whether the host's setting changed
     /// (`yolo_question`, "The hold outlives the question").
     yolo_writes_in_flight: usize,
-    /// A permanent YOLO choice saved on the host after its launch changed. It remains visible alongside newer
-    /// questions or refusals until the next edit or submit.
-    yolo_setting_saved: Option<HostSentence>,
+    /// What became of a permanent YOLO answer's host setting when the answer no longer had its question or its launch:
+    /// that the setting was saved, or why it was not (R-Y0FQK). It remains visible alongside newer questions or
+    /// refusals until the next edit or submit.
+    yolo_setting_result: Option<yolo_question::YoloSettingResult>,
     /// A settings read or question for the agent picked in this launcher. Templates have their own launch path.
     hook_question: Option<hook_question::HookQuestion>,
     /// A successful setup save with no continuation. The flag distinguishes a changed launch from one that
@@ -1130,7 +1131,7 @@ impl Launcher {
             layer: None,
             yolo: None,
             yolo_writes_in_flight: 0,
-            yolo_setting_saved: None,
+            yolo_setting_result: None,
             hook_question: None,
             hook_setup_saved: None,
             hook_offer_on_return: [None; 2],
@@ -1196,7 +1197,7 @@ impl Launcher {
         self.refused = None;
         // A YOLO question asks about the launch that was sent; once the draft changes, it would answer for another.
         self.yolo = None;
-        self.yolo_setting_saved = None;
+        self.yolo_setting_result = None;
         // So does the sandbox question, about the draft at its press.
         self.sandbox = None;
         self.retire_hook_answer(cx);
@@ -1886,7 +1887,7 @@ impl Launcher {
         self.refresh_custom_capabilities(cx);
         self.refused = None;
         self.yolo = None;
-        self.yolo_setting_saved = None;
+        self.yolo_setting_result = None;
         self.sandbox = None;
         self.hook_setup_saved = None;
         // A press speaks for itself: a quick launch's or a shortcut's refusal said before it would hide its reason.
@@ -3383,10 +3384,10 @@ impl Render for Launcher {
             _ => None,
         };
         let alert = alert.map(|sentence| refusal_alert("launcher-refusal", sentence, fix, palette));
-        let yolo_setting_saved = self.yolo_setting_saved.as_ref().map(|reason| {
+        let yolo_setting_result = self.yolo_setting_result.as_ref().map(|result| {
             refusal_alert(
                 "launcher-yolo-setting-saved",
-                reason.clone().prepend_text(format!("{lead} ")),
+                result.words(lead),
                 None,
                 palette,
             )
@@ -3443,7 +3444,7 @@ impl Render for Launcher {
         let notices = (warning.is_some()
             || note.is_some()
             || hook_saved.is_some()
-            || yolo_setting_saved.is_some()
+            || yolo_setting_result.is_some()
             || save_refusal.is_some()
             || question.is_some()
             || alert.is_some()
@@ -3457,7 +3458,7 @@ impl Render for Launcher {
                 .children(warning)
                 .children(note)
                 .children(hook_saved)
-                .children(yolo_setting_saved)
+                .children(yolo_setting_result)
                 .children(save_refusal)
                 .children(registration_status)
                 .children(last)

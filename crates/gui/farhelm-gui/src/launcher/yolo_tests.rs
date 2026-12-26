@@ -252,10 +252,11 @@ fn the_permanent_answer_stops_asking_then_launches(cx: &mut gpui::TestAppContext
 /// R-W3WBW: "if the setting fails, nothing starts", and "the confirmation stays up with the reason". And
 /// while the write is out, Escape must not close the launcher under it, or the write's success would start a session
 /// the user dismissed. Specified: Escape during the write leaves the launcher open; a refused write sends no create and
-/// keeps the question up, saying it could not stop asking for host1, why, and that nothing started. A plain Launch then
-/// sends one create without consent, whose YOLO refusal brings back a clean question. Why: a failed host write must not
-/// leave consent behind ("don't ask again marks the host safe before launching, and a failed mark launches nothing",
-/// `e2e/tests/yolo-guard.spec.ts` at `24bc0580`, its plain-Launch half).
+/// keeps the question up, saying it could not stop asking for host1, why, and that nothing started, which the launcher
+/// does not say a second time. A plain Launch then sends one create without consent, whose YOLO refusal brings back a
+/// clean question. Why: a failed host write must not leave consent behind ("don't ask again marks the host safe before
+/// launching, and a failed mark launches nothing", `e2e/tests/yolo-guard.spec.ts` at `24bc0580`, its plain-Launch
+/// half).
 #[gpui::test]
 fn a_failed_stop_asking_starts_nothing_and_keeps_the_question(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched_with(cx, yolo_command_draft());
@@ -295,6 +296,11 @@ fn a_failed_stop_asking_starts_nothing_and_keeps_the_question(cx: &mut gpui::Tes
         )
     );
     assert!(any_open(cx), "the question stayed up");
+    assert_eq!(
+        name_of(cx, "launcher-yolo-setting-saved"),
+        None,
+        "the question alone says it"
+    );
     test_support::click(cx, "launcher-launch");
     let sent = creates(&mut helm, cx);
     let [retry] = &sent[..] else {
@@ -470,6 +476,58 @@ fn the_launcher_holds_still_while_stop_asking_is_out(cx: &mut gpui::TestAppConte
     assert!(
         !any_open(cx),
         "once the write's reply arrived, the hold ended and Close closed the launcher"
+    );
+}
+
+/// An edit made while the permanent answer's host write is out takes the question away, and a refusal shown only by that
+/// question would reach nobody: the user would believe that the host stopped asking (R-W3WBW, R-Y0FQK). Specified: after
+/// an edit of the name, a refused write gives its reason in the launcher and sends no create. The words are the
+/// question's, without the launcher's "Not launched." before them, because they say themselves that nothing was started.
+/// The next edit clears the reason, and the launcher's hold has ended, so Escape closes it.
+#[gpui::test]
+fn a_failed_stop_asking_after_an_edit_says_so_in_the_launcher(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx, create) = launched_with(cx, yolo_command_draft());
+    refuse_for_yolo(&mut helm, cx, create.id);
+    test_support::click(cx, "prompt-alternative-0");
+    cx.run_until_parked();
+    let write = helm
+        .commands()
+        .pop()
+        .expect("the premise: a command is out");
+    assert_eq!(
+        write.path, "/api/hosts/1/yolo-without-asking",
+        "the premise: it is the host write"
+    );
+    click_in_body(cx, "launcher-name");
+    keys(cx, "n");
+    assert_eq!(
+        name_of(cx, "prompt-confirm"),
+        None,
+        "the premise: the edit retired the question while its write is still out"
+    );
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+
+    helm.reply(write.id, 500, Some(json!("disk full.")));
+    settle(cx);
+    assert!(creates(&mut helm, cx).is_empty(), "nothing started");
+    assert_eq!(
+        name_of(cx, "launcher-yolo-setting-saved").as_deref(),
+        Some(
+            "Couldn't update YOLO settings for host1: disk full. Nothing was started, and host1 may still ask before \
+             YOLO launches."
+        )
+    );
+
+    keys(cx, "m");
+    assert_eq!(
+        name_of(cx, "launcher-yolo-setting-saved"),
+        None,
+        "the next edit takes the reason away"
+    );
+    keys(cx, "escape");
+    assert!(
+        !any_open(cx),
+        "the refused write no longer holds the launcher"
     );
 }
 
