@@ -15,8 +15,11 @@
 //!   keep the chord (`actions.rs`, `TEXT_FIELD_KEYS`, and GPUI Kit's own Cut on a Mac), except the launcher's with
 //!   nothing selected, which dispatch the prefix's action themselves (`launcher::view::launcher_input`), while a
 //!   focused terminal hands it on, since it is an app shortcut there.
+//! - **A busy page** uses the same capture and pill to explain the refusal. Only Enter or Escape ends it by key,
+//!   and neither runs anything. The user may already be typing a name into what looks like a normal sequence.
 //! - **The capture.** While armed, the actions module's key capture slot hands every key-down here first, ahead of the
-//!   terminal, the bindings and the number-key rows. [`classify`] sorts it: sequence keys feed the model and stop there;
+//!   terminal, the bindings and the number-key rows. For accepted sequences, [`classify`] sorts the keys.
+//!   Sequence keys feed the model.
 //!   Escape and a second prefix end the sequence and stop there; Enter ends it and resolves it; anything else ends it
 //!   and goes on to wherever it would have gone ([`Captured::Cancel`]). Held repeats of a sequence key are taken and do
 //!   nothing. The key that ends the sequence and stops there arms the focus coordinator's held-key guard
@@ -220,12 +223,10 @@ pub(super) fn is_armed(cx: &App) -> bool {
 /// Begin a sequence for the prefix, its pill centered over `anchor` (the main pane's): the main view's handler of
 /// `BeginSequence`. Does nothing while a dialog other than the launcher keeps the keyboard (R-NJ651: "The prefix arms
 /// nothing while a dialog other than the launcher holds the keyboard"; under the launcher it arms the launcher's form),
-/// while the window is inert, before the main pane was drawn, or while a sequence is armed already. On the page it also
-/// does nothing while a quick launch is being prepared, a launch the launcher sent is pending or a host change is in
-/// flight, when the old app refused the prefix too and the sequence's Enter could start nothing; and a New form waiting
-/// for the user comes back instead, with no sequence armed in it (R-G2CDR,
-/// [`crate::launcher::entry::quick_launch_or_waiting_new`]). In the open launcher, as for the ⚡ chord there, none of
-/// that applies, since the sequence only edits its draft.
+/// while the window is inert, before the main pane was drawn, or while a sequence is armed already. On the page a busy
+/// launcher or host change keeps the keys in a refused sequence. When only a waiting New form stands in the way,
+/// it comes back instead ([`crate::launcher::entry::quick_launch_or_waiting_new`]). In the open launcher the sequence
+/// only edits its draft, so a busy launcher does not prevent it.
 ///
 /// The ⚡ mark and the number keys are copied from the store here, once: R-BK6BT's "Bindings refresh when the prefix
 /// starts" and "Enter captures the bound names currently shown in the pill" hold because the pill and Enter both read
@@ -242,10 +243,19 @@ pub(super) fn begin(anchor: Option<Anchor>, window: &mut Window, cx: &mut App) {
         || saving
         || is_armed(cx)
         || session::current_store(cx).is_none()
-        || (!in_launcher && !launcher::entry::quick_launch_or_waiting_new(window, cx))
     {
         return;
     }
+    // Decide once. A launch completing between the prefix and Enter must never make the name actionable.
+    let refusal = if in_launcher {
+        None
+    } else if let Some(reason) = crate::session_list::menu::launcher_wait(cx) {
+        Some(reason)
+    } else if launcher::entry::quick_launch_or_waiting_new(window, cx) {
+        None
+    } else {
+        return;
+    };
     let Some(anchor) = anchor else {
         return;
     };
@@ -253,6 +263,7 @@ pub(super) fn begin(anchor: Option<Anchor>, window: &mut Window, cx: &mut App) {
     let bindings = Bindings::current(cx);
     let view = cx.new(|_| PillView {
         sequence: Sequence::new(bindings),
+        refusal,
         in_launcher,
     });
     let placement = if in_launcher {
@@ -314,6 +325,14 @@ fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> Captured {
         return Captured::Cancel;
     }
     let key = classify(actions::THIS_PLATFORM, event);
+    if view.read(cx).refusal.is_some() {
+        // Even a stray key must stay here. Passing it on would also send the rest of the name to the program.
+        if !event.is_held && matches!(key, Key::Enter | Key::Escape) {
+            end(window, cx);
+            focus::note_closing(true, window, cx);
+        }
+        return Captured::Consumed;
+    }
     if event.is_held {
         // R-22S0V: "Repeated held keys add nothing to a sequence and never launch again". A held key that is not the
         // sequence's is one more non-sequence key.
@@ -434,10 +453,27 @@ fn enter(armed: &Armed, window: &mut Window, cx: &mut App) {
 pub(super) struct PillView {
     pub(super) sequence: Sequence,
     pub(super) in_launcher: bool,
+    /// The reason the prefix was refused. Keep showing it even after the launch slot becomes free.
+    pub(super) refusal: Option<&'static str>,
 }
 
 impl Render for PillView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pill = if let Some(reason) = self.refusal {
+            SequencePill::new(
+                "Launch sequence unavailable. ",
+                format!("{reason}. Press Enter or Esc to dismiss."),
+            )
+        } else {
+            self.sequence_pill(cx)
+        };
+        self.place(pill, cx)
+    }
+}
+
+impl PillView {
+    /// Only an accepted sequence offers completions or a launch.
+    fn sequence_pill(&self, cx: &App) -> SequencePill {
         let names = available_names(cx);
         let shown = self.sequence.view(names.as_deref());
         let (label, hint) = if self.in_launcher {
@@ -455,7 +491,11 @@ impl Render for PillView {
         if !shown.word.is_empty() {
             pill = pill.word(HostText::from_host(shown.word));
         }
-        pill = pill.candidates(shown.candidates.into_iter().map(HostText::from_host));
+        pill.candidates(shown.candidates.into_iter().map(HostText::from_host))
+    }
+
+    /// The refusal belongs in the same place the user looks for the sequence.
+    fn place(&self, pill: SequencePill, cx: &App) -> SequencePill {
         // One reading for both places, so the Mac lowering and the details bar's room cannot disagree.
         let session_open = local_state::selected(cx).is_some();
         if self.in_launcher {

@@ -84477,3 +84477,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   navigation skips buttons. Preserve deliberate Enter and Escape.
 - Execution: change `uvouvvxmywnpumrllsvzulxzmtzzyvmn`, bookmark `plan/mac-tab-away/01-outcome`,
   https://github.com/scode/farhelm/pull/6946/changes
+
+## refused-sequence-typing-reaches-agent.md
+
+- Outcome: `fix spec+code`
+- Assessment: Code inspection confirms the reported behavior. When a launch is busy the sequence shortcut can fail
+  silently. The name and Enter then reach the agent and may answer a pending request. No live reproduction during
+  triage.
+- Decision: On 2026-12-26, “If a terminal isn’t ready yet, where should your typing go?” settled 4 items. The maintainer
+  chose “Protect all four — Keep expired sign-in open until dismissed. Keep typing inside template shortcuts, even when
+  refused, until Enter or Escape. Select a new terminal immediately and tell you when it’s too early to type. Medium to
+  large change.” A refused template shortcut must still contain the user’s typing. Update R-NJ651, R-66PF9, R-HMNHB.
+- Completion criteria: Show the refusal and consume the rest of the sequence through Enter or Escape. Neither the name
+  nor the terminating key may reach the previous session.
+- Execution: `unrvypppylyxwmpstvkouxuosyonppux`, `plan/busy-template-keys/01-outcome`,
+  [#6924](https://github.com/scode/farhelm/pull/6924/changes).

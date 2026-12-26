@@ -148,20 +148,6 @@
   a terminal. Preserve normal clicks in active windows. Keep this Mac-specific.
 - Execution: planned in `plans/queue/mac-activation.md`
 
-## refused-sequence-typing-reaches-agent.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. When a launch is busy the sequence shortcut can fail
-  silently. The name and Enter then reach the agent and may answer a pending request. No live reproduction during
-  triage.
-- Decision: On 2026-12-26, “If a terminal isn’t ready yet, where should your typing go?” settled 4 items. The maintainer
-  chose “Protect all four — Keep expired sign-in open until dismissed. Keep typing inside template shortcuts, even when
-  refused, until Enter or Escape. Select a new terminal immediately and tell you when it’s too early to type. Medium to
-  large change.” A refused template shortcut must still contain the user’s typing. Update R-NJ651, R-66PF9, R-HMNHB.
-- Completion criteria: Show the refusal and consume the rest of the sequence through Enter or Escape. Neither the name
-  nor the terminating key may reach the previous session.
-- Execution: planned in `plans/queue/busy-template-keys.md`
-
 ## stray-key-hands-sequence-to-agent.md
 
 - Outcome: `fix spec+code`

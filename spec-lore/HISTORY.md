@@ -31,6 +31,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   cancel. The maintainer chose to let Tab move between answers to destructive questions and keep the existing initial
   focus in the triage outcome for `mac-tab-keeps-delete-chosen.md`.
 
+- 2026-12-26 (R-G2CDR, R-NJ651, R-HMNHB): The maintainer chose to keep typing inside a refused template shortcut through
+  Enter or Escape. A name and Enter meant for a new session could answer the current agent's permission request. See
+  `refused-sequence-typing-reaches-agent.md` in the triage archive.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.

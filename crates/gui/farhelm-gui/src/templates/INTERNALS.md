@@ -13,8 +13,8 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-8WRYM: Direct shortcuts read the mark, number keys and templates from the helm-pushed store at the press; that store
   is the fresh read R-NRZS2 asks for.
 - R-QC80N: On the page a template press acts only while no dialog or menu holds the keyboard and the launcher is free
-  (busy states in detail); a waiting New form comes back instead (R-G2CDR), and otherwise the press is taken without
-  effect.
+  (busy states in detail). A waiting New form alone comes back instead (R-G2CDR). A busy page still captures a refused
+  sequence (R-66PF9).
 - R-2TKVM: Otherwise the prefill for that origin (R-JAC03) goes into an unseen launcher held in the launch slot while it
   reads its model catalog; New and, on the page, the shortcuts and the sequence prefix treat it as busy; the page's
   pointer input is not blocked yet (the known gap of R-QSX65).
@@ -44,12 +44,12 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-6TN6J: An exact-name reference whose template is gone is refused, so a renamed or deleted captured binding cannot
   select a different template.
 - R-66PF9: The sequence prefix is an app key-context action: text fields keep the chord (launcher fields with nothing
-  selected excepted, R-V68XJ), a focused terminal hands it on, and it is refused under another dialog or, on the page,
-  while the launcher is not free (R-QC80N); a waiting New form comes back instead (R-G2CDR).
+  selected excepted, R-V68XJ). A focused terminal hands it on. Another dialog keeps its keys. A busy page shows the
+  refusal and captures keys through Enter or Escape. A waiting New form alone comes back instead (R-G2CDR).
 - R-V68XJ: Launcher text fields begin a sequence on the chord only with nothing selected; with a selection a Mac field
   keeps Cut and a Linux field leaves the chord to the field (per-platform details in detail).
 - R-RQRZR: While a sequence is armed, every key-down goes to it first: sequence keys feed it, Escape and a second prefix
-  cancel and are consumed, anything else cancels and passes on (list in detail).
+  cancel and are consumed, anything else cancels and passes on (refused prefix excepted, R-HMNHB).
 - R-VWH4W: A press in the window, the window going inactive, a reset, or a dialog opened since the prefix (at the next
   key) also cancel a sequence; commits without a key-down are dropped while armed.
 - R-SG8P5: The sequence pill is the layer manager's display-only amber pill with a halo, anchored to the main pane in
@@ -174,7 +174,7 @@ Beyond R-Y78T9: In the open launcher a press applies there (R-0QTCA). On the pag
 holds the keyboard and the launcher is free: no quick launch being prepared, no launch the launcher sent pending (a
 plain Replace or Restart does not count), no New form waiting for the user (R-BSNBS), no host change in flight. If only
 a waiting New form holds it back, the press, or the sequence prefix, brings that form back without applying a template.
-Otherwise it is taken without effect.
+Otherwise it is taken without effect except that a busy page captures a refused sequence (R-66PF9).
 
 enforced_by: test:dispatch_tests.rs::the_chord_and_number_keys_do_nothing_under_another_dialog,
 test:dispatch_tests.rs::a_press_brings_back_a_waiting_new_form,
@@ -288,11 +288,13 @@ test:sequence_tests.rs::a_completed_name_is_exact_at_enter
 Beyond R-NJ651: The prefix is an action bound in the app's key context. A text field keeps the chord (on Linux through a
 `NoAction` row in GPUI Kit's input context, on a Mac through Kit's own Cut binding); a focused terminal hands it on as
 an app shortcut. The prefix is refused while a dialog other than the launcher holds the keyboard and, on the page, while
-the launcher is not free (R-QC80N lists the states). While only a New form waiting for the user holds it back, it brings
-that form back and arms nothing. In the open launcher none of those states stops it, since the sequence only edits that
-draft (`armed.rs`).
+the launcher is busy (R-QC80N). In the busy case the same capture slot takes every key without dispatch until Enter or
+Escape, even if the launcher becomes free. The pill shows why the prefix was refused. While only a New form waiting for
+the user holds it back, it brings that form back and arms nothing. In the open launcher none of those states stops it,
+since the sequence only edits that draft (`armed.rs`).
 
-enforced_by: test:armed_tests.rs::a_text_field_keeps_the_prefix,
+enforced_by: test:dispatch_tests.rs::a_busy_prefix_keeps_the_name_and_terminator_out_of_the_terminal,
+test:armed_tests.rs::a_text_field_keeps_the_prefix,
 test:armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key,
 test:armed_tests.rs::a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence,
 test:armed_tests.rs::the_prefix_brings_back_a_waiting_new_form
@@ -320,7 +322,8 @@ review
 ### R-RQRZR: While armed, every key-down goes to the sequence first
 
 Beyond R-APRGK: While armed, the actions module's key capture slot hands every key-down to the sequence ahead of the
-terminal, the bindings and the physical-key rows (`armed.rs`).
+terminal, the bindings and the physical-key rows (`armed.rs`). For a refused prefix R-HMNHB governs all keys. For an
+accepted prefix:
 
 - Keys that feed the model: a printable character with nothing but Shift held, a Mac accent key's own accent included; a
   bare main-row digit, by physical key, together with the character it prints; the number and ⚡ chords; Space; Tab;

@@ -111,11 +111,11 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-G2CDR: A failed or questioned launch waiting for the user comes back, with its draft and error, through its notice
   or, whenever that action is available, through the same action on the same session (New, Clone, Replace with, Restart
   with); any other of these four opens a fresh form and keeps the waiting one. A quick launch, template pick, sequence
-  prefix or Cmd+J that a waiting New form holds back brings that form back and applies no template. While another launch
-  is busy, a reopened form keeps its YOLO or billed-sandbox confirmation until cancelled or edited. Its launch answers
-  are disabled with Launch's wait message. Cancel works. Once the other launch ends, the answers work again on a fresh
-  press. Nothing launches by itself. The notice names the session of the newest form waiting behind it, when one is
-  known, and says how many more wait.
+  prefix or Cmd+J that only a waiting New form holds back brings that form back and applies no template. While another
+  launch is busy, a reopened form keeps its YOLO or billed-sandbox confirmation until cancelled or edited. Its launch
+  answers are disabled with Launch's wait message. Cancel works. Once the other launch ends, the answers work again on a
+  fresh press. Nothing launches by itself. The notice names the session of the newest form waiting behind it, when one
+  is known, and says how many more wait.
 - R-80E9X: Switching to a session on another host does not change a submitted launch's destination.
 - R-AVZ5E: The acted-on session's progress, actions, terminal attachment and row outcome settle as soon as the reply
   arrives.
@@ -572,10 +572,11 @@ more wait, and updates in place as each form is opened.
 A template shortcut, a template or the Quick launch row picked in the quick switcher, the sequence prefix or Cmd+J used
 on the page while a New form waits brings that form back as New does, whether or not its notice still shows. No template
 is applied, since it would overwrite the draft the error is about. While a launch is busy, a host change is in flight,
-or a dialog or menu is open, a shortcut press still does nothing (R-QC80N, R-BSNBS). Enter on a template, the Quick
-launch row or the New session row in the quick switcher, or on a template in the template list, while a launch is busy
-or a host change is in flight leaves that list open and shows the reason (R-SETXJ). A waiting Clone, Replace with or
-Restart with form does not hold these back.
+or a dialog or menu is open, a shortcut cannot bring that form back (R-QC80N, R-BSNBS). A busy page shows a refusal for
+the sequence prefix and takes the keys through Enter or Escape (R-NJ651). Enter on a template, the Quick launch row or
+the New session row in the quick switcher, or on a template in the template list, while a launch is busy or a host
+change is in flight leaves that list open and shows the reason (R-SETXJ). A waiting Clone, Replace with or Restart with
+form does not hold these back.
 
 Why: a fresh draft for the same session and action would hide the error the user has not seen, and another session's
 form could replace the wrong session.

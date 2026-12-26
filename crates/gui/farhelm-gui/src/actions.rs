@@ -50,9 +50,9 @@
 //!
 //! ## Taking every key for a while: the key capture slot
 //!
-//! The quick-launch sequence (R-HMNHB) takes every key while it is armed, without taking focus: "While a sequence is
-//! armed, typed characters never reach the terminal's program", Escape cancels it rather than closing a layer, and a
-//! key that is not part of the sequence cancels it and still reaches its normal target. Focus cannot move to a
+//! The quick-launch sequence (R-HMNHB) takes every key while it is armed, without taking focus. Escape cancels it
+//! rather than closing a layer. In an accepted sequence, a key that is not part of it cancels it and still reaches its
+//! normal target (R-APRGK). A refused one keeps such keys. Focus cannot move to a
 //! capturing element, so the keystroke interceptor, which sees each key-down before bindings, the physical-key rows and
 //! the focused element, is the place for it. It holds one app-wide slot ([`arm_key_capture`]): while the slot is armed,
 //! every key-down in every window goes to its handler first, held repeats included (the event's `is_held` says which),
@@ -70,8 +70,8 @@
 //! committed text, never as a key-down, and on Wayland a text-input commit of several characters and a dead key
 //! followed by a key it does not compose with are inserted directly. The terminal drops those commits in its input
 //! handler while [`key_capture_armed`] says so, since they never reach the capture slot. A focused text field (the
-//! launcher's, which arms the sequence itself) still accepts them; R-HMNHB's promise covers only the terminal's
-//! program.
+//! launcher's, which arms the sequence itself) still accepts them; R-HMNHB's promise covers the session, not
+//! those fields.
 //!
 //! ## Shortcuts that act once per press
 //!

@@ -902,6 +902,7 @@ fn the_launcher_form_says_apply_and_sits_at_the_bottom(cx: &mut TestAppContext) 
         let view = cx.new(|_| PillView {
             sequence: Sequence::new(Bindings::default()),
             in_launcher: true,
+            refusal: None,
         });
         let pill = Pill {
             view: view.into(),

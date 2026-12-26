@@ -90,8 +90,9 @@ pub(super) fn quick_launch_available(cx: &mut App) -> bool {
 }
 
 /// Whether the press being handled, a quick launch, template pick, sequence prefix or Cmd+J, may go ahead on the page
-/// ([`quick_launch_available`]). On `false` the caller does nothing: the launcher is busy, or a New form waiting for the
-/// user was brought back in place of the press ([`bring_back_waiting_new`], with what the caller must check first).
+/// ([`quick_launch_available`]). The sequence prefix handles a busy page before calling this so it can keep
+/// typing out of the terminal. On `false` the caller stops here. The launcher is busy or a waiting New form came back
+/// ([`bring_back_waiting_new`], with what the caller must check first).
 pub fn quick_launch_or_waiting_new(window: &mut Window, cx: &mut App) -> bool {
     !bring_back_waiting_new(window, cx) && quick_launch_available(cx)
 }
@@ -102,7 +103,7 @@ pub fn quick_launch_or_waiting_new(window: &mut Window, cx: &mut App) -> bool {
 /// dismissed, and a press that did nothing then left the user to guess that opening New was the way out.
 ///
 /// It comes back as New brings it back, and the sidebar returns from its Hosts panel as for any quick launch that shows
-/// New (R-9356G). While New is unavailable ([`new_available`]) nothing comes back, and the press stays without effect.
+/// New (R-9356G). While New is unavailable ([`new_available`]) nothing comes back.
 /// The caller checks first that no dialog or menu holds the keyboard. Never call it while the main view or the session
 /// list is being updated (`session_list::show_sessions`).
 pub(super) fn bring_back_waiting_new(window: &mut Window, cx: &mut App) -> bool {

@@ -97,7 +97,8 @@ terminal-core part.
 
 - R-NJ651: Cmd+X (macOS) or Ctrl+Shift+X (Linux) starts a template sequence, except in a text field outside the launcher
   or with text selected in a launcher field (refusals in detail). It starts from intrinsic defaults outside the launcher
-  and edits the visible draft inside. A waiting New form comes back instead (R-QAPWR).
+  and edits the visible draft inside. A waiting New form alone comes back instead (R-QAPWR). During a launch,
+  preparation or host change the page shows a refusal and takes the keys through Enter or Escape.
 - R-93XYS: In a sequence, the number and ⚡ chords queue templates, as does a bare number key unless it types into a
   word in progress; printable characters build a word that Space queues (list in detail).
 - R-NRR41: Tab queues the full template name when the advisory catalog is available and the word uniquely identifies one
@@ -109,7 +110,8 @@ terminal-core part.
   prefix (Rust Unicode lowercase).
 - R-G97KT: An unknown or ambiguous word refuses the whole sequence, naming it and any candidates; outside the launcher
   New opens with the error.
-- R-HMNHB: While a sequence is armed, typed characters never reach the terminal's program.
+- R-HMNHB: An armed sequence, including a refused one, keeps typing and the ending Enter or Escape out of the session. A
+  refusal never becomes a launch when the busy work finishes.
 - R-KP0KP: Enter applies the queued templates in order and launches like quick launch; inside the launcher it applies to
   the draft without launching.
 - R-KQ634: An unbound key in a sequence opens Templates with a hint at Enter outside the launcher, or shows a refusal
@@ -118,12 +120,13 @@ terminal-core part.
   fixed banner (text in detail).
 - R-BK6BT: Bindings refresh when the prefix starts and Enter uses the names shown in the pill; Enter with nothing queued
   cancels and opens nothing.
-- R-CST41: A non-modal amber pill shows queued chips and the word, takes no focus or pointer input, fades in, and sits
-  centered on the main area (a little lower on the Mac while a session is open) or at its bottom over the launcher.
+- R-CST41: A non-modal amber pill shows queued chips and the word, or why the prefix was refused, takes no focus or
+  pointer input, fades in, and sits centered on the main area (a little lower on the Mac while a session is open) or at
+  its bottom over the launcher.
 - R-RJXBB: While a word is typed, up to five matching names from the current template list show below the pill (exact
   first), follow template changes live, and never decide what Enter launches unless Tab completes one (R-NRR41).
 - R-APRGK: A sequence has no timeout; Escape, a click, a window switch, a dialog or any non-sequence key cancels it
-  (lone modifiers do not).
+  (lone modifiers do not). For a refused prefix see R-HMNHB.
 - R-22S0V: Repeated held keys add nothing to a sequence and never launch again or start one, and the key that ends a
   sequence does nothing more until it is pressed again (exceptions in detail).
 
@@ -445,9 +448,10 @@ Sequences outside the launcher start from intrinsic defaults (R-JAC03). In the l
 normal Cut or text-direction key. In the launcher's own text fields the prefix starts a sequence only when no text is
 selected; with a selection it keeps that normal Cut or text-direction key. A focused terminal counts as the terminal,
 not as a text field, and accepts the prefix; a directly integrated agent's prompt editor is a text field and keeps its
-key. The prefix arms nothing while a dialog other than the launcher holds the keyboard, on the page while a quick launch
-is being prepared, a launch the launcher sent or a host change is under way, or a New form waits for the user, which
-then comes back (R-66PF9), or while Save as template's panel is open (R-B589R).
+key. The prefix arms nothing while a dialog other than the launcher holds the keyboard or while Save as template's panel
+is open (R-B589R). On the page while a quick launch is being prepared, a launch the launcher sent is pending or a host
+change is under way, the pill explains the refusal and keeps the keys through Enter or Escape (R-HMNHB). When only a New
+form waits for the user, the prefix brings it back and arms nothing (R-66PF9).
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_text_field_keeps_the_prefix,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key,
@@ -501,7 +505,11 @@ test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequence_in_the_l
 
 ### R-HMNHB: An armed sequence takes typing
 
+A refusal at the prefix only listens for Enter or Escape. It consumes every other key without editing, cancelling or
+passing it on, even after the launcher becomes free. The usual non-key cancellations still apply (R-APRGK).
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_busy_prefix_keeps_the_name_and_terminator_out_of_the_terminal,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key
 
 ### R-KP0KP: What Enter does
@@ -544,10 +552,11 @@ test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::enter_queues_the_wo
 A non-modal amber status pill shows queued entries as chips and the word in progress. It is centered over the main area;
 while a session is open it sits 9 pixels lower in the Mac window, which in the usual layout puts it at the terminal's
 center (lines above the terminal, such as a long notice or the stale band, leave it a little above the terminal's
-center). Its hint names typing, Tab, Enter and Escape. Neither the pill nor the candidate list takes focus or pointer
-input. Under the launcher the prefix arms the launcher's form of the sequence, whose pill says "apply" and stays at the
-bottom of the main area so it does not cover the launcher. The pill is larger, with a soft amber halo, and never loops.
-It fades in over 200 ms at full size, without scaling, and has no entrance motion under reduced motion.
+center). Its hint names typing, Tab, Enter and Escape. For a refused prefix (R-HMNHB) the pill shows only the reason and
+that Enter or Escape dismisses it. Neither the pill nor the candidate list takes focus or pointer input. Under the
+launcher the prefix arms the launcher's form of the sequence, whose pill says "apply" and stays at the bottom of the
+main area so it does not cover the launcher. The pill is larger, with a soft amber halo, and never loops. It fades in
+over 200 ms at full size, without scaling, and has no entrance motion under reduced motion.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_with_no_session_open_centers_the_pill_on_the_main_area,
@@ -568,9 +577,9 @@ test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::matching_names_are_
 
 ### R-APRGK: What cancels a sequence
 
-Escape cancels and is consumed. A click, switching windows or opening a dialog cancels. Non-sequence keys, including
-arrows, other chords and Shift+Enter, cancel and reach their normal target. Meta, Control and Shift on their own do not
-cancel.
+For a refused prefix R-HMNHB governs the keys. Otherwise Escape cancels and is consumed. A click, switching windows or
+opening a dialog cancels. Non-sequence keys, including arrows, other chords and Shift+Enter, cancel and reach their
+normal target. Meta, Control and Shift on their own do not cancel.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::escape_cancels_and_never_reaches_the_program,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_non_sequence_key_cancels_and_reaches_the_program,
