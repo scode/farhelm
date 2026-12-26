@@ -35,6 +35,8 @@ fn undated_turn(now: u64) -> ActiveTurn {
 /// A command the host first saw at `started_at_ms`.
 fn command(id: &str, title: &str, started_at_ms: Option<u64>) -> Event {
     Event::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
         started_at_ms,
         id: id.into(),
         kind: ToolKind::Execute,
@@ -46,6 +48,8 @@ fn command(id: &str, title: &str, started_at_ms: Option<u64>) -> Event {
 
 fn updated(id: &str, title: Option<&str>) -> Event {
     Event::ToolCallUpdated {
+        diff_totals: None,
+        omitted_parts: 0,
         id: id.into(),
         title: title.map(Into::into),
         locations: None,
@@ -55,6 +59,8 @@ fn updated(id: &str, title: Option<&str>) -> Event {
 
 fn finished(id: &str) -> Event {
     Event::ToolCallFinished {
+        diff_totals: None,
+        omitted_parts: 0,
         finished_at_ms: None,
         id: id.into(),
         outcome: ToolOutcome::Completed,
@@ -405,6 +411,8 @@ fn the_time_follows_the_call_the_line_names(cx: &mut TestAppContext) {
     );
     let renamed = h.line();
     h.send(Event::ToolCallUpdated {
+        diff_totals: None,
+        omitted_parts: 0,
         id: "old".into(),
         title: None,
         locations: None,
