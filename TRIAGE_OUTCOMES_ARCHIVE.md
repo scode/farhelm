@@ -81446,3 +81446,103 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   [#6681](https://github.com/scode/farhelm/pull/6681/changes). The finding stays queued, narrowed to
   where focus goes once a deleted checkout leaves the list and to what a recheck does to the host's total, which this
   decision doesn't cover.
+
+## trailing-manifests-omit-grok-and-delete-consent.md
+
+- Outcome: `fix spec`
+- Assessment: Farhelm's maintainers use a tool that lists the rules to read before a change. It leaves out one rule
+  about resuming old Grok sessions and some about deleting sessions, so a reviewer could miss them. Nothing is wrong in
+  the app. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  farhelm-helm/src/session_list/CONTRACT.md:3-5 lacks harness-grok, sessions-restart and the launch dependency, while
+  R-BW23J is there; spec-for --part harness-grok lists only the app's session_list. hosts/terminal/CONTRACT.md (R-NNGTQ)
+  and service/core/host_handover/CONTRACT.md (R-6EKEX) lack sessions-delete. Correction: hosts/CONTRACT.md no longer
+  holds R-NNGTQ, which moved to hosts/terminal, so its part of the finding has gone. The destructive-consent part is
+  settled by implements_rules, as the finding's own narrowing says. Not verified: Whether spec-for check accepts the
+  added entries was not tried. Bucket: `other`. other is right.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add
+  harness-grok, sessions-restart and the launch dependency to the session list's rule file, and sessions-delete to the
+  terminal and re-adoption ones; then run spec-for check. No code change.
+- Execution: Fixed as decided. Change `lrwyuqrkzror`, bookmark `plan/rules-reach-their-code/01-supervisor-manifests`,
+  [#6691](https://github.com/scode/farhelm/pull/6691/changes).
+
+## trailing-host-launch-manifest-omits-destructive-consent.md
+
+- Outcome: `fix spec`
+- Assessment: Restarting can end a running agent, so its code should lead reviewers to the rules on asking you first.
+  One of those rules is still not linked directly, so a reviewer could overlook it. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. Mostly fixed: 402b93498 (2026-12-13, #5489) added
+  `implements_rules = ["R-9BG71"]` to service/core/host_launch/CONTRACT.md, and `scripts/spec-for` on host_restart.rs
+  now routes to CONTRACT/destructive-consent.md for that rule. Remaining: R-SBZ3E, which also governs this restart code,
+  is not pinned. Bucket: `other`. `other` fits: it affects reviews, not the product.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add R-SBZ3E
+  to the rules the module says it implements. No code change.
+- Execution: Fixed as decided. Change `lrwyuqrkzror`, bookmark `plan/rules-reach-their-code/01-supervisor-manifests`,
+  [#6691](https://github.com/scode/farhelm/pull/6691/changes).
+
+## trailing-service-core-manifest-omits-agent-credentials.md
+
+- Outcome: `fix spec`
+- Assessment: No effect on users today. Someone changing the code that passes agent credentials into a launch is not
+  pointed at the rules about credentials, so a later change could break one unnoticed. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. SHARED/agent-credentials.md:2 does not list the supervisor's
+  service/core among its participants, and service/core/CONTRACT.md:4 does not list the environment credentials part. I
+  ran scripts/spec-for on service/core.rs and neither appears. core.rs passes the credential endpoint into launches
+  (core.rs:16165-16180, 16244, 16340). Bucket: `other`. other is right.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
+  module to the participants and the part to its manifest. No code change.
+- Execution: Fixed as decided. Change `lrwyuqrkzror`, bookmark `plan/rules-reach-their-code/01-supervisor-manifests`,
+  [#6691](https://github.com/scode/farhelm/pull/6691/changes).
+
+## trailing-hosts-terminal-split-omits-depends-and-implements.md
+
+- Outcome: `fix spec`
+- Assessment: Developers and agents ask a lookup tool which rules apply before changing code. For the code that connects
+  to running terminals, the tool leaves out several relevant rule files, so a change could break a promise about running
+  sessions without the author having seen it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. crates/farhelm-supervisor/src/hosts/CONTRACT.md:3 `depends` lacks hosts/terminal although line 4 exports
+  it, and hosts/agent_client.rs (~699-723) implements a trait from it. Running spec-for on agent_client.rs alone does
+  not route hosts/terminal/CONTRACT.md. Running it on terminal_process.rs alone does not route the shared
+  running-sessions file or the delete, restart, session-creation and direct-agent parts. hosts/terminal/CONTRACT.md:4
+  declares a shorter `implements` list, and CONTRACT/SHARED/running-sessions.md:2 does not list hosts/terminal as a
+  participant. Other parents do declare a dependency on the children they export. Not verified: Which exact parts belong
+  in `implements` is a judgment; I checked the routing, not each part's rules against the code. Bucket: `other`. `other`
+  is right: no effect on users.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
+  missing dependency, the missing implemented parts and the shared-file participant to the manifests. Can be done
+  together with trailing-manifests-omit-grok-and-delete-consent.md. No code change.
+- Execution: Fixed as decided. Change `lrwyuqrkzror`, bookmark `plan/rules-reach-their-code/01-supervisor-manifests`,
+  [#6691](https://github.com/scode/farhelm/pull/6691/changes).
+
+## trailing-hosts-terminal-split-breaks-grid-and-agent-kind-routing.md
+
+- Outcome: `fix spec`
+- Assessment: Terminal rules were moved to a new place, but two modules still point at the old one. A reviewer changing
+  how terminals are shown could miss those rules and let a mistake through. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. grid/CONTRACT.md:3 and agent_kind/CONTRACT.md:3 depend on `hosts`, not
+  `hosts/terminal`, yet their code uses the terminal host types (grid_stream.rs:6, 143, 188, 253; agent_screen.rs:65).
+  The queued plan paste-flags-and-proxy-secrets edits the grid manifest only for another field and does not fix this.
+  Bucket: `other`. `other` fits: it affects reviews, not the product.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
+  terminal host module to both dependency lists. No code change.
+- Execution: Fixed as decided. Change `lrwyuqrkzror`, bookmark `plan/rules-reach-their-code/01-supervisor-manifests`,
+  [#6691](https://github.com/scode/farhelm/pull/6691/changes).
