@@ -29,6 +29,9 @@
 //! which forgets the host ([`super::remove`]); on a Tensorlake sandbox or a container, Delete sandbox or Delete
 //! container in Remove's place, which deletes the machine after a question that always asks (the same module). Retry,
 //! Adopt, Settings, Uninstall, Remove and Delete are unavailable while the host has work in flight or a run going on.
+//! While a session launch is in flight anywhere, every command that waits for launches is unavailable too and says so
+//! ([`LaunchHold`]; R-X9EF2): all but Settings, the app's own update check, and Suspend and Resume, which wait only for a
+//! launch on this host.
 //!
 //! [`open_menu`] is the entry point. The Hosts panel's row toggle calls it, and so does the host rail's avatar menu,
 //! with its own anchor and focus handle. The menu and the settings dialog opened from it both name that control
@@ -61,6 +64,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::session;
+use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
 
 #[cfg(test)]
 mod tests;
@@ -149,6 +153,49 @@ pub(super) fn toggle(
         .into_any_element()
 }
 
+/// Whether a session launch is in flight anywhere ([`super::launch_in_flight`]), and what that does to the commands of
+/// a host's menu that wait for one (R-X9EF2). The menu's start and its drawing both ask this, so focus never starts on a
+/// command that is drawn greyed.
+///
+/// It holds back only a command that could otherwise act: one that is greyed for another reason keeps that reason, such
+/// as this machine's Update (R-TSR6T). It is applied to what [`offers`] offers rather than inside it, because the
+/// commands' own checks, which read the same offers, refuse a press during a launch with a line of their own.
+#[derive(Clone, Copy)]
+struct LaunchHold(bool);
+
+impl LaunchHold {
+    fn now(cx: &App) -> Self {
+        LaunchHold(super::launch_in_flight(cx))
+    }
+
+    /// The hold on Update as it is offered: the desktop app's check for its own update touches no host, so no launch
+    /// holds it back.
+    fn on_update(self, update: Update) -> Self {
+        match update {
+            Update::Available | Update::Greyed => self,
+            Update::CheckForRelease => LaunchHold(false),
+        }
+    }
+
+    /// Whether a command that is offered `enabled` can act now.
+    fn allows(self, enabled: bool) -> bool {
+        enabled && !self.0
+    }
+
+    /// `item`, a command offered `enabled`, as the menu draws it: greyed when it cannot act now, and with the launch as
+    /// its hover help and in its accessible name when only the launch stops it. The label and the description stay, so
+    /// a launch that starts or ends under an open menu moves nothing and leaves it open.
+    fn draw(self, item: MenuItem, enabled: bool) -> MenuItem {
+        let item = item.disabled(!self.allows(enabled));
+        if !(enabled && self.0) {
+            return item;
+        }
+        let name = waiting_for_launch(item.label());
+        item.help(HoverHelp::tooltip(LAUNCH_PENDING))
+            .accessible_name(name)
+    }
+}
+
 /// Open host `host`'s actions menu beside `anchor`, the control the user acted on, whose focus handle is `opener`:
 /// the entry point the Hosts panel's row toggle calls, and the host rail's avatar menu too. `mark` is the [`Mark`]
 /// taken in that control's handler.
@@ -161,11 +208,11 @@ pub(super) fn toggle(
 ///
 /// Why not simply the first command: the old menu started on its first command, which was always Retry, available
 /// whenever the host was idle, so it never opened on a greyed command. Here Retry is first too and so is usually where
-/// focus starts; when the host is busy every command but a greyed one may be unavailable, and starting on a greyed
-/// command would put focus where the menu draws no highlight (a greyed item takes none), so the user could not see
-/// where Enter goes. The arrow keys still walk every command, the greyed ones included, as the old menu's did. The
-/// same holds from the other end: Up starts on the last command that can act, which is the destructive group's last
-/// on an idle host.
+/// focus starts; when the host is busy, or a session launch is in flight (R-X9EF2), Retry is greyed, and starting on a
+/// greyed command would put focus where the menu draws no highlight (a greyed item takes none), so the user could not
+/// see where Enter goes. The arrow keys still walk every command, the greyed ones included, as the old menu's did. The
+/// same holds from the other end: Up starts on the last command that can act, which is the destructive group's last on
+/// an idle host.
 ///
 /// Neither key starts on a destructive command unless a harmless one can act too. When none can, the menu starts on its
 /// first command, greyed as it is, whichever key opened it. That is a host that is busy, on which Remove can come to
@@ -195,30 +242,52 @@ pub fn open_menu(
     let uninstall_focus = cx.focus_handle().tab_stop(true);
     let remove_focus = cx.focus_handle().tab_stop(true);
     let delete_focus = cx.focus_handle().tab_stop(true);
-    // Focus starts on the first command that can act. Retry is offered in every phase but an environment's deletion
-    // and can act whenever the host is idle, so that is almost always Retry, where the old menu always opened; Adopt,
-    // which comes next, can act only when Retry can, so it is never where focus starts. While an environment is being
-    // deleted (no Retry), it is the first of Re-run, the live Update and Settings that can act. A greyed command (the
-    // local host's Update, or its Re-run of a failed Update) is never where it starts while a harmless one can act (see
-    // `open_menu`'s docs). When none can (the host is busy), it starts on the first command drawn: Retry, else a
-    // greyed Re-run, Update or Settings. Up walks the same commands from the end, so on an idle host it starts on the
-    // destructive group's last (Remove, or the provider's Delete). Adopt and Suspend or Resume are left out: the one
-    // never starts (above), and the other sits between Retry and Adopt, so Up reaches it only when nothing after it
-    // can act and Down never does. The last three are the destructive ones, marked so in the walk.
+    let hold = LaunchHold::now(cx);
+    // Focus starts on the first command that can act. Retry is offered in every phase but an environment's deletion and
+    // can act whenever the host is idle and no session launch is in flight, so that is almost always Retry, where the
+    // old menu always opened; Adopt, which comes next, can act only when Retry can, so it is never where focus starts.
+    // While an environment is being deleted (no Retry), it is the first of Re-run, the live Update and Settings that
+    // can act. A greyed command (the local host's Update, or its Re-run of a failed Update) is never where it starts
+    // while a harmless one can act (see `open_menu`'s docs). When none can (the host is busy), it starts on the first
+    // command drawn: Retry, else a greyed Re-run, Update or Settings. Up walks the same commands from the end, so on an
+    // idle host it starts on the destructive group's last (Remove, or the provider's Delete). Adopt and Suspend or
+    // Resume are left out: the one never starts (above), and the other sits between Retry and Adopt, so Up reaches it
+    // only when nothing after it can act and Down never does. The last three are the destructive ones, marked so in the
+    // walk: Remove can act while everything before it waits, and then neither key starts on it (`open_menu`'s docs).
+    // During a session launch the held commands count as greyed (`LaunchHold`), so either key starts on Settings, which
+    // waits for no launch, unless the app's own update check comes first.
     let mut walk: Vec<(&FocusHandle, bool, bool)> = [
-        (&retry_focus, offered.retry, false),
         (
-            &rerun_focus,
-            rerun(&view, &offered).map(|(_, enabled)| enabled),
+            &retry_focus,
+            offered.retry.map(|enabled| hold.allows(enabled)),
             false,
         ),
-        (&update_focus, offered.update.map(Update::acts), false),
+        (
+            &rerun_focus,
+            rerun(&view, &offered).map(|(_, enabled)| hold.allows(enabled)),
+            false,
+        ),
+        (
+            &update_focus,
+            offered
+                .update
+                .map(|update| hold.on_update(update).allows(update.acts())),
+            false,
+        ),
         (&settings_focus, Some(offered.settings_enabled), false),
-        (&uninstall_focus, offered.uninstall, true),
-        (&remove_focus, offered.remove, true),
+        (
+            &uninstall_focus,
+            offered.uninstall.map(|enabled| hold.allows(enabled)),
+            true,
+        ),
+        (
+            &remove_focus,
+            offered.remove.map(|enabled| hold.allows(enabled)),
+            true,
+        ),
         (
             &delete_focus,
-            offered.delete.map(|(_, enabled)| enabled),
+            offered.delete.map(|(_, enabled)| hold.allows(enabled)),
             true,
         ),
     ]
@@ -340,11 +409,12 @@ pub(crate) struct HostMenu {
     rerun_focus: FocusHandle,
     /// Re-run uses the displayed operation and host. A keyboard redraw may have installed a later handler.
     rerun_frame: crate::prompt::ActionFrame<(HostView, Rerun, bool), bool>,
-    /// Update's focus handle, where the menu starts when it offers no Retry and the live Update is its first command
-    /// that can act, or is the first command drawn when nothing can.
+    /// Update's focus handle, where the menu starts when it offers no Retry, or Retry waits for a session launch, and
+    /// the live Update is its first command that can act. Also where it starts when nothing can act and this is the
+    /// first command drawn.
     update_focus: FocusHandle,
-    /// Settings' focus handle, where the menu starts when it offers no Retry and Settings is its first command that
-    /// can act, and the last fallback.
+    /// Settings' focus handle, where the menu starts when it offers no Retry, or Retry waits for a session launch, and
+    /// Settings is its first command that can act. The last fallback too.
     settings_focus: FocusHandle,
     /// The destructive group's focus handles (Uninstall, Remove, the provider's Delete), where Up on the closed toggle
     /// starts while a harmless command can act too: on the last of them that is drawn and can act.
@@ -399,6 +469,7 @@ impl Render for HostMenu {
             self.remove_frame.clear();
             return panel;
         };
+        let hold = LaunchHold::now(cx);
         // Retry, first in the old order, in every phase but an environment's deletion.
         let retry = offered.retry.map(|enabled| {
             let (menu, host) = (cx.weak_entity(), self.host);
@@ -410,15 +481,17 @@ impl Render for HostMenu {
             } else {
                 ("Reconnect to this host now", "Try the connection again")
             };
-            MenuItem::new(
-                "host-menu-retry",
-                Icon::Restart,
-                "Retry",
-                HoverHelp::tooltip(help),
-                Role::MenuItem,
+            hold.draw(
+                MenuItem::new(
+                    "host-menu-retry",
+                    Icon::Restart,
+                    "Retry",
+                    HoverHelp::tooltip(help),
+                    Role::MenuItem,
+                ),
+                enabled,
             )
             .description(description)
-            .disabled(!enabled)
             .focus(&self.retry_focus)
             .on_click(move |_, window, cx| {
                 // The mark of this click, taken before the menu closes; a refusal opens only through it.
@@ -460,18 +533,20 @@ impl Render for HostMenu {
                 let shown = HostSentence::new("host-menu-adopt-identity")
                     .text("Accept identity ")
                     .mono(&HostText::identity(reported.as_str()));
-                MenuItem::new(
-                    "host-menu-adopt",
-                    Icon::Adopt,
-                    "Adopt",
-                    HoverHelp::tooltip(format!(
-                        "Accept this host's new ID. This resets its {}.",
-                        phase::adopting_resets(HostKind::of(&view))
-                    )),
-                    Role::MenuItem,
+                hold.draw(
+                    MenuItem::new(
+                        "host-menu-adopt",
+                        Icon::Adopt,
+                        "Adopt",
+                        HoverHelp::tooltip(format!(
+                            "Accept this host's new ID. This resets its {}.",
+                            phase::adopting_resets(HostKind::of(&view))
+                        )),
+                        Role::MenuItem,
+                    ),
+                    enabled,
                 )
                 .description_sentence(shown)
-                .disabled(!enabled)
                 .focus(&self.adopt_focus)
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
@@ -488,15 +563,17 @@ impl Render for HostMenu {
                 let shown = HostSentence::new("host-menu-owner")
                     .text("Managed by helm ")
                     .mono(&HostText::from_host(target.owner_tag.as_str()));
-                MenuItem::new(
-                    "host-menu-take-over",
-                    Icon::Adopt,
-                    "Take over",
-                    HoverHelp::tooltip("Manage this host and its sessions from this Farhelm"),
-                    Role::MenuItem,
+                hold.draw(
+                    MenuItem::new(
+                        "host-menu-take-over",
+                        Icon::Adopt,
+                        "Take over",
+                        HoverHelp::tooltip("Manage this host and its sessions from this Farhelm"),
+                        Role::MenuItem,
+                    ),
+                    offered.retry == Some(true),
                 )
                 .description_sentence(shown)
-                .disabled(offered.retry != Some(true))
                 .focus(&self.adopt_focus)
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
@@ -516,9 +593,9 @@ impl Render for HostMenu {
                 },
                 Rerun::Update => (false, None),
             };
-            let frame = self
-                .rerun_frame
-                .capture((view.clone(), which, asks), enabled, window);
+            let frame =
+                self.rerun_frame
+                    .capture((view.clone(), which, asks), hold.allows(enabled), window);
             let help = match which {
                 Rerun::Setup => "Try setting up this host again",
                 Rerun::Update => "Re-run: try this host's failed update again",
@@ -542,7 +619,7 @@ impl Render for HostMenu {
                 ),
                 None => item.description(which.description()),
             };
-            item.disabled(!enabled)
+            hold.draw(item, enabled)
                 .focus(&self.rerun_focus)
                 .on_click(move |_, window, cx| {
                     let Some((drawn, which, asks)) = frame.shown() else {
@@ -572,38 +649,41 @@ impl Render for HostMenu {
         }
         let update = offered.update.map(|offered| {
             let (menu, host, address) = (cx.weak_entity(), self.host, self.address.clone());
-            MenuItem::new(
-                "host-menu-update",
-                Icon::Update,
-                "Update",
-                HoverHelp::tooltip(offered.help(THIS_PLATFORM)),
-                Role::MenuItem,
-            )
-            .description(offered.description(THIS_PLATFORM))
-            .disabled(!offered.acts())
-            .focus(&self.update_focus)
-            .on_click(move |_, window, cx| {
-                match offered {
-                    Update::Available => {
-                        // As Re-run's: the mark of this click, before the menu closes. Not checked again here: a press
-                        // that meets work on the host's key sends nothing and says so under the row, and the helm
-                        // refuses an Update of a host whose run started meanwhile.
-                        let mark = Mark::take(cx);
-                        close(&menu, window, cx);
-                        if still_at(host, address.as_deref(), "Update", cx) {
-                            super::update::start(host, mark, window, cx);
+            hold.on_update(offered)
+                .draw(
+                    MenuItem::new(
+                        "host-menu-update",
+                        Icon::Update,
+                        "Update",
+                        HoverHelp::tooltip(offered.help(THIS_PLATFORM)),
+                        Role::MenuItem,
+                    ),
+                    offered.acts(),
+                )
+                .description(offered.description(THIS_PLATFORM))
+                .focus(&self.update_focus)
+                .on_click(move |_, window, cx| {
+                    match offered {
+                        Update::Available => {
+                            // As Re-run's: the mark of this click, before the menu closes. Not checked again here: a
+                            // press that meets work on the host's key sends nothing and says so under the row, and the
+                            // helm refuses an Update of a host whose run started meanwhile.
+                            let mark = Mark::take(cx);
+                            close(&menu, window, cx);
+                            if still_at(host, address.as_deref(), "Update", cx) {
+                                super::update::start(host, mark, window, cx);
+                            }
                         }
+                        // The app's own check: its progress and outcome show beside the version readout, so the menu
+                        // only closes. The updater runs one check at a time, so a press during one joins it.
+                        Update::CheckForRelease => {
+                            close(&menu, window, cx);
+                            crate::desktop::updates::check_now(cx);
+                        }
+                        // Never reached: the greyed item takes no click. Nothing to do if it were.
+                        Update::Greyed => {}
                     }
-                    // The app's own check: its progress and outcome show beside the version readout, so the menu only
-                    // closes. The updater runs one check at a time, so a press during one joins it.
-                    Update::CheckForRelease => {
-                        close(&menu, window, cx);
-                        crate::desktop::updates::check_now(cx);
-                    }
-                    // Never reached: the greyed item takes no click. Nothing to do if it were.
-                    Update::Greyed => {}
-                }
-            })
+                })
         });
         let (menu, host, opener) = (cx.weak_entity(), self.host, self.opener.clone());
         let (description, help) = settings_words(HostKind::of(&view));
@@ -624,24 +704,26 @@ impl Render for HostMenu {
             close(&menu, window, cx);
             let _ = super::settings::open_settings(host, &opener, &mark, window, cx);
         });
-        // Remove where the offers say, unavailable while the host is busy; the old menu's last command, in its
-        // destructive group behind a separator.
+        // Remove where the offers say, unavailable while the host is busy or a launch holds it back; the old menu's
+        // last command, in its destructive group behind a separator.
         let remove = offered.remove.map(|enabled| {
             let menu = cx.weak_entity();
             let asks = super::remove::asks_first(cx);
-            let frame = self
-                .remove_frame
-                .capture((view.clone(), asks), enabled, window);
-            MenuItem::new(
-                "host-menu-remove",
-                Icon::Trash,
-                "Remove",
-                HoverHelp::tooltip(super::remove::REMOVE_HELP),
-                Role::MenuItem,
+            let frame =
+                self.remove_frame
+                    .capture((view.clone(), asks), hold.allows(enabled), window);
+            hold.draw(
+                MenuItem::new(
+                    "host-menu-remove",
+                    Icon::Trash,
+                    "Remove",
+                    HoverHelp::tooltip(super::remove::REMOVE_HELP),
+                    Role::MenuItem,
+                ),
+                enabled,
             )
             .description("Forget this host")
             .danger()
-            .disabled(!enabled)
             .focus(&self.remove_focus)
             .on_click(move |_, window, cx| {
                 let Some((drawn, asks)) = frame.shown() else {
@@ -664,16 +746,18 @@ impl Render for HostMenu {
         let delete = offered.delete.map(|(provider, enabled)| {
             let (menu, host) = (cx.weak_entity(), self.host);
             let words = ProviderUi(provider);
-            MenuItem::new(
-                "host-menu-delete",
-                Icon::Trash,
-                words.host_delete_label(),
-                HoverHelp::tooltip(words.host_delete_help()),
-                Role::MenuItem,
+            hold.draw(
+                MenuItem::new(
+                    "host-menu-delete",
+                    Icon::Trash,
+                    words.host_delete_label(),
+                    HoverHelp::tooltip(words.host_delete_help()),
+                    Role::MenuItem,
+                ),
+                enabled,
             )
             .description(words.host_delete_help())
             .danger()
-            .disabled(!enabled)
             .focus(&self.delete_focus)
             .on_click(move |_, window, cx| {
                 // As Remove's: the mark of this click, before the menu closes and returns focus where it was before.
@@ -685,16 +769,18 @@ impl Render for HostMenu {
         // Uninstall where the offers say, before Remove in the destructive group, as the old menu ordered them.
         let uninstall = offered.uninstall.map(|enabled| {
             let (menu, host) = (cx.weak_entity(), self.host);
-            MenuItem::new(
-                "host-menu-uninstall",
-                Icon::Uninstall,
-                "Uninstall",
-                HoverHelp::tooltip(super::uninstall::UNINSTALL_HELP),
-                Role::MenuItem,
+            hold.draw(
+                MenuItem::new(
+                    "host-menu-uninstall",
+                    Icon::Uninstall,
+                    "Uninstall",
+                    HoverHelp::tooltip(super::uninstall::UNINSTALL_HELP),
+                    Role::MenuItem,
+                ),
+                enabled,
             )
             .description("Remove Farhelm from this host, keeping its data")
             .danger()
-            .disabled(!enabled)
             .focus(&self.uninstall_focus)
             .on_click(move |_, window, cx| {
                 // As Update's: the mark of this click, before the menu closes; the confirmation and a refusal open

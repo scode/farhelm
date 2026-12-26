@@ -93,8 +93,10 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-0762X: Launches and host-registry changes exclude each other; Suspend and Resume are not host-registry changes.
 - R-ETMN8: The window disables and refuses Suspend, Resume and Stop and suspend on a host its pending launcher
   submission targets or is waking. Plain Replace and Restart do not block them.
-- R-X9EF2: Launches on other hosts that the launcher does not send (an agent's, a plain Replace or Restart), and host
-  changes elsewhere, proceed during a pending launch; same-host launches follow availability and the lifecycle lock.
+- R-X9EF2: Launches on other hosts that the launcher does not send (an agent's, a plain Replace or Restart), and Suspend
+  and Resume elsewhere, proceed during a pending launch; host-registry changes (R-0762X), a host's Retry and Take over,
+  and its reconnecting settings saves (R-9XYC5) wait for every launch this window sent, on any host (a plain Replace or
+  Restart included, an agent's not); same-host launches follow availability and the lifecycle lock.
 - R-04C7G: Required confirmations remain modal until the launch is submitted.
 - R-1ZYR9: A failed launch or follow-up question restores the same launcher and draft if the user has not moved on;
   otherwise a notice offers it.
@@ -439,8 +441,7 @@ test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_form_c
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::launch_waits_for_a_host_change,
 test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::host_changes_wait_for_the_whole_environment_create,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_during_a_launch_and_refuses_launches_while_it_runs,
-test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::a_launch_that_starts_under_the_question_refuses_the_confirmed_uninstall_in_a_dialog,
-review
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::open_uninstall_dialogs_wait_for_a_launch_that_starts, review
 
 ### R-ETMN8: Suspend and Resume wait for the launch on their host
 
@@ -455,11 +456,28 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_launch
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_launch_holds_its_hosts_stop_and_suspend_answer,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_does_not_hold_suspend, review
 
-### R-X9EF2: Other hosts proceed
+### R-X9EF2: What proceeds and what waits during a pending launch
 
 The launcher itself sends one launch at a time, whatever the host (R-S5F31).
 
+While a launch this window sent is pending (R-XTSRJ), these host controls are disabled and say to wait for that launch:
+the host menu's Retry, Adopt, Take over, Re-run, Uninstall, Remove or Delete, and a remote host's Update; Update and
+Update all in Hosts and in the attention list, and its Always update; **Sign in** where it would retry the connection;
+Remove in a refusal dialog; and the confirming answer of an open uninstall question. Other host controls whose work
+waits for launches, such as Add in Add host, the answers of an open setup or removal question and the reconnecting
+settings saves, stay available and give the reason when pressed. The desktop app's check for its own update stays
+available (R-TSR6T). A control that is unavailable for another reason keeps that reason.
+
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_does_not_hold_suspend,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::commands_that_wait_for_a_launch_are_greyed_and_say_so,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::an_open_menu_follows_a_launch_that_starts_and_ends,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::commands_greyed_for_another_reason_do_not_blame_the_launch,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::the_apps_own_update_check_waits_for_no_launch,
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::open_uninstall_dialogs_wait_for_a_launch_that_starts,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::sign_in_waits_for_a_launch_only_while_no_question_is_open,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::update_actions_wait_visibly_while_a_launch_is_in_flight,
+test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::update_all_with_nothing_to_update_does_not_blame_the_launch,
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::an_enter_meant_for_the_greyed_remove_does_not_remove_the_host,
 review
 
 ### R-04C7G: Confirmations stay modal until submission

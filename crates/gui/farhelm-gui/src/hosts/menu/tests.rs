@@ -2,8 +2,8 @@
 //! machine, what its greyed Update does (nothing) and what that Update does in the installed desktop app (asks the
 //! app's updater to check), the header of a host that reports no build, Settings and Remove
 //! waiting for the host's own work, which hosts offer Remove, where focus goes, also when Down or Up on the closed
-//! toggle opens the menu, an open menu following its row through what the helm pushes until its host goes, and an open
-//! menu closing when its commands change and for no other change.
+//! toggle opens the menu, an open menu following its row through what the helm pushes until its host goes, an open
+//! menu closing when its commands change and for no other change, and which commands wait for a session launch.
 //!
 //! The panel runs over the helm client's fake, most tests with the reference screens' three hosts (the local host as
 //! 1, `build-box` as 2, `gpu-1` as 3), and the menu is opened by clicking a row's toggle. Every step ends in one of
@@ -35,6 +35,8 @@ use crate::hosts::tests::{
 use crate::layers;
 use crate::operations::{Command, OpKey, Work};
 use crate::session;
+use crate::session_list::host_rail::tests::hover_help;
+use crate::session_list::menu::LAUNCH_PENDING;
 use crate::test_support::{self, any_open, bounds, center, click, focused_id, frame, keys};
 
 /// Both the menu and hover help must agree with the controls the
@@ -1075,6 +1077,202 @@ fn update_and_rerun_start_nothing_once_the_host_is_at_another_address(cx: &mut T
         node(&frame(cx), "hosts-address-changed").is_none(),
         "the Update that started took the line away"
     );
+}
+
+// ---- During a session launch ----------------------------------------------------------------------------------------
+
+/// The accessible name of the command `name` while a launch holds it back.
+fn waiting(name: &str) -> String {
+    format!("{name} unavailable: wait for the pending launch to finish")
+}
+
+/// Whether the item drawn under `id` takes a click.
+fn takes_clicks(cx: &mut VisualTestContext, id: &str) -> bool {
+    node(&frame(cx), id)
+        .unwrap_or_else(|| panic!("{id} is drawn"))
+        .flags
+        .click
+}
+
+/// R-X9EF2, R-0762X: a host command that changes the registry, or drops a connection a launch may be using, waits for
+/// every launch. The menu used to offer it all the same, and the refusal was a line at the top of Hosts, which a user in
+/// the host rail's menu never sees. Greyed, it says why where the user is, in its help and, for a screen reader, in its
+/// name.
+///
+/// Specified: with a launch in flight, each of Retry, Adopt, Take over, Re-run, Update, Uninstall, Remove and Delete is
+/// greyed on the hosts that offer it, is named "<command> unavailable: wait for the pending launch to finish" and has
+/// "Wait for the pending launch to finish" as its help; a click on it sends nothing and leaves the menu open. The menu
+/// starts on Settings, which opens, whether a click opened it or Up on its toggle, which otherwise starts on the
+/// destructive commands at the menu's end.
+#[gpui::test]
+fn commands_that_wait_for_a_launch_are_greyed_and_say_so(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::HostStateView;
+    let mut listed = reference_hosts();
+    listed[2].state = HostStateView::IdentityMismatch {
+        recorded: "id-recorded".into(),
+        reported: "id-reported".into(),
+    };
+    listed.push(host(4, "tensorlake", connected()));
+    listed.push(aliased(
+        host(
+            5,
+            "ssh",
+            HostStateView::OwnedElsewhere {
+                suspending_observed_at: None,
+                host_identity: "installation-1".into(),
+                owner: farhelm_proto::HelmOwnerRefusal {
+                    tag: "cd34".into(),
+                    owner_revision: "owner-1".into(),
+                    connected: true,
+                    last_connected_at: 42,
+                },
+            },
+        ),
+        "owned",
+        "dev@owned",
+    ));
+    let failed = run(2, ProvisioningOperation::Add, RunStatus::Failed);
+    let (mut helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed), progress(&[failed])]);
+    cx.simulate_resize(size(px(1600.), px(1400.)));
+    test_support::settle(cx);
+    start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+
+    let mut seen = std::collections::BTreeSet::new();
+    for (toggle, commands) in [
+        (
+            "host-menu-toggle-2",
+            &[
+                ("host-menu-retry", "Retry"),
+                ("host-menu-rerun", "Re-run"),
+                ("host-menu-update", "Update"),
+                ("host-menu-uninstall", "Uninstall"),
+                ("host-menu-remove", "Remove"),
+            ][..],
+        ),
+        ("host-menu-toggle-3", &[("host-menu-adopt", "Adopt")][..]),
+        (
+            "host-menu-toggle-4",
+            &[("host-menu-delete", "Delete sandbox")][..],
+        ),
+        (
+            "host-menu-toggle-5",
+            &[("host-menu-take-over", "Take over")][..],
+        ),
+    ] {
+        click(cx, toggle);
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("host-menu-settings"),
+            "{toggle}: the menu starts on the command that waits for nothing"
+        );
+        for &(id, name) in commands {
+            assert!(!takes_clicks(cx, id), "{id} is greyed");
+            assert_eq!(label(&frame(cx), id), waiting(name));
+            assert_eq!(hover_help(cx, id).as_deref(), Some(LAUNCH_PENDING), "{id}");
+            click(cx, id);
+            assert!(helm.commands().is_empty(), "{id} sent nothing");
+            assert!(any_open(cx), "{id} left the menu open");
+            seen.insert(id);
+        }
+        keys(cx, "escape");
+        assert_eq!(focused_id(cx).as_deref(), Some(toggle), "the premise");
+        keys(cx, "up");
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("host-menu-settings"),
+            "{toggle}: Up passes the greyed commands at the end"
+        );
+        keys(cx, "escape");
+    }
+    assert_eq!(seen.len(), 8, "every command that waits was checked");
+
+    click(cx, "host-menu-toggle-2");
+    click(cx, "host-menu-settings");
+    assert!(
+        node(&frame(cx), "host-settings-edit-destination").is_some(),
+        "Settings opened during the launch"
+    );
+}
+
+/// R-2805S: only a change of the commands closes a host's menu, and a launch that starts or ends changes none of them,
+/// so it must leave an open menu alone. The menu has to follow the launch while it is open, or it would offer a command
+/// that is refused, or keep one greyed that works again.
+///
+/// Specified: with `build-box`'s menu open, a launch that starts greys Update and one that ends brings it back, with
+/// every command where it was. Update then sends its request.
+#[gpui::test]
+fn an_open_menu_follows_a_launch_that_starts_and_ends(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_hosts(cx);
+    click(cx, "host-menu-toggle-2");
+    let places = |cx: &mut VisualTestContext| -> Vec<_> {
+        frame(cx)
+            .iter()
+            .filter(|node| node.role == Some(Role::MenuItem))
+            .map(|node| (node.element_id.clone(), node.bounds))
+            .collect()
+    };
+    let before = places(cx);
+    assert!(takes_clicks(cx, "host-menu-update"), "the premise");
+
+    let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    assert_eq!(places(cx), before);
+    assert_eq!(label(&frame(cx), "host-menu-update"), waiting("Update"));
+
+    helm.reply(launch, 201, Some(serde_json::json!({})));
+    test_support::settle(cx);
+    assert_eq!(places(cx), before);
+    assert_eq!(label(&frame(cx), "host-menu-update"), "Update");
+    test_support::show_next_frame(cx);
+    click(cx, "host-menu-update");
+    let _ = test_support::one_command(&mut helm, Method::Post, "/api/hosts/2/update");
+}
+
+/// R-TSR6T, R-X9EF2: this machine is never updated from the menu, so a launch ending would not bring its Update back,
+/// and blaming the launch would have the user wait for nothing.
+///
+/// Specified: with a launch in flight and this machine's own Update failed, its greyed Update and Re-run keep their
+/// names and their help, while its Retry names the launch.
+#[gpui::test]
+fn commands_greyed_for_another_reason_do_not_blame_the_launch(cx: &mut TestAppContext) {
+    let failed = run(1, ProvisioningOperation::Update, RunStatus::Failed);
+    let (mut helm, _, cx) = open_panel(cx, vec![hosts(&reference_hosts()), progress(&[failed])]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    test_support::settle(cx);
+    start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    click(cx, "host-menu-toggle-1");
+    assert_eq!(label(&frame(cx), "host-menu-retry"), waiting("Retry"));
+    for (id, name) in [
+        ("host-menu-update", "Update"),
+        ("host-menu-rerun", "Re-run"),
+    ] {
+        assert!(!takes_clicks(cx, id), "the premise: {id} is greyed");
+        assert_eq!(label(&frame(cx), id), name);
+        let help = hover_help(cx, id).expect("a greyed command has help");
+        assert_ne!(help, LAUNCH_PENDING, "{id}");
+    }
+}
+
+/// R-TSR6T: in the installed desktop app, this machine's Update is the app's own check for a newer release. It touches no
+/// host, so no launch holds it back.
+///
+/// Specified: with a launch in flight, this machine's menu starts on Update, which a screen reader hears as "Update", and
+/// Enter asks the updater for one check.
+#[gpui::test]
+fn the_apps_own_update_check_waits_for_no_launch(cx: &mut TestAppContext) {
+    use crate::desktop::updates::fake::{Feed, Seen, fake_host};
+    let (mut helm, cx) = open_hosts(cx);
+    let (feed, seen) = (
+        std::rc::Rc::new(Feed::default()),
+        std::rc::Rc::new(Seen::default()),
+    );
+    cx.update(|_, cx| crate::desktop::updates::keep(Some(fake_host(&feed, &seen, false)), cx));
+    start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    click(cx, "host-menu-toggle-1");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-update"));
+    assert_eq!(label(&frame(cx), "host-menu-update"), "Update");
+    keys(cx, "enter");
+    assert_eq!(seen.checks.get(), 1, "the updater was asked to check once");
+    assert!(helm.commands().is_empty(), "the helm was sent nothing");
 }
 
 // ---- The menu in the real main view --------------------------------------------------------------------------------

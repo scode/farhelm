@@ -18,14 +18,17 @@ use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::{Urgency, hover, urgency};
+use crate::focus::Mark;
 use crate::host_text::tests::SPOOFING_CORPUS;
 use crate::hosts::LAUNCH_IN_FLIGHT;
 use crate::hosts::tests::{
     aliased, connected_with, host, hosts, open_panel_in_column, progress, reference_hosts, run,
-    skew, skew_managed_elsewhere,
+    skew, skew_managed_elsewhere, start_work,
 };
 use crate::operations::{Command, OpKey, Work};
 use crate::session;
+use crate::session_list::host_rail::tests::hover_help;
+use crate::session_list::menu::LAUNCH_PENDING;
 use crate::test_support::{
     any_open, click, focused_id, frame, keys, label, meta, one_command, settle,
 };
@@ -405,11 +408,12 @@ fn a_refused_confirmation_shows_under_the_row_only(cx: &mut TestAppContext) {
 /// The migration's rule (2026-11-14): a host change and a session launch exclude each other, each side refusing its own
 /// action with a reason while the other's work is in flight, and a launch there means the launcher's New or Clone or a
 /// session's Restart or Replace. Remove host, setup and Re-run say so once on the Hosts panel's line, and Update does
-/// too. Specified: with a launch in flight, the menu's Update sends nothing, opens no row, and the panel's line says
-/// "Update build-box: not started, …"; Update all sends nothing either and the line says "Update all: not started, …"
-/// once, with no row opened; with `build-box`'s Update failed meanwhile, the menu's Re-run sends nothing and the line
-/// says "Re-run build-box: not started, …", as a setup's Re-run does; once the launch has settled, the Re-run goes out
-/// and the line goes.
+/// too. The controls are greyed during a launch, so only a press on a frame drawn before it gets this far, and the test
+/// calls the commands themselves. Specified: with a launch in flight, the menu's Update sends nothing, opens no row, and
+/// the panel's line says "Update build-box: not started, …"; Update all sends nothing either and the line says "Update
+/// all: not started, …" once, with no row opened; with `build-box`'s Update failed meanwhile, the menu's Re-run sends
+/// nothing and the line says "Re-run build-box: not started, …", as a setup's Re-run does; once the launch has settled,
+/// the menu's Re-run goes out and the line goes.
 #[gpui::test]
 fn a_launch_in_flight_refuses_the_update_before_sending(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, vec![hosts(&reference_hosts()), progress(&[])]);
@@ -427,8 +431,8 @@ fn a_launch_in_flight_refuses_the_update_before_sending(cx: &mut TestAppContext)
     let sent = helm.commands();
     assert_eq!(sent.len(), 1, "the premise: a launch is in flight");
     let launch = sent[0].id;
-    click(cx, "host-menu-toggle-2");
-    click(cx, "host-menu-update");
+    cx.update(|window, cx| super::start(2, Mark::take(cx), window, cx));
+    settle(cx);
     assert_eq!(helm.commands(), [], "no Update was sent");
     assert_eq!(
         label(cx, "hosts-update-not-started"),
@@ -436,7 +440,8 @@ fn a_launch_in_flight_refuses_the_update_before_sending(cx: &mut TestAppContext)
     );
     assert_eq!(label(cx, "host-error-2"), None, "nothing under the row");
 
-    click(cx, "hosts-update-all");
+    cx.update(|window, cx| super::start_all(&[1, 2, 3], Mark::take(cx), window, cx));
+    settle(cx);
     assert_eq!(helm.commands(), [], "Update all sent nothing");
     assert_eq!(
         label(cx, "hosts-update-not-started"),
@@ -449,8 +454,8 @@ fn a_launch_in_flight_refuses_the_update_before_sending(cx: &mut TestAppContext)
     // A failed Update's Re-run names the press the user made, as a setup's Re-run does.
     push_run(&mut helm, &update_run(RunStatus::Failed));
     settle(cx);
-    click(cx, "host-menu-toggle-2");
-    click(cx, "host-menu-rerun");
+    cx.update(|window, cx| super::rerun(2, Mark::take(cx), window, cx));
+    settle(cx);
     assert_eq!(helm.commands(), [], "the Re-run sent nothing");
     assert_eq!(
         label(cx, "hosts-update-not-started"),
@@ -524,6 +529,62 @@ fn the_inline_update_shows_on_an_older_remote_host_and_starts_the_update(cx: &mu
     assert_eq!(label(cx, "host-update-2"), None, "progress replaces it");
     assert_eq!(label(cx, "host-status-2").as_deref(), Some("Updating…"));
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
+}
+
+/// R-B6TC1, R-X9EF2: an Update waits for a session launch, and a button that looked ready would only say so after the
+/// press, on a line at the top of Hosts. A dimmed button can't show a screen reader why, so its name says it.
+///
+/// Specified: with a launch in flight, `build-box`'s inline Update and Update all stay, named "… unavailable: wait for
+/// the pending launch to finish", with "Wait for the pending launch to finish" as their hover help. Both keep focus, so
+/// the keyboard still reaches the reason, and a click on either, or Enter, sends nothing and leaves no line on the
+/// panel. When the launch ends, both have their own names again and the
+/// inline Update sends its request. With no host to update, Update all doesn't blame the launch.
+#[gpui::test]
+fn the_inline_update_and_update_all_wait_for_a_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, vec![hosts(&mixed_hosts())]);
+    let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    for (id, name) in [
+        ("host-update-2", "Update host build-box"),
+        ("hosts-update-all", "Update all"),
+    ] {
+        assert_eq!(
+            label(cx, id),
+            Some(format!(
+                "{name} unavailable: wait for the pending launch to finish"
+            ))
+        );
+        assert_eq!(hover_help(cx, id).as_deref(), Some(LAUNCH_PENDING), "{id}");
+        click(cx, id);
+        assert_eq!(focused_id(cx).as_deref(), Some(id), "{id} keeps focus");
+        keys(cx, "enter");
+        assert_eq!(helm.commands(), [], "{id}");
+        assert_eq!(label(cx, "hosts-update-not-started"), None, "{id}");
+    }
+
+    helm.reply(launch, 201, Some(json!({})));
+    settle(cx);
+    assert_eq!(label(cx, "hosts-update-all").as_deref(), Some("Update all"));
+    assert_eq!(
+        label(cx, "host-update-2").as_deref(),
+        Some("Update host build-box")
+    );
+    click(cx, "host-update-2");
+    one_command(&mut helm, Method::Post, "/api/hosts/2/update");
+}
+
+/// The other half of [`the_inline_update_and_update_all_wait_for_a_launch`]: a control that is unavailable for another
+/// reason keeps that reason (R-X9EF2). Specified: with only the helm's own machine listed and a launch in flight, Update
+/// all is named "Update all" and keeps its own hover help.
+#[gpui::test]
+fn update_all_with_nothing_to_update_does_not_blame_the_launch(cx: &mut TestAppContext) {
+    let local = reference_hosts().remove(0);
+    let (mut helm, cx) = panel(cx, vec![hosts(&[local])]);
+    start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    assert_eq!(label(cx, "hosts-update-all").as_deref(), Some("Update all"));
+    assert_eq!(
+        hover_help(cx, "hosts-update-all").as_deref(),
+        Some("Update every remote host with an available update")
+    );
 }
 
 /// The button's urgency is its color (amber optional, red required) and its hover says why, naming both builds, so a

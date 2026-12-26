@@ -35,11 +35,11 @@
 //!   the Hosts panel once the registry stops listing the host. A refused confirmation or a failed run of that uninstall
 //!   withdraws what was owed, so a host that later leaves the list some other way never shows it ([`follow`]), and a
 //!   refusal that arrives after an agent or the command line removed the host takes back the notice its leaving showed.
-//! - **During a launch.** Like every host registry change here, Uninstall and its confirmation refuse to start while a
-//!   session launch is in flight ([`super::launch_in_flight`]). The menu's Uninstall says why on the
-//!   Hosts panel's line ([`super::LAUNCH_IN_FLIGHT`]). A confirmed one opens the refusal dialog with the same reason,
-//!   because its question has already closed as if the uninstall went ahead (a launch can start while the question is
-//!   open); the line says it only where the dialog can't open.
+//! - **During a launch.** Like every host registry change here, Uninstall and its confirmation wait for a session launch
+//!   in flight ([`super::launch_in_flight`]): the menu's item and the question's Uninstall are unavailable and name the
+//!   launch (R-X9EF2). A press on a frame drawn before the launch sends nothing. The menu has closed by then, so its
+//!   Uninstall says "Uninstall <name>: not started, …" on the Hosts panel's line. The question stays open and shows its
+//!   Uninstall greyed, so a launch that starts under it never drops a confirmed uninstall.
 //!
 //! What a notice owes and shows lives in an app global tagged with the operation store's entity id, as the panel's
 //! other lines do, so a reset forgets it, as the old app's reload did. A global rather than a field of the panel because
@@ -73,6 +73,7 @@ use crate::layers::{LayerId, Subject};
 use crate::operations::{self, Command, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Question};
 use crate::session;
+use crate::session_list::menu::LAUNCH_PENDING;
 use crate::theme::{self, metrics};
 
 /// The old uninstall dialog's width (`.host-uninstall-dialog`), the Add host dialog's.
@@ -320,7 +321,8 @@ fn confirm(plan: Plan, mark: &Mark, window: &mut Window, cx: &mut App) -> Option
         "Uninstall",
         HoverHelp::tooltip("Remove Farhelm from this host as shown above"),
         Tier::Danger,
-    );
+    )
+    .disabled_while(|cx| super::launch_in_flight(cx).then_some(LAUNCH_PENDING));
     let question = Question::new(title, uninstall, plan)
         .summary(summary)
         .cancel_answer(Answer::new(
@@ -363,16 +365,12 @@ pub(crate) fn confirm_for_golden(view: HostView, mark: &Mark, window: &mut Windo
 /// Send `plan`'s confirmation under its host's key, with `mark` the Uninstall answer's, after owing the host its
 /// removal notice. A refusal withdraws the notice and opens the refusal dialog through `mark` (or stays under the row
 /// once the user has moved on); an accepted one needs nothing more here, since the run is already pushed and
-/// [`follow`] shows the notice once the host is gone. While a session launch is in flight it sends nothing and says so
-/// in the same dialog, or on the Hosts panel's line where that can't open.
+/// [`follow`] shows the notice once the host is gone. Sends nothing while a session launch is in flight.
 fn submit(plan: Plan, mark: Mark, window: &mut Window, cx: &mut App) {
-    // The launch can have started while the question was open.
+    // The question's Uninstall already refuses a press during a launch and stays open (`confirm`), so this holds only
+    // if that ever changes: a launch and a host's removal must never overlap (R-0762X).
     if super::launch_in_flight(cx) {
-        let reason = HostText::from_host(format!("Uninstall {}", super::LAUNCH_IN_FLIGHT));
-        let refusal = refusal::Refusal::own(ACTION, &plan.view, reason);
-        if refusal::open(refusal, &mark, window, cx).is_none() {
-            refuse_during_launch(&plan.view, cx);
-        }
+        refuse_during_launch(&plan.view, cx);
         return;
     }
     let Some(operations) = session::current_operations(cx) else {

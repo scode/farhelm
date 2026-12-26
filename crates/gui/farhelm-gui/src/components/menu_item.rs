@@ -16,7 +16,8 @@
 //! - **Disabled is still focusable.** The old menus marked a busy item `aria-disabled` rather than disabling it,
 //!   because a browser cannot focus a disabled control and a menu whose only item went busy under the user's focus
 //!   would have nowhere for its keys to go. This item does the same: drawn at half opacity with no fill, still a tab
-//!   stop, and activation does nothing.
+//!   stop, and activation does nothing. Nothing about it tells a screen reader that it is unavailable, so an item
+//!   whose reason is only in its hover help says so in its name ([`MenuItem::accessible_name`]).
 //! - **Help.** Its tooltip sits beside the menu panel when there is room, keeping the other choices visible. The visible description
 //!   line is its accessible description, as the old item's `aria-describedby` made it. R-4J7VJ lets an item that shows
 //!   a description go without hover text; the component layer has no form of [`HoverHelp`] that stands for a visible
@@ -76,6 +77,8 @@ pub struct MenuItem {
     /// A choice's own mark, drawn after the icon's slot ([`MenuItem::mark`]).
     mark: Option<Icon>,
     label: SharedString,
+    /// The accessible name, when it is not the label ([`MenuItem::accessible_name`]).
+    accessible_name: Option<SharedString>,
     /// The label drawn part by part, when it holds a host's value ([`MenuItem::drawn_label`]).
     drawn_label: Option<HostSentence>,
     description: Option<Line>,
@@ -135,6 +138,7 @@ impl MenuItem {
             icon: Some(icon),
             mark: None,
             label: label.into(),
+            accessible_name: None,
             drawn_label: None,
             description: None,
             suffix: None,
@@ -202,6 +206,26 @@ impl MenuItem {
     pub(crate) fn drawn_label(mut self, sentence: HostSentence) -> Self {
         self.drawn_label = Some(sentence);
         self
+    }
+
+    /// The accessible name, when the visible label alone would leave something out, as [`super::Button`]'s: a command
+    /// held back for now is named with the reason, which its hover help shows only to the eye. The drawn label stays,
+    /// and so does the part a menu compares to tell its commands apart ([`MenuFace`]), so naming an item differently
+    /// while the menu is open neither moves it nor closes the menu.
+    pub(crate) fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {
+        self.accessible_name = Some(name.into());
+        self
+    }
+
+    /// Show `help` instead of the help the item was made with.
+    pub(crate) fn help(mut self, help: HoverHelp) -> Self {
+        self.help = help.beside_menu();
+        self
+    }
+
+    /// The visible label.
+    pub(crate) fn label(&self) -> &str {
+        &self.label
     }
 
     /// Draw `mark` between the icon's slot and the label, in the icon's ink: a select's option that carries a mark of
@@ -374,7 +398,7 @@ impl RenderOnce for MenuItem {
             // Tests find a control by its id; this records nothing outside test builds.
             .debug_selector(|| self.id.to_string())
             .role(self.role)
-            .aria_label(self.label.clone())
+            .aria_label(self.accessible_name.unwrap_or_else(|| self.label.clone()))
             .when_some(self.shortcut, |item, keys| item.aria_keyshortcuts(keys))
             .flex()
             .flex_row()

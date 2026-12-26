@@ -596,14 +596,25 @@ fn a_reset_during_the_wait_leaves_nothing_behind(cx: &mut TestAppContext) {
 /// R-0762X: "Launches and host-registry changes exclude each other." An environment create's
 /// operation key clears on the 202 while the launch goes on for minutes, so the launcher's busy state is what holds the
 /// host registry's side back. Specified: after the 202, while the run runs, Add host's submission sends no probe and
-/// says why, a host's Update sends nothing, and host2's Remove sends no removal; once the run ends, a launch no longer
-/// counts as in flight.
+/// says why, a host's Update sends nothing, host2's Remove sends no removal, and host2's menu names the launch as what
+/// its Retry waits for (R-X9EF2); once the run ends, a launch no longer counts as in flight.
 #[gpui::test]
 fn host_changes_wait_for_the_whole_environment_create(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx);
     let create = launch_container(&mut helm, cx);
     accept(&mut helm, cx, &create);
     assert!(cx.update(|_, cx| crate::hosts::launch_in_flight(cx)));
+
+    // A right press on the avatar opens the host's menu.
+    let avatar = test_support::center(cx, "host-rail-host-2");
+    cx.simulate_mouse_down(avatar, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.simulate_mouse_up(avatar, gpui::MouseButton::Right, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        test_support::label(cx, "host-menu-retry").as_deref(),
+        Some("Retry unavailable: wait for the pending launch to finish")
+    );
+    keys(cx, "escape");
 
     cx.update(|window, cx| {
         let opener = cx.focus_handle();

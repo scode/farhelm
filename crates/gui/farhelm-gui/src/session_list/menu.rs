@@ -172,7 +172,7 @@ use crate::actions::{DELETE_SESSION_SHORTCUT_NAME, RENAME_SESSION_SHORTCUT_NAME}
 use crate::assets::Icon;
 use crate::components::{
     HoverHelp, IconButton, MenuFace, MenuHeader, MenuItem, MenuStart, Role, Tier, home_end_keys,
-    menu_separator, submenu, toggle_arrow_keys,
+    menu_separator, submenu, toggle_arrow_keys, unavailable_name,
 };
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
@@ -905,9 +905,16 @@ pub(crate) fn launcher_wait(cx: &mut App) -> Option<&'static str> {
 }
 
 /// [`launcher_wait`]'s words while a launch is pending (the launcher holds one launch at a time). The old app had none:
-/// it never greyed these triggers, and its launcher refused a second opening silently. The Hosts attention list's
-/// Update, Update all and Always update say the same while a session launch is in flight (`super::attention`).
+/// it never greyed these triggers, and its launcher refused a second opening silently. The host commands that wait
+/// for every launch say the same while one is in flight, in the Hosts attention list (`super::attention`), a host's menu
+/// and the rest of Hosts (`crate::hosts`).
 pub(crate) const LAUNCH_PENDING: &str = "Wait for the pending launch to finish";
+
+/// The accessible name of a host command held back while a session launch is in flight, `label` with [`LAUNCH_PENDING`]
+/// ([`unavailable_name`]): "Update all unavailable: wait for the pending launch to finish".
+pub(crate) fn waiting_for_launch(label: &str) -> String {
+    unavailable_name(label, LAUNCH_PENDING)
+}
 
 /// Refuse `key`'s `work` (a Restart or a Replace about to be sent) while a host change is in flight, and say why on
 /// the session: the reason goes in the operation store's slot for the key, which the row, its menu and the header draw
