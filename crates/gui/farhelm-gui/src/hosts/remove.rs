@@ -32,8 +32,8 @@
 //! - **A removal that carries on.** The helm answers within its reply bound, and one still running then gets a 504 that
 //!   says so ([`CARRIES_ON`]). Nothing was refused, so the question closes (R-TRBNN) and no refusal dialog opens. A
 //!   machine being deleted shows that on its row, from the pushed hosts list, and the record is dropped as for Suspend
-//!   and Resume. An SSH host has no such state to show, so its row keeps the helm's words, whether or not the removal
-//!   asked, with the same window notice.
+//!   and Resume (see R-3575J for a late failure). An SSH host has no such state to show, so its row keeps the helm's
+//!   words, whether or not the removal asked, with the same window notice.
 //! - **A container host in use.** The helm refuses to remove a host that containers or recipe images need, and marks
 //!   that refusal. It shows like any other, and [`super::forget`] then asks the helm whether the host can be forgotten
 //!   with them, which can open **Forget this host** over this question (R-S6JK2).
