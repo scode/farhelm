@@ -85,26 +85,26 @@
 //! size passed to [`TextInput::line_text_size`]. Leave room in the gutter on the left for Kit's XSmall padding.
 //! The editor extends that far into the gutter so its first character lines up with the end of the gutter.
 //!
-//! Two keys belong to the composer's owner rather than to Kit: Escape with nothing in the box
-//! ([`TextInput::on_escape_when_empty`]), and Ctrl+C with nothing selected ([`TextInput::on_interrupt`]), the
+//! Two keys belong to the composer's owner rather than to Kit: Escape, whatever the box holds
+//! ([`TextInput::on_escape`]), and Ctrl+C with nothing selected ([`TextInput::on_interrupt`]), the
 //! terminal's interrupt key, which an agent's composer turns into cancelling the turn. Both are caught on their way
 //! down to the field. Escape is Kit's `Escape` action, whose handler would otherwise only propagate it. Ctrl+C is taken
 //! by its key-down. On Linux Kit binds it to Copy, which with nothing selected lets the key go on to the key listeners
 //! and with a selection copies and keeps it. The action itself is no sign of Ctrl+C: Ctrl+Insert and the Edit menu's
 //! Copy end in it too, and neither may interrupt anything.
 //!
-//! Ctrl+C with nothing selected is always taken. An empty field's Escape is taken only when the owner's handler claims
-//! the key: one that leaves it unclaimed (an idle agent, with nothing queued and no turn to stop) lets the key go on as
-//! Kit's own handler would, so it still closes a tooltip or puts focus help away (R-X7RG1, R-MJM9P), as it does from a
-//! field with text in it.
+//! Ctrl+C with nothing selected is always taken. Escape is taken only when the owner's handler claims the key: one that
+//! leaves it unclaimed (an idle agent, with nothing queued and nothing to stop) lets the key go on as Kit's own handler
+//! would, so it still closes a tooltip or puts focus help away (R-X7RG1, R-MJM9P). Text an input method is still
+//! composing keeps Escape for that input method, so the owner isn't asked then.
 //!
-//! Each runs its owner's handler once per press. GPUI dispatches a binding's action again on every auto-repeat of a
-//! held key, and both keys act on what the previous press left: a held Escape would take back one queued prompt per
-//! repeat and then cancel the turn, and a held Ctrl+C would clear the draft and then interrupt. So a held repeat of
-//! either is taken and dropped, never passed on to the field or anything behind it. Escape is Kit's action, which
-//! carries no event, so the focus coordinator says whether the key behind it is held ([`crate::focus::key_held`]);
-//! Ctrl+C's key-down says so itself. Copying with a selection, and Escape with text in the field, keep every repeat, as
-//! Kit has them.
+//! Each has to act once per press. GPUI dispatches a binding's action again on every auto-repeat of a held key, and
+//! both keys act on what the previous press left: a held Escape would take back one queued prompt per repeat and then
+//! stop the turn, and a held Ctrl+C would clear the draft and then interrupt. A held Ctrl+C is taken and dropped here,
+//! by what its key-down says. Escape's handler is asked about repeats too, since only the owner knows when one may go
+//! on (to close an open command menu). It must claim the others and do nothing. Escape is Kit's action, which carries
+//! no event, so the focus coordinator says whether the key behind it is held ([`crate::focus::key_held`]). Copying with
+//! a selection keeps every repeat, as Kit has it.
 //!
 //! A composer's owner can take two more things from Kit. Up and Down ([`TextInput::on_vertical_if`]), each only when it
 //! says so: the owner answers whether it took the arrow (an agent's composer walks its prompt history from the first
@@ -1228,8 +1228,8 @@ pub struct TextInput {
     /// What the sequence prefix does in this field with nothing selected, and by which platform's rule, if anything
     /// ([`TextInput::on_unselected_prefix`]).
     on_unselected_prefix: Option<(Platform, PrefixHandler)>,
-    /// What Escape does in this field while it is empty, if anything ([`TextInput::on_escape_when_empty`]).
-    on_escape_when_empty: Option<EscapeHandler>,
+    /// What Escape does in this field, if its owner wants the key ([`TextInput::on_escape`]).
+    on_escape: Option<EscapeHandler>,
     /// What Ctrl+C does in this field with nothing selected, if anything ([`TextInput::on_interrupt`]).
     on_interrupt: Option<PrefixHandler>,
 }
@@ -1261,8 +1261,8 @@ fn focus_editor_on_press(editor: &FocusHandle, window: &mut Window, cx: &mut App
 /// ([`TextInput::on_unselected_prefix`]), and the composer's interrupt ([`TextInput::on_interrupt`]).
 type PrefixHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// What an empty field offers Escape to, which answers whether it did something with the key
-/// ([`TextInput::on_escape_when_empty`]).
+/// What a field offers Escape to, whatever it holds. It answers whether the key is its own, even if it did nothing with
+/// it ([`TextInput::on_escape`]).
 type EscapeHandler = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 /// What a field hands Up and Down to ([`TextInput::on_vertical`]).
@@ -1366,7 +1366,7 @@ impl TextInput {
             embedded: false,
             invalid: false,
             on_unselected_prefix: None,
-            on_escape_when_empty: None,
+            on_escape: None,
             on_interrupt: None,
         }
     }
@@ -1469,17 +1469,17 @@ impl TextInput {
         self
     }
 
-    /// Offer Escape to `handler` when it is pressed while the field holds no text (the module docs, "The composer"): a
-    /// press it claims by answering `true` stops there (even one it acts on by doing nothing, such as a stale take-back),
-    /// and one it answers `false` for goes on as if nothing had looked, as Escape with text in the field does. For a
-    /// composer whose empty Escape takes back or cancels what its owner is doing (an agent's queued prompt or turn), and
-    /// should leave the key to the window when there is nothing to take back. Once per press: a held repeat is stopped
-    /// without running it.
-    pub(crate) fn on_escape_when_empty(
+    /// Offer Escape to `handler`, whatever text the field holds (the module docs, "The composer"): a press it claims by
+    /// answering `true` stops there (even one it acts on by doing nothing, such as a stale take-back), and one it
+    /// answers `false` for goes on as if nothing had looked. For a composer whose Escape takes back or stops what its
+    /// owner is doing (an agent's queued prompt or turn), and should leave the key to the window when there is nothing
+    /// to stop. It runs for a held repeat too, which it has to tell apart ([`crate::focus::key_held`]). An input method
+    /// composing in the field keeps the key.
+    pub(crate) fn on_escape(
         mut self,
         handler: impl Fn(&mut Window, &mut App) -> bool + 'static,
     ) -> Self {
-        self.on_escape_when_empty = Some(Rc::new(handler));
+        self.on_escape = Some(Rc::new(handler));
         self
     }
 
@@ -1740,16 +1740,13 @@ impl RenderOnce for TextInput {
             }
             None => wrapper,
         };
-        // The composer's two keys (the module docs, "The composer"), caught on their way down to the field. A held
-        // repeat is taken and dropped: each one runs the owner's handler only on a fresh press. A fresh Escape the
-        // owner does not claim is left to go on, so the window's Dismiss still sees it (R-X7RG1, R-MJM9P).
-        let wrapper = match self.on_escape_when_empty {
+        // The composer's two keys (the module docs, "The composer"), caught on their way down to the field. An Escape
+        // the owner does not claim is left to go on, so the window's Dismiss still sees it (R-X7RG1, R-MJM9P).
+        let wrapper = match self.on_escape {
             Some(handler) => {
                 let state = self.state.clone();
                 wrapper.capture_action(move |_: &input::Escape, window, cx| {
-                    if state.text(cx).is_empty()
-                        && (crate::focus::key_held(cx) || handler(window, cx))
-                    {
+                    if !state.is_composing(window, cx) && handler(window, cx) {
                         cx.stop_propagation();
                     }
                 })

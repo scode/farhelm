@@ -34,17 +34,18 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   unfinished tool call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`), and gone
   while a ready agent is idle (R-0STE1). A rounded elbow, green once the agent is ready, joins the draft to the settings
   on the editor's top edge (R-QHC43), and the caret is a steady green block (detail). The activity line's spinner moves
-  while the agent works or a prompt is on its way to an idle agent, and a steady mark stands in while a request or a
-  form waits (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn folds
-  into one initially closed work-group row; inside an open work group, consecutive successful reads and searches fold
-  together. Manual folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after a
-  group loses its first members, except that a reattach closes a thought again, and work that holds only such thoughts,
-  when it can't tell which one the user opened (detail). A turn starts without a divider. On a normal end, when the turn
-  duration is known, a single uncut work group settles to `Worked for <compact duration>` and split or cut-start work
-  shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a plain reply with
-  no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a quiet
-  `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right after
-  it. Other endings and a lost connection say what happened.
+  while the agent works or is stopping, or a prompt is on its way to an idle agent, and a steady mark stands in while
+  the line says that a request or a form waits, once a turn runs on after a stop, and while a setting change or `/clear`
+  goes unanswered (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn
+  folds into one initially closed work-group row; inside an open work group, consecutive successful reads and searches
+  fold together. Manual folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after
+  a group loses its first members, except that a reattach closes a thought again, and work that holds only such
+  thoughts, when it can't tell which one the user opened (detail). A turn starts without a divider. On a normal end,
+  when the turn duration is known, a single uncut work group settles to `Worked for <compact duration>` and split or
+  cut-start work shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a
+  plain reply with no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a
+  quiet `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right
+  after it. Other endings and a lost connection say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
@@ -69,12 +70,13 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options (details
   the agent puts only in its private fields are not shown; accepted, detail); keys and clicks act only on the shown
   request and option on the current connection after a 400 ms guard measured from an uncovered, visible presentation in
-  an active window, requiring fresh keypresses and ignoring the second and later clicks of a double-click (`Alt+1/2/3`
-  with a draft; guard reset, visibility and empty-editor rules in detail). The bar is dimmed and its line of answer keys
-  is blank while it takes no answer, except that the line says why while an approval card holds it back (detail). An
-  answer key consumed by dictation (R-6VHWT) neither answers nor selects an option. A permission request comes before
-  any form that waits, and submitting, declining or cancelling a form waits for the same guard and ignores later clicks
-  of a double-click (R-YC4WY).
+  an active window, except that Escape's stop, which can only refuse, acts on the request shown without it (R-ATSYP),
+  though between turns not while an approval card waits, and they require fresh keypresses and ignore the second and
+  later clicks of a double-click (`Alt+1/2/3` with a draft; guard reset, visibility and empty-editor rules in detail).
+  The bar is dimmed and its line of answer keys is blank while it takes no answer, except that the line says why while
+  an approval card holds it back (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor selects an
+  option. A permission request comes before any form that waits, and submitting, declining or cancelling a form waits
+  for the same guard and ignores later clicks of a double-click (R-YC4WY).
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and gets the user's answer, a decline or a cancel. It opens
   by itself only the first time it is in view, uncovered, while focus is in an empty editor that has been left alone for
@@ -86,12 +88,13 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-ATSYP: Prompts typed in a connected session go straight to the host's single prompt queue and are sent in order once
   the agent is ready or the turn ends (surviving session switches, app restarts, disconnects, and supervisor restarts),
   except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed while ready and
-  working at once, in order, ending its open turn there (exception in detail); `Esc` in an empty editor retracts the
-  newest queued prompt back into the editor (ignoring a stale press if it already started) or cancels the running turn
-  when nothing is queued, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in `/clear` discards
-  waiting prompts atomically on the host as described in R-QHC43. These key actions apply only to presses and repeats
-  that dictation has not consumed under R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says why, and
-  neither Escape nor Ctrl+C stops the turn.
+  working at once, in order, ending its open turn there (exception in detail); `Esc` takes back the newest queued prompt
+  shown (into the editor, or, if the editor holds anything, its text, if any, into the prompt history), and with none,
+  or with a newer prompt of the user's own still on its way, stops the agent, whatever the editor holds and also while a
+  form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in `/clear` discards waiting
+  prompts atomically on the host as described in R-QHC43. These key actions apply only to presses and repeats that
+  dictation has not consumed under R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says why, Escape
+  puts an open form away before it does anything else, and Ctrl+C doesn't stop the turn.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -248,10 +251,13 @@ a block caret.
 The activity line sits outside the transcript, directly above the recording status, the permission request or form, the
 warnings, the draft's chips, the prompt strip (R-QHC43) and the editor. While a ready agent is idle it is not shown and
 takes no room (R-0STE1). The transcript gives up that room when the line comes and gets it back when it goes, so the
-draft stays where it is. The pane has no other status header or turn clock. For a ready agent a pending permission
+draft stays where it is. The pane has no other status header or turn clock. Once the user has asked to stop the open
+turn, the line says so ahead of everything else, and after ten seconds that the turn is still running and that Restart
+ends it, or Stop where Restart isn't offered (R-3XDE5) (R-ATSYP). Otherwise, for a ready agent a pending permission
 request comes first, whether or not a turn is open, and then a waiting form (R-YC4WY). With an open turn the line then
 shows what the harness reports: the latest known unfinished tool action, then thinking if that is the current activity,
-and otherwise `Working` alone.
+and otherwise `Working` alone. With no open turn it shows a prompt on its way to the agent (below), and then a setting
+change or `/clear` unanswered for a second.
 
 The turn's elapsed time comes right after the status, where the user already looks for the spinner: `Working (1m 5s)`,
 then `Working (1m 5s) · run cargo test` or `Working (1m 5s) · Thinking`. When it is unknown the action follows `Working`
@@ -267,12 +273,15 @@ the tool action and its time make way for it.
 
 A prompt submitted to an idle agent shows `Sending`, with no elapsed time, from the next frame until its turn starts, a
 permission request arrives, the host queues or refuses it, or the agent or the connection stops (lost agent output can
-end it early, R-F20D9). The spinner keeps moving through quiet stretches. A steady mark replaces it while a request or a
-form waits. The spinner stands still under reduced motion (R-XNP4W) and while the window is unfocused or hidden
-(R-4WW0S), and goes when the turn ends or the connection drops. Farhelm generates no summaries and carries no claim of
-current activity across missing output (R-F20D9).
+end it early, R-F20D9). The spinner keeps moving through quiet stretches. It also moves while the agent is stopping. A
+steady mark replaces it while the line says that a request or a form waits, or that a turn still runs after a stop, and
+while it shows an unanswered setting change or `/clear`. The spinner stands still under reduced motion (R-XNP4W) and
+while the window is unfocused or hidden (R-4WW0S), and goes when the turn ends or the connection drops. Farhelm
+generates no summaries and carries no claim of current activity across missing output (R-F20D9).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does_not_stop_says_so_and_names_the_way_out,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_change_shows_and_can_be_given_up_after_a_second,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_short_conversation_stays_on_the_prompt_through_resizes,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_elbow_stays_at_the_drafts_first_line,
@@ -396,12 +405,13 @@ An agent takes a while to start: a managed checkout may be cloned or updated fir
 its protocol session. The activity line says where that stands. It reads `Connecting…` until the desktop app has the
 session's transcript, `Not connected` once the connection has stopped and only the user can restart it, if anyone can
 (an ended, failed or lost agent keeps its own words), `◐ Starting…` in amber while the agent sets up, and a red line
-when its setup failed. A ready agent is idle when no turn is running, no permission request or form waits and no prompt
-is on its way to it (`Sending`, R-P2FZ3). Then there is no activity line and no gap where it was, before and after turns
-alike. The elbow between the prompt strip and the draft says that the agent is ready (R-P2FZ3): it is dim until then and
-green from then on. Assistive technology still reads the status as `Ready` (R-R6TZG). The move from starting to ready is
-the visible transition: `◐ Starting…` goes and the elbow lights up. When a launch prompt's turn already runs at that
-move, the activity line shows that turn instead. After a Restart the new run starts again from `◐ Starting…`.
+when its setup failed. A ready agent is idle when no turn is running, no permission request or form waits, no prompt is
+on its way to it (`Sending`, R-P2FZ3), and no setting change or `/clear` has gone unanswered for a second (R-ATSYP).
+Then there is no activity line and no gap where it was, before and after turns alike. The elbow between the prompt strip
+and the draft says that the agent is ready (R-P2FZ3): it is dim until then and green from then on. Assistive technology
+still reads the status as `Ready` (R-R6TZG). The move from starting to ready is the visible transition: `◐ Starting…`
+goes and the elbow lights up. When a launch prompt's turn already runs at that move, the activity line shows that turn
+instead. After a Restart the new run starts again from `◐ Starting…`.
 
 A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
 same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no
@@ -411,6 +421,7 @@ a failed start, when its protocol stream ends or Farhelm gives up on the session
 the activity line reads `Ended` whatever its startup did.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_change_shows_and_can_be_given_up_after_a_second,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_and_elbow_show_the_agent_starting_then_ready,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_is_gone_before_and_after_a_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::a_form_that_waits_between_turns_is_not_idle,
@@ -432,15 +443,17 @@ its private protocol fields (`rawInput` or `_meta`), and not in the title, paths
 on the bar says so (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-2G0T3).
 
 Keys and clicks apply only to the displayed request and option on the same connection. An ambiguous or stale choice does
-nothing. The 400 ms guard applies to both keys and clicks. Neither the guard nor the check that an option has been shown
-in full starts while the ask bar is covered (by a reconnect card, an inert dimmed surface, an open agent approval card,
-or a focus-taking dialog, menu or popover), while the window is inactive, or while the surface is hidden behind another
-tab or parked out of view. Returning to an uncovered, active view restarts the guard and requires each option to be
-shown again, while keeping the highlighted option for an unchanged request. The guard also starts again when the request
-is presented on a new connection or a new request, changed action, changed details or changed or reordered answers
-appear. A permission request's guard starts again when the prompt editor empties too, however it does, so a quick second
-Enter after sending a message doesn't approve what the message was about. What the user types meanwhile goes to the
-editor. Otherwise an unchanged uncovered redraw in an active window leaves the guard alone.
+nothing. The 400 ms guard applies to both keys and clicks. Escape's stop refuses the request shown without it (R-ATSYP),
+but with no turn open it does nothing while an agent approval card waits (R-WSGMQ). Neither the guard nor the check that
+an option has been shown in full starts while the ask bar is covered (by a reconnect card, an inert dimmed surface, an
+open agent approval card, or a focus-taking dialog, menu or popover), while the window is inactive, or while the surface
+is hidden behind another tab or parked out of view. Returning to an uncovered, active view restarts the guard and
+requires each option to be shown again, while keeping the highlighted option for an unchanged request. The guard also
+starts again when the request is presented on a new connection or a new request, changed action, changed details or
+changed or reordered answers appear. A permission request's guard starts again when the prompt editor empties too,
+however it does, so a quick second Enter after sending a message doesn't approve what the message was about. What the
+user types meanwhile goes to the editor. Otherwise an unchanged uncovered redraw in an active window leaves the guard
+alone.
 
 While the request takes neither keys nor clicks, the 400 ms guard included, its buttons are dimmed and the line naming
 the answer keys is blank, its room kept. This goes by the request as a whole: an option scrolled partly out of view, or
@@ -466,6 +479,8 @@ Back and Skip fast). For a form the guard also starts again when its review come
 alone.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_leaves_a_request_that_was_not_on_screen_yet,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_leaves_a_request_behind_an_approval_card,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_takes_the_place_of_an_open_form,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_restarts_the_forms_guard,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,
@@ -549,7 +564,7 @@ and keep what was entered. The draft comes back with its attachments, cursor and
 
 Up and Down move the highlight. Space, a number from 1 to 9 or a click picks, and picking sends nothing. Enter goes on
 to the next question, or submits a form that is one screen. In a text field, digits and letters are text. Escape leaves
-the text field first and puts the form away next, and never stops the turn.
+the text field first and puts the form away next. A further press is the editor's (R-ATSYP).
 
 One field, or one choice and one optional text, make a single screen with one Submit. When both hold an answer, it says
 `Both answers will be sent`. Any other form shows one field at a time, with named steps, Back and Next, Skip for an
@@ -628,31 +643,39 @@ note (R-A70GF). Which agents take a prompt mid-turn, and when such a prompt stil
 (Antigravity (Farhelm): R-7SXR6); a prompt waits while the agent starts and while a question is waiting, whatever its
 harness part says.
 
-With the editor empty (no text, no attachments and no upload under way), Escape retracts the newest queued prompt shown,
-if it is still the newest shown when pressed and still queued when the host gets the request; its text and attachments
-come back in the editor, and a `/command` comes back as the prompt it was, not as a command to run or a menu to open. It
-comes back into the editor only while the editor is still empty (no text, no attachments, no upload under way):
-otherwise what the user started is neither overwritten nor joined, and the prompt is named beside it and its text, if it
-has any, kept in the prompt history (Up), with a note saying how many attached files to add again. A press whose prompt
-already went to the agent does nothing and never cancels the turn, and so does a press while the newest prompt shown is
-still on its way to the host's queue (sent while the agent could not take it at once). A prompt the host refuses comes
-back the same way at once. When no prompt is shown queued or on its way to the queue, Escape with no text in the editor
-cancels the running turn, attachments or not, and can interrupt a turn even before it appears. Holding `Esc` or Ctrl+C
-in the editor acts once: each prompt taken back, draft cleared or turn cancelled needs a press of its own, while copying
-and typing keep their repeats.
+Escape retracts the newest queued prompt shown, if it is still the newest shown when pressed and still queued when the
+host gets the request; its text and attachments come back in the editor, and a `/command` comes back as the prompt it
+was, not as a command to run or a menu to open. It comes back into the editor only while the editor is empty (no text,
+no attachments, no upload under way): otherwise what the user started is neither overwritten nor joined, and the prompt
+is named beside it and its text, if it has any, kept in the prompt history (Up), with a note saying how many attached
+files to add again. A press whose prompt already went to the agent does nothing and never cancels the turn. A prompt the
+host refuses comes back the same way at once. When no prompt is shown queued, or a newer one of the user's own is still
+on its way, Escape stops the agent: the turn of that prompt first, otherwise the turn shown, and never a later one. A
+second press while the same prompt still shows as on its way goes on to what else is shown. If that prompt waits by
+then, the press does nothing, and the next one takes it back. With no turn it refuses the permission request shown, or
+gives up on a setting change or a `/clear` that the app shows as unanswered. The draft stays as it is throughout.
+Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn cancelled needs a press
+of its own, while copying and typing keep their repeats.
 
 The built-in `/clear` discards on the host alone (R-QHC43). It never recalls a prompt already taken for delivery, and
 later prompts follow whichever conversation it leaves. If a send predating the command appears neither sent nor held on
 reattach, the app names it as uncertain without putting it back in the editor.
 
 While a form waits (R-YC4WY), open or put away, Enter keeps the draft and says to answer the question first. `/clear`
-still goes out (R-QHC43). Prompts the host already holds stay held, and Escape in an empty editor takes back the newest
-of them as usual. With none to take back it does nothing, and Ctrl+C only clears the draft's text. Stopping the turn
-would withdraw the question, so while a form waits only the Stop turn button does it. A permission request that waits
-alone changes none of this.
+still goes out (R-QHC43). Prompts the host already holds stay held. Escape puts an open form away, then takes back what
+is queued, then stops the turn, which withdraws the question. Ctrl+C clears the draft's text and otherwise does nothing.
+A permission request that waits alone changes none of this.
 
-enforced_by:
-test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form,
+After a stop the activity line says that the agent is stopping, and once the same turn has run ten seconds more, that it
+has not stopped and that Restart ends it, or Stop where Restart isn't offered (R-3XDE5).
+
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_idle_over_a_typed_draft,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_idle_during_an_upload,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::ctrl_c_stops_only_turns,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does_not_stop_says_so_and_names_the_way_out,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_change_shows_and_can_be_given_up_after_a_second,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::escape_stops_a_turn_that_waits_on_a_form_and_ctrl_c_never_does,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::clear_goes_out_past_a_waiting_form_and_a_prompt_does_not,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
@@ -669,15 +692,15 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_takes_back_only_the_newest_prompt_on_screen,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_over_a_prompt_still_on_its_way_does_nothing,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_with_chips_or_an_upload_and_nothing_queued_still_cancels,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_names_a_prompt_on_its_way_and_then_takes_it_back,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_idle_over_a_chip,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retracted_prompt_returns_with_its_attachments,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retraction_meets_a_draft_typed_meanwhile,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retraction_with_files_meeting_a_draft_says_to_attach_them_again,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_prompt_comes_back_once_a_later_one_settles,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_dropped_refusal_holds_escape_back_but_not_ctrl_c,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_dropped_refusal_holds_no_stop_back,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_prompt_comes_back_at_once,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_the_count_to_the_host,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,

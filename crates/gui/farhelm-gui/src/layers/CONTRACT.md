@@ -178,7 +178,7 @@ bell, the host rail's notices panel, status sounds).
   that a control drawn without help loses it (detail).
 - R-AXZPT: Hover help also shows when the keyboard moves focus onto a control, after the same delay.
 - R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands (except an Escape taken by
-  active dictation or a direct-agent prompt editor, R-X7RG1).
+  active dictation or by a direct-agent prompt editor or its form's buttons, R-X7RG1).
 - R-42WBP: Pointer and focus share one tooltip and the latest call wins.
 - R-GXHZE: Focus and hover help use the same placement; keyboard help uses the control's own stop.
 - R-8JZA6: Every keyboard focus landing shows help; a quiet landing (ring without help) is not built (known gap).
@@ -271,11 +271,10 @@ R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape unless dictation co
 Exceptions: while a mode the product says captures the keyboard (the quick-launch sequence) is armed, or while the
 topmost layer's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Nor does an Escape that finds
 focus outside a layer that keeps Tab inside it: it only brings focus back (R-XBPQ5). Escape also passes over the
-pointer-through popover (R-G5V54). A direct-agent prompt editor with no text keeps every Escape aimed at a prompt it
-shows waiting, whether the press takes it back, is held back by chips or an upload, or finds it gone or not yet the
-host's (a stale press), every Escape that sends or arms an interrupt, and every held repeat, so such a press neither
-closes a tooltip nor puts focus help away; only an idle press, with nothing queued shown or waiting and no turn to
-interrupt, goes on (R-DBDAA).
+pointer-through popover (R-G5V54). A direct-agent prompt editor, whatever it holds, keeps every Escape that takes back a
+prompt, stops something, puts a form away or finds its target gone (a stale press), and every held repeat of one, so
+such a press neither closes a tooltip nor puts focus help away; only an idle press, with nothing shown that a stop would
+end, goes on (R-DBDAA). `Answer →`, `Minimize` and `Stop turn` on its activity line do the same.
 
 A direct agent's form (R-YC4WY) is no layer. With focus in it, Escape is its own once no focus-taking layer is open and
 no dictation is active: out of its text field first, then the form is put away. While an input method composes in that
@@ -283,8 +282,9 @@ field, the form keeps the press and does nothing with it, since the input method
 by itself, the editor's Escape puts the form away and goes no further.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_works_from_the_buttons_beside_a_forms_line,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_input_method_in_the_form_keeps_its_keys,
-test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::escape_stops_a_turn_that_waits_on_a_form_and_ctrl_c_never_does,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::escape_closes_a_menu_over_a_dialog_and_leaves_the_dialog,
@@ -825,7 +825,7 @@ test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::keyboard_focus_s
 
 Escape with no layer open, or a press, puts focus help away until focus next lands on a control, the same one included.
 With a layer open, Escape goes to the layer instead. An Escape taken by active dictation or by a direct-agent prompt
-editor (R-X7RG1, R-DBDAA) leaves focus help up.
+editor or those buttons (R-X7RG1, R-DBDAA) leaves focus help up.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::focus_help_goes_with_focus_and_escape_keeps_it_down_until_focus_moves,

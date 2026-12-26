@@ -390,10 +390,10 @@ The shortcuts the product says ignore repeat list their actions in one place in 
 where every other binding is.
 
 The list is for actions that ignore repeat wherever their binding wins. A key that ignores repeat for one owner and only
-in some states (a directly integrated agent's composer: Escape in an empty editor, Ctrl+C with nothing selected,
-R-DBDAA) is checked in that owner's hook instead, because listing Kit's action would drop its repeats in every text
-field (R-QG05J). An action that arrives without its key event asks `focus::key_held` (R-7H6BW), which reports the latest
-key-down recorded before any binding (R-WDPFA), until a click; a key-down listener reads `is_held` directly.
+in some states (a directly integrated agent's composer: Escape in the editor, Ctrl+C with nothing selected, R-DBDAA) is
+checked in that owner's hook instead, because listing Kit's action would drop its repeats in every text field (R-QG05J).
+An action that arrives without its key event asks `focus::key_held` (R-7H6BW), which reports the latest key-down
+recorded before any binding (R-WDPFA), until a click; a key-down listener reads `is_held` directly.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_runs_once_and_again_after_a_release

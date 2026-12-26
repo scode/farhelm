@@ -7473,8 +7473,8 @@ fn escape_waits_for_a_parked_surface_to_be_shown_again(cx: &mut TestAppContext) 
     };
     assert_eq!(
         shown(&mut window),
-        Some(false),
-        "the premise: Escape would cancel"
+        Some(true),
+        "the premise: Escape would stop the prompt on its way"
     );
 
     click(window.cx, "session-row-b");

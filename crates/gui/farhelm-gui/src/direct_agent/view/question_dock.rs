@@ -168,6 +168,9 @@ pub(super) struct Dock {
     input_unseen: bool,
     /// On the whole dock, to tell whether focus is anywhere in it. No tab stop.
     frame: FocusHandle,
+    /// The buttons at the end of the activity line. Never focused itself: it says whether one of them has the keyboard,
+    /// where Escape does what it does in the editor ([`DirectAgentView::controls_escape`]).
+    controls: FocusHandle,
     /// The scrolling body, which is also where the arrows, Space and the digits act on the options.
     body: FocusHandle,
     /// The review's Submit button, where focus goes when the review comes up.
@@ -223,6 +226,7 @@ impl Dock {
             input: None,
             input_unseen: false,
             frame: cx.focus_handle(),
+            controls: cx.focus_handle(),
             body: stop(cx),
             submit: stop(cx),
             decline: stop(cx),
@@ -355,6 +359,12 @@ impl DirectAgentView {
     /// Whether the form is drawn in the editor's place. The editor can still have focus then.
     pub(super) fn dock_open(&self) -> bool {
         self.dock.as_ref().is_some_and(|dock| dock.open)
+    }
+
+    /// Whether the form is on screen. A permission request takes its place until that is answered, although the form
+    /// only gives way at the next draw.
+    pub(super) fn form_shown(&self) -> bool {
+        self.dock_open() && self.transcript.ask().is_none()
     }
 
     /// Whether an answer is on its way, which only this view can see settled (R-CZFGC).
@@ -737,7 +747,7 @@ impl DirectAgentView {
     }
 
     /// Back to the strip, with everything in the form kept, and to the editor if the form had focus.
-    fn minimize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn minimize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dock) = &mut self.dock else {
             return;
         };
@@ -823,24 +833,17 @@ impl DirectAgentView {
         taken
     }
 
-    /// Escape in the editor while the form is open over it. `true` takes it.
-    pub(super) fn dock_dismissed(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(dock) = self.dock.as_mut().filter(|dock| dock.open && !dock.engaged) else {
-            return false;
-        };
-        dock.shrink();
-        self.keep_answers(cx);
-        cx.notify();
-        true
-    }
-
-    /// Escape with focus in the form: out of the text box first, then to the strip. `true` takes it.
+    /// Escape with focus in the form: out of the text box first, then to the strip. `true` takes it. Holding the key
+    /// takes one of those steps, and its repeats go nowhere.
     pub(super) fn dock_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(dock) = self.dock.as_ref().filter(|dock| dock.engaged) else {
             return false;
         };
         if !dock.frame.contains_focused(window, cx) {
             return false;
+        }
+        if focus::key_held(cx) {
+            return true;
         }
         let input = dock.input.as_ref().map(|input| input.state.clone());
         let body = dock.body.clone();
@@ -855,6 +858,24 @@ impl DirectAgentView {
             _ => self.minimize(window, cx),
         }
         true
+    }
+
+    /// Escape with focus on one of the buttons beside the form's line, where it does the same as in the editor
+    /// (R-ATSYP). `true` takes it. Focus goes to the editor with the form.
+    pub(super) fn controls_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self
+            .dock
+            .as_ref()
+            .is_some_and(|dock| dock.controls.contains_focused(window, cx))
+        {
+            return false;
+        }
+        let open = self.dock_open();
+        let taken = self.escape(window, cx);
+        if open && !self.dock_open() {
+            self.forward_focus(window, cx);
+        }
+        taken
     }
 
     /// A key on its way down through the view. `true` takes it.
@@ -1110,9 +1131,9 @@ impl DirectAgentView {
 
     // ---- Drawing ---------------------------------------------------------------------------------------------------
 
-    /// The controls at the end of the activity line while a form waits: Stop turn, since Escape and Ctrl+C no longer
-    /// stop it (R-ATSYP), and the way into the form or out of it. While a permission request has the prompt area there
-    /// is no way in, but the turn can still be stopped.
+    /// The controls at the end of the activity line while a form waits: Stop turn, which needs no presses to put the
+    /// form away and take waiting prompts back first, as Escape does (R-ATSYP), and the way into the form or out of it.
+    /// While a permission request has the prompt area there is no way in, but the turn can still be stopped.
     pub(super) fn dock_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.inert {
             return None;
@@ -1157,16 +1178,14 @@ impl DirectAgentView {
                 let _ = view.update(cx, |view, cx| view.engage(window, cx));
             })
         };
-        Some(
-            div()
-                .flex_none()
-                .flex()
-                .gap(px(6.))
-                .ml_auto()
-                .child(stop)
-                .children((!asked).then_some(toggle))
-                .into_any_element(),
-        )
+        let controls = div()
+            .flex_none()
+            .flex()
+            .gap(px(6.))
+            .ml_auto()
+            .child(stop)
+            .children((!asked).then_some(toggle));
+        Some(focus::track(controls, &dock.controls, focus::OnPress::Keep).into_any_element())
     }
 
     /// Host text over as many lines as it has, each escaped (R-TVR0D).

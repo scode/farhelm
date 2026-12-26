@@ -84,14 +84,15 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   known) unless a prompt comes right after it. Answered asks leave one line, queued/`sending…` rows show host-queued and
   in-flight prompts, a refusal of the user's own input stays below a reply or thought still arriving and never splits
   it, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. While
-  connected, the activity line above the editor shows a ready agent's waiting request, else its waiting form, else a
-  running turn's current operation, else `Sending` for a prompt on its way to an idle agent, on one line, with the open
-  turn's time beside its status and a selected tool call's time after five seconds (detail). For an idle, ready agent it
-  is not drawn, and the lit elbow and an accessible `Ready` say so. The prompt strip fits its pane by moving labels
-  above values, then cutting values (detail). Shrink permission details before scrolling options to keep the draft
-  visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at a time
-  and expose values on demand (detail). A waiting form (R-YC4WY) comes right after a waiting request, on the activity
-  line and above the draft.
+  connected, the activity line above the editor shows what became of the user's stop while the turn it was for still
+  runs, else a ready agent's waiting request, else its waiting form, else a running turn's current operation, else
+  `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one
+  line, with the open turn's time beside its status and a selected tool call's time after five seconds (detail). For an
+  idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. The prompt
+  strip fits its pane by moving labels above values, then cutting values (detail). Shrink permission details before
+  scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval
+  times, use one shared clock at a time and expose values on demand (detail). A waiting form (R-YC4WY) comes right after
+  a waiting request, on the activity line and above the draft.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -229,7 +230,7 @@ Each prompt carries an ID the app makes for it (`crates/farhelm-proto/src/direct
 an answer or a row naming that ID shows that it arrived. A refusal names it too, and hands it back at once. Accepted
 gap: a refusal dropped past the attachment's backlog (R-1RGP7) leaves its prompt `sending…`, and an idle agent's
 activity line `Sending` (R-F20D9), until the supervisor echoes or queues a later prompt of the user's or the next
-reattach settles it. If the prompt was on its way to the host's queue, Escape does nothing meanwhile (R-ATSYP). It holds
+reattach settles it. Escape's next press then goes to what else is shown, a pending change included (R-DBDAA). It holds
 up no later prompt and is never resent (R-PXT0D).
 
 Accepted gap: a prompt delivered while the app was away, whose row was since trimmed or wiped by another viewer's
@@ -252,7 +253,7 @@ test:tests.rs::a_replacement_run_drops_prompts_on_their_way_with_a_note_even_wit
 test:tests.rs::a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back,
 test:tests.rs::a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back,
 test:tests.rs::a_refused_prompt_comes_back_once_a_later_one_settles,
-test:tests.rs::a_dropped_refusal_holds_escape_back_but_not_ctrl_c, test:tests.rs::a_refused_prompt_comes_back_at_once,
+test:tests.rs::a_dropped_refusal_holds_no_stop_back, test:tests.rs::a_refused_prompt_comes_back_at_once,
 test:tests.rs::refusals_arriving_one_by_one_are_all_accounted_for,
 test:tests.rs::a_note_offers_up_only_for_the_messages_that_had_text,
 test:tests.rs::a_later_prompts_refusal_leaves_an_earlier_one_sending,
@@ -608,18 +609,30 @@ and one on its way shows `sending…` until its echo, the queue update that list
 settles it (R-A70GF); the prompt strip counts the queued ones.
 
 Startup (R-0STE1): the activity line reads `Connecting…` while an attachment catches up, then `Ended` once the agent
-exits, and otherwise follows the phase: `◐ Starting…` (even while a launch prompt's turn already runs),
-`✕ Setup failed`, or `✕ Agent connection lost`, and for a ready agent a waiting permission request, else a waiting form,
-else the turn's own activity while a turn runs, else `Sending` (below). Else the agent is idle and ready, before and
-after turns alike (a queued prompt does not change it): draw no line and leave no gap, but keep its status in the
-accessibility tree as `Ready`. The elbow is dim until the agent is ready. Without an editor in view there is none. The
-current run starts after the last Restart separator. Its checkout-preparation notices (R-20EX4) hide once the agent is
-ready or lost, and an earlier run's always do. While the stream is stopped on an error band, the activity line reads
-`Not connected`, with no operation, plan or count, except that an ended, failed or lost agent keeps its own words. Once
-it is attaching again it reads `Connecting…` for any agent.
+exits, and otherwise says what became of a stop (below), or follows the phase: `◐ Starting…` (even while a launch
+prompt's turn already runs), `✕ Setup failed`, or `✕ Agent connection lost`, and for a ready agent a waiting permission
+request, else a waiting form, else the turn's own activity while a turn runs, else `Sending`, else a change unanswered
+for a second (both below). Else the agent is idle and ready, before and after turns alike (a queued prompt does not
+change it): draw no line and leave no gap, but keep its status in the accessibility tree as `Ready`. The elbow is dim
+until the agent is ready. Without an editor in view there is none. The current run starts after the last Restart
+separator. Its checkout-preparation notices (R-20EX4) hide once the agent is ready or lost, and an earlier run's always
+do. While the stream is stopped on an error band, the activity line reads `Not connected`, with no operation, plan or
+count, except that an ended, failed or lost agent keeps its own words. Once it is attaching again it reads `Connecting…`
+for any agent.
 
-For a ready agent, show the operation on one line in this order (R-P2FZ3). Everything after the first item needs a
-running turn.
+Once the user has asked to stop the open turn, or a prompt whose turn is about to start, show `Stopping`, ahead of the
+agent's start, of any request or form and of the operation (R-P2FZ3). A prompt that will only wait in the queue is no
+work to stop, so a stop that names one changes nothing on the line, and neither does one that names an unsettled prompt
+sent before lost output. When the open turn has run for ten seconds since the first press that asked to stop it or the
+prompt that started it, show `Still running · Restart ends it`, or `Still running · Stop ends it` where Restart isn't
+offered (R-3XDE5). The turn's time comes last: `◆ Still running · Restart ends it · 1m 42s`. Go by the press, not by
+whether the stop was sent or taken, since a stop that the agent never gets is what the user has to hear about. Forget it
+with its turn, when its prompt turns out queued or refused, and with the attachment. With no turn, request or form, a
+stop that named only a prompt still unsettled gives way to a change unanswered for a second (below), which the next
+Escape gives up.
+
+Otherwise, for a ready agent, show the operation on one line in this order (R-P2FZ3). Everything after the first item
+needs a running turn.
 
 - A pending permission request takes precedence (`Waiting for your answer`).
 - A waiting form comes next (R-YC4WY): `Question`, `Questions` or `Review answers` while it is open,
@@ -649,19 +662,28 @@ that isn't enough, give up in this order:
 
 1. Shorten the status beside the turn's time: drop `Working` (`⠹ (1m 5s) · run …`), or shorten the request to
    `◆ Waiting · turn 1m 42s`. Keep the words when the turn's time is unknown, or the line would start with a stray
-   separator.
+   separator. A turn still running after a stop and an unanswered change have short words of their own, used with or
+   without a time: `Restart ends it` or `Stop ends it` for the turn, and for the change `Setting unconfirmed`,
+   `New conversation…`, or `Restart if stuck` or `Stop if stuck` where the line names the way out.
 2. Leave out the tool time.
 3. Reduce the line's text size in whole points, down to the smallest supported.
 
 Choose among them by measured text, with room for the widest time in the current units (`59s`, `59m 59s`, and
 `9h 59m 59s` with as many hour digits as the time has), so ticking seconds don't switch the form back and forth. The
-accessible name keeps the full words throughout.
+accessible name keeps the full words throughout. The status of a line about a stop or an unanswered change is announced
+politely when it comes or changes, without the turn's number or the times (R-R6TZG, R-AMCX3). The line's other states
+are not announced, since they would talk over the transcript.
 
 With no turn and no waiting request or form, show `Sending` while a prompt sent on this attachment is on its way to the
 agent rather than its queue, or a prompt's echo has arrived without its turn. Go by the queue the supervisor last
 reported, not the guess made at the send, since a refused prompt still unsettled spoils that guess for the next. A
 refusal of that prompt ends it, and so does an `OutputLost` notice for the unsettled prompts sent before it. A later
 echo shows the agent did get one of them, so `Sending` returns with it.
+
+With none of these, show a change that the supervisor reports as pending (R-ZE9PQ) once this view has known of it for a
+second: `Waiting for the agent to confirm a setting`, or `Starting a new conversation` for a `/clear`. If that `/clear`
+can't be given up, add ` · Restart if stuck` or ` · Stop if stuck` after ten seconds, or at once when the user presses
+Escape. All steps of a `/clear` count as one change, across a reattach to the same run too.
 
 Show each completed reply block's age (R-3WY57) with the session list's buckets and its last text observation as hover
 help via `components::with_hover_help`. Use `local_time::stamp` with whole Unix seconds and the viewer's zone read once
@@ -681,19 +703,20 @@ unavailable times, backwards endpoints, lost continuity and calls first seen com
 needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
-listening dictation's included, R-EF4P7), refreshing reply ages with it. A dated call on the activity line needs it from
-its start, before its time shows: with the turn uncertain, the work folded and motion reduced, nothing else draws the
-frame that first shows it. An unknown start doesn't. Otherwise use the 30-second `clock` while showing ages. Count
-running turns, tools and approval waits only while the stream is live, since the view can't learn of their end
-otherwise. Reply ages go on. Hold neither clock for frozen durations alone, once retired, or while the surface is hidden
-or parked. Give each time an accessible label with its kind and current value, including the exact local time alongside
-a reply age. On the activity line those are `Turn elapsed 1m 5s` and `Current tool elapsed 6s`, apart from the line's
-own name. Keep ticks out of live announcements (R-R6TZG).
+listening dictation's included, R-EF4P7) and while a pending change or a stop waits to show or to change its line,
+refreshing reply ages with it. A dated call on the activity line needs it from its start, before its time shows: with
+the turn uncertain, the work folded and motion reduced, nothing else draws the frame that first shows it. An unknown
+start doesn't. Otherwise use the 30-second `clock` while showing ages. Count running turns, tools and approval waits
+only while the stream is live, since the view can't learn of their end otherwise. Reply ages go on. Hold neither clock
+for frozen durations alone, once retired, or while the surface is hidden or parked. Give each time an accessible label
+with its kind and current value, including the exact local time alongside a reply age. On the activity line those are
+`Turn elapsed 1m 5s` and `Current tool elapsed 6s`, apart from the line's own name. Keep ticks out of live announcements
+(R-R6TZG).
 
 The activity line's dots step with the shared running pulse, four a second. Hold its handle only while the line of a
-live, drawn and not inert surface is working with no request or form waiting or shows `Sending`. The reconnect card
-holds its spinner instead, never both at once. Drop either while the window is inactive. Under reduced motion draw a
-static `●`.
+live, drawn and not inert surface is working with no request or form waiting, shows `Sending`, or says that the agent is
+stopping (not once it says that it still runs). The reconnect card holds its spinner instead, never both at once. Drop
+either while the window is inactive. Under reduced motion draw a static `●`.
 
 Why four: that is the step of the sidebar's running pulse, so the pane is not redrawn any more often for its own dots.
 It also bounds the cost of redrawing a pane that draws every row, as it does while assistive technology is active.
@@ -724,7 +747,16 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 `Question withdrawn, no answer sent` with the question. Opened, it lists every field with all of its options, what was
 sent and what was skipped, and for a form nobody answered only its message.
 
-enforced_by: test:tests/questions.rs::a_settled_form_leaves_one_row_that_says_what_came_of_it,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does_not_stop_says_so_and_names_the_way_out,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_withdrawn_form_does_not_repeat_the_announcement,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_stop_before_the_turn_starts_counts_from_the_press,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::an_undated_turns_line_changes_by_itself,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_reconnect_forgets_a_stop,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_change_shows_and_can_be_given_up_after_a_second,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_clear_that_cannot_be_given_up_names_the_way_out,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_narrow_line_keeps_the_way_out,
+test:tests/questions.rs::a_settled_form_leaves_one_row_that_says_what_came_of_it,
 test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
 test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
 test:tests/questions.rs::only_the_empty_call_that_asked_is_left_out,

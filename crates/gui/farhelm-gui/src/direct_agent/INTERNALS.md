@@ -9,12 +9,13 @@ links are found and followed.
 
 **Prompts**
 
-- R-DBDAA: Beyond R-ATSYP, once past the guard and active dictation (R-Y35VV), fresh-press Escape in an empty editor
-  retracts only the newest shown host-queued prompt, restoring it on confirmation (stale press or one aimed at a prompt
-  still on its way to the queue is a no-op); Ctrl+C clears draft text first; else either stops what the frame on screen
-  showed, by name: the turn of a prompt on its way to the agent (the user's own, or one the supervisor echoed), or else
-  the open turn. Only a stop for a prompt echoed while the agent starts, or for one without an ID, waits for that turn's
-  start (detail). While a form waits (R-YC4WY), Escape can only retract, and neither key stops the turn.
+- R-DBDAA: Beyond R-ATSYP, once past the guard and active dictation (R-Y35VV), a fresh press of Escape puts an open form
+  away, then stops the turn of a newer prompt of the user's own still on its way, or else takes back only the newest
+  host-queued prompt shown, restoring it on confirmation, or with none shown stops what is shown: the turn of a prompt
+  on its way to the agent (one the supervisor echoed included), or else the open turn, or with no turn a permission
+  request or a pending change (a stale press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn,
+  except while a form waits. A stop names its target. Only a stop for a prompt echoed while the agent starts, or for one
+  without an ID, waits for that turn's start (detail).
 
 **The transcript**
 
@@ -142,15 +143,24 @@ its queue, a prompt it sends to the agent included, ahead of that prompt's `User
 `UserPrompt` takes a held prompt off the list by its text, so neither a load's replay nor the launch prompt, which the
 supervisor sends apart from its queue, can make the view read that queue as emptier than it is.
 
-Escape in an empty editor (no text, no chips and no upload under way) asks the supervisor to retract the newest held
-prompt the frame on screen showed, by its id, and only while it is still the newest shown. A press whose prompt has
-since gone, or whose newest prompt shown is one still on its way to the host's queue (which has no queue id yet), does
-nothing and is never reinterpreted as a stop. Chips or an upload under way without text block only the retraction, which
-would otherwise come back beside them as text alone: with nothing queued shown, Escape still stops the turn. Ctrl+C
-never retracts. Each retraction, draft clear or stop needs a fresh press; ordinary copying, menu handling and typing are
-unchanged. An editor with no text keeps every Escape it acts on, a stale press, one whose take-back chips or an upload
-hold back and a held repeat included, but an idle one, with nothing queued shown or waiting and nothing to stop, goes on
-to close a tooltip or put focus help away (R-X7RG1, R-MJM9P).
+Each press of Escape does the first of these that the frame on screen showed, whatever the editor holds. The draft stays
+as it is.
+
+1. Put an open form away (R-YC4WY).
+2. Stop the turn of the user's own newest prompt still on its way, by the prompt's ID. It is newer than every held one.
+   A second press while the same prompt still shows as on its way skips this step.
+3. Ask the supervisor to retract the newest held prompt, by its queue id.
+4. Stop what else runs or waits: the turn, or with no turn open the permission request shown, or else the pending change
+   that the activity line names (R-F20D9). A change that can't be given up (R-ZE9PQ) sends nothing, and the line then
+   names the way out at once.
+
+A press whose target has since gone, or that a prompt queued or sent since that frame has overtaken, does nothing and is
+never reinterpreted as the next step. Ctrl+C never retracts, refuses a request or gives up on a change. Each retraction,
+draft clear or stop needs a fresh press; ordinary copying, menu handling and typing are unchanged. The editor keeps
+every Escape it acts on, a stale press and a held repeat included, but an idle one, with nothing shown to take back or
+stop, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJM9P). While the conversation is covered or cut off
+nothing can be stopped: Escape still puts an open form away, and is otherwise the editor's only over a prompt still
+shown waiting. `Answer →`, `Minimize` and `Stop turn` beside a form's line take Escape as the editor does.
 
 One retraction waits at a time, and presses while it waits send nothing more. The queue update that names its id as
 retracted confirms it, and the next draw puts the prompt's text and attachments back in the editor, a `/command` kept a
@@ -181,9 +191,9 @@ one attachment stays in order. An echoed prompt without an ID (R-QEZRK) can't be
 start as during startup (below). One of the user's own that is bound for the queue comes after an echoed one or an
 earlier one that went straight to the agent, whose turn it will wait behind. If the supervisor has queued the prompt,
 Escape's stop does nothing, since the next press takes it back, while Ctrl+C's ends the older turn that the frame
-showed, if it is still open. With no such prompt, or on a second press for the same one with a turn shown, the stop
-names the turn shown. Stop turn names the turn that its line was drawn for, and a click that began over an earlier frame
-does nothing.
+showed, if it is still open. With no such prompt, or on a second press for the same one with a turn or, for Escape, a
+permission request or a pending change shown, the stop names what is shown. Stop turn names the turn that its line was
+drawn for, and a click that began over an earlier frame does nothing.
 
 A live prompt during startup may be history, the launch prompt or one the supervisor just released from a hold. Only the
 next event can establish that the prompt went to the agent (R-6A50T), and a launch's prompt has no ID to name. A press
@@ -195,35 +205,39 @@ stop arrives, which then does nothing. The ordinary rules for sending prompts an
 (R-A70GF).
 
 A prompt can still show as sending after a dropped refusal (R-A70GF). A stop that names it then does nothing, and the
-next press goes to the turn shown. Should the refusal of a prompt on its way to the host's queue have been dropped
-(R-A70GF's accepted gap), that prompt is still the newest waiting, so Escape does nothing until the supervisor echoes or
-queues a later prompt or a reattach settles it; Ctrl+C still stops the turn. The request still counts as user input
-(R-KAMR0, R-8XZ82). There is no retry on a later event or attachment.
+next press goes on to what else is shown. The stop still counts as user input (R-KAMR0, R-8XZ82). There is no retry on a
+later event or attachment.
 
-While a form waits (R-YC4WY), neither key sends or arms a stop, whether the form is open or put away, and even if a
-permission request waits as well. A stop would withdraw the question, which nobody means by a reflex. Escape puts an
-open form away first. In an empty editor it then retracts a held prompt as above, and with none it is an idle press.
-Ctrl+C clears the draft's text and nothing else. The Stop turn button beside the form's line stops it at once.
+While a form waits (R-YC4WY), open or put away, and even if a permission request waits as well, Ctrl+C clears the
+draft's text and sends or arms no stop. A stop would withdraw the question, which nobody means by the key that clears a
+draft. Escape gets there one visible step at a time. The Stop turn button beside the form's line stops the turn at once.
 
-enforced_by: test:tests/questions.rs::stop_turn_leaves_alone_a_turn_that_came_under_the_press,
+enforced_by: test:tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
+test:tests/stopping.rs::escape_reaches_idle_over_a_typed_draft,
+test:tests/stopping.rs::escape_reaches_idle_during_an_upload,
+test:tests/stopping.rs::escape_leaves_a_request_that_was_not_on_screen_yet,
+test:tests/stopping.rs::escape_leaves_a_request_behind_an_approval_card,
+test:tests/stopping.rs::ctrl_c_stops_only_turns,
+test:tests/stopping.rs::escape_works_from_the_buttons_beside_a_forms_line,
+test:tests/stopping.rs::a_clear_that_cannot_be_given_up_names_the_way_out,
+test:tests/questions.rs::stop_turn_leaves_alone_a_turn_that_came_under_the_press,
 test:tests.rs::a_key_aimed_at_a_turn_that_just_ended_leaves_the_next_one_alone,
 test:tests.rs::a_stop_right_after_a_send_names_the_prompt_and_then_the_turn,
 test:tests.rs::ctrl_c_after_two_sends_stops_the_one_the_agent_got,
 test:tests.rs::escape_forgets_what_it_was_shown_when_the_conversation_is_covered,
-test:tests/questions.rs::escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form,
+test:tests/questions.rs::escape_stops_a_turn_that_waits_on_a_form_and_ctrl_c_never_does,
 test:tests.rs::escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn,
 test:tests.rs::escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt,
 test:tests.rs::escape_takes_back_only_the_newest_prompt_on_screen,
 test:tests.rs::escape_waits_for_a_returning_surface_to_be_shown,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::escape_waits_for_a_parked_surface_to_be_shown_again,
-test:tests.rs::escape_over_a_prompt_still_on_its_way_does_nothing,
-test:tests.rs::escape_with_chips_or_an_upload_and_nothing_queued_still_cancels,
-test:tests.rs::a_retracted_prompt_returns_with_its_attachments,
+test:tests.rs::escape_names_a_prompt_on_its_way_and_then_takes_it_back,
+test:tests/stopping.rs::escape_reaches_idle_over_a_chip, test:tests.rs::a_retracted_prompt_returns_with_its_attachments,
 test:tests.rs::a_retraction_meets_a_draft_typed_meanwhile,
 test:tests.rs::a_retraction_with_files_meeting_a_draft_says_to_attach_them_again,
 test:tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:tests.rs::a_cut_off_retraction_that_may_have_gone_is_named_not_put_back,
-test:tests.rs::a_dropped_refusal_holds_escape_back_but_not_ctrl_c, test:tests.rs::a_refused_prompt_comes_back_at_once,
+test:tests.rs::a_dropped_refusal_holds_no_stop_back, test:tests.rs::a_refused_prompt_comes_back_at_once,
 test:tests.rs::a_cut_off_retraction_settles_by_id,
 test:tests.rs::a_repeat_escape_while_a_retraction_is_pending_sends_nothing_more,
 test:tests.rs::another_viewers_retraction_only_updates_the_list,
@@ -846,8 +860,8 @@ command spelled exactly so; once an edit or a paste inside the stretch ends that
 shown takes over, so it stays a prompt while its first word is intact, and that word is sent as shown, never read back
 raw. Such a kept draft without a record of its own is the user's text: its first word is shown escaped only when it
 holds an invisible or direction-changing character, its arguments left as they were. Closing the menu with Escape
-records a dismissal that holds until the next edit; the draft is not empty, so it never retracts a queued prompt or
-cancels the turn (R-DBDAA).
+records a dismissal that holds until the next edit; that press only closes the menu, and a further one is the editor's
+(R-DBDAA) once the half second of R-REG31 is over.
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
 ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
@@ -1073,6 +1087,10 @@ window cuts it off (R-3WZ1J), scroll the main row sideways too. Show it in full 
 by scrolling but cannot be chosen until it fits. Require a fresh press after presentation. Scrolling alone changes
 neither the highlight nor the guard. The editor's `on_vertical_if` scrolls to the new highlight on Up or Down. This
 exception to R-P2EH0 leaves slash-menu choices alone (R-51AQN).
+
+Escape's stop is not an answer key and waits for no guard, but needs a fresh press and the request shown on this
+connection. With no turn open it refuses no request while an agent approval card waits (R-WSGMQ). A stop of an open turn
+still goes out then, and cancels what that turn has asked (R-HCKBW).
 
 Only a fresh press answers or moves the highlighted answer. The listener reads the key-down's `is_held` and lets an
 auto-repeat, Alt with a digit included, go on to the editor unanswered, where it types as any held key does. The
