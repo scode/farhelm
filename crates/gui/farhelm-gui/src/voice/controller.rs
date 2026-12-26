@@ -263,6 +263,8 @@ impl Surface {
 pub(crate) struct Status {
     pub target: EntityId,
     pub toggle: bool,
+    /// Cancel returns to the kept recording even before the new microphone opens.
+    pub continuing: bool,
     /// The live recording has audio a quit could lose. Read afresh in [`status`] since the writer can fail
     /// between microphone events.
     pub not_saved: bool,
@@ -300,6 +302,7 @@ impl Status {
         Self {
             target,
             toggle: true,
+            continuing: false,
             not_saved: false,
             lone_modifier: false,
             uid,
@@ -347,6 +350,9 @@ struct Capture {
     /// `None` until the first audio arrives. From then on the holder has
     /// everything the user said, whatever happens to this capture.
     recording: Option<RecordingId>,
+    /// A live switch replaces the stream, but Cancel still goes back to the same stop. Sending or an
+    /// interruption drops this with the capture and keeps both takes.
+    continuation: Option<recordings::Continuation>,
     intent: Intent,
     /// The surface as it was when the user chose Send. The last buffer can take a while to arrive
     /// after the controls disappear, and anything typed into a terminal (R-D30DP) or a `/clear` in a
@@ -438,6 +444,7 @@ pub(crate) fn status(cx: &App) -> Option<Status> {
     if let Some(capture) = &state.capture {
         return (capture.intent != Intent::Send).then(|| {
             let mut status = capture.status.clone();
+            status.continuing = capture.continuation.is_some();
             status.not_saved = capture
                 .recording
                 .is_some_and(|id| !recordings::is_saved(id, cx));
@@ -454,6 +461,7 @@ pub(crate) fn show_listening(target: EntityId, held: bool, not_saved: bool, cx: 
     let status = Status {
         target,
         toggle: !held,
+        continuing: false,
         not_saved,
         lone_modifier: true,
         uid: None,
@@ -532,6 +540,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
         stream: 0,
         label: None,
         toggle: false,
+        continuing: false,
         not_saved: false,
         lone_modifier,
         phase: Phase::Opening,
@@ -578,6 +587,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
                     preamble,
                 },
                 recording: None,
+                continuation: None,
                 intent: Intent::Record,
                 guard: None,
                 stream: None,
@@ -627,8 +637,8 @@ pub(crate) fn blur(cx: &mut App) {
     }
 }
 
-/// Discard the whole recording, from disk too, and any stop reply still in
-/// flight. For a continued recording that includes what was kept before.
+/// Close the microphone and discard only what this capture added, on disk too. A first capture owns the
+/// whole recording. A continuation returns to the kept recording, even across a change of microphone.
 ///
 /// Only for the user's own Escape, Cancel or cancel gesture. Everything else
 /// that ends a recording goes through [`interrupt`], which keeps it (R-2P4J5).
@@ -638,7 +648,11 @@ pub(crate) fn cancel(cx: &mut App) {
             if let Some(capture) = state.capture.take() {
                 redraw(capture.status.target, cx);
                 if let Some(id) = capture.recording {
-                    recordings::take(id, cx);
+                    if let Some(before) = capture.continuation {
+                        recordings::revert(id, before, cx);
+                    } else {
+                        recordings::take(id, cx);
+                    }
                 }
             }
             state.clear_message(cx);
@@ -771,13 +785,16 @@ fn reopen(id: RecordingId, uid: Option<String>, cx: &mut App) {
             return;
         };
         state.message = None;
-        recordings::resume(id, cx);
+        let Some(before) = recordings::resume(id, cx) else {
+            return;
+        };
         state.open(
             Capture {
                 pressed: ticker::wall_now(cx),
                 status,
                 subject,
                 recording: Some(id),
+                continuation: Some(before),
                 intent: Intent::Record,
                 guard: None,
                 stream: None,

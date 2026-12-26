@@ -3,6 +3,7 @@
 `work-in-a-session.mdx` still says that switching away, losing the window's focus during a hold, a suspended host and
 similar interruptions discard the recording. They now keep it (`CONTRACT/voice-dictation.md`, R-2P4J5 and R-3J7J9).
 Only Escape, Cancel, Discard, and pressing another key or the terminal grid while holding a lone modifier discard speech.
+While continuing a kept recording, Escape and Cancel discard only the new audio (R-2P4J5).
 
 The reader can be tripped up by where a kept recording shows: on its session's agent, or in a window notice while that
 isn't on screen. Recordings are also written to disk on this computer, which `security-model.md` may need to say.

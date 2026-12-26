@@ -531,6 +531,103 @@ mod saved {
         assert_eq!(found[0].samples, [1]);
     }
 
+    /// Cancel can race the queued append and Quit can follow immediately. The new part must stay gone at
+    /// the next start, and a possible copy of the original speech on the host still warrants a warning.
+    #[gpui::test]
+    fn quit_restores_the_previous_take_and_upload_warning(cx: &mut TestAppContext) {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = Folder(parent.path().to_owned());
+        let key = Uuid::from_u128(1);
+        let mut original = description(1);
+        original.stopped = Some(Stopped::NotReady);
+        original.maybe_uploaded = true;
+        folder
+            .apply(key, &Change::Describe(original.clone()))
+            .unwrap();
+        folder.apply(key, &Change::Append(vec![1, 2])).unwrap();
+        cx.update(|cx| {
+            recordings::install(cx);
+            recordings::open(folder.0.clone(), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let kept = recordings::kept(&original.session, cx).unwrap();
+            assert!(kept.maybe_uploaded);
+            let before = recordings::resume(kept.id, cx).unwrap();
+            recordings::append(kept.id, vec![3], cx);
+            assert_eq!(recordings::recorded(kept.id, cx), 3);
+            recordings::revert(kept.id, before, cx);
+            assert_eq!(recordings::kept(&original.session, cx), Some(kept));
+        });
+        quit_with_removals(cx);
+        let found = folder.read();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].samples, [1, 2]);
+        assert_eq!(found[0].description, original);
+        assert_eq!(mode(&folder.0.join(format!("{key}.pcm"))), 0o600);
+        assert_eq!(mode(&folder.0.join(format!("{key}.json"))), 0o600);
+        assert_eq!(mode(&folder.0), 0o700);
+    }
+
+    /// A failed append makes the in-memory checkpoint longer than the file. Restoring it mustn't pad the
+    /// file with silence or let the old reason hide the missing audio at the next start.
+    #[gpui::test]
+    fn cancelling_after_a_failed_append_never_lengthens_the_file(cx: &mut TestAppContext) {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = Folder(parent.path().join("voice-recordings"));
+        let id = cx.update(|cx| {
+            recordings::install(cx);
+            recordings::open(folder.0.clone(), cx);
+            recordings::begin(subject(), vec![1], cx).unwrap()
+        });
+        cx.run_until_parked();
+        assert_eq!(folder.read()[0].samples, [1]);
+        let parked = parent.path().join("parked");
+        std::fs::rename(&folder.0, &parked).unwrap();
+        std::fs::write(&folder.0, "").unwrap();
+        cx.update(|cx| recordings::append(id, vec![2], cx));
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| recordings::is_saved(id, cx)));
+        std::fs::remove_file(&folder.0).unwrap();
+        std::fs::rename(parked, &folder.0).unwrap();
+        cx.update(|cx| {
+            recordings::keep(id, Stopped::Switched, cx);
+            let before = recordings::resume(id, cx).unwrap();
+            recordings::append(id, vec![3], cx);
+            recordings::revert(id, before, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| recordings::recorded(id, cx)), 2);
+        assert!(!cx.read(|cx| recordings::is_saved(id, cx)));
+        let found = folder.read();
+        assert_eq!(found[0].samples, [1]);
+        assert_eq!(found[0].description.stopped, Some(Stopped::Switched));
+        assert!(found[0].description.incomplete);
+    }
+
+    /// Discard supersedes a queued revert. Forgetting to count that revert as finished would make Quit
+    /// process unrelated writes after the deletion. Forgetting the deleted ID too soon would let a
+    /// later continuation write a description. Either would create the directory.
+    #[gpui::test]
+    fn quit_skips_a_revert_superseded_by_discard(cx: &mut TestAppContext) {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("voice-recordings");
+        cx.update(|cx| {
+            recordings::install(cx);
+            recordings::open(folder.clone(), cx);
+            let id = recordings::begin(subject(), vec![1], cx).unwrap();
+            recordings::keep(id, Stopped::Switched, cx);
+            let before = recordings::resume(id, cx).unwrap();
+            recordings::revert(id, before, cx);
+            recordings::resume(id, cx).unwrap();
+            recordings::keep(id, Stopped::NotReady, cx);
+            recordings::discard(id, cx);
+            recordings::begin(subject(), vec![2], cx).unwrap();
+        });
+        quit_with_removals(cx);
+        assert!(!folder.try_exists().unwrap());
+    }
+
     /// Without a removal Quit owes the writer no time at all. Even one trip through the executor to wait
     /// for an ordinary save would be more than the contract allows.
     fn assert_quit_ready(cx: &TestAppContext) {

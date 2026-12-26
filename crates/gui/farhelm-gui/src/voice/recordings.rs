@@ -559,12 +559,55 @@ pub(crate) fn cut_uploads(cx: &mut App) {
     }
 }
 
-/// The microphone is about to open for it again, so its bar gives way to the recording pill.
-pub(crate) fn resume(id: RecordingId, cx: &mut App) {
+/// What Cancel can restore. The samples themselves stay in the holder. Keep only the parts of the description
+/// that continuing can replace, so that a title change or a warning about missing audio survives cancellation.
+pub(crate) struct Continuation {
+    samples: usize,
+    reason: Stopped,
+    uploaded: Option<HostCopy>,
+    maybe_uploaded: bool,
+}
+
+/// Give the controller the earlier stop before the bar gives way to the recording indicator.
+pub(crate) fn resume(id: RecordingId, cx: &mut App) -> Option<Continuation> {
     change(id, cx, |recording| {
+        let before = Continuation {
+            samples: recording.samples.len(),
+            reason: recording.waiting()?.clone(),
+            uploaded: recording.description.uploaded.clone(),
+            maybe_uploaded: recording.description.maybe_uploaded,
+        };
         recording.description.maybe_uploaded = recording.maybe_uploaded();
         recording.description.stopped = None;
-    });
+        Some(before)
+    })?
+}
+
+/// Cancel is a new stop, including for a notice the user hid. Restore the samples and description together
+/// so the writer can't publish a host path for the original audio before it has removed the new part.
+pub(super) fn revert(id: RecordingId, before: Continuation, cx: &mut App) {
+    if let Some(holder) = holder(cx) {
+        holder.update(cx, |recordings, cx| {
+            let Some(recording) = recordings.get_mut(id.0) else {
+                return;
+            };
+            recording.samples.truncate(before.samples);
+            recording.description.stopped = Some(before.reason);
+            recording.description.uploaded = before.uploaded;
+            recording.description.maybe_uploaded = before.maybe_uploaded;
+            recording.dismissed = false;
+            recording.news = true;
+            let description = recording.description.clone();
+            recordings.write(
+                id.0,
+                Change::Revert {
+                    samples: before.samples,
+                    description,
+                },
+            );
+            cx.notify();
+        });
+    }
 }
 
 fn change<R>(id: RecordingId, cx: &mut App, change: impl FnOnce(&mut Recording) -> R) -> Option<R> {
@@ -736,7 +779,7 @@ impl Recordings {
         let before = recording.description.clone();
         let waited_for = recording.waiting().cloned();
         let result = change(recording);
-        // Every way to stop goes through here. A failed Send counts even with the same reason as before.
+        // A failed Send counts even with the same reason as before. Cancelling a continuation sets news in revert.
         if recording.waiting().is_some() && recording.waiting() != waited_for.as_ref() {
             recording.news = true;
         }
@@ -787,7 +830,8 @@ impl Recordings {
             return;
         };
         recording.samples.extend_from_slice(&samples);
-        // The host's copy ends where the last take did. Say so on disk before the audio that makes it true.
+        // The host's copy ends where the last take did. A cancelled continuation restores what this clears
+        // (R-37E83). Say so on disk before the audio that makes it true.
         if !samples.is_empty() {
             let known = recording.description.uploaded.take().is_some();
             let maybe = std::mem::take(&mut recording.description.maybe_uploaded);
@@ -800,21 +844,24 @@ impl Recordings {
     }
 
     /// Queue a change, returning false without a folder or after the queue closes.
-    /// Count a deletion before the writer can see it. Once [`take`] removes the recording, nothing can queue
+    /// Count a removal before the writer can see it. Once [`take`] removes the recording, nothing can queue
     /// another write for it, so the writer can forget its ID as soon as it handles the deletion.
     fn write(&self, id: Uuid, change: Change) -> bool {
+        let removal = change.removes_audio();
         let deleting = matches!(change, Change::Delete);
-        if deleting {
+        if removal {
             let mut state = removals(&self.removals);
-            state.deleted.insert(id);
+            if deleting {
+                state.deleted.insert(id);
+            }
             state.pending_removals += 1;
         }
         let queued = self
             .writes
             .as_ref()
             .is_some_and(|writes| writes.try_send((id, change)).is_ok());
-        if deleting && !queued {
-            removals(&self.removals).finished(id);
+        if removal && !queued {
+            removals(&self.removals).finished(id, deleting);
         }
         queued
     }
@@ -890,9 +937,12 @@ struct Removals {
 }
 
 impl Removals {
-    /// A failed deletion is final too (R-DCCV6).
-    fn finished(&mut self, id: Uuid) {
-        self.deleted.remove(&id);
+    /// A failed or superseded removal is final too (R-DCCV6). A revert can precede a deletion for the
+    /// same ID, so only the deletion itself can take the ID out of the set.
+    fn finished(&mut self, id: Uuid, deleting: bool) {
+        if deleting {
+            self.deleted.remove(&id);
+        }
         self.pending_removals -= 1;
     }
 }
@@ -923,12 +973,15 @@ async fn write_recordings(
     while let Ok((id, mut change)) = changes.recv().await {
         let deleting = matches!(change, Change::Delete);
         {
-            let state = removals(&shared);
-            // Keep other recordings' writes ahead of the last deletion. Quit needn't wait for anything after it.
+            let mut state = removals(&shared);
+            // Keep other recordings' writes ahead of the last removal. Quit needn't wait for anything after it.
             if changes.is_closed() && state.pending_removals == 0 {
                 break;
             }
             if !deleting && state.deleted.contains(&id) {
+                if change.removes_audio() {
+                    state.finished(id, deleting);
+                }
                 continue;
             }
         }
@@ -937,7 +990,9 @@ async fn write_recordings(
             // refusing audio. Mark that description even if it was already queued. Never try an extra write.
             match &mut change {
                 Change::Append(_) => continue,
-                Change::Describe(description) => description.incomplete = true,
+                Change::Describe(description) | Change::Revert { description, .. } => {
+                    description.incomplete = true
+                }
                 Change::Delete => {}
             }
         }
@@ -951,7 +1006,9 @@ async fn write_recordings(
         }
         if deleting {
             failed.remove(&id);
-            removals(&shared).finished(id);
+        }
+        if change.removes_audio() {
+            removals(&shared).finished(id, deleting);
         }
     }
 }

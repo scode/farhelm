@@ -55,6 +55,9 @@ full, Farhelm may have been unable to save that warning either.
 When you quit, Farhelm waits briefly to delete local copies of recordings you discarded or it delivered. If deletion
 fails or takes too long, the recording can still come back as unsent.
 
+While you're adding to a kept recording, **Cancel** or Escape drops only the new audio. **Discard** on the kept
+recording still deletes it all.
+
 If you press Send while Farhelm is listening and macOS doesn't close the microphone within 10 seconds, Farhelm sends
 nothing, says so and keeps the recording, which may lack the last moment of speech. You can send it from its session or
 record again.

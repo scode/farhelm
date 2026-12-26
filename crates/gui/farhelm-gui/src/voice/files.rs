@@ -274,7 +274,19 @@ pub(super) enum Change {
     /// Replace the whole description. The first one creates the folder.
     Describe(Description),
     Append(Vec<i16>),
+    /// Discard just the continuation. A later Send may need the host path in this description again.
+    Revert {
+        samples: usize,
+        description: Description,
+    },
     Delete,
+}
+
+impl Change {
+    /// Quit waits for both kinds of discard, even if the continuation never heard a new sample.
+    pub(super) fn removes_audio(&self) -> bool {
+        matches!(self, Self::Delete | Self::Revert { .. })
+    }
 }
 
 /// The desktop app's `voice-recordings` folder. It needs no lock, because only one app at a time uses its state
@@ -294,6 +306,19 @@ impl Folder {
         match change {
             Change::Describe(description) => self.describe(id, description),
             Change::Append(samples) => self.append(id, samples),
+            Change::Revert {
+                samples,
+                description,
+            } => {
+                // Shorten first. A crash after restoring a host path mustn't leave extra speech that Send
+                // would silently omit. A failed append can have left us fewer samples than the holder has.
+                let file = OpenOptions::new().write(true).open(self.samples(id))?;
+                let bytes = *samples as u64 * 2;
+                if file.metadata()?.len() > bytes {
+                    file.set_len(bytes)?;
+                }
+                self.describe(id, description)
+            }
             Change::Delete => {
                 remove(&self.samples(id))?;
                 remove(&self.description(id))
