@@ -38,24 +38,6 @@
   choice. Launching by name uses the intrinsic default for omitted settings. Keep the checkbox behavior.
 - Execution: planned in `plans/queue/template-mode-help.md`
 
-## stopping-turn-ends-background-commands-unsaid.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by code inspection. A cancelled turn shows a generic status. Earlier background commands may
-  stop too under the agent contract. Real agent behavior was not reproduced. No live reproduction.
-- Decision: On 2026-12-26, “When Restart or Delete can stop a program you left running, should Farhelm warn you or check
-  first?” settled 6 items. The maintainer chose “Warn about all six — Explain cancellation, suspension, Restart,
-  deleting an ended session, shell exit and shared programs in help and existing questions. Keep current cleanup. Medium
-  change.” Explain what cancelling an Antigravity (Farhelm) turn can stop. In the maintainer’s words, “As long as
-  "warning" here means spelling out the consequences and not adding a separate dialogue that gets in your way, that's
-  what. If that's what you mean by "warn about all six," we need to talk more. If "warn about all six" just means
-  clarifying in the appropriate place what's going to happen, without adding an additional dialogue in your face, let's
-  go.”
-- Completion criteria: Use Stop help and the cancellation message to say Esc can also end commands started in earlier
-  turns. Avoid claiming that a particular command stopped. Change wording only. No additional dialog, job tracking or
-  change to cleanup.
-- Execution: planned in `plans/queue/interrupt-jobs.md`
-
 ## suspended-container-promise-ignores-reboot.md
 
 - Outcome: `fix code`

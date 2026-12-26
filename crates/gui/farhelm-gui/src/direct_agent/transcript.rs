@@ -3872,7 +3872,12 @@ fn stop_line(reason: StopReason) -> Option<(Tone, &'static str)> {
             Some((Tone::Warning, "The turn ended at the agent's request limit"))
         }
         StopReason::Refusal => Some((Tone::Error, "The model refused to continue")),
-        StopReason::Cancelled => Some((Tone::Warning, "Turn cancelled")),
+        // Antigravity can end commands left running across turns (R-7SXR6). A cancellation
+        // tells us the turn ended, but it doesn't identify which commands stopped.
+        StopReason::Cancelled => Some((
+            Tone::Warning,
+            "Turn cancelled. Commands started in earlier turns may have stopped too.",
+        )),
         StopReason::Error => Some((Tone::Error, "The turn failed")),
     }
 }
@@ -4362,6 +4367,7 @@ mod tests {
     /// Spec: a turn that ended normally with nothing to show has one quiet row, with its time if that is known. After a
     /// reply it has none. A cancellation, refusal, limit or error always has one, whatever is known of its time. No
     /// start has a row. The quiet row is left out of the count of new lines, and the others are in it.
+    /// With or without a time, cancellation names the risk to earlier commands without claiming they stopped.
     #[test]
     fn turn_boundaries_only_draw_an_empty_or_an_exceptional_end() {
         use StopReason::*;
@@ -4396,6 +4402,12 @@ mod tests {
                 assert_eq!(rows[0].timing, None, "the words say it");
             } else {
                 assert_eq!(rows[0].timing, span);
+            }
+            if reason == Cancelled {
+                assert_eq!(
+                    texts(&rows),
+                    ["Turn cancelled. Commands started in earlier turns may have stopped too."]
+                );
             }
             assert_eq!(t.fold_rows(), isize::from(reason == EndTurn));
         }

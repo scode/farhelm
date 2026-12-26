@@ -1116,8 +1116,8 @@ impl DirectAgentView {
         }
         let dock = self.dock.as_ref()?;
         let asked = self.transcript.ask().is_some();
-        let button = |id: &'static str, label: &'static str, help: &'static str| {
-            Button::new(id, label, HoverHelp::tooltip(help), Role::Button)
+        let button = |id: &'static str, label: &'static str, help: HoverHelp| {
+            Button::new(id, label, help, Role::Button)
                 .on_dark(true)
                 .compact()
                 .tier(Tier::Neutral)
@@ -1126,7 +1126,13 @@ impl DirectAgentView {
         let stop = button(
             STOP_TURN_ID,
             "Stop turn",
-            "Stop the agent's turn and withdraw its questions",
+            HoverHelp::paragraphs([
+                HostSentence::new("stop-turn-action")
+                    .text("Stop the agent's turn and withdraw its questions."),
+                HostSentence::new("stop-turn-commands").text(
+                    "Stopping a turn, including with Esc, can also end commands started in earlier turns.",
+                ),
+            ]),
         )
         .busy(!self.is_live())
         .on_click(move |_, _, cx| {
@@ -1137,7 +1143,7 @@ impl DirectAgentView {
             button(
                 "direct-agent-question-minimize",
                 "Minimize",
-                "Go back to the prompt and keep what you entered",
+                HoverHelp::tooltip("Go back to the prompt and keep what you entered"),
             )
             .on_click(move |_, window, cx| {
                 let _ = view.update(cx, |view, cx| view.minimize(window, cx));
@@ -1146,7 +1152,7 @@ impl DirectAgentView {
             button(
                 "direct-agent-question-answer",
                 "Answer →",
-                "Open the agent's question",
+                HoverHelp::tooltip("Open the agent's question"),
             )
             .accessible_name("Answer")
             .tier(Tier::Primary)

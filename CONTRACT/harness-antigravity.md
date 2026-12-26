@@ -66,6 +66,8 @@ part.
   gets no persistent hooks and no `--settings` trust, and Settings offers no switch for either.
 - R-7SXR6: Antigravity (Farhelm) takes a prompt while a turn is open: the prompt ends the open turn as overtaken (not
   normally finished), and commands the agent left running keep running into the new turn (exceptions in detail).
+  Cancelling a turn also ends those commands. Stop turn's help and the cancelled turn's line say that commands from
+  earlier turns may stop, without claiming that a particular one did.
 
 ## Rules
 
@@ -233,9 +235,10 @@ enforced_by: review
 ### R-7SXR6: Prompts during a turn
 
 While only commands the agent left running hold its turn open, the session shows the turn as working and Running
-(accepted gap). Cancelling the turn, with Escape or Ctrl+C, also ends those commands. While a permission request or a
-form is waiting for the user, or after a cancel has been sent on the open turn and before that turn finishes, a prompt
-waits as for any agent.
+(accepted gap). Cancelling the turn, with Escape or Ctrl+C, also ends those commands. Farhelm says so in Stop turn's
+help and on the cancelled turn's line. The end of a turn does not say which commands stopped, so neither names one. This
+adds no question. While a permission request or a form is waiting for the user, or after a cancel has been sent on the
+open turn and before that turn finishes, a prompt waits as for any agent.
 
 enforced_by:
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
@@ -244,4 +247,7 @@ test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_whil
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::prompts_wait_behind_a_form_and_follow_its_answer,
 test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over,
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::cancelling_after_a_mid_turn_prompt_ends_the_carried_commands,
-test:/crates/farhelm/tests/e2e/direct_agents.rs::cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried, review
+test:/crates/farhelm/tests/e2e/direct_agents.rs::cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried,
+test:/crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::stop_turn_help_warns_about_commands_from_earlier_turns,
+test:/crates/gui/farhelm-gui/src/direct_agent/transcript.rs::turn_boundaries_only_draw_an_empty_or_an_exceptional_end,
+review

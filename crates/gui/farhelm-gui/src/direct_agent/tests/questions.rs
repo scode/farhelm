@@ -864,6 +864,24 @@ fn escape_stops_a_turn_that_waits_on_a_form_and_ctrl_c_never_does(cx: &mut TestA
     assert_eq!(h.sent(), [stop(1)]);
 }
 
+/// A user stopping a question may still need a server the agent started earlier. The help must
+/// explain that risk before the click, without claiming that any particular command will stop.
+#[gpui::test]
+fn stop_turn_help_warns_about_commands_from_earlier_turns(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    let at = h.control(STOP_TURN_ID).expect("Stop turn").bounds.center();
+    h.rest_on(at);
+    advance(h.cx, crate::layers::HOVER_DELAY);
+    let help =
+        h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            .unwrap();
+    assert_eq!(
+        help.text.as_ref(),
+        "Stop the agent's turn and withdraw its questions.\n\nStopping a turn, including with Esc, can also end commands started in earlier turns."
+    );
+}
+
 /// Why: R-HCKBW, R-G9KB0. The Stop turn button stays where it is when one turn's form gives way to the next turn's, so
 /// a press that began over the first would stop the second.
 ///
