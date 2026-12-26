@@ -1,7 +1,7 @@
 //! Tests of `/api/config/*` through the real router (R-TV26A).
 //!
 //! The store's own tests (`store/config_bundle.rs`) cover what a bundle holds and how the database is replaced. These
-//! cover what only the running helm adds: authentication, the digest and version checks that run before any lock,
+//! cover authentication, the digest check before any lock, the version check before locking live state (R-TV26A),
 //! the live blockers, the lock order against other holders of the same locks, the route's ownership, and the
 //! reconciliation after a commit, observed on the connection manager the router drives. Each test builds its own helm
 //! with a scripted fleet, so no supervisor or network is involved. The recipe-admission barrier an import closes is

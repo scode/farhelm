@@ -67,14 +67,13 @@
 //!   waiting-alert cache (R-9HCZM).
 //!
 //! The scratch directories live beside `helm.db` in the private state
-//! directory, are removed when the operation ends, and are never swept at
-//! start-up: a crash can leave one behind, but only an explicit user export or
-//! import creates them, which R-CH45P accepts and R-7NVTN prefers to a sweep.
+//! directory. R-JVDBW says when they are removed.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::Context as _;
 use farhelm_proto::LaunchTarget;
@@ -734,7 +733,7 @@ impl HelmStore {
             .conn()
             .call("config export snapshot task panicked", move |conn| {
                 let dir = scratch_dir(&parent)?;
-                let copy = dir.path().join(DATABASE_MEMBER);
+                let copy = dir.path.join(DATABASE_MEMBER);
                 // R-039HR: never hand SQLite a converted path.
                 let copy_text = copy
                     .to_str()
@@ -927,15 +926,108 @@ fn state_dir(store: &HelmStore) -> Result<PathBuf, StateDirNotUtf8> {
     Ok(parent.to_path_buf())
 }
 
-/// A fresh private scratch directory under `parent`, removed on drop.
-fn scratch_dir(parent: &Path) -> anyhow::Result<tempfile::TempDir> {
-    let dir = tempfile::Builder::new()
-        .prefix(".config-bundle-")
-        .tempdir_in(parent)
-        .context("creating a configuration bundle scratch directory")?;
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
-        .context("restricting the configuration bundle scratch directory")?;
-    Ok(dir)
+/// Keep ownership through removal. A weak reference could already be dead
+/// when Quit looks, while the last owner's destructor has yet to remove
+/// the copy. The lock covers creation and ordinary removal, never SQLite
+/// work. Keep this separate from `NativeStaging` in `downloads.rs`, whose
+/// lock is held while publishing a save to the user's drive.
+#[derive(Debug)]
+struct ConfigBundleStaging(Mutex<Option<Vec<tempfile::TempDir>>>);
+
+static BUNDLE_STAGING: ConfigBundleStaging = ConfigBundleStaging(Mutex::new(Some(Vec::new())));
+
+/// The transfer holds this until it has finished with the copy, even when
+/// the snapshot and the scrub run on different threads.
+#[derive(Debug)]
+struct BundleScratch<'a> {
+    path: PathBuf,
+    staging: &'a ConfigBundleStaging,
+}
+
+impl Drop for BundleScratch<'_> {
+    fn drop(&mut self) {
+        // While open, finish removal before Quit can see the shorter list.
+        // Once closed, Quit owns removal. Trying again here could race it
+        // or hit a reused name.
+        let mut staging = self.staging.lock();
+        if let Some(active) = staging.as_mut()
+            && let Some(index) = active.iter().position(|dir| dir.path() == self.path)
+        {
+            drop(active.swap_remove(index));
+        }
+    }
+}
+
+impl ConfigBundleStaging {
+    /// The list is still usable after a panic. Poison must never make the
+    /// desktop's quit callback panic too.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Vec<tempfile::TempDir>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Quit must see the directory as soon as it exists, or prevent its creation.
+    fn create(&self, parent: &Path) -> anyhow::Result<BundleScratch<'_>> {
+        let mut staging = self.lock();
+        // Use an I/O error so `warn_storage` logs the reason while the
+        // client gets the fixed storage failure (R-TD045).
+        let active = staging
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("Farhelm is quitting"))?;
+        let dir = tempfile::Builder::new()
+            .prefix(".config-bundle-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(parent)
+            .context("creating a configuration bundle scratch directory")?;
+        let path = dir.path().to_owned();
+        active.push(dir);
+        Ok(BundleScratch {
+            path,
+            staging: self,
+        })
+    }
+
+    /// Close admission permanently and remove the copies without waiting
+    /// for any transfer to finish.
+    fn cleanup(&self) {
+        use std::io::ErrorKind;
+        let active = self.lock().take().unwrap_or_default();
+        for dir in active {
+            let path = dir.keep();
+            // The one worker can still create the database or a journal
+            // after the listing. It makes only a finite number of files
+            // and never recreates the directory, so these races end on a
+            // healthy filesystem (R-DCCV6). A fixed retry count could leave
+            // credentials behind. NotFound could refer to a sidecar, so
+            // check that the directory itself is gone.
+            while let Err(error) = std::fs::remove_dir_all(&path) {
+                let cause = match error.kind() {
+                    ErrorKind::DirectoryNotEmpty => continue,
+                    ErrorKind::NotFound => match path.try_exists() {
+                        Ok(true) => continue,
+                        Ok(false) => break,
+                        Err(error) => error,
+                    },
+                    _ => error,
+                };
+                tracing::warn!(%cause, "could not remove configuration scratch directory on quit");
+                break;
+            }
+        }
+    }
+}
+
+/// A private directory removed on drop, or by [`cleanup_config_bundle_scratch`] on Quit.
+fn scratch_dir(parent: &Path) -> anyhow::Result<BundleScratch<'static>> {
+    BUNDLE_STAGING.create(parent)
+}
+
+/// Call on the desktop's quit path before a hard exit can skip destructors.
+/// Removes active export, inspection and import copies and refuses new ones
+/// for the rest of this process. Repeated calls do nothing (R-TV26A).
+pub fn cleanup_config_bundle_scratch() {
+    BUNDLE_STAGING.cleanup();
 }
 
 /// Lowercase hex SHA-256.
@@ -984,11 +1076,11 @@ fn open_export_copy(copy: &Path) -> anyhow::Result<Connection> {
 
 /// Scrub, compact and pack the `VACUUM INTO` copy in `dir`.
 fn build_bundle(
-    dir: &tempfile::TempDir,
+    dir: &BundleScratch<'_>,
     request: ExportConfigRequest,
     build: &str,
 ) -> anyhow::Result<ExportedConfigBundle> {
-    let copy = dir.path().join(DATABASE_MEMBER);
+    let copy = dir.path.join(DATABASE_MEMBER);
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o600))
         .context("restricting the exported database copy")?;
     let manifest = {
@@ -1602,7 +1694,7 @@ fn load_bundle(
         ));
     }
     let dir = scratch_dir(scratch_parent).map_err(ConfigBundleError::Storage)?;
-    let path = dir.path().join(DATABASE_MEMBER);
+    let path = dir.path.join(DATABASE_MEMBER);
     // R-039HR: never hand SQLite a converted path, as the export does.
     let path_text = path
         .to_str()
@@ -4462,6 +4554,47 @@ mod tests {
             .pragma_query_value(None, "temp_store", |row| row.get(0))
             .expect("temp_store");
         assert_eq!(store, 2);
+    }
+
+    /// Quit can skip destructors. Both an export and a load (inspection or
+    /// import) must lose their copies while the operations still hold them.
+    /// Ordinary drop removes just its own directory. A second cleanup
+    /// must leave admission closed and unrelated files alone.
+    #[farhelm_testtrace::test]
+    fn quit_removes_active_bundle_directories_and_refuses_new_ones() {
+        let parent = tempfile::tempdir().unwrap();
+        let staging = ConfigBundleStaging(Mutex::new(Some(Vec::new())));
+        let export = staging.create(parent.path()).unwrap();
+        let load = staging.create(parent.path()).unwrap();
+        assert_ne!(export.path, load.path);
+        for dir in [&export, &load] {
+            assert_eq!(
+                dir.path.metadata().unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            std::fs::write(dir.path.join(DATABASE_MEMBER), b"private").unwrap();
+        }
+        let live = parent.path().join(DATABASE_MEMBER);
+        std::fs::write(&live, b"live").unwrap();
+
+        let finished = staging.create(parent.path()).unwrap();
+        let path = finished.path.clone();
+        assert!(path.is_dir());
+        drop(finished);
+        assert!(!path.try_exists().unwrap());
+        assert!(export.path.join(DATABASE_MEMBER).is_file());
+        assert!(load.path.join(DATABASE_MEMBER).is_file());
+
+        staging.cleanup();
+        assert!(!export.path.try_exists().unwrap());
+        assert!(!load.path.try_exists().unwrap());
+        staging.cleanup();
+        let error = staging
+            .create(parent.path())
+            .expect_err("admission stays closed");
+        assert_eq!(error.to_string(), "Farhelm is quitting");
+        assert_eq!(std::fs::read(&live).unwrap(), b"live");
+        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 1);
     }
 
     /// Why: the bundle's layout is the format another Farhelm reads, and a

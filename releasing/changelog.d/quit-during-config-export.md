@@ -2,7 +2,8 @@
 kind: fixed
 ---
 
-Quitting Farhelm while it exports your configuration no longer leaves a partial copy behind in the folder you chose.
-That copy was a hidden file and could hold saved credentials in the clear.
+Quitting Farhelm during a configuration export, import or import check now removes temporary copies that can hold
+saved credentials in the clear. These include the partial export in the folder you chose and working copies in
+Farhelm's data folder.
 
-A crash or a force-quit in the middle of an export can still leave one.
+A crash or a force-quit can still leave a copy behind.

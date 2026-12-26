@@ -37,7 +37,8 @@ environment host row (R-SQ5AE) are stated here.
   export's contents are decided; a new table or column, or a new field of a stored type it lists, does not build or test
   until it is classified, and a carried column the import does not write fails a test.
 - R-JVDBW: Configuration export holds the live connection only for `VACUUM INTO`; bundle copies live in private scratch
-  directories beside `helm.db`, removed when the operation ends and never swept at start-up.
+  directories beside `helm.db`, removed when the operation ends or on ordinary Quit (which refuses new ones), and never
+  swept at start-up.
 
 ## Rules
 
@@ -173,11 +174,15 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::every_carried_column_is_wri
 `VACUUM INTO` copies a consistent snapshot, committed WAL content included, under the connection lock; scrubbing,
 compaction and packing run on the copy afterwards, and loading never touches the live database. Copies go in a fresh
 mode-0700 directory beside `helm.db`, on the state directory's private filesystem rather than a shared temporary
-directory, and are removed when the operation ends. A crash can leave one behind; only an explicit export or import
-creates them, so no start-up sweep is added (R-CH45P, R-7NVTN). A state directory path that is not valid UTF-8 is
-refused before an export's copy or a load's scratch database is opened (R-039HR).
+directory, and are removed when the operation ends. Ordinary Quit can skip destructors, so the app's quit path removes
+the active ones, for an export, an import or an import's inspection, and refuses new ones (R-NVVVC). A crash or
+force-quit can still leave one behind; only an explicit export or import creates them, so no start-up sweep or lock is
+added (R-CH45P, R-7NVTN). A state directory path that is not valid UTF-8 is refused before an export's copy or a load's
+scratch database is opened (R-039HR).
 
 enforced_by:
+test:crates/farhelm-helm/src/store/config_bundle.rs::quit_removes_active_bundle_directories_and_refuses_new_ones,
+test:crates/farhelm-desktop/src/lib.rs::desktop_quit_closes_configuration_bundle_scratch,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_export_holds_exactly_a_manifest_and_a_scrubbed_database,
 test:crates/farhelm-helm/src/store/config_bundle.rs::the_exported_copys_connection_keeps_temporary_data_in_memory,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_state_folder_that_is_not_utf8_is_refused_by_name, review

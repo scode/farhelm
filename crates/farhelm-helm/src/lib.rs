@@ -128,6 +128,7 @@ pub use askpass::{ASKPASS_JUMP_PROGRAM_NAME, ASKPASS_PROGRAM_NAME, run_askpass, 
 mod browser;
 pub use browser::LinkOpener;
 pub use downloads::{FileOpener, NativeDownloads, cleanup_native_downloads};
+pub use store::config_bundle::cleanup_config_bundle_scratch;
 
 /// The ensure-hosts file ([`HelmArgs::ensure_hosts`]): the JSON5 floor
 /// under the registry, applied once before serving starts.
