@@ -20,6 +20,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-2665F) The maintainer adopted Q2 and Q3 in
+  `product-council/decisions/2026-12-26-replaced-key-keeps-sandboxes-review.md`. Retiring both snapshots before cleaning
+  old machines let cleanup delete a usable snapshot even on Cancel. An ordinary failure could leave it retired for the
+  next build to delete. Keep current snapshots protected until cleanup and consent allow deletion. Restore survivors
+  together with their key evidence, matching the prepared snapshot to its actual source, and check with Tensorlake when
+  a deletion reply is lost.
+
 - 2026-12-26 (R-PEHDG, R-BY75T, R-6982A, R-D6B9J, R-CBBM5) The plan `deletes-spare-what-you-use` accepted that a recipe
   saved after cleanup read the recipes could lose its base. In `tensorlake-snapshot-and-setup-follow-ups`, the
   maintainer chose to close that gap for recipe creation and edits and to spare recipe bases during builder and preparer

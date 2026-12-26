@@ -175,9 +175,11 @@ their own records.
   its key's fingerprint, and goes on (detail).
 - R-HEJ53: A saved builder ID authorizes only that sandbox; a build start never authorizes adopting another by name, and
   without a pending create a name occupant is left alone.
-- R-2665F: A new snapshot ID is written in the same write that retires the old one; a builder ID or retired snapshot is
-  dropped only after Tensorlake confirms deletion, or answers 404 under a key known to reach it, or the user chooses to
-  forget it with the recipe.
+- R-2665F: Publishing a snapshot retires its predecessor in the same write. Recipe deletion protects current snapshots
+  through preliminary cleanup and the consent check. On refusal or ordinary failure restore surviving current records
+  and remove their retirement entries together, with a prepared record only alongside its matching surviving source.
+  Recheck uncertain deletions and retain unresolved ownership. Drop ownership only on confirmed deletion, a 404 under a
+  key known to reach the entry, or the user's consent to forget it with the recipe.
 - R-B0VDK: A snapshot build runs fixed steps with fixed bounds: cleaning, creating, starting, connecting, packages,
   agents, snapshotting, finishing (list in detail).
 - R-D6B9J: Sweeping a builder terminates it, waits for the termination and deletes the snapshots sourced from it, except
@@ -868,17 +870,25 @@ test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_machine_of_the_sam
 
 ### R-2665F: Snapshot records move together
 
-The old snapshot moves to `retired_snapshots` in the write that records the new one. A recipe's deletion moves both
-current snapshots there. If it ends in the question whether to forget entries, the write that finds this out makes those
-it did not delete current again, so that Cancel does not give up a snapshot that is still of use. A prepared snapshot
-whose built snapshot is gone stays retired.
+The old snapshot moves to `retired_snapshots` in the write that records the new one.
+
+Keep both current snapshots protected while cleaning machines and obsolete resources and checking whether consent is
+needed. If deletion stops, restore the surviving current records with their original metadata and key evidence in the
+same write that removes their IDs from retirement. A prepared snapshot whose matching built source is gone stays
+retired. After a lost deletion reply, check Tensorlake before deciding whether the snapshot is gone or usable. An
+inconclusive check must preserve enough evidence to settle the outcome later.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_rebuild_deletes_the_old_snapshot_only_after_recording_the_new_one,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_retired_snapshot_that_cannot_be_deleted_stays_listed_and_is_retried,
 test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_retired_snapshot_goes_only_with_a_key_that_reaches_it,
 test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::deleting_a_recipe_offers_everything_unconfirmed_at_once,
-test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_deleted_snapshot_does_not_come_back_with_the_question
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_deleted_snapshot_does_not_come_back_with_the_question,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::mixed_access_keeps_the_reachable_built_snapshot,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_refused_snapshot_delete_keeps_every_survivor_usable,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_lost_delete_reply_is_checked_before_a_failed_rebuild,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::an_inconclusive_delete_stays_protected_until_rechecked,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_failed_write_after_delete_cannot_revive_a_snapshot
 
 ### R-B0VDK: Build steps
 

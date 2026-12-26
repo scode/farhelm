@@ -2132,6 +2132,15 @@ async fn recipe_delete_names_each_failed_provider() {
     let agreed = r#"{"forget":[{"kind":"snapshot","recipe":"dev","id":"old"}]}"#;
     let reply = delete_with(RECIPE, agreed).await;
     assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!reply.headers().contains_key(TENSORLAKE_FORGET_HEADER));
+    let bytes = axum::body::to_bytes(reply.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let heading = std::str::from_utf8(&bytes).unwrap().lines().next().unwrap();
+    assert!(
+        heading.contains("Tensorlake") && heading.contains("Podman"),
+        "{heading}"
+    );
     let (_, kept) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
     assert_eq!(kept, saved);
 
@@ -2195,6 +2204,262 @@ async fn recipe_delete_names_each_failed_provider() {
     let (_, remaining) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
     assert_eq!(remaining.retired_snapshots, ["old"]);
     assert!(remaining.podman.is_empty());
+}
+
+/// Delete can stop after either question. Cancel sends nothing to the helm,
+/// so the recipe and the provider's copies must already be intact at each
+/// reply. Starting over after Cancel also exercises the other question order.
+#[farhelm_testtrace::test]
+async fn recipe_delete_keeps_current_snapshots_until_both_questions_are_answered() {
+    for cancel_first_offer in [false, true] {
+        check_mixed_recipe_delete(cancel_first_offer).await;
+    }
+}
+
+/// Give the two providers the same recipe. Recording the complete pair
+/// lets the test detect a lost link to its source or a lost key fingerprint
+/// even when both snapshot IDs survive.
+async fn seed_mixed_recipe(
+    store: &HelmStore,
+    place: HostId,
+    pending: String,
+    model: &mut crate::tensorlake::e2e::FakeModel,
+) {
+    use crate::environment::recipes::{now_secs, tests_support};
+    use crate::tensorlake::{
+        accounts::save_key,
+        build::BuiltSnapshot,
+        prepared::{PreparedInstallFacts, PreparedSnapshot},
+        reach::fingerprint_of,
+    };
+
+    save_key(store, Some("current")).await;
+    tests_support::create(store, "dev").await;
+    let built = model.plant_snapshot("builder");
+    let installed = model.plant_snapshot("preparer");
+    let obsolete = model.plant_snapshot("old-builder");
+    store
+        .update_tensorlake_recipe_state("dev", move |recipe, state| {
+            let version = farhelm_proto::BUILD_VERSION.to_string();
+            state.snapshot = Some(BuiltSnapshot {
+                id: built.clone(),
+                built_at: now_secs(),
+                base: recipe.base.clone(),
+                disk_gb: 20,
+                packages: recipe.packages.clone(),
+                claude_version: None,
+                codex_version: None,
+            });
+            state.prepared = Some(PreparedSnapshot {
+                id: installed,
+                prepared_at: now_secs(),
+                farhelm_version: version.clone(),
+                source_snapshot: built,
+                disk_gb: 20,
+                facts: PreparedInstallFacts {
+                    home: "/home/ubuntu".into(),
+                    farhelm_path: "/home/ubuntu/.local/bin/farhelm".into(),
+                    state_dir: "/home/ubuntu/.local/state/farhelm".into(),
+                    farhelm_version: version,
+                },
+            });
+            state.retired_snapshots.push(obsolete);
+            state.record_as_made_with(&fingerprint_of("current"));
+            state
+                .podman
+                .entry(place)
+                .or_default()
+                .retired_images
+                .push(pending);
+        })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+/// Podman has an interrupted capture and Tensorlake has a usable pair plus an
+/// obsolete snapshot. The latter must go even when the container host fails.
+async fn check_mixed_recipe_delete(cancel_first_offer: bool) {
+    use crate::tensorlake::e2e::{E2eTensorlake, FakeModel};
+    use axum::body::Bytes;
+    use axum::extract::{Path, Query, State};
+    use axum::http::{StatusCode, Uri};
+    use farhelm_proto::http::{RECIPE_CAPTURE_CONFIRMATION_HEADER, TENSORLAKE_FORGET_HEADER};
+    use farhelm_proto::tensorlake::{ForgetEntries, RecordedEntry, UnconfirmedCleanup};
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    std::fs::write(dir.join("ENABLED"), "farhelm-e2e-tensorlake-v1\n").unwrap();
+    let api = E2eTensorlake::new(dir.to_owned(), dir).unwrap();
+    let (fleet, place) = crate::rest_harness::FleetBuilder::new()
+        .await
+        .ssh("place.example", Default::default())
+        .await;
+    let store = fleet.store().clone();
+    let helm = crate::tensorlake::config::helm_tag(&store.registry_namespace().await.unwrap());
+    let tag = format!("localhost/farhelm-{helm}-software:interrupted");
+    let commands = Commands::new(store.clone(), place, helm);
+    let harness = fleet
+        .tensorlake_api(Arc::new(api))
+        .place_commands(commands.clone())
+        .production_podman()
+        .start()
+        .await;
+    harness.await_refreshed(place).await;
+    harness
+        .state
+        .podman_places
+        .fresh(&store, place)
+        .await
+        .unwrap();
+
+    let mut model = FakeModel::default();
+    seed_mixed_recipe(&store, place, tag.clone(), &mut model).await;
+    let file = dir.join("state.json");
+    let remote = || serde_json::from_slice::<FakeModel>(&std::fs::read(&file).unwrap()).unwrap();
+    std::fs::write(&file, serde_json::to_vec(&model).unwrap()).unwrap();
+    assert_eq!(remote(), model);
+    let saved = async || store.tensorlake_recipe_state("dev").await.unwrap().unwrap();
+    let mut expected = saved().await;
+    assert_eq!(
+        expected.podman[&place].retired_images,
+        std::slice::from_ref(&tag)
+    );
+    assert!(commands.image(&tag).is_none());
+    assert_eq!(
+        expected.snapshot.as_ref().unwrap().id,
+        model.snapshots[0].id
+    );
+    assert_eq!(
+        expected.prepared.as_ref().unwrap().id,
+        model.snapshots[1].id
+    );
+    assert_eq!(expected.retired_snapshots, [model.snapshots[2].id.clone()]);
+    assert_eq!(expected.tensorlake_keys.len(), 3);
+
+    const RECIPE: &str = "/api/tensorlake/recipes/dev";
+    const CONFIRMED: &str = "/api/tensorlake/recipes/dev?forget_missing_captures=true";
+    let delete = |uri: &'static str, body| {
+        crate::environment::recipes::delete_recipe(
+            State(harness.state.clone()),
+            Path("dev".into()),
+            Query::try_from_uri(&Uri::from_static(uri)).unwrap(),
+            body,
+        )
+    };
+    commands.state.lock().unwrap().fail_image_absence = true;
+    let reply = delete(RECIPE, Bytes::new()).await;
+    assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let bytes = axum::body::to_bytes(reply.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("image-absence-unanswered")
+    );
+    let retired = expected.retired_snapshots.pop().unwrap();
+    expected.tensorlake_keys.remove(&retired);
+    model.delete_snapshot(&retired).unwrap();
+    assert_eq!(saved().await, expected);
+    assert_eq!(remote(), model);
+
+    // A 404 for a leftover with no recorded key now needs consent. The
+    // container host confirms absence for the first time on this same Delete.
+    commands.state.lock().unwrap().fail_image_absence = false;
+    store
+        .update_tensorlake_recipe_state("dev", |_, state| {
+            state.retired_snapshots.push("foreign".into());
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    expected.retired_snapshots.push("foreign".into());
+    assert_eq!(saved().await, expected);
+    let offer = async |reply: axum::response::Response| {
+        assert_eq!(reply.status(), StatusCode::CONFLICT);
+        assert!(reply.headers().contains_key(TENSORLAKE_FORGET_HEADER));
+        assert!(
+            !reply
+                .headers()
+                .contains_key(RECIPE_CAPTURE_CONFIRMATION_HEADER)
+        );
+        let bytes = axum::body::to_bytes(reply.into_body(), 4096).await.unwrap();
+        let offer: UnconfirmedCleanup = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            offer.entries,
+            [RecordedEntry::Snapshot {
+                recipe: "dev".into(),
+                id: "foreign".into()
+            }]
+        );
+        Bytes::from(
+            serde_json::to_vec(&ForgetEntries {
+                forget: offer.entries,
+            })
+            .unwrap(),
+        )
+    };
+    let mut consent = offer(delete(RECIPE, Bytes::new()).await).await;
+    expected.podman.get_mut(&place).unwrap().absent_capture = Some(tag.clone());
+    assert_eq!(saved().await, expected);
+    assert_eq!(remote(), model);
+
+    // Either carry the Tensorlake answer forward, or start over with no
+    // answers. In both cases the recorded absence asks before cleanup runs.
+    let body = if cancel_first_offer {
+        Bytes::new()
+    } else {
+        consent.clone()
+    };
+    let reply = delete(RECIPE, body).await;
+    assert_eq!(reply.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        reply.headers()[RECIPE_CAPTURE_CONFIRMATION_HEADER],
+        "confirmation-required"
+    );
+    assert!(!reply.headers().contains_key(TENSORLAKE_FORGET_HEADER));
+    assert_eq!(saved().await, expected);
+    assert_eq!(remote(), model);
+
+    commands.state.lock().unwrap().calls.clear();
+    if cancel_first_offer {
+        consent = offer(delete(CONFIRMED, Bytes::new()).await).await;
+        expected.podman.clear();
+        assert_eq!(saved().await, expected);
+        assert_eq!(remote(), model);
+        // Tensorlake can now see the leftover. Forget consent still requires
+        // trying it again, which in this case should actually delete it.
+        let mut visible = model.snapshots[0].clone();
+        visible.id = "foreign".into();
+        model.snapshots.push(visible);
+        std::fs::write(&file, serde_json::to_vec(&model).unwrap()).unwrap();
+        assert_eq!(remote(), model);
+    }
+    let reply = delete(CONFIRMED, consent).await;
+    assert_eq!(reply.status(), StatusCode::OK);
+    assert!(
+        commands
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|args| args.ends_with(&[
+                "image".into(),
+                "exists".into(),
+                "--".into(),
+                tag.clone()
+            ]))
+    );
+    assert!(remote().snapshots.is_empty());
+    assert!(
+        store
+            .tensorlake_recipe_state("dev")
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// An interrupted capture can leave a durable tag with no image. Recipe

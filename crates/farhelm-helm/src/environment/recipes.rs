@@ -55,10 +55,9 @@ pub(crate) struct PreparedInstallFacts {
 #[error("couldn't confirm whether a container image finished saving, so Farhelm kept its record")]
 pub(crate) struct UnconfirmedImageCapture;
 
-/// Everything a recipe's deletion could delete is gone, and no saved key can
-/// confirm the rest. Like [`UnconfirmedImageCapture`], this is what may lead to
-/// a question: it carries what the question has to name. Ordinary failures
-/// never have this type.
+/// Only entries no saved key can confirm go in this question. Reachable
+/// current snapshots wait for the answer. An ordinary failure takes
+/// precedence over either this question or [`UnconfirmedImageCapture`].
 #[derive(Debug, thiserror::Error)]
 #[error(
     "{reason}{}Farhelm couldn't confirm that all of this recipe's Tensorlake sandboxes and snapshots were deleted",

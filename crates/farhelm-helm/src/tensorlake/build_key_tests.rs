@@ -500,8 +500,10 @@ impl Helm {
             self.name(MachineRole::Preparation).await,
         );
         seed_sandbox(&mut self.own.model(), "machine", &build, "running");
+        // The builder sweep will see its own completed snapshot in the
+        // listing. It must spare it even if another machine needs consent.
         let snapshots =
-            ["built", "installed", "earlier"].map(|name| self.own.model().plant_snapshot(name));
+            ["machine", "installed", "earlier"].map(|name| self.own.model().plant_snapshot(name));
         let [built, installed, retired] = snapshots.clone();
         self.plant(move |state| {
             put_machine(state, MachineRole::Build, "machine", Some(KEY));
@@ -514,10 +516,13 @@ impl Helm {
             state.prepared = Some(PreparedSnapshot {
                 id: installed,
                 source_snapshot: built.clone(),
-                ..super::prepared_tests::record(1)
+                ..super::prepared_tests::record(now_secs())
             });
             state.snapshot = Some(BuiltSnapshot {
                 id: built,
+                built_at: now_secs(),
+                disk_gb: 20,
+                packages: vec!["git".into()],
                 ..BuiltSnapshot::default()
             });
             state.retired_snapshots.push(retired);
@@ -574,7 +579,8 @@ async fn deleting_a_recipe_offers_everything_unconfirmed_at_once() {
         let helm = Helm::new().await;
         let entries = helm.plant_all().await;
         save_key(&helm.harness.store, key).await;
-        let before = helm.state().await;
+        let before = helm.state().await.unwrap();
+        assert!(before.snapshot.is_some() && before.prepared.is_some());
         for consent in [None, Some(vec![]), Some(entries[..4].to_vec())] {
             let reply = helm.delete(consent).await;
             assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
@@ -582,13 +588,17 @@ async fn deleting_a_recipe_offers_everything_unconfirmed_at_once() {
             assert_eq!(reply.entries(), entries, "{key:?}");
             let offer: UnconfirmedCleanup = serde_json::from_str(&reply.body).unwrap();
             assert_eq!(offer.reason, reason);
-            assert_eq!(helm.state().await, before);
+            assert_eq!(helm.state().await.unwrap(), before);
         }
         let reply = helm.delete(Some(entries)).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
         assert_eq!(helm.state().await, None);
         assert_eq!(status_of(&helm.own, "machine").unwrap(), "running");
         assert_eq!(helm.own.model().snapshots.len(), 3);
+        assert!(helm.own.ops().is_empty());
+        if key.is_none() {
+            assert!(helm.other.ops().is_empty());
+        }
     }
 }
 
@@ -626,21 +636,17 @@ fn a_reason_names_the_kinds_a_recipe_has_left() {
     }
 }
 
-/// Spec: a deletion that ends in the question keeps a current snapshot current
-/// only if it still exists. If the built snapshot was deleted and the
-/// installed one was not, the installed one stays on the retired list.
-///
-/// Why: a recipe that names a deleted snapshot counts as built, and every
-/// start from it would fail.
-#[farhelm_testtrace::test]
-async fn a_deleted_snapshot_does_not_come_back_with_the_question() {
-    let helm = Helm::new().await;
+/// Leave the prepared snapshot and an older, retired one out of reach.
+/// A 404 on either can only be a reason to ask, since neither has a
+/// fingerprint matching the saved key. Return the two entries the user
+/// should see, followed by the built, prepared and retired snapshot IDs.
+async fn mixed_access(helm: &Helm) -> (Vec<RecordedEntry>, String, String, String) {
     let entries = helm.plant_all().await;
     let snapshot = |at: usize| match &entries[at] {
         RecordedEntry::Snapshot { id, .. } => id.clone(),
         other => panic!("not a snapshot: {other:?}"),
     };
-    let (installed, retired) = (snapshot(3), snapshot(4));
+    let (built, installed, retired) = (snapshot(2), snapshot(3), snapshot(4));
     for id in [&installed, &retired] {
         helm.own.model().snapshots.retain(|kept| kept.id != *id);
         let (id, key) = (id.clone(), fingerprint_of(OTHER));
@@ -649,11 +655,252 @@ async fn a_deleted_snapshot_does_not_come_back_with_the_question() {
         })
         .await;
     }
+    assert_eq!(helm.own.model().snapshots.len(), 1);
+    assert_eq!(helm.own.model().snapshots[0].id, built);
+    (entries[3..].to_vec(), built, installed, retired)
+}
+
+/// Cancel must leave a usable build even when a preparation and a retired
+/// snapshot need consent. Deleting the builder used to delete its snapshot
+/// before the user got to answer.
+#[farhelm_testtrace::test]
+async fn mixed_access_keeps_the_reachable_built_snapshot() {
+    let helm = Helm::new().await;
+    let (doubts, built, installed, retired) = mixed_access(&helm).await;
+    let before = helm.state().await.unwrap();
     let reply = helm.delete(None).await;
-    assert!(reply.offered, "{}", reply.body);
+    assert_eq!((reply.status, reply.offered), (StatusCode::CONFLICT, true));
+    assert_eq!(reply.entries(), doubts);
+    let api = &helm.own;
+    let sweep = api.position(&format!("delete_snapshot {retired}"));
+    assert!(api.position("list_snapshots ") < sweep);
+    for id in [&built, &installed] {
+        assert!(sweep < api.position(&format!("get_snapshot {id}")));
+    }
+    assert_eq!(api.count("delete_snapshot"), 1, "{:?}", api.ops());
+    assert_eq!(api.model().snapshots[0].id, built);
+    let after = helm.state().await.unwrap();
+    assert_eq!(after.snapshot, before.snapshot);
+    assert_eq!(after.prepared, before.prepared);
+    assert_eq!(after.retired_snapshots, [retired]);
+    assert_eq!(after.tensorlake_keys[&built], fingerprint_of(KEY));
+    assert_eq!(after.tensorlake_keys[&installed], fingerprint_of(OTHER));
+}
+
+/// The same question with a missing build must leave its preparation
+/// retired. This time the key that made the build confirms its absence,
+/// so offering a launch from it would guarantee a failure.
+#[farhelm_testtrace::test]
+async fn a_deleted_snapshot_does_not_come_back_with_the_question() {
+    let helm = Helm::new().await;
+    let (doubts, built, installed, retired) = mixed_access(&helm).await;
+    helm.own.model().delete_snapshot(&built).unwrap();
+    // A legacy preparation has no fingerprint. The same 404 that settles
+    // the build cannot settle the preparation.
+    let legacy = installed.clone();
+    helm.plant(move |state| {
+        state.tensorlake_keys.remove(&legacy);
+    })
+    .await;
+    assert_eq!(
+        helm.state().await.unwrap().tensorlake_keys[&built],
+        fingerprint_of(KEY)
+    );
+    let reply = helm.delete(None).await;
+    assert_eq!((reply.status, reply.offered), (StatusCode::CONFLICT, true));
+    let offered = reply.entries();
+    assert_eq!(offered.len(), doubts.len());
+    for doubt in doubts {
+        assert!(offered.contains(&doubt));
+    }
+    assert!(helm.own.ops().contains(&format!("get_snapshot {built}")));
+    assert_eq!(helm.own.count("delete_snapshot"), 1);
     let state = helm.state().await.unwrap();
     assert_eq!((state.snapshot, state.prepared), (None, None));
     assert_eq!(state.retired_snapshots, [retired, installed]);
+    assert!(!state.tensorlake_keys.contains_key(&built));
+}
+
+/// A lookup can find a machine just before the key loses permission to
+/// stop it. Consent for the old create cannot cover the newly identified
+/// machine or allow either current layer to be deleted.
+#[farhelm_testtrace::test]
+async fn a_recovered_machine_needs_consent_by_id() {
+    let helm = Helm::new().await;
+    let entries = helm.plant_all().await;
+    let role = MachineRole::Preparation;
+    let name = helm.name(role).await;
+    seed_sandbox(&mut helm.own.model(), "late", &name, "running");
+    helm.plant(move |state| state.set_machine_aside(role, &MachineRecord::Create { sent_at: 1 }))
+        .await;
+    let before = helm.state().await.unwrap();
+    helm.own.fail_once(
+        "terminate_sandbox late",
+        TensorlakeError::Auth {
+            status: 403,
+            message: String::new(),
+        },
+    );
+    let reply = helm.delete(Some(entries)).await;
+    assert!(reply.offered, "{}", reply.body);
+    assert_eq!(
+        reply.entries(),
+        [RecordedEntry::Machine {
+            recipe: RECIPE.into(),
+            role,
+            name,
+            record: MachineRecord::Id { id: "late".into() }
+        }]
+    );
+    let after = helm.state().await.unwrap();
+    assert_eq!(after.snapshot, before.snapshot);
+    assert_eq!(after.prepared, before.prepared);
+    assert_eq!(helm.own.count("delete_snapshot"), 1);
+}
+
+/// The saved key reaches the pair and its builder. Only a set-aside
+/// preparer in the other account should need consent. Use another key of
+/// the first account so that successful lookups have new evidence to save.
+async fn inaccessible_preparer(helm: &Helm) -> (RecordedEntry, RecipeState) {
+    helm.plant_all().await;
+    let role = MachineRole::Preparation;
+    let name = helm.name(role).await;
+    seed_sandbox(&mut helm.other.model(), "aside", &name, "running");
+    let record = MachineRecord::Id { id: "aside".into() };
+    let aside = record.clone();
+    helm.plant(move |state| {
+        state.note_machine(role, "aside".into(), fingerprint_of(OTHER));
+        state.set_machine_aside(role, &aside);
+    })
+    .await;
+    save_key(&helm.harness.store, Some(SECOND)).await;
+    let state = helm.state().await.unwrap();
+    assert_eq!(state.set_aside[0].record(), record);
+    assert_eq!(
+        state.prepared.as_ref().unwrap().source_snapshot,
+        state.snapshot.as_ref().unwrap().id
+    );
+    (
+        RecordedEntry::Machine {
+            recipe: RECIPE.into(),
+            role,
+            name,
+            record,
+        },
+        state,
+    )
+}
+
+/// The machine question holds back both paid snapshots. Cancel sends
+/// nothing, so the state at the reply must already be safe. If the key
+/// loses access to the preparation before confirmation, ask again and
+/// still spare the build. When access returns, delete both normally.
+#[farhelm_testtrace::test]
+async fn a_machine_question_preserves_both_current_snapshots() {
+    let helm = Helm::new().await;
+    let (aside, before) = inaccessible_preparer(&helm).await;
+    let built = &before.snapshot.as_ref().unwrap().id;
+    let installed = &before.prepared.as_ref().unwrap().id;
+    let retired = &before.retired_snapshots[0];
+    let reply = helm.delete(None).await;
+    assert_eq!((reply.status, reply.offered), (StatusCode::CONFLICT, true));
+    assert_eq!(reply.entries(), std::slice::from_ref(&aside));
+    let api = &helm.own;
+    let sweep = api.position(&format!("delete_snapshot {retired}"));
+    assert!(api.position("terminate_sandbox machine") < api.position("terminate_sandbox aside"));
+    assert!(api.position("terminate_sandbox aside") < sweep);
+    let kept = helm.state().await.unwrap();
+    assert_eq!(kept.snapshot, before.snapshot);
+    assert_eq!(kept.prepared, before.prepared);
+    assert_eq!(kept.set_aside, before.set_aside);
+    assert!(kept.retired_snapshots.is_empty());
+    for id in [built, installed] {
+        assert!(sweep < api.position(&format!("get_snapshot {id}")));
+        assert_eq!(kept.tensorlake_keys[id], fingerprint_of(SECOND));
+        assert!(api.model().snapshots.iter().any(|s| s.id == *id));
+    }
+    assert_eq!(api.count("delete_snapshot"), 1);
+    api.fail_once(
+        &format!("get_snapshot {installed}"),
+        TensorlakeError::Auth {
+            status: 403,
+            message: String::new(),
+        },
+    );
+    let changed = helm.delete(Some(reply.entries())).await;
+    assert_eq!(
+        (changed.status, changed.offered),
+        (StatusCode::CONFLICT, true)
+    );
+    let snapshot = RecordedEntry::Snapshot {
+        recipe: RECIPE.into(),
+        id: installed.clone(),
+    };
+    assert_eq!(changed.entries(), [aside, snapshot]);
+    assert_eq!(helm.state().await.unwrap(), kept);
+    assert_eq!(api.count("delete_snapshot"), 1);
+    let before_retry = api.ops().len();
+
+    let done = helm.delete(Some(changed.entries())).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let calls = api.ops();
+    let retry = &calls[before_retry..];
+    assert_eq!(retry.len(), 5, "{retry:?}");
+    assert_eq!(retry[0], "terminate_sandbox aside");
+    for id in [built, installed] {
+        assert!(
+            retry[1..3].contains(&format!("get_snapshot {id}")),
+            "{retry:?}"
+        );
+    }
+    assert_eq!(
+        retry[3..],
+        [
+            format!("delete_snapshot {installed}"),
+            format!("delete_snapshot {built}")
+        ]
+    );
+    assert_eq!(helm.state().await, None);
+    assert!(api.model().snapshots.is_empty());
+    assert_eq!(status_of(&helm.other, "aside").unwrap(), "running");
+}
+
+/// A machine the key cannot see would normally prompt. An outage looking
+/// up either snapshot takes precedence, even with consent for that machine.
+/// Deleting the other snapshot first would make a retry needlessly lossy.
+#[farhelm_testtrace::test]
+async fn a_snapshot_lookup_outage_overrides_the_machine_question() {
+    for prepared in [false, true] {
+        let helm = Helm::new().await;
+        let (aside, before) = inaccessible_preparer(&helm).await;
+        let id = if prepared {
+            &before.prepared.as_ref().unwrap().id
+        } else {
+            &before.snapshot.as_ref().unwrap().id
+        };
+        let lookup = format!("get_snapshot {id}");
+        helm.own
+            .fail_once(&lookup, TensorlakeError::Transport("lookup outage".into()));
+        let reply = helm.delete(Some(vec![aside])).await;
+        assert!(
+            !reply.status.is_success() && !reply.offered,
+            "{}",
+            reply.body
+        );
+        assert!(reply.body.contains("lookup outage"), "{}", reply.body);
+        assert!(helm.own.ops().contains(&lookup));
+        assert!(
+            helm.own
+                .ops()
+                .contains(&format!("delete_snapshot {}", before.retired_snapshots[0]))
+        );
+        assert_eq!(helm.own.count("delete_snapshot"), 1);
+        let kept = helm.state().await.unwrap();
+        assert_eq!(kept.snapshot, before.snapshot);
+        assert_eq!(kept.prepared, before.prepared);
+        assert_eq!(kept.set_aside, before.set_aside);
+        assert!(kept.retired_snapshots.is_empty());
+    }
 }
 
 /// Spec: if Tensorlake deletes a snapshot and Farhelm cannot record that, the
@@ -755,6 +1002,39 @@ async fn a_second_key_deletes_and_a_set_aside_machine_counts() {
     assert!(helm.state().await.is_some());
 }
 
+/// A preparation requested moments ago can still appear after a negative
+/// lookup. Even the key that sent it must stop before deleting either
+/// reachable snapshot or offering to forget the request.
+#[farhelm_testtrace::test]
+async fn a_recent_preparation_keeps_the_pair_under_its_own_key() {
+    let helm = Helm::new().await;
+    helm.plant_all().await;
+    let role = MachineRole::Preparation;
+    let name = helm.name(role).await;
+    helm.plant(move |state| state.note_create(role, now_secs(), fingerprint_of(KEY)))
+        .await;
+    let before = helm.state().await.unwrap();
+    assert!(before.snapshot.is_some() && before.prepared.is_some());
+    assert!(before.create_sent_at(role).is_some());
+    let reply = helm.delete(None).await;
+    assert!(
+        !reply.status.is_success() && !reply.offered,
+        "{}",
+        reply.body
+    );
+    assert!(
+        reply.body.contains("try again in a few minutes"),
+        "{}",
+        reply.body
+    );
+    assert!(helm.own.ops().contains(&format!("get_sandbox {name}")));
+    assert_eq!(helm.own.count("delete_snapshot"), 0);
+    let kept = helm.state().await.unwrap();
+    assert_eq!(kept.snapshot, before.snapshot);
+    assert_eq!(kept.prepared, before.prepared);
+    assert_eq!(kept.create_sent_at(role), before.create_sent_at(role));
+}
+
 /// Spec: an outage, an account that cannot be read, and a create within its 15
 /// minutes end a recipe's deletion without an offer, and nothing is forgotten
 /// even with consent. A body that is not a consent answers 400, and an empty
@@ -782,15 +1062,22 @@ async fn an_ordinary_failure_of_a_recipe_delete_offers_nothing() {
             _ => {
                 helm.plant(|state| {
                     let key = fingerprint_of(KEY);
-                    state.note_create(MachineRole::Build, now_secs(), key);
+                    state.note_create(MachineRole::Preparation, now_secs(), key);
                 })
                 .await;
             }
         }
+        let before = helm.state().await.unwrap();
+        assert!(before.snapshot.is_some() && before.prepared.is_some());
         let reply = helm.delete(Some(entries)).await;
         assert!(!reply.status.is_success(), "{what}");
         assert!(!reply.offered, "{what}: {}", reply.body);
-        assert!(helm.state().await.is_some(), "{what}");
+        assert_eq!(helm.state().await.unwrap(), before, "{what}");
+        assert_eq!(helm.other.count("delete_snapshot"), 0, "{what}");
+        assert!(helm.own.ops().is_empty(), "{what}");
+        if key.is_none() {
+            assert!(helm.other.ops().is_empty());
+        }
     }
 
     let helm = Helm::new().await;

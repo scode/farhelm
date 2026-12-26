@@ -923,7 +923,7 @@ impl Providers {
             if let Some(provider) = provider
                 && let Err(error) = provider.clean_recipe(name, deletion).await
             {
-                deletion.withdraw_forget_consent();
+                deletion.block_removal(error.is::<recipes::UnconfirmedImageCapture>());
                 failures.push((cleanup_provider_name(kind), error));
             }
         }
