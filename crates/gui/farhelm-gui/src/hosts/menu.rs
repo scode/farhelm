@@ -914,7 +914,7 @@ impl Render for HostMenu {
                 ),
                 enabled,
             )
-            .description("Remove Farhelm from this host, keeping its data")
+            .description(super::uninstall::UNINSTALL_HELP)
             .help_covers_line()
             .danger()
             .focus(&self.uninstall_focus)

@@ -32,7 +32,7 @@
 //!   are the reason; nothing here decides which refusals offer Remove.
 //! - **The removal notice** ([`notice`]). The helm keeps no result for a host it forgot, so the window that confirmed
 //!   builds its notice from the plan it holds: confirming owes the host a notice ("Removed from <name> · data kept",
-//!   hovering naming the kept data directory, Copy copying that path, and × dismissing it), which shows at the top of
+//!   hover naming local losses and the kept folder, Copy copying that path, and × dismissing it), which shows at the top of
 //!   the Hosts panel once the registry stops listing the host. A refused confirmation or a failed run of that uninstall
 //!   withdraws what was owed, so a host that later leaves the list some other way never shows it ([`follow`]), and a
 //!   refusal that arrives after an agent or the command line removed the host takes back the notice its leaving showed.
@@ -87,8 +87,8 @@ const SHOWN: &str = "POST /api/hosts/[host]/uninstall";
 /// The action the refusal dialog's title names, the old dialog's "Uninstall Farhelm".
 pub(crate) const ACTION: &str = "Uninstall Farhelm";
 
-/// The menu item's hover help.
-pub(super) const UNINSTALL_HELP: &str = "Remove Farhelm from this host while keeping its data";
+/// The menu description and hover share this line. The confirmation lists what the app forgets.
+pub(super) const UNINSTALL_HELP: &str = "Remove Farhelm but keep its data on the host";
 
 /// What a host's row says when the plan its Uninstall asked for arrived after the user moved on, so no confirmation
 /// opened (new words, after setup's rerun's for the same case).
@@ -559,10 +559,11 @@ pub(super) fn observe_notices(cx: &mut Context<super::HostsPanel>) -> Subscripti
     cx.observe_global::<KeptNotices>(|_, cx| cx.notify())
 }
 
-/// The removal notice the Hosts panel draws above its rows (`.uninstall-notice`), or `None` while none shows: one line,
-/// "Removed from <name> · data kept", cut short to fit, whose hover and accessible name say in full where the data
-/// stays ("Farhelm was removed from <name>; its data remains in <path> on that host."), then Copy, which copies that
-/// path, and ×, which dismisses the notice. The host's name and the path are host text.
+/// Return no element until a notice is due. Copy takes the raw path and × dismisses the notice.
+/// The name and path are host text. Keep the result to one line in the sidebar.
+/// The full notice distinguishes the local losses from
+/// the folder left on the host. Both hover and assistive technology need the distinction, even
+/// when the host name or path alone would fill a short tooltip.
 pub(super) fn notice(cx: &App) -> Option<AnyElement> {
     let notice = notices(cx)?.shown.clone()?;
     let palette = theme::palette(cx);
@@ -572,7 +573,13 @@ pub(super) fn notice(cx: &App) -> Option<AnyElement> {
         .host(&notice.name)
         .text(". Its data is still in ")
         .mono(&kept)
-        .text(" on that host.");
+        .text(" on that host. This includes session data.");
+    let lost = HostSentence::new("uninstall-notice-local").text(
+        "Farhelm forgot the host's name, icon, color, permissions, checkout settings, \
+         credential choices, tunnels, recent folders and recent setups. Its sessions (including \
+         ended ones) left the session list and lost their groups, pins, mutes and read marks. \
+         For container templates that used this host, pick a host again.",
+    );
     // The visible line names the result without spending the sidebar's width on the path; the name gives way first.
     let line = div()
         .flex()
@@ -585,8 +592,8 @@ pub(super) fn notice(cx: &App) -> Option<AnyElement> {
         .child(div().flex_none().child(" · data kept"));
     let summary = StatusMark::new(
         "uninstall-notice-summary",
-        full.accessible_name(),
-        HoverHelp::sentence(full),
+        format!("{}\n\n{}", full.accessible_name(), lost.accessible_name()),
+        HoverHelp::paragraphs([full, lost]),
         Role::Status,
         "",
     )

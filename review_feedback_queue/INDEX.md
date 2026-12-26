@@ -57,10 +57,6 @@ consequences.
   question closes itself after two minutes with no limit shown and no word that it expired; if that happens while the
   user types, the rest of the secret and Enter can go into the terminal behind it.
 
-- [`uninstall-hides-lost-settings-and-sessions.md`](uninstall-hides-lost-settings-and-sessions.md) — Uninstall says it
-  keeps the host's data, but not that the host's settings in the app, its pins and groups are deleted, or that its ended
-  sessions leave the list.
-
 - [`uninstall-leaves-tokens-unmentioned.md`](uninstall-leaves-tokens-unmentioned.md) — Uninstalling Farhelm from an SSH
   host leaves the GitHub token and API credentials it delivered there, and the question calls them only "the host's
   Farhelm data".

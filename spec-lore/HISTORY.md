@@ -2279,6 +2279,9 @@ retired: R-976QA
 
 ## Host setup and provisioning
 
+- 2026-12-26 (R-D9RM5, R-8E8F5): the uninstall question and notice say what this Farhelm forgets as well as what stays
+  on the host, because "data kept" could be read as keeping the host's settings and ended sessions in the app. They make
+  no promise of restoration. Source: triage outcome `uninstall-hides-lost-settings-and-sessions.md`.
 - 2026-12-26 (R-XTWEW): The maintainer accepted that a login forced to run Farhelm's proxy can no longer connect. The
   SSH server skips the requested command, so the helm has no start marker to distinguish the proxy's reply from shell
   startup output. Source is the `ignore-remote-shell-startup-banners` plan.
