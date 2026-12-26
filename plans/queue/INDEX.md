@@ -54,7 +54,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [complete] `close-restart-screen.md` — Close only the restart screen report.
 - [complete] `resize-history.md` — Keep terminal history when resizing.
 - [pending] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
-- [in-flight 517263] `hold-yolo-to-checkout.md` — Check the original checkout folder before saving launch approval and again before launching.
+- [complete] `hold-yolo-to-checkout.md` — Check the original checkout folder before saving launch approval and again before launching.
 - [in-flight 5038fd] `invisible-chars-and-undo.md` — Keep edited wrapper prefixes editable and preserve Undo when pasting invisible characters.
 - [complete] `ssh-signin-service-wait.md` — Give the host service 30 seconds to connect after prompted SSH sign-in finishes.
 - [complete] `hooks-quiet-after-uninstall.md` — Keep Grok and Antigravity hooks quiet when Farhelm is gone.
