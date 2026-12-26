@@ -4,6 +4,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Last activity
 
+- 2026-12-26 (R-R1Z4Y, R-RRR6Z, R-2Y4WV, R-3YG7J, R-N51NF, R-88N50) A dispatched prompt dates its turn, and a run found
+  dead on return keeps the last known activity time. The minute limit applies only to periodic writes during ongoing
+  work. Otherwise dating the prompt would hide quick answers and questions. This follows the away-death and turn-start
+  TODOs (pf-109, pf-111) and `quick-answer-never-marked-unread.md` in the `session-activity-and-status-follow-ups` plan.
+  The accepted gap for questions inside the minute is gone.
+
+retired: R-G369D
+
 - 2026-12-26 (R-R1Z4Y, R-54KKX) Terminal redraws and conversation replay could date old sessions to the time of a
   Restart. A run now distinguishes startup from work so the app can silence that first transition to idle while the
   session still reads Running during startup. This follows the restart TODO (pf-108) and

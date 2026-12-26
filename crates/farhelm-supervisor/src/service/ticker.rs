@@ -40,24 +40,12 @@
 //!   `handle_control`, and with it the connection read loop that
 //!   dispatches keystrokes. That field's docs carry the full argument.
 //!
-//! Sampling used to write nothing durable at all, and that is no longer
-//! true: it now also DATES the changes it observes, into
-//! `SessionCells::last_activity_at` and — rarely — into the session's row.
-//! The lifecycle, since this is the only writer of that column: the value
-//! is minted at create (equal to `created_at`), reloaded verbatim on
-//! restart, and moved forward only here — only when
-//! [`ActivitySample::observe_screen`] reports the screen actually changed, and
-//! only when the change is at least [`ACTIVITY_STAMP_QUANTUM`] newer than
-//! the value already published. Everything else — every reply, every listing —
-//! only ever reads it. An advance is published at once when the same sample
-//! already hints for the session, and otherwise HELD and published with every
-//! other held advance in one flush per quantum (see [`hold_activity`] and
-//! [`flush_held_activity`]), so a fleet that keeps working costs the helm one
-//! refresh a minute rather than one per tick. A lost write costs activity-age
-//! precision after restart: this process keeps answering from the
-//! in-memory cell, and the next observed change past the quantum writes
-//! again. `may_record` gates the durable half exactly as it does
-//! capture's, for the same reason.
+//! The ticker alone advances a session's last activity time (R-R1Z4Y).
+//! Creation seeds it with `created_at`, restart reloads it verbatim and
+//! listings read only the published cell. Keep every newer observation,
+//! even seconds apart. A short answer may have no other evidence to
+//! publish when the session goes idle. Steady work waits for the shared
+//! flush (R-3YG7J). As with capture, `may_record` gates the durable write.
 //!
 //! Stable list ordering has its own `last_work_started_at` key. Only a
 //! known idle/waiting-to-running transition with changed normalized output
@@ -211,16 +199,15 @@ pub(crate) const TICKER_INTERVAL: Duration = Duration::from_secs(2);
 /// the sampler can take longer to notice a status transition.
 const SAMPLE_TAIL_BUDGET: usize = 16;
 
-/// How much newer an observed change must be before it is allowed to move
-/// a session's `last_activity_at` (overridable per supervisor through
-/// [`crate::service::SupervisorSeams::activity_quantum`]).
+/// Minimum advance for the periodic flush of ongoing work, also the
+/// interval between flushes (R-RRR6Z). The immediate publishes bypass
+/// both limits.
 ///
 /// This is a rate limit, not a precision choice, and the two costs it
 /// bounds are worth spelling out separately because they scale
 /// differently and neither is local to this file.
 ///
-/// The one that scales PER SESSION is the durable write: every crossing
-/// of this quantum is an `UPDATE` against the session's row
+/// Every publish costs an `UPDATE` against the session's row
 /// ([`SessionStore::record_activity`]), so a field that moved on every
 /// sample would be a write per active session per two seconds, forever,
 /// for a value nobody reads that fast.
@@ -243,11 +230,9 @@ const SAMPLE_TAIL_BUDGET: usize = 16;
 /// minute for activity, and an otherwise settled fleet wakes on real
 /// changes only.
 ///
-/// A minute is also all the resolution the consumer needs: this exists to
-/// feed the displayed "last active" age and the seen/unseen comparison,
-/// and no user distinguishes two sessions whose last output was 20 seconds
-/// apart. The visible cost: the age shown for a session that is STILL
-/// WORKING can lag reality by up to about two of these (the gate, then the
+/// Applying the same limit at idle would lose short answers from the
+/// unseen comparison. The age shown for a session that is still
+/// working can lag reality by up to about two quanta (the gate, then the
 /// wait for the flush), plus the sampler's rotation period once more than
 /// [`SAMPLE_TAIL_BUDGET`] sessions are live. A session that goes idle,
 /// starts waiting or ends publishes when the ticker sees it, so an idle,
@@ -256,13 +241,8 @@ const SAMPLE_TAIL_BUDGET: usize = 16;
 /// would not be for a status.
 pub(crate) const ACTIVITY_STAMP_QUANTUM: Duration = Duration::from_secs(60);
 
-/// Decide whether an observed change may move `stored` to `now`.
-///
-/// Split out as a pure function because it is the entire quantization
-/// rule, and a rule that lives inside the sampling loop is one only a
-/// running terminal can test. `None` means "leave it alone" — the observation
-/// still happened, it simply falls inside the minute the stored value
-/// already covers.
+/// Decide whether the periodic flush may publish an observation.
+/// A smaller advance stays held for a later sample or a session end.
 ///
 /// A `now` that is EARLIER than `stored` also yields `None`, which is the
 /// case a host clock stepped backwards produces. Refusing to move
@@ -415,6 +395,9 @@ pub(crate) struct ActivitySample {
     /// output from work. Keep listing Running but don't date those
     /// changes or play a sound on the way to idle (R-54KKX).
     pub(crate) restart_settling: bool,
+    /// Input can end startup before any output arrives. Publish the
+    /// first dated sample after it even if the session stays Running.
+    publish_next_activity: bool,
     /// Whether this run has ever shown a definite YOLO permission footer. Later
     /// non-YOLO or unreadable screens cannot withdraw that evidence: a missed
     /// switch back to bypass must not leave a reassuring shield. Replacement or
@@ -522,6 +505,9 @@ pub(crate) struct ActivitySample {
     /// (R-89R2Z); run-scoped like [`Self::reading`], so a restart or a
     /// supervisor restart starts from no baseline again.
     direct_state: Option<ScreenState>,
+    /// A queued prompt can start work as startup ends, with Running
+    /// on both sides. Remember that transition separately (R-3YG7J).
+    direct_settling: bool,
     /// When a sample first recognized the agent working after the launch's
     /// first submitted line, which is where the silent-hook clock starts for
     /// an agent that reports only with a prompt (`capture::silent_hook_clock`,
@@ -766,7 +752,9 @@ impl ActivitySample {
         if let Some(pending) = &mut self.pending_resize {
             pending.cleared = true;
         }
-        std::mem::take(&mut self.restart_settling)
+        let settled = std::mem::take(&mut self.restart_settling);
+        self.publish_next_activity |= settled;
+        settled
     }
 
     /// Note the terminal's size at a sample, before [`Self::observe_screen`]
@@ -1349,14 +1337,12 @@ async fn reap_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<()>) {
 ///
 /// The agent is read through `status::entry_evidence`, so a directly
 /// integrated agent, which has no terminal, is judged by its runtime. Read
-/// from the terminal alone, every live direct agent looked ended, and each
-/// tick published its held activity at once: one durable write and one helm
-/// hint per working direct agent per quantum instead of the single
-/// fleet-wide flush (R-3YG7J).
+/// from the terminal alone, every live direct agent would look ended,
+/// publishing on every tick that saw output and defeating the shared
+/// flush (R-3YG7J).
 ///
-/// No later sample sees an ended session, so without this its held stamp
-/// would wait for the fleet-wide flush and its row would show an age up to a
-/// quantum older than its last output just when it stopped. Called by both
+/// No later sample sees an ended session. A held advance inside the
+/// minute would otherwise never reach the row. Called by both
 /// paths that notice an exit (the wake's `reap_pass` and the tick's
 /// `sample_terminals`) after they observe outcomes, under the sampling
 /// permit like every other activity writer. An unreadable host
@@ -1451,27 +1437,25 @@ async fn tick(
 /// The direct agents' share of a tick: what a screen sample does for a
 /// terminal agent, from the runtime's own status instead of a screen.
 ///
-/// A direct agent's activity time is the runtime's (`CoreStatus::
-/// last_activity_ms`; R-R1Z4Y says which of the agent's lines move it), held
-/// and published by the same quantum rule as a sampled screen's
-/// ([`activity_to_hold`]; the next pass's flush publishes it). A status moving into work or into a
-/// question advances the work-start key as a screen reading's does
-/// ([`direct_work_starts`]). A pass whose status reading changes (into
-/// work, a question or idle) publishes what the session holds at once, as
-/// a sample whose status changes does (R-3YG7J), so an idle or waiting
-/// row's age does not wait for the flush (R-88N50). Unlike a sample's, that
-/// publish does not coalesce with the status change's own hint, which the
-/// runtime's status watch sent up to a tick earlier: a transition that
-/// holds activity costs the helm one more refresh, accepted as the
-/// ended-session publish's is. The conversation its protocol reported
-/// is committed as the session's captured identity once it differs from
+/// Hold the runtime's latest observation (R-R1Z4Y) and publish on a
+/// change of reading, including the end of a Restart's startup. Idle
+/// and Waiting also publish without a transition. An entire turn or
+/// another question can fit between two ticks. Error publishes too,
+/// since a failed agent may never exit. Exited can bring a final
+/// observation that the earlier check for ended sessions didn't have
+/// (R-3YG7J). A publish can cost one more refresh than the status
+/// watch's earlier hint.
+///
+/// The conversation its protocol reported is committed as the
+/// session's captured identity once it differs from
 /// the committed one (`Supervisor::record_direct_conversation`), which is
 /// what makes Restart available (R-H4XZZ). Its settled model and effort
 /// are saved separately, even if its conversation hasn't changed.
-/// Exits are not here: the observer
-/// records them from the runtime's evidence (`status::direct_evidence`).
+/// The observer records the exit itself from the runtime's evidence
+/// (`status::direct_evidence`).
 /// Stops between sessions, like the sampling loop.
 async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<()>) {
+    use farhelm_proto::SessionStatus;
     let entries: Vec<Arc<SessionEntry>> = sup
         .sessions
         .lock()
@@ -1480,9 +1464,6 @@ async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<
         .filter(|entry| entry.direct.is_some())
         .cloned()
         .collect();
-    let Ok(quantum) = i64::try_from(sup.seams.activity_quantum.as_secs()) else {
-        return;
-    };
     for entry in &entries {
         if stop_requested(stop) {
             return;
@@ -1497,14 +1478,7 @@ async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<
             continue;
         };
         let at = i64::try_from(core.last_activity_ms / 1000).unwrap_or(i64::MAX);
-        let published = entry.session.last_activity_at.load(Ordering::Relaxed);
-        let held = entry.session.held_activity_at.load(Ordering::Relaxed);
-        if let Some(hold) = activity_to_hold(published, held, at, quantum) {
-            entry
-                .session
-                .held_activity_at
-                .store(hold, Ordering::Relaxed);
-        }
+        hold_activity(entry, at);
         let status = Some(snapshot.session_status());
         // The reading before and after this pass's status, compared below,
         // is the direct counterpart of the sampler's `status_changed`.
@@ -1512,9 +1486,23 @@ async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<
             let mut sample = entry.run.activity.lock().expect("activity mutex poisoned");
             let before = sample.direct_state;
             let starts = direct_work_starts(&mut sample, &status);
-            (starts, sample.direct_state != before)
+            // Keep startup evidence over a provisional Unknown, like
+            // the reading itself. Reconnecting alone ends no startup.
+            let settled = sample.direct_settling && !core.restart_settling;
+            sample.direct_settling = core.restart_settling;
+            (starts, sample.direct_state != before || settled)
         };
-        if starts || status_changed {
+        if status_changed
+            || matches!(
+                status,
+                Some(
+                    SessionStatus::Idle
+                        | SessionStatus::Waiting
+                        | SessionStatus::Error { .. }
+                        | SessionStatus::Exited { .. }
+                )
+            )
+        {
             publish_held_activity(sup, entry).await;
         }
         if starts {
@@ -1872,7 +1860,7 @@ async fn sample_terminals(
         // and comparison counts change every sample and are not compared:
         // no client sees them.
         let status_before = super::status::live_status(entry);
-        let (observation, report_fallback, flags_changed) = {
+        let (observation, report_fallback, flags_changed, after_input) = {
             let mut activity = entry.run.activity.lock().expect("activity mutex poisoned");
             if !activity.accepts(terminal) {
                 continue;
@@ -1887,7 +1875,9 @@ async fn sample_terminals(
             activity.note_work_after_input(submitted, &observation, Instant::now());
             let report = activity.note_fallback(&observation, reader.has_screen_rules());
             let flags_changed = permission_changed || settling != activity.restart_settling;
-            (observation, report, flags_changed)
+            let after_input =
+                observation.dates_activity() && std::mem::take(&mut activity.publish_next_activity);
+            (observation, report, flags_changed, after_input)
         };
         if report_fallback {
             // No screen content in the log: screen text can carry anything
@@ -1908,12 +1898,14 @@ async fn sample_terminals(
         // is published now rather than at the flush, since that costs no
         // extra refresh (see `hold_activity`). That includes working to
         // idle, which dates nothing itself: the stamp the session held while
-        // it worked goes out with the status change.
+        // it worked goes out with the status change. Input that ended
+        // startup already hinted between samples, so its first output
+        // can cost an extra refresh even if the session stays Running.
         let hints = flags_changed || status_changed || observation.starts_work();
         if observation.dates_activity() {
-            hold_activity(sup, entry);
+            hold_activity(entry, crate::store::now_unix());
         }
-        if hints {
+        if hints || after_input {
             publish_held_activity(sup, entry).await;
         }
         if observation.starts_work() {
@@ -2038,24 +2030,13 @@ async fn persist_work_started(sup: &Arc<Supervisor>, entry: &Arc<SessionEntry>, 
 /// Date this session's just-observed change by HOLDING it for publication:
 /// in `core::SessionCells::held_activity_at`, not the cell listings read.
 ///
-/// Every listing reads the published cell, so moving that cell is what makes
-/// the helm see a change. Holding the advance instead, and publishing it
-/// either on a sample that already hints for the session
-/// ([`publish_held_activity`], which the sampler calls right after this) or
-/// in the fleet-wide flush ([`flush_held_activity`]), is what keeps a fleet
-/// of continuously working sessions at one helm refresh per quantum instead
-/// of one per sample tick (`lore/2026-11-26-desktop-idle-cpu.md` measured
-/// about one a second at 500 sessions). A hinting sample publishes at once
-/// because the helm re-lists the host for that hint anyway, so the row's age
-/// and the helm's unseen comparison stay prompt exactly when the session's
-/// state changes.
+/// Every listing reads the published cell. Leave it alone until an
+/// immediate publish (R-RRR6Z) or the fleet-wide flush, so steady work
+/// costs the helm one refresh per quantum across all sessions.
 ///
-/// The quantization gate is checked against the PUBLISHED cell, which is the
-/// point: a supervisor watching a dozen busy agents observes changes several
-/// times a second, and this path must cost a few relaxed atomic operations,
-/// no lock and no I/O. Holding stores the newest observed time, never a
-/// flush time, so what is eventually published is when the work was
-/// actually seen; later crossings keep overwriting it until it is published.
+/// Only the flush checks the quantum. Keep the newest observed time,
+/// even if the last publish was seconds ago. Otherwise a short answer
+/// could go idle with nothing to publish.
 ///
 /// The atomic stores are deliberately unconditional rather than
 /// compare-and-swaps. Only the ticker writes these cells, there is one
@@ -2066,50 +2047,26 @@ async fn persist_work_started(sup: &Arc<Supervisor>, entry: &Arc<SessionEntry>, 
 /// cell is written, not how many writers there are. Monotonicity where it
 /// actually matters — across processes, across a clock step — is enforced by
 /// [`publish_activity`] in memory and by the store's own predicate on disk.
-fn hold_activity(sup: &Supervisor, entry: &SessionEntry) {
+fn hold_activity(entry: &SessionEntry, at: i64) {
     let published = entry.session.last_activity_at.load(Ordering::Relaxed);
-    // A quantum too large to express in seconds means "never advance",
-    // which is the only sane reading of an absurd setting and keeps this
-    // conversion from needing a panic. Returned from rather than clamped
-    // to `i64::MAX`: the gate below compares a SATURATING difference, so a
-    // clamp would still let a sufficiently strange pair of timestamps
-    // (`published` near `i64::MIN`) saturate up to `i64::MAX` and satisfy
-    // the comparison — "never" would then not mean never.
-    let Ok(quantum) = i64::try_from(sup.seams.activity_quantum.as_secs()) else {
-        return;
-    };
     let held = entry.session.held_activity_at.load(Ordering::Relaxed);
-    if let Some(at) = activity_to_hold(published, held, crate::store::now_unix(), quantum) {
+    if let Some(at) = activity_to_hold(published, held, at) {
         entry.session.held_activity_at.store(at, Ordering::Relaxed);
     }
 }
 
-/// The whole hold rule of [`hold_activity`], as a pure function so it can be
-/// asserted without a running terminal (for the same reason
-/// [`advanced_activity_stamp`] is one).
-///
-/// `published` and `held` are the session's two cells (`held` is `0` for
-/// none), `now` the sample's wall time and `quantum` the gate in seconds. A
-/// crossing of the gate, measured against what is PUBLISHED, yields the newer
-/// of the observation and what was already held; `None` leaves the held cell
-/// as it is (nothing held, or the earlier held value standing).
-fn activity_to_hold(published: i64, held: i64, now: i64, quantum: i64) -> Option<i64> {
-    advanced_activity_stamp(published, now, quantum).map(|observed| observed.max(held))
+/// Keep the latest observation even across a backward clock step.
+/// Returning `None` leaves the held cell alone (`0` means empty).
+fn activity_to_hold(published: i64, held: i64, now: i64) -> Option<i64> {
+    (now > published.max(held)).then_some(now)
 }
 
 /// Publish this session's held activity advance, if it holds one, and hint.
 ///
-/// Called for every sample that already hints for the session, and for a
-/// session the ticker finds ended (an exit or a Stop, which no later sample
-/// sees). Above all it covers the sample that reads a working session as
-/// idle: idle never dates activity, so without this the stamp the session
-/// held while it worked would wait for the flush, and the idle or ended row
-/// would show an age up to a quantum older than when it actually stopped.
-/// On the sampling path the hint it sends coalesces with the one the status
-/// change already marked, and is kept because the work-start hint is skipped
-/// while the lifecycle claim is busy. On the ended-session paths it can cost
-/// the helm one more refresh per session end than the exit's own hint, which
-/// is accepted (2026-11-26).
+/// Unlike the periodic flush, this publishes even an advance inside
+/// the minute. Idle itself dates nothing, so the last working sample
+/// is what can turn a quick answer unread. Hint even when the status
+/// change's own hint may already have gone out (R-3YG7J).
 async fn publish_held_activity(sup: &Arc<Supervisor>, entry: &Arc<SessionEntry>) {
     let held = entry.session.held_activity_at.load(Ordering::Relaxed);
     if held != 0 && publish_activity(sup, entry, held).await {
@@ -2125,18 +2082,9 @@ async fn publish_held_activity(sup: &Arc<Supervisor>, entry: &Arc<SessionEntry>)
 /// already published (a clock step, or a publish that overtook it) is
 /// dropped instead.
 ///
-/// A lost write costs sort precision and nothing else. The in-memory cell
-/// is already advanced, so every reply this supervisor serves reports the
-/// new value; what a failed write loses is the value a FUTURE supervisor
-/// would reload. The bound on that loss is NOT one quantum — nothing
-/// retries — it is "until another observed change crosses the gate". For
-/// a session that goes on producing output that is the next minute or two;
-/// for one that goes quiet immediately after the failed write, the row
-/// keeps whatever it last held for as long as the session stays quiet, and a
-/// reload would place it that much lower in a recency sort. That is still
-/// the right trade, which is why this warns and moves on rather than
-/// retrying or unwinding the in-memory advance: the reverse would give up
-/// a certainly-correct live answer for a marginally fresher durable one.
+/// A failed write leaves this supervisor answering from memory. A
+/// later supervisor can reload an older age until the next successful
+/// publish, which may never come if the session stays quiet.
 async fn publish_activity(sup: &Arc<Supervisor>, entry: &Arc<SessionEntry>, at: i64) -> bool {
     entry.session.held_activity_at.store(0, Ordering::Relaxed);
     if at <= entry.session.last_activity_at.load(Ordering::Relaxed) {
@@ -2154,14 +2102,14 @@ async fn publish_activity(sup: &Arc<Supervisor>, entry: &Arc<SessionEntry>, at: 
         warn!(
             session = %entry.info.id, error = %format!("{e:#}"),
             "could not persist this session's last-activity time; this supervisor still \
-             reports it, and the next observed change past the quantum retries the write"
+             reports it, and the next activity publish writes again"
         );
     }
     true
 }
 
-/// Publish every session's held activity advance together, at most once per
-/// activity quantum, with ONE hint for all of them.
+/// Publish the advances at least a quantum newer than their session's
+/// published time, with one hint for all. Leave smaller advances held.
 ///
 /// This is the other half of [`hold_activity`]'s hold: the steady drift of
 /// continuously working sessions reaches the helm in one refresh a quantum
@@ -2169,16 +2117,15 @@ async fn publish_activity(sup: &Arc<Supervisor>, entry: &Arc<SessionEntry>, at: 
 /// [`Supervisor::activity_flushed_at`] on the monotonic clock, compared with
 /// the same `activity_quantum` seam the gate uses, so a supervisor whose
 /// quantum is zero (tests) flushes after every pass and keeps today's
-/// immediate behavior. Runs at the end of every [`sample_pass`], whatever the
-/// pass sampled, so a session whose host became unreadable still has its
-/// held value published (an ended one is published when the ticker sees it
-/// end; see [`publish_held_activity`]).
+/// immediate behavior. Runs at the end of every [`sample_pass`], so a
+/// session whose host became unreadable can still publish a full
+/// quantum's advance.
 ///
 /// The cost this accepts: a session that keeps working can show a "last
 /// active" age up to about two quanta old (the gate, plus the wait for the
 /// flush, plus the sampler's rotation period beyond [`SAMPLE_TAIL_BUDGET`]
-/// live sessions), instead of about one. Only a still-working row shows it:
-/// going idle, starting to wait, and ending all publish at once.
+/// live sessions), instead of about one. Going idle, starting to wait,
+/// a direct runtime failure and a session end all publish at once.
 ///
 /// Stops cooperatively like the sampling loop: `stop` is checked between
 /// sessions, never inside one session's publish and write, so a shutdown
@@ -2187,6 +2134,10 @@ async fn publish_activity(sup: &Arc<Supervisor>, entry: &Arc<SessionEntry>, at: 
 /// trail the last observed activity by up to about two quanta, one more than
 /// before activity was held.
 async fn flush_held_activity(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<()>) {
+    // A quantum beyond the timestamp range disables periodic publication.
+    let Ok(quantum) = i64::try_from(sup.seams.activity_quantum.as_secs()) else {
+        return;
+    };
     {
         let mut flushed_at = sup
             .activity_flushed_at
@@ -2207,7 +2158,8 @@ async fn flush_held_activity(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver
             break;
         }
         let held = entry.session.held_activity_at.load(Ordering::Relaxed);
-        if held != 0 {
+        let previous = entry.session.last_activity_at.load(Ordering::Relaxed);
+        if held != 0 && advanced_activity_stamp(previous, held, quantum).is_some() {
             published |= publish_activity(sup, entry, held).await;
         }
     }
@@ -5457,7 +5409,7 @@ mod tests {
         );
     }
 
-    /// The quantization gate, exhaustively, with no clock and no runtime.
+    /// The periodic flush's threshold, with no clock and no runtime.
     ///
     /// A pure function precisely so this can be asserted rather than
     /// timed: the production quantum is a whole minute, and the only other
@@ -5481,7 +5433,7 @@ mod tests {
     /// that default and a seam that drifted would silently give every
     /// supervisor a quantum nothing documents.
     #[farhelm_testtrace::test]
-    fn an_observed_change_advances_the_stamp_only_across_the_quantum() {
+    fn the_periodic_flush_requires_a_full_quantum() {
         assert_eq!(
             ACTIVITY_STAMP_QUANTUM,
             Duration::from_secs(60),
@@ -5916,7 +5868,7 @@ mod tests {
         let entry = session_with_stale_activity(&sup, "s1", seeded).await;
         sup.may_record.store(false, Ordering::SeqCst);
 
-        hold_activity(&sup, &entry);
+        hold_activity(&entry, now_unix());
         publish_held_activity(&sup, &entry).await;
 
         assert!(
@@ -5936,43 +5888,16 @@ mod tests {
         );
     }
 
-    /// The hold rule, pinned as a table. Why it matters: holding steady drift
-    /// instead of publishing it is what keeps a working fleet from costing
-    /// the helm a full refresh per sample tick
-    /// (`lore/2026-11-26-desktop-idle-cpu.md`). Specified: a crossing of the
-    /// gate, measured against the PUBLISHED value, is held as the newer of
-    /// the observation and what was already held; inside the gate nothing
-    /// changes (an earlier held value stands); a clock stepped back behind
-    /// the published value holds nothing new.
+    /// A short answer needs a time to publish when it goes idle.
+    /// A clock step must lose neither that time nor an earlier publish.
     #[test]
-    fn activity_to_hold_holds_the_newest_crossing_against_the_published_value() {
-        const PUBLISHED: i64 = 1_000;
-        const Q: i64 = 60;
-        assert_eq!(
-            activity_to_hold(PUBLISHED, 0, 1_030, Q),
-            None,
-            "inside the gate"
-        );
-        assert_eq!(
-            activity_to_hold(PUBLISHED, 0, 1_060, Q),
-            Some(1_060),
-            "a crossing"
-        );
-        assert_eq!(
-            activity_to_hold(PUBLISHED, 1_060, 1_120, Q),
-            Some(1_120),
-            "a later crossing replaces what was held"
-        );
-        assert_eq!(
-            activity_to_hold(PUBLISHED, 1_120, 1_090, Q),
-            Some(1_120),
-            "an observation older than what is held (a clock step) keeps the held value"
-        );
-        assert_eq!(
-            activity_to_hold(PUBLISHED, 0, 900, Q),
-            None,
-            "a clock behind the published value"
-        );
+    fn activity_to_hold_keeps_the_newest_observation() {
+        assert_eq!(activity_to_hold(1_000, 0, 1_030), Some(1_030));
+        assert_eq!(activity_to_hold(1_000, 1_030, 1_031), Some(1_031));
+        assert_eq!(activity_to_hold(1_000, 1_030, 1_029), None);
+        assert_eq!(activity_to_hold(1_000, 1_030, 1_030), None);
+        assert_eq!(activity_to_hold(1_000, 0, 1_000), None);
+        assert_eq!(activity_to_hold(1_000, 0, 900), None);
     }
 
     /// The durable row's `last_activity_at`, read from the store.
@@ -6001,8 +5926,8 @@ mod tests {
     /// changes into one helm refresh per quantum
     /// (`lore/2026-11-26-desktop-idle-cpu.md`). Specified: a held crossing
     /// moves neither the published cell nor the row and sends no hint; the
-    /// flush publishes every held value as the OBSERVED time (not the flush
-    /// time) into both, with a hint; a flush inside the quantum of the
+    /// flush publishes crossings at their observed time and leaves
+    /// smaller advances held. A flush inside the quantum of the
     /// previous one publishes nothing; one a quantum later does. The flush
     /// instant is set directly rather than waited out, so nothing here
     /// depends on elapsed time but the hint windows.
@@ -6028,6 +5953,7 @@ mod tests {
         let seeded = now_unix() - 3_600;
         let first = session_with_stale_activity(&sup, "s1", seeded).await;
         let second = session_with_stale_activity(&sup, "s2", seeded).await;
+        let small = session_with_stale_activity(&sup, "s3", seeded).await;
         let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
         let window = Duration::from_secs(1);
         hints
@@ -6037,8 +5963,9 @@ mod tests {
             )
             .await;
 
-        hold_activity(&sup, &first);
-        hold_activity(&sup, &second);
+        hold_activity(&first, now_unix());
+        hold_activity(&second, now_unix());
+        hold_activity(&small, seeded + 40);
         let held = first.session.held_activity_at.load(Ordering::Relaxed);
         assert!(held > seeded, "a crossing is held: {held}");
         assert_eq!(stamp_of(&sup, "s1").await, seeded, "held, not published");
@@ -6060,7 +5987,13 @@ mod tests {
         assert_eq!(row_stamp(&sup, "s1").await, held, "and written");
         assert!(
             stamp_of(&sup, "s2").await > seeded,
-            "every held session is published"
+            "both crossings are published"
+        );
+        assert_eq!(stamp_of(&sup, "s3").await, seeded);
+        assert_eq!(row_stamp(&sup, "s3").await, seeded);
+        assert_eq!(
+            small.session.held_activity_at.load(Ordering::Relaxed),
+            seeded + 40
         );
         assert_eq!(
             first.session.held_activity_at.load(Ordering::Relaxed),
@@ -6128,7 +6061,7 @@ mod tests {
         );
         hints.expect_no_hint(window, "and nothing hinted").await;
 
-        hold_activity(&sup, &entry);
+        hold_activity(&entry, now_unix());
         let held = entry.session.held_activity_at.load(Ordering::Relaxed);
         assert!(held > seeded, "the premise: a crossing is held");
         publish_held_activity(&sup, &entry).await;
@@ -6142,109 +6075,82 @@ mod tests {
         hints.expect_hint("publishing what was held hints").await;
     }
 
-    /// Through real sampling passes over a live terminal: while a session
-    /// keeps working, its crossings are held and its published stamp stays
-    /// put; the pass that reads it as idle publishes exactly the value it
-    /// held, with the flush kept from running the whole time. Why it
-    /// matters: this is the sampler's wiring of the rule (hold on a dated
-    /// sample, publish on a hinting one), which no direct call of the
-    /// functions above exercises, and the working-to-idle case is the one
-    /// the hold must not delay (`lore/2026-11-26-desktop-idle-cpu.md`). A
-    /// one-second quantum lets crossings happen within the test; gating the
-    /// flush for the whole test is what makes "published by the hinting
-    /// sample" observable rather than indistinguishable from the flush.
+    /// A quick answer inside the minute needs its last working sample
+    /// published on the idle pass. Drive the sampler directly so no
+    /// periodic flush can account for the change.
     #[farhelm_testtrace::test]
     async fn a_session_going_idle_publishes_what_it_held_while_it_worked() {
         let state = StateDir::new();
-        let sup = supervisor_with(
-            &state,
-            SupervisorSeams {
-                activity_quantum: Duration::from_secs(1),
-                ..SupervisorSeams::default()
-            },
-        )
-        .await;
-        // About three seconds of output, then silence. `sleep 600` rather
-        // than an exit, so the session goes idle instead of ending.
-        install_live_session(
-            &sup,
-            "s1",
-            "i=0; while [ $i -lt 150 ]; do i=$((i+1)); echo \"line $i\"; sleep 0.02; done; sleep 600",
-        )
-        .await;
-        let entry = sup
-            .sessions
-            .lock()
-            .await
-            .get("s1")
-            .cloned()
-            .expect("the session is in the map");
-        let seeded = now_unix() - 3_600;
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        install_live_session(&sup, "s1", "printf output; sleep 600").await;
+        wait_for_terminal_frame(&sup, "s1", "output").await;
+        let entry = sup.sessions.lock().await["s1"].clone();
+        let seeded = now_unix() - 5;
         entry
             .session
             .last_activity_at
             .store(seeded, Ordering::Relaxed);
+        entry
+            .run
+            .activity
+            .lock()
+            .unwrap()
+            .observe("previous".into());
+        assert_eq!(live_status(&entry), SessionStatus::Running);
 
-        gate_the_flush(&sup);
-        let mut cursor = None;
-        let (_keep_running, mut stop) = oneshot::channel::<()>();
-        let deadline = tokio::time::Instant::now() + TEST_DEADLINE;
-        // The premise: a working session holding a crossing it has not
-        // published. Its first transition to running may publish once (that
-        // sample hints), so the premise is a held value above whatever is
-        // published, observed while it still reads running.
-        loop {
-            sample_pass(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;
-            let held = entry.session.held_activity_at.load(Ordering::Relaxed);
-            let published = entry.session.last_activity_at.load(Ordering::Relaxed);
-            if live_status(&entry) == SessionStatus::Running && held > published {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the working session never held a crossing (status {:?}, held {held}, published \
-                 {published})",
-                live_status(&entry)
-            );
-            // sleep-ok: the gap between sampler passes is this test's stimulus; crossings need a second of wall time.
-            tokio::time::sleep(TEST_HOST_POLL_INTERVAL).await;
+        let (_keep, mut stop) = never_stopped();
+        sample_terminals(&sup, &mut None, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        let held = entry.session.held_activity_at.load(Ordering::Relaxed);
+        assert!((seeded + 1..seeded + 60).contains(&held));
+        assert_eq!(stamp_of(&sup, "s1").await, seeded);
+        for _ in 0..QUIET_SAMPLES_BEFORE_IDLE {
+            sample_terminals(&sup, &mut None, SAMPLE_TAIL_BUDGET, &mut stop).await;
         }
-        let published_while_working = entry.session.last_activity_at.load(Ordering::Relaxed);
+        assert_eq!(live_status(&entry), SessionStatus::Idle);
+        assert_eq!(stamp_of(&sup, "s1").await, held);
+        assert_eq!(entry.session.held_activity_at.load(Ordering::Relaxed), 0);
+    }
 
-        loop {
-            let held_before = entry.session.held_activity_at.load(Ordering::Relaxed);
-            sample_pass(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;
-            let published = entry.session.last_activity_at.load(Ordering::Relaxed);
-            if live_status(&entry) == SessionStatus::Idle {
-                assert!(
-                    held_before > published_while_working,
-                    "something was held to publish"
-                );
-                assert_eq!(
-                    published, held_before,
-                    "the idle pass publishes what was held"
-                );
-                assert_eq!(entry.session.held_activity_at.load(Ordering::Relaxed), 0);
-                break;
-            }
-            assert_eq!(
-                published, published_while_working,
-                "while it keeps working, crossings are held, not published"
-            );
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the session never went idle (status {:?})",
-                live_status(&entry)
-            );
-            // sleep-ok: the gap between sampler passes is this test's stimulus; idle needs several quiet samples.
-            tokio::time::sleep(TEST_HOST_POLL_INTERVAL).await;
-        }
+    /// The sample after input can see the same startup frame. It must
+    /// leave the first real output eligible for immediate publication
+    /// even though both readings still say Running.
+    #[farhelm_testtrace::test]
+    async fn input_during_restart_publishes_the_first_output_after_a_quiet_sample() {
+        let state = StateDir::new();
+        let phase = state.path().join("output");
+        let path = shell_words::quote(phase.to_str().unwrap());
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        let command = format!(
+            "printf loading; while [ ! -f {path} ]; do sleep 0.02; done; printf output; sleep 600"
+        );
+        install_live_session(&sup, "s1", &command).await;
+        wait_for_terminal_frame(&sup, "s1", "loading").await;
+        let entry = sup.sessions.lock().await["s1"].clone();
+        entry.run.activity.lock().unwrap().restart_settling = true;
+        let (_keep, mut stop) = never_stopped();
+        sample_terminals(&sup, &mut None, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        let seeded = now_unix() - 5;
+        entry
+            .session
+            .last_activity_at
+            .store(seeded, Ordering::Relaxed);
+        assert!(entry.run.activity.lock().unwrap().note_user_input());
+        sample_terminals(&sup, &mut None, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        assert_eq!(live_status(&entry), SessionStatus::Running);
+        assert_eq!(stamp_of(&sup, "s1").await, seeded);
+
+        std::fs::write(&phase, "go").unwrap();
+        wait_for_terminal_frame(&sup, "s1", "loadingoutput").await;
+        sample_terminals(&sup, &mut None, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        assert_eq!(live_status(&entry), SessionStatus::Running);
+        assert!(stamp_of(&sup, "s1").await > seeded);
+        assert!(!entry.run.activity.lock().unwrap().publish_next_activity);
     }
 
     /// A session that ENDS publishes what it held while it worked, through
     /// the exit wake's `reap_pass`, with the flush kept from running. Why it
     /// matters: no later sample sees an ended session, so without this path
-    /// its row would show an age up to a quantum older than its last output
+    /// its row could permanently show an age older than its last output
     /// at exactly the moment it stopped (`lore/2026-11-26-desktop-idle-cpu.md`).
     /// Specified: after the program exits, one reap publishes exactly the
     /// value held before the exit and clears it.
@@ -7048,6 +6954,8 @@ mod tests {
     ///
     /// The fixture ends in the dialog footer Claude draws under every
     /// question, which is what the Claude reader anchors waiting on.
+    /// Seed a working reading first so the question is a transition,
+    /// and verify its time publishes even inside the minute (R-RRR6Z).
     /// Both footers must be visible before quiet samples count: an unchanged
     /// blank terminal would correctly classify Idle while its shell starts.
     #[farhelm_testtrace::test]
@@ -7075,7 +6983,8 @@ mod tests {
             let deadline = tokio::time::Instant::now() + TEST_DEADLINE;
             loop {
                 let capture = terminal.screen_tail(SAMPLE_TAIL_BYTES);
-                if capture.contains("Esc to cancel") {
+                if terminal.status().caught_up && capture.contains("Esc to cancel · Tab to amend")
+                {
                     break;
                 }
                 if tokio::time::Instant::now() >= deadline {
@@ -7091,6 +7000,19 @@ mod tests {
 
         let asking = sample_of(&sup, "asking").await;
         let unintegrated = sample_of(&sup, "unintegrated").await;
+        let entry = sup.sessions.lock().await["asking"].clone();
+        asking.lock().unwrap().observe("working".into());
+        assert_eq!(live_status(&entry), SessionStatus::Running);
+        let seeded = now_unix() - 5;
+        entry
+            .session
+            .last_activity_at
+            .store(seeded, Ordering::Relaxed);
+        let (_keep, mut stop) = never_stopped();
+        sample_terminals(&sup, &mut None, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        assert_eq!(live_status(&entry), SessionStatus::Waiting);
+        assert!((seeded + 1..seeded + 60).contains(&stamp_of(&sup, "asking").await));
+
         let ticker = start_ticker(&sup);
         for (what, sample) in [("asking", &asking), ("unintegrated", &unintegrated)] {
             wait_until(&format!("the {what} terminal decayed to quiet"), || {
@@ -7317,30 +7239,166 @@ mod tests {
             .await;
     }
 
-    /// Why: once the ended-session publish stopped treating live direct
-    /// agents as ended, nothing but the flush would publish a direct agent's
-    /// held activity, so a direct agent that went idle would show an age up
-    /// to a quantum older than when it stopped working. The sampler avoids
-    /// that for a terminal agent by publishing on the sample whose status
-    /// changes (R-3YG7J); idle and waiting rows are promised no delay
-    /// (R-88N50).
-    ///
-    /// Specified: a direct agents pass that reads the
-    /// agent still working holds its newer activity without publishing it;
-    /// the pass that reads it idle publishes exactly the held value and
-    /// clears it.
+    /// An entire turn can fit between ticks. Further questions can
+    /// arrive with the first still open or after an intervening answer.
+    /// All three cases leave the ticker seeing the same status twice,
+    /// so the newer time alone must reach the row (R-88N50).
+    #[farhelm_testtrace::test]
+    async fn quick_turns_and_further_questions_publish_without_a_status_change() {
+        use crate::direct_agent::driver::DriverPhase::Ready;
+        let state = StateDir::new();
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        let handle =
+            crate::direct_agent::DirectAgentHandle::reporting(direct_status(Ready, false, 0, None));
+        let entry = install_durable_direct_entry(&sup, "s1", handle.clone()).await;
+        let now = row_stamp(&sup, "s1").await;
+        entry.session.last_activity_at.store(now, Ordering::Relaxed);
+        let report = |offset: i64, waiting| {
+            let ms = u64::try_from(now + offset).unwrap() * 1000;
+            direct_status(Ready, waiting, ms, None)
+        };
+        let (_keep, mut stop) = never_stopped();
+        direct_agents_pass(&sup, &mut stop).await;
+        assert_eq!(stamp_of(&sup, "s1").await, now);
+        handle.report(report(1, false));
+        direct_agents_pass(&sup, &mut stop).await;
+        assert_eq!(row_stamp(&sup, "s1").await, now + 1);
+        for offset in [2, 3, 5] {
+            if offset == 5 {
+                // The first questions were answered between passes.
+                handle.report(report(4, false));
+            }
+            handle.report(report(offset, true));
+            direct_agents_pass(&sup, &mut stop).await;
+            assert_eq!(stamp_of(&sup, "s1").await, now + offset);
+            assert_eq!(row_stamp(&sup, "s1").await, now + offset);
+        }
+    }
+
+    /// The last work and the exit can arrive between the same two ticks.
+    /// The earlier check for ended sessions then has nothing held to
+    /// publish. The tick that reads both must publish the work (R-88N50).
+    #[farhelm_testtrace::test]
+    async fn a_direct_exit_publishes_the_last_observation_in_the_same_pass() {
+        use crate::direct_agent::checkpoint::ExitV1;
+        use crate::direct_agent::driver::DriverPhase;
+        let state = StateDir::new();
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        gate_the_flush(&sup);
+        let running = direct_status(DriverPhase::Starting, false, 0, None);
+        assert_eq!(running.session_status(), SessionStatus::Running);
+        let handle = crate::direct_agent::DirectAgentHandle::reporting(running);
+        let entry = install_durable_direct_entry(&sup, "s1", handle.clone()).await;
+        let now = row_stamp(&sup, "s1").await;
+        entry.session.last_activity_at.store(now, Ordering::Relaxed);
+        let (_keep, mut stop) = never_stopped();
+        let mut cursor = None;
+        tick(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        assert_eq!(stamp_of(&sup, "s1").await, now);
+        assert_eq!(entry.session.held_activity_at.load(Ordering::Relaxed), 0);
+
+        let ms = u64::try_from(now + 5).unwrap() * 1000;
+        let exited = direct_status(
+            DriverPhase::Ready,
+            false,
+            ms,
+            Some(ExitV1 {
+                code: Some(0),
+                signal: None,
+            }),
+        );
+        assert!(matches!(
+            exited.session_status(),
+            SessionStatus::Exited { .. }
+        ));
+        handle.report(exited);
+        tick(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        assert_eq!(stamp_of(&sup, "s1").await, now + 5);
+        assert_eq!(row_stamp(&sup, "s1").await, now + 5);
+        assert_eq!(entry.session.held_activity_at.load(Ordering::Relaxed), 0);
+    }
+
+    /// A runtime failure can leave the agent process alive. Its last
+    /// work must reach the row even when it falls inside the minute
+    /// and no exit comes to publish it (R-RRR6Z).
+    #[farhelm_testtrace::test]
+    async fn a_direct_error_publishes_held_activity_before_exit() {
+        use crate::direct_agent::driver::DriverPhase::Starting;
+        let state = StateDir::new();
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        let handle = crate::direct_agent::DirectAgentHandle::reporting(direct_status(
+            Starting, false, 0, None,
+        ));
+        let entry = install_durable_direct_entry(&sup, "s1", handle.clone()).await;
+        let now = row_stamp(&sup, "s1").await;
+        entry.session.last_activity_at.store(now, Ordering::Relaxed);
+        let (_keep, mut stop) = never_stopped();
+        direct_agents_pass(&sup, &mut stop).await;
+        let ms = u64::try_from(now + 5).unwrap() * 1000;
+        let mut status = direct_status(Starting, false, ms, None);
+        assert_eq!(status.session_status(), SessionStatus::Running);
+        handle.report(status.clone());
+        direct_agents_pass(&sup, &mut stop).await;
+        assert_eq!(
+            entry.session.held_activity_at.load(Ordering::Relaxed),
+            now + 5
+        );
+        assert_eq!(stamp_of(&sup, "s1").await, now);
+        status.core.as_mut().unwrap().error = Some("protocol failure".into());
+        assert!(matches!(
+            status.session_status(),
+            SessionStatus::Error {
+                agent_ended: false,
+                ..
+            }
+        ));
+        handle.report(status);
+        direct_agents_pass(&sup, &mut stop).await;
+        assert_eq!(stamp_of(&sup, "s1").await, now + 5);
+        assert_eq!(row_stamp(&sup, "s1").await, now + 5);
+        assert_eq!(entry.session.held_activity_at.load(Ordering::Relaxed), 0);
+    }
+
+    /// A prompt queued at Restart can go straight from startup to a
+    /// turn. The cleared startup flag is the only change in the listing
+    /// that tells the ticker to publish before the next flush.
+    #[farhelm_testtrace::test]
+    async fn a_queued_turn_after_restart_publishes_while_still_running() {
+        use crate::direct_agent::driver::DriverPhase;
+        let state = StateDir::new();
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        let mut startup = direct_status(DriverPhase::Starting, false, 0, None);
+        startup.core.as_mut().unwrap().restart_settling = true;
+        assert_eq!(startup.session_status(), SessionStatus::Running);
+        let handle = crate::direct_agent::DirectAgentHandle::reporting(startup);
+        let entry = install_durable_direct_entry(&sup, "s1", handle.clone()).await;
+        let now = row_stamp(&sup, "s1").await;
+        entry.session.last_activity_at.store(now, Ordering::Relaxed);
+        let (_keep, mut stop) = never_stopped();
+        direct_agents_pass(&sup, &mut stop).await;
+        assert_eq!(stamp_of(&sup, "s1").await, now);
+        let at = now + 5;
+        let ms = u64::try_from(at).unwrap() * 1000;
+        let mut working = direct_status(DriverPhase::Ready, false, ms, None);
+        working.core.as_mut().unwrap().turn = Some(farhelm_proto::direct_agent::ActiveTurn {
+            turn: 1,
+            started_at_ms: ms,
+            uncertain: false,
+        });
+        assert_eq!(working.session_status(), SessionStatus::Running);
+        handle.report(working);
+        direct_agents_pass(&sup, &mut stop).await;
+        assert_eq!(stamp_of(&sup, "s1").await, at);
+        assert_eq!(row_stamp(&sup, "s1").await, at);
+    }
+
+    /// Work a few seconds after the last publish stays held while
+    /// Running and publishes in full on going idle (R-88N50).
     #[farhelm_testtrace::test]
     async fn a_direct_agent_going_idle_publishes_what_it_held_while_it_worked() {
         use crate::direct_agent::driver::DriverPhase;
         let state = StateDir::new();
-        let sup = supervisor_with(
-            &state,
-            SupervisorSeams {
-                activity_quantum: Duration::from_secs(1),
-                ..SupervisorSeams::default()
-            },
-        )
-        .await;
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
         let now = now_unix();
         let ms = |at: i64| u64::try_from(at).expect("a positive clock") * 1000;
         let handle = crate::direct_agent::DirectAgentHandle::reporting(direct_status(
@@ -7368,7 +7426,7 @@ mod tests {
         assert_eq!(
             entry.session.last_activity_at.load(Ordering::Relaxed),
             published_while_working,
-            "while it keeps working, crossings are held, not published"
+            "while it keeps working, advances stay held"
         );
         assert_eq!(
             entry.session.held_activity_at.load(Ordering::Relaxed),

@@ -649,8 +649,8 @@ pub(crate) struct Core {
     /// learns it again from the host's closed stdin ([`Self::reconcile`]).
     input_lost: bool,
     stderr_closed: bool,
-    /// When the agent last did something, Unix milliseconds: which of its
-    /// lines count is [`line_dates_activity`]'s to say (R-R1Z4Y).
+    /// Last turn start or output that counted as work, in Unix
+    /// milliseconds ([`Self::on_input`], [`line_dates_activity`], R-R1Z4Y).
     last_activity_ms: u64,
     /// Why the run failed, without its excerpt ([`Core::status`] adds the
     /// agent's last stderr lines when read).
@@ -1015,6 +1015,7 @@ impl Core {
         if self.deferred || !self.step_room() {
             return false;
         }
+        let previous_turn = self.driver.open_work().turn;
         // The saved request may be undated, but withdrawing it is
         // our own live action, after the last replayed line.
         let mut out = if settle {
@@ -1029,6 +1030,8 @@ impl Core {
             self.driver.settle_restored(now_ms, &mut out);
         }
         self.apply(out, now_ms);
+        // Withdrawing the request can send the next queued prompt.
+        self.date_turn_start(previous_turn, now_ms);
         true
     }
 
@@ -1283,12 +1286,27 @@ impl Core {
         self.date_activity(live, before, now_ms);
     }
 
+    /// Move the activity time if a step of our own opened a new turn since
+    /// `previous`, the turn [`DirectAgentDriver::open_work`] named before
+    /// it. Compared by turn because a prompt can split one without a change
+    /// of status. Only the opening counts, however long the prompt waited
+    /// (R-R1Z4Y). Call it after the step's effects.
+    fn date_turn_start(&mut self, previous: Option<u64>, now_ms: u64) {
+        let turn = self.driver.open_work().turn;
+        if turn.is_some() && turn != previous {
+            self.last_activity_ms = self.last_activity_ms.max(now_ms);
+        }
+    }
+
     /// Move the activity time if this step of the agent's output counts
     /// ([`line_dates_activity`]). Call it after the step's effects. Lost
     /// output is such a step too: it can release a queued prompt and so end
     /// the turn.
     fn date_activity(&mut self, live: bool, before: Doing, now_ms: u64) {
-        if line_dates_activity(live, before, self.doing()) {
+        // Stdout closes before we parse its unterminated final line.
+        // A valid turn result there still counts. Only an exit or a
+        // failed protocol proves the run cut the turn short (R-R1Z4Y).
+        if line_dates_activity(live, before, self.doing(), self.output_is_over()) {
             self.last_activity_ms = self.last_activity_ms.max(now_ms);
         }
     }
@@ -1677,18 +1695,10 @@ impl Core {
     /// Grace expiry closes the session locally, so only a live child
     /// exit supplies an observed endpoint for unfinished work.
     ///
-    /// An end that this supervisor found in the host's journal and that cuts
-    /// a turn short dates the agent's activity: whatever the agent wrote
-    /// before it kept the saved time ([`line_dates_activity`]), so the
-    /// session's age counts from when its end was read (R-R1Z4Y). A live end
-    /// dates nothing: the turn's live lines did (a turn with none since the
-    /// replay keeps the saved time, a gap R-R1Z4Y accepts), and it can be
-    /// the user's own Stop.
+    /// The end itself never dates activity. Finding a dead agent at
+    /// adoption says nothing about when it last worked, and a live exit
+    /// can be the user's own Stop (R-R1Z4Y).
     fn end_driver(&mut self, why: SessionEnd, now_ms: u64, mut out: Effects) {
-        let from_journal = self.replay_exit || (self.exit.is_none() && !self.reads_live());
-        if from_journal && self.driver.open_work().turn.is_some() {
-            self.last_activity_ms = self.last_activity_ms.max(now_ms);
-        }
         self.driver.on_end(why, now_ms, &mut out);
         self.apply(out, now_ms);
         self.settle_prompts();
@@ -2090,6 +2100,7 @@ impl Core {
             DirectAgentInput::SetMode { .. } | DirectAgentInput::SetConfigOption { .. }
         );
         let before = self.intents.len();
+        let previous_turn = self.driver.open_work().turn;
         let mut out = Effects::observed(now_ms);
         self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
         self.unsaved_input = Some(self.next_input_seq);
@@ -2098,6 +2109,8 @@ impl Core {
         }
         self.next_input_seq += 1;
         self.apply(out, now_ms);
+        // An answer can dispatch a queued prompt too.
+        self.date_turn_start(previous_turn, now_ms);
         if setting {
             for intent in self.intents.iter_mut().skip(before) {
                 intent.user_setting = true;
@@ -3219,10 +3232,10 @@ impl Doing {
 /// a line that ended the turn, or on which a queued prompt went out: finished
 /// work the user has not seen must turn the session unseen, even though its
 /// age then counts from when Farhelm read it. A question from that time keeps
-/// the saved time, an accepted gap. A turn that the agent's end cut short has
-/// no such line; `Core::end_driver` dates it.
-fn line_dates_activity(live: bool, before: Doing, after: Doing) -> bool {
-    before.open.turn != after.open.turn
+/// the saved time, an accepted gap. A protocol break clears the turn
+/// too, so a replayed change counts only if the run continued.
+fn line_dates_activity(live: bool, before: Doing, after: Doing, output_over: bool) -> bool {
+    (before.open.turn != after.open.turn && (live || !output_over))
         || (live && (before.works() || after.works() || after.open.waiting > before.open.waiting))
 }
 

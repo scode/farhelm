@@ -1142,11 +1142,18 @@ fn format_ten_blobs_match_the_golden_fixtures() {
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
         let (_, mut golden_body) = frozen_part(&golden);
-        // A current writer no longer dates the restart handshake in
-        // choice_fixture. Adoption above still expects the saved 3.
-        if matches!(name, "switched" | "pending" | "fallback") {
+        // Adoption above still expects the saved 3. Today's writer
+        // ignores the Restart handshake and dates the prompt in
+        // turn_core and the second prompt in split_fixture.
+        let activity = match name {
+            "switched" | "pending" | "fallback" => Some(0),
+            "question-answer" => Some(4),
+            "split" => Some(5),
+            _ => None,
+        };
+        if let Some(at) = activity {
             assert_eq!(golden_body["runtime"]["last_activity_ms"], 3);
-            golden_body["runtime"]["last_activity_ms"] = json!(0);
+            golden_body["runtime"]["last_activity_ms"] = json!(at);
         }
         assert_eq!(
             written_header,

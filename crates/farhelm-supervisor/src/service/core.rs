@@ -1090,24 +1090,14 @@ pub struct SupervisorSeams {
     /// shorten it to milliseconds so proving "capture advances with nobody
     /// polling" costs a moment rather than several production intervals.
     pub ticker_interval: Duration,
-    /// How much newer an observed terminal change must be before it moves a
-    /// session's `last_activity_at` — see
-    /// [`crate::service::ticker::ACTIVITY_STAMP_QUANTUM`] for why
-    /// production picks a whole minute.
+    /// The ticker's periodic flush interval and minimum advance
+    /// (R-RRR6Z). Tests can set this to zero to observe steady work
+    /// without waiting out a production minute.
     ///
-    /// A seam for one reason: without it, the only way to observe an
-    /// advance is to wait out a production minute of real time, and this
-    /// repo does not put minute-long sleeps in its test suite. Tests set
-    /// it to zero, which makes every observed change advance the value —
-    /// the behavior the quantum exists to suppress, which is exactly what
-    /// makes it the right setting for proving the value moves at all.
-    ///
-    /// Whole seconds only, matching the resolution of the timestamps it
-    /// gates; a sub-second value truncates to zero. Zero does NOT mean
-    /// sub-second resolution: the stamp itself is unix SECONDS, so two
-    /// changes observed within one second still land on the same value,
-    /// and a test that wants to see the value move must start from a seed
-    /// at least a second in the past rather than from "now".
+    /// Only the minimum advance is truncated to whole seconds. The
+    /// timestamps themselves are Unix seconds even with a zero quantum,
+    /// so a test looking for a change must seed the activity time at
+    /// least a second in the past.
     pub activity_quantum: Duration,
     /// Wall clock input to the monotonic work-start allocator.
     ///
@@ -3169,10 +3159,8 @@ pub(crate) fn activity_stamp(at: i64) -> Arc<std::sync::atomic::AtomicI64> {
 ///
 /// Session-wide like [`activity_stamp`]'s, with the same rule: only a
 /// session's first entry mints one, and a rename or relaunch clones the
-/// `Arc`. Starts empty (`0`) even on a reload, because a held advance is
-/// never persisted: a supervisor that stops before publishing one reloads a
-/// stamp up to about one quantum older than it would have, which
-/// `ticker::flush_held_activity`'s docs accept.
+/// `Arc`. Starts empty (`0`) even on reload. A supervisor that stops
+/// before publishing an advance loses it (R-XK4BD).
 pub(crate) fn held_activity_cell() -> Arc<std::sync::atomic::AtomicI64> {
     Arc::new(std::sync::atomic::AtomicI64::new(0))
 }
@@ -3839,12 +3827,9 @@ fn relaunched_entry_with(
         // fresh cell would instead open a hole. A sampler that read the
         // old entry, awaited, and then advanced it would leave the
         // published entry BEHIND the row its own write just advanced in
-        // SQLite, and the discrepancy would survive until the next
-        // observed change past the quantum. Sharing the `Arc` makes that
-        // impossible rather than merely unlikely: there is one cell per
-        // session, and every holder of any entry for it writes to the same
-        // place. Monotonicity across processes and clock steps is still
-        // the store's predicate to enforce.
+        // SQLite until the next activity publish (R-RRR6Z). Sharing the
+        // `Arc` leaves every holder writing to the same place. The store
+        // still enforces monotonicity across processes (R-2Y4WV).
         session: entry.session.clone(),
         snapshot,
         canonical_cwd: entry.canonical_cwd.clone(),
@@ -5106,27 +5091,17 @@ impl RunCells {
 /// than contain them.
 #[derive(Clone)]
 pub(crate) struct SessionCells {
-    /// When the sampler last saw this session's terminal CHANGE, in unix
-    /// seconds — the durable half of the activity signal, mirroring
-    /// `store::StoredSession::last_activity_at`.
+    /// Published activity time in Unix seconds (R-8XQ6X). The ticker
+    /// can have seen newer work already ([`Self::held_activity_at`]).
     ///
-    /// Separate from [`RunCells::activity`] on purpose, and the
-    /// separation is the whole design rather than a layering accident.
-    /// `ActivitySample` deliberately holds no clock — its own docs argue
-    /// at length why a wall-clock window is the wrong shape for STATUS
-    /// classification under a budgeted round robin — and that argument is
-    /// about classification only. Sorting a list by recency is a different
-    /// question, it genuinely wants a time, and answering it inside
-    /// `ActivitySample` would put a timestamp exactly where the next
-    /// reader would be tempted to compare it against `now` and reintroduce
-    /// the population-dependent status bug. So the two live side by side:
-    /// one counts observations, this one dates the last interesting one.
+    /// Keep the wall clock out of [`RunCells::activity`]. The age needs
+    /// a timestamp, but using elapsed time to classify a screen would
+    /// make status depend on how many sessions share the sampler.
+    /// The list has its own ordering key (R-Y8AEH).
     ///
-    /// An atomic rather than one more `Arc<Mutex<..>>` cell because there
-    /// is nothing to keep consistent with anything else — it is a single
-    /// `i64` whose only writer already decided, under the sample's own
-    /// lock, that it should move. `Relaxed` ordering throughout for the
-    /// same reason: nothing is published through it.
+    /// Only the ticker writes the cell. Readers need just the timestamp
+    /// and infer nothing about other fields from it, so relaxed atomic
+    /// loads and stores suffice.
     ///
     /// `info.last_activity_at` carries the value this entry was BUILT
     /// with (creation, reload, or restart); this cell carries the current
@@ -5142,24 +5117,22 @@ pub(crate) struct SessionCells {
     /// write from a pass still holding the old entry lands harmlessly in
     /// the abandoned run's copy. This one describes the SESSION: "the last
     /// time anything was seen happening here" does not become false
-    /// because a new process is producing the output, and a restart that
-    /// reset it would jump the session backwards in a recency sort at the
-    /// exact moment a user acted on it.
+    /// because a new process is producing the output. A fresh cell
+    /// could lose the last observation of the old run.
     ///
     /// Fencing it would therefore not protect anything — it would open a
     /// hole. A sampler that read an entry, awaited, and then advanced its
     /// cell would advance the abandoned copy while its own durable write
     /// moved the row, leaving this process answering from a value older
-    /// than its own database until the next observed change crossed the
-    /// quantum. Sharing one cell per session across renames and
+    /// than its own database until the next activity publish (R-RRR6Z).
+    /// Sharing one cell per session across renames and
     /// relaunches alike makes every holder of any entry a writer to the
     /// same place, which is what the value's meaning already implies.
     /// Cross-process and clock-step monotonicity stay the store's job
     /// (`SessionStore::record_activity`).
     pub(crate) last_activity_at: Arc<std::sync::atomic::AtomicI64>,
-    /// An activity advance the sampler observed but has not PUBLISHED yet,
-    /// in unix seconds, or `0` for none: the steady drift of a session that
-    /// keeps working, held for the ticker's fleet-wide flush.
+    /// Latest activity time still awaiting publication (R-3YG7J), in
+    /// Unix seconds, or `0` for none.
     ///
     /// Exists because every listing reads [`Self::last_activity_at`]
     /// directly, so moving that cell is itself what makes the helm see a
@@ -5167,17 +5140,12 @@ pub(crate) struct SessionCells {
     /// to move one of those cells on almost every sample, and each move cost
     /// the helm a full refresh and re-read of every collection, about once a
     /// second at 500 sessions (`lore/2026-11-26-desktop-idle-cpu.md`).
-    /// Holding the advance here and publishing all held advances together
-    /// once per activity quantum turns that into one refresh a minute, while
-    /// a sample that already hints for its session (a status transition, a
-    /// work start, a permission change) publishes this session's held value
-    /// at once, because that costs no extra refresh
-    /// (`ticker::hold_activity`, `ticker::flush_held_activity`).
+    /// The ticker can defer those refreshes while work continues
+    /// without losing a short answer's time when it goes idle (R-RRR6Z).
     ///
-    /// Always the latest observed sample time, never the flush time, so a
-    /// published age stays honest. Written only by the ticker, like the cell
-    /// it feeds; session-scoped for the same reasons, so a relaunch shares
-    /// it. Never persisted (see [`held_activity_cell`]).
+    /// Only the ticker writes this cell. A relaunch shares it for the
+    /// same reason it shares the published time. A reload starts with
+    /// it empty (see [`held_activity_cell`]).
     pub(crate) held_activity_at: Arc<std::sync::atomic::AtomicI64>,
     /// Session-scoped recent-work key, in allocator-produced milliseconds.
     ///
@@ -5754,9 +5722,8 @@ pub struct Supervisor {
     /// Automatic tab reaps run on their own tasks and add at most
     /// [`Self::tab_reap_inflight`]'s permits on top.
     pub(crate) sampling_admission: Arc<tokio::sync::Semaphore>,
-    /// When the ticker last published held activity advances
-    /// ([`SessionCells::held_activity_at`]), on tokio's monotonic clock, or
-    /// `None` before the first flush.
+    /// When the periodic flush last ran, even if no session qualified
+    /// (R-3YG7J), or `None` before its first pass.
     ///
     /// Gates `ticker::flush_held_activity` to once per activity quantum. A
     /// monotonic instant rather than the wall clock the stamps themselves
@@ -33949,8 +33916,8 @@ exit 1
     /// entry. With a per-launch cell the late write would advance that entry
     /// while the same sampler's durable write advanced the row, leaving
     /// this supervisor answering every reply from a value older than its
-    /// own database — and staying wrong until some later change crossed
-    /// the quantum, which for a session that just went quiet may be never.
+    /// own database until the next activity publish (R-RRR6Z), which
+    /// for a session that just went quiet may be never.
     /// Restarting a session is also exactly when a user is watching the
     /// list, so the stale answer lands where it is most visible.
     ///

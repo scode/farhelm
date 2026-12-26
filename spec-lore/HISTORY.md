@@ -59,6 +59,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   the 2026-12-24 decision on `Turn complete` that left the stream unchanged. The row still goes whenever a prompt comes
   right after the turn, which also keeps conversations saved before this change from showing it falsely.
 
+- 2026-12-26 (R-4WQD3) Finding an agent dead on return says nothing about when it last worked. Keep the saved time for
+  interrupted work and count a new turn as soon as a prompt starts or splits one. This follows the away-death and
+  turn-start TODOs (pf-109, pf-111) and `quick-answer-never-marked-unread.md` in the
+  `session-activity-and-status-follow-ups` plan.
+
 - 2026-12-26 (R-4WQD3, R-5SAXR) The maintainer chose to keep Running during every Restart but exclude startup from
   activity and the turn finished sound. Otherwise restarting old conversations could make them all look unread and sound
   as though they had just answered. This follows the restart TODO (pf-108) and `restart-startup-marks-session-unread.md`

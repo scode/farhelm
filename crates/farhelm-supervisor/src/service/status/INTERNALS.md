@@ -15,9 +15,10 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
 
 **Activity throttle**
 
-- R-N51NF: The activity quantum bounds durable writes and fleet-wide UI wakes per session.
-- R-3YG7J: Publish activity advances immediately only with a hinting sample or session end; flush others once per
-  quantum with one hint.
+- R-N51NF: The activity quantum bounds the durable writes and fleet-wide UI wakes that a session's ongoing work causes.
+  The immediate publishes that R-RRR6Z names are outside that bound.
+- R-3YG7J: Hold every newer activity observation. Publish it at once in the cases R-RRR6Z names, and otherwise once it
+  is a quantum newer, in one flush for all sessions with one hint.
 
 **Work-start writes**
 
@@ -88,30 +89,45 @@ review
 Two costs scale differently. A durable `UPDATE` per session per crossing would, without the quantum (R-RRR6Z), be a
 write per busy session every two seconds. A fleet-wide UI wake is coalesced: the helm detects a changed session by
 comparing whole serialized `SessionInfo`s, but bumps the invalidation feed at most once per host refresh that found
-anything different, however many sessions moved. So the wake is bounded per refresh while the writes are bounded per
-session, and without a quantum a single busy agent would re-render every connected client on every drain.
+anything different, however many sessions moved. So the wake is bounded per refresh, and the quantum bounds the writes
+of a session that keeps working. Without it a single busy agent would re-render every connected client on every drain.
+An immediate publish (R-RRR6Z) is outside that bound. It usually goes with a change that causes a refresh anyway, and
+adds one write.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::held_activity_is_published_by_the_flush_once_per_quantum, review
 
 ### R-3YG7J: Holding steady drift for one flush
 
-An advance is published at once only when the same sample already hints for its session (a status transition, a work
-start, a permission change), which costs no extra refresh. That includes the sample that sees a working session go idle,
-which publishes the advance the session held, and the ticker noticing that a session ended (an exit or a Stop), which no
-later sample would see. Every other advance, the steady drift of a session that keeps working, is held and published
-together with all other held advances in one flush per quantum, with one hint. Its costs are R-88N50 and R-XK4BD.
+Every observation newer than both the published and the held time is held in `held_activity_at`, even within
+`ACTIVITY_STAMP_QUANTUM`. It is published at once when the same sample already hints for its session (a status change, a
+work start, a permission, trust or restart-settling change), which costs no extra refresh and includes the sample that
+sees a working session go idle. It is also published when the ticker notices that a session ended (an exit or a Stop),
+which no later sample would see. Input that ends a restarted terminal's settling hints between samples, often before any
+output, so the first sample that dates activity after it publishes as well. Everything else, the steady drift of a
+session that keeps working, waits for the flush. Once per quantum the flush publishes, with one hint, the held times
+that are at least a quantum newer than the published ones, and leaves smaller advances held for a later change or flush.
+Its costs for sessions still working are R-88N50 and R-XK4BD.
 
-For a directly integrated agent the ticker's direct agents pass is the sample: a pass whose reading of the runtime's
-status changes (into work, a question or idle) publishes what the session holds, and whether the session ended is read
-from its runtime, since it has no terminal. That publish does not coalesce with the status change's own hint, which the
-runtime's status watch sends earlier, so a direct status change that holds activity can cost one more refresh.
+For a directly integrated agent the ticker's direct agents pass takes the place of a screen sample. A pass that sees a
+change in status (into work, a question or idle), finds the restart-settling flag cleared since the previous pass, or
+reads the agent as idle, waiting, failed or exited publishes what the session holds. This covers a turn that started and
+ended between two passes, a further question while it already read waiting, and a failure while the agent process stays
+alive. The runtime can report an exit and the last work together, so that pass must publish the new observation even if
+the ticker already checked for ended sessions. The runtime's status watch sends the change's own hint earlier, so each
+of these can cost one refresh more.
 
 Why: a per-session quantum alone does not keep the wake rare at scale: with hundreds of working sessions, crossings
 spread across the sampler's rotation and changed nearly every refresh, about one a second at 500 sessions
 (`lore/2026-11-26-desktop-idle-cpu.md`).
 
-enforced_by:
-test:crates/farhelm-supervisor/src/service/ticker.rs::activity_to_hold_holds_the_newest_crossing_against_the_published_value,
+enforced_by: test:crates/farhelm-supervisor/src/service/ticker.rs::a_direct_error_publishes_held_activity_before_exit,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_direct_exit_publishes_the_last_observation_in_the_same_pass,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_prompt_on_a_real_terminal_classifies_waiting_through_the_sampler,
+test:crates/farhelm-supervisor/src/service/ticker.rs::quick_turns_and_further_questions_publish_without_a_status_change,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_queued_turn_after_restart_publishes_while_still_running,
+test:crates/farhelm-supervisor/src/service/ticker.rs::input_during_restart_publishes_the_first_output_after_a_quiet_sample,
+test:crates/farhelm-supervisor/src/service/ticker.rs::activity_to_hold_keeps_the_newest_observation,
 test:crates/farhelm-supervisor/src/service/ticker.rs::held_activity_is_published_by_the_flush_once_per_quantum,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_session_going_idle_publishes_what_it_held_while_it_worked,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_session_that_exits_publishes_what_it_held_while_it_worked,

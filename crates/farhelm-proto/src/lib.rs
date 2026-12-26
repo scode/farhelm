@@ -1305,13 +1305,13 @@ pub struct SessionInfo {
     /// screen samples that also drive `status`, so it inherits their
     /// coarseness: output that lands and is overwritten between two samples
     /// was never seen, and a session sampled rarely because its host is busy
-    /// advances this rarely. For a directly integrated agent they are lines
-    /// of its protocol, whose time is not known exactly when the supervisor
-    /// was away while the agent wrote them (the accepted gaps there). It is also
-    /// QUANTIZED at the source — the supervisor only moves it when the
-    /// change it saw is at least a minute newer than the value it already
-    /// holds — so consumers must read it as "activity around this time",
-    /// never as a precise instant. Nothing about liveness may be inferred
+    /// advances this rarely. For a directly integrated agent they are turn
+    /// starts and lines of its protocol, whose time is not known exactly when
+    /// the supervisor was away while the agent wrote them (the accepted gaps
+    /// there). While a session keeps working, newer values are also published
+    /// only about once a minute (R-RRR6Z), so consumers must read it as
+    /// "activity around this time", never as a precise instant.
+    /// Nothing about liveness may be inferred
     /// from it: `status` is the only field that answers "is this session
     /// doing something right now", and this one keeps its last value for
     /// a session that has exited.

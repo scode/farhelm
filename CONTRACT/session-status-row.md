@@ -874,12 +874,15 @@ meanwhile, the rest of startup counts. Both gaps are accepted.
 Farhelm does not know when a directly integrated agent finished work or asked something while its supervisor was not
 reading it (a supervisor restart, a lost connection to its host). Finished work counts from when Farhelm read it, so the
 session becomes unseen. A question keeps the time saved before, so its age can be too old, and a session already marked
-seen can stay so. Work still going on when the supervisor returns keeps the time saved before too, until the agent next
-writes something, or for good if its process ends first.
+seen can stay so. A turn cut short in that time, by the agent exiting or breaking its protocol, keeps the time saved
+before. So does work still going on when the supervisor returns, until the agent next writes something or a prompt
+splits its turn, or for good if its process ends first.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/ticker.rs::startup_redraws_do_not_date_a_restarted_terminal,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_dates_the_queued_turn_but_not_the_load,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_startup_question_and_a_launch_prompt_both_count,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::dispatch_dates_a_turn_even_when_it_splits_another,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_exit_reported_at_adoption_has_no_observation_time,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_what_the_agent_does_dates_its_activity, review
 
 ### R-8V78A: One time for age and unseen
