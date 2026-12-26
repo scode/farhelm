@@ -1217,11 +1217,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-fit-event-omits-json-envelope-headroom.md`](trailing-fit-event-omits-json-envelope-headroom.md) —
-  `fit_event` (`direct_agent/transcript.rs`) chunks thought, notice and prompt text at `MAX_EVENT_BYTES / 6` without
-  subtracting JSON envelope headroom, so control-character-heavy events of those kinds exceed `MAX_EVENT_BYTES` and drop
-  on checkpoint restore (reply text was fixed).
-
 - [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
   `DirectAgentView::settle_stale` names a take-back it can't settle by ID (earlier rows trimmed, or a prompt saved
   without an ID) in the open-run note even on a closed run, rather than as dropped, and `drop_unsendable` overwrites

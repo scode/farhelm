@@ -230,6 +230,18 @@ pub(crate) fn fit_body(body: Vec<ToolBody>) -> Vec<ToolBody> {
     cut_body_text(parts, (MAX_EVENT_BYTES / 4).max(1024))
 }
 
+/// The most bytes of text the event that `with_text` builds can hold and still encode within [`MAX_EVENT_BYTES`],
+/// whatever the text is.
+///
+/// JSON can spell one byte as six (`\u0001`), so the text gets a sixth of what the rest of the event leaves. A restore
+/// replaces an event past the bound with a notice that it can't be read (R-HADPJ).
+///
+/// The room is 0 when the rest alone passes the bound. [`split`] would never end with that, but the events it is used
+/// for hold nothing else that can grow.
+fn text_room(with_text: impl Fn(String) -> DirectAgentOutput) -> usize {
+    MAX_EVENT_BYTES.saturating_sub(encoded_len(&with_text(String::new()))) / 6
+}
+
 /// Make `event` fit [`MAX_EVENT_BYTES`]: a long text or thought delta
 /// becomes several, anything else that is still too large after its parts
 /// were fitted has its free text cut. Events a driver builds are already
@@ -255,28 +267,21 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
     if encoded_len(&event) <= MAX_EVENT_BYTES {
         return vec![event];
     }
-    // JSON can escape a byte into six. Leave room for the envelope of
-    // each split reply, including its observation time.
-    let chunk = MAX_EVENT_BYTES / 6;
     match event {
         DirectAgentOutput::AssistantTextDelta {
             text,
             observed_at_ms,
         } => {
-            let overhead = encoded_len(&DirectAgentOutput::AssistantTextDelta {
-                text: String::new(),
+            let delta = |text| DirectAgentOutput::AssistantTextDelta {
+                text,
                 observed_at_ms,
-            });
-            split(&text, (MAX_EVENT_BYTES - overhead) / 6)
-                .map(|text| DirectAgentOutput::AssistantTextDelta {
-                    text,
-                    observed_at_ms,
-                })
-                .collect()
+            };
+            split(&text, text_room(delta)).map(delta).collect()
         }
-        DirectAgentOutput::ThoughtDelta { text } => split(&text, chunk)
-            .map(|text| DirectAgentOutput::ThoughtDelta { text })
-            .collect(),
+        DirectAgentOutput::ThoughtDelta { text } => {
+            let thought = |text| DirectAgentOutput::ThoughtDelta { text };
+            split(&text, text_room(thought)).map(thought).collect()
+        }
         DirectAgentOutput::UserPrompt {
             text,
             attachments,
@@ -287,17 +292,18 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
             // a viewer fold any part of a truncated prompt. The ID stays:
             // a viewer that lost its connection settles its prompt by it,
             // and would call a sent prompt unsent without it (R-A70GF).
-            vec![DirectAgentOutput::UserPrompt {
-                text: clamp_text(&text, chunk),
-                attachments,
+            let prompt = |text| DirectAgentOutput::UserPrompt {
+                text,
+                attachments: attachments.clone(),
                 recordings: Vec::new(),
-                prompt_id,
-            }]
+                prompt_id: prompt_id.clone(),
+            };
+            vec![prompt(clamp_text(&text, text_room(prompt)))]
         }
-        DirectAgentOutput::Notice { kind, text } => vec![DirectAgentOutput::Notice {
-            kind,
-            text: clamp_text(&text, chunk),
-        }],
+        DirectAgentOutput::Notice { kind, text } => {
+            let notice = |text| DirectAgentOutput::Notice { kind, text };
+            vec![notice(clamp_text(&text, text_room(notice)))]
+        }
         DirectAgentOutput::ToolCallStarted {
             started_at_ms,
             id,
@@ -342,10 +348,11 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
         // lists the requests still waiting whole beside the transcript
         // (`super::runtime`'s `emit`, R-2G0T3), so the transcript's copy is
         // only the record of what was asked: its title is cut and its
-        // details left out, as nothing shows them from there.
+        // details left out, as nothing shows them from there. A sixth is only
+        // a first cut: `cut_permission_record` measures the whole record.
         DirectAgentOutput::PermissionRequested(request) => {
             vec![cut_permission_record(PermissionRequest {
-                title: clamp_text(&request.title, chunk),
+                title: clamp_text(&request.title, MAX_EVENT_BYTES / 6),
                 locations: Vec::new(),
                 body: Vec::new(),
                 ..request
@@ -1951,8 +1958,11 @@ mod tests {
     ///
     /// Specified: a text delta over the event bound splits into deltas that
     /// each fit and carry the same observation time even with worst-case
-    /// escaping. Together they hold the whole text. A huge tool body is
-    /// cut with a marker and fits.
+    /// escaping. Together they hold the whole text. A thought splits the
+    /// same way. A notice and a prompt are cut and fit, even when the text is
+    /// a sixth of the bound in control characters, which fills the bound by
+    /// itself and leaves nothing for the rest of the event. A huge tool body
+    /// is cut with a marker and fits.
     #[test]
     fn oversized_events_are_split_or_cut_to_fit() {
         let text = "\u{1}".repeat(32 * 1024) + &"é".repeat(200 * 1024);
@@ -1975,6 +1985,44 @@ mod tests {
             joined.push_str(text);
         }
         assert_eq!(joined, text);
+
+        let thought = "\u{1}".repeat(25 * 1024);
+        let pieces = fit_event(DirectAgentOutput::ThoughtDelta {
+            text: thought.clone(),
+        });
+        let joined = pieces.iter().map(|piece| {
+            assert!(encoded_len(piece) <= MAX_EVENT_BYTES);
+            let DirectAgentOutput::ThoughtDelta { text } = piece else {
+                panic!("a thought splits into thoughts")
+            };
+            text.as_str()
+        });
+        assert_eq!(joined.collect::<String>(), thought);
+
+        let text = "\u{1}".repeat(MAX_EVENT_BYTES / 6);
+        for event in [
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Info,
+                text: text.clone(),
+            },
+            DirectAgentOutput::UserPrompt {
+                text,
+                attachments: vec!["/a.png".into()],
+                recordings: Vec::new(),
+                prompt_id: Some("prompt-1".into()),
+            },
+        ] {
+            assert!(encoded_len(&event) > MAX_EVENT_BYTES, "premise");
+            let fitted = fit_event(event);
+            assert_eq!(fitted.len(), 1);
+            assert!(encoded_len(&fitted[0]) <= MAX_EVENT_BYTES);
+            let (DirectAgentOutput::Notice { text, .. }
+            | DirectAgentOutput::UserPrompt { text, .. }) = &fitted[0]
+            else {
+                panic!("the event keeps its kind")
+            };
+            assert!(text.starts_with('\u{1}') && text.ends_with("bytes cut]"));
+        }
 
         let tool = fit_event(DirectAgentOutput::ToolCallFinished {
             finished_at_ms: None,

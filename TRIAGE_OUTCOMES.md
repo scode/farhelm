@@ -376,30 +376,6 @@
   100 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## trailing-fit-event-omits-json-envelope-headroom.md
-
-- Outcome: `fix code`
-- Assessment: An agent in the Farhelm interface shows a long stretch of thinking, or a notice, that is almost entirely
-  unprintable characters. After Farhelm restarts, that part of the conversation is replaced by a line saying it could
-  not be read. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. transcript.rs:263 uses
-  MAX_EVENT_BYTES / 6 = 21845 for thoughts, prompts and notices (281-307), which leaves 2 bytes for the rest of the
-  encoded event, while the reply arm subtracts it (269-273). 21845 bytes at six encoded bytes each are 131070, and the
-  thought envelope of about 31 bytes puts the piece past 131072. restore_events then refuses such a piece
-  (checkpoint.rs:664-670, cut_to_fit in transcript.rs:466-478) and puts the unreadable notice in its place. Notices and
-  prompts are affected only from 21,838 bytes or so up to 21,845; longer ones are cut and their marker is not escaped.
-  The test oversized_events_are_split_or_cut_to_fit (transcript.rs:1676) covers replies and tool events only. Not
-  verified: Checked by arithmetic, not run. Bucket: `other`. other is right: display history of an extreme input. What
-  settles it: R-PS4ZX (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md): 'A single event is cut to fit its own
-  bound, with one exception: a permission request is shown and held whole'. The code misses the bound for three event
-  kinds, and the reply arm of the same function already shows the fix.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Subtract each kind's own encoded empty event before dividing by six, as the reply arm does, and
-  extend the existing test to thoughts, notices and prompts. About 45 lines, tests included. Size gate: if the diff goes
-  over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
-  fragment), execution blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
 ## trailing-closed-run-cutoff-retraction-maybe-sent.md
 
 - Outcome: `fix spec+code`
