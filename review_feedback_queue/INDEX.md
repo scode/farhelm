@@ -1789,10 +1789,6 @@ consequences.
   enter the 100-launch window (`sessions.rs:2290`, `store.rs:11190`), so they evict the user's recent setups from New
   and add their folders; `R-0S4WZ` and `R-6AHDZ` disagree.
 
-- [`terminal-host-spec-read-limit-off-by-one.md`](terminal-host-spec-read-limit-off-by-one.md) — Spec text:
-  `terminal-host/SPEC.md` says the host reads at most `MAX_SPEC + 4` bytes from stdin, but `start()` (`spawn.rs:55`)
-  reads up to `MAX_SPEC + 5`, as the agent host's `R-B3W16` correctly says.
-
 - [`installer-recovery-order-rules-contradict.md`](installer-recovery-order-rules-contradict.md) — Spec text: `R-7G5AM`
   clears a killed run's staging and trash folders after writing the "installing" record, while `R-3BARK` and `run()`
   (`installation/install.rs:301`) do so before inspecting anything.

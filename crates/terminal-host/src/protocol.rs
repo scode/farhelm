@@ -34,8 +34,9 @@ pub const SPEC_VERSION: u32 = 1;
 /// one frame with a limit of its own, [`MAX_SPEC`].
 pub const MAX_FRAME: usize = 16 * 1024 * 1024 + 64 * 1024;
 /// Longest child spec frame body (kind byte included), in bytes: the limit
-/// on its length field, so a host reads at most this plus the four bytes of
-/// that field from stdin.
+/// on its length field. A host reads at most this plus five bytes from
+/// stdin: the four of that field, and one more that tells a spec exactly at
+/// the limit from one past it.
 pub const MAX_SPEC: usize = 32 * 1024 * 1024 + 64 * 1024;
 /// Largest snapshot blob, in bytes.
 pub const MAX_SNAPSHOT: usize = 16 * 1024 * 1024;
