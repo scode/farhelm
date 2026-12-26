@@ -14,9 +14,8 @@
 //! address changes meanwhile is therefore still named by the old one, so Update and Re-run, which would go to the new
 //! address without a question, then start nothing and say so in Hosts ([`HostMenu::address`]).
 //!
-//! The menu draws Retry first, which tries the host's connection again now, then Adopt for a mismatched identity, naming the
-//! identity it accepts as the host reported it when the menu opened, which is the one the click sends
-//! ([`super::remedies`]), and which on a host whose machine's deletion failed deletes it again; then Re-run on an SSH
+//! The menu draws Retry first, which tries the host's connection again now (or retries a failed deletion), then Adopt
+//! for a mismatched identity, which asks about the identity the menu opened with ([`super::remedies`]), then Re-run on an SSH
 //! host or a Tensorlake sandbox whose setup failed, which runs it again ([`super::setup::rerun`]), and on a host whose
 //! Update failed, which sends that Update again ([`super::update::rerun`]); Update on a remote host, which updates it
 //! without asking (the same request); Settings, which opens the host settings dialog ([`super::settings`]); on the
@@ -43,6 +42,8 @@
 //! On a sandbox or container, Suspend or Resume shows after Retry, at its place in the old order
 //! ([`super::lifecycle`]). Down and Up on the closed row toggle open the menu on its first or last command, as the old
 //! toggle did ([`MenuStart`]). Not ported: the flyout's pointer notch.
+
+use std::rc::Rc;
 
 use farhelm_proto::ui_channel::HostView;
 use gpui::{
@@ -316,7 +317,7 @@ pub fn open_menu(
         opener: opener.clone(),
         retry_focus,
         adopt_focus,
-        adopt_identity: offers::adoptable(&view.state).map(str::to_owned),
+        adopt_target: offers::adoptable(&view.state).map(|_| Rc::new(view.clone())),
         takeover_target: super::remedies::TakeoverTarget::of(&view.state),
         rerun_focus,
         rerun_frame: Default::default(),
@@ -372,7 +373,7 @@ fn actions_label(name: &HostSentence) -> String {
 
 /// The open menu of one host: drawn from the store while it is open, so whether its commands can act follows the host.
 /// It closes once its commands would be others ([`HostMenu::unchanged`]). What it says about the host is frozen from the
-/// opening: the header, and the identity Adopt names ([`HostMenu::adopt_identity`]).
+/// opening: the header, and the identity Adopt names ([`HostMenu::adopt_target`]).
 pub(crate) struct HostMenu {
     host: i64,
     /// The host's name as the menu opened, in the menu's accessible name.
@@ -396,13 +397,13 @@ pub(crate) struct HostMenu {
     retry_focus: FocusHandle,
     /// Adopt's focus handle. Never where the menu starts: Adopt can be chosen only when Retry, before it, can.
     adopt_focus: FocusHandle,
-    /// The identity a mismatched host reported when the menu opened, raw: the one Adopt shows and sends for as long as
-    /// the menu is open. Frozen at the opening rather than read while drawing, because a key press (Enter) is
+    /// The mismatch the menu opened with. Its help and the question use this same host and pair of IDs.
+    /// Frozen at the opening rather than read while drawing, because a key press (Enter) is
     /// dispatched after a fresh frame (GPUI draws a dirty window before it dispatches a key), so Enter on an item that
     /// read the store while drawing could send an identity no frame the user saw showed. A host that has since moved on
     /// is refused by the helm. If Adopt first becomes available while the menu is open, the menu closes so reopening
     /// captures the new identity (R-2805S).
-    adopt_identity: Option<String>,
+    adopt_target: Option<Rc<HostView>>,
     /// Take over sends the incumbent and installation held at menu open.
     takeover_target: Option<super::remedies::TakeoverTarget>,
     /// Re-run's focus handle, where the menu starts when it offers no Retry (an environment being deleted) and Re-run
@@ -638,39 +639,43 @@ impl Render for HostMenu {
                 });
             Some(item)
         });
-        // Adopt, while the host is still mismatched: the identity it names and sends is the one the menu opened with
-        // (`HostMenu::adopt_identity`), never one read again later (`super::remedies`).
+        // The live offer gates the command. Only the frozen target supplies the identity to confirm.
         let adopt = offered
             .adopt
-            .zip(self.adopt_identity.clone())
-            .map(|(enabled, reported)| {
-                let (menu, host) = (cx.weak_entity(), self.host);
+            .zip(self.adopt_target.clone())
+            .and_then(|(enabled, target)| {
+                let (menu, opener) = (cx.weak_entity(), self.opener.clone());
+                let reported = offers::adoptable(&target.state)?;
                 let shown = HostSentence::new("host-menu-adopt-identity")
                     .text("Accept identity ")
-                    .mono(&HostText::identity(reported.as_str()));
-                hold.draw(
-                    MenuItem::new(
-                        "host-menu-adopt",
-                        Icon::Adopt,
-                        "Adopt",
-                        HoverHelp::tooltip(format!(
-                            "Accept this host's new ID. This resets its {}.",
-                            phase::adopting_resets(HostKind::of(&view))
-                        )),
-                        Role::MenuItem,
-                    ),
-                    enabled,
+                    .mono(&HostText::identity(reported));
+                Some(
+                    hold.draw(
+                        MenuItem::new(
+                            "host-menu-adopt",
+                            Icon::Adopt,
+                            "Adopt",
+                            HoverHelp::paragraphs([
+                                HostSentence::new("host-menu-adopt-sessions")
+                                    .text(phase::ADOPT_SESSIONS),
+                                HostSentence::new("host-menu-adopt-settings")
+                                    .text(phase::adopting_resets(HostKind::of(&target))),
+                            ]),
+                            Role::MenuItem,
+                        ),
+                        enabled,
+                    )
+                    .description_sentence(shown)
+                    .focus(&self.adopt_focus)
+                    .on_click(move |_, window, cx| {
+                        let mark = Mark::take(cx);
+                        close(&menu, window, cx);
+                        super::remedies::adopt(&target, &opener, mark, window, cx);
+                    }),
                 )
-                .description_sentence(shown)
-                .focus(&self.adopt_focus)
-                .on_click(move |_, window, cx| {
-                    let mark = Mark::take(cx);
-                    close(&menu, window, cx);
-                    super::remedies::adopt(host, reported.clone(), mark, window, cx);
-                })
             });
         let can_take_over = super::remedies::TakeoverTarget::of(&view.state).is_some();
-        let new_remedy = (offered.adopt.is_some() && self.adopt_identity.is_none())
+        let new_remedy = (offered.adopt.is_some() && self.adopt_target.is_none())
             || (can_take_over && self.takeover_target.is_none());
         let take_over = self
             .takeover_target

@@ -70,7 +70,7 @@ fn work(cx: &mut VisualTestContext) -> Option<Work> {
 /// button it replaced. Specified: a duplicate `build-box`'s menu starts on Retry ("Try the connection again"); choosing
 /// it closes the menu and sends `POST /api/hosts/2/retry` without a body under the host's key; the helm's empty answer
 /// opens nothing and leaves focus on the row's toggle. A refusal belongs in the host refusal dialog, focused, as
-/// Adopt's does, not in a row line the user may not see, and it leaves their Details choice alone (the old "a refused
+/// opposed to a row line the user may not see, and it leaves their Details choice alone (the old "a refused
 /// Retry opens a host dialog"): a second Retry refused with a 409 opens "Retry host · build-box" with the helm's words
 /// and Close focused, nothing under the row, and Details still off.
 #[gpui::test]
@@ -191,16 +191,96 @@ fn a_frozen_row_sends_the_owner_the_user_saw(cx: &mut TestAppContext) {
     assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(refusal));
 }
 
-/// The old "identity-mismatch-surfaced" and "adopt-requires-current-identity": the decision is between the two
-/// identities, the item names the one adopting accepts, and the request carries that very identity, so the helm can
-/// refuse an approval of an identity the host no longer reports instead of silently adopting a third install; the
-/// refusal belongs in a focused dialog, not a row line. Specified: a mismatched `build-box`'s menu offers Adopt between
-/// Retry and Update, as Down walks them (the old keyboard contract), whose line reads "Accept identity" and the
-/// reported id; choosing it sends `POST /api/hosts/2/adopt` with
-/// `{"reported": <that id>}` under the host's key; the helm's refusal opens "Adopt host · build-box" with its words and
-/// Close focused, and nothing shows under the row.
+/// A recycled address can point at a different machine. Enter on Adopt must first explain
+/// the loss and land on Cancel, leaving the user free to correct the destination instead.
 #[gpui::test]
-fn adopt_sends_the_identity_it_showed_and_a_refusal_opens_the_dialog(cx: &mut TestAppContext) {
+fn adoption_explains_the_loss_and_starts_on_cancel(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, &listed_with(mismatch(REPORTED)));
+    click(cx, "host-menu-toggle-2");
+    keys(cx, "down");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-adopt"));
+    keys(cx, "enter");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(
+        label(cx, "host-adopt-recorded")
+            .unwrap()
+            .contains("c1182bd3-a604-4d1e-855d-ccbf6c992b0b")
+    );
+    assert!(label(cx, "host-adopt-reported").unwrap().contains(REPORTED));
+    let sessions = label(cx, "host-adopt-sessions").unwrap();
+    assert!(
+        sessions.contains("disappear") && sessions.contains("still be running"),
+        "{sessions}"
+    );
+    let settings = label(cx, "host-adopt-settings").unwrap();
+    for loss in ["five permissions", "credential choices", "outbound tunnels"] {
+        assert!(settings.contains(loss), "{settings}");
+    }
+    keys(cx, "enter");
+    assert!(!any_open(cx));
+    assert!(helm.commands().is_empty());
+    click(cx, "host-menu-toggle-2");
+    click(cx, "host-menu-adopt");
+    click(cx, "prompt-alternative-0");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("host-settings-edit-destination")
+    );
+    assert!(
+        helm.commands()
+            .iter()
+            .all(|command| command.method == Method::Get)
+    );
+}
+
+/// Local hosts have no SSH destination to correct. A launch that wins the race
+/// with confirmation must still leave the user a way out of the question.
+#[gpui::test]
+fn local_adoption_refuses_a_concurrent_launch(cx: &mut TestAppContext) {
+    let mut listed = reference_hosts();
+    listed[0].state = mismatch(REPORTED);
+    let (mut helm, cx) = panel(cx, &listed);
+    click(cx, "host-menu-toggle-1");
+    click(cx, "host-menu-adopt");
+    let settings = label(cx, "host-adopt-settings").unwrap();
+    assert!(settings.contains("five permissions"));
+    assert!(!settings.contains("credential") && !settings.contains("tunnels"));
+    assert!(label(cx, "prompt-alternative-0").is_none());
+    let _launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    click(cx, "prompt-confirm");
+    assert!(helm.commands().is_empty());
+    assert!(
+        label(cx, "prompt-reason")
+            .unwrap()
+            .contains(LAUNCH_IN_FLIGHT)
+    );
+    keys(cx, "escape");
+    assert!(!any_open(cx));
+}
+
+/// A busy host never calls the completion handler. The question must still
+/// explain the refusal and let the user cancel.
+#[gpui::test]
+fn adoption_can_be_cancelled_after_a_busy_host_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, &listed_with(mismatch(REPORTED)));
+    click(cx, "host-menu-toggle-2");
+    click(cx, "host-menu-adopt");
+    let _retry = start_work(&mut helm, cx, Work::RetryHost, OpKey::host("2"));
+    click(cx, "prompt-confirm");
+    assert!(helm.commands().is_empty());
+    assert!(
+        label(cx, "prompt-reason")
+            .unwrap()
+            .contains(crate::operations::NotStarted::BUSY_REASON)
+    );
+    keys(cx, "escape");
+    assert!(!any_open(cx));
+}
+
+/// The menu only opens the question. A confirmed request holds the host key and
+/// keeps the question open so a refusal cannot look like a successful adoption.
+#[gpui::test]
+fn adopt_sends_the_identity_it_showed_and_keeps_a_refusal_in_the_question(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, &listed_with(mismatch(REPORTED)));
     click(cx, "host-menu-toggle-2");
     assert_eq!(label(cx, "host-menu-adopt").as_deref(), Some("Adopt"));
@@ -216,6 +296,9 @@ fn adopt_sends_the_identity_it_showed_and_a_refusal_opens_the_dialog(cx: &mut Te
         Some(shown.as_str())
     );
     click(cx, "host-menu-adopt");
+    assert!(helm.commands().is_empty());
+    assert!(label(cx, "host-adopt-reported").unwrap().contains(REPORTED));
+    click(cx, "prompt-confirm");
     let (sent, body) = one_command(&mut helm, Method::Post, "/api/hosts/2/adopt");
     assert_eq!(body, json!({ "reported": REPORTED }));
     assert_eq!(work(cx), Some(Work::AdoptHost));
@@ -224,14 +307,15 @@ fn adopt_sends_the_identity_it_showed_and_a_refusal_opens_the_dialog(cx: &mut Te
     helm.reply(sent, 409, Some(json!(words)));
     settle(cx);
     assert_eq!(
-        label(cx, "host-refusal-title").as_deref(),
+        label(cx, "host-adopt-title").as_deref(),
         Some("Adopt host · build-box")
     );
-    assert_eq!(
-        label(cx, "host-refusal-reason").as_deref(),
-        Some(words.as_str())
+    let refusal = label(cx, "host-adopt-refused").unwrap();
+    assert!(
+        refusal.starts_with("Couldn't adopt") && refusal.ends_with(&words),
+        "{refusal}"
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("host-refusal-done"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert_eq!(
         label(cx, "host-error-2"),
         None,
@@ -245,7 +329,7 @@ fn adopt_sends_the_identity_it_showed_and_a_refusal_opens_the_dialog(cx: &mut Te
 /// platform draws after every update, so an item that read the store while drawing would send the newer identity;
 /// this test's push lands before the press and tells the two apart. Specified: with the menu open on `build-box`
 /// reporting one identity, a push makes it report another, which the row's open details show; the item still names the
-/// first, choosing it sends the first, and the helm's refusal opens "Adopt host · build-box"; the menu opened again
+/// first, confirming sends the first and the refusal stays in the question. The menu opened again
 /// names the new one.
 #[gpui::test]
 fn adopt_sends_the_identity_the_menu_showed_not_one_read_at_the_press(cx: &mut TestAppContext) {
@@ -255,17 +339,20 @@ fn adopt_sends_the_identity_the_menu_showed_not_one_read_at_the_press(cx: &mut T
     cx.update(|_, cx| panel.update(cx, |panel, cx| panel.show_details(true, cx)));
     settle(cx);
     click(cx, "host-menu-toggle-2");
+    let push = |helm: &mut FakeHelm, id: &str| {
+        let changed = listed_with(mismatch(id)).remove(1);
+        helm.push(CollectionChanges {
+            collection: Collection::Hosts,
+            meta: meta(&["1", "2", "3"]),
+            upsert: vec![KeyedEntry {
+                key: "2".into(),
+                value: serde_json::to_value(&changed).unwrap(),
+            }],
+            remove: Vec::new(),
+        });
+    };
     let since = "c0ffee00-0000-4000-8000-0000000000ff";
-    let changed = listed_with(mismatch(since)).remove(1);
-    helm.push(CollectionChanges {
-        collection: Collection::Hosts,
-        meta: meta(&["1", "2", "3"]),
-        upsert: vec![KeyedEntry {
-            key: "2".into(),
-            value: serde_json::to_value(&changed).unwrap(),
-        }],
-        remove: Vec::new(),
-    });
+    push(&mut helm, since);
     settle(cx);
     assert!(
         label(cx, "host-detail-2-1")
@@ -279,12 +366,21 @@ fn adopt_sends_the_identity_the_menu_showed_not_one_read_at_the_press(cx: &mut T
         Some(first.as_str())
     );
     click(cx, "host-menu-adopt");
+    assert!(helm.commands().is_empty());
+    let since = "c0ffee00-0000-4000-8000-0000000000ee";
+    push(&mut helm, since);
+    settle(cx);
+    assert!(label(cx, "host-detail-2-1").unwrap().contains(since));
+    assert!(label(cx, "host-adopt-reported").unwrap().contains(REPORTED));
+    click(cx, "prompt-confirm");
     let (sent, body) = one_command(&mut helm, Method::Post, "/api/hosts/2/adopt");
     assert_eq!(
         body,
         json!({ "reported": REPORTED }),
         "the identity shown, not the store's at the press"
     );
+    keys(cx, "escape");
+    assert!(any_open(cx), "a pending answer cannot be dismissed");
     helm.reply(
         sent,
         409,
@@ -292,7 +388,7 @@ fn adopt_sends_the_identity_the_menu_showed_not_one_read_at_the_press(cx: &mut T
     );
     settle(cx);
     assert_eq!(
-        label(cx, "host-refusal-title").as_deref(),
+        label(cx, "host-adopt-title").as_deref(),
         Some("Adopt host · build-box")
     );
     keys(cx, "escape");
@@ -307,7 +403,7 @@ fn adopt_sends_the_identity_the_menu_showed_not_one_read_at_the_press(cx: &mut T
 
 /// R-NEN0F: instead of adopting, the user may "fix the destination", and the remedy line says so; the old
 /// remedy pointed at the destination editor, which here is the host settings dialog. Specified: a mismatched
-/// `build-box`'s details name both remedies, the permissions adopting resets and the credentials and tunnels it clears
+/// `build-box`'s details name both remedies, the permissions adopting resets and the credential choices and tunnels it clears
 /// (R-NQMYN); its menu's Settings is available and opens the host settings dialog with its destination field.
 #[gpui::test]
 fn fixing_the_destination_instead_is_the_host_settings_dialog(cx: &mut TestAppContext) {
@@ -319,8 +415,9 @@ fn fixing_the_destination_instead_is_the_host_settings_dialog(cx: &mut TestAppCo
     let remedy = label(cx, "host-detail-2-2").unwrap_or_default();
     assert!(
         remedy.contains("fix its SSH destination")
-            && remedy.contains("resets this host's permissions to ask")
-            && remedy.contains("clears its saved credentials, configured outbound tunnels"),
+            && remedy.contains("five permissions")
+            && remedy.contains("credential choices")
+            && remedy.contains("outbound tunnels"),
         "{remedy}"
     );
     click(cx, "host-menu-toggle-2");
@@ -481,7 +578,8 @@ fn a_launch_holds_both_back_and_each_line_lasts_until_its_own_action_starts(
         Some(retry_line.as_str())
     );
     cx.update(|window, cx| {
-        super::adopt(2, REPORTED.into(), focus::Mark::take(cx), window, cx);
+        let view = listed_with(mismatch(REPORTED)).remove(1);
+        super::adopt(&view, &cx.focus_handle(), focus::Mark::take(cx), window, cx);
     });
     settle(cx);
     assert_eq!(helm.commands(), []);
@@ -505,6 +603,7 @@ fn a_launch_holds_both_back_and_each_line_lasts_until_its_own_action_starts(
     settle(cx);
     click(cx, "host-menu-toggle-2");
     click(cx, "host-menu-adopt");
+    click(cx, "prompt-confirm");
     one_command(&mut helm, Method::Post, "/api/hosts/2/adopt");
     assert_eq!(
         label(cx, "hosts-adopt-not-started"),

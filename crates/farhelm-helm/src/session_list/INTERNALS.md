@@ -194,8 +194,8 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::remove_ssh_host_cascades_its
 
 ### R-H1NR7: Adoption purges the cache
 
-Why: the old identity's cached sessions describe a dead install; carrying them forward would misattribute one install's
-history to another.
+Why: the old identity's cached sessions belong to another install, which may still be running elsewhere (R-VDHBP).
+Carrying them forward would misattribute one install's history to another.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adopt_identity_purges_only_that_hosts_cache,
 test:crates/farhelm-helm/src/store.rs::adopt_identity_rolls_back_wholly_if_the_purge_fails

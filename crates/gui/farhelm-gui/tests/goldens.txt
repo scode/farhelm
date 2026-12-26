@@ -580,8 +580,8 @@ linux/session-summary-card--dark.png 3cd1e745602dd3efe355ed936daac1096f4b9c1c
 linux/session-summary-card--light.png 5d601f0aaf55129d6d9f8d4eba50af9249be91ee
 linux/session-toolbar--dark.png 4aad15897d12fda1e5cda0d5b7374de0655ecc22
 linux/session-toolbar--light.png 597a1fd672bfa72ca6cf3980da2a5daed4563eea
-linux/session-unavailable--dark.png 9503eaf518cedbaa7ba3cb5f0507855652f3a664
-linux/session-unavailable--light.png 805acabe72cc87ec2680c485b3a7040cb16a704b
+linux/session-unavailable--dark.png fda400085ba8c5fc55d3786ac4940aab44eb69ff
+linux/session-unavailable--light.png 976d9c86c2c2c2cc584a539fa1da1900bb4220bd
 linux/settings-antigravity--dark.png ad0df3a5769d71c4c403034008b324581c21f236
 linux/settings-antigravity--light.png 7838e0aa5fb50b63515adf8adc2f2c08bcd09224
 linux/settings-app--dark.png f9ed7d0e9a01aae19f600d0e3c9859695d545755

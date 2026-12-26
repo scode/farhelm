@@ -53,10 +53,6 @@ consequences.
   question does not move from Delete to Cancel, so a user who presses Tab to back out and then Enter deletes the
   session.
 
-- [`adopt-drops-sessions-without-asking.md`](adopt-drops-sessions-without-asking.md) — Choosing Adopt on a host that
-  reports a new ID acts at once: its listed sessions vanish and its credential choices, tunnels and permissions are
-  cleared. No text mentions the sessions, and the menu shows only "Accept identity".
-
 - [`sign-in-question-vanishes-unannounced.md`](sign-in-question-vanishes-unannounced.md) — An SSH password or code
   question closes itself after two minutes with no limit shown and no word that it expired; if that happens while the
   user types, the rest of the secret and Enter can go into the terminal behind it.

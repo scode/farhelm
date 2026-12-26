@@ -409,9 +409,10 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             ),
             (
                 Kind::Remedy,
-                "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets \
-                 this host's permissions to ask, clears its saved credentials, configured outbound tunnels, \
-                 and recent container setups, and disables container templates that use it."
+                "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. If you adopt, the old \
+                sessions disappear from your session list. They may still be running on the old host. Adopting resets \
+                all five permissions to ask. Farhelm clears this host's credential choices and outbound tunnels. It \
+                clears recent container setups and disables container templates that use this host."
                     .to_owned()
             ),
         ]
@@ -692,7 +693,8 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
                 changed(),
                 format!(
                     "Choose Adopt from this host's menu if you expected this change, or choose {delete}. \
-                     Adopting resets this host's permissions to ask."
+                     If you adopt, the old sessions disappear from your session list. They may still be running on the \
+                     old host. Adopting resets all five permissions to ask."
                 ),
             ),
             (
@@ -722,13 +724,16 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
     for (kind, warning) in [
         (
             "local",
-            "Choose Adopt from this host's menu if you expected this change. Adopting resets this host's \
-             permissions to ask, clears its recent container setups, and disables container templates that use it.",
+            "Choose Adopt from this host's menu if you expected this change. If you adopt, the old sessions disappear \
+                from your session list. They may still be running on the old host. Adopting resets all five \
+                permissions to ask. It clears recent container setups and disables container templates that use this \
+                host.",
         ),
         (
             "future-kind",
-            "Choose Adopt from this host's menu if you expected this change. Adopting resets this host's \
-             permissions to ask.",
+            "Choose Adopt from this host's menu if you expected this change. If you adopt, the old sessions disappear \
+                from your session list. They may still be running on the old host. Adopting resets all five \
+                permissions to ask.",
         ),
     ] {
         let expected = [

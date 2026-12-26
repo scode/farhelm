@@ -1,17 +1,14 @@
 //! The host menu's connection remedies: Retry, which tries a host's connection again now, and Adopt, which accepts the
 //! identity a reinstalled or replaced host reports.
 //!
-//! The menu's Adopt help and the mismatch remedy say what adopting resets with the same words, by kind of host
+//! The Adopt question, menu help and mismatch remedy say what adopting resets with the same words, by kind of host
 //! ([`super::identity::phase::adopting_resets`]; R-NEN0F, R-NQMYN).
 //! A duplicate gets the separate Retry remedy (R-JWFRY). Ported from the
 //! old app's `on_retry` and `on_adopt` (`hosts.rs`) and `retry_host` and `adopt_host` (`api.rs`), at reference commit
 //! `24bc0580`. Here's the TLDR of its rules:
 //!
-//! - **No question.** Neither asks first, as in the old menu: Retry is one more connection attempt (or, for a retired
-//!   entry, a fresh connection actor), and Adopt names its identity on the menu item the user chose. Fixing the
-//!   destination instead is the host settings dialog's destination field, which the menu's Settings opens.
-//! - **The identity shown.** Adopt sends the identity the menu shows, which it froze when it opened ([`adopt`]'s
-//!   `reported`), never one read again at the click: the helm refuses an approval of an identity the host no longer
+//! - **The identity shown.** Retry acts immediately. Adopt asks first and only sends the identity the menu froze
+//!   when it opened. The helm refuses an approval of an identity the host no longer
 //!   reports, so a re-probe between the menu and the click becomes a refusal the user answers by looking again, not the
 //!   silent adoption of a third install.
 //! - **The request** is the operation store's work under the host's key ([`Work::RetryHost`], [`Work::AdoptHost`]); the
@@ -23,12 +20,13 @@
 //!   That attempt can wait on the provider for longer than the UI channel allows, so the helm answers at its reply
 //!   bound that the deletion carries on. That 504 ([`CARRIES_ON`]) is no refusal: it opens nothing and its record is
 //!   dropped, and the pushed hosts list shows the deletion and how it ends.
-//! - **A refusal** opens the host refusal dialog ([`super::refusal`], "Retry host" or "Adopt host") through the mark of
+//! - **A refusal** stays in the Adopt question. Without a question it opens the host refusal dialog through the mark of
 //!   the press, and is then dropped from the store's record under the host's key; one that opened no dialog (the user
 //!   moved on) stays under the row, which opens for it, and gets a window notice while Hosts is closed.
 //! - **During a launch.** Both refuse to start while a session launch is in flight ([`super::launch_in_flight`]),
 //!   saying "Retry <name>: not started, …" or "Adopt <name>: not started, …" on the Hosts panel's line, as the old
-//!   app's page-wide lock held both. Adopt changes the registry's entry, which every host registry change waits for;
+//!   app's page-wide lock held both. Once Adopt has opened its question, the refusal appears there instead.
+//!   Adopt changes the registry's entry, which every host registry change waits for;
 //!   Retry changes none, but on a connected host it drops the connection, which can cut short a launch's create still
 //!   waiting on that host (decided by the migration's settings-and-hosts area on 2026-11-15). The line is the latest
 //!   remedy refused; it ends when that remedy starts on any host, when the other is refused in its place, when Add host
@@ -39,18 +37,25 @@
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::ui_channel::{HostStateView, HostView};
-use gpui::{AnyWindowHandle, App, Window};
+use gpui::{AnyWindowHandle, App, FocusHandle, Window};
 use serde_json::json;
 
-use super::identity::display_name;
+use super::identity::{display_name, phase};
 use super::listed;
+use super::offers::HostKind;
 use super::refusal;
 use super::status::{self, About};
+use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
-use crate::host_text::HostSentence;
-use crate::operations::{Command, OpKey, Outcome, Work};
+use crate::host_text::{HostSentence, HostText};
+use crate::layers::Subject;
+use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
+use crate::prompt::{self, Answer, Attempt, Question};
 use crate::session;
 use crate::session_list::environment::CARRIES_ON;
 
@@ -205,7 +210,7 @@ pub(crate) fn retry(
     } else {
         Remedy::Retry
     };
-    send(host, remedy, mark, window.window_handle(), cx)
+    send(host, remedy, None, mark, window.window_handle(), cx)
 }
 
 /// Whether Retry on a host in `state` deletes its machine again rather than retrying its connection: the host shows a
@@ -214,14 +219,86 @@ pub(super) fn deletes_again(state: &HostStateView) -> bool {
     matches!(state, HostStateView::Deleting { failure: Some(_) })
 }
 
-/// The host menu's Adopt for `host`, approving `reported`, the identity the menu item showed, pressed with `mark`
-/// taken in its handler. While a session launch is in flight it sends nothing and the Hosts panel's line says why.
-pub(super) fn adopt(host: i64, reported: String, mark: Mark, window: &mut Window, cx: &mut App) {
-    send(
-        host,
-        Remedy::Adopt(reported),
-        mark,
-        window.window_handle(),
+/// Ask about the mismatch the menu showed. A push may already name a third installation.
+/// Keep the raw reported ID for the helm's comparison and use the strict spelling of both IDs for the user.
+pub(super) fn adopt(
+    view: &HostView,
+    opener: &FocusHandle,
+    mark: Mark,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let HostStateView::IdentityMismatch { recorded, reported } = &view.state else {
+        return;
+    };
+    let host = view.id;
+    status::command_chosen(host, cx);
+    let remedy = Remedy::Adopt(reported.clone());
+    if super::launch_in_flight(cx) {
+        report_launch_hold(host, &remedy, cx);
+        return;
+    }
+    let Some(store) = session::current_store(cx) else {
+        return;
+    };
+    let key = HostView::key(host);
+    let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));
+    let kind = HostKind::of(view);
+    let title = HostSentence::new("host-adopt-title")
+        .text("Adopt host · ")
+        .host(&display_name(view));
+    let answer = Answer::new(
+        "Adopt",
+        HoverHelp::tooltip("Accept the new host ID and reset this host's settings"),
+        Tier::Danger,
+    );
+    let mut question = Question::new(title, answer, remedy)
+        .line(
+            HostSentence::new("host-adopt-recorded")
+                .text("Previous host ID: ")
+                .mono(&HostText::identity(recorded.as_str())),
+        )
+        .line(
+            HostSentence::new("host-adopt-reported")
+                .text("New host ID: ")
+                .mono(&HostText::identity(reported.as_str())),
+        )
+        .line(HostSentence::new("host-adopt-sessions").text(phase::ADOPT_SESSIONS))
+        .line(HostSentence::new("host-adopt-settings").text(phase::adopting_resets(kind)))
+        .scroll_stop("What changes when you adopt this host")
+        .starts_on_cancel()
+        .keeps_focus_on_empty_click();
+    if kind.edits_destination() {
+        let opener = opener.clone();
+        let settings = Answer::new(
+            "Open Host settings",
+            HoverHelp::tooltip("Fix this host's SSH destination without adopting the new ID"),
+            Tier::Neutral,
+        )
+        .disabled_while(move |cx| {
+            super::settings::busy(host, cx).then_some(super::HOST_WORK_PENDING)
+        });
+        question = question
+            .line("If you expected a new ID after a reinstall, choose Adopt. If this address now reaches the wrong machine, correct the SSH destination in Host settings.")
+            .alternative(settings, move |_, window, cx| {
+                let _ = super::settings::open_settings(host, &opener, &Mark::take(cx), window, cx);
+            });
+    }
+    prompt::ask_fallible(
+        question,
+        Some(subject),
+        &mark,
+        move |remedy, attempt, window, cx| {
+            send(
+                host,
+                remedy,
+                Some(attempt),
+                Mark::take(cx),
+                window.window_handle(),
+                cx,
+            );
+        },
+        window,
         cx,
     );
 }
@@ -237,25 +314,41 @@ pub(super) fn take_over(
     send(
         host,
         Remedy::TakeOver(target),
+        None,
         mark,
         window.window_handle(),
         cx,
     );
 }
 
-/// Send `remedy` for `host` under the host's key (the module docs), unless a session launch is in flight, when the
-/// Hosts panel's line says it was not started. A press that meets other work on the key sends and records nothing: the
-/// menu offers both only on an idle host, and Sign in is unavailable on a busy one (R-9ZQ3Y), so only a press racing a
-/// frame gets there. True means the request was queued, so a caller may wait for this host's sign-in question.
-fn send(host: i64, remedy: Remedy, mark: Mark, window: AnyWindowHandle, cx: &mut App) -> bool {
+/// A menu press can race the frame that greys out a command during a launch.
+/// Until a question opens, the Hosts panel owns the explanation.
+fn report_launch_hold(host: i64, remedy: &Remedy, cx: &mut App) {
+    if let Some(view) = listed(host, cx) {
+        let line = HostSentence::new(remedy.line_id())
+            .text(format!("{} ", remedy.verb()))
+            .host(&display_name(&view))
+            .text(format!(": {}", super::LAUNCH_IN_FLIGHT));
+        super::setup::remedy_not_started(remedy.kind(), host, line, cx);
+    }
+}
+
+/// Send under the host's key. True means the request was queued, so a caller may wait for sign-in.
+/// If a question is open, it owns every failure, including a launch or busy host that prevents submission.
+fn send(
+    host: i64,
+    remedy: Remedy,
+    attempt: Option<Attempt>,
+    mark: Mark,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) -> bool {
     status::command_chosen(host, cx);
     if super::launch_in_flight(cx) {
-        if let Some(view) = listed(host, cx) {
-            let line = HostSentence::new(remedy.line_id())
-                .text(format!("{} ", remedy.verb()))
-                .host(&display_name(&view))
-                .text(format!(": {}", super::LAUNCH_IN_FLIGHT));
-            super::setup::remedy_not_started(remedy.kind(), host, line, cx);
+        if let Some(attempt) = attempt {
+            attempt.failed(format!("Adopt: {}", super::LAUNCH_IN_FLIGHT), cx);
+        } else {
+            report_launch_hold(host, &remedy, cx);
         }
         return false;
     }
@@ -266,6 +359,9 @@ fn send(host: i64, remedy: Remedy, mark: Mark, window: AnyWindowHandle, cx: &mut
         Ok(command) => command,
         Err(error) => {
             tracing::debug!(?error, "host remedy not built");
+            if let Some(attempt) = attempt {
+                attempt.failed("Couldn't start adopting this host.", cx);
+            }
             return false;
         }
     };
@@ -275,13 +371,30 @@ fn send(host: i64, remedy: Remedy, mark: Mark, window: AnyWindowHandle, cx: &mut
     // Only the repeated deletion runs on after its reply. The helm answers the other remedies without waiting on the
     // host, so a 504 to one of them would be a failure like any other.
     let can_carry_on = matches!(remedy, Remedy::DeleteAgain);
+    // A busy key rejects the command without running its completion. In that case the caller
+    // still needs the attempt to release the question's answers.
+    let attempt = Rc::new(Cell::new(attempt));
+    let settling = Rc::clone(&attempt);
     let started = operations.update(cx, |operations, cx| {
         operations.start(&key, command, cx, move |settled, cx| {
+            let attempt = settling.take();
             let Outcome::Refused(refusal) = &settled.outcome else {
+                if let Some(attempt) = attempt {
+                    attempt.succeeded(cx);
+                }
                 return;
             };
-            if can_carry_on && refusal.status == CARRIES_ON {
-                // The deletion carries on past the bound: the pushed phase shows it, not a failure.
+            // The question shows its own refusal. A repeated deletion that carries on is reported
+            // by the pushed phase. Neither belongs in a second dialog or under the row.
+            if attempt.is_some() || (can_carry_on && refusal.status == CARRIES_ON) {
+                if let Some(attempt) = attempt {
+                    attempt.failed(
+                        HostSentence::new("host-adopt-refused")
+                            .text("Couldn't adopt this host (cancel and reopen the host menu if the ID changed again): ")
+                            .host(&refusal.words),
+                        cx,
+                    );
+                }
                 if let Some(operations) = session::current_operations(cx) {
                     operations.update(cx, |operations, cx| operations.forget(&refused_key, cx));
                 }
@@ -308,6 +421,9 @@ fn send(host: i64, remedy: Remedy, mark: Mark, window: AnyWindowHandle, cx: &mut
         }
         Err(not_started) => {
             tracing::debug!(?not_started, "host remedy not sent");
+            if let Some(attempt) = attempt.take() {
+                attempt.failed(format!("Not started: {}", NotStarted::BUSY_REASON), cx);
+            }
             false
         }
     }

@@ -428,13 +428,10 @@ fn a_sandbox_hosts_menu_offers_delete_sandbox_and_no_remove(cx: &mut TestAppCont
     );
 }
 
-/// Adopt acts on one click. Its last warning must fit even on SSH hosts, where credentials and tunnels
-/// are lost as well. Both SSH and local hosts warn about container templates and recent setups even
-/// with none in the snapshot. The remaining kinds warn only about permissions.
+/// The warning has to fit even on SSH hosts. The menu and question should agree
+/// on what will disappear, including container setups even with none in the snapshot.
 #[test]
 fn adopts_help_says_what_adopting_resets_on_this_kind_of_host() {
-    use crate::theme::metrics;
-
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let changed = || HostStateView::IdentityMismatch {
             recorded: "old-id".into(),
@@ -449,21 +446,12 @@ fn adopts_help_says_what_adopting_resets_on_this_kind_of_host() {
         let (_helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed)]);
         cx.simulate_resize(size(px(1600.), px(1000.)));
         test_support::settle(cx);
-        let permissions = "Accept this host's new ID. This resets its permissions to ask.";
-        for (toggle, help) in [
-            (
-                "host-menu-toggle-2",
-                "Accept this host's new ID. This resets its permissions to ask, clears its saved credentials, \
-                 configured outbound tunnels, and recent container setups, and disables container templates that use it.",
-            ),
-            (
-                "host-menu-toggle-1",
-                "Accept this host's new ID. This resets its permissions to ask, clears its recent container setups, \
-                 and disables container templates that use it.",
-            ),
-            ("host-menu-toggle-4", permissions),
-            ("host-menu-toggle-5", permissions),
-            ("host-menu-toggle-6", permissions),
+        for (toggle, ssh, containers) in [
+            ("host-menu-toggle-2", true, true),
+            ("host-menu-toggle-1", false, true),
+            ("host-menu-toggle-4", false, false),
+            ("host-menu-toggle-5", false, false),
+            ("host-menu-toggle-6", false, false),
         ] {
             click(cx, toggle);
             let adopt = bounds(cx, "host-menu-adopt");
@@ -472,20 +460,35 @@ fn adopts_help_says_what_adopting_resets_on_this_kind_of_host() {
             let shown = cx
                 .update(|window, cx| layers::shown_tooltip(window, cx))
                 .expect("Adopt's help shows over the open menu");
-            assert_eq!(shown.text.as_ref(), help, "{toggle}");
-            // The driver records the whole string even when the card clips its last line.
-            // With the bundled font, leave room to spare before the clamp (R-AVV1M).
-            let painted = frame(cx)
-                .into_iter()
-                .flat_map(|node| node.texts)
-                .find(|text| text.text.as_ref() == help)
-                .expect("painted Adopt warning");
-            let clamp = f32::from(metrics::TOOLTIP_LINE_HEIGHT) * metrics::TOOLTIP_MAX_LINES as f32;
+            let help = shown.text.as_ref();
             assert!(
-                f32::from(painted.bounds.size.height) < clamp - 0.5,
-                "{toggle}: {:?}",
-                painted.bounds
+                help.contains("session list") && help.contains("five permissions"),
+                "{help}"
             );
+            assert_eq!(help.contains("credential choices"), ssh, "{toggle}");
+            assert_eq!(help.contains("outbound tunnels"), ssh, "{toggle}");
+            assert_eq!(
+                help.contains("recent container setups"),
+                containers,
+                "{toggle}"
+            );
+            assert_eq!(
+                help.contains("disables container templates"),
+                containers,
+                "{toggle}"
+            );
+            // The accessible description survives clipping. Check the painted paragraphs too.
+            for paragraph in help.split("\n\n") {
+                let painted = frame(cx)
+                    .into_iter()
+                    .flat_map(|node| node.texts)
+                    .find(|text| text.text.as_ref() == paragraph)
+                    .expect("painted Adopt warning");
+                assert_eq!(
+                    painted.visible_bounds.size.height, painted.bounds.size.height,
+                    "{toggle}"
+                );
+            }
             keys(cx, "escape");
             assert!(!any_open(cx), "the menu closed before the next one opens");
         }
@@ -519,11 +522,11 @@ fn a_menus_help_reaches_a_screen_reader(cx: &mut TestAppContext) {
     let adopt = test_support::spoken_description(cx, "Adopt").expect("Adopt is described");
     assert!(adopt.starts_with("Accept identity new-id. "), "{adopt}");
     assert!(
-        adopt.contains("clears its saved credentials, configured outbound tunnels"),
+        adopt.contains("credential choices and outbound tunnels"),
         "{adopt}"
     );
     assert!(
-        adopt.contains("and recent container setups, and disables container templates that use it"),
+        adopt.contains("recent container setups and disables container templates"),
         "{adopt}"
     );
     assert_eq!(
