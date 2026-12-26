@@ -753,16 +753,25 @@ class ReviewPage(unittest.TestCase):
                 landing.cmd_review_page(ctx, args)
             self.assertTrue(out.is_file())
 
-    def test_the_council_opinion_has_its_own_picker_after_each_decision(self):
-        """The council's opinion is only there to be judged, so nothing about it may pass for the maintainer's decision.
+    def _picker_choices(self, page: str, pick_id: str) -> list[tuple[str, str]]:
+        """Extract `(data-value, label)` pairs from the single `data-pick` element for `pick_id`."""
+        match = re.search(rf'<div data-pick="{re.escape(pick_id)}"[^>]*>(.*?)</div>', page)
+        self.assertIsNotNone(match, f"missing picker {pick_id!r}")
+        return re.findall(r'<span data-value="([^"]+)">([^<]+)</span>', match.group(1))
 
-        Specified: `cmd_review_page` puts one council block after the approve picker of each plan that has leftovers
-        and after the effort picker, with its own `council:` picker offering agree, partly, disagree and skip
-        and never approve; shows each item's outcome; copies the members' answers from the decision record, without the
-        review section after them; escapes all of it; and shows an entry without an opinion as such, with nothing to
-        pick. A clean plan gets no block, and an entry for one is refused, since the council must not be run for it.
-        Also refused: a plan with leftovers or an effort without an entry, an unknown outcome, and a record that cannot
-        be read or holds no answers.
+    def test_the_council_opinion_has_its_own_picker_after_each_decision(self):
+        """The council's feedback box stays separate from plan decisions, while plans with an available council opinion
+        expose explicit council-following buttons on the plan's own picker.
+
+        Specified: `cmd_review_page` puts one council block after the plan picker of each plan that has leftovers and
+        after the effort picker, with its own `council:` picker offering only `agree`, `partly`, `disagree` and `skip`
+        (never `approve` or any follow-council choice); shows each item's outcome; copies the members' answers from the
+        decision record, without the review section after them; escapes all of it; and shows an entry without an opinion
+        as such, with nothing to pick. On the plan's own picker, a plan with an available opinion offers `approve`,
+        `approve-follow-council` and `approve-follow-council-confident` with their labels, while a clean plan and a plan
+        with `{"unavailable": ...}` offer only `approve`. A clean plan gets no council block, and an entry for one is
+        refused, since the council must not be run for it. Also refused: a plan with leftovers or an effort without an
+        entry, an unknown outcome, and a record that cannot be read or holds no answers.
         """
         opinion = {
             "record": "record.md",
@@ -806,11 +815,33 @@ class ReviewPage(unittest.TestCase):
             page = build(good)
             self.assertEqual(re.findall(r'data-pick="([^"]+)"', page),
                              ["a", "council:a", "effort:big", "council:effort:big", "b", "clean"])
-            block = page[page.index('data-pick="council:a"'):]
-            self.assertEqual(re.findall(r'data-value="(\w+)"', block)[:4], ["agree", "partly", "disagree", "skip"])
+            self.assertEqual(
+                self._picker_choices(page, "a"),
+                [
+                    ("approve", "Approve"),
+                    ("approve-follow-council", "Approve and follow the council's recommendation"),
+                    ("approve-follow-council-confident", "Go with the council's opinion where they are confident"),
+                ],
+            )
+            self.assertEqual(self._picker_choices(page, "b"), [("approve", "Approve")])
+            self.assertEqual(self._picker_choices(page, "clean"), [("approve", "Approve")])
+            self.assertEqual(
+                [v for v, _ in self._picker_choices(page, "council:a")],
+                ["agree", "partly", "disagree", "skip"],
+            )
+            self.assertEqual(
+                [v for v, _ in self._picker_choices(page, "council:effort:big")],
+                ["agree", "partly", "disagree", "skip"],
+            )
+            self.assertEqual(
+                [v for v, _ in self._picker_choices(page, "effort:big")],
+                ["continue", "reconsider", "pause", "finish"],
+            )
             self.assertEqual(page.count('data-value="approve"'), 3)
             for text in ("The &lt;gap&gt;", "Leave &lt;it&gt;.", "Rare &amp; mild.", "&lt;said&gt;",
-                         '<span class="badge amber">tentative</span>', "seat &lt;C&gt; failed"):
+                         '<span class="badge amber">tentative</span>', "seat &lt;C&gt; failed",
+                         "Approve and follow the council's recommendation",
+                         "Go with the council's opinion where they are confident"):
                 self.assertIn(text, page)
             self.assertNotIn("afterword", page)
 
@@ -830,6 +861,58 @@ class ReviewPage(unittest.TestCase):
                 with self.subTest(message), self.assertRaisesRegex(landing.Refusal, message):
                     build(council)
                 self.assertFalse(args.out.exists())
+
+    def test_standalone_plan_with_available_council_opinion_gets_council_buttons_and_tldr(self):
+        """Standalone plans follow a separate rendering branch from effort-linked plans, so both must expose the same
+        council-following picker choices when an opinion is available and keep the TL;DR guidance in step.
+
+        Specified: for a standalone plan with an available council opinion alongside a clean plan, `review_page` adds
+        `approve-follow-council` and `approve-follow-council-confident` to the opinionated plan's picker only, keeps
+        `council:<slug>` limited to `agree`/`partly`/`disagree`/`skip`, and includes TL;DR text explaining all three
+        plan choices and the separate feedback box; when `council` is empty (all plans clean), that council TL;DR block
+        is omitted.
+        """
+        plans = [
+            dict(slug="solo-with-leftover", prs=[1], summary="s1", done="d1",
+                 leftovers=[{"text": "minor gap", "decision_needed": False}]),
+            dict(slug="solo-clean", prs=[2], summary="s2", done="d2", leftovers=[]),
+        ]
+        reports = {"solo-with-leftover": "r1", "solo-clean": "r2"}
+        opinion = {
+            "record": "rec.md",
+            "items": [{"about": "gap", "outcome": "confident", "opinion": "Leave it."}],
+            "why": "Clear.",
+            "differed": "Nowhere.",
+        }
+        records = {"rec.md": "# R\n\n## Members' answers\n\nAll agreed.\n"}
+        page = landing.review_page(
+            plans, reports, "o/n", "ok", "2", "",
+            efforts={}, council={"solo-with-leftover": opinion}, council_records=records,
+        )
+        self.assertEqual(
+            self._picker_choices(page, "solo-with-leftover"),
+            [
+                ("approve", "Approve"),
+                ("approve-follow-council", "Approve and follow the council's recommendation"),
+                ("approve-follow-council-confident", "Go with the council's opinion where they are confident"),
+            ],
+        )
+        self.assertEqual(self._picker_choices(page, "solo-clean"), [("approve", "Approve")])
+        self.assertEqual(
+            [v for v, _ in self._picker_choices(page, "council:solo-with-leftover")],
+            ["agree", "partly", "disagree", "skip"],
+        )
+        self.assertIn("<strong>Approve and follow the council's recommendation</strong>", page)
+        self.assertIn("<strong>Go with the council's opinion where they are confident</strong>", page)
+        self.assertIn("still change nothing on their own", page)
+
+        clean_only = landing.review_page(
+            [plans[1]], {"solo-clean": "r2"}, "o/n", "ok", "1", "",
+            efforts={}, council={}, council_records={},
+        )
+        self.assertEqual(self._picker_choices(clean_only, "solo-clean"), [("approve", "Approve")])
+        self.assertNotIn("Approve and follow the council's recommendation", clean_only)
+        self.assertNotIn("Council's opinion", clean_only)
 
     def test_interleaved_effort_and_standalone_plans_group_by_oldest_plan(self):
         """Landed plans from one effort often interleave with standalone plans or another effort in `REPORTS.md`.

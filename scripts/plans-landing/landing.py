@@ -1075,14 +1075,15 @@ def _validate_council(council: object, expected: list[str], records: dict[str, s
 def _render_council(key: str, entry: dict) -> str:
     """Render the product council's opinion on one plan or effort, with a feedback picker of its own.
 
-    Nothing acts on this block (reviewing.md, "The council's opinion"). It comes after the maintainer's own picker so
-    that their decision isn't led by it. The `council:` prefix keeps the picker's id apart from plan slugs and
-    `effort:` pickers, so agreeing with the council can never be read as an approval. "Skip" lets them say in one click
-    that they'd rather not judge the opinion, for example because they used it without studying it. It counts the same
-    as a blank box: the decision stays unreviewed.
+    This block changes nothing on its own (reviewing.md, "The council's opinion"): only an explicit council-following
+    pick on the plan's own picker authorizes adopting the council's recommendations. It comes after the maintainer's own
+    picker so that their decision isn't led by it. The `council:` prefix keeps the picker's id apart from plan slugs and
+    `effort:` pickers, so agreeing with the council can never be read as an approval or an instruction. "Skip" lets them
+    say in one click that they'd rather not judge the opinion, for example because they used it without studying it. It
+    counts the same as a blank box: the decision stays unreviewed.
     """
     e = html.escape
-    title = '<span class="title">Council\'s opinion (changes nothing)</span>'
+    title = '<span class="title">Council\'s opinion (changes nothing on its own)</span>'
     if "unavailable" in entry:
         return f'<div class="callout">{title}<p>No opinion on this one: {e(entry["unavailable"])}</p></div>'
     items = "".join(
@@ -1156,11 +1157,23 @@ def _render_overview_table(
     ]
 
 
-def _render_plan(repo: str, plan: dict, report_text: str, heading: str) -> list[str]:
+def _render_plan(
+    repo: str,
+    plan: dict,
+    report_text: str,
+    heading: str,
+    *,
+    has_council_opinion: bool = False,
+) -> list[str]:
     """Render one landed plan's summary, decision callout, FYI leftovers, collapsed report and approve picker.
 
     Headings carry only the literal plan slug so `interactive-artifact` anchors comments cleanly by plan name; status
     badges sit on the metadata line directly below.
+
+    When `has_council_opinion` is true (the plan has an available council opinion, not an `unavailable` placeholder),
+    the plan picker adds two council-following buttons alongside `Approve` so the maintainer can explicitly adopt the
+    council's recommendations — or only its confident ones — in one click. Clean plans and plans whose council opinion
+    was unavailable keep only `Approve`.
     """
     e = html.escape
     slug = plan["slug"]
@@ -1185,9 +1198,19 @@ def _render_plan(repo: str, plan: dict, report_text: str, heading: str) -> list[
     url = f"https://github.com/{e(repo)}/blob/main/plans/reports/{e(slug)}.report.md"
     parts.append(f'<details><summary>Full report (<a href="{url}">on GitHub</a>)</summary>'
                  f"<pre>{e(report_text)}</pre></details>")
+    choices = ['<span data-value="approve">Approve</span>']
+    if has_council_opinion:
+        choices.append(
+            '<span data-value="approve-follow-council">'
+            "Approve and follow the council's recommendation</span>"
+        )
+        choices.append(
+            '<span data-value="approve-follow-council-confident">'
+            "Go with the council's opinion where they are confident</span>"
+        )
     parts.append(f'<div data-pick="{e(slug)}" data-label="{e(slug)}" '
                  'data-placeholder="Follow-up, TODO, or question (optional)">'
-                 '<span data-value="approve">Approve</span></div>')
+                 f"{''.join(choices)}</div>")
     return parts
 
 
@@ -1238,7 +1261,9 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
     the effort links keyed by plan, so omitting an effort summary cannot silently drop a decision from the page.
 
     `council` holds the product council's opinion per plan with leftovers and per effort, and `council_records` the text
-    of the decision records it names. `None` leaves the council off the page; the command line always asks for it.
+    of the decision records it names. `None` leaves the council off the page; the command line always asks for it. Plans
+    with an available opinion (not `unavailable`) get two council-following choices alongside `Approve` in their own
+    plan picker.
 
     Every string from a report, a summary or the council is HTML-escaped; only the page's own markup is not.
     """
@@ -1268,9 +1293,15 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
         if has_efforts else ""
     )
     council_help = (
-        "<p>The boxes marked <strong>Council's opinion</strong> show what the product council would have said. Nothing "
-        "acts on them, or on what you pick there. Your answers are logged to improve the council. Pick Skip, or "
-        "leave the box blank, if you'd rather not judge one.</p>"
+        "<p>When a plan has a council opinion, its picker also offers "
+        "<strong>Approve and follow the council's recommendation</strong> (approves the plan and carries out the "
+        "council's recommendations for it) and <strong>Go with the council's opinion where they are confident</strong> "
+        "(approves the plan and acts only on items where the council is confident, leaving tentative and deadlocked "
+        "items untouched). Picking <strong>Approve</strong> closes the plan as-is. Anything you write in the plan's "
+        "box can still adjust or override any of those (for example, excluding an item).</p>"
+        "<p>The separate <strong>Council's opinion</strong> box and its Agree / Partly / Disagree / Skip picker still "
+        "change nothing on their own; those answers are only logged to evaluate and improve the council. Pick Skip, or "
+        "leave that box blank, if you'd rather not judge one.</p>"
         if opinions else ""
     )
     parts = [
@@ -1287,9 +1318,11 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
     for effort, group_plans in grouped:
         if effort is None:
             plan = group_plans[0]
-            parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h2"))
-            if plan["slug"] in opinions:
-                parts.append(_render_council(plan["slug"], opinions[plan["slug"]]))
+            opinion = opinions.get(plan["slug"])
+            has_opinion = opinion is not None and "unavailable" not in opinion
+            parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h2", has_council_opinion=has_opinion))
+            if opinion is not None:
+                parts.append(_render_council(plan["slug"], opinion))
         else:
             effort_slug, title = effort
             effort_summary = validated_efforts[effort_slug]
@@ -1307,9 +1340,11 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
             )
             parts.append(f'<p class="muted">{lead}</p>')
             for plan in group_plans:
-                parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h3"))
-                if plan["slug"] in opinions:
-                    parts.append(_render_council(plan["slug"], opinions[plan["slug"]]))
+                opinion = opinions.get(plan["slug"])
+                has_opinion = opinion is not None and "unavailable" not in opinion
+                parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h3", has_council_opinion=has_opinion))
+                if opinion is not None:
+                    parts.append(_render_council(plan["slug"], opinion))
             parts.append(effort_picker(repo, effort_slug, title, effort_summary))
             if opinions:
                 parts.append(_render_council(f"effort:{effort_slug}", opinions[f"effort:{effort_slug}"]))

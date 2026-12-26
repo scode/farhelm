@@ -9,8 +9,10 @@ decides in a flow whose instructions don't mention it.
 
 Two flows show the maintainer the council's opinion by default: the landed-plan review, on every plan with something
 left over (`plans/.agents/reviewing.md`, "The council's opinion"), and triage of review feedback, on every question it
-asks (`review_feedback_queue/.agents/triage.md`, "The council's opinion"). In both it is only an opinion to be judged.
-However confident it is, it decides nothing, and neither does the maintainer's feedback on it.
+asks (`review_feedback_queue/.agents/triage.md`, "The council's opinion"). In both, the council never acts on its own
+and the `council:` feedback picker decides nothing, however confident the opinion is. In landed-plan review, the
+maintainer can explicitly adopt the council's recommendations as their own decision by choosing one of the plan picker's
+council-following buttons (`approve-follow-council` or `approve-follow-council-confident`).
 
 ## Files
 

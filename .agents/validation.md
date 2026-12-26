@@ -593,10 +593,10 @@ systemd or SSH substrate ran.
   panic, four round-trip losses); the version 1 golden fixtures (`tests/fixtures/snapshots/v1/`: each blob restores to
   its recorded state, each script still encodes to its blob and reaches its feature); hand-built version 1 blobs and
   refusals of malformed, truncated, oversized (before allocating) and unknown-version blobs, of streams holding
-  sequences version 1 never writes or taking too much work to replay (before feeding), and of fixups past its
-  limits; history past the restore's cell bound dropped and marked trimmed; mutated and crafted blobs never panicking;
-  extras shared by content through a restore, within the extra storage limit; the size ladder (titles before history);
-  the trimmed mark across restores; an encode's cancel (nothing once it fires, the same bytes until then); the character
+  sequences version 1 never writes or taking too much work to replay (before feeding), and of fixups past its limits;
+  history past the restore's cell bound dropped and marked trimmed; mutated and crafted blobs never panicking; extras
+  shared by content through a restore, within the extra storage limit; the size ladder (titles before history); the
+  trimmed mark across restores; an encode's cancel (nothing once it fires, the same bytes until then); the character
   width table's fingerprint; the Restart seeds, and a seed's encode stopping at whichever look its cancel fires on.
   About a minute. Part of the workspace nextest run. Run it when the crate or anything under `vendor/` changes. Ignored
   tests, run by hand in release: the snapshot spike's full round-trip configuration
@@ -844,11 +844,10 @@ systemd or SSH substrate ran.
   value's direction isolated, and puts wrapped right-to-left rows in reading order (R-V21EK). It caught a Mac-only
   line-break bug that Linux runs cannot see, since Linux shapes with cosmic-text (the test's own docs explain it). CI
   does not run `farhelm-gui` tests on macOS, and the release gate's macOS leg, which runs all of them, runs only at a
-  tag, so before that a Mac sees them only when run by hand.
-  Run it on a Mac (the shared test Mac under its lock, `docs/gui-agent.md`, "On a Mac", when an agent runs it) when
-  `crates/gui/farhelm-gui/src/host_text.rs`, the bundled fonts under `crates/gui/farhelm-gui/assets/fonts/`, the GPUI
-  version, or a GPUI patch (`vendor/README.md`, "GPUI") change. It compiles the GUI crate's tests and needs no GUI
-  session.
+  tag, so before that a Mac sees them only when run by hand. Run it on a Mac (the shared test Mac under its lock,
+  `docs/gui-agent.md`, "On a Mac", when an agent runs it) when `crates/gui/farhelm-gui/src/host_text.rs`, the bundled
+  fonts under `crates/gui/farhelm-gui/assets/fonts/`, the GPUI version, or a GPUI patch (`vendor/README.md`, "GPUI")
+  change. It compiles the GUI crate's tests and needs no GUI session.
 - `python3 -B scripts/test-gui-agent.py` — the harness that drives the GPUI app (`scripts/gui-agent.py`,
   `docs/gui-agent.md`; headless on Linux, in the GUI session on a Mac): the run directory's checks (absolute, and
   shallow enough for the deepest socket's path limit), a staged run's safety (every harness's program resolving to the
@@ -1266,11 +1265,11 @@ systemd or SSH substrate ran.
   `r<n> ended` log entries in the shape the plan-status skill parses, the claim check before every push and merge (exact
   slug and claim id), the landing notes' placeholder and line-length rules, the review page's escaping, overview table,
   decision callouts, effort-first grouping and single per-effort decision after TODO removal, the council's opinion
-  staying apart from the decisions, the idle watcher's slow-mode timing after an error
-  (`--interval 1800 --max-wait 3600`, then back to the default cap), and its reading of `queue status` (between rounds,
-  and in its mid-round `--blocks-only` mode, blocks alone) and of the origin remote. The jj and gh sequences themselves
-  are exercised only by real landings. Run them when those files change; seconds, no network beyond Deno's first fetch
-  of its `jsr:` imports.
+  staying apart from the decisions and the plan picker's council-following choices appearing only when an available
+  opinion exists, the idle watcher's slow-mode timing after an error (`--interval 1800 --max-wait 3600`, then back to
+  the default cap), and its reading of `queue status` (between rounds, and in its mid-round `--blocks-only` mode, blocks
+  alone) and of the origin remote. The jj and gh sequences themselves are exercised only by real landings. Run them when
+  those files change; seconds, no network beyond Deno's first fetch of its `jsr:` imports.
 - `python3 scripts/record-test-run.py --kind development --selection 'xtask records tool' --concurrency 'cargo test default threads' -- cargo test --manifest-path xtask/Cargo.toml --target-dir target/xtask`
   — the agent records tool behind `cargo xtask records` (`xtask/`, its own workspace; `.agents/agent-records.md`): unit
   tests of the config, record names, push permissions, command line, git environment, git version floor, push-retry
