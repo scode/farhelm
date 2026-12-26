@@ -84,3 +84,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`grant-reach`](reports/grant-reach.report.md) landed 2026-12-26 in #6893: Explain where Always allow applies.
 - [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
 - [`interrupt-jobs`](reports/interrupt-jobs.report.md) landed 2026-12-26 in #6895: Explain which commands Stop can end.
+- [`suspend-limits`](reports/suspend-limits.report.md) landed 2026-12-26 in #6885: Explain what survives a host reboot.
