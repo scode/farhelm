@@ -65,8 +65,9 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
   not yet received, a new name cannot be proven free and save is refused.
 - R-95N90: Delete acts only after the enabled button and its label appeared together for the same editor and stored
   name. The dialog must have no write of its own in flight at the press. The shown label decides Undo even across
-  same-name edits. Stored templates that fail the shape checks get "Delete permanently" with no Undo. Otherwise Undo
-  lasts about ten seconds and refuses a taken name.
+  same-name edits. For a stored template that fails the shape checks, Delete permanently asks first, names the template,
+  explains there is no Undo and starts on Cancel. Only confirmation deletes the named template. Otherwise Undo lasts
+  about ten seconds and refuses a taken name.
 - R-DP1WE: The delete-undo notice and its timer belong to the mounted Templates dialog, with a generation so an earlier
   timer cannot expire a later deletion.
 
@@ -181,19 +182,21 @@ enforced_by: test:editor_tests.rs::a_new_name_is_refused_while_the_templates_are
 ### R-95N90: Delete judges the stored template
 
 Beyond R-F116A and R-NNAQK: Delete checks the stored snapshot, not the unsaved draft, against the existing template
-shape rules. If it fails, the control says "Delete permanently" and deletion clears any Undo. Otherwise Delete retains
-the stored template client-side for about ten seconds; undo freshly reads the names before restoring and refuses a taken
-name.
+shape rules. If it fails, "Delete permanently" asks about the stored name with Cancel focused and warns that there is no
+Undo. Cancelling or refusing permanent deletion leaves an earlier Undo on its original timer. Success ends it. Plain
+Delete retains the stored template client-side for about ten seconds. Undo freshly reads the names before restoring and
+refuses a taken name.
 
 Delete acts only after the editor, stored name, deletion kind and enabled button were presented together. At the press
 the same editor must still be open on that stored name and the dialog must have no write of its own in flight. A handler
-drawn with a changed label ignores presses until that label appears (R-TS3VJ). A press reaching the shown footer deletes
-the current revision under that name with the Undo promise of the label the user saw, even if another writer changed the
-template in the meantime (R-NNAQK).
+drawn with a changed label ignores presses until that label appears (R-TS3VJ). After any required confirmation, Delete
+removes the current revision under that name with the Undo promise of the label the user saw, even if another writer
+changed the template in the meantime (R-NNAQK).
 
 Why: The ordinary save path could not restore a snapshot that fails the shape rules.
 
 enforced_by: test:leave_tests.rs::a_template_failing_save_rules_is_deleted_permanently,
+test:leave_tests.rs::permanent_delete_returns_to_the_draft_on_mac_cancel,
 test:leave_tests.rs::delete_waits_for_the_editor_opened_after_save,
 test:leave_tests.rs::delete_waits_for_the_saved_name_after_rename,
 test:leave_tests.rs::delete_waits_for_the_enabled_button_after_save,

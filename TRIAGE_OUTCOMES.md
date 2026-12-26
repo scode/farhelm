@@ -112,19 +112,6 @@
   uncertain delivery. Keep this in memory only. No new persistent storage or automatic resend.
 - Execution: planned in `plans/queue/failed-first-message.md`
 
-## unsavable-template-deleted-unasked.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. Older templates with retired declarations or newly forbidden characters can
-  still contain useful work. Delete permanently has no confirmation or undo. No live reproduction.
-- Decision: On 2026-12-26, “What should get a second chance before it’s gone for good?” settled four items. The
-  maintainer chose “Ask before permanent loss — Name the checkout, old template or saved key and start on Cancel. Keep
-  ordinary Undo visible and explain when it ends early. Medium change.” Ask before permanently removing a template that
-  cannot be saved again. Update R-GAE06, R-NNAQK.
-- Completion criteria: Name the template, explain that there is no Undo and default to Cancel. Leave ordinary template
-  deletion reversible.
-- Execution: planned in `plans/queue/confirm-old-template.md`
-
 ## clear-deletes-tensorlake-key-unasked.md
 
 - Outcome: `fix spec+code`

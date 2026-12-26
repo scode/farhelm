@@ -97,9 +97,9 @@ template commands are in the agent CLI parts.
   `\` replaced by `-`.
 - R-F116A: Template Delete is immediate with about ten seconds of in-dialog undo (not Delete permanently); undo refuses
   if the name was taken; closing ends the undo.
-- R-NNAQK: A stored template that fails the store's shape check, so that Undo could not restore it, shows "Delete
-  permanently" with no undo; the label the user saw decides whether undo is offered. Delete removes the named template
-  at whatever revision is currently stored.
+- R-NNAQK: A stored template that fails the store's shape check shows "Delete permanently". Before removing it, name the
+  template, explain that there is no Undo and start on Cancel. Only confirmation deletes it. The label the user saw
+  decides whether Undo is offered. Delete removes the named template at whatever revision is currently stored.
 
 **What a template save accepts**
 
@@ -110,7 +110,7 @@ template commands are in the agent CLI parts.
 - R-MHSFN: Template session names, launch commands and resume commands cannot contain control or invisible formatting
   characters (variation selectors are allowed; detail); saving one is refused from GUI, CLI or agent.
 - R-GAE06: A template saved before the character rule still launches, but saving any change to it is refused until those
-  fields are fixed.
+  fields are fixed. If the stored shape prevents Undo, permanent deletion asks first (R-NNAQK).
 - R-1EEKC: Every template save checks that placeholders in launch and resume commands stand alone unquoted;
   setup-dependent rules are checked at launch.
 - R-G1759: Template names are unique; creating or renaming refuses any whitespace (Unicode included), `/` and `\`;
@@ -549,15 +549,16 @@ test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::undo_refuses_a_taken_n
 ### R-NNAQK: Delete permanently
 
 For a stored template that fails the store's shape check (R-95N90), the control says "Delete permanently" before
-deletion and no undo is offered. The extra checks on saves in the editor and by agents (R-V8RAK) do not count. A click
-on "Delete permanently" never offers undo, and a click on plain "Delete" always does, even if the stored copy changed in
-between: a press never carries out a kind whose label the user did not see. Delete removes the named template at
-whatever revision is currently stored.
+deletion. Its confirmation names the stored template, explains that there is no Undo and starts on Cancel. The extra
+checks on saves in the editor and by agents (R-V8RAK) do not count. A click on "Delete permanently" never offers undo,
+and a click on plain "Delete" always does, even if the stored copy changed in between: a press never carries out a kind
+whose label the user did not see. Delete removes the named template at whatever revision is currently stored.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_template_only_the_editor_refuses_is_deleted_with_undo,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_template_with_bad_save_values_is_deleted_with_undo,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_template_failing_save_rules_is_deleted_permanently,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::permanent_delete_returns_to_the_draft_on_mac_cancel,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::the_label_the_user_saw_decides_the_undo, review
 
 ### R-V8RAK: Agent settings and folders on save
@@ -605,6 +606,8 @@ test:crates/farhelm-helm/src/templates.rs::template_writes_refuse_hidden_command
 test:crates/farhelm-proto/src/launcher.rs::a_selector_outside_an_emoji_is_no_reason_to_refuse_a_template
 
 ### R-GAE06: Older templates with such characters
+
+The command may still be useful even though Undo cannot save it back. See R-NNAQK for permanent deletion.
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::legacy_template_commands_still_apply_but_cannot_be_saved
 

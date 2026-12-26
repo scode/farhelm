@@ -33,7 +33,7 @@
 //!   panes offers Undo for about ten seconds ([`UNDO_FOR`]): Undo saves the copy the dialog had loaded back under its old
 //!   name, unless another template has taken that name since. A later deletion replaces the notice, and closing the
 //!   dialog ends it. Undo never restores the ⚡ mark or a number key, which the helm cleared with the deletion, and
-//!   "Delete permanently" offers no Undo ([`super::editor::DeleteKind`]).
+//!   "Delete permanently" asks first because there is no Undo ([`super::editor::DeleteKind`]).
 //! - **Writes, one at a time.** A save, a delete, an Undo, and a ⚡ or number-key write are never in flight together:
 //!   while one is, the rows, "+ New template", the bolts, the keys, Save, Delete and Undo wait (busy, keeping focus),
 //!   and neither Escape nor Close closes the dialog, so the write's refusal can still be reported.
@@ -199,9 +199,10 @@ pub struct TemplatesDialog {
     /// Whether the catalog read was sent, so it is sent once per dialog. A failed read is not retried: without a
     /// catalog the editor skips the checks that depend on it and suggests no model.
     catalog_requested: bool,
-    /// The unanswered leave question and its initial Save focus. A departure before the veil draws can reach
-    /// the editor's buttons and take focus away from the question that just opened.
-    leave_question: Option<(LayerId, FocusHandle)>,
+    /// Until the veil draws, another press can still reach the editor behind either question.
+    editor_question: Option<(LayerId, FocusHandle)>,
+    /// Only a confirmed permanent deletion reports its result to a waiting question.
+    deleting: Option<prompt::Attempt>,
     /// Where the user was heading when they answered the leave question with Save, and their press: the departure runs
     /// once that save has succeeded, and is forgotten if it fails.
     leaving: Option<(Departure, Mark)>,
@@ -321,7 +322,8 @@ fn open_dialog(
         editor: None,
         catalog: None,
         catalog_requested: false,
-        leave_question: None,
+        editor_question: None,
+        deleting: None,
         leaving: None,
         undo: None,
         restoring: false,
@@ -493,7 +495,7 @@ impl TemplatesDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.writing(cx) {
+        if self.question_open(window, cx) || self.writing(cx) {
             return;
         }
         let Some(editor) = self
@@ -503,8 +505,80 @@ impl TemplatesDialog {
         else {
             return;
         };
-        self.status = None;
-        editor.delete(kind, window, cx);
+        if kind == DeleteKind::Restorable {
+            self.status = None;
+            editor.delete(kind, window, cx);
+            return;
+        }
+
+        // The draft can already have a different name. Bind the question to the stored name and
+        // this editor instance, even if another writer repairs the template while we wait.
+        let Some(field) = editor.name_focus(cx) else {
+            return;
+        };
+        let target = HostSentence::new("template-delete-target").host(&HostText::from_host(name));
+        let question = Question::new(
+            "Delete this template permanently?",
+            Answer::new(
+                "Delete permanently",
+                HoverHelp::tooltip("Delete this template without Undo"),
+                Tier::Danger,
+            ),
+            (name.to_owned(), field),
+        )
+        .summary(target)
+        .line("Farhelm can’t save this template as it is, so there’s no Undo.")
+        .starts_on_cancel()
+        .keeps_focus_on_empty_click();
+        let question = match Self::focus_before_question(window, cx) {
+            Some(held) if !held.is_focused(window) => question.returns_to(held),
+            _ => question,
+        };
+        let weak = cx.weak_entity();
+        let asked = prompt::ask_fallible(
+            question,
+            None,
+            &Mark::take(cx),
+            move |(name, field), attempt, window, cx| {
+                let _ = weak.update(cx, |dialog, cx| {
+                    if dialog.writing(cx) {
+                        attempt
+                            .failed("Wait for the current change to finish, then try again.", cx);
+                        return;
+                    }
+                    if !dialog.is_open_editor(&field, cx) {
+                        attempt.failed("Choose Cancel and select the template again.", cx);
+                        return;
+                    }
+                    let Some(editor) = dialog
+                        .editor
+                        .as_mut()
+                        .filter(|editor| editor.previous() == Some(&name))
+                    else {
+                        attempt.failed(
+                            "The template name changed. Choose Cancel, check the name and try again.",
+                            cx,
+                        );
+                        return;
+                    };
+                    dialog.status = None;
+                    editor.delete(DeleteKind::Permanent, window, cx);
+                    if editor.is_writing() {
+                        dialog.deleting = Some(attempt);
+                    } else {
+                        attempt.failed(
+                            editor.status().cloned().unwrap_or_else(|| {
+                                editor::said("Couldn’t start deletion. Try again.")
+                            }),
+                            cx,
+                        );
+                    }
+                });
+            },
+            window,
+            cx,
+        );
+        self.editor_question = asked.zip(window.focused(cx));
     }
 
     /// One of the editor's writes settled ([`Editor::settled`]); act on what reaches beyond the editor. A save the
@@ -520,6 +594,25 @@ impl TemplatesDialog {
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
+        if let Some(attempt) = self.deleting.take() {
+            match &outcome {
+                Outcome::Refused(refusal) => attempt.failed(
+                    HostSentence::new("template-delete-error").host(&refusal.words),
+                    cx,
+                ),
+                Outcome::Done(_) | Outcome::Accepted(_) => {
+                    // Attempt settlement is deferred. Uncover Templates now so the ordinary
+                    // Delete focus move can run even when the opener was the dialog itself.
+                    if let Some(layer) = self.layer {
+                        layers::return_instead_to(layer, &self.new_focus, window, cx);
+                    }
+                    if let Some((question, _)) = self.editor_question.take() {
+                        layers::close(question, window, cx);
+                    }
+                    attempt.succeeded(cx);
+                }
+            }
+        }
         match editor.settled(outcome, window, cx) {
             Ended::Saved => {
                 if let Some((departure, mark)) = self.leaving.take() {
@@ -557,13 +650,9 @@ impl TemplatesDialog {
         }
     }
 
-    /// Ask once for the editor that was open at the departure press. Its name field identifies that editor even
-    /// for a new template. Keep editing and Escape return focus to the editor control that held it before the question
-    /// opened (before the press, for a macOS click that left focus on the dialog), and otherwise to the name field
-    /// (R-W310D's exception to R-DK175, R-1AB5B), which the question names without focusing it first, since focusing
-    /// it would scroll the editor.
-    fn ask_leave(&mut self, departure: Departure, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((layer, start)) = &self.leave_question
+    /// A second press before the veil appears must neither stack another question nor steal focus.
+    fn question_open(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some((layer, start)) = &self.editor_question
             && layers::is_open(*layer, window, cx)
         {
             if layers::top_layer(window, cx) == Some(*layer)
@@ -572,6 +661,31 @@ impl TemplatesDialog {
             {
                 focus::enter_layer(start, window, cx);
             }
+            return true;
+        }
+        false
+    }
+
+    /// A macOS click can fall through the button and focus the dialog. Recover the control
+    /// the user was in before that press so dismissing the question returns them there.
+    fn focus_before_question(window: &Window, cx: &App) -> Option<FocusHandle> {
+        let focused = window.focused(cx);
+        if layers::top_container(window, cx)
+            .is_some_and(|container| focused.as_ref() == Some(&container))
+        {
+            focus::focus_as_the_press_began(cx).or(focused)
+        } else {
+            focused
+        }
+    }
+
+    /// Ask once for the editor that was open at the departure press. Its name field identifies that editor even
+    /// for a new template. Keep editing and Escape return focus to the editor control that held it before the question
+    /// opened (before the press, for a macOS click that left focus on the dialog), and otherwise to the name field
+    /// (R-W310D's exception to R-DK175, R-1AB5B), which the question names without focusing it first, since focusing
+    /// it would scroll the editor.
+    fn ask_leave(&mut self, departure: Departure, window: &mut Window, cx: &mut Context<Self>) {
+        if self.question_open(window, cx) {
             return;
         }
         let Some(name) = self
@@ -581,20 +695,7 @@ impl TemplatesDialog {
         else {
             return;
         };
-        // Where focus was before the question opened, in R-DK175's sense: before the click, when the click's press left
-        // focus on the dialog itself. On macOS a press on any of the dialog's buttons (a row, New, Duplicate, Close)
-        // focuses nothing and falls through to the dialog, which takes focus from the control the user was in; reading
-        // focus now would send a user typing in Model to Name, the trap R-1AB5B names. A press that focused a control
-        // (Linux's click rule), Escape and keyboard activation leave focus where the question should judge it.
-        let focused = window.focused(cx);
-        let held = if layers::top_container(window, cx)
-            .is_some_and(|container| focused.as_ref() == Some(&container))
-        {
-            focus::focus_as_the_press_began(cx).or(focused)
-        } else {
-            focused
-        };
-        let inside = held.filter(|held| {
+        let inside = Self::focus_before_question(window, cx).filter(|held| {
             self.editor
                 .as_ref()
                 .is_some_and(|editor| editor.contains(held, window))
@@ -654,7 +755,7 @@ impl TemplatesDialog {
             window,
             cx,
         );
-        self.leave_question = asked.zip(window.focused(cx));
+        self.editor_question = asked.zip(window.focused(cx));
     }
 
     /// A footer press or leave answer belongs to its editor instance, even if another editor has the same name.
