@@ -55,7 +55,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [complete] `resize-history.md` — Keep terminal history when resizing.
 - [pending] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
 - [complete] `hold-yolo-to-checkout.md` — Check the original checkout folder before saving launch approval and again before launching.
-- [in-flight 5038fd] `invisible-chars-and-undo.md` — Keep edited wrapper prefixes editable and preserve Undo when pasting invisible characters.
+- [complete] `invisible-chars-and-undo.md` — Keep edited wrapper prefixes editable and preserve Undo when pasting invisible characters.
 - [complete] `ssh-signin-service-wait.md` — Give the host service 30 seconds to connect after prompted SSH sign-in finishes.
 - [complete] `hooks-quiet-after-uninstall.md` — Keep Grok and Antigravity hooks quiet when Farhelm is gone.
 - [pending] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
