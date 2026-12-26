@@ -63,7 +63,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [in-flight 2b5637] `startup-duplicate-and-version-recovery.md` — Open the app for a duplicate local host and explain how to recover from incompatible versions without rebooting.
 - [in-flight 0389e9] `mac-moved-app-and-retry-schedule.md` — Warn when a moved Mac app cannot update and keep retrying busy installs every minute through clock changes.
 - [in-flight 3bf7b3] `mac-release-test-evidence.md` — Check Mac update and relaunch evidence, judge zoom consistently and show which component timed out.
-- [pending] `recipe-delete-keeps-snapshots.md` — Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
+- [in-flight 75a528] `recipe-delete-keeps-snapshots.md` — Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
 - [pending] `slow-host-remove-and-forget.md` — Show neutral progress and the matching late result for SSH Remove and confirmed Forget in Hosts.
 - [pending] `chat-restart-missing-folder-test.md` — Test that Restart refused for a missing or repointed folder keeps the original chat agent connected.
 - [pending] `mac-dictation-activation-modifiers.md` — Ignore modifiers held on Mac activation until released and pressed again for dictation.
