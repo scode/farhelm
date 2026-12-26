@@ -154,12 +154,15 @@
 //!   that selected nothing: telling that user to hold the key they are holding would be wrong. A press on the scrollbar
 //!   is the bar's and never reaches the press handler.
 //! - **The grace window.** The notice opens [`super::drag_notice::GRACE`] after the release unless a program
-//!   clipboard write (either target, a primary-selection write included) or another press came first. Writes are
-//!   counted as output applies them, so a write that arrives between press and release suppresses the notice too. It
-//!   does not open either once the user has pressed a key or clicked anywhere in the window since the release (the
-//!   layer manager refuses the open), or while this terminal's link destination display is open: the notice lets the
-//!   pointer through, so drawn over the display it would hide the target a click on the link then opens, and the
-//!   display's coverage check counts only hitboxes that block the pointer.
+//!   clipboard write (either target, a primary-selection write included) or another press in this terminal came first,
+//!   or the terminal stopped taking input, even if it takes input again by then.
+//!   Writes are counted as output applies them, so a write that arrives between press and release suppresses the notice
+//!   too. A key press in that time doesn't, nor a click elsewhere in the window: a user who presses the copy key right
+//!   after the drag is the one who needs the notice, so whether they have moved on is judged only from the window's end
+//!   (R-5QGED). The notice is dropped, not delayed, when at that moment this terminal isn't on screen, a dialog or menu
+//!   holds the keyboard, or this terminal's link destination display is open: the notice lets the pointer through, so
+//!   drawn over the display it would hide the target a click on the link then opens, and the display's coverage check
+//!   counts only hitboxes that block the pointer.
 //! - **Where.** A non-focusing popover that lets the pointer through (`layers::Popover::passes_pointer`), on a
 //!   zero-size anchor this owner draws at the release point, placed by [`super::drag_notice::place`] from the pane's
 //!   bounds in this frame (read from an anchor the pane draws, as the layer manager places the notice) and the row
@@ -1276,6 +1279,9 @@ impl AttachedTerminal {
         // An attachment going live starts a new one, because its replay rebuilds the grid from nothing.
         self.staging = None;
         self.live = false;
+        // The terminal has stopped taking input. That suppresses the drag-copy notice even when the terminal is live
+        // again before the grace window ends (R-5QGED), so the check there can't be the only one.
+        self.drag_notice.grace = None;
         self.leave_voice_target(Stopped::Disconnected, cx);
         if let StreamState::Attached(attachment) = state {
             self.attachment = Some(attachment);
@@ -1365,6 +1371,8 @@ impl AttachedTerminal {
         }
         self.staging = None;
         self.live = false;
+        // As in `stream_changed`: a restart can have the terminal live again within the grace window (R-5QGED).
+        self.drag_notice.grace = None;
         self.leave_voice_target(Stopped::Disconnected, cx);
         // A paste still reading the clipboard is stamped with this stream's attachment, and the next stream counts its
         // stamps from 1 again, so it could match the restart's attachment: drop it, as going inert does. Only review
@@ -2923,6 +2931,9 @@ struct LinkPress {
     /// A downloadable file's painted panel was held back over this link at press time ([`HeldBackFile::refusable`]).
     /// It can explain a refusal but cannot transfer.
     file_held_back: bool,
+    /// A later press of a double- or triple-click. Its release opens nothing, since the first click already did what the
+    /// link does; it can only refuse again ([`AttachedTerminal::link_released`]).
+    repeated: bool,
 }
 
 /// Whether `link` is held to the strict rule for printed addresses (the grid model's `web_target`): a printed one is, a
@@ -3090,10 +3101,18 @@ impl AttachedTerminal {
     /// click on a file link (a printed path) goes to its host check instead ([`super::files`]), whatever the link
     /// choice, and never reaches the browser. A program's hyperlink that is not a web address is never pressed here: the
     /// view finds no link over it ([`TerminalView::link_at`]).
+    ///
+    /// Only the first click of a double- or triple-click opens the link, or it would open twice (R-MMYJW, R-M5XPE). The
+    /// press of a later one has cleared a refused click's explanation, though, so while a refused web link is held
+    /// back, or a file's display is held back over the pointer, the release refuses again (R-MMYJW, R-M5XPE). It does so
+    /// even over the word or line that its press selected.
     fn link_released(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.link_press.take() else {
             return;
         };
+        if press.repeated && !self.refusal_waits_for_hover {
+            return;
+        }
         let moved = event.position - press.at;
         if f32::from(moved.x).hypot(f32::from(moved.y)) > CLICK_JITTER {
             return;
@@ -3104,7 +3123,9 @@ impl AttachedTerminal {
         let still = self
             .link_position(event.position, cx)
             .and_then(|cell| view.read(cx).link_at(cell));
-        if still.as_ref() != Some(&press.link) || view.read(cx).selected_text().is_some() {
+        if still.as_ref() != Some(&press.link)
+            || !press.repeated && view.read(cx).selected_text().is_some()
+        {
             return;
         }
         // A file link goes to its check ([`FileLinks::clicked`]) whatever the link choice, and its press was not
@@ -3155,6 +3176,14 @@ impl AttachedTerminal {
             press
                 .destination
                 .admit(current, press.visibility, event.modifiers, self.platform);
+        // A held-back link can become one that opens: a localhost address refused before the helm's tunnel answer, once
+        // the answer is in. Only a new click opens it. The later click's press took the explanation down, so it is
+        // refused again rather than dropped in silence (R-MMYJW).
+        let route = if press.repeated {
+            route.and(Err(tunnels::DESTINATION_CHANGED))
+        } else {
+            route
+        };
         match route {
             // The link as printed: the helm rewrites it to the tunnel's local address.
             Ok(tunnels::Route::Tunnel) => {
@@ -3798,7 +3827,8 @@ struct DragNotice {
     /// The plain primary press the program's mouse reporting took, until its release.
     pressed: Option<ProgramPress>,
     /// The grace window after a qualifying release; firing raises the notice. Dropped, which cancels it, by the next
-    /// press, going inert and retiring, so a grace window that fires is still the latest drag's.
+    /// press, the stream dropping or failing, going inert and retiring, so a grace window that fires is still the
+    /// latest drag's.
     grace: Option<ticker::Deadline>,
     /// The notice raised, from the grace window's end until it goes.
     shown: Option<ShownNotice>,
@@ -3829,7 +3859,7 @@ struct ShownNotice {
     at: Point<Pixels>,
     /// Its number ([`DragNotice::count`]).
     generation: u64,
-    /// The user's input as of the release, which the layer's open is checked against.
+    /// The user's input as of the grace window's end, which the layer's open is checked against (R-5QGED).
     mark: Mark,
     /// Its layer once opened. `None` while the open waits for the frame that draws its anchor; each frame until then
     /// asks for it again, and `open_drag_notice` ignores every ask after the one that opened or dropped it.
@@ -3862,33 +3892,28 @@ impl AttachedTerminal {
             return;
         }
         let (writes, release) = (press.writes, event.position);
-        // The release is the user's act that raises the notice: taken now, it lets the layer manager refuse the open
-        // if they have moved on by the time the grace window ends.
-        let mark = Mark::take(cx);
         let owner = cx.weak_entity();
         self.drag_notice.grace = Some(ticker::after(super::drag_notice::GRACE, cx, move |cx| {
-            let _ = owner.update(cx, |owner, cx| {
-                owner.drag_grace_over(writes, release, mark, cx)
-            });
+            let _ = owner.update(cx, |owner, cx| owner.drag_grace_over(writes, release, cx));
         }));
     }
 
     /// The grace window after the latest drag ended with no clipboard write since the count stood at `writes`: raise
-    /// the notice, unless the terminal is inert. The next frame draws its anchor and opens its layer
-    /// ([`AttachedTerminal::place_drag_notice`]).
-    fn drag_grace_over(
-        &mut self,
-        writes: u64,
-        release: Point<Pixels>,
-        mark: Mark,
-        cx: &mut Context<Self>,
-    ) {
+    /// the notice, unless the terminal takes no input or is not on screen. The next frame draws its anchor and opens its
+    /// layer ([`AttachedTerminal::place_drag_notice`]).
+    fn drag_grace_over(&mut self, writes: u64, release: Point<Pixels>, cx: &mut Context<Self>) {
         self.drag_notice.grace = None;
-        // Going inert drops the grace window, but the scrim that keeps presses off an inert terminal is drawn only in
-        // the next frame, and a press that reaches the grid before then can still start one.
-        if self.inert || self.drag_notice.writes != writes {
+        // The notice is advice about a program that takes input, so there is none once the program has ended or the
+        // stream has dropped (R-5QGED). Going inert drops the grace window, but the scrim that keeps presses off an
+        // inert terminal is drawn only in the next frame, and a press that reaches the grid before then can still start
+        // one. A hidden terminal draws no frames, so a notice raised now could still open if its tab came back within
+        // [`super::drag_notice::SHOWN_FOR`] with no key or click in between, well after the drag.
+        if self.unready(cx).is_some() || self.hidden || self.drag_notice.writes != writes {
             return;
         }
+        // Taken here, not at the release: the copy key pressed right after the drag is just when the notice is needed,
+        // and the layer manager would refuse the open for it (R-5QGED).
+        let mark = Mark::take(cx);
         let text = super::drag_notice::text(self.copy_hint(cx), actions::THIS_PLATFORM);
         self.drag_notice.count += 1;
         let generation = self.drag_notice.count;
@@ -4016,8 +4041,8 @@ impl AttachedTerminal {
 
     /// Open notice `generation`'s layer on `anchor`, drawn in the frame that asked, if it is still the notice raised.
     /// Not while a dialog or menu holds the keyboard, which it would float above (the destination display's rule), not
-    /// while this terminal's link destination display is open, and not once the user has moved on since the release
-    /// (the layer manager's rule): each way the notice is dropped rather than left pending.
+    /// while this terminal's link destination display is open, and not once the user has moved on since the grace window
+    /// ended (the layer manager's rule): each way the notice is dropped rather than left pending.
     ///
     /// The display rule is a deviation from the old app, which drew the display above the notice, chosen in the
     /// notice's code review on 2026-11-16. Here both are popovers in stack order, so a notice opening after the
@@ -4307,8 +4332,8 @@ struct SelectGesture {
     scroll_lines: i64,
     /// The next drag-scroll step, while one is due.
     scroll_tick: Option<ticker::Deadline>,
-    /// Whether the press is still recent enough for an Alt-click to move the cursor: true until
-    /// [`ALT_CLICK_WINDOW`] after the press, when `_quick_window` clears it.
+    /// Whether an Alt-click may still move the cursor: true until [`ALT_CLICK_WINDOW`] after the press, when
+    /// `_quick_window` clears it, and never for a press on a link Farhelm acts on, whose click is the link's.
     quick: Rc<Cell<bool>>,
     _quick_window: ticker::Deadline,
 }
@@ -4438,6 +4463,9 @@ impl AttachedTerminal {
     /// selection already there extends it (the old app's `startSelection`, from xterm.js 6.0.0's `SelectionService`;
     /// MIT, notices in `farhelm-input-mapping`'s LICENSE-PORTED). Under mouse reporting a press without the forcing
     /// modifier, of any button, is the running program's ([`AttachedTerminal::report_press`]) and selects nothing.
+    ///
+    /// A press on a link is also remembered for its release ([`LinkPress`]). The later presses of a double- or
+    /// triple-click are too, though they open nothing: they select or are withheld as usual.
     fn grid_press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.committed.clone() else {
             return;
@@ -4466,7 +4494,8 @@ impl AttachedTerminal {
                     .link_cell(event.position, cx)
                     .is_some_and(|cell| view.read(cx).web_link_was_painted(event.position, cell))
         });
-        self.link_press = admitted.map(|link| LinkPress {
+        let repeated = event.click_count > 1;
+        let press = admitted.map(|link| LinkPress {
             destination: self.destination(&link, cx),
             file_held_back: self
                 .held_back_file
@@ -4484,6 +4513,7 @@ impl AttachedTerminal {
             link,
             at: event.position,
             visibility,
+            repeated,
         });
         // A copy click on a file link whose check found a downloadable file (the press was about its disclosure, or a
         // panel held back over it can explain a refusal) is about the file, not the text. A click only
@@ -4493,15 +4523,27 @@ impl AttachedTerminal {
         // platform, as the click's action is, so tests of either platform behave alike on any machine. A file over the
         // download limit qualifies for neither, so a copy chord on it is an ordinary press on text: its click would do
         // nothing, and the selection should not be lost for it.
-        let copy_press = event.button == MouseButton::Left
-            && ClickAction::of(event.modifiers, self.platform) == ClickAction::Copy
-            && self.link_press.as_ref().is_some_and(|press| {
-                press.link.file_path().is_some()
-                    && (press.file_disclosure.is_some() || press.file_held_back)
-            });
+        //
+        // The second press of a double-click can come before the display that the first one closed is back. It is about
+        // the file all the same: selecting the word there would copy it and cancel the file's copy (R-1JGRX).
+        let on_file = press.as_ref().is_some_and(|press| {
+            press.link.file_path().is_some()
+                && (press.file_disclosure.is_some()
+                    || press.file_held_back
+                    || repeated && self.file_hover_ready(&press.link, cx))
+        });
+        let copy_press =
+            on_file && ClickAction::of(event.modifiers, self.platform) == ClickAction::Copy;
         if copy_press {
             view.update(cx, |view, cx| view.set_selection(None, cx));
         }
+        // A click that this link takes is not also one that moves the program's cursor (R-DVRZ1). A path whose file
+        // isn't ready opens nothing, so there an Alt-click still moves it.
+        let acts = on_file
+            || press
+                .as_ref()
+                .is_some_and(|press| link_web_target(&press.link).is_some());
+        self.link_press = press;
         if tracking && !forced {
             // A press on a web link Farhelm opens is withheld from the program, in intercept mode, with its drag and
             // release: it is never reported, so its release is not either. It clears the selection, as the old app's
@@ -4573,7 +4615,7 @@ impl AttachedTerminal {
             }
         };
         view.update(cx, |view, cx| view.set_selection(Some(selection), cx));
-        let quick = Rc::new(Cell::new(true));
+        let quick = Rc::new(Cell::new(!acts));
         let expired = quick.clone();
         let quick_window = ticker::after(ALT_CLICK_WINDOW, cx, move |_| expired.set(false));
         self.select = Some(SelectGesture {

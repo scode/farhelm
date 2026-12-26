@@ -626,6 +626,16 @@ impl Files<'_> {
         );
     }
 
+    /// Whether the file display is back in full and on screen, so that a press now would count as one about it
+    /// ([`Files::shown`] is true a frame earlier, when it is only drawn).
+    fn display_counts(&mut self) -> bool {
+        let owner = self.owner.clone();
+        self.cx.update(|window, cx| {
+            let drawn = owner.read(cx).disclosure_drawn();
+            drawn.is_some_and(|drawn| disclosure::visibility(&drawn, window, cx) == Ok(()))
+        })
+    }
+
     /// Whether the file display is drawn.
     fn shown(&mut self) -> bool {
         self.cx.debug_bounds(PANEL_ID).is_some()
@@ -1803,6 +1813,101 @@ fn a_click_saves_into_downloads_and_the_line_says_where(cx: &mut TestAppContext)
     );
 }
 
+/// Why this matters: each save gets a free name of its own, so a double-click left two copies of the file in Downloads
+/// (R-M5XPE).
+///
+/// Specified: with the program taking the mouse, a double-click on a ready file saves it once and explains nothing, both
+/// when the second press comes before the display that the first one closed is back and when it comes after. (Without
+/// mouse reporting the second press selects a word, which always kept it from saving.)
+#[gpui::test]
+fn a_double_click_saves_a_file_once(cx: &mut TestAppContext) {
+    let none = Modifiers::none();
+    for display_back in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.show(vec![row(6, "notes.txt", false)], None);
+        h.fake()
+            .output(crate::terminal::attached::tests::mouse_mode("click"));
+        settle(h.cx);
+        let on = h.at_cell(2, 6);
+        h.checked(on, "notes.txt", 10);
+        h.nth_click_at(on, 1, none);
+        if display_back {
+            test_support::show_next_frame(h.cx);
+        }
+        assert_eq!(h.display_counts(), display_back, "the premise");
+        h.nth_click_at(on, 2, none);
+        assert_eq!(h.admitted(), ["/work/notes.txt"], "{display_back}");
+        assert_eq!(h.refusal(), None, "{display_back}");
+        app.quit();
+    }
+}
+
+/// Why this matters: a press on a held-back file puts away the explanation of the click before it. If the second click of
+/// a double-click then did nothing at all, the user would see the message flash and never learn why nothing was saved
+/// (R-FAJVX, R-M5XPE).
+///
+/// Specified: with a file's display held back because it covers its own pointer, each click of a triple-click saves
+/// nothing and leaves the same explanation on screen, with mouse reporting off, where the later presses select text, and
+/// on.
+#[gpui::test]
+fn a_double_click_on_a_held_back_file_leaves_its_explanation(cx: &mut TestAppContext) {
+    for reporting in ["off", "click"] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.cx.simulate_resize(gpui::size(px(520.), px(300.)));
+        h.show(vec![row(0, "/work/report.pdf", false)], None);
+        h.fake()
+            .output(crate::terminal::attached::tests::mouse_mode(reporting));
+        settle(h.cx);
+        let on = h.at_cell(3, 0);
+        h.rest_on(on);
+        let answer = h.check("/work/report.pdf");
+        let resolved = format!("/work/{}report.pdf", "deep/".repeat(420));
+        h.answer(answer, ready(&resolved, 2000));
+        let owner = h.owner.clone();
+        assert!(
+            h.cx.update(|_, cx| owner.read(cx).file_disclosure_held_back("/work/report.pdf")),
+            "the premise: the panel painted over the pointer and was held back"
+        );
+        h.nth_click_at(on, 1, Modifiers::none());
+        let explained = h.refusal();
+        assert!(explained.is_some(), "the premise: the click was refused");
+        for count in [2, 3] {
+            h.nth_click_at(on, count, Modifiers::none());
+            assert_eq!(h.refusal(), explained, "{reporting}: press {count}");
+        }
+        assert_eq!(h.admitted(), Vec::<String>::new());
+        app.quit();
+    }
+}
+
+/// Why this matters: an Alt-click on a file saved it and also typed arrow keys into the program (R-DVRZ1). But a path is
+/// ordinary text until the host has confirmed the file, and there the click has nothing else to do.
+///
+/// Specified: an Alt-click on a ready file saves it and sends nothing. On a path whose check hasn't been answered, it
+/// saves nothing and moves the cursor as on any other text.
+#[gpui::test]
+fn an_alt_click_on_a_path_moves_the_cursor_only_without_a_ready_file(cx: &mut TestAppContext) {
+    let alt = Modifiers::alt();
+    let mut h = harness(cx);
+    h.show(
+        vec![row(0, "notes.txt", false), row(1, "other.txt", false)],
+        None,
+    );
+    let (on, unchecked) = (h.at_cell(2, 0), h.at_cell(2, 1));
+    h.checked(on, "notes.txt", 10);
+    h.nth_click_at(on, 1, alt);
+    assert_eq!(h.admitted(), ["/work/notes.txt"]);
+    assert_eq!(h.sent(), [], "the click was the file's");
+
+    h.rest_on(unchecked);
+    let _pending = h.check("other.txt");
+    h.nth_click_at(unchecked, 1, alt);
+    assert!(!h.sent().is_empty(), "on a path still being checked");
+    assert_eq!(h.admitted(), ["/work/notes.txt"]);
+}
+
 /// A success is news for a moment, while a failure is something the user must read, so they leave differently
 /// (R-9XT34: "success fades after a few seconds; a failure stays until the next click or download there").
 /// Specified (the old "browser and native successes fade, while a failure waits for a terminal click" and "replacement
@@ -2076,6 +2181,35 @@ fn a_copy_click_puts_the_contents_on_the_clipboard_without_saving(cx: &mut TestA
         Some("hello\n"),
         "a refused copy leaves the clipboard alone"
     );
+}
+
+/// Why this matters: the second press of a double-click used to select the word under it, and copying that word cancels
+/// the pending copy of the file (R-1JGRX). The user then pasted the file's name where they expected its contents.
+///
+/// Specified: on a Mac, a double copy-click on a ready file reads it once and leaves its contents on the clipboard, both
+/// when the second press comes before the display that the first one closed is back and when it comes after.
+#[gpui::test]
+fn a_double_copy_click_leaves_the_files_contents_on_the_clipboard(cx: &mut TestAppContext) {
+    let copy = copy_chord(Platform::Mac);
+    for display_back in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.on(Platform::Mac);
+        h.show(vec![row(6, "notes.txt", false)], None);
+        let on = h.at_cell(2, 6);
+        h.checked(on, "notes.txt", 10);
+        h.nth_click_at(on, 1, copy);
+        if display_back {
+            test_support::show_next_frame(h.cx);
+        }
+        assert_eq!(h.display_counts(), display_back, "the premise");
+        h.nth_click_at(on, 2, copy);
+        assert_eq!(h.selection(), None, "no word is selected, {display_back}");
+        assert_eq!(h.copied().len(), 1, "{display_back}");
+        h.read_back(Ok(b"hello\n".to_vec()));
+        assert_eq!(h.clipboard().as_deref(), Some("hello\n"), "{display_back}");
+        app.quit();
+    }
 }
 
 /// Images copy as images on a Mac, where GPUI's clipboard takes them, and are refused at once on Linux, where it takes

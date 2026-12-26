@@ -51,7 +51,8 @@ ideographic and full-width marks that end a printed path or web address.
 
 - R-M5XPE: A file transfer needs a press while the disclosure is fully visible and uncovered after having been presented
   on screen that way (re-arming if clipped or covered), and a release on the same unchanged link; a redraw that changes
-  the link text, or clipping or a cover observed at press (or a cover at release), blocks it (details in detail).
+  the link text, or clipping or a cover observed at press (or a cover at release), blocks it (details in detail). In a
+  terminal, only the first click of a double- or triple-click counts.
 - R-FAJVX: A click on a downloadable file whose disclosure painted but is clipped or covered is refused with an
   explanation of how to move the pointer or enlarge the window.
 - R-Y1J1E: A refused link's explanation may cover the top of an approval card while the pointer stays; the card stays
@@ -292,6 +293,10 @@ over the disclosure from another Farhelm surface, such as an approval card, a tu
 indicator (quick-launch sequence pill, launch pill, keyboard-focus tooltip), blocks the click if observed at press or
 release.
 
+In a terminal, only the first click of a double- or triple-click can transfer, open or copy the file. The later ones do
+nothing and, as an exception to R-FAJVX, get no explanation, except on a file whose disclosure is held back over the
+pointer. A directly integrated agent's transcript judges each click on its own, as an exception to R-Z6HX9.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_before_the_answer_has_painted_stays_silent,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_before_the_panel_is_shown_stays_silent,
@@ -302,6 +307,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_before_the_file_d
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_second_click_before_the_file_display_is_shown_stays_silent,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::an_answer_landing_between_press_and_release_leaves_the_click_silent,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_replacement_file_check_cannot_inherit_a_press,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_double_click_saves_a_file_once,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_double_click_on_a_held_back_file_leaves_its_explanation,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_double_copy_click_leaves_the_files_contents_on_the_clipboard,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_right_after_output_changed_the_path_is_judged_on_the_new_text,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_covered_file_panel_refuses_the_transfer_even_if_the_press_dismisses_the_cover
 

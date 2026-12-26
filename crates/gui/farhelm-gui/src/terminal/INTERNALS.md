@@ -77,11 +77,12 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
   finds the sequence pill it hides (details in detail).
 - R-ESYF1: A link press must hit the same cell in the current grid and its last paint; updates that change the grid or
   viewport withdraw the paint record, hover alone does not.
-- R-DVRZ1: A terminal link click requires one undisturbed primary press and release on the same link; any other mouse
-  press or non-left release anywhere in the window, hiding the tab, or leaving its session while its terminals stay
-  parked, cancels pending link presses, a press held over the attachment messages (R-QGTVP), selection drags in progress
-  and drag-notice tracking without disturbing PTY mouse reporting. Text the press itself selected (a double-click,
-  triple-click or Shift-click) is still copied.
+- R-DVRZ1: A terminal link click requires one undisturbed primary press and release on the same link, the first of a
+  click series; any other mouse press or non-left release anywhere in the window, hiding the tab, or leaving its session
+  while its terminals stay parked, cancels pending link presses, a press held over the attachment messages (R-QGTVP),
+  selection drags in progress and drag-notice tracking without disturbing PTY mouse reporting. Text the press itself
+  selected (a double-click, triple-click or Shift-click) is still copied. A quick Option-click (Alt-click) on a link
+  Farhelm would act on goes to the link and doesn't move the program's cursor.
 - R-MAM83: A visible continuation of a wrapped web link resolves to the whole address.
 - R-X7G70: Closing a terminal abandons its file check; an unfinished save goes on and reports in a notice (R-9XT34).
 
@@ -369,13 +370,16 @@ enforced_by: test:attached/tests.rs::a_wrapped_link_waits_for_the_scrolled_cell_
 
 ### R-DVRZ1: A click or drag is one undisturbed gesture
 
-Beyond R-Y6G4A, R-AKPGS and R-5QGED: Like a directly integrated agent's transcript (R-NFHM0), a terminal link click
-requires a single undisturbed primary press and its matching release on the same link. Any other mouse press (capture
-phase) or non-left release anywhere in the window cancels pending link presses, a press held over the attachment
-messages (R-QGTVP), selection drags in progress, and drag-notice press tracking while leaving PTY mouse reporting
-(`self.reporting`) and a new left press's capture-phase visibility check undisturbed. Switching away from a main
-terminal or shell tab, or from its session while its set stays parked (`AttachedTerminal::tab_hidden`), cancels the same
-gesture state. It also ends the hover (R-7V1TS), tells a program that asked that its terminal lost focus (R-CAP7W),
+Beyond R-Y6G4A, R-AKPGS, R-MMYJW and R-5QGED: Like a directly integrated agent's transcript (R-NFHM0), a terminal link
+click requires a single undisturbed primary press and its matching release on the same link. Only the first press of a
+click series can open a link, so a double- or triple-click opens it once; a repeated click on a web link held back by a
+refusal, or on a downloadable file whose display is held back over the pointer, is refused again. A quick Option-click
+(Alt-click) on a link that Farhelm would act on goes to the link and doesn't move the program's cursor. Any other mouse
+press (capture phase) or non-left release anywhere in the window cancels pending link presses, a press held over the
+attachment messages (R-QGTVP), selection drags in progress, and drag-notice press tracking while leaving PTY mouse
+reporting (`self.reporting`) and a new left press's capture-phase visibility check undisturbed. Switching away from a
+main terminal or shell tab, or from its session while its set stays parked (`AttachedTerminal::tab_hidden`), cancels the
+same gesture state. It also ends the hover (R-7V1TS), tells a program that asked that its terminal lost focus (R-CAP7W),
 clears the last-painted grid record (R-ESYF1) and stops the terminal being the voice target (R-2P4J5), which an
 interrupted gesture does not.
 
@@ -387,6 +391,9 @@ enforced_by: test:attached/tests.rs::another_press_or_another_buttons_release_en
 test:attached/tests.rs::canceling_a_selection_copies_only_what_its_press_selected,
 test:attached/tests.rs::canceling_copies_what_history_left_of_a_presss_selection,
 test:attached/tests.rs::another_press_leaves_the_programs_own_drag_alone,
+test:attached/tests.rs::a_double_click_on_a_web_link_opens_it_once,
+test:attached/tests.rs::an_alt_click_on_a_web_link_opens_it_and_moves_no_cursor,
+test:files/tests.rs::an_alt_click_on_a_path_moves_the_cursor_only_without_a_ready_file,
 test:attached/tests.rs::a_press_held_over_the_messages_ends_with_the_gesture,
 test:set/tests.rs::a_tab_switch_cancels_a_terminal_link_press,
 test:set/tests.rs::a_tab_switch_copies_a_word_double_clicked_and_still_held,

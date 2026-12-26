@@ -687,6 +687,84 @@ fn a_tab_chosen_again_shows_no_hover_the_pointer_left_behind(cx: &mut TestAppCon
     assert_eq!(lit(&mut window), (true, true), "the hover works again");
 }
 
+impl Window<'_> {
+    /// A plain drag across the shown terminal, well past the drag threshold. The points are placed from the tab
+    /// strip above the terminal.
+    fn drag_in_shown_terminal(&mut self) {
+        let strip = test_support::bounds(self.cx, STRIP_ID);
+        let from = strip.bottom_left() + gpui::point(gpui::px(40.), gpui::px(200.));
+        let to = from + gpui::point(gpui::px(200.), gpui::px(0.));
+        let none = Modifiers::none();
+        self.cx.simulate_mouse_move(from, None, none);
+        self.cx
+            .simulate_mouse_down(from, gpui::MouseButton::Left, none);
+        self.cx
+            .simulate_mouse_move(to, gpui::MouseButton::Left, none);
+        self.cx.simulate_mouse_up(to, gpui::MouseButton::Left, none);
+        settle(self.cx);
+    }
+
+    /// Let `duration` pass and draw the frames in which a drag notice would open.
+    fn wait(&mut self, duration: Duration) {
+        test_support::advance(self.cx, duration);
+        test_support::redraw(self.cx);
+        test_support::redraw(self.cx);
+    }
+
+    /// Whether the agent terminal's drag notice is open.
+    fn agents_notice(&mut self) -> bool {
+        let set = self.set();
+        self.cx
+            .update(|window, cx| set.read(cx).agent().read(cx).drag_notice_open(window, cx))
+    }
+}
+
+/// Why this matters: a hidden terminal draws no frames, so a drag notice that came due there would wait, and could still
+/// open if the tab came back while the notice's time ran and no key or click had come since: about a drag well in the
+/// past (R-5QGED).
+///
+/// Specified: with the agent's program taking the mouse, a drag there followed by a change to another tab raises no
+/// notice when the waiting time ends, nor when the tab is shown again later without any input. Coming back before the
+/// time ends still shows it: the click on the tabs doesn't count against it, since only a press in the terminal does.
+#[gpui::test]
+fn a_drag_notice_due_while_its_tab_is_hidden_never_opens(cx: &mut TestAppContext) {
+    let grace = crate::terminal::drag_notice::GRACE;
+    let mut window = open(cx, snapshot(&["t1"]));
+    let (agent, t1) = (window.stream_of(None), window.stream_of(Some("t1")));
+    window.go_live(agent, "agent");
+    window.go_live(t1, "shell");
+    window.opened.borrow_mut()[agent]
+        .0
+        .output(crate::terminal::attached::tests::mouse_mode("click"));
+    settle(window.cx);
+    let _ = window.received(agent);
+
+    window.drag_in_shown_terminal();
+    assert!(
+        window.typed_into(agent),
+        "the premise: the program took the drag"
+    );
+    click(window.cx, T1_TAB);
+    window.wait(grace);
+    assert!(!window.agents_notice(), "while the tab is hidden");
+    let set = window.set();
+    window.cx.update(|w, cx| {
+        let mark = Mark::take(cx);
+        set.update(cx, |set, cx| set.choose(None, &mark, w, cx));
+    });
+    settle(window.cx);
+    window.wait(grace);
+    assert_eq!(window.chosen(), None, "the premise: the tab is back");
+    assert!(!window.agents_notice(), "nor when it is shown again");
+
+    window.drag_in_shown_terminal();
+    click(window.cx, T1_TAB);
+    window.wait(grace / 2);
+    click(window.cx, AGENT_TAB_ID);
+    window.wait(grace / 2);
+    assert!(window.agents_notice(), "back before the time ended");
+}
+
 /// The shortcut follows the displayed order, including the main terminal. A confirmed close can precede its roster
 /// push. The closed shell must be skipped in either direction while its button still occupies a strip position.
 #[gpui::test]

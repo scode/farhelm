@@ -1080,14 +1080,13 @@ stay.
   does not port it.
 - The scrollbar shows hover help ("Drag to scroll back through the terminal's history"), which the old one did not: the
   GPUI component layer gives every control a label, hover help and a role. Meant to stay.
-- The drag-copy notice does not open after a key press or a click anywhere in the window during its grace window: the
-  layer manager refuses an open once the user has moved on since the release, where the old one showed regardless. Nor
-  does it open while its terminal's link destination display is open as the grace window ends (chosen in the notice's
-  code review on 2026-11-16). The old app drew the display above the notice; here both are popovers in stack order, so
-  the notice would cover the display, and the display's cover check, to be a hit test, would not see a popover that lets
-  the pointer through. A notice whose terminal is hidden (another tab chosen) is closed and does not come back with the
-  terminal, where the old one, hidden with its pane, did. A notice taller than the window is cut at the window's content
-  area's height less 8 pixels where the old one scrolled. (`attached.rs`, "The drag-copy notice".)
+- The drag-copy notice does not open while its terminal's link destination display is open as the grace window ends
+  (chosen in the notice's code review on 2026-11-16). The old app drew the display above the notice; here both are
+  popovers in stack order, so the notice would cover the display, and the display's cover check, to be a hit test, would
+  not see a popover that lets the pointer through. A notice whose terminal is hidden (another tab chosen) is closed and
+  does not come back with the terminal, where the old one, hidden with its pane, did. A notice taller than the window is
+  cut at the window's content area's height less 8 pixels where the old one scrolled. (`attached.rs`, "The drag-copy
+  notice".)
 - The block elements (U+2580 to U+259F: full, half, eighth and quadrant blocks, and the three shades) are drawn as
   filled rectangles of their cell, not from the font as in the old app, so stacked blocks meet at every text size; the
   font's block glyph is shorter than the cell at most sizes, which left a stripe of background under every row. The

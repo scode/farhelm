@@ -314,6 +314,11 @@ pub(crate) enum Route {
 pub(crate) const NO_TUNNEL: &str = "Can't open this link through a tunnel. To open it on this Mac instead, move the \
                                     pointer away, hover again and click without ⌘.";
 
+/// The refusal of a click on a web link that no longer leads where it did at an earlier moment of the same gesture: the
+/// press of that click, or the first click of a double-click.
+pub(crate) const DESTINATION_CHANGED: &str =
+    "The link destination changed. Move the pointer away and hover again.";
+
 impl Destination {
     /// The line to add to the hover. A program hyperlink can already have a panel while the read is outstanding.
     pub(crate) fn hint(self) -> Option<HostSentence> {
@@ -342,7 +347,7 @@ impl Destination {
             );
         }
         if *self != current {
-            return Err("The link destination changed. Move the pointer away and hover again.");
+            return Err(DESTINATION_CHANGED);
         }
         visibility.map_err(super::disclosure::Hidden::link_words)?;
         match self {

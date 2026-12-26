@@ -4718,6 +4718,82 @@ fn the_link_choice_decides_who_gets_a_click_on_a_link(cx: &mut TestAppContext) {
     );
 }
 
+/// Why this matters: people double-click links out of habit, and a second browser tab for each of those clicks is
+/// something they have to close (R-MMYJW). A repeated press that is dropped must also stay dropped for the program,
+/// which would otherwise open the address itself.
+///
+/// Specified: with and without mouse reporting, the second press of a double-click on a printed address and the third
+/// of a triple-click open nothing and send the program nothing, while a first press there opens it. Another address is
+/// opened before each repeated press, because the test platform remembers only the last address opened.
+#[gpui::test]
+fn a_double_click_on_a_web_link_opens_it_once(cx: &mut TestAppContext) {
+    let none = Modifiers::none();
+    for reporting in ["off", "click"] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach_showing(LINKED);
+        h.fake().output(mouse_mode(reporting));
+        settle(h.cx);
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        h.link_click("intercept");
+        let _ = h.sent();
+        let (on, other) = (h.at_cell(5, 0), h.at_cell(31, 0));
+        for count in [2, 3] {
+            h.click_at(on);
+            assert_eq!(
+                h.cx.opened_url().as_deref(),
+                Some(LINKED_URL),
+                "the first press opens it, reporting {reporting}"
+            );
+            h.click_at(other);
+            h.rest_on(on);
+            assert_eq!(h.hovered().as_deref(), Some(LINKED_URL), "the premise");
+            h.nth_click_at(on, count, none);
+            assert_eq!(
+                h.cx.opened_url().as_deref(),
+                Some(OTHER_URL),
+                "press {count} opens nothing, reporting {reporting}"
+            );
+        }
+        assert_eq!(h.sent(), [], "and the program hears nothing");
+        app.quit();
+    }
+}
+
+/// Why this matters: an Option-click (Alt off a Mac) moves the program's cursor by typing arrow keys, and on a link it
+/// used to do that and open the page as well. The arrow keys then landed in whatever the program was editing
+/// (R-DVRZ1).
+///
+/// Specified: an Alt-click on a printed address opens it and sends nothing, and a fourth quick Alt-click there, which
+/// selects like a first, sends nothing either. On plain text it still moves the cursor, and so it does on the address
+/// once the link choice leaves clicks on links to the program.
+#[gpui::test]
+fn an_alt_click_on_a_web_link_opens_it_and_moves_no_cursor(cx: &mut TestAppContext) {
+    let alt = Modifiers::alt();
+    let mut h = harness(cx);
+    h.attach_showing(LINKED);
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    let right = |n| vec![(arrow("ArrowRight", 39), true); n];
+    let (plain, on) = (h.at_cell(1, 0), h.at_cell(5, 0));
+    h.rest_on(on);
+    h.nth_click_at(on, 1, alt);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LINKED_URL));
+    assert_eq!(h.sent(), [], "the click was the link's");
+    h.nth_click_at(on, 4, alt);
+    assert_eq!(h.sent(), [], "and so is a fourth");
+
+    h.rest_on(plain);
+    h.nth_click_at(plain, 1, alt);
+    assert_eq!(h.sent(), right(1), "plain text");
+
+    h.link_click("program");
+    h.rest_on(on);
+    h.nth_click_at(on, 1, alt);
+    assert_eq!(h.sent(), right(5), "a link Farhelm leaves alone");
+}
+
 // ---- Printed addresses beyond the screen ---------------------------------------------------------------------------
 //
 // A printed address is found from the rows that hold it, which need not all be on the screen: its start can sit in
@@ -5108,6 +5184,76 @@ fn a_program_hyperlink_shows_its_destination_and_opens_on_a_click(cx: &mut TestA
     );
     h.rest_on(off);
     assert_eq!(h.disclosure_shown(), (false, false), "moving off closes it");
+}
+
+/// Why this matters: the first click of a double-click closes the destination display and opens the page, and the second
+/// used to arrive with no display and be refused, so a link that had just opened said it couldn't be opened (R-MMYJW,
+/// R-7RPY1). A link that was refused is the other way round: its second press puts the explanation away, so its release
+/// has to bring it back, or a double-click would look like it did nothing.
+///
+/// Specified: right after a click that opened a hyperlink, the second click of the same double-click opens nothing and
+/// explains nothing, both before its display is back and after. When the display ran past the window's edge, the second
+/// and the third click open nothing and leave the refusal of the first on screen. All of it holds with mouse reporting
+/// off, where the repeated presses select a word or a line, and with it on, where they are withheld from the program. A
+/// plain address on the row below is opened before a repeated click, because the test platform remembers only the last
+/// address opened.
+#[gpui::test]
+fn a_repeated_click_on_a_hyperlink_opens_nothing_and_says_nothing(cx: &mut TestAppContext) {
+    const PAGE: &str = "https://example.com/page";
+    let none = Modifiers::none();
+    for reporting in ["off", "click"] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach_rows(
+            serde_json::json!([
+                [6, {"w":false,"r":[[0,10,"click here",[0,-1,-1],0]]}],
+                [7, text_row(OTHER_URL, false)],
+            ]),
+            serde_json::json!([["1", PAGE]]),
+        );
+        h.fake().output(mouse_mode(reporting));
+        settle(h.cx);
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        let (on, other) = (h.at_cell(2, 6), h.at_cell(2, 7));
+        let refusal = |h: &mut Harness<'_>| test_support::label(h.cx, "terminal-link-refusal");
+        h.rest_on(on);
+        h.nth_click_at(on, 1, none);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(PAGE));
+        h.nth_click_at(on, 2, none);
+        assert_eq!(refusal(&mut h), None, "{reporting}: display not back");
+
+        h.click_at(other);
+        h.rest_on(on);
+        assert!(h.disclosure_shown().0, "the premise: the display is shown");
+        h.nth_click_at(on, 2, none);
+        assert_eq!(refusal(&mut h), None, "{reporting}: display shown");
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some(OTHER_URL),
+            "{reporting}: the second click opened nothing"
+        );
+
+        h.rest_on(other);
+        h.rest_on(on);
+        // As if the display had run past the bottom edge of the window's content area when it was last drawn.
+        h.cx.update(|_, cx| {
+            let shown = owner.read(cx).disclosure.as_ref().unwrap().drawn.clone();
+            let mut panel = shown.get().expect("the display was drawn");
+            panel.bounds.origin.y = panel.area.bottom() - px(4.);
+            shown.set(Some(panel));
+        });
+        for count in [1, 2, 3] {
+            h.nth_click_at(on, count, none);
+            assert_eq!(
+                refusal(&mut h).as_deref(),
+                Some(TOO_LARGE),
+                "{reporting}: press {count}"
+            );
+        }
+        assert_eq!(h.cx.opened_url().as_deref(), Some(OTHER_URL));
+        app.quit();
+    }
 }
 
 /// Why: the panel is the only place a program's hyperlink says where it really goes, and GPUI can draw it just to
@@ -6711,6 +6857,92 @@ fn a_loopback_address_in_a_remote_session_offers_a_tunnel_on_a_mac(cx: &mut Test
         "a plain click opens it here"
     );
     assert_eq!(h.helm.commands(), [], "and asks the helm nothing");
+}
+
+/// Why this matters: a remote session's localhost address gets a display only for its tunnel hint, and the second click
+/// of a double-click arrived with that display closed. The page had just opened, and the terminal then said the link
+/// couldn't be opened (R-MMYJW).
+///
+/// Specified: with the program taking the mouse, a double-click on such an address, the display shown before it, opens
+/// the address on this Mac with its first click; its second opens nothing and explains nothing. Another address is
+/// opened before a further second click to show that one opens nothing. (Without mouse reporting the second press
+/// selects a word, which always kept it from opening.)
+#[gpui::test]
+fn a_double_click_on_a_remote_localhost_link_opens_it_once(cx: &mut TestAppContext) {
+    let none = Modifiers::none();
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.attach_showing(&format!("{LOOPBACK_LINE} and {OTHER_URL}"));
+    h.fake().output(mouse_mode("click"));
+    settle(h.cx);
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    let (on, other) = (h.at_cell(12, 0), h.at_cell(45, 0));
+    h.rest_on(on);
+    h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
+    assert!(h.disclosure_shown().0, "the premise: the display is shown");
+    h.nth_click_at(on, 1, none);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+    h.nth_click_at(on, 2, none);
+    assert_eq!(
+        test_support::label(h.cx, "terminal-link-refusal"),
+        None,
+        "nothing went wrong, so nothing is explained"
+    );
+
+    h.click_at(other);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(OTHER_URL));
+    h.rest_on(on);
+    h.nth_click_at(on, 2, none);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(OTHER_URL));
+    assert_eq!(h.helm.commands(), [], "and no tunnel was asked for");
+}
+
+/// Why this matters: a refused link is held back until the pointer moves, but what the refusal was about can pass
+/// before then. If a later click of the same series could then open the link, a double-click would open it at a moment
+/// the user can't tell, and a triple-click twice (R-MMYJW).
+///
+/// Specified: a click on a localhost address before the helm has said where it leads is refused; once the answer says
+/// that it leads to this Mac, the later clicks of that series open nothing and are refused with an explanation as well,
+/// and a new click opens it. With mouse reporting on and off.
+#[gpui::test]
+fn a_repeated_click_never_opens_a_link_that_was_just_refused(cx: &mut TestAppContext) {
+    let none = Modifiers::none();
+    for reporting in ["off", "click"] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.on_a_mac();
+        h.attach_showing(LOOPBACK_LINE);
+        h.fake().output(mouse_mode(reporting));
+        settle(h.cx);
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        let on = h.at_cell(12, 0);
+        h.rest_on(on);
+        h.nth_click_at(on, 1, none);
+        assert!(
+            test_support::label(h.cx, "terminal-link-refusal").is_some(),
+            "the premise: the click came before the answer and was refused"
+        );
+        h.answer_tunnel_read(false);
+        for count in [2, 3] {
+            h.nth_click_at(on, count, none);
+            assert_eq!(h.cx.opened_url(), None, "{reporting}: press {count}");
+            assert_eq!(
+                test_support::label(h.cx, "terminal-link-refusal").as_deref(),
+                Some(tunnels::DESTINATION_CHANGED),
+                "{reporting}: press {count} is explained"
+            );
+        }
+        h.nth_click_at(on, 1, none);
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some(LOOPBACK_URL),
+            "{reporting}: a new click opens it"
+        );
+        app.quit();
+    }
 }
 
 /// Off a Mac there is no tunnel to offer, so the terminal does not even ask the helm about one. Specified: with the
@@ -10513,6 +10745,107 @@ fn no_notice_opens_while_a_link_destination_display_is_open(cx: &mut TestAppCont
     assert_eq!(h.notice(), None, "no notice opens over the display");
 }
 
+/// Why this matters: the user who needs the notice is the one who tries to copy right after the drag, and the copy key
+/// they press then used to take the notice away before it had shown (R-5QGED). A press in the terminal is different:
+/// they have gone on to something else there.
+///
+/// Specified: with mouse reporting on, a key typed into the terminal between a plain drag and the end of the grace
+/// window leaves the notice to appear at its time; a click in the terminal in that time drops it.
+#[gpui::test]
+fn a_key_in_the_grace_window_leaves_the_notice_and_a_press_in_the_terminal_drops_it(
+    cx: &mut TestAppContext,
+) {
+    let grace = super::super::drag_notice::GRACE;
+    let mut h = harness(cx);
+    h.attach_reporting("click");
+    let release = h.plain_drag();
+    let _ = h.sent();
+    h.wait(grace / 2);
+    keys(h.cx, "c");
+    assert!(
+        !h.sent().is_empty(),
+        "the premise: the key reached the program"
+    );
+    h.wait(grace / 2);
+    assert_eq!(h.notice(), Some(generic_notice()), "a key leaves it");
+
+    // The press that puts this notice away ends in a click, which raises none of its own.
+    h.click_with(release, Modifiers::none());
+    h.wait(grace);
+    assert_eq!(h.notice(), None, "the premise: the notice is gone");
+    let release = h.plain_drag();
+    h.wait(grace / 2);
+    h.click_with(release, Modifiers::none());
+    h.wait(grace);
+    assert_eq!(h.notice(), None, "a press in the terminal drops it");
+}
+
+/// Why this matters: the notice tells the user to try the program's own copy command, which is no help once the program
+/// has ended or nothing typed reaches it (R-5QGED).
+///
+/// Specified: when the program ends, the connection drops, or the terminal goes under the unavailable card between a
+/// plain drag and the end of the grace window, no notice appears. A connection that is back before the window ends makes
+/// no difference: a copy the program made while nothing was attached never arrives, so the notice could be wrong.
+#[gpui::test]
+fn no_notice_once_the_terminal_takes_no_input(cx: &mut TestAppContext) {
+    let grace = super::super::drag_notice::GRACE;
+    for ending in ["exit", "drop", "drop and return", "inert"] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach_reporting("click");
+        h.plain_drag();
+        h.wait(grace / 2);
+        match ending {
+            "exit" => {
+                let state = serde_json::json!({"t":"state","mouse":"click","focus":false,"alt_screen":false,
+                    "default_fg":null,"default_bg":null,"history_trimmed":false,"exit":{"code":0}});
+                h.fake().output(serde_json::from_value(state).unwrap());
+            }
+            "drop" => h.fake().drop_link(),
+            "drop and return" => {
+                h.fake().drop_link();
+                settle(h.cx);
+                h.attach_reporting("click");
+                assert!(
+                    h.read(|owner, _| owner.is_live()),
+                    "the premise: live again within the grace window"
+                );
+            }
+            _ => {
+                let owner = h.owner.clone();
+                h.cx.update(|_, cx| owner.update(cx, |owner, cx| owner.set_inert(true, cx)));
+            }
+        }
+        settle(h.cx);
+        h.wait(grace / 2);
+        assert_eq!(h.notice(), None, "{ending}");
+        app.quit();
+    }
+}
+
+/// Why this matters: the notice floats above whatever is open, so one that is due while a dialog asks something would
+/// lie over the dialog, and one that waited for the dialog to close would come long after its drag (R-5QGED).
+///
+/// Specified: with a dialog open as the grace window ends, no notice opens, and none opens once the dialog is closed.
+#[gpui::test]
+fn the_notice_is_dropped_when_a_dialog_is_open_as_the_grace_window_ends(cx: &mut TestAppContext) {
+    let grace = super::super::drag_notice::GRACE;
+    let mut h = harness(cx);
+    h.attach_reporting("click");
+    h.plain_drag();
+    let only = test_support::handle(h.cx);
+    let (dialog, _, _) = test_support::open_dialog(h.cx, vec![("only", only.clone())], &only);
+    h.wait(grace);
+    assert!(
+        test_support::is_open(h.cx, dialog),
+        "the premise: the dialog is still open"
+    );
+    assert_eq!(h.notice(), None, "under a dialog");
+    h.cx.update(|window, cx| layers::close(dialog, window, cx));
+    h.wait(grace);
+    assert_eq!(h.notice(), None, "and after it");
+}
+
 // ---- Paste ---------------------------------------------------------------------------------------------------------
 
 /// This platform's chords for the terminal action `action`, as the keymap binds them.
@@ -11722,7 +12055,12 @@ impl Harness<'_> {
     }
 
     /// A press and release at `at` that the platform counts as the `count`th in a row.
-    fn nth_click_at(&mut self, at: Point<Pixels>, count: usize, modifiers: Modifiers) {
+    pub(in crate::terminal) fn nth_click_at(
+        &mut self,
+        at: Point<Pixels>,
+        count: usize,
+        modifiers: Modifiers,
+    ) {
         self.cx.simulate_event(MouseDownEvent {
             position: at,
             modifiers,
