@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`warnings-name-the-loss`](reports/warnings-name-the-loss.report.md) landed 2026-12-25 in #6144, #6145, #6146, #6148: Name the full consequence in the questions for sandbox deletion, settings import, environment deletion and offline uninstall.
 - [`drop-settled-findings`](reports/drop-settled-findings.report.md) landed 2026-12-25 in #6162: Remove the 197 review findings the maintainer dropped, in one PR, with no change to the app.
 - [`warn-sessions-end-at-logout`](reports/warn-sessions-end-at-logout.report.md) landed 2026-12-25 in #6138, #6155: Say when a Linux host may end sessions at logout, and offer to turn that off on a container host.
 - [`removed-credentials-stay-removed`](reports/removed-credentials-stay-removed.report.md) landed 2026-12-25 in #6136, #6137, #6149, #6158, #6159: Make sure that withdrawn credentials leave their hosts, also after interrupted deliveries and take-overs, and clean up copies already left behind.
