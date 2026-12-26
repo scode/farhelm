@@ -19,7 +19,8 @@ checkouts-trash part.
   user supplied; "managed checkout" is its user-facing name.
 - R-XZFKC: Interfaces do not assume GitHub is the only repository source: wherever a repository is selected or
   requested, its source is explicit (such as `gh:` or `--gh`).
-- R-A06K5: A checkout request creates no branch or worktree workflow, and later session operations do not infer one.
+- R-A06K5: A checkout request creates no branch or worktree workflow. Later session operations never infer one, even
+  when a Git worktree elsewhere depends on the checkout.
 
 **Checkout marks**
 
@@ -262,13 +263,15 @@ checkouts-trash part.
 
 **Delete**
 
-- R-05NVN: Last-reference Delete moves the checkout directory intact; it does not inspect, reset or clean its repository
-  state.
+- R-05NVN: When Delete archives a checkout after its last reference, it moves the directory intact without inspecting,
+  resetting or cleaning repository state. The move can break linked worktrees elsewhere. Permanent deletion can lose
+  commits they share with the checkout.
 
 **What Farhelm owns, and what it does not defend**
 
 - R-CAKMB: Farhelm has dedicated ownership of its managed checkouts, checkout roots, `.farhelm-trash` and
-  `.farhelm-spares` (and anything in it once its parent is a checkout root).
+  `.farhelm-spares` (and anything in it once its parent is a checkout root). External dependencies are the user's
+  responsibility and do not delay archiving or removal.
 - R-NCW8M: Out-of-band manipulation of Farhelm-owned checkout paths (snapshot restores, kernel-level overrides, uncommon
   filesystems such as FAT) is unsupported and not detected (accepted).
 - R-469DZ: The foreign-replacement guard protects ordinary replacement (folder removed and recreated, re-clone);
@@ -298,6 +301,9 @@ Examples are the launcher's `gh:` prefix and the command line's `--gh` flag.
 enforced_by: review
 
 ### R-A06K5: No branch or worktree workflow
+
+For example, a user may start another session in a linked worktree beside the checkout. The Git link alone gives that
+session no reference to the checkout (R-QQ90R).
 
 enforced_by: review
 
@@ -1144,7 +1150,9 @@ enforced_by: review
 ### R-05NVN: Delete leaves the repository alone
 
 Beyond R-08S7B (the final reference moves the checkout into the trash): the move takes the directory intact, without
-inspecting, resetting or cleaning its repository state.
+inspecting, resetting or cleaning its repository state. An external Git worktree can still point to the repository's old
+path after the move. Permanently deleting the checkout from Trash can destroy commits made in that worktree if the only
+copy is in the archived repository.
 
 enforced_by: review
 
@@ -1152,6 +1160,12 @@ enforced_by: review
 
 Farhelm owns the reserved spare container and anything already in it as soon as its parent serves as a checkout root,
 including when that root defaults to the sandbox home.
+
+Every session in the checkout or one of its canonical subdirectories holds a reference, even after exit (R-QQ90R). The
+user is responsible for dependencies they or an agent create elsewhere (R-GQKEJ). A linked worktree, a symlink into the
+checkout or a detached process using its files gives no extra reference. The dependency alone does not delay archiving
+or removal. Working folder protections (R-RXSFZ) and the rules for cleaning up the session's own processes (R-690V3,
+R-A2RY0) still apply.
 
 enforced_by: review
 

@@ -57,7 +57,8 @@ are the qualities Farhelm is built around.
 
 - R-GQKEJ: Ordinary session operation is version-control-agnostic: any directory and VCS shape works, no VCS workflow is
   required, nothing mutates VCS state implicitly except requested managed-checkout preparation and its bounded spare
-  builds, and the working directory and agent, never a cached branch model, are authoritative.
+  builds, and the working directory and agent, never a cached branch model, are authoritative. Dependencies a user or
+  agent creates elsewhere do not extend the specified lifetime of a resource Farhelm manages for a session.
 
 **Fault model**
 
@@ -251,6 +252,13 @@ way, not because it models them.
 Repository state is owned by the agent, repository instructions (`AGENTS.md` and kin) and user-chosen tools (`jj`,
 Graphite, plain Git, whatever). Managed checkouts and spare builds are in part `checkouts`. VCS-specific UI, if any
 exists, is informational and hides when not applicable.
+
+Farhelm provides each managed session resource for the lifetime its rules specify. The user manages anything they or an
+agent set up elsewhere that depends on the resource. For example, a linked worktree, a symlink into a managed checkout
+or a detached process using its files does not keep that checkout alive (R-CAKMB).
+
+Users and agents can create dependencies in arbitrarily many ways. Farhelm cannot tell from a resource which other files
+or programs need it, or for how long.
 
 enforced_by: review
 

@@ -2527,6 +2527,10 @@ retired: R-ZP6WB
   finished before the user confirmed came back as a refusal that nothing cleared; source: triage outcome
   `delete-all-repeats-running-trash-removals.md` and the maintainer's planning answers of 2026-12-24 for the
   `trash-counts-and-warnings` plan.
+- 2026-12-26 (R-GQKEJ, R-A06K5, R-05NVN, R-CAKMB): the maintainer confirmed that external dependencies created by a user
+  or agent do not extend a managed resource's lifetime. This includes accepting that archiving a checkout can break
+  linked worktrees and permanent deletion can lose commits stored only in that checkout. The decision applies to other
+  managed session resources too. Source: triage outcome `trashed-checkout-breaks-its-git-worktrees.md`.
 
 ## Sessions list and session view
 
