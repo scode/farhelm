@@ -68,9 +68,9 @@ enforced_by: review
 
 ### R-PPPBX: Narrower operations keep their own ownership
 
-The narrower operations are template persistence and its notification, provisioning service operations, preference
-consent cleanup, and hint invalidation. Their existing task error mappings and lock boundaries remain part of those
-operations.
+The narrower operations are the template saves and deletes that agent requests share with the HTTP routes (including
+their notification), provisioning service operations, preference consent cleanup, and hint invalidation. Their existing
+task error mappings and lock boundaries remain part of those operations.
 
 enforced_by: review
 

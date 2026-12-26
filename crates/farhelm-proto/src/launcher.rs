@@ -714,6 +714,17 @@ pub struct LaunchTemplate {
     pub fields: TemplateFields,
 }
 
+/// The editor's whole draft for `POST /api/template-rename` (R-HQ281).
+/// Both names travel in the body so even an old name containing a path
+/// separator can pass through the UI channel (R-B39R9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameTemplateRequest {
+    pub from: String,
+    pub to: String,
+    pub fields: TemplateFields,
+}
+
 /// Keep new template names usable as one word in a quick-launch sequence and
 /// as one path segment of the template routes, where the UI channel refuses
 /// an encoded `/` or `\` (R-B39R9). Call this only when creating or renaming:
@@ -3418,6 +3429,21 @@ mod tests {
         assert_eq!(applied.harness, Some(LaunchHarness::Claude));
         assert_eq!(applied.model.as_deref(), Some("gpt-6-astra"));
         assert_eq!(applied.model_owner, Some(LaunchHarness::Claude));
+    }
+
+    /// A rename must carry the same edits as a save (R-TQZ9Q). Losing an
+    /// explicit reset would silently change how the template applies.
+    #[test]
+    fn template_rename_is_strict_and_preserves_all_three_field_states() {
+        use serde_json::json;
+
+        for fields in [json!({}), json!({"model":null}), json!({"model":"custom"})] {
+            let mut body = json!({"from":"old","to":"new","fields":fields});
+            let request: RenameTemplateRequest = serde_json::from_value(body.clone()).unwrap();
+            assert_eq!(serde_json::to_value(request).unwrap(), body);
+            body["unexpected"] = json!(true);
+            assert!(serde_json::from_value::<RenameTemplateRequest>(body).is_err());
+        }
     }
 
     /// Spec: a template's stored JSON distinguishes a field left out from a

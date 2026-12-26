@@ -168,8 +168,10 @@ R-..." adds only what this module promises on top of that product rule.
 **Templates catalog**
 
 - R-HQ281: GUI template writes are `PUT /api/templates/{name}` (create or replace, last write wins, no version check)
-  and DELETE, with a stored name holding `/` or `\` in the query instead (detail); `GET /api/templates` lists templates
-  by name.
+  and DELETE, both with a stored name holding `/` or `\` in the query instead (detail). `POST /api/template-rename`
+  saves the draft and moves the quick-launch mark and number key atomically. It refuses equal names, an invalid new name
+  or an invalid draft shape (400), then a missing source (404) or a taken destination (409). `GET /api/templates` lists
+  templates by name.
 - R-TQZ9Q: Template JSON omits untouched fields; an explicit null resets model, effort, permissions or resume command
   and means no wrapper prefix; agent type, host, destination and session name have no reset.
 - R-E1FN4: A session name's `name_kind` is `base` or `fixed` (absent means base); writers refuse a kind without a name
@@ -459,14 +461,28 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_custom_agent_create_remembers_
 
 ### R-HQ281: Template routes
 
-Beyond R-RDBA3 (template writes are last write wins): the GUI's writes are the PUT (create or replace, no version check)
-and `DELETE /api/templates/{name}`. A name holding `/` or `\`, which only an older or imported template can have
-(R-G1759), travels as `PUT` or `DELETE /api/templates?name=`, because the UI channel refuses a path segment that encodes
-a separator (R-B39R9). Both forms do the same.
+Beyond R-RDBA3 (last write wins for `PUT` and `DELETE`), the GUI creates or replaces a template with `PUT` (no version
+check) and deletes it with `DELETE /api/templates/{name}`. A name holding `/` or `\`, which only an older or imported
+template can have (R-G1759), travels as `PUT` or `DELETE /api/templates?name=`, because the UI channel refuses a path
+segment that encodes a separator (R-B39R9). Both forms do the same.
+
+Renaming uses `POST /api/template-rename` with a strict JSON `RenameTemplateRequest { from, to, fields }`, so historical
+`from` names holding `/` or `\` need no query form. The route refuses `from == to`, an invalid new name (R-Y9CTY), or an
+invalid template shape (R-MDN9D) with 400. It strips retired `workspace_trust` (R-2ZF2Q) and explicit `base` `name_kind`
+(R-E1FN4). In one immediate SQLite transaction it requires `from` to exist (404) and `to` to be unused (409), writes
+`to`, deletes `from`, and moves `from`'s quick-launch mark and number key to `to` (freeing any stale key on `to` when a
+key moves, R-W02KS). It replies 200 with the normalized `LaunchTemplate`.
 
 enforced_by: test:crates/farhelm-helm/src/templates.rs::templates_are_put_listed_and_deleted_by_name,
 test:crates/farhelm-helm/src/templates.rs::a_name_with_a_separator_is_put_listed_and_deleted_by_query,
-test:crates/farhelm-helm/src/ui_channel_tests.rs::a_template_name_with_a_slash_passes_the_channel_in_the_query
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_template_name_with_a_slash_passes_the_channel_in_the_query,
+test:crates/farhelm-helm/src/templates.rs::template_rename_saves_the_normalized_draft_even_from_a_legacy_name,
+test:crates/farhelm-helm/src/templates.rs::template_rename_refuses_invalid_requests_and_stale_names,
+test:crates/farhelm-helm/src/templates.rs::template_rename_leaves_the_name_rename_usable,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::template_rename_pushes_the_catalog_and_shortcuts_before_reply,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::template_rename_over_http_reaches_an_idle_connected_ui,
+test:crates/farhelm-helm/src/store.rs::rename_frees_a_stale_key_on_the_destination,
+test:crates/farhelm-helm/src/store.rs::rename_rolls_back_when_moving_the_key_fails
 
 ### R-TQZ9Q: Absent, set and null template fields
 
@@ -548,11 +564,12 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_clear_only_
 ### R-Y9CTY: Where new names are checked
 
 Beyond R-G1759 (creating or renaming refuses whitespace, `/` and `\` while existing names holding them stay usable): the
-Templates editor checks only when the name changes, Save as template always checks, and the agent template-create branch
-checks before approval. The shared store and collision checks stay permissive.
+Templates editor checks only when the name changes, Save as template always checks, `POST /api/template-rename` checks
+`to` (leaving `from` permissive so historical names can be renamed away), and the agent template-create branch checks
+before approval. The shared store and collision checks stay permissive.
 
 Why: so historical names holding them still save unchanged and delete undo can recreate them.
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::new_template_names_are_words_without_rejecting_stored_names,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_create_refuses_whitespace_but_edit_preserves_legacy_names,
-review
+test:crates/farhelm-helm/src/templates.rs::template_rename_refuses_invalid_requests_and_stale_names, review

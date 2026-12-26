@@ -6830,6 +6830,51 @@ fn claimant_of(conn: &Connection, host: HostId, identity: &str) -> anyhow::Resul
     .context("looking up the current claimant of a host identity")
 }
 
+/// Only a committed rename warrants a feed bump. The two name checks
+/// have different remedies in the editor (R-HQ281).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RenameLaunchTemplateOutcome {
+    Renamed,
+    SourceNotFound,
+    TargetExists,
+}
+
+/// Move the bindings current at rename time (R-HQ281). A key can refer
+/// to an absent template (R-1PGRT), so only displace a key on the new
+/// name when the old name brings one of its own.
+fn move_template_bindings(
+    tx: &rusqlite::Transaction<'_>,
+    from: &str,
+    to: &str,
+) -> anyhow::Result<()> {
+    let TemplateBindings {
+        quick_launch,
+        mut keys,
+    } = template_bindings_in(tx)?;
+    if quick_launch.as_deref() == Some(from) {
+        tx.execute(
+            "UPDATE preferences SET quick_launch_template = ?1 WHERE singleton = 1",
+            [to],
+        )
+        .context("moving the quick-launch mark")?;
+    }
+    // If several keys point at the same name, keep the one the editor
+    // displays (1 through 9, then 0), restoring the one-key rule (R-W02KS).
+    if let Some(key) = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+        .into_iter()
+        .find(|key| keys.get(*key).map(String::as_str) == Some(from))
+    {
+        keys.retain(|_, owner| owner != from && owner != to);
+        keys.insert(key.into(), to.into());
+        tx.execute(
+            "UPDATE preferences SET template_shortcuts = ?1 WHERE singleton = 1",
+            [serde_json::to_string(&keys)?],
+        )
+        .context("moving the template number key")?;
+    }
+    Ok(())
+}
+
 /// Retire all shortcuts to a deleted template within its deletion transaction.
 /// Reading the current map under the write lock preserves bindings to other
 /// templates, even when a GUI save has just replaced the whole map.
@@ -6854,12 +6899,12 @@ fn clear_template_bindings(tx: &rusqlite::Transaction<'_>, name: &str) -> anyhow
     Ok(())
 }
 
-/// The fleet shortcut state an agent's approval saw before a template write.
+/// The fleet's quick-launch mark and number keys, read together.
 ///
-/// It is checked as a unit inside the write transaction. Comparing only the
-/// destination key would miss a concurrent move of ⚡ or a different key (a
-/// GUI save, or another template write), while the card's consent covers
-/// this whole snapshot.
+/// A rename moves the shortcuts the template holds at the time of the
+/// transaction. An agent changing shortcuts also checks the whole snapshot
+/// against what its approval card showed. Checking only the destination key
+/// would miss a concurrent move of the mark or a different key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TemplateBindings {
     pub(crate) quick_launch: Option<String>,
@@ -7419,6 +7464,53 @@ impl HelmStore {
                     tx.commit()
                         .context("committing the conditional template and bindings write")?;
                     Ok(true)
+                },
+            )
+            .await
+    }
+
+    /// Save a checked draft under a free name and move its shortcuts in
+    /// the same transaction (R-HQ281). Only the names are preconditions.
+    /// As with PUT, the draft replaces even a more recent field edit.
+    pub(crate) async fn rename_launch_template(
+        &self,
+        from: String,
+        to: String,
+        fields: farhelm_proto::launcher::TemplateFields,
+    ) -> anyhow::Result<RenameLaunchTemplateOutcome> {
+        let json = serde_json::to_string(&fields).context("encoding template fields")?;
+        self.conn
+            .call(
+                "launch template rename task panicked",
+                move |conn: &mut Connection| {
+                    let tx = conn
+                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                        .context("starting the template rename")?;
+                    let exists = |name: &str| {
+                        tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM launch_templates WHERE name = ?1)",
+                            [name],
+                            |row| row.get::<_, bool>(0),
+                        )
+                        .context("checking a template name")
+                    };
+                    if !exists(&from)? {
+                        return Ok(RenameLaunchTemplateOutcome::SourceNotFound);
+                    }
+                    if exists(&to)? {
+                        return Ok(RenameLaunchTemplateOutcome::TargetExists);
+                    }
+                    tx.execute(
+                        "INSERT INTO launch_templates (name, fields_json, updated_at)
+                         VALUES (?1, ?2, ?3)",
+                        rusqlite::params![to, json, helm_now_secs()],
+                    )
+                    .context("storing the renamed template")?;
+                    tx.execute("DELETE FROM launch_templates WHERE name = ?1", [&from])
+                        .context("removing the original template")?;
+                    move_template_bindings(&tx, &from, &to)?;
+                    tx.commit().context("committing the template rename")?;
+                    Ok(RenameLaunchTemplateOutcome::Renamed)
                 },
             )
             .await
@@ -30503,6 +30595,274 @@ mod tests {
             TemplateBindings::from_preferences(&store.preferences().await.unwrap()),
             desired
         );
+    }
+
+    /// Give the stored and draft definitions different prompts so a rename
+    /// that just changes the row's name is distinguishable from a save.
+    fn rename_row(name: &str, prompt: &str) -> farhelm_proto::launcher::LaunchTemplate {
+        farhelm_proto::launcher::LaunchTemplate {
+            name: name.into(),
+            fields: farhelm_proto::launcher::TemplateFields {
+                prompt: Some(prompt.into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Seed the shortcuts directly, including stale or duplicate keys
+    /// a current editor would never assign. Check what the store read back
+    /// so a missing binding cannot make a preservation test pass.
+    async fn rename_fixture(
+        store: &HelmStore,
+        mark: &str,
+        keys: &[(&str, &str)],
+    ) -> TemplateBindings {
+        let rows = [
+            rename_row("old", "original"),
+            rename_row("other", "unrelated"),
+        ];
+        for row in &rows {
+            store.put_launch_template(row.clone()).await.unwrap();
+        }
+        assert_eq!(store.launch_templates().await.unwrap(), rows);
+        let bindings = TemplateBindings {
+            quick_launch: Some(mark.into()),
+            keys: keys
+                .iter()
+                .map(|&(key, name)| (key.into(), name.into()))
+                .collect(),
+        };
+        store
+            .update_preferences(PreferencePatch {
+                quick_launch_template: Some(bindings.quick_launch.clone()),
+                template_shortcuts: Some(Some(bindings.keys.clone())),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            TemplateBindings::from_preferences(&store.preferences().await.unwrap()),
+            bindings
+        );
+        bindings
+    }
+
+    /// Even a draft too incomplete for a new mark keeps the existing one
+    /// (R-4FH5Z). Moving its key must leave the other template alone.
+    #[farhelm_testtrace::test]
+    async fn rename_moves_the_mark_and_key_with_the_template() {
+        let (_dir, store) = fresh_store().await;
+        rename_fixture(&store, "old", &[("0", "old"), ("2", "other")]).await;
+        let draft = rename_row("new", "edited");
+        assert_eq!(
+            store
+                .rename_launch_template("old".into(), draft.name.clone(), draft.fields.clone())
+                .await
+                .unwrap(),
+            RenameLaunchTemplateOutcome::Renamed
+        );
+        assert_eq!(
+            store.launch_templates().await.unwrap(),
+            [draft, rename_row("other", "unrelated")]
+        );
+        let after = store.preferences().await.unwrap();
+        assert_eq!(after.quick_launch_template.as_deref(), Some("new"));
+        assert_eq!(
+            after.template_shortcuts,
+            [("0".into(), "new".into()), ("2".into(), "other".into())].into()
+        );
+    }
+
+    /// A stale destination binding must yield to the moving key. If older
+    /// data gave the source two keys, keep only the one shown in the menu.
+    #[farhelm_testtrace::test]
+    async fn rename_frees_a_stale_key_on_the_destination() {
+        for keys in [
+            vec![("7", "old"), ("3", "new")],
+            vec![("0", "old"), ("7", "old"), ("3", "new")],
+        ] {
+            let (_dir, store) = fresh_store().await;
+            rename_fixture(&store, "other", &keys).await;
+            assert_eq!(
+                store
+                    .rename_launch_template("old".into(), "new".into(), Default::default())
+                    .await
+                    .unwrap(),
+                RenameLaunchTemplateOutcome::Renamed
+            );
+            let after = store.preferences().await.unwrap();
+            assert_eq!(after.quick_launch_template.as_deref(), Some("other"));
+            assert_eq!(
+                after.template_shortcuts,
+                [("7".into(), "new".into())].into()
+            );
+        }
+    }
+
+    /// Without a source key there is no collision, even if a shortcut
+    /// already names the destination (R-1PGRT).
+    #[farhelm_testtrace::test]
+    async fn rename_without_bindings_leaves_preferences_alone() {
+        let (_dir, store) = fresh_store().await;
+        let before = rename_fixture(&store, "other", &[("2", "other"), ("3", "new")]).await;
+        assert_eq!(
+            store
+                .rename_launch_template("old".into(), "new".into(), Default::default())
+                .await
+                .unwrap(),
+            RenameLaunchTemplateOutcome::Renamed
+        );
+        assert_eq!(
+            TemplateBindings::from_preferences(&store.preferences().await.unwrap()),
+            before
+        );
+    }
+
+    /// Older names remain valid sources (R-Y9CTY), including on a helm
+    /// where nobody has written a preference yet. Keep that row absent.
+    #[farhelm_testtrace::test]
+    async fn rename_accepts_a_legacy_source_without_creating_preferences() {
+        let (_dir, store) = fresh_store().await;
+        let original = rename_row("web/api old", "original");
+        store.put_launch_template(original.clone()).await.unwrap();
+        assert_eq!(
+            store.launch_templates().await.unwrap().as_slice(),
+            std::slice::from_ref(&original)
+        );
+        // A release build may have seeded the What's new baseline.
+        store
+            .conn
+            .lock()
+            .execute("DELETE FROM preferences", [])
+            .unwrap();
+        let count = || {
+            store
+                .conn
+                .lock()
+                .query_row("SELECT count(*) FROM preferences", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(count(), 0);
+        let draft = rename_row("web-api", "edited");
+        assert_eq!(
+            store
+                .rename_launch_template(original.name, draft.name.clone(), draft.fields.clone())
+                .await
+                .unwrap(),
+            RenameLaunchTemplateOutcome::Renamed
+        );
+        assert_eq!(store.launch_templates().await.unwrap(), [draft]);
+        assert_eq!(count(), 0);
+    }
+
+    /// The editor's catalog can be stale. Neither a lost source nor a
+    /// newly occupied name authorizes overwriting a template or shortcut.
+    #[farhelm_testtrace::test]
+    async fn rename_name_refusals_leave_templates_and_shortcuts_untouched() {
+        let (_dir, store) = fresh_store().await;
+        let before = rename_fixture(
+            &store,
+            "old",
+            &[("1", "old"), ("2", "other"), ("3", "missing")],
+        )
+        .await;
+        let rows = store.launch_templates().await.unwrap();
+        for (from, to, expected) in [
+            (
+                "missing",
+                "new",
+                RenameLaunchTemplateOutcome::SourceNotFound,
+            ),
+            ("old", "other", RenameLaunchTemplateOutcome::TargetExists),
+        ] {
+            assert_eq!(
+                store
+                    .rename_launch_template(from.into(), to.into(), Default::default())
+                    .await
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(store.launch_templates().await.unwrap(), rows);
+            assert_eq!(
+                TemplateBindings::from_preferences(&store.preferences().await.unwrap()),
+                before
+            );
+        }
+    }
+
+    /// A failure after both template writes must roll them back too.
+    /// Abort only the key update so this exercises the transaction, not
+    /// just the name checks that precede the first write.
+    #[farhelm_testtrace::test]
+    async fn rename_rolls_back_when_moving_the_key_fails() {
+        let (_dir, store) = fresh_store().await;
+        let before = rename_fixture(&store, "old", &[("1", "old")]).await;
+        let rows = store.launch_templates().await.unwrap();
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse_key BEFORE UPDATE OF template_shortcuts ON preferences
+                 BEGIN SELECT RAISE(ABORT, 'key move failed'); END;",
+            )
+            .unwrap();
+        let error = store
+            .rename_launch_template("old".into(), "new".into(), Default::default())
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("key move failed"),
+            "{error:#}"
+        );
+        assert_eq!(store.launch_templates().await.unwrap(), rows);
+        assert_eq!(
+            TemplateBindings::from_preferences(&store.preferences().await.unwrap()),
+            before
+        );
+    }
+
+    /// Moving a mark or key invalidates a pending agent shortcut write
+    /// even when it targets a different, unchanged template (R-VAWDN).
+    #[farhelm_testtrace::test]
+    async fn rename_invalidates_an_agents_pending_binding_write() {
+        for (mark, keys) in [("old", vec![]), ("other", vec![("1", "old")])] {
+            let (_dir, store) = fresh_store().await;
+            let expected = rename_fixture(&store, mark, &keys).await;
+            let desired = TemplateBindings {
+                quick_launch: Some("other".into()),
+                keys: [("1".into(), "other".into())].into(),
+            };
+            assert_eq!(
+                store
+                    .rename_launch_template("old".into(), "new".into(), Default::default())
+                    .await
+                    .unwrap(),
+                RenameLaunchTemplateOutcome::Renamed
+            );
+            let moved = TemplateBindings::from_preferences(&store.preferences().await.unwrap());
+            assert_ne!(moved, expected);
+            let rows = store.launch_templates().await.unwrap();
+            let other = rename_row("other", "unrelated");
+            assert!(rows.contains(&other));
+            assert!(
+                !store
+                    .put_launch_template_with_bindings_if(
+                        rename_row("other", "agent edit"),
+                        Some(other.fields),
+                        expected,
+                        desired
+                    )
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(store.launch_templates().await.unwrap(), rows);
+            assert_eq!(
+                TemplateBindings::from_preferences(&store.preferences().await.unwrap()),
+                moved
+            );
+        }
     }
 
     /// Deletion retires only the matching shared mark, and Undo must not

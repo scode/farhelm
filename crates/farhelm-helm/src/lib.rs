@@ -637,8 +637,13 @@ fn api_router(state: Arc<AppState>) -> Router {
             "/api/checkout-trash/delete",
             axum::routing::post(sessions::delete_checkout_trash),
         )
-        // The name travels in the query for a stored name holding a separator, which the UI channel refuses in a path
-        // segment (R-HQ281, R-B39R9); every other name is the path of the route below.
+        // Keep rename outside /api/templates/{name} so it cannot shadow
+        // PUT or DELETE of a template named "rename" (R-HQ281).
+        .route(
+            "/api/template-rename",
+            axum::routing::post(templates::rename_template),
+        )
+        // PUT and DELETE use the query for stored names with separators (R-B39R9).
         .route(
             "/api/templates",
             get(templates::list_templates)
