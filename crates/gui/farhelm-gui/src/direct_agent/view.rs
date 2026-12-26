@@ -4494,8 +4494,11 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Capture eligibility before the button takes focus. A press on a clipped option, or one begun
-    /// inside the guard, can't become an answer by holding it through a scroll or a redraw.
+    /// Capture eligibility before the button takes focus. A press on a clipped option, one begun
+    /// inside the guard, or the second or later click of a double-click can't become an answer by
+    /// holding it through a scroll or a redraw. Checking `click_count` here mirrors
+    /// [`Button::first_click_only`], because this capture listener runs before the button's own
+    /// bubble listener.
     fn option_pressed(
         &mut self,
         drawing: u64,
@@ -4509,6 +4512,7 @@ impl DirectAgentView {
             ask.pressed = (ready
                 && ask.drawing == drawing
                 && event.button == MouseButton::Left
+                && event.click_count <= 1
                 && ask.presented(index, window))
             .then_some((index, event.position));
         }
@@ -9011,8 +9015,11 @@ impl DirectAgentView {
             .compact()
             .help_below()
             // Busy buttons still take focus so the page keys can scroll an outstanding answer.
+            // Ignore later clicks of a double-click: macOS's default 500 ms double-click window
+            // outlasts `ASK_GUARD`'s 400 ms pause (R-N40W8).
             .disabled(self.inert)
             .busy(busy)
+            .first_click_only(true)
             .on_click(move |event, window, cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.option_clicked(drawing, index, event, window, cx)

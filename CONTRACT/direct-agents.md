@@ -69,11 +69,12 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options (details
   the agent puts only in its private fields are not shown; accepted, detail); keys and clicks act only on the shown
   request and option on the current connection after a 400 ms guard measured from an uncovered, visible presentation in
-  an active window, requiring fresh keypresses (`Alt+1/2/3` with a draft; guard reset, visibility and empty-editor rules
-  in detail). The bar is dimmed and its line of answer keys is blank while it takes no answer, except that the line says
-  why while an approval card holds it back (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor
-  selects an option. A permission request comes before any form that waits, and submitting, declining or cancelling a
-  form waits for the same guard (R-YC4WY).
+  an active window, requiring fresh keypresses and ignoring the second and later clicks of a double-click (`Alt+1/2/3`
+  with a draft; guard reset, visibility and empty-editor rules in detail). The bar is dimmed and its line of answer keys
+  is blank while it takes no answer, except that the line says why while an approval card holds it back (detail). An
+  answer key consumed by dictation (R-6VHWT) neither answers nor selects an option. A permission request comes before
+  any form that waits, and submitting, declining or cancelling a form waits for the same guard and ignores later clicks
+  of a double-click (R-YC4WY).
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and gets the user's answer, a decline or a cancel. It opens
   by itself only the first time it is in view, uncovered, while focus is in an empty editor that has been left alone for
@@ -452,19 +453,25 @@ digit can still answer with either in the draft. An answer key consumed by dicta
 selects an option.
 
 Answering by keyboard requires a fresh keypress, including for Alt plus a digit. Holding a key never selects an answer.
+The second and later clicks of a double-click never answer a permission request (even past the 400 ms guard, since
+macOS's default double-click interval and slower accessibility settings outlast it) and never move focus onto an option
+button.
 
 A permission request comes before any form (R-YC4WY). An open form gives way to it, and the activity line counts both,
 so a form never hides one. Only one of the two is on screen at a time, so no key can mean an answer to either.
 
-Submitting, declining or cancelling a form can't be taken back, so each waits for this guard and needs a fresh press or
-a whole click after it. For a form the guard also starts again when its review comes up. An app clock's tick leaves both
+Submitting, declining or cancelling a form can't be taken back, so each waits for this guard, needs a fresh press or a
+whole click after it, and ignores the second and later clicks of a double-click (leaving step navigation such as Next,
+Back and Skip fast). For a form the guard also starts again when its review comes up. An app clock's tick leaves both
 alone.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_takes_the_place_of_an_open_form,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_restarts_the_forms_guard,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_double_click_never_submits_declines_or_cancels_a_form_but_steps_stay_fast,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_double_click_never_answers_a_permission_request,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_the_reconnect_card_goes,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_an_inert_surface_comes_back,

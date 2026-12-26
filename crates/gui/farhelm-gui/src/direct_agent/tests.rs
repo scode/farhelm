@@ -804,6 +804,78 @@ fn the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed(
     );
 }
 
+/// Why: macOS's default 500 ms double-click interval (and slower accessibility settings) outlasts `ASK_GUARD` (400 ms),
+/// so a slow double-click started before a permission request appeared under the pointer could otherwise approve an
+/// unread command or move keyboard focus onto an option button on Linux (R-N40W8, R-K1HWE).
+///
+/// Spec: once the 400 ms guard has elapsed and the option is fully visible, a press with `click_count: 2` (and late
+/// release `click_count: 0`) sends nothing, leaves the request open, and does not move keyboard focus onto the option
+/// button regardless of whether clicks focus controls; a separate fresh click on the same option then answers once.
+#[gpui::test]
+fn a_double_click_never_answers_a_permission_request(cx: &mut TestAppContext) {
+    for focuses in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.cx.update(|_, cx| crate::focus::set_click_focuses_controls(focuses, cx));
+        let ask = PermissionRequest {
+            requested_at_ms: None,
+            request_id: "r1".into(),
+            tool_call: None,
+            title: "Run tests".into(),
+            locations: Vec::new(),
+            body: Vec::new(),
+            options: vec![
+                PermissionOption {
+                    id: "o-allow".into(),
+                    label: "Allow".into(),
+                    kind: PermissionOptionKind::AllowOnce,
+                },
+                PermissionOption {
+                    id: "o-reject".into(),
+                    label: "Reject".into(),
+                    kind: PermissionOptionKind::RejectOnce,
+                },
+            ],
+        };
+        h.attach(snapshot(Vec::new(), turn_one(), vec![ask]));
+        advance(h.cx, ASK_GUARD);
+        h.present();
+        let before_focus = test_support::focused_id(h.cx);
+        let frame = test_support::frame(h.cx);
+        let button = option_node(&frame, 0);
+        assert_eq!(button.visible_bounds, button.bounds, "premise: option fits");
+
+        test_support::click_again(h.cx, button.bounds.center());
+        assert!(
+            h.sent().is_empty(),
+            "click_focuses={focuses}: double-click second press must not answer"
+        );
+        assert!(
+            test_support::drawn(h.cx, ASK_BAR_ID),
+            "click_focuses={focuses}: permission bar stays open"
+        );
+        assert_eq!(
+            test_support::focused_id(h.cx),
+            before_focus,
+            "click_focuses={focuses}: ignored double-click must not steal focus"
+        );
+
+        h.click_option(0);
+        assert_eq!(
+            h.sent(),
+            [(
+                DirectAgentInput::RespondPermission {
+                    request_id: "r1".into(),
+                    option_id: "o-allow".into(),
+                },
+                true
+            )],
+            "click_focuses={focuses}: a separate click answers once"
+        );
+        app.quit();
+    }
+}
+
 // ---- The prompt queue ----------------------------------------------------------------------------------------------
 
 /// Why: a prompt typed while the agent works must not interrupt it or be lost. The app hands it at once to the single

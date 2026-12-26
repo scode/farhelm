@@ -894,6 +894,110 @@ fn what_ends_the_wait_needs_a_whole_click_after_the_guard(cx: &mut TestAppContex
     }
 }
 
+/// Why: R-N40W8, R-K1HWE. Double-clicking Next or Review as Submit appears in the same corner—or double-clicking
+/// anywhere as a form opens—can land its second click past `ASK_GUARD` (400 ms) inside macOS's 500 ms default
+/// double-click window. Submit, Decline, and Cancel cannot be taken back, while stepping with Next, Back, and Skip
+/// sends nothing and should stay fast.
+///
+/// Spec: once the 400 ms guard has elapsed, a press with `click_count: 2` on Submit, Decline, or Cancel sends nothing,
+/// leaves the form open, and does not move keyboard focus onto the button regardless of whether clicks focus controls;
+/// a fresh single click then sends that action once. On a multi-step form, Next, Back, and Skip still respond to a
+/// `click_count: 2` click so rapid stepping stays responsive.
+#[gpui::test]
+fn a_double_click_never_submits_declines_or_cancels_a_form_but_steps_stay_fast(
+    cx: &mut TestAppContext,
+) {
+    for focuses in [true, false] {
+        for (name, action) in [
+            ("submit", QuestionAction::Submit),
+            ("decline", QuestionAction::Decline),
+            ("cancel", QuestionAction::Cancel),
+        ] {
+            let mut app = cx.new_app();
+            let mut h = Harness::waiting(&mut app);
+            h.cx.update(|_, cx| crate::focus::set_click_focuses_controls(focuses, cx));
+            h.ask_open(coffee("q1"));
+            h.click_control(&format!("{DOCK_ROW_ID}-0-0"));
+            let before_focus = test_support::focused_id(h.cx);
+            let at = h.control(&Harness::act(name)).unwrap().bounds.center();
+
+            test_support::click_again(h.cx, at);
+            assert!(
+                h.sent().is_empty(),
+                "focuses={focuses} {name}: second click of a double-click must send nothing"
+            );
+            assert!(
+                h.dock_drawn(),
+                "focuses={focuses} {name}: form must stay open"
+            );
+            assert_eq!(
+                test_support::focused_id(h.cx),
+                before_focus,
+                "focuses={focuses} {name}: ignored double-click must not move focus"
+            );
+
+            h.click_control(&Harness::act(name));
+            let answers = match action {
+                QuestionAction::Submit => vec![answer("drink", chose(0))],
+                QuestionAction::Decline | QuestionAction::Cancel => Vec::new(),
+            };
+            assert_eq!(
+                h.responses().0,
+                [Response("q1".into(), action, answers)],
+                "focuses={focuses} {name}: a fresh click answers once"
+            );
+            app.quit();
+        }
+    }
+
+    // Navigation controls (`Next`, `Back`, `Skip`) send nothing and remain fast on rapid clicks.
+    let mut app = cx.new_app();
+    let mut h = Harness::waiting(&mut app);
+    h.ask_open(batch("q1"));
+    keyboard(&mut h, "1", false);
+    let next = h
+        .control(&format!("{DOCK_GO_ID}-next"))
+        .expect("premise: Next button is drawn on step 1")
+        .bounds
+        .center();
+    test_support::click_again(h.cx, next);
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "Question 2 of 5"),
+        "Next accepts click_count: 2 ({labels:?})"
+    );
+    let back = h
+        .control(&format!("{DOCK_GO_ID}-back"))
+        .expect("premise: Back button is drawn on step 2")
+        .bounds
+        .center();
+    test_support::click_again(h.cx, back);
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "Question 1 of 5"),
+        "Back accepts click_count: 2 ({labels:?})"
+    );
+    // Advance to step 2 (required) and step 3 (required) and step 4 (optional) so Skip is offered.
+    h.click_control(&format!("{DOCK_GO_ID}-next"));
+    keyboard(&mut h, "1", false);
+    h.click_control(&format!("{DOCK_GO_ID}-next"));
+    keyboard(&mut h, "1", false);
+    h.click_control(&format!("{DOCK_GO_ID}-next"));
+    let skip = h
+        .control(&format!("{DOCK_GO_ID}-skip"))
+        .expect("premise: Skip button is drawn on optional step 4")
+        .bounds
+        .center();
+    test_support::click_again(h.cx, skip);
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "Question 5 of 5"),
+        "Skip accepts click_count: 2 ({labels:?})"
+    );
+    assert!(h.sent().is_empty(), "navigation sent no answer");
+    app.quit();
+}
+
 /// Why: R-YC4WY. The first press on a form that opened by itself moves focus into it, and the editor goes away at that
 /// moment. The controls once got a new identity from that, in the middle of the click, so the first click did nothing.
 ///
