@@ -12,7 +12,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
 - [pending] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
 - [in-flight 6ece96] `ready-checkout-and-cache-follow-ups.md` — Background deletion of declined ready checkouts, daily cached-clone cleanup with Settings controls, and cache maintenance on failure.
-- [landing fb5f18] `close-chat-speech.md` — Close the screen reader announcement report.
 - [complete] `close-dialog-scroll.md` — Close the dialog scrolling report.
 - [complete] `close-request-length.md` — Close the long permission request report.
 - [complete] `guarded-advice.md` — Suggest safer options after a YOLO refusal.
