@@ -35,12 +35,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
-- **Revisit giving every Mac session US English when no language is set.** A check on two hosted Macs on 2026-12-25
-  found that the one with macOS 26 already sets `LANG=C.UTF-8` in the system's zsh startup file when `LANG` is empty.
-  The landing monitor kept the approved `LANG=en_US.UTF-8` for every Mac. So zsh sessions there change from `C.UTF-8` to
-  `en_US.UTF-8`, which can change how names are sorted and dates are written. The alternatives were to use `C.UTF-8`, or
-  to leave zsh on such Macs alone. From plan `app-starts-and-explains`.
-
 ## Immediate
 
 - Show a context gauge and percentage beside the prompt in Antigravity (Farhelm) whenever the agent reports usage and
@@ -67,19 +61,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   conversation. Include steering, explicit queueing, supported decisions, safe refusals, linked child activity,
   interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
   and recovery checks pass. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-codex.md`.
-
-- **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
-  create a host with the YOLO allow setting turned on immediately on creation. This does not bypass the approval shown
-  to the user for the creation. It only lets that approval and that creation have the YOLO flag set from day one.
-  Circumstances that prompted this: an agent was asked to add four new worker hosts and start a Claude Code session in
-  YOLO mode, with a fresh checkout of the Farhelm repository, on each. It added the first host (Farhelm accepted it
-  through the host-add dialog, installed it, and the agent waited for it to connect), then tried to create the session.
-  Farhelm refused the YOLO launch and started nothing: the new host "asks before YOLO launches, so an agent may not
-  start a YOLO launch … To let agents do this, turn on 'Start YOLO sessions without asking' in [the host]'s settings".
-  The agent noted this is a per-host setting it cannot override, so it had to stop and ask the user to turn the setting
-  on for that host and then tell it to retry, and to do the same for each of the other three hosts once added, or it
-  would hit the same refusal on each. Its only other option was guarded mode (Claude's auto mode), which it can start
-  without the setting, but the user had asked for YOLO and the existing executors run that way, so it waited.
 
 - **Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms.** In
   `crates/farhelm-supervisor/src/direct_agent/acp/elicitation.rs` (`read_text` and `questions_inconsistent`), allow
@@ -149,43 +130,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
-  on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
-  `_meta.antigravity.systemPrompt.append` until then so instruction delivery never breaks; once Antigravity supports the
-  standard top-level `systemPrompt` append field, prefer it over the undocumented `_meta` key (and drop the `_meta`
-  fallback once all supported CLI versions advertise standard support). From plan `antigravity-acp-interface-audit`.
-
-- **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
-  watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
-  Checkout Trash can send up to 2N reads in quick succession. Revisit the choice to wait for the pushed epoch after a
-  delete times out. If a post-delete read reports that removal is finished, another read is pending when the old delete
-  reply arrives, and that pending read fails, the can shows removal that already ended for one more recheck interval
-  (three seconds). If the first refresh fails before the delete reply arrives, Trash may show the read failure without
-  showing the accepted removal.
-
-- **Show an Antigravity (ACP) turn held only by background commands as idle.** Once the
-  `antigravity-acp-mid-turn-prompts` plan lands, prompts reach Antigravity while a background command holds its turn
-  open, but the session still shows the turn as working and Running, and no turn-finished sound or alert fires, until
-  every such command exits. The maintainer accepted that gap for the plan and asked for this entry (2026-12-10). Probed
-  against live `agy acp` 1.5.30 and checked against T3 Code (`pingdotgg/t3code`, MIT, clean-room architectural review)
-  on 2026-12-13, and **deferred for now** to wait for ACP v2 (`state_update` + `background` list; see the Mid term entry
-  "Adopt ACP v2's prompt lifecycle and background work once harnesses ship it"):
-  - What already works: persistent daemons (`run_command` with `IsDaemon: true`) already return `stopReason: "end_turn"`
-    immediately in `agy acp` 1.5.30 (~48 ms after `usage_update`, well before the daemon exits), so they already go Idle
-    without holding the turn open. `IsDaemon` is therefore not a signal for the remaining problem.
-  - What does not work in ACP v1: `agy acp` 1.5.30 still negotiates `protocolVersion: 1`. Non-daemon background tasks
-    (`IsDaemon: false`, e.g., backgrounded `run_command`s, subagents, `schedule` timers) hold `session/prompt` open
-    until they exit and Antigravity wakes up to report their result. `usage_update` fires at the end of every
-    intermediate LLM step (5–18 ms before each `tool_call`), not only at end-of-reply, so `usage_update` alone cannot
-    distinguish idle from a multi-step tool loop. A pure ACP v1 timing heuristic (`agent_message_chunk` + `usage_update`
-    - quiet window) would be non-deterministic across supervisor restarts, fragile on slow tool launches or silent
-      turns, and still force protocol/GUI/`/clear`/Restart-consent churn that ACP v2 replaces.
-  - T3 Code precedent: T3 Code hit the same ACP v1 wall and had to build a five-layer workaround — per-reply
-    `usage_update` tracking, tool classification (`IsDaemon` / `schedule`), a ~10 s post-reply grace followed by reading
-    Antigravity's private on-disk session files/inbox to confirm no pending tools or unread wake messages, detaching
-    background commands while pinning the `agy` process, and four overlapping watchdogs (3 s / 10 s / 2 min / 15 min /
-    30 min) — and still has residual parallel-wake races, private disk-format fragility, and stuck-running bugs.
-
 - **Keep prompts an Antigravity (Farhelm) agent never got, on the host.** When the agent ends, fails or loses its
   session, the prompts it had not received are lost: those waiting in the host's queue get a warning that quotes only
   their start, and those the app was still sending are at most counted. Have the host keep the full text with the
@@ -203,13 +147,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   the tested version. Update the older internal rule (`R-KRQ5X`) and `hook_refusal` comment with the verified result,
   and decide whether user-written Claude commands (`review_feedback_queue/claude-command-settings-flag-clash.md`) and
   existing stored sessions carrying `--settings` need a warning or fix. Keep the Custom permission flags refusal either
-  way. From plan `paste-flags-and-proxy-secrets`.
+  way. From plan `paste-flags-and-proxy-secrets`. Plan: `plans/queue/claude-settings-flag-clash.md`.
 
 - **Keep the active typing line smoothly in view as an agent-form answer box wraps.** Whenever a growing answer box in
   `direct_agent/view/question_dock.rs` grows from soft wrapping, `Shift+Enter`, or the revealed hidden-character copy
   wrapping above the box, scroll smoothly just far enough to keep the typing cursor visible without fighting manual
   scrolling. Check whether growing text boxes in other scrolling dialogs (such as New session) can share the same
-  helper. From plan `approvals-show-hidden-text`.
+  helper. From plan `approvals-show-hidden-text`. Plan: `plans/queue/question-box-scroll-cursor.md`.
 
 - **Keep a fixed permanent-loss warning visible in bulk Delete for connected sandbox or container sessions.** Above the
   scrolling session list in bulk Delete (`session_list/bulk.rs`), always show a fixed warning summary whenever any
@@ -217,9 +161,30 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   session removes the whole environment—and start focus on Cancel whenever permanent non-Trash loss is possible. Keep
   the summary accurate as sessions leave the open question, and coordinate with
   `review_feedback_queue/bulk-delete-question-buries-running-session.md` so running-session and permanent-loss summaries
-  share one fixed area. From plan `warnings-name-the-loss`.
+  share one fixed area. From plan `warnings-name-the-loss`. Plan: `plans/queue/bulk-delete-fixed-warnings.md`.
 
 ## Near term
+
+- **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
+  create a host with the YOLO allow setting turned on immediately on creation. This does not bypass the approval shown
+  to the user for the creation. It only lets that approval and that creation have the YOLO flag set from day one.
+  Circumstances that prompted this: an agent was asked to add four new worker hosts and start a Claude Code session in
+  YOLO mode, with a fresh checkout of the Farhelm repository, on each. It added the first host (Farhelm accepted it
+  through the host-add dialog, installed it, and the agent waited for it to connect), then tried to create the session.
+  Farhelm refused the YOLO launch and started nothing: the new host "asks before YOLO launches, so an agent may not
+  start a YOLO launch … To let agents do this, turn on 'Start YOLO sessions without asking' in [the host]'s settings".
+  The agent noted this is a per-host setting it cannot override, so it had to stop and ask the user to turn the setting
+  on for that host and then tell it to retry, and to do the same for each of the other three hosts once added, or it
+  would hit the same refusal on each. Its only other option was guarded mode (Claude's auto mode), which it can start
+  without the setting, but the user had asked for YOLO and the existing executors run that way, so it waited.
+
+- **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
+  watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
+  Checkout Trash can send up to 2N reads in quick succession. Revisit the choice to wait for the pushed epoch after a
+  delete times out. If a post-delete read reports that removal is finished, another read is pending when the old delete
+  reply arrives, and that pending read fails, the can shows removal that already ended for one more recheck interval
+  (three seconds). If the first refresh fails before the delete reply arrives, Trash may show the read failure without
+  showing the accepted removal.
 
 - **Prepare the new conversation of an Antigravity (Farhelm) `/clear` in the background.** Today the old conversation is
   given up as soon as the agent names a new one, before its permission mode, model and effort are set, so a `/clear`
@@ -367,6 +332,35 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   that ownership problem. Ordinary Clone starts a fresh sandbox from the recipe instead.
 
 ## Mid term
+
+- **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
+  on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
+  `_meta.antigravity.systemPrompt.append` until then so instruction delivery never breaks; once Antigravity supports the
+  standard top-level `systemPrompt` append field, prefer it over the undocumented `_meta` key (and drop the `_meta`
+  fallback once all supported CLI versions advertise standard support). From plan `antigravity-acp-interface-audit`.
+
+- **Show an Antigravity (ACP) turn held only by background commands as idle.** Once the
+  `antigravity-acp-mid-turn-prompts` plan lands, prompts reach Antigravity while a background command holds its turn
+  open, but the session still shows the turn as working and Running, and no turn-finished sound or alert fires, until
+  every such command exits. The maintainer accepted that gap for the plan and asked for this entry (2026-12-10). Probed
+  against live `agy acp` 1.5.30 and checked against T3 Code (`pingdotgg/t3code`, MIT, clean-room architectural review)
+  on 2026-12-13, and **deferred for now** to wait for ACP v2 (`state_update` + `background` list; see the Mid term entry
+  "Adopt ACP v2's prompt lifecycle and background work once harnesses ship it"):
+  - What already works: persistent daemons (`run_command` with `IsDaemon: true`) already return `stopReason: "end_turn"`
+    immediately in `agy acp` 1.5.30 (~48 ms after `usage_update`, well before the daemon exits), so they already go Idle
+    without holding the turn open. `IsDaemon` is therefore not a signal for the remaining problem.
+  - What does not work in ACP v1: `agy acp` 1.5.30 still negotiates `protocolVersion: 1`. Non-daemon background tasks
+    (`IsDaemon: false`, e.g., backgrounded `run_command`s, subagents, `schedule` timers) hold `session/prompt` open
+    until they exit and Antigravity wakes up to report their result. `usage_update` fires at the end of every
+    intermediate LLM step (5–18 ms before each `tool_call`), not only at end-of-reply, so `usage_update` alone cannot
+    distinguish idle from a multi-step tool loop. A pure ACP v1 timing heuristic (`agent_message_chunk` + `usage_update`
+    - quiet window) would be non-deterministic across supervisor restarts, fragile on slow tool launches or silent
+      turns, and still force protocol/GUI/`/clear`/Restart-consent churn that ACP v2 replaces.
+  - T3 Code precedent: T3 Code hit the same ACP v1 wall and had to build a five-layer workaround — per-reply
+    `usage_update` tracking, tool classification (`IsDaemon` / `schedule`), a ~10 s post-reply grace followed by reading
+    Antigravity's private on-disk session files/inbox to confirm no pending tools or unread wake messages, detaching
+    background commands while pinning the `agy` process, and four overlapping watchdogs (3 s / 10 s / 2 min / 15 min /
+    30 min) — and still has residual parallel-wake races, private disk-format fragility, and stuck-running bugs.
 
 - **Idle CPU of the GPUI desktop app.** Accepted for now on 2026-11-16: an idle window with one running session uses
   about 3.05-3.09% CPU on the test Mac (Apple silicon), against 1.61-1.62% for the last browser-UI build in the same
