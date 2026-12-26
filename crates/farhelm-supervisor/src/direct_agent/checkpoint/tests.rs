@@ -2246,6 +2246,51 @@ fn a_hostile_waiting_question_is_refused() {
     }
 }
 
+/// A saved suggestion must already be safe to submit unchanged. Even a
+/// CRLF pair is suspect here because the reader would have stored one LF.
+/// Only an unformatted field may carry that LF (R-FW5K0).
+#[test]
+fn saved_suggestions_must_already_have_normalized_line_breaks() {
+    let good = body_of(&questions_fixture())["driver"].clone();
+    let restore = |format: Option<&str>, default: &str| {
+        let mut driver = good.clone();
+        let kind = &mut driver["questions"][1]["fields"][0]["kind"];
+        assert_eq!(kind["t"], "text");
+        kind["default"] = json!(default);
+        if let Some(format) = format {
+            kind["format"] = json!(format);
+        }
+        restore_driver(
+            AgentKind::AntigravityAcp,
+            "acp",
+            driver,
+            QueuedPromptIds::starting_at_one(),
+        )
+    };
+    restore(None, "Subject\n\nBody").expect("plain text keeps its blank line");
+    let refused = |format, separator| {
+        let error = restore(format, &format!("a{separator}b"))
+            .err()
+            .expect("unsafe suggestion restored");
+        assert!(
+            error
+                .to_string()
+                .contains("a pending question whose default holds hidden characters"),
+            "{format:?} {separator:?}: {error}"
+        );
+    };
+    for separator in [
+        "\t", "\r", "\r\n", "\u{2028}", "\u{2029}", "\u{202e}", "\u{200b}",
+    ] {
+        refused(None, separator);
+    }
+    for format in ["date", "date_time", "email", "uri"] {
+        for separator in ["\n", "\r", "\r\n"] {
+            refused(Some(format), separator);
+        }
+    }
+}
+
 /// Why: the user answers after a supervisor restart exactly what they were
 /// asked before it (R-AE47K), so nothing about a waiting form may change on
 /// the way through a checkpoint, and no viewer is sent a name or value that

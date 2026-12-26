@@ -587,6 +587,10 @@ cited rule; nothing here is a current rule.
 - 2026-12-25 (R-PS4ZX): the text part that says a diff was cut (R-BGGMT) stays out of the count of parts, so that a call
   with the full 64 keeps them all and the count of parts left out names only the call's own. Source: triage outcome
   `cut-diff-shows-untouched-lines-changed.md`, plan `direct-transcript-reads-right`.
+- 2026-12-26 (R-FW5K0): the maintainer confirmed that ordinary line breaks belong in suggested answers where the
+  multi-line box shows them. Count an incoming CRLF as one LF before checking length and saving the suggestion. Refuse
+  any carriage return on restore. The other hidden characters and line breaks in formatted fields still decline the
+  form. See plan `form-multiline-defaults`.
 
 ## Stops that name their target
 
