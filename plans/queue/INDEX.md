@@ -60,7 +60,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [complete] `hooks-quiet-after-uninstall.md` — Keep Grok and Antigravity hooks quiet when Farhelm is gone.
 - [pending] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
-- [in-flight 2b5637] `startup-duplicate-and-version-recovery.md` — Open the app for a duplicate local host and explain how to recover from incompatible versions without rebooting.
+- [complete] `startup-duplicate-and-version-recovery.md` — Open the app for a duplicate local host and explain how to recover from incompatible versions without rebooting.
 - [complete] `mac-moved-app-and-retry-schedule.md` — Warn when a moved Mac app cannot update and keep retrying busy installs every minute through clock changes.
 - [complete] `mac-release-test-evidence.md` — Check Mac update and relaunch evidence, judge zoom consistently and show which component timed out.
 - [in-flight 75a528] `recipe-delete-keeps-snapshots.md` — Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
