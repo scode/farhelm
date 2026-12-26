@@ -1257,10 +1257,6 @@ consequences.
   subtracting JSON envelope headroom, so control-character-heavy events of those kinds exceed `MAX_EVENT_BYTES` and drop
   on checkpoint restore (reply text was fixed).
 
-- [`trailing-hosts-terminal-split-leaves-stale-path-citations.md`](trailing-hosts-terminal-split-leaves-stale-path-citations.md)
-  — Spec text: five spec citations (plus `agent-host/CONTRACT.md:188`) still name `hosts/CONTRACT.md` for a rule moved
-  into `hosts/terminal` in `#5461`.
-
 - [`trailing-model-enter-empty-leaves-stale-row-error.md`](trailing-model-enter-empty-leaves-stale-row-error.md) —
   Pressing Enter on an empty model field after #5504's stale-row refusal closes the list while leaving STALE_ROW stuck
   under the field.
@@ -1283,11 +1279,6 @@ consequences.
   — The conversation-tracking hint and its switch don't say that setup helps only sessions started afterwards, and the
   hint's × says it hides the hint "for this session", though it returns once Farhelm is reopened (what is left of a
   finding fixed otherwise).
-
-- [`trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md`](trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md) — Spec
-  text: `#5732` rewrote `R-9A5TQ` (`service/core/host_launch/CONTRACT.md:148-152,516-528`) to narrow direct-agent
-  deleted-row cleanup to match code without a recorded decision and cited `R-BQ832` for an exemption `R-BQ832` does not
-  state.
 
 - [`trailing-gui-hand-writes-build-snapshot-json.md`](trailing-gui-hand-writes-build-snapshot-json.md) — `build_command`
   (`settings/recipes/build.rs:48`) hand-writes `serde_json::json!({ "only_missing": true })` instead of serializing

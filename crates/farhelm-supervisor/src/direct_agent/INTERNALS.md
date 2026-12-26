@@ -82,9 +82,9 @@ runtime does not rely on the host answering two `Info`s around a `Read`.
 
 Before the `Read`, the runtime pins the host's child: it reads the child's process between two `Info`s that both say the
 child runs, and holds that identity as the root Stop, Restart and Delete sweep from
-(`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK). A host that says its child runs while the child cannot be
-read is not adopted: the connection is given up and retried, the link unavailable meanwhile, as a terminal host's
-adoption refuses one.
+(`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`, R-KQHJK). A host that says its child runs while the child
+cannot be read is not adopted: the connection is given up and retried, the link unavailable meanwhile, as a terminal
+host's adoption refuses one.
 
 For a permanent checkpoint failure, keep the identity derived from that tag (R-JGQCF). A reconnect that retains an
 earlier core can use the identity only if both agree. A transient loss, a refused tag or a missing checkpoint supplies
@@ -335,14 +335,14 @@ while that run is still in the conversation decided on, and the one read at the 
 
 The settled launches' scopes are then swept with the old agent's, while their hosts still run. That sweep roots at the
 agent's child as the replaced runtime pinned it, read once the earlier hosts are settled and the runtime is closed, and
-at the settled hosts' children (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK). When the process table
-cannot be read for the runtime's pin, or the sweep cannot be confirmed, the Restart is refused and the previous runtime
-reopened, since the old agent's tree could not be confirmed stopped (`CONTRACT/process-cleanup.md`, R-A2RY0, R-TMNM3);
-the settled hosts and their records are left for the next Restart or Delete, which pins their children again. Only once
-the sweep is confirmed is each settled host shut down over its kept connection, and its record, like a gone launch's,
-removed, except the host read above when it held a transcript or waiting prompts: it ends, and its record goes, only
-once the new host is published, so a failed start leaves it for the next Restart. Its end not being confirmed then is
-logged and leaves both to the next Restart or Delete
+at the settled hosts' children (`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`, R-KQHJK). When the process
+table cannot be read for the runtime's pin, or the sweep cannot be confirmed, the Restart is refused and the previous
+runtime reopened, since the old agent's tree could not be confirmed stopped (`CONTRACT/process-cleanup.md`, R-A2RY0,
+R-TMNM3); the settled hosts and their records are left for the next Restart or Delete, which pins their children again.
+Only once the sweep is confirmed is each settled host shut down over its kept connection, and its record, like a gone
+launch's, removed, except the host read above when it held a transcript or waiting prompts: it ends, and its record
+goes, only once the new host is published, so a failed start leaves it for the next Restart. Its end not being confirmed
+then is logged and leaves both to the next Restart or Delete
 (`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`, R-5S878). For the others, a host whose end is
 not confirmed counts as ended once a fresh look finds it gone, as Delete counts it, and otherwise refuses the Restart
 after the old agent's processes were stopped, its record kept, saying to try again. Delete ends a launch's own host the
@@ -427,9 +427,9 @@ processes with its grace, then the outcome (R-W1MDY). The host stays, holding th
 
 Stop's sweep is also rooted at the agent host's child the runtime pinned when it adopted the host, re-checked against
 the process table, whether the agent still runs or only that child outlived a dead host
-(`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK). Delete's sweep adds that child and the children of the
-other verified agent hosts, pinned over their checked connections. A Stop or Delete that cannot read whether the pinned
-child still runs refuses before signalling anything.
+(`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`, R-KQHJK). Delete's sweep adds that child and the children
+of the other verified agent hosts, pinned over their checked connections. A Stop or Delete that cannot read whether the
+pinned child still runs refuses before signalling anything.
 
 Delete checks every recorded run before teardown without displacing the active runtime. Preflight uses the active
 runtime for the host it holds. Keep each other verified agent-host connection for shutdown so Delete cannot act on a

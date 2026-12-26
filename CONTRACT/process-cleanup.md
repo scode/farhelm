@@ -246,8 +246,8 @@ Unscoped covers macOS and, on Linux, a launch or tab that an earlier release sta
 to contain a detached descendant there. A server that stays in the foreground under the agent remains in the terminal's
 process tree and is still reaped. The same limit applies to a terminal tab's processes when the tab is closed, reaped or
 deleted. A directly integrated agent has no terminal; its agent host's child plays that part, and its tree is reached
-from that child as the supervisor pinned it (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK), with or
-without markers. A host never read to pin its child gives no root, so then only markers reach the tree. Processes of
+from that child as the supervisor pinned it (`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`, R-KQHJK), with
+or without markers. A host never read to pin its child gives no root, so then only markers reach the tree. Processes of
 other users in that tree, such as a program started through `sudo`, are followed too, where the host lets Farhelm see
 them (R-TMNM3). Farhelm may not be able to end them. One that still runs makes the operation fail (R-A2RY0), for Delete
 only if it also survives the end of its terminal, and the user ends it on the host. A later attempt no longer finds one

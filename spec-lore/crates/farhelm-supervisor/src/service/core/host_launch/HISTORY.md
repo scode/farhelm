@@ -35,6 +35,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   records of launches later than the row's, which only a restored older database leaves, are asked first. A keyed retry
   still uses only the row's own; source: triage outcome `restart-stops-hidden-working-agent-unasked.md` ("Recognize the
   newer running agent at startup"), plan `restored-backup-keeps-newer-work`.
+- 2026-12-24 (R-9A5TQ): the rule now states what a directly integrated agent's Restart leaves behind when its row is
+  deleted meanwhile, and why that is accepted. On 2026-12-19 #5732 had limited two parts to terminals without recording
+  a reason: the cleanup at confirmation, and the obligation when the host or launcher is uncertain. It cited R-BQ832,
+  which gives none; source: triage outcome `trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md`, plan
+  `rules-reach-their-code`.
 
 ## Earlier behavior
 

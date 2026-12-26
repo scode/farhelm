@@ -583,24 +583,6 @@
   fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## trailing-hosts-terminal-split-leaves-stale-path-citations.md
-
-- Outcome: `fix spec`
-- Assessment: Six places in Farhelm's written rules send the reader to a file that no longer holds the rule they
-  mention. A maintainer has to look the rule up by its number instead. Nothing in the app is affected. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-KQHJK is in hosts/terminal/CONTRACT.md:342 and
-  R-4TBST in hosts/terminal/INTERNALS.md:94. Still naming the old files: CONTRACT/process-cleanup.md:240,
-  direct_agent/INTERNALS.md:84, 319 and 385, hosts/terminal/INTERNALS.md:99 and service/sweep/INTERNALS.md:99. Other
-  mentions of hosts/CONTRACT.md are right: R-K6QFQ and R-SCC4F still live there, and agent-host/CONTRACT.md:188 is about
-  verified signalling. Bucket: `other`. other is right.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-VWAAM, R-KMFRF, R-BQ832, R-BYFGV, R-4TBST, R-E9QT5.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
-  six paths. No code change.
-- Execution: planned in `plans/queue/rules-reach-their-code.md`
-
 ## trailing-model-enter-empty-leaves-stale-row-error.md
 
 - Outcome: `fix code`
@@ -675,29 +657,6 @@
 - Completion criteria: Show the menu hint only when a row is highlighted, and otherwise only 'Esc closes'; one test.
   About 15 lines, tests included.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
-
-## trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md
-
-- Outcome: `fix spec`
-- Assessment: Nothing goes wrong for you that anyone has shown. A rule about cleaning up after a failed restart was
-  quietly narrowed in a change labelled as tests, and it points at another rule for the reason, which doesn't give it. A
-  reader would believe the exception had been decided when it may not have been. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. Commit 78cc81656 (#5732, 2026-12-19, typed `test:` with an empty
-  body) rewrote R-9A5TQ (crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md, about 148 and 516-528) to
-  cover terminal restarts only, citing R-BQ832. R-BQ832 says only that a failed Restart records no pending cleanup while
-  the session exists and that its launch record stays. In service/core/direct_agents.rs (about 3800-3905), a direct
-  agent's restart leaves its scope for later only if the sweep fails, and the branch for a confirmed ended host only
-  logs a warning. Not verified: That the session row can't disappear during such a restart (deletes wait on the same
-  lock) is the reviewer's claim; I did not enumerate every path. Why the rule was narrowed isn't recorded. Bucket:
-  `other`. `other` is right: rule text, with no known effect.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-9A5TQ.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Drop the
-  citation and state in R-9A5TQ itself why direct agents are exempt. The other shape is to make the direct agents' code
-  follow the original rule (60 lines or more). No code change.
-- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-gui-hand-writes-build-snapshot-json.md
 
