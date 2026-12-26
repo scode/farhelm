@@ -76,7 +76,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-8GH0R: After every in-process test step exactly one drawn element holds focus; while a layer that keeps Tab inside
   it is open (R-XBPQ5) it is in the topmost such layer, a layer opened above it, or an agent approval card.
 - R-C6Q1P: With nothing else focused, focus rests on the home the product names (Welcome's Start a session over an empty
-  fleet) or on the unavailable card, and on the window root only when none is on screen.
+  fleet), on the unavailable card, or on the text of the Open-Source Notices window, and on the window root only when
+  none is on screen.
 - R-QA2VK: The focus ring and focus help show only while the latest press in the window was a key.
 - R-HS3P1: A menu item the pointer highlights after keyboard use keeps the ring but shows pointer help.
 
@@ -324,12 +325,14 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::the_invariant_catches_focus_on_a
 Beyond R-S0XCJ (focus goes home when nothing holds it): when nothing else holds focus it rests on the home the product's
 keyboard focus rules name (the selected session's terminal or direct-agent surface, a stopped session's card, and
 Welcome's Start a session with no terminal on screen and an empty fleet, R-R9CNH), or on the unavailable card while it
-shows in the open session's terminal area, and on the window's root view only when none of those is on screen.
+shows in the open session's terminal area. In the Open-Source Notices window (R-NHE74) it rests on the notices' text, so
+the scroll keys work as soon as the window opens. It rests on a window's root view only when none of those is on screen.
 
 Why: so a key press always reaches Farhelm's own key bindings rather than GPUI Kit's.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_goes_home_when_nothing_holds_it_and_never_takes_it_from_a_control
+test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_goes_home_when_nothing_holds_it_and_never_takes_it_from_a_control,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_notices_scroll_from_the_keyboard_as_soon_as_they_open
 
 ### R-QA2VK: The ring follows the latest press
 

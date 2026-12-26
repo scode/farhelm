@@ -75,7 +75,7 @@ const NOTICES_HEIGHT: f32 = 340.;
 /// cropped in height: the text in the terminal face, wrapped at the window's column. On Linux it has the window's own
 /// title bar above, as under a compositor that draws none, in the ordinary state the window opens in; on macOS the
 /// system draws the title bar, so the scene has none.
-pub(super) fn notices_window(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn notices_window(_: &SceneState, window: &mut Window, cx: &mut App) -> AnyElement {
     use crate::desktop::{licenses, linux_title_bar};
     let lines: Rc<[gpui::SharedString]> = licenses::wrap(NOTICES_FIXTURE)
         .into_iter()
@@ -90,10 +90,14 @@ pub(super) fn notices_window(_: &SceneState, _: &mut Window, cx: &mut App) -> An
             cx,
         )
     });
+    // One still picture of the top of the text, so handles made for this frame alone will do.
+    let focus = cx.focus_handle().tab_stop(true);
+    let scroll = gpui::UniformListScrollHandle::new();
+    let content = licenses::content(&lines, bar, &focus, &scroll, window, cx);
     div()
         .w(licenses::opening_width())
         .h(px(NOTICES_HEIGHT))
-        .child(licenses::content(&lines, bar, cx))
+        .child(content)
         .into_any_element()
 }
 

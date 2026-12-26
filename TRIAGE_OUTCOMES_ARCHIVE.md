@@ -82370,3 +82370,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xrttprmy`, bookmark
   `plan/screen-readers-reach-controls/07-notification-lists-scroll`,
   [#6657](https://github.com/scode/farhelm/pull/6657/changes).
+
+## notices-window-not-keyboard-scrollable.md
+
+- Outcome: `fix code`
+- Assessment: You open Open-Source Notices without using a mouse. You see the first screen of a very long text, and no
+  key scrolls it any further. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  desktop/licenses.rs `content` draws a plain list in a region with a name and a role but no focus, tab stop, scroll
+  state or key handling, and `NoticesView` adds none. The app has a shared scroll stop for this (components/mod.rs:713
+  `scroll_stop`). R-NHE74, the window's own rule, states no exception, and R-W4PPP's exceptions don't include it. Not
+  verified: Not run. Whether the shared scroll stop works with this kind of list as it is, or needs a small adapter.
+  Bucket: `other`. `other` is right; the window is rarely opened and the same text can be printed from the command line.
+  What settles it: R-W4PPP (CONTRACT/keyboard-focus.md): "Every scrollable region can be reached and scrolled by
+  keyboard alone on every platform the desktop app ships on". R-A06TZ: "A scrollable region whose content holds nothing
+  focusable gets its own tab stop with an accessible name." R-R42A3: where the UI differs, it is "a known drift to fix
+  toward the rule, never a reason to change the rule."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Give the list the app's shared scroll stop, focused when the window opens, with a test that Page
+  Down and End move the text. About 60 lines, tests included. Size gate: if the diff goes over about 100 lines (code,
+  tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and
+  brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `tsvmlnov`, bookmark
+  `plan/screen-readers-reach-controls/08-notices-window-scrolls`,
+  [#6658](https://github.com/scode/farhelm/pull/6658/changes).

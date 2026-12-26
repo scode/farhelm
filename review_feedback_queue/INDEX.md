@@ -1409,9 +1409,8 @@ consequences.
   `the_cards_words_name_the_cause_the_remedy_and_the_evidence` (`session_pane/unavailable_tests.rs:914`) claims every
   cause but skips five host states and three evidence lines.
 
-- [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — The Open-Source Notices
-  window (`desktop/licenses.rs:243`) has no tab stop or scroll keys, so a keyboard user sees about 35 of its 16,600
-  lines (`R-W4PPP`, `R-A06TZ`, `R-KNSJK`).
+- [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — On a Mac, Escape and Cmd+W
+  do nothing in the Open-Source Notices window, and Cmd+Q quits all of Farhelm (`R-W8J6F`).
 
 - [`wheel-dead-on-disconnected-terminal.md`](wheel-dead-on-disconnected-terminal.md) — `AttachedTerminal::press`
   (`terminal/attached.rs`) gives a drag to a program that can't hear it when the program had mouse reporting on and the
