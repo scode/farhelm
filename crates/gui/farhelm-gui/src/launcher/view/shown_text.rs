@@ -1,8 +1,7 @@
 //! How the launcher's text fields show a value holding characters that change how text reads (a direction override, a
 //! zero-width space, a selector outside an emoji; [`farhelm_proto::text::shown_chars`]): with each such character
-//! spelled `<U+XXXX>`. The wrapper prefix, initial prompt, Custom flags, command line, resume command, folder, and the
-//! session name that Clone and Replace with copy go through here. The closed model field's display does the same
-//! (`model_field`).
+//! spelled `<U+XXXX>`. The wrapper prefix, initial prompt, Custom flags, command line, resume command, folder, session
+//! name and conversation selector go through here. The closed model field's display does the same (`model_field`).
 //!
 //! Why: these values often come from somewhere other than the user's typing (a session's stored launch, which may
 //! have come from another host or an agent, a host's launch history, a remembered prefix, a template), and a field
@@ -10,7 +9,7 @@
 //! value is sent byte for byte; only the field shows the spelling, set by the launcher (`sync_fields`), which raises no
 //! edit. Ported from the old launcher at reference commit `24bc0580`. One rule per field (`Input::spelling`) decides
 //! both how it shows its value and how an edit is read back, so no field can decode an edit and then show the result
-//! raw. Here's the TLDR of the three kinds:
+//! raw. A field with a hidden character can be read-only or editable.
 //!
 //! - **Read-only, with a Clear button**: the wrapper prefix in any mode, judged on whatever the field holds, typed text
 //!   included; an initial prompt that was loaded and not edited since (R-C4JRZ), judged without its newlines and tabs,
@@ -19,15 +18,13 @@
 //!   command leaves the field editable, as the old field stayed after its first edit.
 //! - **Editable and spelled out** while the value holds a hidden character: Custom flags and the folder in every mode
 //!   (Replace with and Restart with hold their folder and draw it as text), the command line and resume command (Restart
-//!   with's once cleared), an initial prompt the user has edited, without its newlines and tabs (R-C4JRZ), and the
-//!   session name of Clone, a managed Clone's numbered name included, and of Replace with.
+//!   with's once cleared), an initial prompt the user has edited, without its newlines and tabs (R-C4JRZ), the session
+//!   name (a managed Clone's numbered name included) and the conversation ID or session file.
 //!   An edit turns each complete spelling back into its character before the draft sees it, so typing beside a spelling
 //!   never turns it into literal text (in a command, its `<` and `>` would be Bash redirections). A spelling the user
 //!   types by hand stands for the same character, and so does one that stood as text in a loaded value, once its field
-//!   is edited (R-YQCPT).
-//! - **Raw**, shown and taken as typed: the conversation id, and New's session name (Restart with draws no name field).
-//!   A template can still set a hidden character in that name unseen: any, if it was saved before R-MHSFN's check, and
-//!   otherwise one that the check allows, such as a variation selector.
+//!   is edited (R-YQCPT). That means typing `<U+200B>` into the conversation field gives the validator a zero-width
+//!   space, which it refuses even though the spelling on screen is all ASCII (R-Q5V18).
 //!
 //! `components::spelling`, which the template editor shares, writes and reads the editable spelling. A read-only one is
 //! the app's full host-text spelling ([`farhelm_proto::text::escaped`]), which also marks a literal `<U+`, since it is
@@ -102,14 +99,6 @@ fn shown(raw: &str, multiline: bool, lock: bool) -> FieldText {
     }
 }
 
-/// `raw` shown as typed: neither spelled out nor read-only.
-fn as_typed(raw: &str) -> FieldText {
-    FieldText {
-        text: raw.to_owned(),
-        read_only: false,
-    }
-}
-
 /// A value shown but never edited in place (the closed model field): spelled out in full while it holds a hidden
 /// character.
 pub(super) fn display(raw: &str) -> String {
@@ -125,7 +114,6 @@ pub(super) fn display(raw: &str) -> String {
 ///
 /// `multiline` leaves newlines and tabs alone, for the prompt.
 enum Spelling {
-    Raw,
     Editable { multiline: bool },
     Lock { multiline: bool },
 }
@@ -134,10 +122,9 @@ impl Input {
     /// Keep the display, edit decoding and resync on the same field policy.
     fn spelling(self, draft: &LaunchDraft, opened: &Opened) -> Spelling {
         match self {
-            Self::Name if matches!(draft.mode, Mode::Clone { .. } | Mode::ReplaceWith { .. }) => {
+            Self::Name | Self::Conversation | Self::Folder | Self::Flags => {
                 Spelling::Editable { multiline: false }
             }
-            Self::Folder | Self::Flags => Spelling::Editable { multiline: false },
             Self::Command if opened.command.as_deref() == Some(&draft.command.command) => {
                 Spelling::Lock { multiline: false }
             }
@@ -150,7 +137,6 @@ impl Input {
                 Spelling::Editable { multiline: true }
             }
             Self::Prompt => Spelling::Lock { multiline: true },
-            Self::Name | Self::Conversation => Spelling::Raw,
         }
     }
 
@@ -171,13 +157,12 @@ impl Input {
             Self::Resume => &draft.command.resume,
         };
         match self.spelling(draft, opened) {
-            Spelling::Raw => as_typed(raw),
             Spelling::Editable { multiline } => shown(raw, multiline, false),
             Spelling::Lock { multiline } => shown(raw, multiline, true),
         }
     }
 
-    /// Interpret a user edit without changing raw fields or reinterpreting values loaded directly into the draft.
+    /// Only an edit reads spellings back. A value loaded directly into the draft keeps its original bytes.
     ///
     /// The prompt is asked for by name: this runs before the edit is recorded, so its first edit still finds the policy
     /// of a loaded prompt.
@@ -200,11 +185,6 @@ impl Input {
         if let Spelling::Editable { multiline } = self.spelling(draft, opened) {
             field.respell_text(|text| respelled(text, multiline), window, cx);
         }
-    }
-
-    /// An edit can introduce a hidden character or complete a spelling. Resync any field whose policy can show one.
-    pub(super) fn shown_through_text_rules(self, draft: &LaunchDraft, opened: &Opened) -> bool {
-        !matches!(self.spelling(draft, opened), Spelling::Raw)
     }
 }
 

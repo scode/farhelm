@@ -2135,6 +2135,125 @@ fn a_checkout_reveals_the_folded_conversation_it_refuses(cx: &mut TestAppContext
     assert!(!drawn(cx, "launcher-conversation-row"));
 }
 
+/// The ASCII refusal is hard to act on if the offending character is invisible. Each launcher must show it in the
+/// editable selector, session files included, and accept the remaining text once the user deletes the spelling.
+#[gpui::test]
+fn a_hidden_character_in_a_conversation_is_visible_and_removable(cx: &mut TestAppContext) {
+    use super::draft_tests::{agent_launch, selection, session};
+
+    let mut new = LaunchDraft::new(Some(1), "~".into(), None);
+    new.choose_harness(LaunchHarness::Codex, None, None);
+    let mut source = session(codex(None, None, None));
+    source.restart_offer = RestartOffer::default();
+    let file = session(agent_launch(selection(LaunchHarness::Pi), true));
+    for (start, noun) in [
+        (new, "Conversation ID"),
+        (LaunchDraft::clone_of(&file, Some(1)), "Session file path"),
+        (
+            LaunchDraft::replace_with("a", &source, Some(1)),
+            "Conversation ID",
+        ),
+        (
+            LaunchDraft::restart_with("a", &source, Some(1)).unwrap(),
+            "Conversation ID",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let required = start.requires_conversation();
+        let (_helm, cx) = launcher_on(&mut app, start);
+        if !required {
+            click_in_body(cx, "launcher-more-options");
+        }
+        click_in_body(cx, "launcher-conversation");
+        assert!(focused(cx, Field::Conversation));
+        paste(cx, "a\u{200b}");
+        let shown = |cx: &mut VisualTestContext| {
+            read(cx, |launcher, _, cx| {
+                launcher.conversation.text(cx).to_string()
+            })
+        };
+        assert_eq!(shown(cx), "a<U+200B>");
+        assert_eq!(draft(cx).conversation, "a\u{200b}");
+        assert_eq!(
+            name_of(cx, "launcher-conversation-error"),
+            Some(format!(
+                "{noun} may contain only printable ASCII characters, without spaces, quotes or backslashes"
+            ))
+        );
+        assert!(focused(cx, Field::Conversation));
+        keys(cx, "home right shift-end backspace");
+        assert_eq!(shown(cx), "a");
+        assert_eq!(draft(cx).active_conversation(), Some("a"));
+        assert!(!has_node(cx, "launcher-conversation-error"));
+    }
+}
+
+/// A name that looks nonempty in the field can be all whitespace after decoding. New must send the exact value
+/// so the title check can refuse a tab or newline. A Unicode line separator is also spelled out but passes that check.
+#[gpui::test]
+fn spelled_out_whitespace_reaches_the_title_check(cx: &mut TestAppContext) {
+    use super::launch_tests::creates;
+    use farhelm_proto::text::check_session_title_printable;
+
+    for (typed, raw) in [
+        ("<U+0009>", "\t"),
+        (" <U+000A> ", " \n "),
+        ("<U+2028>", "\u{2028}"),
+    ] {
+        let mut app = cx.new_app();
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        start.choose_harness(LaunchHarness::Codex, None, None);
+        let (mut helm, cx) = launcher_on(&mut app, start);
+        assert!(creates(&mut helm, cx).is_empty());
+        click_in_body(cx, "launcher-name");
+        assert!(shown_name_focus_and_selection(cx).0);
+        cx.simulate_input(typed);
+        settle(cx);
+        assert_eq!(draft(cx).name.value(), raw);
+        test_support::click(cx, "launcher-launch");
+        let sent = creates(&mut helm, cx);
+        let [create] = &sent[..] else {
+            panic!("expected one create, got {sent:?}")
+        };
+        let title = create.body.as_ref().unwrap()["title"].as_str().unwrap();
+        assert_eq!(title, raw);
+        // The fake helm has no supervisor. Apply the supervisor's shared check to the actual request.
+        if raw == "\u{2028}" {
+            assert_eq!(check_session_title_printable(title), Ok(()));
+        } else {
+            let refusal = check_session_title_printable(title).unwrap_err();
+            helm.reply(create.id, 400, Some(serde_json::json!(refusal)));
+            settle(cx);
+            assert_eq!(shown_refusal(cx), Some(format!("Not launched. {refusal}")));
+        }
+    }
+}
+
+/// The literal code would pass the ASCII check. Enter must validate the character the draft read back instead,
+/// showing the same refusal as a paste of the character and sending no create (R-YQCPT).
+#[gpui::test]
+fn a_typed_conversation_spelling_is_refused_before_launch(cx: &mut TestAppContext) {
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    start.choose_harness(LaunchHarness::Codex, None, None);
+    let (mut helm, cx) = launcher_on(cx, start);
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    click_in_body(cx, "launcher-more-options");
+    click_in_body(cx, "launcher-conversation");
+    assert!(focused(cx, Field::Conversation));
+    cx.simulate_input("<U+200B>");
+    settle(cx);
+    assert_eq!(draft(cx).conversation, "\u{200b}");
+    assert!(focused(cx, Field::Conversation));
+    keys(cx, "enter");
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(
+            "Not launched. Conversation ID may contain only printable ASCII characters, without spaces, quotes or backslashes"
+        )
+    );
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+}
+
 /// A restart with no captured conversation always exposes its selector, even once there is a usable value to send.
 #[gpui::test]
 fn a_required_conversation_cannot_be_folded(cx: &mut TestAppContext) {
@@ -3741,7 +3860,7 @@ fn agent_launch_text_holding_invisible_characters_shows_escaped(cx: &mut TestApp
 }
 
 /// Paste `text` into the focused field, as this app's own copy.
-fn paste(cx: &mut VisualTestContext, text: &str) {
+pub(super) fn paste(cx: &mut VisualTestContext, text: &str) {
     cx.update(|window, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
         window.dispatch_action(EditCommand::Paste.action(), cx);

@@ -566,6 +566,57 @@ fn new_spells_out_the_hidden_characters_of_its_folder(cx: &mut TestAppContext) {
     }
 }
 
+/// A template can save a variation selector outside an emoji (R-MHSFN), so New has to show it. An untouched name
+/// goes out byte for byte, including a literal code. Editing beside it reads that code back and spells out a pasted
+/// direction override too.
+#[gpui::test]
+fn new_spells_out_a_template_name_and_a_paste_but_launches_raw(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::{Collection, KeyedEntry};
+
+    let original = "work\u{fe0f}<U+200B>";
+    for edit in [false, true] {
+        let mut app = cx.new_app();
+        let templates = CollectionState {
+            collection: Collection::Templates,
+            meta: test_support::meta(&["named"]),
+            entries: vec![KeyedEntry {
+                key: "named".into(),
+                value: json!({"name": "named", "fields": {"agent": "codex", "name": original}}),
+            }],
+        };
+        let (mut helm, cx) = super::search_view_tests::launcher_with_these_templates(
+            &mut app,
+            templates,
+            LaunchDraft::new(Some(1), "~".into(), None),
+        );
+        assert!(creates(&mut helm, cx).is_empty());
+        test_support::click(cx, "launcher-template-named");
+        settle(cx);
+        let shown = |cx: &mut VisualTestContext| {
+            read(cx, |launcher, _, cx| launcher.name.text(cx).to_string())
+        };
+        assert_eq!(draft(cx).name.value(), original, "the template applied");
+        assert_eq!(shown(cx), "work<U+FE0F><U+200B>");
+        let expected = if edit {
+            click_in_body(cx, "launcher-name");
+            assert!(super::view_tests::shown_name_focus_and_selection(cx).0);
+            test_support::keys(cx, "end");
+            super::view_tests::paste(cx, "\u{202e}x");
+            assert_eq!(shown(cx), "work<U+FE0F><U+200B><U+202E>x");
+            "work\u{fe0f}\u{200b}\u{202e}x"
+        } else {
+            original
+        };
+        assert_eq!(draft(cx).name.value(), expected);
+        test_support::click(cx, "launcher-launch");
+        let sent = creates(&mut helm, cx);
+        let [create] = &sent[..] else {
+            panic!("one create was expected, got {sent:?}")
+        };
+        assert_eq!(create.body.as_ref().unwrap()["title"], json!(expected));
+    }
+}
+
 /// The managed-checkout name is calculated from the copied title. Its automatic suffix must keep the title's
 /// spelling through draws. Editing the numbered suggestion makes it an exact name with the same hidden characters.
 #[gpui::test]
