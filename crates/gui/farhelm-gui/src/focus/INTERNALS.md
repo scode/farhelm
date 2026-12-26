@@ -17,9 +17,9 @@ guards around closing layers, how the keystroke interceptor orders its work, and
   control.
 - R-X3YRT: Key presses count toward "the user moved on" before any binding runs, and keys an input method takes count
   when the platform reports them.
-- R-B6QNX: After Escape closes the last dialog or menu (including slash menus, excluding link displays), cancels
-  dictation or leaves a card with no focus-taking layer open, swallow Escape for 500 ms inclusive. A fresh press can
-  dismiss any still-open or new focus-taking layer.
+- R-B6QNX: For 500 ms guard Escape after it closes the last menu or dialog, cancels dictation or leaves a card with no
+  focus-taking layer open, and plain session Escape/Enter after opted-in auto-close. Holds stay caught longer. Other
+  fresh keys, IME text or clicks end it. Focus-taking layers get fresh presses at once.
 - R-TJPYT: A held key counts only where it was first pressed: once focus has moved, its repeats do nothing until a fresh
   press or a click, except for keys that walk through controls and shortcuts that repeat across tabs (detail).
 - R-WDPFA: A key press is recorded before anything acts on it.
@@ -81,8 +81,7 @@ enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_p
 An element that takes focus when pressed takes it only from a press that did not move focus into it, because GPUI hands
 the press to the controls under the pointer first: a click into a dialog's text field is the field's, not a click on the
 dialog's empty space. Where focus went tells them apart, not a prevented default (GPUI's usual signal), because the
-coordinator prevents the default on every control to keep GPUI from focusing it, including a macOS button a click leaves
-unfocused.
+coordinator prevents the default on every control to keep GPUI from focusing it.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_click_into_a_dialogs_text_field_leaves_the_field_focused
 
@@ -103,10 +102,10 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_press_on_the_p
 
 ### R-MC09V: Tab reach per platform
 
-Beyond R-HHRNV (on macOS, button-only regions need no extra tab stop): which controls Tab reaches follows the platform.
-On macOS it follows the system's Keyboard navigation setting, which the desktop binary reads and the coordinator asks on
-every Tab and Shift+Tab press, so a change applies at once: off (the default), Tab reaches text fields and pop-ups only
-and Option-Tab reaches every control; on, Tab reaches every control. On Linux, Tab reaches every control.
+Beyond R-HHRNV (on macOS, button-only regions need no extra tab stop): on macOS Tab follows the system's Keyboard
+navigation setting, which the desktop binary reads and the coordinator asks on every Tab and Shift+Tab press, so a
+change applies at once: off (the default), Tab reaches text fields and pop-ups only and Option-Tab reaches every
+control; on, Tab reaches every control. On Linux, Tab reaches every control.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::the_tab_setting_is_read_on_every_press,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_control_is_reached_and_option_tab_reaches_them
@@ -123,23 +122,31 @@ R-R42A3 lists.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_user_moving_on, review
 
-### R-B6QNX: The after-close Escape guard
+### R-B6QNX: The after-close guard
 
-When Escape cancels active dictation (opening or listening), arm the same guard as when it closes the last dialog or
-menu. A direct agent's slash menu counts as a menu although it takes no focus. After any other layer that takes no
-focus, such as a link display, only the held key is swallowed (R-6V6DF).
+The keystroke interceptor uses one after-close slot (R-REG31). Both intervals include the 500 ms endpoint
+(`CLOSING_REPEAT`). A new focus-taking layer ends either guard for fresh presses.
 
-Leaving an approval card with Escape arms the same guard when no focus-taking layer is open. With one open, only held
-repeats are swallowed.
+After Escape closes the last dialog or menu, cancels dictation (opening or listening) or leaves an approval card with no
+focus-taking layer open, swallow a second tap. A direct agent's slash menu counts despite taking no focus. Other layers
+that take no focus, such as a link display, stop only the held key (R-6V6DF). A fresh Escape can still dismiss a
+focus-taking layer left open, and leaving a card with one open stops only held repeats.
 
-Beyond R-REG31 (the half-second Escape guard): the keystroke interceptor swallows the second tap, and the 500 ms window
-(`CLOSING_REPEAT`) includes its endpoint. A fresh Escape can still dismiss the next layer if one that takes focus stayed
-open or opened in the meantime.
+When a menu closes itself (R-7W585), time from the close. With no focus-taking layer, swallow unmodified Escape and
+Enter headed into a terminal or direct-agent context. Each counts as moving on (R-X3YRT), leaves the guard armed and
+stays caught while held, even past 500 ms. Any other fresh press, input-method text or a click clears the guard. As on
+other closes, also stop repeats of the last key pressed before the close, even walking keys R-TJPYT would let through.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_second_escape_right_after_the_command_menu_stops_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_guards_the_terminal_through_half_a_second,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_guards_a_direct_agent_through_half_a_second,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::other_input_ends_the_auto_close_guard,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_new_layer_ends_auto_close_for_fresh_keys_only,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_stops_a_held_arrow,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_press_caught_after_auto_close_stays_caught_while_held,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next,
@@ -160,8 +167,8 @@ press, a key an input method takes or a click ends the guard.
 Known gap: the check sees only repeats the platform marks as held. Text an input method commits is not among them: it
 arrives without a key-down (R-52JBW) or, for a single ASCII character on Wayland, as a key-down never marked held
 (R-K1HWE), so a held letter can still type after focus has moved. On Wayland an input method's key is known only by its
-text, so composition text or a commit longer than one byte ends this guard, and the after-close Escape guard (R-B6QNX)
-with it, even when it is sent again without a key press (R-R42A3).
+text, so composition text or a commit longer than one byte ends this guard, and the after-close guard (R-B6QNX) with it,
+even when it is sent again without a key press (R-R42A3).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_closed_without_a_key_swallows_only_a_key_still_held,
@@ -183,8 +190,8 @@ The coordinator records a key press (`note_press`) before anything acts on the k
 (its handler runs inside the keystroke interceptor) is therefore taken as closed by that press, which the after-close
 guards (R-B6QNX, R-TJPYT) depend on, as does the record of what held focus when the key went down (R-TJPYT). GPUI shows
 no key release before bindings run, and the focus guards need none: a held repeat is marked as one, and only a fresh
-press follows a release, so the guards need no key release. Voice dictation observes window key-up and
-`ModifiersChangedEvent` separately to distinguish a tap from a hold.
+press follows a release. Voice dictation observes window key-up and `ModifiersChangedEvent` separately to distinguish a
+tap from a hold.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_the_key_capture_closes_is_taken_as_closed_by_that_press
@@ -203,7 +210,7 @@ test:crates/gui/farhelm-gui/src/components/tests/list_row.rs::the_ring_and_help_
 ### R-GWT54: GPUI's flag is banned
 
 Clippy bans GPUI's `Window::last_input_was_keyboard` in the GUI crates, so their code reads the coordinator's flag
-instead. One test reads GPUI's flag, to show that the two differ.
+instead.
 
 enforced_by: lint:crates/gui/clippy.toml::gpui::Window::last_input_was_keyboard, check:scripts/check-gui-lints.py
 
@@ -246,9 +253,9 @@ enforced_by: review
 
 GPUI runs a binding's action on every auto-repeat of a held key. So the keystroke interceptor drops a held repeat before
 any binding matches it whenever the binding GPUI would try first, where focus is, runs a listed (repeat-ignoring) action
-(R-17VXP). The dropped repeat neither runs the action again nor reaches anything behind the binding, a focused
-terminal's program included. The interceptor goes by that binding's action rather than by the chord, so where a deeper
-binding takes the same chord (a text field's, say), its repeats keep coming.
+(R-17VXP). The dropped repeat neither runs the action again nor reaches anything behind the binding. The interceptor
+goes by that binding's action rather than by the chord, so where a deeper binding takes the same chord (a text field's,
+say), its repeats keep coming.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_runs_once_and_again_after_a_release,
@@ -307,8 +314,7 @@ enforced_by: review
 
 ### R-RP3S2: Bindings beat listeners
 
-Beyond R-R3P45: the pass-through table holds `NoAction` bindings in the terminal context, with a test per pass-through
-key.
+Beyond R-R3P45: the pass-through table holds `NoAction` bindings in the terminal context.
 
 Why: key bindings dispatch before capture-phase key listeners, and a binding with no context ranks as the deepest, so a
 binding can swallow a key a terminal needs.
