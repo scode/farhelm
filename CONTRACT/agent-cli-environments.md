@@ -97,6 +97,8 @@ new-environment card.
 - R-J2P84: The command waits for the launch and prints the new session's ID; the launch gets up to thirty minutes and
   approval nine, and a wait that ends while the launch is still running reports an unknown outcome (the launch carries
   on).
+- R-6Y7V6: If an agent's approved new-environment launch fails when the helm no longer has anyone to answer, and cleanup
+  removed the environment, a notice in the rail's notices bell reports it (which endings count, and the gap, in detail).
 
 ## Rules
 
@@ -367,3 +369,21 @@ outcome; the task carries on and the session appears in listings once it exists.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task,
 test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_container_launch_answers_with_the_new_session, review
+
+### R-6Y7V6: A launch that fails with nobody waiting
+
+The helm has nobody to answer once the user deletes or replaces the asking session, the asking host's connection to the
+helm ends, or thirty minutes pass (R-J2P84). R-W070H says what the notice shows. An environment whose cleanup failed
+stays in Hosts with the reason and posts nothing in the bell. Neither does a launch started from the launcher.
+
+Accepted gap: the helm cannot see that the command itself was killed (R-HFCDH), that its wait ran out before the helm's,
+or that the connection ended with the answer already on its way. A failure then appears only in host progress and the
+log. A helm that quits, or a launch task that crashes, during the launch posts nothing either.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::retiring_the_asking_connection_ends_the_wait_for_an_environment_launch,
+test:crates/farhelm-helm/src/agent_requests.rs::a_users_delete_or_replace_ends_the_wait_for_an_environment_launch,
+test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::the_environment_route_answers_202_and_a_refused_launch_ends_its_run,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_launch_task_that_panics_ends_its_run_without_a_result,
+review

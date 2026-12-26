@@ -549,8 +549,9 @@ enforced_by: review
 
 ### R-4WPC7: Failed runs outlive their host
 
-A failed launch's cleanup removes its host, but the run is the only place the reason is published, so host progress
-keeps listing it under the removed host's id. The helm keeps a bounded number of the most recent such runs.
+A failed launch's cleanup removes its host, so host progress keeps listing the run, which holds the reason, under the
+removed host's id. An agent's launch also answers the agent, or reaches the notices bell if nobody was waiting any more
+(R-6Y7V6). The helm keeps a bounded number of the most recent such runs.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::kept_launches_evict_only_ended_runs_and_a_panic_ends_a_kept_copy,

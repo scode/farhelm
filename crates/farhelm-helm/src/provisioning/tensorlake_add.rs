@@ -150,6 +150,9 @@ struct SessionLaunch {
     request: crate::sessions::CreateReq,
     name_kind: Option<farhelm_proto::launcher::TemplateNameKind>,
     result: tokio::sync::oneshot::Sender<anyhow::Result<farhelm_proto::SessionInfo>>,
+    /// The HTTP launcher drops the receiver even on a normal launch.
+    /// Only an agent's dropped receiver means the wait ended early.
+    notify_if_unwaited: bool,
 }
 
 #[cfg(test)]
@@ -465,14 +468,14 @@ impl ProvisioningService {
             .providers()
             .get(place.provider())
             .map_err(|error| refused(error.0))?;
-        let place_pin = match consent {
+        let (place_pin, notify_if_unwaited) = match consent {
             EnvironmentConsent::Confirmed { size, scope } => {
                 if Some(size) != expected.size || scope != expected {
                     return Err(refused(
                         "The recipe's size or setup details changed. Review them before launching.",
                     ));
                 }
-                None
+                (None, false)
             }
             EnvironmentConsent::Unconfirmed => {
                 if place.provider().asks_before_creating() && !provider.skip_authorized().await? {
@@ -480,7 +483,7 @@ impl ProvisioningService {
                         "Confirm the charges before launching.".into(),
                     ));
                 }
-                None
+                (None, false)
             }
             EnvironmentConsent::AgentAllowed { scope, place_pin } => {
                 if scope != expected {
@@ -490,7 +493,7 @@ impl ProvisioningService {
                             .into(),
                     )));
                 }
-                place_pin
+                (place_pin, true)
             }
         };
         anyhow::ensure!(
@@ -611,6 +614,7 @@ impl ProvisioningService {
         self.manager.events().bump();
         let (result, receiver) = tokio::sync::oneshot::channel();
         let launch = SessionLaunch {
+            notify_if_unwaited,
             state,
             run_id: run_id.clone(),
             request,
@@ -653,6 +657,8 @@ impl ProvisioningService {
                     .finish_session_launch(
                         host,
                         place.provider(),
+                        recipe,
+                        place_name,
                         &name,
                         launch,
                         result,
@@ -1341,7 +1347,9 @@ impl ProvisioningService {
     /// failed with the "Not launched." reason. A failure whose cleanup removed
     /// the host publishes on the run's kept copy
     /// ([`super::ProvisioningMemory::ended_launches`]), since the
-    /// host's own entry went with it.
+    /// host's own entry went with it. For an agent's launch that same
+    /// removal leaves no host to draw attention to the failure if the
+    /// waiter has gone. Keep the bare reason for the bell (R-6Y7V6).
     #[allow(
         clippy::too_many_arguments,
         reason = "the owned launch keeps its result, progress position and provisioning hold through confirmed cleanup"
@@ -1350,6 +1358,8 @@ impl ProvisioningService {
         &self,
         host: HostId,
         provider: farhelm_proto::ProviderKind,
+        recipe: String,
+        place_name: Option<String>,
         resource: &str,
         launch: SessionLaunch,
         result: anyhow::Result<()>,
@@ -1383,6 +1393,7 @@ impl ProvisioningService {
             }
             Err(error) => Err(error),
         };
+        let mut notice_reason = None;
         let result = match result {
             Ok(session) => {
                 self.set_step(host, index, StepStatus::Completed, None)
@@ -1422,7 +1433,12 @@ impl ProvisioningService {
                 .await;
                 drop(host_write);
                 let message = match cleanup {
-                    Ok(()) => format!("Not launched. {error:#}"),
+                    Ok(()) => {
+                        let reason = format!("{error:#}");
+                        let message = format!("Not launched. {reason}");
+                        notice_reason = launch.notify_if_unwaited.then_some(reason);
+                        message
+                    }
                     Err(cleanup) => crate::environment::launch_left_behind(
                         provider,
                         resource,
@@ -1445,7 +1461,32 @@ impl ProvisioningService {
                 Err(refused(message))
             }
         };
-        let _ = launch.result.send(result);
+        let unwaited = launch.result.send(result).is_err();
+        if let Some(reason) = notice_reason {
+            // A successful send reaches the helm's waiter even if the CLI
+            // is gone. Keep the reason in the log either way (R-6Y7V6).
+            tracing::warn!(
+                host,
+                run_id = %launch.run_id,
+                reason = %crate::manager::peer_text(&reason),
+                "agent environment launch failed and the environment was removed"
+            );
+            if unwaited
+                && let Err(error) = self
+                    .store
+                    .record_agent_launch_failure(
+                        launch.run_id,
+                        recipe,
+                        provider,
+                        place_name,
+                        reason,
+                        Arc::clone(self.manager.events()),
+                    )
+                    .await
+            {
+                tracing::warn!(host, %error, "could not save the failed agent launch notice");
+            }
+        }
         self.manager.events().bump();
         #[cfg(test)]
         self.hold_at_run_end().await;

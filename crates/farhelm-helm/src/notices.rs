@@ -1,4 +1,4 @@
-//! Shared notices describe persistent conditions, independently of a session.
+//! Shared notices keep conditions and finished events independently of a session.
 //!
 //! A successful forwarded trash read supplies evidence, rather than a new
 //! observer. Stable condition keys retain read state across repeated failures;
@@ -113,22 +113,42 @@ const NEW_ANNOUNCEMENT_SCHEMA: &str = "
     CREATE UNIQUE INDEX notices_app_condition ON notices (kind, condition_key) WHERE host_id IS NULL;
 ";
 
-/// App-wide conditions have one identity per kind and key via the partial
-/// index, since SQLite treats NULLs as distinct in the table constraint.
-/// AUTOINCREMENT keeps a stale panel's IDs from naming later notices.
-///
-/// `agent_blocked` is a retired kind: schema 104 admitted it for `farhelm
-/// agent notify`, and schema 105 moved that report onto the session itself
-/// (`store::session_blocked`) and deleted its rows. The constraint still
-/// admits it because narrowing it means another [`rebuild_notices`], and
-/// nothing writes the kind any more; [`read_notices`] skips any row of it.
-pub(crate) const SCHEMA: &str = "
+/// Schema 104 through 119. Upgrading an older database still needs the
+/// original set of kinds before later migrations can act on its rows.
+const AGENT_BLOCKED_SCHEMA: &str = "
     CREATE TABLE notices (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         host_id INTEGER REFERENCES hosts (id) ON DELETE CASCADE,
         kind TEXT NOT NULL CHECK (
             (kind IN ('stuck_trash', 'host_session_limit', 'late_delete', 'agent_blocked') AND host_id IS NOT NULL)
             OR (kind IN ('fleet_session_limit', 'desktop_login_path_unavailable', 'new_announcement') AND host_id IS NULL)
+        ),
+        condition_key TEXT NOT NULL,
+        raised_at INTEGER NOT NULL,
+        read INTEGER NOT NULL CHECK (read IN (0, 1)),
+        resolved INTEGER NOT NULL CHECK (resolved IN (0, 1)),
+        content TEXT NOT NULL,
+        UNIQUE (host_id, kind, condition_key)
+    ) STRICT;
+    CREATE UNIQUE INDEX notices_app_condition ON notices (kind, condition_key) WHERE host_id IS NULL;
+";
+
+/// App-wide conditions have one identity per kind and key via the partial
+/// index, since SQLite treats NULLs as distinct in the table constraint.
+/// AUTOINCREMENT keeps a stale panel's IDs from naming later notices.
+///
+/// `agent_blocked` is a retired kind: schema 104 admitted it for `farhelm
+/// agent notify`, and schema 105 moved that report onto the session itself
+/// (`store::session_blocked`) and deleted its rows. Admit any leftovers
+/// through the rebuild so [`read_notices`] can keep skipping them.
+pub(crate) const SCHEMA: &str = "
+    CREATE TABLE notices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        host_id INTEGER REFERENCES hosts (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (
+            (kind IN ('stuck_trash', 'host_session_limit', 'late_delete', 'agent_blocked') AND host_id IS NOT NULL)
+            OR (kind IN ('fleet_session_limit', 'desktop_login_path_unavailable', 'new_announcement',
+                         'agent_environment_launch_failed') AND host_id IS NULL)
         ),
         condition_key TEXT NOT NULL,
         raised_at INTEGER NOT NULL,
@@ -183,6 +203,12 @@ pub(crate) fn upgrade_new_announcement_notice(
 /// Schema 104: admit host-scoped notices for agents that say they are blocked, keeping existing notices and their IDs.
 /// The kind is retired since schema 105 (see [`SCHEMA`]); the step stays so older databases reach the current shape.
 pub(crate) fn upgrade_agent_blocked_notice(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    rebuild_notices(tx, AGENT_BLOCKED_SCHEMA)
+}
+
+/// Schema 120 admits app-wide launch failures while preserving IDs still
+/// held by open panels, even for notices cleared before this upgrade.
+pub(crate) fn upgrade_agent_launch_notice(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
     rebuild_notices(tx, SCHEMA)
 }
 
@@ -376,9 +402,9 @@ fn reconcile_condition(
     Ok(true)
 }
 
-/// Bound the text that a failed or unconfirmed late operation saves, which can carry an arbitrarily long message from a
-/// supervisor. Both ends survive, because a failed Replace names its two sessions at the start and says what to do about
-/// them at the end.
+/// A provider or supervisor can return an arbitrarily long failure.
+/// Keep both ends. A failed Replace, for instance, names its two sessions
+/// at the start and says what to do about them at the end.
 fn bounded_late_text(text: &str) -> String {
     /// Kept at each end: ample for two session IDs and the words around them.
     const EDGE: usize = 1000;
@@ -499,6 +525,7 @@ fn record_trash(
             | NoticeContent::FleetSessionLimit
             | NoticeContent::DesktopLoginPathUnavailable
             | NoticeContent::NewAnnouncement
+            | NoticeContent::AgentEnvironmentLaunchFailed { .. }
             | NoticeContent::LateDelete { .. } => None,
         });
         let content = match &entry.stuck {
@@ -638,6 +665,39 @@ fn session_notice_key(
 }
 
 impl HelmStore {
+    /// The environment host is already gone. Key this event by launch so
+    /// retries of the same recipe each have their own read mark (R-PWMJ4).
+    pub(crate) async fn record_agent_launch_failure(
+        &self,
+        run_id: String,
+        recipe: String,
+        provider: farhelm_proto::ProviderKind,
+        place_name: Option<String>,
+        reason: String,
+        events: Arc<manager::FleetEvents>,
+    ) -> anyhow::Result<()> {
+        self.conn()
+            .call("agent launch notice task panicked", move |conn| {
+                let content = serde_json::to_string(&NoticeContent::AgentEnvironmentLaunchFailed {
+                    recipe,
+                    provider,
+                    place_name,
+                    reason: bounded_late_text(&reason),
+                })?;
+                let changed = conn.execute(
+                    "INSERT INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
+                     VALUES (NULL, 'agent_environment_launch_failed', ?1, ?2, 0, 0, ?3)
+                     ON CONFLICT(kind, condition_key) WHERE host_id IS NULL DO NOTHING",
+                    rusqlite::params![run_id, raised_now(), content],
+                )?;
+                if changed != 0 {
+                    events.bump();
+                }
+                Ok(())
+            })
+            .await
+    }
+
     /// Save a finished Delete's cleanup details and return the notice's ID.
     /// A second observation keeps the first ID, text and read state. Wake the
     /// feed after the write so its first read sees the new row. The historical
@@ -790,11 +850,12 @@ pub(crate) async fn marks(
             let tx = conn.transaction()?;
             let changed = {
                 let sql = match body.action {
-                    // A cleanup notice or late problem is an event. Once read, it has no
-                    // active condition to resolve and is available to Clear resolved.
+                    // A finished operation has no active condition left
+                    // to resolve. Reading makes it available to Clear resolved.
                     MarkAction::Read => {
                         "UPDATE notices SET read = 1,
-                        resolved = CASE WHEN kind = 'late_delete' THEN 1 ELSE resolved END
+                        resolved = CASE WHEN kind IN ('late_delete', 'agent_environment_launch_failed')
+                                        THEN 1 ELSE resolved END
                         WHERE id = ?1 AND read = 0"
                     }
                     MarkAction::ClearResolved => {
@@ -1587,6 +1648,128 @@ pub(crate) mod tests {
                 problem: None,
             }
         );
+    }
+
+    /// Use the same recipe and error on every attempt. Only the run ID
+    /// should distinguish these events, even across a read mark.
+    async fn record_failed_agent_launch(store: &HelmStore, run: &str) {
+        store
+            .record_agent_launch_failure(
+                run.into(),
+                "dev".into(),
+                farhelm_proto::ProviderKind::Tensorlake,
+                None,
+                format!("start{}end", "á".repeat(3000)),
+                Arc::new(manager::FleetEvents::default()),
+            )
+            .await
+            .unwrap();
+    }
+
+    /// A removed environment can never resolve its own notice. Reading
+    /// resolves just that attempt and a second observation cannot reopen it.
+    #[farhelm_testtrace::test]
+    async fn failed_agent_launches_resolve_and_clear_by_run() {
+        let h = FleetBuilder::new().await.start().await;
+        record_failed_agent_launch(&h.store, "first").await;
+        let first = h.store.notices().await.unwrap().notices.remove(0);
+        let NoticeContent::AgentEnvironmentLaunchFailed { reason, .. } = &first.content else {
+            panic!("wrong notice: {first:?}");
+        };
+        assert!(
+            reason.starts_with("start") && reason.ends_with("end") && reason.chars().count() < 3000
+        );
+        mark(&h, "clear_resolved", &[first.id]).await;
+        mark(&h, "read", &[first.id]).await;
+        record_failed_agent_launch(&h.store, "first").await;
+        record_failed_agent_launch(&h.store, "second").await;
+        let notices = h.store.notices().await.unwrap().notices;
+        assert_eq!(notices.len(), 2);
+        assert!(
+            notices
+                .iter()
+                .any(|n| n.id == first.id && n.read && n.resolved)
+        );
+        let other = notices.iter().find(|n| n.id != first.id).unwrap();
+        assert!(!other.read && !other.resolved);
+        mark(&h, "clear_resolved", &[first.id, other.id]).await;
+        assert_eq!(
+            h.store.notices().await.unwrap().notices,
+            std::slice::from_ref(other)
+        );
+    }
+
+    /// Schema 119 refuses launch notices. Widening that constraint must
+    /// preserve even retired kinds and the high-water mark of cleared IDs,
+    /// since another panel can still send marks for them.
+    #[farhelm_testtrace::test]
+    async fn agent_launch_migration_keeps_history_and_retired_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("helm.db");
+        let store = HelmStore::open(&path).await.unwrap();
+        let host = rest_harness::local_id(&store).await;
+        {
+            let db = store.connection_for_test();
+            let mut conn = db.lock();
+            conn.execute_batch(&format!(
+                "DROP TABLE notices; {AGENT_BLOCKED_SCHEMA} PRAGMA user_version = 119;"
+            ))
+            .unwrap();
+            let tx = conn.transaction().unwrap();
+            assert!(reconcile_session_limit(&tx, None, true).unwrap());
+            assert!(reconcile_session_limit(&tx, None, false).unwrap());
+            tx.execute(
+                "INSERT INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
+                 VALUES (?1, 'agent_blocked', 's', 0, 0, 0, '{}')", [host],
+            ).unwrap();
+            tx.execute(
+                "UPDATE sqlite_sequence SET seq = 100 WHERE name = 'notices'",
+                [],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        assert!(
+            store
+                .record_agent_launch_failure(
+                    "before".into(),
+                    "dev".into(),
+                    farhelm_proto::ProviderKind::Tensorlake,
+                    None,
+                    "failed".into(),
+                    Arc::new(manager::FleetEvents::default()),
+                )
+                .await
+                .is_err(),
+            "the old schema must reject the new kind"
+        );
+        let old = store.notices().await.unwrap().notices;
+        assert_eq!(old.len(), 1);
+        assert!(old[0].read && old[0].resolved);
+        drop(store);
+
+        let migrated = HelmStore::open(&path).await.unwrap();
+        assert_eq!(migrated.notices().await.unwrap().notices, old);
+        assert_eq!(
+            migrated
+                .connection_for_test()
+                .lock()
+                .query_row(
+                    "SELECT host_id FROM notices WHERE kind = 'agent_blocked'",
+                    [],
+                    |row| row.get::<_, HostId>(0),
+                )
+                .unwrap(),
+            host
+        );
+        record_failed_agent_launch(&migrated, "after").await;
+        let notices = migrated.notices().await.unwrap().notices;
+        assert_eq!(notices.len(), 2);
+        assert!(notices.iter().any(|n| n.id > 100
+            && matches!(
+                n.content,
+                NoticeContent::AgentEnvironmentLaunchFailed { .. }
+            )));
     }
 
     /// Helm schema 104 rebuilt the notices table to admit blocked-agent notices. Users' notices and read marks must

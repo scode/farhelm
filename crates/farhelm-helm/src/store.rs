@@ -381,7 +381,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 119;
+pub(crate) const SCHEMA_VERSION: i64 = 120;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -3894,6 +3894,7 @@ pub struct HelmStore {
 /// - 117: which Tensorlake key reaches each sandbox host, unknown on upgrade. See [`TENSORLAKE_KEY_COLUMN`].
 /// - 118: warnings left by a completed setup or Update, including their dismissal.
 /// - 119: schedule the same one-time check as 115 for ordinary SSH hosts (R-FZTH7).
+/// - 120: admit app-wide notices for failed agent environment launches.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -4250,7 +4251,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 119;",
+              PRAGMA user_version = 120;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -6521,6 +6522,13 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         )
         .context("migrating helm.db to schema version 119")?;
         version = 119;
+    }
+    if version == 119 {
+        crate::notices::upgrade_agent_launch_notice(&tx)
+            .context("adding failed agent launch notices")?;
+        tx.execute_batch("PRAGMA user_version = 120;")
+            .context("migrating helm.db to schema version 120")?;
+        version = 120;
     }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
