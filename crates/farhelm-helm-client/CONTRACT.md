@@ -47,6 +47,9 @@ side of the UI channel is the helm's.
   in order, only to the attachment it is for.
 - R-EKDXV: File uploads and downloads use plain HTTP; a failed transfer is its own visible outcome and the user retries
   it.
+- R-V8FA7: A save into Downloads reports its progress as it runs, and only the helm's `saved` event completes it. A
+  stream that ends early or can't be read is a failed transfer. Dropping the transfer cancels it unless the helm has
+  begun to publish the file (R-ESSR9).
 - R-NBRS5: Neither terminal streams nor file transfers use the UI channel's command path, so a large upload never delays
   a click.
 - R-VBSZ0: A file copy reads into memory at most 10,000,000 bytes, refusing the chunk that would pass the cap; a body
@@ -137,6 +140,18 @@ plain HTTP, not the UI channel, and the user retries a failed transfer.
 enforced_by:
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_dead_connection_fails_visibly_and_says_whether_an_upload_may_have_landed,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_refusal_carries_the_helms_status_and_words, review
+
+### R-V8FA7: Progress and the outcome of a save into Downloads
+
+The helm's stream is R-ESSR9's. Progress reaches the GUI through a type of this crate, so the GUI needs no async runtime
+(R-APDH7, R-S6WTM). A save has no deadline (R-PRFPG), so a stalled one stays open until its transfer is dropped.
+
+enforced_by:
+test:crates/farhelm-helm-client/src/transfers/tests.rs::download_asks_for_the_native_save_and_reports_the_open_outcome,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_download_error_after_progress_is_a_refusal,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_download_needs_a_complete_outcome_line,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_download_caps_each_event_separately,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::dropping_a_download_during_progress_closes_the_stream
 
 ### R-NBRS5: Bulk data stays off the command path
 

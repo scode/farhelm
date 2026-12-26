@@ -222,7 +222,7 @@ async fn bounded<T>(work: impl Future<Output = T>) -> T {
 /// path in a JSON body that asks for no save, answered by the host's evidence. Pinned because the old crate docs
 /// called it a GET on the channel, and because the answer's flattened shape (the host's display name and the open
 /// hint beside the protocol's path, size and status) is what the disclosure reads. The request's bytes are pinned
-/// exactly, as this client has always written them, because helms of other releases decode them.
+/// exactly so changing the format shared with the embedded helm is deliberate (R-43VDK).
 #[tokio::test]
 async fn stat_posts_the_path_and_decodes_the_hosts_evidence() {
     bounded(async {
@@ -281,19 +281,26 @@ async fn a_stat_answer_without_an_open_hint_or_size_decodes_as_absent() {
 async fn download_asks_for_the_native_save_and_reports_the_open_outcome() {
     bounded(async {
         for (open, answer, expected) in [
-            (false, r#"{"path":"/dl/a.md"}"#, OpenOutcome::NotAsked),
-            (true, r#"{"path":"/dl/a.md","opened":true}"#, OpenOutcome::Opened),
+            (false, r#"{"event":"saved","path":"/dl/a.md"}"#, OpenOutcome::NotAsked),
+            (true, r#"{"event":"saved","path":"/dl/a.md","opened":true}"#, OpenOutcome::Opened),
             (
                 true,
-                r#"{"path":"/dl/a.md","opened":false,"open_error":"opening downloaded files is turned off in settings"}"#,
+                r#"{"event":"saved","path":"/dl/a.md","opened":false,"open_error":"opening downloaded files is turned off in settings"}"#,
                 OpenOutcome::NotOpened("opening downloaded files is turned off in settings".into()),
             ),
         ] {
-            let stub = Stub::start(Script::Answer(200, answer)).await;
-            let saved = spawn(endpoint(stub.addr))
-                .download("s1", "a.md", open)
-                .await
-                .unwrap();
+            let stream = format!(
+                "{}\n{}\n{}\n{answer}\n",
+                r#"{"event":"progress","received":0,"total":1}"#,
+                r#"{"event":"progress","received":2,"total":1}"#,
+                r#"{"event":"publishing"}"#,
+            );
+            let stub = Stub::start(Script::Chunked(stream.into_bytes())).await;
+            let (save, updates) = spawn(endpoint(stub.addr)).download("s1", "a.md", open);
+            let saved = save.await.unwrap();
+            assert_eq!(updates.latest(), DownloadProgress {
+                received: 2, total: Some(1), publishing: true,
+            });
             assert_eq!(
                 saved,
                 SavedDownload {
@@ -312,12 +319,116 @@ async fn download_asks_for_the_native_save_and_reports_the_open_outcome() {
     .await;
 }
 
+/// A host can fail after the helm has started the response. Keep the same refusal and words the GUI would
+/// get before streaming, even if it already discarded its progress reader.
+#[tokio::test]
+async fn a_download_error_after_progress_is_a_refusal() {
+    bounded(async {
+        let stub = Stub::start(Script::Answer(
+            200,
+            concat!(
+                "{\"event\":\"progress\",\"received\":0,\"total\":null}\n",
+                "{\"event\":\"error\",\"status\":502,\"message\":\"read failed\"}\n",
+            ),
+        ))
+        .await;
+        let (save, _) = spawn(endpoint(stub.addr)).download("s1", "a.md", false);
+        assert_eq!(
+            save.await,
+            Err(TransferError::Refused {
+                status: 502,
+                message: "read failed".into(),
+            })
+        );
+        stub.request().await;
+    })
+    .await;
+}
+
+/// Progress, publication and a partial final line all leave the outcome unknown. Read this as a lost answer
+/// even with a clean HTTP EOF. A complete but unreadable line instead tells us the peer sent a bad reply.
+#[tokio::test]
+async fn a_download_needs_a_complete_outcome_line() {
+    bounded(async {
+        for script in [
+            Script::Answer(200, ""),
+            Script::Answer(200, "{\"event\":\"publishing\"}\n"),
+            Script::Answer(200, "{\"event\":\"saved\",\"path\":\"/dl/a.md\"}"),
+            Script::CutShort(b"{\"event\":\"progress\",\"received\":0,\"total\":null}\n".to_vec()),
+        ] {
+            let stub = Stub::start(script).await;
+            let (save, _) = spawn(endpoint(stub.addr)).download("s1", "a.md", false);
+            assert!(matches!(save.await, Err(TransferError::Lost(_))));
+            stub.request().await;
+        }
+        let stub = Stub::start(Script::Answer(200, "{\"path\":\"/dl/a.md\"}\n")).await;
+        let (save, _) = spawn(endpoint(stub.addr)).download("s1", "a.md", false);
+        assert!(matches!(save.await, Err(TransferError::BadReply(_))));
+        stub.request().await;
+    })
+    .await;
+}
+
+/// A stalled host can keep a save running indefinitely. Bound each line across HTTP chunks, allowing a
+/// response longer than the cap when every individual line fits. Padding leaves the JSON valid in both cases.
+#[tokio::test]
+async fn a_download_caps_each_event_separately() {
+    bounded(async {
+        for size in [ANSWER_MAX_BYTES, ANSWER_MAX_BYTES + 1] {
+            let mut body = br#"{"event":"progress","received":0,"total":0}"#.to_vec();
+            body.resize(size, b' ');
+            body.extend_from_slice(
+                b"\n{\"event\":\"publishing\"}\n{\"event\":\"saved\",\"path\":\"/dl/a.md\"}\n",
+            );
+            let stub = Stub::start(Script::Bytes(200, body)).await;
+            let (save, _) = spawn(endpoint(stub.addr)).download("s1", "a.md", false);
+            if size == ANSWER_MAX_BYTES {
+                assert_eq!(save.await.unwrap().path, "/dl/a.md");
+            } else {
+                assert!(matches!(save.await, Err(TransferError::BadReply(_))));
+            }
+            stub.request().await;
+        }
+    })
+    .await;
+}
+
+/// A save must be cancellable while waiting for more bytes, even when the count has reached the total.
+/// Wait for the client to see progress, then keep the reader alive to prove only the transfer owns the request.
+#[tokio::test]
+async fn dropping_a_download_during_progress_closes_the_stream() {
+    use futures_util::FutureExt;
+
+    bounded(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut save, mut updates) =
+            spawn(endpoint(listener.local_addr().unwrap())).download("s1", "a.md", false);
+        let (mut socket, _) = listener.accept().await.unwrap();
+        read_request(&mut socket).await;
+        let progress = b"{\"event\":\"progress\",\"received\":2,\"total\":2}\n";
+        socket.write_all(&chunked(progress, false)).await.unwrap();
+        updates.0.changed().await.unwrap();
+        assert_eq!(
+            updates.latest(),
+            DownloadProgress {
+                received: 2,
+                total: Some(2),
+                publishing: false,
+            }
+        );
+        assert!((&mut save).now_or_never().is_none());
+        drop(save);
+        assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+        assert_eq!(updates.latest().received, 2);
+    })
+    .await;
+}
+
 /// Copying a file into the clipboard reads its contents without touching Downloads, so a download of bytes must ask
 /// the download route for neither a save nor an open (which is what makes the helm relay the file as the body), with
 /// the device credential, and must hand back the body exactly, across many chunks. The helm streams that body chunked
 /// with no length, which is the framing that matters; a `Content-Length` body reads the same. The request's bytes are
-/// pinned exactly, like stat's, because helms of other releases decode them. An empty file is an empty answer, not an
-/// error.
+/// pinned exactly, like stat's, so a change is deliberate (R-43VDK). An empty file gives an empty answer.
 #[tokio::test]
 async fn download_bytes_asks_for_a_relay_and_answers_the_body_exactly() {
     bounded(async {

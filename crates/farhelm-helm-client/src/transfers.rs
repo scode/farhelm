@@ -11,8 +11,8 @@
 //!
 //! Every request goes to the loopback [`HelmEndpoint`] the UI channel uses, with the device credential as a bearer
 //! token. Saving and opening happen in the helm: the desktop app hands its embedded helm the Downloads directory and a
-//! file opener, so a download here only asks for the save and reports where the file went, and none of its bytes pass
-//! through this process. Two kinds of transfer do carry bytes here. A download of bytes asks the same route to relay
+//! file opener, so a download here receives progress and the outcome (R-ESSR9), and none of the file's bytes pass
+//! through this client. Two kinds of transfer do carry file bytes here. A download of bytes asks the same route to relay
 //! the file instead of saving it, and stops reading at the caller's cap, so that copying a file into the clipboard
 //! never touches Downloads. An upload's file is read from disk and streamed on this crate's runtime, because the GUI
 //! may neither block nor start threads.
@@ -22,8 +22,7 @@
 //! upload is aborted and an unfinished save is removed. A transfer dropped after its request went out whole may still
 //! complete on the helm's side, though. An upload may be published: R-EH4TX says cancelling during final publication
 //! can leave a complete attachment with no path acknowledged, so the GUI must treat a dropped upload's outcome as
-//! unknown, not as undone. Likewise a download dropped after the helm published its save leaves a file in Downloads
-//! that the GUI never hears about.
+//! unknown, not as undone. For a download, too, the GUI can miss a saved file (R-ESSR9).
 //!
 //! There are no deadlines here, and nothing ties a transfer to the UI channel's reset: the channel's watchdog is the
 //! only per-request deadline the GUI has (R-5SWCC), and a download has no progress timer (R-PRFPG). A transfer to a
@@ -47,7 +46,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::{Context, Poll};
 
-use farhelm_proto::file_transfers::{DownloadReply, FileRequest, UploadReply};
+use farhelm_proto::file_transfers::{
+    DownloadProgressEvent, DownloadReply, FileRequest, UploadReply,
+};
 use farhelm_proto::gui_api::config_bundle::{
     ConfigBundleInspection, ConfigImportResult, ExportConfigRequest, MAX_BUNDLE_BYTES,
 };
@@ -56,7 +57,7 @@ use futures_util::Stream;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncReadExt;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::ws::HelmEndpoint;
 
@@ -64,8 +65,8 @@ use crate::ws::HelmEndpoint;
 /// only bounds the memory one upload holds here.
 const UPLOAD_READ_BYTES: usize = 64 * 1024;
 
-/// The most of a helm answer this reads. Every answer here is a small JSON object or a line of text, so a bigger one is
-/// a broken peer, the same stance the UI channel's message cap takes.
+/// The limit on one JSON answer or refusal. Each event in a save has its own limit since the number of progress
+/// reports depends on how long the transfer takes.
 const ANSWER_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// What the GUI shows for a refused credential. The helm's 401 body is a JSON object meant for code, not words for a
@@ -80,6 +81,47 @@ const CREDENTIAL_REFUSED: &str = "the helm did not accept this app's credential"
 /// shapes" below). A refusal such as a folder or an oversized file is data here, not a [`TransferError`]: the request
 /// succeeded and the host said no.
 pub use farhelm_proto::file_transfers::FileStat;
+
+/// The most recent byte count, initially zero with no known total. The host measured the size when it opened
+/// the file, so even reaching or passing that size does not tell the GUI when to stop offering cancellation.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct DownloadProgress {
+    pub received: u64,
+    pub total: Option<u64>,
+    /// The whole file arrived and the helm is putting it in place. The save can still fail (R-ESSR9).
+    pub publishing: bool,
+}
+
+/// A save's progress, sampled independently of the future that owns the request. A slow or absent reader
+/// never queues updates or holds up the transfer.
+#[derive(Debug)]
+pub struct DownloadProgressUpdates(watch::Receiver<DownloadProgress>);
+
+impl DownloadProgressUpdates {
+    /// Read the current state, even if the transfer has since ended. Only the transfer reports its outcome.
+    pub fn latest(&self) -> DownloadProgress {
+        *self.0.borrow()
+    }
+}
+
+/// The writer held by the HTTP request, or by a GUI test standing in for the helm.
+#[derive(Debug)]
+pub struct DownloadProgressSender(watch::Sender<DownloadProgress>);
+
+impl DownloadProgressSender {
+    /// Replace the previous count, even if the GUI hasn't seen it yet.
+    pub fn update(&self, received: u64, total: Option<u64>) {
+        self.0.send_modify(|progress| {
+            progress.received = received;
+            progress.total = total;
+        });
+    }
+
+    /// End the offer to cancel while keeping the final byte count.
+    pub fn publishing(&self) {
+        self.0.send_modify(|progress| progress.publishing = true);
+    }
+}
 
 /// A completed save into Downloads: where the file is, and what came of the request to open it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,8 +145,8 @@ pub enum OpenOutcome {
 /// decides an upload's [`UploadOutcome`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransferError {
-    /// The helm answered with an error status. `message` is its body, trimmed: the helm's (or supervisor's) own
-    /// words, which the GUI shows. It is empty when the helm sent none or the body was lost after the status. For a
+    /// A save can report a refusal in the stream itself (R-ESSR9). Use that event's status and message as given.
+    /// For an HTTP error status, `message` is the trimmed body, empty when absent or lost after the status. For a
     /// 401 (a refused credential) it is a fixed sentence instead, since that body is JSON for code.
     #[error("the helm refused with HTTP {status}: {message}")]
     Refused { status: u16, message: String },
@@ -206,13 +248,23 @@ impl Transfers {
     /// Save `path` from `session`'s host into Downloads, and with `open` also open the saved file with its default
     /// app. The host reopens the file, so this does not rely on an earlier [`Transfers::stat`]. The helm refuses `open`
     /// unless it has a native opener, which only the desktop app's helm has.
-    pub fn download(&self, session: &str, path: &str, open: bool) -> Transfer<SavedDownload> {
-        self.send(|reply| Request::Download {
+    ///
+    /// Dropping the transfer abandons the save. Dropping just its progress updates has no effect.
+    pub fn download(
+        &self,
+        session: &str,
+        path: &str,
+        open: bool,
+    ) -> (Transfer<SavedDownload>, DownloadProgressUpdates) {
+        let (progress, updates) = watch::channel(DownloadProgress::default());
+        let transfer = self.send(|reply| Request::Download {
             session: session.to_owned(),
             path: path.to_owned(),
             open,
+            progress: DownloadProgressSender(progress),
             reply,
-        })
+        });
+        (transfer, DownloadProgressUpdates(updates))
     }
 
     /// Read `path` from `session`'s host into memory, as long as it is at most `max_bytes` long, for a caller that
@@ -378,6 +430,7 @@ pub(crate) enum Request {
         session: String,
         path: String,
         open: bool,
+        progress: DownloadProgressSender,
         reply: Reply<SavedDownload>,
     },
     DownloadBytes {
@@ -467,6 +520,7 @@ async fn run(
             session,
             path,
             open,
+            progress,
             reply,
         } => {
             // The GUI is a desktop app: it always asks for the helm's native save, never an octet body to save itself.
@@ -477,8 +531,8 @@ async fn run(
             };
             let segments = ["sessions", session.as_str(), "files", "download"];
             finish(reply, async {
-                let saved: DownloadReply = post_json(&client?, &endpoint, &segments, &body).await?;
-                Ok(saved.into())
+                let response = post_json_request(&client?, &endpoint, &segments, &body).await?;
+                read_save(check_status(response).await?, progress).await
             })
             .await;
         }
@@ -655,6 +709,53 @@ async fn post_json_request(
         .send()
         .await
         .map_err(send_failed)
+}
+
+/// A successful HTTP status only starts the save's event stream (R-ESSR9). Until a complete outcome line arrives,
+/// even clean HTTP EOF leaves the fate of the save unknown. Keep this read inside the transfer so dropping it
+/// closes the response body, including while a host has stopped sending bytes.
+async fn read_save(
+    mut response: reqwest::Response,
+    progress: DownloadProgressSender,
+) -> Result<SavedDownload, TransferError> {
+    let mut line = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| TransferError::Lost(cause(error)))?
+    {
+        // HTTP chunks can split a JSON value anywhere or carry several events. Bound the unfinished line before
+        // copying any more of it. The newline itself doesn't count towards the JSON limit.
+        for part in chunk.split_inclusive(|byte| *byte == b'\n') {
+            let complete = part.strip_suffix(b"\n");
+            let bytes = complete.unwrap_or(part);
+            if bytes.len() > ANSWER_MAX_BYTES - line.len() {
+                return Err(TransferError::BadReply(format!(
+                    "a download event is over {ANSWER_MAX_BYTES} bytes"
+                )));
+            }
+            line.extend_from_slice(bytes);
+            if complete.is_none() {
+                continue;
+            }
+            let event = serde_json::from_slice(&line)
+                .map_err(|error| TransferError::BadReply(error.to_string()))?;
+            match event {
+                DownloadProgressEvent::Progress { received, total } => {
+                    progress.update(received, total)
+                }
+                DownloadProgressEvent::Publishing => progress.publishing(),
+                DownloadProgressEvent::Saved(saved) => return Ok(saved.into()),
+                DownloadProgressEvent::Error { status, message } => {
+                    return Err(TransferError::Refused { status, message });
+                }
+            }
+            line.clear();
+        }
+    }
+    Err(TransferError::Lost(
+        "the download ended before the helm reported its outcome".into(),
+    ))
 }
 
 /// Decode a response: an error status is the helm's refusal, anything else must be the route's JSON answer.
