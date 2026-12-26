@@ -11,7 +11,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `chat-reconnect-and-reload-warnings.md` — Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state. (after `keep-typed-messages.md`, `returned-prompt-missing-file-row.md`)
 - [complete] `chat-restart-and-helper-cleanup.md` — Chat Restart unsaved/unreadable conversation ID refusals, history-read wording, and launch-helper cleanup gaps. (after `keep-typed-messages.md`)
 - [complete] `chat-malformed-requests-and-transcript.md` — Invalid chat permission choices, ID-after-body damaged requests, tilde code fences, and truthful overtaken turns.
-- [in-flight 7306d0] `chat-shortened-file-edits.md` — Improve shortened file edits in the chat view: room sharing, omitted-part counts, around-difference excerpts, and real pre-cut totals.
+- [complete] `chat-shortened-file-edits.md` — Improve shortened file edits in the chat view: room sharing, omitted-part counts, around-difference excerpts, and real pre-cut totals.
 - [in-flight c4ef27] `session-activity-and-status-follow-ups.md` — Post-resize activity input clear, Restart age/read/chime preservation, away-death and turn-start timestamps, and agent-host wording. (after `keep-typed-messages.md`)
 - [in-flight e2c452] `close-and-delete-frozen-shell-tabs.md` — Let confirmed ended-session Delete and tab Close end verified frozen shell tabs directly.
 - [pending] `shell-tab-numbers-guard-and-wording.md` — Stable shell tab numbers, post-exit close prompt, and tab-close/recovery-card/tooltip wording.
