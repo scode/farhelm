@@ -748,6 +748,17 @@ pub(crate) struct Launcher {
     /// push and a saving close before the next frame both see the button that could have held focus.
     drawn_setup: bool,
     drawn_fix: bool,
+    /// The container host whose Keep sessions running button could still hold focus (R-8A4M7).
+    lingering_drawn: Option<i64>,
+    /// A push took the button away. Until the next uncovered frame, a template can still
+    /// switch tabs and leave the covering dialog pointing at the old tab's control.
+    lingering_gone: bool,
+    /// Track just the warning. A push can retire it in the same frame that a template removes
+    /// the adjacent host selector, which still belongs to the template's search recovery.
+    lingering_region: gpui::FocusHandle,
+    /// Safe places for Enter on the two tabs when that button goes away.
+    more_options_focus: gpui::FocusHandle,
+    save_template_focus: gpui::FocusHandle,
     /// A push before the first frame of a template batch competes with the batch's own focus preference.
     drawn_revision: u64,
     /// What the last agent-choice edit cleared or refused, said under the agent choices until the next one.
@@ -1184,6 +1195,11 @@ impl Launcher {
             open_fix: cx.focus_handle().tab_stop(true),
             drawn_setup: false,
             drawn_fix: false,
+            lingering_drawn: None,
+            lingering_gone: false,
+            lingering_region: cx.focus_handle(),
+            more_options_focus: cx.focus_handle().tab_stop(true),
+            save_template_focus: cx.focus_handle().tab_stop(true),
             drawn_revision: 0,
             save_panel: None,
             save_refusal: None,
@@ -1377,6 +1393,8 @@ impl Launcher {
             .then(|| self.request(false, source, cx))
             .flatten();
         let folder_before = self.draft.folder.clone();
+        let container_host = |draft: &LaunchDraft| draft.target.as_ref()?.place().container_host();
+        let container_before = container_host(&self.draft);
         let agent_before = (self.draft.tab, self.draft.agent.harness);
         let typed = self.typed_model_for_custom_agent(cx);
         match edit(&mut self.draft, self.catalog.as_deref(), cx) {
@@ -1433,12 +1451,34 @@ impl Launcher {
                     self.schedule_banner_expiry(cx);
                 }
                 self.note = note;
-                // Only an applied batch edits the draft, so only it can remove the control holding focus, and when it
-                // does, focus goes to the search box (R-ESBSE, R-VYHXV). Whether it did is known once the next frame is
+                // When the batch removes the control holding focus, focus goes to the search box
+                // (R-ESBSE, R-VYHXV). Whether it did is known once the next frame is
                 // drawn, which the coordinator judges. `chosen` was taken as the user pressed
                 // ([`Launcher::apply_batch`]), after the keystroke interceptor counted that press, so only a later key
                 // or click, including one while the batch waited for the catalog, refuses.
-                if !self.template_keeps_build_controls(window, cx) {
+                let kept_host =
+                    container_before.is_some() && container_before == container_host(&self.draft);
+                if self.lingering_gone
+                    && self.draft.tab != agent_before.0
+                    && let Some(layer) = self.layer
+                    && layers::top_layer(window, cx) != Some(layer)
+                {
+                    // A push already took the button away while the batch waited for the catalog.
+                    // The covering dialog needs the new tab's fallback even if the batch also
+                    // changed hosts (R-0ECGQ).
+                    layers::return_instead_to(layer, self.lingering_fallback(), window, cx);
+                } else if (self.lingering_gone || kept_host)
+                    && self.lingering_region.contains_focused(window, cx)
+                {
+                    // A batch that keeps the host can't remove its warning. One that changes
+                    // hosts can, unless a push already removed the button before this batch.
+                    focus::recover_in_layer_to(
+                        self.lingering_fallback(),
+                        &Mark::take(cx),
+                        window,
+                        cx,
+                    );
+                } else if !self.template_keeps_build_controls(window, cx) {
                     focus::recover_in_layer_to(&self.search.focus_handle(cx), &chosen, window, cx);
                 }
             }
@@ -3182,6 +3222,10 @@ impl Render for Launcher {
             .is_some_and(|layer| layers::top_layer(window, cx) != Some(layer));
         self.drawn_revision = self.template_revision;
         self.drawn_setup = setup.is_some() || (covered && self.drawn_setup);
+        self.lingering_drawn = None;
+        if !covered {
+            self.lingering_gone = false;
+        }
         let destination_switch = self.destination_switch(cx);
         let host = self.host_control(palette, window, cx);
         let address = if let Some(target) = &environment {
@@ -3217,7 +3261,13 @@ impl Render for Launcher {
                         palette,
                     ))
                     .children(self.place_note(target, palette, cx))
-                    .children(self.lingering_warning(target, cx))
+                    .children(self.lingering_warning(target, cx).map(|warning| {
+                        focus::track(div(), &self.lingering_region, focus::OnPress::Keep)
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(warning)
+                    }))
             });
             let rows = div()
                 .flex()

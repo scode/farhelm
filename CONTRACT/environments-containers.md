@@ -45,7 +45,10 @@ credentials in the environments-credentials part.
   check finds it off and keeps that warning while later checks can't read the setting (limits in detail). The container
   check never turns it on. The user's button does, only for the machine and account whose warning was shown. On a
   mismatch, show the fresh result and keep the refusal until another check finishes, even without a warning. Host setup
-  and Update may turn lingering on too (R-JHYJ3).
+  and Update may turn lingering on too (R-JHYJ3). If a host update or a refused check removes **Keep sessions running**
+  while it has focus or would get focus back when a covering dialog or menu closes, focus goes to **More options** on
+  the launcher's Agent tab, **Save as template** on its Command tab or **Refresh** in Settings → Containers (R-DNXMR).
+  Focus the user has moved elsewhere stays there.
 - R-CNTV1: A background probe records each container host's Linux, architecture, version, machine and account, and each
   requirement, with a timestamp; opening the launcher refreshes it.
 - R-KKFCJ: Container hosting needs no per-host opt-in, and an environment host cannot itself host containers.
@@ -164,8 +167,8 @@ credentials in the environments-credentials part.
   confirmed Delete and retryable failure; an error reading the list names a container host that failed. The list names
   the container hosts it did not ask. A failed Delete's reason stays until a successful listing sent after it no longer
   has the container and does not name the container's host as not asked (other ends in detail). When a refresh or a
-  finished Delete drops the container whose Delete has focus (or would get it back when a dialog or Delete question
-  closes), focus goes to Refresh.
+  finished Delete drops the container whose Delete has focus, or a host's **Keep sessions running** button disappears
+  while holding focus (or either would get focus back when a dialog or Delete question closes), focus goes to Refresh.
 - R-TV9YX: The leftovers list asks at once every container host whose latest Podman check since Farhelm started found it
   working, or that a container, recipe image or helper on record refers to (R-DNXMR covers the rest); a listing waiting
   over 20 seconds names the hosts that did not answer, and a Delete waiting that long says its host did not answer and
@@ -296,6 +299,11 @@ restarts and when the host's check is reset, for example by a changed address or
 it changes nothing, says so, and shows what the fresh check found, including that account's own warning if it has one.
 That answer stays visible until a later check of the host finishes, even when there is no warning left to show.
 
+When a host update or a refused check removes the focused button, the nearest control (R-KR9GC) could launch a session,
+discard the draft, change another host's setting or ask to delete a container on the next Enter. Focus goes to the safe
+control named above instead. If the user has already moved focus, it stays where they put it. If a template itself
+removes the button, R-ESBSE applies.
+
 enforced_by:
 test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::only_a_clear_off_warns_and_no_reading_makes_a_host_unusable,
 test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::an_unusable_host_shows_its_reason_and_no_lingering_warning,
@@ -308,6 +316,13 @@ test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::a_refu
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_host_that_may_end_sessions_at_logout_says_so_and_offers_to_prevent_it,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_launcher_warns_about_a_host_that_may_end_sessions_and_still_launches,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_launcher_and_settings_share_one_lingering_button,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_lingering_button_leaves_focus_in_the_launcher_when_it_goes,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::a_lingering_button_on_command_returns_to_save_as_template,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::a_template_keeping_the_lingering_host_keeps_enter_off_search,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_lingering_button_that_goes_returns_focus_to_refresh,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_hidden_warning_cannot_replace_another_pages_refresh,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_hidden_sandbox_read_cannot_replace_containers_refresh,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::lingering_updates_leave_a_surviving_button_focused,
 test:crates/farhelm-helm/src/environment/podman_probe.rs::podman_info_requires_version_rootless_and_systemd_cgroup_v2,
 review
 
@@ -765,16 +780,18 @@ enforced_by: review
 
 **Settings → Containers** shows cached probe results per host and a refreshable **Containers not on this helm** list
 with confirmed Delete and retryable failure, following the sandbox-leftovers pattern, also for where focus goes when a
-refresh or a finished Delete drops a container (R-F17SX). It says that none were found only when it asked every
-container host. A host is not asked, and so is named, if no Podman check has found it working since Farhelm started or
-its latest check failed, and no container, recipe image or helper on record refers to it. When a container host cannot
-be listed, the error names it; when several cannot, it names the first to fail (R-TV9YX covers hosts that do not answer
-in time). A failed or slow Delete's reason stays in this list while the container is still listed, after a listing that
-failed, after one that names the container's host as not asked, and after one that was already out when the Delete was
-answered. It goes once a later successful listing no longer has the container and does not name its host as not asked (a
-host removed from Farhelm is not named), when the next Delete is asked, or when Settings closes. Hosts keeps its own
-reason and Retry for a known sealed host (R-0Z07M). The sandbox counterpart, in Settings → Tensorlake, is in the
-environments-recipes part.
+refresh or a finished Delete drops a container (R-F17SX). Focus also goes to Refresh when a host's focused **Keep
+sessions running** button disappears (R-8A4M7).
+
+The list says that none were found only when it asked every container host. A host is not asked, and so is named, if no
+Podman check has found it working since Farhelm started or its latest check failed, and no container, recipe image or
+helper on record refers to it. When a container host cannot be listed, the error names it; when several cannot, it names
+the first to fail (R-TV9YX covers hosts that do not answer in time). A failed or slow Delete's reason stays in this list
+while the container is still listed, after a listing that failed, after one that names the container's host as not
+asked, and after one that was already out when the Delete was answered. It goes once a later successful listing no
+longer has the container and does not name its host as not asked (a host removed from Farhelm is not named), when the
+next Delete is asked, or when Settings closes. Hosts keeps its own reason and Retry for a known sealed host (R-0Z07M).
+The sandbox counterpart, in Settings → Tensorlake, is in the environments-recipes part.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_checks_each_host,
@@ -782,6 +799,11 @@ test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_failed_deletes_reason_stays_until_a_later_listing_shows_the_container_gone,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_failed_deletes_reason_ends_after_its_host_was_removed,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::focus_follows_a_container_and_goes_to_refresh_when_it_is_gone,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_lingering_button_that_goes_returns_focus_to_refresh,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_hidden_warning_cannot_replace_another_pages_refresh,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_hidden_sandbox_read_cannot_replace_containers_refresh,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::lingering_updates_leave_a_surviving_button_focused,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::the_lingering_button_is_busy_then_shows_a_refusal_or_goes,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_confirmed_delete_keeps_focus_on_its_row_until_the_container_is_gone,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::hosts_the_listing_did_not_ask_show_instead_of_none_found,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_host_the_listing_could_not_know_is_not_covered_by_none_found,

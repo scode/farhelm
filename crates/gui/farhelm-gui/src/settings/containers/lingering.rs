@@ -14,7 +14,9 @@
 //!   already lingers. Keep the answer through that check ([`settle_refusals`]) so the press doesn't look successful.
 
 use farhelm_helm_client::{ApiPath, Method};
-use farhelm_proto::ui_channel::{Availability, Collection, EnableLingeringRequest, HostView};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, ContainerCheckView, EnableLingeringRequest, HostView,
+};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -61,6 +63,15 @@ impl Surface {
     }
 }
 
+/// Both surfaces use this to tell when the button goes away. The warning's
+/// element alone can't tell them that, since a refusal can stay behind.
+pub(crate) fn button(check: &ContainerCheckView) -> Option<(&str, &str)> {
+    check
+        .lingering_command
+        .as_deref()
+        .zip(check.lingering_target.as_deref())
+}
+
 /// The warning for `host` and any outstanding refusals, even if only an identity refusal remains.
 ///
 /// It never says that sessions will end, only that they may: that depends on the host's login settings and on whether
@@ -103,13 +114,13 @@ pub(crate) fn warning(host: &HostView, surface: Surface, cx: &App) -> Option<Any
             .text_color(theme::color(surface.refusal_ink(palette)))
             .child(sentence.named_by_parent())
     });
-    let (Some(command), Some(target)) = (&check.lingering_command, &check.lingering_target) else {
+    let Some((command, target)) = button(check) else {
         return refusal.map(|line| line.text_size(metrics::TEXT_SM).into_any_element());
     };
     // A checked account name is still host text.
     let remedy = HostSentence::new(ElementId::Name(surface.id(id, "remedy")))
         .text(LINGERING.remedy)
-        .mono(&HostText::from_host(command.as_str()));
+        .mono(&HostText::from_host(command));
     let warning: SharedString = if check.lingering_unverified {
         format!("{} {}", LINGERING.warning, LINGERING.unverified).into()
     } else {
@@ -118,7 +129,7 @@ pub(crate) fn warning(host: &HostView, surface: Surface, cx: &App) -> Option<Any
     let button = Enable {
         id: surface.id(id, "enable"),
         host: id,
-        target: target.clone(),
+        target: target.to_owned(),
         busy,
     };
     Some(
