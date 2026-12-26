@@ -11,7 +11,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
 - [complete] `ready-checkout-and-cache-follow-ups.md` — Background deletion of declined ready checkouts, daily cached-clone cleanup with Settings controls, and cache maintenance on failure.
 - [in-flight a5080c] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
-- [in-flight aa3cb9] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
+- [complete] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
 - [in-flight 654f2a] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
 - [complete] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
 - [in-flight 10c348] `shared-job-lifetime.md` — Explain when closing a session can end shared programs. (after `tab-job-lifetime.md`)
