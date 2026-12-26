@@ -45,11 +45,11 @@ use farhelm_proto::ui_channel::HostStateView;
 use gpui::{App, Context};
 
 use super::super::draft::Install;
-use super::super::entry::session_folder;
+use super::super::entry::{open_session, session_folder};
 use super::super::recents::{merged, remembered_folder};
 use super::Launcher;
 use super::recents::RecentSurface;
-use crate::{local_state, operations};
+use crate::operations;
 
 /// What one history read is about: the host, and the connection the launcher saw it on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,8 +349,9 @@ impl Launcher {
     }
 
     /// Settle New's pending folder default when the chosen host's default is known (`LaunchDraft::folder_default`): the
-    /// selected session's folder when it is on that host's installation, at once; else the folder the host's history
-    /// names ([`remembered_folder`]); else `~` when the read failed. Returns whether it settled now, so the caller
+    /// folder of the session that counts as open when it is on that host's installation, at once; else the folder the
+    /// host's history names ([`remembered_folder`]); else `~` when the read failed. The session that counts is the one
+    /// open now, or for a launch out of sight the one open at its press. Returns whether it settled now, so the caller
     /// shows the seeded folder in its field. Called while drawing, after the history is followed, so it also covers a
     /// host change, a permission Undo that put back a pending draft, and a host's folder that shows again after a new
     /// environment or a managed checkout, until which its default waits.
@@ -370,13 +371,19 @@ impl Launcher {
         };
         let host = view.id;
         let install = Install::of(view);
-        // A hidden wake already accepted what the selection meant at its press. Later navigation can move focus,
-        // but cannot change the launch's working directory.
-        let selected = (!super::super::launch::wake_holds_launcher(self.id, cx))
-            .then(|| local_state::selected(cx))
-            .flatten();
+        // Which session counts as open. A launch the user cannot see was authorized by its press, so what they open
+        // later can move focus but not the launch's folder: a hidden wake counts no session, since its press already
+        // left the folder to the host's history, and a quick launch out of sight counts the session open at the press
+        // (R-FB2G4). A New the user can see follows what is open now.
+        let open = if super::super::launch::wake_holds_launcher(self.id, cx) {
+            None
+        } else if self.quick_launch_unseen {
+            self.pressed_beside.clone()
+        } else {
+            open_session(cx)
+        };
         let collections = self.store.read(cx).collections();
-        let folder = if let Some(folder) = session_folder(collections, selected.as_deref(), host) {
+        let folder = if let Some(folder) = session_folder(collections, open.as_ref(), host) {
             Some(folder)
         } else if let Some(history) = self.launch_history(cx) {
             Some(remembered_folder(history))

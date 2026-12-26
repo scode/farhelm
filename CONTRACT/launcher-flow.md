@@ -37,8 +37,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-A9P49: `~` and `~/<path>` resolve against the supervisor's own HOME (read once at supervisor start); without a
   usable HOME `~` is refused with a named error; `~<user>` is refused.
 - R-4S0VS: `~` is expanded once, at creation, and the session stores the expanded absolute path.
-- R-FB2G4: The create form prefills the folder: the selected session's directory on that installation, else the newest
-  plain-folder recent setup there, else `~`.
+- R-FB2G4: The create form prefills the folder: the selected session's directory on that installation (for a quick
+  launch out of sight, the session open at the press), else the newest plain-folder recent setup there, else `~`.
 - R-QNDMB: Changing the host re-seeds a folder the user has not typed or picked in that draft; leaving a new environment
   first brings back the folder held before it, or loads the host's default when there was none; a recent-setups refresh
   never rewrites an open draft's folder.
@@ -246,9 +246,13 @@ test:crates/farhelm/tests/e2e/create_idempotency.rs::a_pending_tilde_create_retr
 
 The create form prefills the folder for the target host: the selected session's directory when that session is on the
 target host's installation; else the directory of the newest recent setup on that installation that launched into a
-plain folder (a fresh managed checkout does not count); else `~`, which each host expands to its own home.
+plain folder (a fresh managed checkout does not count); else `~`, which each host expands to its own home. A quick
+launch still out of sight counts the session that was open when the user pressed, whatever they open meanwhile. An open
+New form counts the session open when its folder is decided.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_opens_beside_the_open_session,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_session_opened_after_the_press_does_not_move_a_quick_launch,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::an_open_new_follows_a_session_opened_while_its_folder_waits,
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::new_waits_for_the_hosts_last_folder_and_starts_there,
 test:crates/gui/farhelm-gui/src/launcher/recents_tests.rs::the_remembered_folder_is_the_newest_plain_folder_launch,
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_failed_history_read_settles_on_home

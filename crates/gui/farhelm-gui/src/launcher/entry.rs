@@ -143,8 +143,11 @@ fn new_beside_open_session(cx: &App) -> Option<LaunchDraft> {
     let mut draft = new_prefill(cx)?;
     let store = session::current_store(cx)?;
     let collections = store.read(cx).collections();
-    let open = local_state::selected(cx).and_then(|key| collections.get::<SessionRow>(&key));
-    if let Some(target) = open.and_then(|row| environment_of(collections, row)) {
+    let open = open_session(cx);
+    if let Some(target) = open
+        .as_ref()
+        .and_then(|row| environment_of(collections, row))
+    {
         draft.seed_target(target);
     }
     Some(draft)
@@ -205,8 +208,21 @@ pub fn new_prefill(cx: &App) -> Option<LaunchDraft> {
     let store = session::current_store(cx)?;
     Some(new_draft(
         store.read(cx).collections(),
-        local_state::selected(cx).as_deref(),
+        open_session(cx).as_ref(),
     ))
+}
+
+/// The open session's row as the helm last listed it, or `None` with none open. Returned by value because a quick
+/// launch keeps the one that was open at the press ([`super::view::prepare_unseen`]): a session the sidebar's filter
+/// hides leaves the listing as soon as another is opened (R-GR6H6), so its key would no longer find it.
+pub(crate) fn open_session(cx: &App) -> Option<SessionRow> {
+    let store = session::current_store(cx)?;
+    let key = local_state::selected(cx)?;
+    store
+        .read(cx)
+        .collections()
+        .get::<SessionRow>(&key)
+        .cloned()
 }
 
 /// Open Clone of the session `session` (its key) in `window`: an ordinary, editable create prefilled from the
@@ -264,9 +280,9 @@ pub fn open_clone(session: &str, window: &mut Window, cx: &mut App) -> bool {
     let (host, environment, note) = match source_host {
         Some(host) if !host.is_session_owned => (Some(host.id), None, None),
         _ => {
-            let selected = local_state::selected(cx);
+            let open = open_session(cx);
             let fallback =
-                open_host(collections, selected.as_deref()).or_else(|| local_host(collections));
+                open_host(collections, open.as_ref()).or_else(|| local_host(collections));
             match environment_of(collections, row) {
                 Some(target) => (fallback, Some(target), None),
                 None => (fallback, None, Some(HOST_NOT_CARRIED)),
@@ -623,12 +639,12 @@ pub(crate) fn ask_yolo_for_replace(
     yolo_question::ask_question(&ask, guarded, owner, mark, window, cx)
 }
 
-/// New's draft from what the store holds and the selected session `selected`: the open session's host and folder when
+/// New's draft from what the store holds and the open session `open`: that session's host and folder when
 /// its host row still names the install the session was listed on, else the helm's own host and `~`; the remembered
 /// permission. Prefilled values are seeds, not edits: nothing is marked touched.
-fn new_draft(collections: &Collections, selected: Option<&str>) -> LaunchDraft {
-    let host = open_host(collections, selected).or_else(|| local_host(collections));
-    let inherited = host.and_then(|host| session_folder(collections, selected, host));
+fn new_draft(collections: &Collections, open: Option<&SessionRow>) -> LaunchDraft {
+    let host = open_host(collections, open).or_else(|| local_host(collections));
+    let inherited = host.and_then(|host| session_folder(collections, open, host));
     let pending = host.is_some() && inherited.is_none();
     let folder = inherited.unwrap_or_else(|| "~".to_owned());
     let remembered = collections
@@ -652,10 +668,10 @@ fn new_draft(collections: &Collections, selected: Option<&str>) -> LaunchDraft {
     draft
 }
 
-/// The host New starts on for the open session `selected`: its host row, when that row still names the install the
+/// The host New starts on for the open session `open`: its host row, when that row still names the install the
 /// session was listed on and is not a host a sandbox or container owns. `None` without such a session.
-fn open_host(collections: &Collections, selected: Option<&str>) -> Option<i64> {
-    let row = collections.get::<SessionRow>(selected?)?;
+fn open_host(collections: &Collections, open: Option<&SessionRow>) -> Option<i64> {
+    let row = open?;
     collections
         .ordered::<HostView>()
         .into_iter()
@@ -683,20 +699,20 @@ pub(super) fn local_host(collections: &Collections) -> Option<i64> {
 /// history read (`LaunchDraft::folder_default`); until it does, `~` stands in, and Launch waits for it.
 pub(crate) fn default_folder(
     collections: &Collections,
-    selected: Option<&str>,
+    open: Option<&SessionRow>,
     host: i64,
 ) -> String {
-    session_folder(collections, selected, host).unwrap_or_else(|| "~".to_owned())
+    session_folder(collections, open, host).unwrap_or_else(|| "~".to_owned())
 }
 
-/// The selected session `selected`'s folder when that session is on `host`'s installation: the first choice of
-/// [`default_folder`], which wins over the host's history without waiting for it.
+/// The folder of the session `open` when that session is on `host`'s installation: the first choice of
+/// [`default_folder`], which wins over the host's history without waiting for it. The caller says which session counts
+/// as open: the one open now ([`open_session`]), or for a quick launch out of sight the one open at its press.
 pub(crate) fn session_folder(
     collections: &Collections,
-    selected: Option<&str>,
+    open: Option<&SessionRow>,
     host: i64,
 ) -> Option<String> {
-    let open = selected.and_then(|key| collections.get::<SessionRow>(key));
     open.filter(|row| {
         collections
             .ordered::<HostView>()

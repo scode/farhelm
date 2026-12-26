@@ -398,6 +398,7 @@ pub fn prepare_unseen(
     let launcher = cx.new(|cx| {
         let mut launcher = Launcher::new(draft, &store, window, cx);
         launcher.quick_launch_unseen = true;
+        launcher.pressed_beside = super::entry::open_session(cx);
         launcher.after_reads = Some(Box::new(move |launcher: Entity<Launcher>, cx: &mut App| {
             prepared(launcher, mark, finish, handle, cx)
         }));
@@ -813,6 +814,10 @@ pub(crate) struct Launcher {
     /// the first time it is ([`show`]). The success path reads it to hand the new session to naming (R-PRE6K: only
     /// "When New was never shown"; `launch::settle`).
     pub(super) quick_launch_unseen: bool,
+    /// The session that was open when the quick launch was pressed, as the helm listed it then. It decides the folder
+    /// default while [`Self::quick_launch_unseen`] is set, so opening another session before the launch goes out cannot
+    /// move it (R-FB2G4). It records the press and is never drawn: the row may have changed or gone since (R-H800G).
+    pressed_beside: Option<SessionRow>,
     /// A quick launch prepared out of sight that waits for the chosen host's history to settle New's folder default
     /// ([`Launcher::start_or_wait_for_folder`]), with the mark it started from and its window; it goes on when the
     /// history answers.
@@ -1133,6 +1138,7 @@ impl Launcher {
             sandbox: None,
             sandbox_skip_spent: false,
             quick_launch_unseen: false,
+            pressed_beside: None,
             escalation: None,
             escalation_generation: 0,
             browse: browse::Browse::default(),

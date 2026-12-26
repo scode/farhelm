@@ -25,9 +25,10 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-J3WHH: A launcher started unseen is marked never shown until first drawn; if its success opens the session with that
   mark standing, the sidebar's Rename opens in naming mode unless `name_session_on_quick_launch` is false.
 - R-7T8S2: From the submit on, a quick launch's outcome is the launcher's; the dispatcher watches no reply.
-- R-P2NN2: Templates and bindings are read at the press; hosts, wrapper prefixes and default folders when the batch
-  applies; a press waits for the catalog, and an unseen launch with a pending folder default and no template-chosen
-  folder or checkout also for launch history.
+- R-P2NN2: Templates and bindings are read at the press, and so is which session counts as open for the default folder
+  of a launch out of sight; hosts, wrapper prefixes and default folders when the batch applies; a press waits for the
+  catalog, and an unseen launch with a pending folder default and no template-chosen folder or checkout also for launch
+  history.
 - R-680DB: A launcher prepared out of sight and shown after the user moved on waits behind the launch notice, as a
   refused launch does.
 - R-TAVZQ: The needs-more-choices hint is not stored and does not change launch admission.
@@ -225,12 +226,15 @@ enforced_by: review
 ### R-P2NN2: What is read at the press and what when the batch applies
 
 Templates and bindings are read from the store at the press, and the hosts, remembered wrapper prefixes and default
-folders when the batch applies. A press waits for the catalog, and a press that launches out of sight also waits for the
-host's launch history while New's folder default is pending and the templates chose neither a folder nor a managed
-checkout.
+folders when the batch applies. Where New's folder default looks at the open session (R-FB2G4), a launch out of sight
+uses the session that was open at the press, whatever the user opens meanwhile. A press waits for the catalog, and a
+press that launches out of sight also waits for the host's launch history while New's folder default is pending and the
+templates chose neither a folder nor a managed checkout.
 
 enforced_by: test:dispatch_tests.rs::a_quick_launch_without_a_folder_starts_in_the_hosts_last_folder,
-test:dispatch_tests.rs::a_quick_launch_of_a_template_with_a_folder_reads_no_history
+test:dispatch_tests.rs::a_quick_launch_of_a_template_with_a_folder_reads_no_history,
+test:dispatch_tests.rs::a_session_opened_before_the_template_applies_does_not_move_a_quick_launch,
+test:dispatch_tests.rs::a_sequence_back_to_the_pressed_sessions_host_keeps_its_folder
 
 ### R-680DB: A prepared launcher shown after moving on waits
 
