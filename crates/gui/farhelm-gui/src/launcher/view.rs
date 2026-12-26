@@ -311,12 +311,12 @@ pub enum Note {
     /// template did not apply (`view::search`), and cleared by the next press of Launch as by an edit.
     Refusal(HostSentence),
     /// Why the environment proposal was unavailable, the host could not be prepared, or a launch waiting for its
-    /// checkout folder was dropped (R-QHP63). Holds the reason only: the launcher draws it beside Launch after the
-    /// mode's own lead ("Not launched." or "Restart error."). One with a link goes away when Settings closes over this
-    /// launcher ([`Launcher::settings_closed`]).
+    /// checkout folder (R-QHP63) or for the setup setting (R-P8CTX) was dropped. Holds the reason only: the launcher
+    /// draws it beside Launch after the mode's own lead ("Not launched." or "Restart error."). One with a link goes away
+    /// when Settings closes over this launcher ([`Launcher::settings_closed`]).
     WakeRefusal(Refusal),
-    /// Why an answer to the YOLO question or to the setup offer could no longer start the launch it was given for.
-    /// Drawn where a [`Note::WakeRefusal`] is.
+    /// Why an answer to the YOLO question or to the setup offer, or a press that waited for the setup setting, could no
+    /// longer start the launch it was given for. Drawn where a [`Note::WakeRefusal`] is.
     StaleAnswer(yolo_question::StaleAnswer),
     /// An edit dropped the templates still waiting for the model list ([`Launcher::drop_waiting_templates`]). Drawn on
     /// [`Note::Refusal`]'s line. Unlike the others it stays through further edits, since the next typed character would
@@ -326,7 +326,7 @@ pub enum Note {
 
 /// [`Note::TemplateDropped`]'s words.
 pub(crate) const TEMPLATE_DROPPED: &str = "Template not applied because you changed the setup.";
-/// What the launcher says when the user's edit ended a launch waiting for its checkout folder
+/// What the launcher says when the user's edit ended a launch waiting for its checkout folder or for the setup setting
 /// ([`Launcher::launch_canceled`]).
 pub(crate) const LAUNCH_CANCELED: &str =
     "Launch canceled because you changed the setup. Launch again when you're ready.";
@@ -717,9 +717,9 @@ pub(crate) struct Launcher {
     /// Whether [`Note::TemplateDropped`]'s line has been on screen. One Enter can both edit the draft and launch it, and
     /// launching hides the launcher, so without this the user would never see that their template is gone.
     template_dropped_frame: ActionFrame<()>,
-    /// The user's own edit ended a launch that waited for its checkout folder, which the launcher says on a plain line
-    /// ([`LAUNCH_CANCELED`]) until the next press of Launch or template. Apart from [`Self::note`], because a template
-    /// can be that edit, and its banner must not hide the line.
+    /// The user's own edit ended a launch that waited for its checkout folder or for the setup setting, which the
+    /// launcher says on a plain line ([`LAUNCH_CANCELED`]) until the next press of Launch or template. Apart from
+    /// [`Self::note`], because a template can be that edit, and its banner must not hide the line.
     launch_canceled: bool,
     /// The store, read while drawing for the hosts, the source session and the preferences.
     store: Entity<HelmStore>,
@@ -1216,6 +1216,8 @@ impl Launcher {
         self.yolo_setting_result = None;
         // So does the sandbox question, about the draft at its press.
         self.sandbox = None;
+        // Before the question goes: with a new agent it takes the waiting press with it, and the user must hear of that.
+        self.cancel_changed_press();
         self.retire_hook_answer(cx);
         self.hook_setup_saved = None;
         if self.draft_at_pick.as_deref() != Some(&self.draft) {
@@ -1244,9 +1246,10 @@ impl Launcher {
         }
         self.waiting_batches.clear();
         self.save_wait_over();
-        // Typed model text comes here without `changed`. A launch still waiting for its checkout folder would go out
-        // when the folder arrives, or be refused, and either would take the line away.
+        // Typed model text comes here without `changed`. A launch still waiting, for its checkout folder or for the setup
+        // setting, would go out when that arrives, or be refused, and either would take the line away.
         self.cancel_checkout_launch();
+        self.cancel_press_during_read();
         self.note = Some(Note::TemplateDropped);
         // An earlier drop's line may have been read. This one has not.
         self.template_dropped_frame.clear();
@@ -1821,8 +1824,9 @@ impl Launcher {
         }
         self.refresh_custom_capabilities(cx);
         // While the YOLO question's host write is out, its answer owns the launch: a press now would send a create
-        // without consent beside the one the answer sends with it.
-        if self.yolo_in_flight(cx) || self.hook_answer_pending(cx) {
+        // without consent beside the one the answer sends with it. The open setup question owns it the same way. Before
+        // that question opens, while its setting is read, a press is kept below.
+        if self.yolo_in_flight(cx) || self.hook_inline(cx).is_some() {
             return;
         }
         if self.press_waiting_checkout_launch(mark, cx) {
@@ -1840,12 +1844,18 @@ impl Launcher {
             }
             _ => SourceConsent::default(),
         };
-        self.launch(source, mark, window, cx);
+        // Last, so that a press ignored above is never kept to launch later.
+        if self.hook_setting_unread() {
+            self.press_during_read(source, mark, window, cx);
+        } else {
+            self.launch(source, mark, window, cx);
+        }
     }
 
     /// Launch the draft for a press that has passed its checks, with the permission to stop or replace the source that
     /// the press was shown. [`Self::press_at`] checks a press by the frames it was made on. An answer to the setup
-    /// question checks what it was shown by itself (`continue_launch`) and comes straight here.
+    /// question (`continue_launch`) and a press that waited for the setup setting ([`Self::launch_after_read`]) check
+    /// what they were shown by themselves and come straight here.
     fn launch(
         &mut self,
         source: SourceConsent,
@@ -1854,6 +1864,20 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         self.submit(None, None, source, mark, window, cx);
+    }
+
+    /// A press of Launch speaks for itself, so take away what an earlier press, quick launch, shortcut or canceled launch
+    /// said, which would hide this press's own result. A press kept until the setup setting is read does so at once too:
+    /// left up, "Not launched." would stand beside a launch about to go out.
+    fn clear_press_result(&mut self) {
+        self.model_field.forget_press();
+        self.refused = None;
+        self.yolo = None;
+        self.yolo_setting_result = None;
+        self.sandbox = None;
+        self.hook_setup_saved = None;
+        self.note = None;
+        self.launch_canceled = false;
     }
 
     /// The request a press would send now, with `confirm_yolo` as the user's answer to the YOLO question, or `None`
@@ -1931,15 +1955,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         self.refresh_custom_capabilities(cx);
-        self.model_field.forget_press();
-        self.refused = None;
-        self.yolo = None;
-        self.yolo_setting_result = None;
-        self.sandbox = None;
-        self.hook_setup_saved = None;
-        // A press speaks for itself: a quick launch's or a shortcut's refusal said before it would hide its reason.
-        self.note = None;
-        self.launch_canceled = false;
+        self.clear_press_result();
         let answer = yolo_answer.as_ref();
         let yolo_consent = answer.and_then(|answer| answer.consent.as_ref());
         if yolo_consent.is_some_and(|target| !self.matches_yolo_target(target, cx)) {
@@ -2989,7 +3005,9 @@ impl Render for Launcher {
         if let Some(state) = &self.hook_question {
             state.show_launch(self, hook_source, refusal.is_none(), cx);
         }
-        let launch_busy = holding || self.hook_answer_pending(cx);
+        // The setup question holds Launch only once it is open. A press while its setting is read is kept, by click as by
+        // key, so the button must not look or act busy then.
+        let launch_busy = holding || self.hook_inline(cx).is_some();
         let template_action = self
             .template_frame
             .capture(self.template_revision, (), window);
@@ -3896,13 +3914,22 @@ impl Launcher {
         self.launch_dropped(Note::WakeRefusal(reason.into()), cx);
     }
 
-    /// End the launch under way with `why` beside the action. Nothing of it may go out later: after "Not launched."
-    /// only a new press starts a session, so a launch still waiting for its folder or checkout ends too.
+    /// End the launch under way with `why` beside the action.
     fn launch_dropped(&mut self, why: Note, cx: &mut Context<Self>) {
-        self.folder_wait = None;
-        self.disarm_checkout_launch();
+        self.drop_waiting_launch();
         self.note = Some(why);
         cx.notify();
+    }
+
+    /// End every launch still waiting, for its folder, its checkout (R-QHP63) or the setup setting (R-P8CTX), because the
+    /// user is about to read that their last press started nothing. After that only a new press may start a session. It
+    /// says nothing itself: the caller shows the reason, where that press was made. An edit goes through
+    /// [`Launcher::cancel_checkout_launch`] and [`Launcher::cancel_press_during_read`] instead, which say that the launch
+    /// was canceled.
+    fn drop_waiting_launch(&mut self) {
+        self.folder_wait = None;
+        self.disarm_checkout_launch();
+        self.drop_press_during_read();
     }
 
     /// Settings closed, whoever opened it: bring what it may have changed up to date (R-9BKQW). Recipes, custom agents

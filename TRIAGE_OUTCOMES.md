@@ -688,25 +688,6 @@
   trailing-enter-sends-fragment-when-default-withdrawn.md. About 40 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## enter-on-hook-agent-chip-never-launches.md
-
-- Outcome: `fix code`
-- Assessment: You tab to an agent in the launcher and press Enter, which normally picks it and launches. For agents that
-  have an optional setup step, the press only picks the agent; the launch is dropped silently, and pressing Enter again
-  does the same. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  launcher/view/choices.rs:121 chooses the agent and starts a read of the setup setting (hook_question.rs:169).
-  components/mod.rs:527-546 runs the choice and then the launch in the same call, so the launch finds that read still
-  pending and returns. When the read answers it only clears the question; it does not resume the launch. Each further
-  Enter starts a new read. A user who has dismissed the setup hint does not hit this. Bucket: `other`. `other` is
-  acceptable since the Launch button still works, though this is one of the more noticeable items here.
-- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
-  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
-  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
-  `fix code`.
-- Completion criteria: Either remember the press and launch when the setting read finds nothing to ask, or skip the read
-  when the same agent is already chosen and its setup is known to be on. About 60 lines, tests included.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
 ## recovery-preference-moved-on-test-cannot-fail.md
 
 - Outcome: `fix code`

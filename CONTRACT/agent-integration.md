@@ -62,6 +62,11 @@ conversations are captured and resumed is the sessions-restart part.
   names the path, and uninstalling leaves them too (detail); both agents launch without them.
 - R-XCQ5R: Explicitly selecting Grok or Antigravity (TUI) offers Set up and launch, Launch without, Don't ask again,
   once settings confirm setup off and the offer on.
+- R-P8CTX: A launch pressed while Farhelm still reads whether to offer setup waits for that read: if there is nothing to
+  ask it goes out with the destination set at the press (including by the same key) and any stop or replace permission
+  shown then, or the launcher says why it cannot; it gives way to the offer if there is one. Closing the launcher or a
+  later refused press drops it, and an edit cancels it, which the launcher says, unless that edit is itself a press of
+  Launch (detail).
 - R-MDAXG: Set up and launch saves the setting before launching; Launch without writes no setting and keeps the offer
   for the next launcher.
 - R-5BEXS: Both launch answers carry the displayed destination and stop/replace permission; an unavailable draft or
@@ -294,6 +299,37 @@ the same agent rechecks its unanswered offer.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::choosing_an_antigravity_model_offers_hook_setup,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_unanswered_hook_offer_survives_tab_round_trips
+
+### R-P8CTX: A launch pressed while the setup setting is read
+
+The launch carries the destination the draft has at the press, including one that the same key just chose, and any
+permission to stop or replace the source shown at the press, as an answer does (R-5BEXS); in Replace with, that press is
+also the confirmation of the source's delete (R-2PHC8). If the destination or the list of custom agents has changed when
+the read ends, or the draft can no longer launch, nothing starts and the launcher says why beside Launch (R-Q8HQG); a
+fresh press is needed. A failed read counts as nothing to ask. A later press replaces the earlier one, and a later press
+that is refused drops it too, so at most one session starts, and a press made before a refusal starts none. A draft that
+cannot launch is refused at the press and waits for nothing. A press that Launch would ignore anyway, as while the
+host's YOLO setting is being saved, is not remembered. An edit cancels the launch and a plain line says so. When the
+edit is itself a press of Launch, that press's own result takes the line's place, unless the press launches nothing
+because its choice dropped a waiting template (R-YPHS5): then the line stays and says both. A key or click that edits
+nothing does not cancel it but counts as moving on (R-8E0C9), counted from the press for the launch and for the offer
+alike. Closing the launcher cancels it without a message.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_an_agent_button_launches_once_the_setup_setting_is_read,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_launch_that_waited_for_the_setup_setting_says_why_it_cannot_go_out,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_edit_while_the_setup_setting_is_read_cancels_the_launch,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_refused_press_drops_a_launch_waiting_for_the_setup_setting,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::a_refused_recent_setup_drops_a_launch_waiting_for_the_setup_setting,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_pressed_while_the_setup_setting_is_read_replaces_once,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_replace_that_waited_for_the_setup_setting_keeps_the_warning_it_showed,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_press_while_the_setup_setting_is_read_gives_way_to_the_offer,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::input_that_edits_nothing_still_launches_without_taking_focus,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::closing_the_launcher_drops_a_launch_waiting_for_the_setup_setting,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_press_during_a_yolo_save_is_not_remembered,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::enter_that_drops_a_template_and_a_launch_says_both_on_one_line,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_template_applied_while_the_setup_setting_is_read_cancels_the_launch,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::enter_that_drops_a_template_is_not_remembered
 
 ### R-MDAXG: Set up and launch, Launch without
 

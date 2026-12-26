@@ -108,8 +108,8 @@ checkouts-trash part.
   "Not launched."; on an existing host a lost race re-shows New.
 - R-QHP63: A launch waiting for its managed-checkout preview starts nothing if the preview fails or something it depends
   on changes (a numbered name out of sight excepted, in detail), and the launcher shows a refusal alert with the reason;
-  if the user's own edit canceled it, a plain line says so instead, unless that edit was itself a press of Launch that
-  shows its own result (detail).
+  a later press of Launch that is refused ends it too, and shows its own reason instead; if the user's own edit canceled
+  it, a plain line says so, unless that edit was itself a press of Launch that shows its own result (detail).
 - R-0BJ2W: A recipe-target launch validates the display title and first checkout directory name before starting the
   environment.
 - R-7WKAX: A checkout preview creates no directory and reserves nothing.
@@ -574,7 +574,8 @@ out of sight comes back, or waits behind its notice if the user has moved on (R-
 further edits, until the next Launch press or template. An Enter that both edits the form and presses Launch shows no
 such line: that press's own result, a launch or its refusal alert, takes its place. When the edit also drops a waiting
 template, one line says that both are gone. This holds for such an Enter too, since it then launches nothing (R-4VP47).
-Closing the form ends the wait and says nothing.
+A later press of Launch that is refused ends the wait without that line, and shows its own reason. Closing the form ends
+the wait and says nothing.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_quick_launch_whose_preview_fails_is_shown,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_quick_launch_whose_host_reconnects_is_shown_with_the_reason,
@@ -589,6 +590,7 @@ test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_template_that_ends
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_edit_that_drops_a_template_and_a_launch_says_both_on_one_line,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::enter_on_a_permission_during_the_wait_shows_only_its_own_result,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::enter_on_a_recent_setup_during_the_wait_shows_only_its_own_result,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::enter_on_an_unusable_recent_setup_ends_the_guarded_answers_wait,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::enter_on_a_container_setup_during_the_wait_launches_it_at_once,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::closing_the_launcher_cancels_the_guarded_answers_waiting_launch,
 review

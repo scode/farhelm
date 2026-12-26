@@ -1,10 +1,13 @@
 //! The launcher asks for lasting consent only after a deliberate pick and a successful read of an off switch.
 //! An accepted setting write belongs to the helm. Its launch continuation belongs to the draft that was answered.
+//!
+//! The read is short but not instant, and Enter on an agent button both picks the agent and presses Launch. Such a press
+//! is kept until the read ends ([`HookQuestion::press`]): with nothing to ask it launches, and a question replaces it.
 
 use std::{cell::Cell, rc::Rc};
 
 use farhelm_proto::LaunchTarget;
-use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
+use farhelm_proto::ui_channel::{HostStateView, PREFERENCES_KEY, Preferences};
 use gpui::{App, AppContext as _, Context, WeakEntity, Window};
 
 use super::model_field::RetryAfter;
@@ -14,7 +17,7 @@ use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::hook_setup::HookAgent;
 use crate::host_text::HostSentence;
-use crate::launcher::draft::{FolderDefault, Install, Tab};
+use crate::launcher::draft::{FolderDefault, Install, LaunchDraft, Tab};
 use crate::launcher::request::Preview;
 use crate::operations::{OpKey, Outcome};
 use crate::prompt::{self, Answer, Attempt, Inline, Question};
@@ -28,6 +31,21 @@ pub(super) struct HookQuestion {
     inline: Option<Inline<HookAnswer>>,
     /// Empty until the question itself opens. Before that nothing has been asked about the source.
     failed_run: FailedRunPin,
+    /// The last launch pressed while the read was out. Always `None` once the question is open.
+    press: Option<PressDuringRead>,
+}
+
+/// A press of Launch that came while the setup setting was still being read. It covers the launch the user saw when
+/// pressing and nothing else, as an answer to the question does, so it can neither stop a source nor start in a place
+/// the user was not shown.
+struct PressDuringRead {
+    /// The draft as pressed. An edit is noticed by comparing with it, because the user pressing another key or choosing
+    /// the same agent again also goes through the launcher's edit path and must not cancel the launch.
+    draft: Box<LaunchDraft>,
+    /// `None` only if the destination could not be named although the draft was ready, which then launches nothing.
+    shown: Option<ShownHookLaunch>,
+    /// The press itself, from which the launch and the question both judge whether the user has moved on.
+    mark: Mark,
 }
 
 /// The setting can save even when the displayed draft cannot launch. The launch half of an answer belongs to the
@@ -153,9 +171,9 @@ impl Launcher {
         })
     }
 
-    /// Whether an answer may launch a draft that could launch now: the permission to stop or replace the source that was
-    /// shown with it, or what stops the launch. The answer covers the launch shown with it and nothing else (R-5BEXS), so
-    /// a draft that could not launch in that frame counts as changed.
+    /// Whether an answer, or a press that waited for the read, may launch a draft that could launch now: the permission to
+    /// stop or replace the source that was shown with it, or what stops the launch. Both cover the launch shown with them
+    /// and nothing else (R-5BEXS, R-P8CTX), so a draft that could not launch in that frame counts as changed.
     fn answered_launch(
         &self,
         shown: Option<ShownHookLaunch>,
@@ -210,8 +228,16 @@ impl Launcher {
     /// Asks nothing while a launch waits for its checkout folder. A real change of agent has ended that launch by now
     /// ([`Launcher::cancel_changed_checkout_launch`]), so this press chose what was already chosen. The waiting launch
     /// goes out by itself, past any question opened here, which must not happen (R-MDAXG).
+    ///
+    /// Nor does it start over while a launch waits for the read already out. A real change has ended that launch too
+    /// ([`Launcher::cancel_changed_press`]), so the read out is the one for this choice, and starting another would lose
+    /// the press.
     pub(super) fn check_hook_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.checkout_launch_waits() {
+        let press_waits = self
+            .hook_question
+            .as_ref()
+            .is_some_and(|state| state.press.is_some());
+        if self.checkout_launch_waits() || press_waits {
             return;
         }
         let tab = self.draft.tab;
@@ -231,6 +257,7 @@ impl Launcher {
             pick,
             inline: None,
             failed_run: FailedRunPin::default(),
+            press: None,
         });
         let mark = Mark::take(cx);
         let handle = window.window_handle();
@@ -240,17 +267,22 @@ impl Launcher {
                 let _ = launcher.update(cx, |launcher, cx| {
                     let Some(state) = launcher
                         .hook_question
-                        .as_ref()
+                        .as_mut()
                         .filter(|state| state.pick == pick)
                     else {
                         return;
                     };
+                    let press = state.press.take();
+                    let open = launcher
+                        .layer
+                        .is_some_and(|layer| crate::layers::is_open(layer, window, cx));
                     if matches!(reply, Ok(false))
-                        && !launcher.hook_hint_dismissed(state.agent, cx)
-                        && launcher
-                            .layer
-                            .is_some_and(|layer| crate::layers::is_open(layer, window, cx))
+                        && !launcher.hook_hint_dismissed(agent, cx)
+                        && open
                     {
+                        // The question decides about the launch from here on. It opens in answer to the press, if there
+                        // was one, so a key or click between the agent and that press does not keep focus from it.
+                        let mark = press.map_or(mark, |press| press.mark);
                         let weak = cx.weak_entity();
                         let inline = ask(agent, pick, weak, &mark, window, cx);
                         let source = launcher.source_consent(cx);
@@ -261,12 +293,127 @@ impl Launcher {
                         }
                     } else {
                         launcher.hook_question = None;
+                        // Closing the launcher took the press back, so nothing is said either.
+                        if let Some(press) = press.filter(|_| open) {
+                            launcher.launch_after_read(press, window, cx);
+                        }
                     }
                     cx.notify();
                 });
             });
         });
         cx.notify();
+    }
+
+    /// Keep a press of Launch until the setup setting is read, in place of an earlier one, so that at most one session
+    /// starts (R-P8CTX). `source` is the permission to stop or replace the source that the press was shown.
+    ///
+    /// Only a draft that could launch now is kept. A refused one says why at once, like any other press, and takes an
+    /// earlier press with it: after "Not launched." nothing may start by itself.
+    pub(super) fn press_during_read(
+        &mut self,
+        source: SourceConsent,
+        mark: Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let refused = self.refusal(cx).is_some();
+        let press = (!refused).then(|| PressDuringRead {
+            draft: Box::new(self.draft.clone()),
+            shown: self
+                .hook_destination(cx)
+                .map(|destination| ShownHookLaunch {
+                    source,
+                    destination,
+                    custom_agents: self.listed_custom_agents(cx),
+                }),
+            mark,
+        });
+        if let Some(state) = &mut self.hook_question {
+            state.press = press;
+        }
+        if refused {
+            self.launch(source, mark, window, cx);
+        } else {
+            self.clear_press_result();
+            self.pressed = false;
+            cx.notify();
+        }
+    }
+
+    /// Send the launch that waited for the setup setting, now that there is nothing to ask. The launcher stayed open and
+    /// said nothing meanwhile, so a launch that cannot go out has to say why.
+    fn launch_after_read(
+        &mut self,
+        press: PressDuringRead,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The default folder can settle elsewhere during the read. Take that in first, or the launch would start in a
+        // folder the launcher no longer shows.
+        if self.settle_folder_default(cx) {
+            self.sync_fields(window, cx);
+        }
+        self.refresh_custom_capabilities(cx);
+        // Kept as a note, unlike what refuses an ordinary press. That one is worked out anew in every frame, so it would go
+        // away by itself when a host reconnects, say, and nothing would tell the user that the launch they were waiting
+        // for is not coming.
+        if let Some(reason) = self.refusal(cx) {
+            let host_lost = self.draft.target.is_none()
+                && self.chosen_host(cx).is_some_and(|host| {
+                    !matches!(host.state, HostStateView::Connected { .. })
+                        && !self.draft.can_wake(host)
+                });
+            if host_lost {
+                // Launch's own words ask for a connected host, which would be untrue once this one is back.
+                self.wake_refused(
+                    HostSentence::new("launcher-hook-launch-blocked")
+                        .text(crate::launcher::launch::HOST_LOST),
+                    cx,
+                );
+            } else {
+                self.wake_refused(reason, cx);
+            }
+            return;
+        }
+        match self.answered_launch(press.shown, cx) {
+            Ok(source) => self.launch(source, press.mark, window, cx),
+            Err(stale) => self.launch_dropped(Note::StaleAnswer(stale), cx),
+        }
+    }
+
+    /// Forget a press kept until the setup setting is read, for a caller that says why itself
+    /// ([`Launcher::drop_waiting_launch`]).
+    pub(super) fn drop_press_during_read(&mut self) {
+        if let Some(state) = &mut self.hook_question {
+            state.press = None;
+        }
+    }
+
+    /// The user's edit takes back a launch still waiting for the setup setting: it would start something else than was
+    /// pressed. The launcher says so on the plain line it uses for a launch waiting for its checkout folder
+    /// ([`Launcher::cancel_checkout_launch`]), and a press of Launch by the same key takes that line away again.
+    pub(super) fn cancel_press_during_read(&mut self) {
+        if self
+            .hook_question
+            .as_mut()
+            .is_some_and(|state| state.press.take().is_some())
+        {
+            self.launch_canceled = true;
+        }
+    }
+
+    /// [`Launcher::cancel_press_during_read`], for a press that may have changed nothing: only if the draft differs from
+    /// the one Launch was pressed on.
+    pub(super) fn cancel_changed_press(&mut self) {
+        if self
+            .hook_question
+            .as_ref()
+            .and_then(|state| state.press.as_ref())
+            .is_some_and(|press| *press.draft != self.draft)
+        {
+            self.cancel_press_during_read();
+        }
     }
 
     /// Keep a question with its original tab and agent. A tab change can preserve an unanswered offer, including
@@ -286,7 +433,7 @@ impl Launcher {
         if same_tab && Some(question.agent) == agent && !writing {
             return;
         }
-        if !same_tab && !writing && self.hook_answer_pending(cx) {
+        if !same_tab && !writing && (self.hook_setting_unread() || self.hook_inline(cx).is_some()) {
             self.hook_offer_on_return[offer_slot(question.tab)] = Some(question.agent);
         }
         self.hook_question = None;
@@ -300,14 +447,13 @@ impl Launcher {
             .filter(|inline| inline.is_open(cx))
     }
 
-    /// The main Launch button must wait for the same decision as its keyboard shortcut.
-    pub(super) fn hook_answer_pending(&self, cx: &App) -> bool {
-        self.hook_question.as_ref().is_some_and(|state| {
-            state
-                .inline
-                .as_ref()
-                .is_none_or(|inline| inline.is_open(cx))
-        })
+    /// Whether the setup setting is still being read, when nothing has been asked yet. A press of Launch is then kept
+    /// ([`Launcher::press_during_read`]). An open question instead ignores Launch, by button and by key alike, since only
+    /// its own answers may start the session ([`Launcher::hook_inline`]).
+    pub(super) fn hook_setting_unread(&self) -> bool {
+        self.hook_question
+            .as_ref()
+            .is_some_and(|state| state.inline.is_none())
     }
 
     pub(super) fn hook_write_in_flight(&self, cx: &App) -> bool {
@@ -388,8 +534,10 @@ fn ask(
 /// a save settles later. In both cases identify the question by its pick without reading the inline prompt itself.
 ///
 /// The question is gone by the time an answer gets here, so an answer that launches nothing has to say why, or it looks
-/// ignored (R-5BEXS). What Launch itself refuses shows as it does for any press; anything else is a line of its own. A
-/// confirmed save is always said, with the cause unless that is a changed setup, which the saved line covers.
+/// ignored (R-5BEXS). A press that waited for the read does not come here: it has no question and no save to report
+/// ([`Launcher::launch_after_read`]). What Launch itself refuses shows as it does for any press; anything else is a line
+/// of its own. A confirmed save is always said, with the cause unless that is a changed setup, which the saved line
+/// covers.
 fn continue_launch(
     launcher: &WeakEntity<Launcher>,
     pick: u64,

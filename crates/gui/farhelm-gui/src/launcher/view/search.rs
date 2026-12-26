@@ -138,6 +138,11 @@ impl SetupSource {
         };
         Self::Recent(install, setup_key(entry))
     }
+
+    /// Whether Enter on this row of the empty search is also a press of Launch (R-Q6GC6). A template only fills the form.
+    pub(super) fn enter_launches(&self) -> bool {
+        matches!(self, Self::Recent(..))
+    }
 }
 
 /// Identity captured when an arrow or a presented row makes an explicit choice. Host history rows also carry the
@@ -195,12 +200,12 @@ pub(super) struct SearchBox {
     start_highlight: Option<SetupSource>,
     /// Enter uses the displayed start row or main action. A resize can withdraw the row before its next frame is shown.
     start_enter_frame: ActionFrame<Option<SetupSource>>,
-    /// A highlighted recent setup or template was withdrawn (the pane narrowed away, even before a frame drew the pick)
-    /// and no frame has been shown since.
+    /// The highlighted recent setup or template that was withdrawn (the pane narrowed away, even before a frame drew the
+    /// pick), until a frame has been shown since.
     /// Enter in that gap explains the lost choice (R-WHFSN) instead of dropping silently, so a user who pressed it for
     /// the row does not press again thinking the key was missed: in Replace with that second Enter would delete the
     /// source, and in Restart with it would stop a working agent. Only the current snapshot can authorize Enter.
-    withdrawn_start_choice: bool,
+    withdrawn_start_choice: Option<SetupSource>,
     /// The last child revealed by keyboard navigation, so drawing after a mouse wheel does not undo the scroll.
     pub(super) pane_revealed: Option<usize>,
     /// The setup or last template that filled the form. Hand edits leave its provenance visible until Reset.
@@ -268,7 +273,7 @@ impl Launcher {
     /// This includes any pick lost to a resize, since a later Enter is a new choice.
     pub(super) fn reset_search_highlight(&mut self) {
         self.search_box.typed_choice = None;
-        self.search_box.withdrawn_start_choice = false;
+        self.search_box.withdrawn_start_choice = None;
         self.search_box.pane_revealed = None;
         self.search_box.recent_detail.get_mut().take();
     }
@@ -316,7 +321,7 @@ impl Launcher {
     ) {
         if self.search.text(cx).is_empty() && command_pane_fits(window) {
             self.search_box.refusal = None;
-            self.search_box.withdrawn_start_choice = false;
+            self.search_box.withdrawn_start_choice = None;
             self.step_start_choice(arrow, cx);
             return;
         }
@@ -336,9 +341,9 @@ impl Launcher {
     /// redraw and at Enter, whichever sees the new width first. A pick lost before any frame drew it still counts:
     /// Down already took Enter away from the main action, so Enter explains the loss rather than doing nothing.
     fn withdraw_start_choice(&mut self) {
-        if self.search_box.start_highlight.take().is_some() {
+        if let Some(lost) = self.search_box.start_highlight.take() {
             self.search_box.start_enter_frame.clear();
-            self.search_box.withdrawn_start_choice = true;
+            self.search_box.withdrawn_start_choice = Some(lost);
         }
     }
 
@@ -364,13 +369,20 @@ impl Launcher {
             {
                 // An arrow step that is merely not yet shown stays silent: the user still sees a current choice,
                 // and the next frame shows the one Enter will take.
-                if self.search_box.withdrawn_start_choice {
+                if let Some(lost) = self.search_box.withdrawn_start_choice.clone() {
                     self.refuse_stale_choice(None, window, cx);
+                    if lost.enter_launches() {
+                        self.drop_waiting_launch();
+                    }
                 }
                 return;
             }
             if let Some(row) = row {
-                self.take_start_choice(&row, true, window, cx);
+                let refused = self.take_start_choice(&row, true, window, cx);
+                // That Enter was the user's last press of Launch, and it was just refused.
+                if refused && row.enter_launches() {
+                    self.drop_waiting_launch();
+                }
                 return;
             }
             self.close_search(window, cx);
@@ -744,11 +756,11 @@ impl Launcher {
             );
             // The window can even widen again before presentation. Only a shown action supersedes the lost pick.
             if frame.shown().is_some() {
-                self.search_box.withdrawn_start_choice = false;
+                self.search_box.withdrawn_start_choice = None;
             }
         } else {
             self.search_box.start_enter_frame.clear();
-            self.search_box.withdrawn_start_choice = false;
+            self.search_box.withdrawn_start_choice = None;
         }
     }
 

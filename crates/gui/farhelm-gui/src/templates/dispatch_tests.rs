@@ -2535,6 +2535,99 @@ fn save_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     write.id
 }
 
+/// Open New on Codex as [`setup_question`] does, with everything its opening sent answered and the model list
+/// unread.
+fn new_with_unread_models(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let mark = focus::Mark::take(cx);
+        launcher::view::open(codex_draft(), &mark, window, cx)
+    })
+    .expect("the premise: New opened");
+    settle(cx);
+    let (read, others) = held_catalog_read(helm, cx);
+    helm.reply(read, 500, None);
+    for command in others {
+        helm.reply(command.id, 200, None);
+    }
+    settle(cx);
+}
+
+/// A press that itself dropped a waiting template launches nothing (R-YPHS5), and must not be kept for later either.
+/// Specified, with `partial` waiting for the model list: Enter on Grok Build 2.x says that the template was dropped, and
+/// nothing is sent when its setup setting is read; the next press launches once.
+#[gpui::test]
+fn enter_that_drops_a_template_is_not_remembered(cx: &mut TestAppContext) {
+    use launcher::view_tests::{GROK, answer_read, grok_read};
+    let (mut helm, cx) = window(cx, Some("partial"));
+    new_with_unread_models(&mut helm, cx);
+    launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
+    chord(cx);
+    let (models, others) = held_catalog_read(&mut helm, cx);
+    assert!(others.is_empty(), "{others:?}");
+    launcher::replace_with_tests::tab_to_chip(cx, GROK);
+    keys(cx, "enter");
+    assert_eq!(note(cx).as_deref(), Some(DROPPED));
+    // The fake helm answers in order, so the model list has to come first.
+    helm.reply(models, 200, Some(json!([])));
+    let read = grok_read(&mut helm, cx);
+    answer_read(&mut helm, cx, read, Some(true));
+    assert!(helm.commands().is_empty(), "nothing was launched");
+    assert_eq!(note(cx).as_deref(), Some(DROPPED));
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(creates(&mut helm, cx).len(), 1);
+}
+
+/// A template picked during the read is the user's edit, so it cancels the launch, and its own message must not hide
+/// that. Specified: Enter on Grok Build 2.x, then a template that sets the prompt: the canceled line shows and stays when
+/// the setting is read, and nothing is sent.
+#[gpui::test]
+fn a_template_applied_while_the_setup_setting_is_read_cancels_the_launch(cx: &mut TestAppContext) {
+    use launcher::view_tests::{answer_read, enter_on_grok};
+    let (mut helm, cx) = window(cx, None);
+    mark_a_prompt_template(&mut helm, cx);
+    new_with_unread_models(&mut helm, cx);
+    let read = enter_on_grok(&mut helm, cx);
+    chord(cx);
+    assert_eq!(
+        launcher::view_tests::draft(cx).active_prompt(),
+        Some(PROMPT),
+        "the premise: the template applied"
+    );
+    let canceled = |cx: &mut VisualTestContext| label(cx, "launcher-canceled");
+    assert_eq!(
+        canceled(cx).as_deref(),
+        Some(launcher::view::LAUNCH_CANCELED)
+    );
+    answer_read(&mut helm, cx, read, Some(true));
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert_eq!(
+        canceled(cx).as_deref(),
+        Some(launcher::view::LAUNCH_CANCELED)
+    );
+}
+
+/// One Enter can end both a waiting launch and a waiting template. Two lines would say "because you changed the setup"
+/// twice. Specified: with a launch waiting for Grok Build 2.x's setup setting and `partial` waiting for the model list,
+/// Enter on Antigravity sends nothing and shows the one line about both.
+#[gpui::test]
+fn enter_that_drops_a_template_and_a_launch_says_both_on_one_line(cx: &mut TestAppContext) {
+    use launcher::view_tests::enter_on_grok;
+    let (mut helm, cx) = window(cx, Some("partial"));
+    new_with_unread_models(&mut helm, cx);
+    let grok = enter_on_grok(&mut helm, cx);
+    launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
+    chord(cx);
+    launcher::replace_with_tests::tab_to_chip(cx, "launcher-harness-Antigravity");
+    keys(cx, "enter");
+    assert_eq!(
+        note(cx).as_deref(),
+        Some(launcher::view::TEMPLATE_AND_LAUNCH_DROPPED)
+    );
+    assert_eq!(label(cx, "launcher-canceled"), None);
+    launcher::view_tests::answer_read(&mut helm, cx, grok, Some(true));
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+}
+
 /// Launching hides the launcher, and with it the news that a template was dropped, so an answer that launches waits until
 /// that line was on screen (R-5BEXS). Its question has to stay, or the press would take it away and do nothing. Specified,
 /// with `partial` waiting for the model list and the setup question open: Guarded chosen and "Launch without" clicked with

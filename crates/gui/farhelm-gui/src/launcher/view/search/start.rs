@@ -109,28 +109,30 @@ impl Launcher {
     }
 
     /// Resolve the presented choice again at dispatch. A withdrawn choice consumes its Enter or click and explains
-    /// the refusal before the old highlight disappears.
+    /// the refusal before the old highlight disappears. Returns whether the choice was refused, with the reason shown. A
+    /// key or click that is ignored without a word is not a refusal.
     pub(super) fn take_start_choice(
         &mut self,
         key: &SetupSource,
         keyboard: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if !command_pane_fits(window)
             || !self.search.text(cx).is_empty()
             || (self.save_panel.is_some() && matches!(key, SetupSource::Template(_)))
         {
-            return;
+            return false;
         }
         let (rows, _) = self.start_rows(cx);
         if let Some(row) = rows
             .iter()
             .find(|row| row.key(self.chosen_host(cx)) == *key)
         {
-            self.take_start_row(row.result(), keyboard, window, cx);
+            self.take_start_row(row.result(), keyboard, window, cx)
         } else {
             self.refuse_stale_choice(None, window, cx);
+            true
         }
     }
 
@@ -139,29 +141,34 @@ impl Launcher {
     /// A row that cannot be used says why under the command field, as a typed result does. Both tabs draw that line,
     /// and a keyboard user has no hover help to read the reason from (R-0GZCQ). The highlight stays, so the reason and
     /// the row it is about are on screen together until the user types or moves on.
+    ///
+    /// Returns whether a start row was refused here, as [`Launcher::take_start_choice`] does. For a template it is false
+    /// even if the ordinary path below refuses it, since nothing but the shown reason follows from that.
     fn take_start_row(
         &mut self,
         row: Row,
         keyboard: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if let Some(reason) = self.row_disabled(&row, cx) {
             self.search_box.refusal = Some(reason);
             cx.notify();
-            return;
+            return true;
         }
         let Row::Recent { entry, .. } = row else {
             self.take_search_row(row, window, cx);
-            return;
+            return false;
         };
         // This Enter launches too. Check before filling: the setup keeps the draft's initial prompt, which a template
         // may have set just now, unseen.
         if keyboard && !self.last_frame_shows_template() {
-            return;
+            return false;
         }
         let mark = Mark::take(cx);
-        match self.take_recent(&entry, RecentSurface::CommandPane, window, cx) {
+        let taken = self.take_recent(&entry, RecentSurface::CommandPane, window, cx);
+        let refused = taken.is_err();
+        match taken {
             Ok(()) => {
                 self.search_box.refusal = None;
                 self.close_search(window, cx);
@@ -180,6 +187,7 @@ impl Launcher {
             Err(RecentRefusal::Held) => {}
         }
         cx.notify();
+        refused
     }
 
     /// The left pane never has a Tab stop. Its scroll offset is independent of the form's and follows only a new

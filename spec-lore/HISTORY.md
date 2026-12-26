@@ -39,6 +39,15 @@ where a later entry describes one of those decisions at more length, it repeats 
   the lower row is a path of its own; the plan rejected that, because it breaks real cuts in the middle of a folder
   path. The answer "can't be read" counts because the supervisor gives it for a path below a file. Source: triage
   outcome `two-long-paths-joined-as-one.md`, plan `terminal-links-open-whole`.
+- 2026-12-24 (R-P8CTX, R-Q8HQG, R-QHP63): the maintainer decided that Enter on an agent button launches also for an
+  agent whose setup setting has to be read first: the press is remembered and launches once the read finds nothing to
+  ask. Until then the press was dropped and nothing said so, and Launch was busy during the read. The maintainer
+  approved both texts, and with them that in Replace with the remembered press goes out without another press and
+  deletes the old session, with the permission shown at the press. The outcome also allowed skipping the read for an
+  agent that was already chosen; the plan did not, because the first Enter would still have been lost. A later press
+  that is refused drops the remembered one. The plan's executor made the same hold for a launch waiting for its checkout
+  folder (R-QHP63): Enter on a recent setup that can't be used had left that launch to start later. Source: triage
+  outcome `enter-on-hook-agent-chip-never-launches.md`, plan `launcher-finds-agents-and-models`.
 - 2026-12-24 (R-5BEXS, R-Q8HQG): the maintainer decided that an action that is refused or dropped says so where the user
   is looking, and approved both texts. Until then "Launch without" could close the setup question and do nothing: for a
   draft that was not ready, a changed destination, a changed list of custom agents, or a YOLO setting still being saved.

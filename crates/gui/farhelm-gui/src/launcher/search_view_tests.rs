@@ -405,6 +405,25 @@ fn enter_on_an_empty_box_presses_launch_and_spaces_do_not(cx: &mut TestAppContex
     );
 }
 
+/// Enter on the empty search box launches a complete setup (R-ZVB57), also while the agent's setup setting is read.
+/// Specified: Grok Build 2.x picked in the search and Enter again on the emptied box: nothing before the answer, and one
+/// session when setup turns out to be on.
+#[gpui::test]
+fn enter_on_the_empty_box_waits_for_the_setup_setting(cx: &mut TestAppContext) {
+    use super::view_tests::{answer_read, grok_read};
+    let (mut helm, cx) = new_launcher(cx);
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    type_in(cx, "harness:grok");
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::GrokBuild));
+    let read = grok_read(&mut helm, cx);
+    test_support::show_next_frame(cx);
+    keys(cx, "enter");
+    assert!(helm.commands().is_empty(), "nothing before the answer");
+    answer_read(&mut helm, cx, read, Some(true));
+    assert_eq!(super::launch_tests::creates(&mut helm, cx).len(), 1);
+}
+
 /// The arrows move the highlighted row, wrapping, and Enter takes the highlighted one; a click takes the row clicked.
 /// `c` names no row exactly, so the first row is highlighted at first, and Up from it wraps to the last. Why: Enter
 /// must take the row the user moved to, which is the one drawn highlighted.
