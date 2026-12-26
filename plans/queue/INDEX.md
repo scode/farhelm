@@ -11,7 +11,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight c50bda] `ignore-remote-shell-startup-banners.md` — Ignore ordinary remote shell startup banners and explain remaining startup noise cleanly.
 - [in-flight f6daf9] `credential-delivery-follow-ups.md` — Credential delivery isolation, cleanup retries, SSH sweep, and error wording.
 - [in-flight 8bdbaf] `tensorlake-snapshot-and-setup-follow-ups.md` — Tensorlake snapshot deletion coordination, recipe read narrowing, and unfinished sandbox wording.
-- [pending] `container-host-and-lifecycle-follow-ups.md` — Container host identity, template disabling, deletion guards, and build status follow-ups.
+- [in-flight 8eceb4] `container-host-and-lifecycle-follow-ups.md` — Container host identity, template disabling, deletion guards, and build status follow-ups.
 - [pending] `tailscale-short-name-scoping.md` — Scope short Tailscale host names to your own tailnet and guide unmatched-name fixes.
 - [pending] `config-transfer-follow-ups.md` — Config export/import quit cleanup, identity-conflict refusal persistence, and Settings card outcomes.
 - [pending] `file-transfer-errors-and-banners.md` — File download/upload errors, neutral completion banner, upload strip controls, and remote copy notices.
