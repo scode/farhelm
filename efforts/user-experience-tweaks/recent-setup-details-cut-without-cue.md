@@ -22,7 +22,7 @@ To verify, highlight a recent setup whose flags need more than about eight lines
 A fix would add a fade at the cut edge or a line such as "Page Down for more" when the content overflows.
 
 Confidence: confirmed from source. Bucket: `other`; it needs long values. R-BW6CV specifies the Page Up and Page Down
-scrolling and does not mention the missing cue. Possible filter for triage: `FILTER.md`, "Dialog explanations out of
-view but reachable by scrolling". It was not applied because this area shows what Enter is about to run, and the user
-has no sign that part of it is missing. This finding came from the whole-product user-experience review and was read
-from source, not run.
+scrolling and does not mention the missing cue. Possible filter for triage: `review_feedback_queue/FILTER.md`, "Dialog
+explanations out of view but reachable by scrolling". It was not applied because this area shows what Enter is about to
+run, and the user has no sign that part of it is missing. This finding came from the whole-product user-experience
+review and was read from source, not run.

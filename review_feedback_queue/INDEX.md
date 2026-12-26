@@ -318,11 +318,6 @@ consequences.
   was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
   (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).
 
-- [`trash-recheck-disables-buttons-and-moves-focus.md`](trash-recheck-disables-buttons-and-moves-focus.md) — After a
-  trashed checkout's removal, focus goes to the closest control and not the next entry's button, and a host's total
-  still turns to "Measuring…" at every recheck, which measures sizes it doesn't need (`trash/dialog.rs`, `host_section`;
-  `trash.rs`, `read`).
-
 - [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
   'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
   was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
@@ -361,26 +356,6 @@ consequences.
   `path_tokens` (`paths.rs:143`) don't end at `！`, `？`, `：` or `；`, so a web address with one after it opens wrongly
   and a path is not clickable (R-N67K8).
 
-- [`marking-sessions-needs-a-mouse.md`](marking-sessions-needs-a-mouse.md) — A keyboard user cannot mark sessions, so
-  every bulk action (Stop, Delete, Restart, Replace, moving to a group, muting) is out of reach, including restarting
-  all interrupted sessions after a reboot.
-
-- [`no-key-leaves-a-focused-terminal.md`](no-key-leaves-a-focused-terminal.md) — Once a session's terminal has focus, a
-  keyboard user has no key that reaches the sidebar, the filters, the session's buttons, the hints above the terminal,
-  Hosts or Settings. They need a mouse.
-
-- [`no-shortcut-reaches-approval-cards.md`](no-shortcut-reaches-approval-cards.md) — When an agent asks for approval
-  while the user is typing in a terminal or a dialog, no key moves to the card. Without a mouse it cannot be answered
-  there, and it is refused after nine minutes.
-
-- [`quick-switcher-highlight-silent.md`](quick-switcher-highlight-silent.md) — A screen reader user moving through the
-  quick switcher with the arrow keys is not told which session Enter will open, and two sessions with the same title
-  sound alike because the rows give no host or folder.
-
-- [`folded-agent-work-mouse-only.md`](folded-agent-work-mouse-only.md) — Everything a directly shown agent does is
-  folded by default, and only a mouse unfolds it. A keyboard user sees that a command failed but cannot read its output
-  or the error.
-
 - [`approval-card-warnings-still-silent.md`](approval-card-warnings-still-silent.md) — On an agent's approval card a
   screen reader still misses the fixed warnings, the count of waiting requests and the names of long fields, and in an
   agent's Add host request who asks and what Add approves.
@@ -404,15 +379,6 @@ consequences.
 - [`declared-grok-command-never-restarts.md`](declared-grok-command-never-restarts.md) — A command such as grok
   {farhelm_args} declared as Grok Build runs well but can never be restarted, because it lacks --no-leader, which the
   guide says Farhelm always supplies.
-
-- [`missing-agent-shows-raw-exec-error.md`](missing-agent-shows-raw-exec-error.md) — Starting an agent that is not
-  installed on the host shows `exec_failed argv0=claude errno=2: No such file or directory (os error 2)`
-  (`supervisor/src/launch.rs:1685`), which never says the agent is missing and reads like a problem with the project
-  folder.
-
-- [`missing-codex-blamed-on-config-folder.md`](missing-codex-blamed-on-config-folder.md) — Starting Codex on a host
-  without it says Farhelm could not ask Codex where its configuration folder is and to check
-  `app-server --listen stdio://` pass-through (`supervisor/src/launch.rs:2035`), never that Codex was not found.
 
 - [`codex-saved-choices-lost-with-profile.md`](codex-saved-choices-lost-with-profile.md) — Codex saves the user's own
   choices, such as "Trust and continue" and the default model, into Farhelm's temporary per-session profile, which
@@ -454,10 +420,6 @@ consequences.
   for a Git user name, password or passphrase, or for another clone, the session reads Idle like a finished agent, and
   no waiting mark, sound or alert says that the user is needed.
 
-- [`mac-window-forgets-second-display.md`](mac-window-forgets-second-display.md) — A Mac user who keeps Farhelm on a
-  second monitor finds it on the primary display after every relaunch or update restart, often also shrunk to the
-  default size.
-
 - [`shown-shortcuts-wrong-non-us-keyboards.md`](shown-shortcuts-wrong-non-us-keyboards.md) — On a German or similar
   keyboard, shortcuts work by US key position but are shown as US characters: on a Mac the shown larger-text keys switch
   terminal tab, and the Keyboard shortcuts key as shown does nothing.
@@ -486,10 +448,6 @@ consequences.
   disappears the same way whether the action worked or failed. If the session can't be started, the link can't be opened
   or the change is refused, only the agent's command is told, and it may be gone already.
 
-- [`approval-card-cannot-be-folded.md`](approval-card-cannot-be-folded.md) — An agent's approval card covers up to three
-  quarters of the open session, or the dialog the user is typing in, and can't be folded or moved. To read why the agent
-  asks, or to finish their own work, the user must answer first.
-
 - [`agent-stop-card-omits-running-work.md`](agent-stop-card-omits-running-work.md) — An agent's Stop card names the
   session but not whether its agent is working or how many terminal tabs are open. The user can allow it believing the
   session is idle and end a task, a build or a server they didn't know was running.
@@ -501,10 +459,6 @@ consequences.
 - [`bare-slash-enter-runs-clear.md`](bare-slash-enter-runs-clear.md) — In a directly integrated agent's prompt, typing
   `/` or `/c` and pressing Enter runs `/clear` on an idle agent: the conversation is replaced, with no question and no
   way back on screen.
-
-- [`slash-menu-silent-to-screen-readers.md`](slash-menu-silent-to-screen-readers.md) — A screen reader user who types /
-  in an agent's prompt is not told that a menu opened or which command is highlighted, though Enter runs that command,
-  by default /clear.
 
 - [`clear-leaves-no-way-back.md`](clear-leaves-no-way-back.md) — /clear replaces a chat with an empty pane, without
   saying that a new conversation began or giving the old one's ID, which Restart with… would need to reopen it, so a
@@ -518,14 +472,6 @@ consequences.
   unreachable, a chat already on screen can no longer be scrolled, selected or copied, and the half-written prompt
   disappears from view with no word that it is kept.
 
-- [`chat-sign-in-failure-lacks-remedy.md`](chat-sign-in-failure-lacks-remedy.md) — Starting Antigravity (Farhelm) on a
-  host where the agent is not signed in or not installed ends in a failed session with the agent's raw error; nothing
-  says to sign in or install it there, or that Replace is then the way on.
-
-- [`agent-error-details-dropped.md`](agent-error-details-dropped.md) — When a chat agent answers with a general error
-  such as 'Internal error' and puts the cause in the error's details, Farhelm shows only the general part, so a failed
-  turn, start or Restart leaves nothing to act on.
-
 - [`failed-restart-advises-abandoning-conversation.md`](failed-restart-advises-abandoning-conversation.md) — When a chat
   agent can't resume its conversation because of a passing failure or a mistyped ID, the error names only Replace, which
   starts over, and never says that pressing Restart again can still continue the old conversation.
@@ -537,14 +483,6 @@ consequences.
 - [`restart-other-conversation-keeps-old-transcript.md`](restart-other-conversation-keeps-old-transcript.md) — Restart
   with another conversation's ID keeps the old conversation on screen and adds 'Restarted: the conversation continues
   below', though the agent is now in the other one, which is not shown.
-
-- [`restored-prompt-caret-at-start.md`](restored-prompt-caret-at-start.md) — After a switch back to a half-written
-  prompt, an Up recall or a take-back, the caret sits before the first letter, so what you type next lands in front of
-  the text.
-
-- [`up-in-wrapped-prompt-swaps-draft.md`](up-in-wrapped-prompt-swaps-draft.md) — In a prompt that wraps over several
-  rows without line breaks, Up swaps the whole draft for an earlier prompt when the user only meant to move the caret up
-  a row.
 
 - [`discarded-draft-always-first-under-up.md`](discarded-draft-always-first-under-up.md) — After one draft is cleared
   with Ctrl+C, Up always recalls that draft first, however many prompts were sent since, so Up then Enter sends an
@@ -568,32 +506,8 @@ consequences.
   first question has no Back button, so Decline moves into its place. One Back click too many declines the whole form at
   once and discards every answer.
 
-- [`reply-to-permission-waits-unexplained.md`](reply-to-permission-waits-unexplained.md) — A user who answers an agent's
-  permission request in words sees the message marked only `queued` while the agent goes on waiting, and nothing says
-  that it won't be read until an answer is chosen.
-
-- [`transcript-selects-whole-lines-only.md`](transcript-selects-whole-lines-only.md) — In a directly integrated agent's
-  conversation a drag always selects and copies whole lines, so one command, address, path or table cell inside a
-  paragraph cannot be copied by itself.
-
-- [`copied-reply-carries-its-age.md`](copied-reply-carries-its-age.md) — Copying the first line of an agent's reply adds
-  the reply's age, so a one-line command pastes into a shell as `npm install foo 3m`, with an extra argument the user
-  did not select.
-
-- [`transcript-drag-does-not-scroll.md`](transcript-drag-does-not-scroll.md) — Dragging a selection past the edge of an
-  agent's conversation does not scroll it, and there is no copy control for a reply, so a long answer copies only the
-  part that was on screen.
-
 - [`copied-code-loses-tabs.md`](copied-code-loses-tabs.md) — Copying a Makefile rule, tab-separated data or a patch from
   an agent's reply gives spaces where the agent wrote tabs, so the pasted text fails and nothing says it was changed.
-
-- [`transcript-has-no-scrollbar.md`](transcript-has-no-scrollbar.md) — An agent's conversation in the Farhelm interface
-  has no scrollbar, so in a long one the user can't see where they are, drag to an earlier part, or get back to the end
-  with a click when nothing new arrived.
-
-- [`reply-markdown-cannot-be-copied.md`](reply-markdown-cannot-be-copied.md) — Copying an agent's reply gives the drawn
-  text without its Markdown, so a pull request description or README pasted elsewhere has lost its headings, code
-  fences, tables and links, and nothing offers the original.
 
 - [`distant-edits-drawn-as-rewrite.md`](distant-edits-drawn-as-rewrite.md) — An edit that changes two far-apart lines of
   a file is drawn, counted and put up for approval as if every line between them were removed and re-added, so a 2-line
@@ -611,28 +525,12 @@ consequences.
   another session and back, or reconnecting, can cut off up to half of the conversation the user could read before,
   although the host still has it.
 
-- [`edits-shown-without-line-numbers.md`](edits-shown-without-line-numbers.md) — An edit is shown, and put up for
-  approval, as bare changed lines with no line number or surrounding line, so the user can't see which part of the file
-  it changes.
-
-- [`folded-work-hides-file-edits.md`](folded-work-hides-file-edits.md) — The one line that stands for an agent's
-  finished work says only `Worked for 48s`, and counts edits and deletions as `tool calls` before that, so the user
-  can't see that files were changed.
-
 - [`multi-line-command-cut-without-sign.md`](multi-line-command-cut-without-sign.md) — A command of several lines shows
   only its first line when folded and in the line that records its approval, with no sign that there was more.
-
-- [`session-switch-loses-reading-place.md`](session-switch-loses-reading-place.md) — Switching to another session and
-  back puts an agent's conversation at its newest line again, with every work row and output the user had opened closed
-  and nothing marking what arrived meanwhile.
 
 - [`replace-after-failed-clone-skips-cloning.md`](replace-after-failed-clone-skips-cloning.md) — When a managed
   checkout's clone fails or is stopped, the app says Replace starts the session over, but Replace starts the agent in
   the empty or partial folder without cloning (`sessions.rs:5190`); Clone, which works, is never named.
-
-- [`failed-checkout-error-hides-cause.md`](failed-checkout-error-hides-cause.md) — A clone that fails for a wrong name,
-  missing access or no network shows 'repository cache <path>: cache fetch exited with status 128' (`launch.rs:3264`),
-  naming neither the repository nor the cause, nor saying Git's reason is in the terminal.
 
 - [`absolute-checkout-folder-breaks-other-hosts.md`](absolute-checkout-folder-breaks-other-hosts.md) — A default
   checkout folder such as `/Users/me/src` is used on every host and in every new sandbox, where launches fail late with
@@ -641,10 +539,6 @@ consequences.
 - [`confirmed-delete-all-fails-unseen.md`](confirmed-delete-all-fails-unseen.md) — Trash closes as soon as Delete all is
   confirmed, and if a host then refuses or does not answer, only the Trash button's hover help says so
   (`trash/listing.rs:622`), so the user believes the space was freed.
-
-- [`stuck-trash-names-no-real-location.md`](stuck-trash-names-no-real-location.md) — A failed trash removal says to
-  check permissions (`trash_remover.rs:243`) but not of which file, and the folder was renamed to a hidden `.rm:` name
-  that Trash and the bell do not show, so the user cannot fix it.
 
 - [`trash-promises-safety-for-sandbox-checkouts.md`](trash-promises-safety-for-sandbox-checkouts.md) — The Trash dialog
   (`trash/dialog.rs:609`) and the empty Trash button say that managed checkouts move there when their last session is
@@ -661,10 +555,6 @@ consequences.
 - [`export-silently-drops-sandboxes.md`](export-silently-drops-sandboxes.md) — Export & import never says that sandboxes
   and containers stay behind. A user can retire the old computer, the only one that manages them, while they still hold
   agents' work and may still bill; the new one offers only Delete.
-
-- [`mistyped-container-user-gives-no-reason.md`](mistyped-container-user-gives-no-reason.md) — If a container recipe
-  names a login user that its image lacks, the build fails with 'container setup failed (exit status 2): no error
-  output', which does not mention the user.
 
 - [`rebuild-reuses-old-base-image.md`](rebuild-reuses-old-base-image.md) — Rebuild on a container recipe keeps using the
   base image already on the host, so a tag such as ':latest' stays at the old version however often the user rebuilds.
@@ -685,21 +575,6 @@ consequences.
   PATH and other variables that the image sets, so tools that work with 'podman run' are not found by the agent, and
   nothing says so.
 
-- [`leftover-container-delete-names-no-host.md`](leftover-container-delete-names-no-host.md) — Settings, Containers
-  lists leftover containers by generated name only, so the user confirms a permanent Delete without knowing which host
-  the container is on, what it was for, its age or its state.
-
-- [`host-errors-show-line-break-codes.md`](host-errors-show-line-break-codes.md) — When a recipe build or a
-  leftover-container request fails with several lines of output, Settings joins them into one block with the literal
-  text '<U+000A>' between the lines.
-
-- [`replaced-token-needs-restart-unsaid.md`](replaced-token-needs-restart-unsaid.md) — After replacing an expired token,
-  running agents and open tabs keep failing with the old one; the app reports success and never says to restart.
-
-- [`missing-token-forces-abandoning-host-form.md`](missing-token-forces-abandoning-host-form.md) — Host settings and Add
-  host's recipe form list only saved tokens and offer no way to add one from there, so the first token means closing the
-  dialog and starting its form over.
-
 - [`old-gh-marks-hosts-undelivered.md`](old-gh-marks-hosts-undelivered.md) — Every sandbox or container from an Ubuntu
   22.04 or Debian 12 recipe with a GitHub token stays marked 'Credentials not delivered', though the token arrived and
   works; nothing clears it.
@@ -711,14 +586,6 @@ consequences.
 - [`right-option-typing-loses-character.md`](right-option-typing-loses-character.md) — On a Mac, characters typed with
   Right Option (@, [ or accented letters on many keyboards) are swallowed in an agent prompt because the default
   dictation key takes the first key of each press.
-
-- [`dictation-needs-listening-model-unsaid.md`](dictation-needs-listening-model-unsaid.md) — Dictation sends a sound
-  file, not text; the app offers it for every agent and never says that a model without audio input cannot use it, so
-  the spoken prompt is wasted.
-
-- [`no-recipes-launcher-dead-end.md`](no-recipes-launcher-dead-end.md) — A first-time user picks New container or New
-  sandbox, the Recipe list does not open, Launch says "Choose a recipe before launching", and nothing says that recipes
-  are made in Settings.
 
 - [`new-container-help-implies-host-files.md`](new-container-help-implies-host-files.md) — New container's help promises
   "your checkout and files inside it" and Folder's help says "an existing folder on this host", but the container sees
@@ -748,10 +615,6 @@ consequences.
   Cmd-clicking a file opens a copy in Downloads, so edits made there never reach the project or the agent, and each
   click adds another numbered copy.
 
-- [`stopped-host-advice-omits-update.md`](stopped-host-advice-omits-update.md) — After every reboot of a remote Mac, or
-  when Farhelm is stopped or missing on a host, the app says it is retrying and suggests a command to run by hand,
-  although choosing Update in the host's menu is the fix.
-
 - [`slow-host-holds-healthy-host-actions.md`](slow-host-holds-healthy-host-actions.md) — While a launch, restart,
   rename, new tab or folder check waits for a host that stopped answering, approval answers, sign-in answers and actions
   on healthy hosts wait behind it, up to 20 seconds each, with no reason shown.
@@ -768,10 +631,6 @@ consequences.
   wrong or the network is down, Farhelm's explanation starts with "SSH sign-in failed", which sends the user to check
   passwords and keys instead of the machine or the network.
 
-- [`unreachable-host-reads-connecting-for-minutes.md`](unreachable-host-reads-connecting-for-minutes.md) — After Farhelm
-  starts or a host drops, a machine that does not answer keeps the neutral "Connecting" for about three minutes and 20
-  seconds, although each try has already failed; only then does it appear in the attention list.
-
 - [`tailscale-switch-breaks-plain-ssh-host.md`](tailscale-switch-breaks-plain-ssh-host.md) — Ticking "Tailscale host"
   for a tailnet machine that runs ordinary SSH always fails with "Tailscale does not advertise SSH host keys for that
   node" and no way out; turning it on for a working host disconnects it.
@@ -779,14 +638,6 @@ consequences.
 - [`phone-approved-logins-expire-and-repeat.md`](phone-approved-logins-expire-and-repeat.md) — If a login needs a tap on
   a phone or in a password manager without an SSH question, Farhelm gives up after 20 seconds (15 in setup) and starts a
   new login about every minute, so prompts keep coming even while the user is away.
-
-- [`login-instructions-hidden-while-waiting.md`](login-instructions-hidden-while-waiting.md) — Some servers print a web
-  address or a code to finish the login and then wait or ask "Press Enter when done"; Farhelm shows only the question,
-  or nothing, so the user cannot complete the login from the app.
-
-- [`jump-host-errors-discarded.md`](jump-host-errors-discarded.md) — For a host reached through a jump host or a proxy
-  command, any failure on the way reads only as a closed connection to "UNKNOWN port 65535"; the real reason, such as an
-  expired cloud login, is discarded, though ssh in a terminal can show it.
 
 - [`failed-required-update-looks-untried.md`](failed-required-update-looks-untried.md) — When an update fails on a host
   whose sessions are unreachable until it is updated, the attention list still says only 'Update required', so the user
@@ -803,14 +654,6 @@ consequences.
 - [`running-host-setup-cannot-be-cancelled.md`](running-host-setup-cannot-be-cancelled.md) — Once a host's setup or
   update runs there is no way to stop it; on a slow link or with the wrong machine the user can only wait, and the host
   cannot be removed or changed meanwhile.
-
-- [`failed-setup-text-doubled-and-coded.md`](failed-setup-text-doubled-and-coded.md) — When a host's setup or update
-  fails, the user reads the same long message twice, with an internal step code and 'rerun provisioning to continue',
-  which matches no control; a failed first check is blamed on step 1, which never ran.
-
-- [`add-known-machine-refused-by-number.md`](add-known-machine-refused-by-number.md) — Adding a machine that is already
-  in the list under another address answers 'host 3 already holds discovered identity "..."', which neither says that it
-  is the same machine nor names the host the user knows.
 
 - [`first-setup-shows-connection-error.md`](first-setup-shows-connection-error.md) — While a new SSH host is being set
   up normally, its row shows connection errors such as 'Farhelm could not be found at ...' above the steps, because
@@ -832,14 +675,6 @@ consequences.
   it can never remove, Uninstall first tells the user to stop all sessions and refuses for the real reason only after
   they have.
 
-- [`attention-details-opens-folded-row.md`](attention-details-opens-folded-row.md) — Pressing Details for a changed
-  identity, a duplicate, undelivered credentials or failed tunnels opens Hosts on a folded row with neither the reason
-  nor the remedy.
-
-- [`hosts-rows-never-name-their-sessions.md`](hosts-rows-never-name-their-sessions.md) — With several sandboxes from one
-  recipe, the rows in Hosts differ only by four random characters, and neither the row nor the Delete question names the
-  sessions inside.
-
 - [`uninstall-check-invisible-outside-hosts.md`](uninstall-check-invisible-outside-hosts.md) — After Uninstall or Re-run
   is chosen from a host's sidebar icon, nothing shows for up to 20 seconds, and any click or key meanwhile silently
   drops the question.
@@ -847,14 +682,6 @@ consequences.
 - [`failed-update-points-to-missing-log.md`](failed-update-points-to-missing-log.md) — When the installer refuses or
   fails inside an app update, the hover says only 'the installer exited with exit status: 1 (see the app log for
   details)'. The installer's own reason and remedy are discarded, and the installed app keeps no log.
-
-- [`reinstall-command-only-in-hover.md`](reinstall-command-only-in-hover.md) — When the app can no longer update itself,
-  the steps and the terminal command are shown only while hovering the version. They can't be selected or copied, and
-  one variant says to quit Farhelm first, which removes them.
-
-- [`startup-alert-names-no-way-out.md`](startup-alert-names-no-way-out.md) — A failed start shows 'farhelm-desktop
-  cannot start' with text such as 'embedded helm did not become ready within 30 seconds' and no next step. Such a
-  version can't update itself either, and the alert never mentions the installer.
 
 - [`withdrawn-update-warning-omits-steps.md`](withdrawn-update-warning-omits-steps.md) — If an installed update is
   withdrawn before the restart, Farhelm says 'Reinstall manually before restarting' with no command, version or link.
@@ -880,10 +707,6 @@ consequences.
   Applications folder to the Mac's main one ends updates for good. The version readout, Settings and ? menu just lose
   their update controls, and running the installer again adds a second Farhelm.
 
-- [`too-old-refusal-omits-stepping-release.md`](too-old-refusal-omits-stepping-release.md) — An installation from before
-  0.39.0 is told to end its sessions, uninstall and accept that data may not carry over. The documented way that updates
-  in place, installing 0.39.0 first, isn't mentioned in the installer or the app.
-
 - [`one-failed-update-stops-all-updates.md`](one-failed-update-stops-all-updates.md) — If an automatic update fails
   after it starts, say on a nearly full disk, Farhelm stops updating for good. Later checks and Check for updates refuse
   until the user runs the installer in a terminal, although trying again would repair it.
@@ -896,21 +719,9 @@ consequences.
   files hang, exit early or need a terminal, Farhelm refuses to open. All sessions, remote ones included, are out of
   reach until the files are fixed. There is no way to open it anyway.
 
-- [`new-button-grey-without-reason.md`](new-button-grey-without-reason.md) — While a launch or a host change runs, for
-  minutes with a new sandbox or container, New and Welcome's Start a session are grey with their ordinary hover text and
-  Cmd+N does nothing, although Clone and Replace with say what to wait for.
-
 - [`environment-launch-blocks-all-launches.md`](environment-launch-blocks-all-launches.md) — Until a new container or
   sandbox is ready, which can take many minutes for a first image build, no other session can be started on any host, no
   host can be added, updated or removed, and the launch cannot be cancelled.
-
-- [`launch-pill-covers-agent-prompt.md`](launch-pill-covers-agent-prompt.md) — While a new container or sandbox is
-  prepared, its progress box lies over the bottom middle of the window, where agents draw their input line, for the
-  whole wait, and it cannot be closed, moved or shrunk.
-
-- [`checkout-wait-leaves-terminal-blank.md`](checkout-wait-leaves-terminal-blank.md) — When another checkout of the same
-  repository is being prepared on a host, a new session waits for it with an empty terminal and soon reads Idle, with
-  nothing saying that it waits, for minutes or without limit if the other one is at a password prompt.
 
 - [`model-filter-enter-stores-fragment.md`](model-filter-enter-stores-fragment.md) — Typing part of a model's name in
   the launcher narrows the list to it, but Enter stores the fragment as a custom model ID without a word, and Down then
@@ -932,25 +743,9 @@ consequences.
   Restart with shows the launch model and effort instead of those chosen with /model or /effort, and restarting to
   change anything else puts the old ones back without a word (`launcher/draft.rs:607`).
 
-- [`save-as-template-refusal-below-fold.md`](save-as-template-refusal-below-fold.md) — In the default window, Enter on a
-  taken or spaced name in Save as template shows its refusal under the whole checklist, below the visible part, so the
-  save seems to do nothing (`templates/save_panel.rs:457`).
-
 - [`restart-with-ignores-edited-start-command.md`](restart-with-ignores-edited-start-command.md) — On a Command session,
   editing Agent command in Restart with is marked Changed and restarts the agent, but only the Resume command runs, so
   the edit has no effect and nothing says so (`launcher/view.rs:2370`).
-
-- [`browse-result-hidden-below-form.md`](browse-result-hidden-below-form.md) — Pressing Browse beside Folder shows
-  nothing while the host is asked, and the folder list or error then appears at the very end of the form, below all
-  agent options and without scrolling, so the button looks broken.
-
-- [`browse-closes-at-every-folder.md`](browse-closes-at-every-folder.md) — Every row in the Browse list, including
-  Parent, picks that folder and closes the list, so reaching a folder four levels down means pressing Browse, scrolling
-  and choosing again at each level.
-
-- [`typed-repository-not-selected.md`](typed-repository-not-selected.md) — A user who types `acme/bar` in Repository and
-  presses Tab sees the field filled in, yet Launch answers "Select a GitHub repository before launching" until they go
-  back and press Enter or click the same text in the list.
 
 - [`unwritable-checkout-folder-previewed-as-ready.md`](unwritable-checkout-folder-previewed-as-ready.md) — With a
   checkout folder that the account cannot write to, the launcher shows a normal path, then Launch fails with "allocation
@@ -980,10 +775,6 @@ consequences.
   away is not alerted when an agent needs their approval in Farhelm; after nine minutes the request is refused and its
   card vanishes, while Settings says waiting alerts cover "questions and approvals".
 
-- [`refused-settings-save-shows-no-reason.md`](refused-settings-save-shows-no-reason.md) — Turning on ntfy alerts
-  without a topic and pressing Save looks like nothing happened: the refusal is drawn at the bottom of the long
-  Notifications page and the page does not scroll to it. Other Settings pages do the same.
-
 - [`failing-phone-alerts-never-reported.md`](failing-phone-alerts-never-reported.md) — When phone alerts start failing
   (expired token, server moved, network down), Farhelm only writes to its log: Settings still shows alerts on, and the
   user away from the desk takes the silence to mean no agent needs them.
@@ -1003,10 +794,6 @@ consequences.
 - [`slow-replace-opens-another-session.md`](slow-replace-opens-another-session.md) — When Replace of the open session
   takes over 20 seconds, the old session later vanishes and Farhelm opens another existing session instead of the
   replacement, so the user's typing can go to an unrelated agent.
-
-- [`offline-host-refusal-names-number.md`](offline-host-refusal-names-number.md) — Restart, Replace, Rename or Delete of
-  a session on an offline host fails with "host 3 is unreachable-reprobing, so this operation is refused and nothing was
-  queued", an internal number and state the app shows nowhere else.
 
 - [`replace-starts-command-before-stopping-old.md`](replace-starts-command-before-stopping-old.md) — Farhelm tells users
   to rerun a command session with Replace, but Replace starts the new copy before stopping the old one, so a dev server
@@ -1028,10 +815,6 @@ consequences.
   longer than 20 seconds clears the marks and progress as if it had worked. If it then fails, no session says so, and
   the sandboxes go on costing money.
 
-- [`queued-restarts-look-ignored.md`](queued-restarts-look-ignored.md) — After Restart/Replace on many sessions of one
-  host, only the one being restarted shows progress. The others look untouched, their actions are greyed out, and a
-  second press does nothing.
-
 - [`mac-escape-after-marking-reaches-agent.md`](mac-escape-after-marking-reaches-agent.md) — On a Mac, a user who marks
   sessions with Cmd+click or Shift+drag and presses Escape to clear them sends Escape to the open session's terminal.
   The marks stay, and the agent there may stop its current turn.
@@ -1039,10 +822,6 @@ consequences.
 - [`drag-handle-press-steals-typing.md`](drag-handle-press-steals-typing.md) — Clicking the left edge of a session row,
   or dropping a dragged row nowhere, opens nothing and leaves the keyboard on an invisible drag handle, so what the user
   types next goes nowhere until they click the terminal.
-
-- [`logout-ended-sessions-give-no-cause.md`](logout-ended-sessions-give-no-cause.md) — On a Linux host that ends
-  programs at logout, agents killed when the last login ended come back as "Exited" with a vague guess, so the user
-  restarts them and loses them again.
 
 - [`quick-answer-never-marked-unread.md`](quick-answer-never-marked-unread.md) — The user sends a quick prompt and
   switches away. If the agent finishes within a minute of the session's last recorded activity, the session turns to the
@@ -1070,9 +849,6 @@ consequences.
   says to resume or update it first. Neither exists for a running sandbox; waiting a few seconds is what helps, and
   nothing says so.
 
-- [`refused-template-save-reason-hidden.md`](refused-template-save-reason-hidden.md) — When the Templates dialog is tall
-  enough to scroll, the reason a save was refused appears below the visible area, so Save looks as if it did nothing.
-
 - [`effort-only-template-refused-without-agent.md`](effort-only-template-refused-without-agent.md) — A small template
   that sets only effort, permissions or a wrapper is refused on its own key and when typed before the agent's template,
   though its help promises it will open New applied or combine with others.
@@ -1088,10 +864,6 @@ consequences.
 - [`quick-launch-beside-sandbox-runs-locally.md`](quick-launch-beside-sandbox-runs-locally.md) — With a sandbox or
   container session open, a quick launch starts the agent on the user's own machine while New would offer a fresh
   sandbox, and nothing in the app says so beforehand.
-
-- [`terminal-forgets-reading-place.md`](terminal-forgets-reading-place.md) — Someone scrolled far back in a terminal is
-  thrown to the newest output, and loses the selection, when they enlarge the text, resize the window, reconnect, or
-  click to another session and back.
 
 - [`current-screen-hidden-until-history-loads.md`](current-screen-hidden-until-history-loads.md) — Opening or returning
   to a remote session with a long history shows only a "Connecting" line until all old output has downloaded, though the
@@ -1170,11 +942,6 @@ consequences.
   the slash menu is open, even when no row is highlighted (empty menu, withdrawn pick, or `#5641` omitting the sole
   advertised setting).
 
-- [`trailing-hook-band-copy-misstates-opt-in-and-suppression.md`](trailing-hook-band-copy-misstates-opt-in-and-suppression.md)
-  — The conversation-tracking hint and its switch don't say that setup helps only sessions started afterwards, and the
-  hint's × says it hides the hint "for this session", though it returns once Farhelm is reopened (what is left of a
-  finding fixed otherwise).
-
 - [`trailing-enter-sends-fragment-when-default-withdrawn.md`](trailing-enter-sends-fragment-when-default-withdrawn.md) —
   When an agent withdraws the highlighted slash command just before Enter and nothing else matches
   (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,
@@ -1216,16 +983,6 @@ consequences.
   open question about replacing it, its greyed buttons say to wait for an action, though only an answer frees them, and
   the question can be scrolled out of view (what is left of a finding fixed otherwise).
 
-- [`environment-sessions-show-internal-resource-name.md`](environment-sessions-show-internal-resource-name.md) — The
-  unavailable-host card (`session_pane/unavailable.rs`, `Notice::of`), a waiting approval (`approvals/region.rs`) and
-  the hover card (`session_list/summary.rs`) show an environment's internal resource name or alias instead of '\<recipe>
-  sandbox' (`R-9V9W1`, `R-G5AX6`).
-
-- [`avatar-sign-in-words-hide-connected-phase.md`](avatar-sign-in-words-hide-connected-phase.md) — While a connected
-  host waits for a sign-in to update, its row in Hosts and the attention list say only 'Waiting for sign-in', which
-  reads as a lost connection, and nothing names the update (what is left of a finding fixed on the host rail;
-  `R-9ZQ3Y`).
-
 - [`trash-delete-warning-never-clears.md`](trash-delete-warning-never-clears.md) — A trash delete that got no answer
   says "Rechecking Trash" also when nothing is read (`trash/dialog.rs`, `notice_block`) and names no folder, and the
   notifications panel shows an earlier failure in red under a resolved entry (`rail_notices.rs`, `Actions::of`).
@@ -1233,9 +990,6 @@ consequences.
 - [`trash-reading-shown-as-failed-check.md`](trash-reading-shown-as-failed-check.md) — Trash opened before a host's
   first answer says "0 checkouts · 0 B measured" in its header (`trash/dialog.rs`, `render`) and not that hosts are
   still being checked, so it reads as empty.
-
-- [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — On a Mac, Escape and Cmd+W
-  do nothing in the Open-Source Notices window, and Cmd+Q quits all of Farhelm (`R-W8J6F`).
 
 - [`wheel-dead-on-disconnected-terminal.md`](wheel-dead-on-disconnected-terminal.md) — `AttachedTerminal::press`
   (`terminal/attached.rs`) gives a drag to a program that can't hear it when the program had mouse reporting on and the
@@ -1257,14 +1011,6 @@ consequences.
   are being copied, `read_capped` (`farhelm-helm-client/src/transfers.rs`) reports a lost connection to the helm, which
   is fine, instead of the host (`R-0GZCQ`).
 
-- [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) —
-  `farhelm helm checkout-config` names its settings differently from the app and does not say that checkouts are refused
-  while no folder is set.
-
-- [`host-setup-probe-hides-hello-error.md`](host-setup-probe-hides-hello-error.md) — When a shell startup file on a host
-  prints text, the host can't be added or updated, and the error neither names that likely cause nor says what to do; it
-  can even call the operating system unsupported (`provisioning/backend.rs`).
-
 - [`closed-run-carry-test-never-closes.md`](closed-run-carry-test-never-closes.md) — Test gap:
   `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
   covers an event after the close or a clear that changes conversation during a Restart.
@@ -1285,10 +1031,6 @@ consequences.
 - [`session-switch-drops-contents-copy-silently.md`](session-switch-drops-contents-copy-silently.md) — `FileLinks::copy`
   (`terminal/files/copy.rs:225`) keeps its read in the terminal, so a session switch drops a running contents copy with
   no notice and the clipboard keeps its old contents (R-97RYH).
-
-- [`template-editor-status-lines-silent.md`](template-editor-status-lines-silent.md) — The template editor's "Unsaved
-  changes" and quick-launch lines (`templates/editor.rs:1194`, 1226) are plain text without a role or name, so a screen
-  reader finds neither (`R-R6TZG`).
 
 - [`failed-preparation-skips-cache-cleanup.md`](failed-preparation-skips-cache-cleanup.md) — `clean_up_and_prepare`
   (`service/spare_builder.rs:443`) returns `prepare`'s error before the helper that consolidates the repository cache,
@@ -1322,17 +1064,9 @@ consequences.
   (`launcher/request.rs:546`) tells Restart with… to wait for the host to reconnect also when it needs a sign-in, a
   decision about its ID or a take-over (R-0GZCQ, R-7H7DZ).
 
-- [`helm-refusal-names-destination-of-environments.md`](helm-refusal-names-destination-of-environments.md) —
-  `refusal_text` (`farhelm-helm/src/sessions.rs:884`) tells every kind of host to fix or change its destination, which
-  sandboxes and containers don't have (R-0GZCQ, R-NEN0F).
-
 - [`host-suspend-dropped-when-session-starts.md`](host-suspend-dropped-when-session-starts.md) — `ask` and `send`
   (`hosts/lifecycle.rs:176`, `:257`) drop a Suspend without a message when a launch takes the host during the activity
   check, so the sandbox keeps billing (R-ETMN8, R-97RYH, R-0GZCQ).
-
-- [`failed-uninstall-reported-only-in-hosts.md`](failed-uninstall-reported-only-in-hosts.md) — an uninstall run that
-  fails with Hosts closed raises no warning mark, attention row or notice (`hosts/status.rs:258`,
-  `hosts/uninstall.rs:483`) (R-0GZCQ, R-C8FF5; R-6V03Q leaves uninstall out; borderline `high`/`other`).
 
 - [`unconfirmed-trash-delete-called-failed.md`](unconfirmed-trash-delete-called-failed.md) — `help`
   (`trash/listing.rs:591`) says "Some checkouts could not be deleted" also when the answer never came or the helm only
@@ -1358,29 +1092,9 @@ consequences.
   (`settings/frame.rs:156`) makes the Tensorlake heading promise live changes from the command line or an agent; the
   page reads its values once, and no such command was found (R-A39SS covers preferences only).
 
-- [`app-switch-closes-launcher-search.md`](app-switch-closes-launcher-search.md) — The launcher's `search_blur`
-  (`launcher/view.rs:882`) treats the window losing activation as leaving the field, so switching apps closes the search
-  results and forgets the row picked with the arrows (R-W091R; R-9TKH5 names only Escape and outside clicks).
-
-- [`app-switch-resets-launcher-lists.md`](app-switch-resets-launcher-lists.md) — Switching apps drops the highlighted
-  row in the launcher's folder, host and repository lists, closes the host list and reopens the other two even after
-  Escape (`launcher/view.rs:891`, `:930`, `launcher/view/checkout.rs:223`; R-NE0C2 may accept part of it).
-
 - [`model-search-says-no-match-after-failed-list.md`](model-search-says-no-match-after-failed-list.md) — `empty_message`
   (`launcher/search.rs:970`) answers a model search with "No model matches" also when the model list could not be loaded
   (R-PZ31S).
-
-- [`switcher-field-says-name-starts-session.md`](switcher-field-says-name-starts-session.md) — The hover help of the
-  quick switcher's New row calls the session's name a "title" (`NEW_ROW_HELP`), unlike the row itself and the session
-  launcher.
-
-- [`approval-cards-name-local-host-differently.md`](approval-cards-name-local-host-differently.md) — Approval cards draw
-  the helm's raw host name (`approvals/model.rs:180`, `approvals/region.rs:549`), so the local host reads "this machine"
-  instead of "Local (this machine)" (R-TNNA4, R-Y12FT).
-
-- [`trash-names-local-host-differently.md`](trash-names-local-host-differently.md) — The Trash takes the registry's raw
-  host name (`trash.rs:437`), so its headings, delete buttons and questions say "this machine" instead of "Local (this
-  machine)" (R-TNNA4, R-Y12FT).
 
 - [`capture-refresh-rule-names-two-agents.md`](capture-refresh-rule-names-two-agents.md) — Spec text: R-GFACF says that
   capture passes reconcile Goose and Pi only, but `refresh_report_only_captures` (`service/capture.rs:298`) covers every
@@ -1406,40 +1120,17 @@ consequences.
   (`vendor/gpui/src/text_system/line.rs:642`) only moves forward through the style runs, so a stretch of Hebrew or
   Arabic text takes the color of its last part and underlines go missing (no rule covers it).
 
-- [`pushed-rename-moves-caret-in-rename-field.md`](pushed-rename-moves-caret-in-rename-field.md) — A rename pushed into
-  an untouched Rename field moves the caret to its start (`session_list/rename.rs:439`, `drafts.rs:291`), so the next
-  letters land there (R-W077Z, R-RBT5F; needs a small decision).
-
 - [`unopened-session-yolo-question-unseen.md`](unopened-session-yolo-question-unseen.md) — `replace_yolo::shown`
   (`session_list/replace_yolo.rs:148`) draws the YOLO question of a session that isn't open only on its row, so while
   the row is hidden the question shows nowhere (R-1QBY8; needs a small decision).
-
-- [`ordinary-help-covers-open-menu.md`](ordinary-help-covers-open-menu.md) — `vertical_panels` (`layers.rs:2786`) is
-  empty for ordinary hover help, so the help of a control next to an open menu or select list can cover its choices
-  (R-3Q60E).
 
 - [`launcher-permission-help-cut-before-warning.md`](launcher-permission-help-cut-before-warning.md) — The launcher's
   `?` beside Permissions uses the short help form (`launcher/view/choices.rs:649`), cut at eight lines, so the closing
   warning can be missing (R-5TBDD, R-X68AF).
 
-- [`permission-help-names-wrong-docs-section.md`](permission-help-names-wrong-docs-section.md) — `permission_help`
-  (`permission/words.rs:118`) points to "About permission modes" in the docs, where the section is called "Permission
-  modes".
-
-- [`unavailable-card-lowercases-farhelm.md`](unavailable-card-lowercases-farhelm.md) — `Notice::heading`
-  (`session_pane/unavailable.rs:205`) lowers the whole cause, so the card says "host managed by another farhelm".
-
 - [`reset-choices-rule-omits-restart-with.md`](reset-choices-rule-omits-restart-with.md) — R-QGM1Z
   (`CONTRACT/launch-agent-options.md:104`) says that Reset choices returns to remembered values, but in Restart with it
   restores the session's own settings (`launcher/draft.rs:1001`), as its help says.
-
-- [`results-and-refusals-never-announced.md`](results-and-refusals-never-announced.md) — Settings results
-  (`settings/choices.rs:669`), feedback, template saves, the Started pill and other lines have a role but no live
-  setting, so no screen reader announces them (needs a small decision).
-
-- [`settings-help-text-silent.md`](settings-help-text-silent.md) — The plain help helpers of Settings
-  (`settings/choices.rs:706`), Host settings (`hosts/settings.rs:2235`) and Add host give their text no role, so a
-  screen reader can't find it (R-R6TZG for lines that state a consequence).
 
 - [`rule-says-silent-microphone-unnoticed.md`](rule-says-silent-microphone-unnoticed.md) — R-AM9XZ
   (`CONTRACT/environments-sandbox-sessions.md:505`) accepts that a microphone gone silent keeps a sandbox awake without
@@ -1474,22 +1165,6 @@ consequences.
   presses Update in the attention list loses the button at once, and focus jumps to the open session's terminal. The Tab
   and Enter meant for the next host go to the agent there.
 
-- [`restart-button-announced-as-resume.md`](restart-button-announced-as-resume.md) — The button that reads Restart is
-  called "Resume conversation" for assistive technology, so a person who looks for Restart with a screen reader or says
-  "click Restart" may not find it.
-
-- [`transcript-links-and-copying-mouse-only.md`](transcript-links-and-copying-mouse-only.md) — In the transcript of a
-  directly shown agent, a keyboard user can scroll but cannot open a link, save a file the agent names, or select and
-  copy a reply. Only whole tables can be copied.
-
-- [`transcript-tables-crowd-tab-order.md`](transcript-tables-crowd-tab-order.md) — In a session with many tables, a
-  keyboard user tabbing to the prompt stops at each table in the history, one or two presses per table, and the
-  transcript scrolls away from the newest output each time.
-
-- [`terminal-links-and-selection-mouse-only.md`](terminal-links-and-selection-mouse-only.md) — A keyboard user cannot
-  open a link, download a file an agent printed, or select part of the text in a terminal. For a path Farhelm does not
-  recognise there is no command or menu for anyone.
-
 - [`answered-approval-sends-focus-to-terminal.md`](answered-approval-sends-focus-to-terminal.md) — A keyboard user who
   answers one of several waiting requests is moved into the session's terminal and not to the next card, so they lose
   their place, and another Enter goes to the agent there.
@@ -1502,47 +1177,6 @@ consequences.
   a screen reader gets only "Tensorlake support is experimental", not that the user is responsible for sandboxes that
   keep running and billing, nor the page's help.
 
-- [`leftover-names-missing-for-screen-readers.md`](leftover-names-missing-for-screen-readers.md) — In the Settings lists
-  of leftover sandboxes and containers a screen reader gets no names, and every button is just "Delete", so the user
-  cannot tell which one they are about to delete until the question opens.
-
-- [`settings-section-leaves-focus-far-away.md`](settings-section-leaves-focus-far-away.md) — A keyboard user who picks a
-  section in Settings stays on its button and has to tab past every section below it, 22 presses from Appearance, to
-  reach the page's first control. No key leads into the page.
-
-- [`closing-settings-editor-loses-place.md`](closing-settings-editor-loses-place.md) — A keyboard user who closes the
-  editor of one credential or recipe lands on the button that adds a new one, not on the item they edited, so they tab
-  through the list again and Enter opens a blank form.
-
-- [`template-editor-ignores-enter.md`](template-editor-ignores-enter.md) — Pressing Enter in a template's Name or
-  another one-line field does nothing, although it saves in Rename and in Save as template, so a keyboard user has to
-  tab past every field and suggestion to reach Save.
-
-- [`shortcuts-dialog-silent-to-screen-readers.md`](shortcuts-dialog-silent-to-screen-readers.md) — Someone using a
-  screen reader opens Keyboard shortcuts and gets the group headings but neither the actions nor their keys, so they
-  cannot learn a single shortcut from the app.
-
-- [`sidebar-edge-help-omits-keys.md`](sidebar-edge-help-omits-keys.md) — A keyboard user who tabs to the sidebar's edge
-  is told to drag it or double-click it, not that Left and Right resize it, and no key resets the width.
-
-- [`some-menus-ignore-home-and-end.md`](some-menus-ignore-home-and-end.md) — Home and End jump to the first and last
-  entry in session menus but do nothing in host, Help and template shortcut menus or in any dropdown. Dropdowns also
-  ignore typed letters, so choosing an hour takes up to a dozen presses.
-
-- [`menu-key-does-nothing.md`](menu-key-does-nothing.md) — On Linux the Menu key does nothing on a session, a group or a
-  host icon. Only Shift+F10 opens their menu, and the Keyboard shortcuts dialog does not list it.
-
-- [`too-new-host-help-hover-only.md`](too-new-host-help-hover-only.md) — A connected host marked "Too new" explains the
-  word and the remedy, updating Farhelm on this machine, only when the mouse rests on it. A keyboard user can reach
-  neither, and the host's details do not say it.
-
-- [`text-field-help-silent.md`](text-field-help-silent.md) — A screen reader gives a text field's name but not its help,
-  so a rule stated only there, such as that a credential's name can't be changed after saving, is learned too late.
-
-- [`agent-help-prints-developer-notes.md`](agent-help-prints-developer-notes.md) — `farhelm agent --help` and
-  `farhelm agent create --help` print source-code notes (a Rust attribute, "a plain `String`, not a `PathBuf`"), and the
-  one fact a user needs about `--cwd` is buried in them.
-
 - [`notify-says-user-notified-without-alert.md`](notify-says-user-notified-without-alert.md) — An agent that reports
   itself blocked is told "Notified the user." even when no phone alert goes out, which is the default, so it waits for a
   user who is away and was never alerted.
@@ -1551,61 +1185,21 @@ consequences.
   characters, so a rename that copies one is refused, after the user approved it, with "has changed title", and listing
   again shows the same cut title.
 
-- [`agent-command-outside-session-unexplained.md`](agent-command-outside-session-unexplained.md) — Typing
-  `farhelm agent sessions` or `farhelm spawn` in an ordinary terminal answers "FARHELM_SUPERVISOR_SOCK is required; …
-  will not guess which supervisor to dial" and never says the command works only inside a session.
-
-- [`agent-command-supervisor-down-no-remedy.md`](agent-command-supervisor-down-no-remedy.md) — When Farhelm's service on
-  a host is not running, every in-session `farhelm` command prints only a socket path and "Connection refused", without
-  saying that sessions are fine or that opening the app brings it back.
-
 - [`lost-reply-says-check-the-session.md`](lost-reply-says-check-the-session.md) — When the answer to a create, clone,
   spawn, template or host change is lost, the advice is to check "the session's current state", but no such session
   exists or is known, so a retry can make a second session.
-
-- [`recipe-create-silent-while-building.md`](recipe-create-silent-while-building.md) — After the user allows
-  `farhelm agent create --recipe`, nothing is printed while the sandbox or container is built, and the only line on
-  screen says Farhelm waits up to 9 minutes, so a normal build looks stuck.
 
 - [`agent-template-list-hides-recipe-templates.md`](agent-template-list-hides-recipe-templates.md) —
   `farhelm agent templates` leaves out templates that start a sandbox or container without saying so, although agents
   may launch them, so an agent asked to use one tells the user it does not exist.
 
-- [`agent-create-relative-folder-refused-late.md`](agent-create-relative-folder-refused-late.md) —
-  `farhelm agent create --cwd ./api` asks the user for approval and then fails with "a relative path would resolve
-  against the supervisor process, not the client", without saying to give the full path.
-
-- [`crlf-prompt-file-refused-misleadingly.md`](crlf-prompt-file-refused-misleadingly.md) — A prompt file saved with
-  Windows line endings is refused because it contains "control characters other than newline and tab", which does not
-  tell the user that the line endings are the problem.
-
 - [`keyed-retry-reports-old-session-created.md`](keyed-retry-reports-old-session-created.md) — When an agent repeats a
   create with a key it used before, the user approves it and the command prints "created …", but the reply is the old
   session, which may have failed or ended long ago.
 
-- [`intent-key-wording-in-create-refusals.md`](intent-key-wording-in-create-refusals.md) — Refusals of a repeated
-  create, clone or spawn speak of an "intent key" and "a client bug rather than a merge", words no command, help or
-  manual uses for `--idempotency-key`.
-
-- [`agent-restart-refusal-omits-stop-option.md`](agent-restart-refusal-omits-stop-option.md) — `farhelm agent restart`
-  on a working session is refused, after the user approved it, with "confirm stopping it and send the restart again with
-  that consent", without naming `--stop-if-running`.
-
-- [`agent-host-states-use-internal-words.md`](agent-host-states-use-internal-words.md) — `farhelm agent hosts` prints
-  "version-skew" or "unreachable-reprobing" where the app says "Needs update", "Too new" or "Unreachable, retrying", so
-  an agent cannot say what to do and the user cannot match its answer.
-
 - [`agent-model-names-not-listed.md`](agent-model-names-not-listed.md) — No agent command lists model names, and
   `--model sol` or a misspelled model is passed on literally without a remark, although the app turns the short name
   into the right model.
-
-- [`agent-session-list-has-no-times.md`](agent-session-list-has-no-times.md) — Agents asked to clean up sessions unused
-  for a week cannot do it: `farhelm agent sessions`, even with `--json`, gives no creation or last-activity time,
-  although the app shows an age on every row.
-
-- [`agent-manual-never-spells-spawn-command.md`](agent-manual-never-spells-spawn-command.md) — The agent manual lists
-  only `farhelm agent …` commands and then talks about "spawn", never writing `farhelm spawn`, so an agent types
-  `farhelm agent spawn` and gets a usage error.
 
 - [`custom-permissions-advice-goes-in-circle.md`](custom-permissions-advice-goes-in-circle.md) — `--permissions custom`
   is refused with "custom permission flags are available through launch templates", also while creating a template, and
@@ -1631,10 +1225,6 @@ consequences.
   `farhelm helm checkout-config` finds no settings or a different version, it says to "start (or update) the helm",
   which users cannot do, and which is wrong when the command itself is the old part.
 
-- [`second-supervisor-refusal-cites-spec-file.md`](second-supervisor-refusal-cites-spec-file.md) — Running
-  `farhelm supervisor run` where Farhelm's service already runs warns about "starting read-only" and fails by citing a
-  specification file that users do not have, instead of saying that nothing needs doing.
-
 - [`set-root-home-path-shell-expanded.md`](set-root-home-path-shell-expanded.md) — Typing
   `checkout-config set-root ~/work` as the help suggests stores this computer's own home path for all hosts, because the
   shell replaces `~`, so checkouts on other hosts fail or land in the wrong folder.
@@ -1642,10 +1232,6 @@ consequences.
 - [`empty-first-message-reported-as-started.md`](empty-first-message-reported-as-started.md) — A create or spawn whose
   prompt file or piped input is empty is accepted without a remark, so the caller reports that work has started in a
   session that never got its instructions.
-
-- [`command-refusals-use-launcher-words.md`](command-refusals-use-launcher-words.md) — `--agent claude --yolo` is
-  refused with "the launcher is on the agent launch kind", and `--command … --agent bash` with "Choose one on the Agent
-  tab", without naming the option that would work.
 
 - [`agent-template-saved-with-unoffered-choices.md`](agent-template-saved-with-unoffered-choices.md) — An agent's
   template write keeps or accepts a model, permission, effort or prompt that the chosen agent type does not offer; the
@@ -1662,10 +1248,6 @@ consequences.
 - [`agent-create-hides-failed-start.md`](agent-create-hides-failed-start.md) — When a new session's program is missing
   or its clone fails, the agent that asked is told "created", its manual does not say to check, and the session list
   shows only "error", so it tells the user work is under way.
-
-- [`template-host-refusal-omits-host-option.md`](template-host-refusal-omits-host-option.md) — After a host is set up
-  afresh, an agent using a template pinned to it gets "its host names an install no host here has", without learning
-  that `--host` makes the template work or how to re-pin it.
 
 - [`blocked-session-listed-idle-to-agents.md`](blocked-session-listed-idle-to-agents.md) — A session whose agent
   reported itself blocked is Waiting in the app, but `farhelm agent sessions` lists it as idle or running with no hint,
@@ -1687,25 +1269,9 @@ consequences.
   alias, an agent or script naming it by its SSH address is told that no such host is registered, though it is, and no
   command shows which listed host has that address.
 
-- [`deleted-session-refusal-says-host-entry.md`](deleted-session-refusal-says-host-entry.md) — Acting on a session that
-  was deleted, or whose host was removed, answers only "no such session on this host entry", which names an unknown term
-  and says neither what happened nor where to find current sessions.
-
-- [`agent-checkout-refusal-mentions-preview.md`](agent-checkout-refusal-mentions-preview.md) — When a checkout's folder
-  is taken while the approval card waits, the agent is told after Allow to "obtain a new preview", which no command
-  does; running the same command again would work.
-
 - [`agent-edit-keeps-old-resume-command.md`](agent-edit-keeps-old-resume-command.md) — An agent's edit of a template's
   command leaves its resume command unchanged without a warning, so new sessions run the new command and Restart later
   goes back to the old program or model.
-
-- [`agent-template-name-taken-refusal-unclear.md`](agent-template-name-taken-refusal-unclear.md) — An agent saving an
-  ordinary template under a name that a sandbox or container template already uses is told to "Manage recipe templates
-  in Farhelm's GUI", never that the name is taken.
-
-- [`environment-scope-refusal-hides-real-reason.md`](environment-scope-refusal-hides-real-reason.md) — In a sandbox or
-  container, cloning a neighbouring session or using a template that sets a host is refused with "can only act within
-  their own sandbox or container", which hides the reason and what would work.
 
 - [`agent-clone-of-suspended-sandbox-refused.md`](agent-clone-of-suspended-sandbox-refused.md) — An agent's clone of a
   suspended sandbox session is refused until the sandbox is resumed, which no agent command does, while Clone in the app
@@ -1719,10 +1285,6 @@ consequences.
   in a sandbox or container that mistypes a template name is told that `farhelm agent templates` lists them, but that
   command is always refused there.
 
-- [`create-size-refusal-omits-first-message.md`](create-size-refusal-omits-first-message.md) — When a long first message
-  puts a create just over the size limit, the refusal names the folder, command, resume command and title, and not the
-  message, the only large part.
-
 - [`environment-build-blocks-agents-other-changes.md`](environment-build-blocks-agents-other-changes.md) — While a
   sandbox or container an agent asked for is being built, up to 30 minutes, every other change by that agent is refused,
   so "start three sandboxes" runs one by one, each needing its own approval.
@@ -1731,40 +1293,13 @@ consequences.
   sandboxes or containers requested by agents on one host are being built, every other agent there is refused all
   Farhelm commands, even reporting itself blocked, for up to 30 minutes, and told only to retry.
 
-- [`old-grok-restart-lacks-next-step.md`](old-grok-restart-lacks-next-step.md) — `farhelm agent restart` of an old Grok
-  session explains only that Restart is unavailable, while the app and the same refusal for Cursor both say what to do
-  instead.
-
-- [`listing-timeout-warns-against-harmless-retry.md`](listing-timeout-warns-against-harmless-retry.md) — A read-only
-  agent command that times out, for example because the laptop running Farhelm is asleep, warns that "a retry may or may
-  not repeat the request" and gives no next step.
-
 - [`custom-agent-hook-fails-outside-farhelm.md`](custom-agent-hook-fails-outside-farhelm.md) — The guide's sample
   reporting hook for custom agents claims to exit silently outside Farhelm, but where `farhelm` is not on PATH, as on
   every host Farhelm sets up, it fails with "farhelm: not found".
 
-- [`restart-setup-question-hides-benefit.md`](restart-setup-question-hides-benefit.md) — The Restart setup question for
-  Grok and Antigravity explains the lasting configuration change but never what declining costs, and Settings calls the
-  same thing by other names.
-
-- [`launch-dead-during-setup-check.md`](launch-dead-during-setup-check.md) — After picking Grok or Antigravity, a
-  pressed Launch can wait for up to about twenty seconds with nothing shown when another host is slow.
-
 - [`setup-question-takes-search-typing.md`](setup-question-takes-search-typing.md) — After choosing Grok or Antigravity
   from the launcher's search with Enter, the setup question can take the keyboard, so the next word is lost and Enter
   cancels the question unread.
-
-- [`replace-with-setup-answers-say-launch.md`](replace-with-setup-answers-say-launch.md) — In Replace with, the Restart
-  setup question offers Set up and launch and Launch without, although both start the new session and delete the old
-  one.
-
-- [`uncaptured-restart-hides-restart-with.md`](uncaptured-restart-hides-restart-with.md) — When Farhelm did not capture
-  a terminal agent's conversation, every message offers only Replace, although Restart with can reopen the conversation
-  by its ID.
-
-- [`reporter-setup-failure-gives-no-cause.md`](reporter-setup-failure-gives-no-cause.md) — When Farhelm cannot set up
-  tracking for a Pi or OMP session, the notification says Restart won't work but gives neither the cause, which Farhelm
-  knows, nor a fix.
 
 - [`custom-agent-report-mistakes-blame-farhelm.md`](custom-agent-report-mistakes-blame-farhelm.md) — When a custom
   agent's own script reports its conversation wrongly, the command stays silent and the app asks for feedback instead of
@@ -1790,22 +1325,6 @@ consequences.
   changes OMP tracking, the guide tells users to use Replace, which starts over, while Farhelm's own notification says
   Restart keeps the conversation.
 
-- [`hook-log-guide-misses-skipped-launches.md`](hook-log-guide-misses-skipped-launches.md) — The guide says a session's
-  hook log shows whether hooks were added or skipped, but Farhelm never writes that there and the guide does not say how
-  to find the session's ID.
-
-- [`old-muse-restart-help-omits-update.md`](old-muse-restart-help-omits-update.md) — On a host with a Muse older than
-  1.4.14, Restart never becomes available, and Farhelm blames a custom command or asks for feedback instead of naming
-  the version.
-
-- [`undeclared-command-called-unsupported-agent.md`](undeclared-command-called-unsupported-agent.md) — A session started
-  from the Command tab with no agent type, such as plain claude, says that Farhelm can't resume this agent and never
-  names the missing agent type as the reason.
-
-- [`corrected-conversation-notice-speaks-ancestors.md`](corrected-conversation-notice-speaks-ancestors.md) — When
-  Farhelm corrects which conversation it follows, the notification talks of a process's ancestors, does not say whether
-  anything is needed, and never becomes resolved.
-
 - [`claude-disabled-hooks-warning-misleads.md`](claude-disabled-hooks-warning-misleads.md) — For users whose Claude
   settings disable hooks, Farhelm warns in every Claude session and suggests a custom command or feedback, never the
   setting that stops Restart from working.
@@ -1817,10 +1336,6 @@ consequences.
 - [`unsupported-omp-start-promises-restart.md`](unsupported-omp-start-promises-restart.md) — When OMP is started in a
   way Farhelm cannot follow, such as an npm script, Restart keeps promising to become available and nothing names the
   start command as the reason.
-
-- [`grok-restart-reason-too-technical.md`](grok-restart-reason-too-technical.md) — Hovering over the greyed Restart of a
-  new Grok Build session shows several sentences about verified records and IDs instead of saying to wait for the first
-  reply.
 
 - [`grok-home-mismatch-hides-hook-failure.md`](grok-home-mismatch-hides-hook-failure.md) — If GROK_HOME is set only in
   the shell's startup file, Farhelm installs Grok's hooks in the wrong folder, reports success, and Restart never works,
@@ -1843,17 +1358,9 @@ consequences.
   (`farhelm-desktop/src/lib.rs:1409`), even after reopening Farhelm normally or removing the line from the shell's
   startup files.
 
-- [`grok-launch-refusal-hides-missing-program.md`](grok-launch-refusal-hides-missing-program.md) — Launching Grok where
-  it is not installed, or where its first start takes over 5 seconds, says to check `grok --version` and upgrade from
-  1.x (`supervisor/src/launch.rs:2222`), never that it was not found or ran out of time.
-
 - [`changed-login-shell-not-picked-up.md`](changed-login-shell-not-picked-up.md) — After `chsh` on a Linux host with
   systemd 255 or later, new sessions and tabs keep using the old login shell, likely until the host restarts, because
   Farhelm trusts its service's own `SHELL` (`supervisor/src/launch.rs:615`) over the account's setting.
-
-- [`shell-aliases-ignored-without-saying.md`](shell-aliases-ignored-without-saying.md) — An agent started through a
-  shell alias, or a post-clone command using a function such as `nvm` (`supervisor/src/launch.rs:3138`), works in the
-  user's terminal but is not found by Farhelm, and no message, setting or docs page mentions aliases or functions.
 
 - [`bash-startup-noise-blamed-for-failure.md`](bash-startup-noise-blamed-for-failure.md) — On hosts with bash, agents
   Farhelm draws itself likely show bash's harmless "cannot set terminal process group" and "no job control in this
@@ -1867,10 +1374,6 @@ consequences.
 - [`waiting-session-opens-on-shell-tab.md`](waiting-session-opens-on-shell-tab.md) — Clicking a session because its
   agent waits or is blocked opens the shell tab last used there, focused, with no mark on the Agent tab; a blocked
   agent's red mark is then cleared though the user never saw the agent.
-
-- [`waiting-limits-named-only-under-ntfy.md`](waiting-limits-named-only-under-ntfy.md) — The Session waiting sound
-  promises a bell when a session waits, and the Waiting filter says 'No waiting sessions', but for Grok, OMP, Goose, Pi
-  and custom agents Farhelm cannot tell; only the ntfy form says so.
 
 - [`shell-pause-rings-turn-finished.md`](shell-pause-rings-turn-finished.md) — With the Turn finished sound on, a shell
   or plain command rings whenever its screen has been still for a few seconds: after a half-typed command, or each time
@@ -1896,58 +1399,20 @@ consequences.
   example on a quota limit, its row goes to Idle and rings the finished sound like a completed one; only the transcript
   says that it failed.
 
-- [`text-size-buttons-hide-limit.md`](text-size-buttons-hide-limit.md) — At the smallest (9) and largest (28) terminal
-  text size the minus or plus button looks and explains itself as usual, but pressing it does nothing, so it seems
-  stuck.
-
 - [`window-past-edge-loses-size.md`](window-past-edge-loses-size.md) — If the Mac window hangs even slightly over a
   screen edge when Farhelm quits, the next launch drops its size as well as its place and opens a centered 1100 by 760
   window.
-
-- [`mac-menu-lacks-settings.md`](mac-menu-lacks-settings.md) — A Mac user who presses Cmd+, or opens the app menu to
-  find Settings finds nothing there; Check for Updates and Help are missing from the menu bar too, and Settings has no
-  shortcut at all.
-
-- [`full-screen-lost-at-relaunch.md`](full-screen-lost-at-relaunch.md) — A user who keeps Farhelm in full screen gets an
-  ordinary window after every relaunch, including Restart to update, and has to enter full screen again.
 
 - [`open-dialog-freezes-window-bar.md`](open-dialog-freezes-window-bar.md) — With any dialog open the window cannot be
   dragged by its top, so a user cannot uncover what they need for the dialog; where Farhelm draws its own title bar on
   Linux, Minimize and Close are dead too.
 
-- [`title-double-click-ignores-mac-setting.md`](title-double-click-ignores-mac-setting.md) — A Mac user who set title
-  bar double-clicks to minimize or do nothing still gets Farhelm's window zoomed.
-
-- [`cmd-w-listed-twice-unexplained.md`](cmd-w-listed-twice-unexplained.md) — On a Mac, Keyboard shortcuts shows Cmd+W
-  beside both Delete session and Close terminal tab without saying when it does which, so a user can press it for a tab
-  and hit Delete.
-
-- [`shortcut-list-omits-paste-and-scroll.md`](shortcut-list-omits-paste-and-scroll.md) — The in-app shortcut list omits
-  the only keys that scroll a terminal's history, and on Linux ordinary paste too, without saying the list is
-  incomplete, so users conclude they do not exist.
-
-- [`linux-has-no-new-session-shortcut.md`](linux-has-no-new-session-shortcut.md) — Linux users have shortcuts for
-  templates, rename, delete and tabs but none for New session, and the shortcut list just leaves the row out without
-  naming the quick switcher as another way.
-
 - [`welcome-denies-remote-macs.md`](welcome-denies-remote-macs.md) — Welcome says agents run on your Mac and on any
   Linux box you can SSH to, so a new user with a second Mac concludes it is not supported, although it is.
-
-- [`rail-notices-lack-date-and-session.md`](rail-notices-lack-date-and-session.md) — Most entries in the rail's
-  notifications show no date, and a Delete's cleanup notice names only the host, so after some time away the user cannot
-  tell which deleted session it is about.
-
-- [`wide-sidebar-hides-terminal.md`](wide-sidebar-hides-terminal.md) — After the sidebar is widened on a big screen, a
-  half-screen window leaves most of the terminal past its right edge, with no scrollbar or other sign that it can be
-  scrolled sideways.
 
 - [`sidebar-drag-dead-when-rail-expanded.md`](sidebar-drag-dead-when-rail-expanded.md) — With host names showing in a
   window under about 880 pixels, dragging the sidebar's edge moves nothing for a long stretch, yet the width is saved
   and the session list is a different size later.
-
-- [`text-fields-lack-right-click-menu.md`](text-fields-lack-right-click-menu.md) — Right-clicking any text field shows
-  no Cut, Copy, Paste or Select All, so a mouse user who wants to paste a token or an address gets no response and may
-  think pasting is blocked.
 
 - [`reconnect-discards-typed-text.md`](reconnect-discards-typed-text.md) — When the app's internal connection breaks and
   recovers, the open dialog closes and a half-typed prompt, template or feedback message is gone; the notice speaks only
@@ -1957,17 +1422,9 @@ consequences.
   waiting over Start still reads "Loading recipes…" after the button is ready, and a status dot's help goes on naming
   the old status.
 
-- [`click-hides-disabled-button-reason.md`](click-hides-disabled-button-reason.md) — Many greyed buttons explain
-  themselves only in hover help, and a click removes that help until the pointer leaves and returns, so a user who tries
-  the button gets no answer.
-
 - [`reconnected-banner-reads-as-disconnected.md`](reconnected-banner-reads-as-disconnected.md) — Once the window has
   reconnected by itself, a banner that stays until dismissed says "Lost connection to the helm", so the user thinks it
   is still disconnected.
-
-- [`interface-text-cannot-be-enlarged.md`](interface-text-cannot-be-enlarged.md) — Only terminal text can be enlarged;
-  the session list, menus, dialogs and Settings stay at 11 to 14 pixels, so a user with weak eyesight must rescale the
-  whole display.
 
 - [`add-host-dialog-closes-unexplained.md`](add-host-dialog-closes-unexplained.md) — While the user checks or edits the
   host an agent asked to add, the Add host dialog can close by itself when the request runs out, taking the edited
@@ -1985,10 +1442,6 @@ consequences.
   request, closing the Add host dialog to check something declines the request for good. Cancel's help says only 'Close
   without adding a host', and the agent is told the user said no.
 
-- [`approval-cards-use-internal-agent-names.md`](approval-cards-use-internal-agent-names.md) — Approval cards call
-  agents 'antigravity-acp', 'grok' or 'custom' plus a registration ID, where the app says 'Antigravity (Farhelm)', 'Grok
-  (old)' or the user's own name. The user can't be sure which agent they are allowing.
-
 - [`approval-count-always-says-one.md`](approval-count-always-says-one.md) — The approval card's counter always reads '1
   of 3 waiting', even after the user opens the second or third request. It looks like a position that never moves, as if
   the press had not worked.
@@ -1997,10 +1450,6 @@ consequences.
   the Add host dialog lists 'Alias to add' with nothing under it, which reads as something that failed to load. It
   doesn't say what the host will be called.
 
-- [`take-over-advice-names-open-dialog.md`](take-over-advice-names-open-dialog.md) — If another Farhelm manages the host
-  an agent asked to add, the dialog titled Add host says 'Add it yourself with Add host to take it over'. Pressing Add
-  again only repeats that; nothing says to close it and start again.
-
 - [`restart-card-omits-busy-state.md`](restart-card-omits-busy-state.md) — A Restart card says only 'If busy: Cancel' or
   'If busy: Stop it first'. It doesn't say the session is working now, so Allow may do nothing or cut off work in
   progress, and 'Cancel' can be read as cancelling that work.
@@ -2008,10 +1457,6 @@ consequences.
 - [`template-card-yolo-unwarned.md`](template-card-yolo-unwarned.md) — When an agent sets a launch template's
   permissions to YOLO, the card shows a small grey 'YOLO' like any other value. On a launch card the same choice is
   amber with a shield, so the lasting change gets less warning.
-
-- [`waiting-request-headers-look-identical.md`](waiting-request-headers-look-identical.md) — The list of other waiting
-  requests shows only the kind of action and the host. Three requests from one machine read word for word the same, and
-  the user must open each to learn which session asks and about what.
 
 - [`add-host-refusal-line-stays-stale.md`](add-host-refusal-line-stays-stale.md) — If 'Review host…' is refused because
   a dialog is open or a host change is running, the card's red line stays after that has ended. The card keeps reporting
@@ -2036,10 +1481,6 @@ consequences.
 - [`agent-removes-host-holding-containers.md`](agent-removes-host-holding-containers.md) — An agent's request to remove
   a host that still has containers or recipe images asks the user, and the card promises that Farhelm will forget the
   host. After Allow it is always refused, and only the agent hears why.
-
-- [`approval-card-cannot-open-asker.md`](approval-card-cannot-open-asker.md) — An approval card names the asking session
-  as plain text that can't be clicked, the session list doesn't mark it, and its copied ID finds nothing in the quick
-  switcher. To see why an agent asks, the user must hunt for it by title.
 
 - [`clone-card-promises-full-copy.md`](clone-card-promises-full-copy.md) — An agent's clone request is headed 'Start a
   copy of a session', but only the launch settings are copied. The card never says that the conversation, and a
@@ -2085,29 +1526,13 @@ consequences.
   interrupts or stops an agent that was waiting for approval, its card stays and Allow still acts. Until it is answered
   or expires, that session's corrected request is refused, and the user may allow the wrong one.
 
-- [`link-card-text-unreachable-by-keyboard.md`](link-card-text-unreachable-by-keyboard.md) — When an agent asks to open
-  a very long link, the end of the address can be hidden below the visible part of the card. No key scrolls it, so a
-  keyboard user can press Allow but can't read the rest.
-
-- [`enter-promises-reconnect-that-needs-button.md`](enter-promises-reconnect-that-needs-button.md) — When a chat
-  session's connection has stopped for good and waits for the Reconnect button, pressing Enter still says 'Try again
-  once it reconnects', so the user waits for something that will not happen by itself.
-
 - [`launch-prompt-hidden-while-agent-starts.md`](launch-prompt-hidden-while-agent-starts.md) — While an Antigravity
   (Farhelm) session starts, the prompt typed in the launcher is shown nowhere although later prompts are listed as
   queued, so the user may type the task again and both copies are sent.
 
-- [`hung-agent-start-shows-only-starting.md`](hung-agent-start-shows-only-starting.md) — While an Antigravity (Farhelm)
-  agent starts, the pane shows a motionless 'Starting…' with no elapsed time, and nothing ever says that the start is
-  taking too long or that Stop is the way out, while prompts go on being queued.
-
 - [`loaded-conversation-loses-approvals-and-files.md`](loaded-conversation-loses-approvals-and-files.md) — When Restart
   has the agent replay its conversation, the chat loses the user's approvals and refusals, form answers, times and
   attached files without saying so, and a replayed attachment reads 'unhandled user_message_chunk content'.
-
-- [`closed-chat-line-lacks-next-step.md`](closed-chat-line-lacks-next-step.md) — When a chat agent failed to start or
-  its session was lost, the line in the editor's place names no next step, and 'Lost connection to the agent' reads like
-  a network drop that will mend itself although it is final.
 
 - [`guarded-failure-recommends-yolo-misleadingly.md`](guarded-failure-recommends-yolo-misleadingly.md) — When Guarded
   can't be applied, a chat agent's error names only a YOLO launch as the way on and says it runs the agent 'in that
@@ -2133,29 +1558,9 @@ consequences.
   Antigravity (Farhelm) session never started, the greyed-out Restart sends the user to Restart with… for a conversation
   ID that 'its error message includes', but there is no conversation and no ID; Replace comes last.
 
-- [`agent-host-wording-blames-machine.md`](agent-host-wording-blames-machine.md) — Warnings and refusals in Antigravity
-  (Farhelm) sessions say 'the agent's host' for a hidden helper process, while a host is a machine everywhere else in
-  Farhelm, so users look for a network problem that does not exist.
-
-- [`terminal-host-start-error-unreadable.md`](terminal-host-start-error-unreadable.md) — On an overloaded machine,
-  launching or restarting a chat agent fails with 'the terminal host did not start: it did not report readiness within
-  20s', which names nothing the user knows and doesn't say to try again.
-
-- [`start-failure-uses-protocol-terms.md`](start-failure-uses-protocol-terms.md) — When a chat agent dies while
-  starting, the session's error reads 'the agent ended before its session opened', about a session the user has open,
-  and doesn't say that Replace is what to do next.
-
-- [`crashed-chat-agent-hides-error-output.md`](crashed-chat-agent-hides-error-output.md) — A chat agent that dies in the
-  middle of a conversation leaves only 'The agent ended (exit code 1)', although Farhelm holds the last lines it wrote
-  about why and shows them nowhere.
-
 - [`lost-chat-agent-called-missing-terminal.md`](lost-chat-agent-called-missing-terminal.md) — If the process holding a
   chat agent dies, the conversation disappears behind a card about 'this session's terminal', which this session never
   had, and nothing says that the text on screen a moment ago can't come back.
-
-- [`startup-output-stops-at-forty-lines.md`](startup-output-stops-at-forty-lines.md) — While a new checkout for a chat
-  agent is prepared, the pane stops showing output after 40 lines without saying so, so a long dependency install looks
-  stuck behind a still 'Starting…'.
 
 - [`restarted-line-shown-before-restart-succeeds.md`](restarted-line-shown-before-restart-succeeds.md) — A Restart
   writes 'Restarted: the conversation continues below' before the agent has answered, so when it can't resume, the chat
@@ -2173,14 +1578,6 @@ consequences.
   after you have started typing, only its words are kept: you are told how many files to attach again but not which,
   though the app still has them.
 
-- [`unconfirmed-prompt-note-omits-up.md`](unconfirmed-prompt-note-omits-up.md) — After a dropped connection or a
-  restart, the note beside a draft reads "Connection dropped before confirmation" and a quote, without saying the prompt
-  may have run or that Up recalls it.
-
-- [`too-long-refusal-names-no-limit.md`](too-long-refusal-names-no-limit.md) — Pasting a long log into an Antigravity
-  (Farhelm) prompt gives "This prompt is too long to send. Shorten it and try again.", without the limit, the size, or
-  the hint that it can go as a file.
-
 - [`queue-refusals-advise-pointless-waiting.md`](queue-refusals-advise-pointless-waiting.md) — When queued prompts hit a
   limit behind a permission request, Farhelm says to try again once the turn finishes, but nothing will finish until the
   user answers the request.
@@ -2188,13 +1585,6 @@ consequences.
 - [`size-refusal-outlives-its-cause.md`](size-refusal-outlives-its-cause.md) — The warning that a prompt is too long, or
   that too many are queued, stays up after the draft is shortened or cleared or the queue empties, so the prompt still
   looks impossible to send.
-
-- [`queued-prompt-shows-first-line-only.md`](queued-prompt-shows-first-line-only.md) — A multi-line prompt waiting for a
-  directly integrated agent shrinks to its first line, with no mark that there is more and no way to open it.
-
-- [`queued-prompt-take-back-undiscoverable.md`](queued-prompt-take-back-undiscoverable.md) — A queued prompt has no
-  button, menu or hint for removing it; Escape does so, but only for the newest and only into an empty editor, and
-  nothing on screen says it.
 
 - [`up-copies-queued-prompt-instead.md`](up-copies-queued-prompt-instead.md) — Up shows a copy of a prompt that is still
   queued; correcting it and pressing Enter leaves the wrong one waiting ahead, so the agent gets both.
@@ -2208,24 +1598,9 @@ consequences.
 - [`undo-lost-after-ctrl-c.md`](undo-lost-after-ctrl-c.md) — In the prompt editor, Undo does nothing after Ctrl+C clears
   a draft, and stepping through old prompts with Up and Down erases the draft's undo history.
 
-- [`returned-prompt-note-not-dismissible.md`](returned-prompt-note-not-dismissible.md) — An amber note such as "Rejected
-  by the host (Up recalls it)" stays above the prompt editor until the next prompt is sent; the user can't close it
-  after reading it.
-
-- [`failed-attachment-talks-of-paths.md`](failed-attachment-talks-of-paths.md) — In an Antigravity (Farhelm) prompt, a
-  failed upload ends with "not uploaded, and no path was inserted", though files there are attached and never inserted
-  as paths.
-
 - [`attachment-limit-message-goes-stale.md`](attachment-limit-message-goes-stale.md) — Adding a file to a full prompt
   says "only 0 of 32 attachment slots left", with no advice, and still says so after the user removes attachments to
   make room.
-
-- [`closed-session-file-refusal-unnamed.md`](closed-session-file-refusal-unnamed.md) — Dropping a file on a session
-  whose agent has ended repeats the sentence already on screen and never says that the file was not attached.
-
-- [`attachment-chip-click-removes-it.md`](attachment-chip-click-removes-it.md) — The whole label of an attached file is
-  its remove button, with no undo, no preview and no way to read a long name, so users can't check which screenshot they
-  attached.
 
 - [`attached-files-hidden-without-cue.md`](attached-files-hidden-without-cue.md) — The list of attached files shows
   three rows, or one while a permission request waits, and hides the rest with no scrollbar or count, so files look lost
@@ -2235,10 +1610,6 @@ consequences.
   recording off a draft leaves Farhelm's own "listen to the recording" instruction in the text, and Enter sends it to
   the agent with no recording.
 
-- [`agent-command-descriptions-unreadable.md`](agent-command-descriptions-unreadable.md) — The slash menu cuts an agent
-  command's name and description to about 40 characters, and hovering shows only "Send this command to the agent as a
-  prompt", so users can't read what the command does.
-
 - [`capitalized-model-command-sent-as-prompt.md`](capitalized-model-command-sent-as-prompt.md) — The slash menu lists
   `/model` for `/Model`, but adding a value closes the menu and Enter sends the text to the agent as a prompt instead of
   changing the model.
@@ -2247,84 +1618,32 @@ consequences.
   command vanishes and the old conversation and model stay on screen until the agent answers; if the connection drops
   first, nothing says the command was lost.
 
-- [`agent-command-argument-hint-dropped.md`](agent-command-argument-hint-dropped.md) — Farhelm drops an agent command's
-  argument hint, so the menu shows it like any other and Enter sends the bare command at once, spending a turn on an
-  incomplete request.
-
-- [`prompt-strip-explains-nothing-on-hover.md`](prompt-strip-explains-nothing-on-hover.md) — On an Antigravity (Farhelm)
-  session's prompt strip, nothing explains "exp", shows a cut model name in full or says that `/model` and `/effort`
-  change the settings; hovering and clicking do nothing.
-
 - [`recalled-slash-prompt-shows-emoji-codes.md`](recalled-slash-prompt-shows-emoji-codes.md) — Up on an old prompt that
   starts with a slash shows joined emoji and the joining marks of some scripts as codes such as `<U+200D>`, and Enter
   sends the codes to the agent.
 
-- [`refused-setting-reported-out-of-sight.md`](refused-setting-reported-out-of-sight.md) — Choosing a model or effort
-  empties the editor as if it worked; if the host or agent refuses, the reason appears only at the end of the
-  conversation, unseen by anyone who has scrolled up.
-
 - [`menu-lists-settings-agent-lacks.md`](menu-lists-settings-agent-lacks.md) — The slash menu always lists `/model` and
   `/effort`; for an agent or model without that setting, picking one only then says that it doesn't exist.
-
-- [`effort-refusal-blames-agent-not-model.md`](effort-refusal-blames-agent-not-model.md) — When only the current model
-  takes no effort, `/effort` answers "This agent doesn't have an effort setting.", which hides that another model would
-  offer one.
 
 - [`closed-slash-menu-never-returns.md`](closed-slash-menu-never-returns.md) — After a click elsewhere or a session
   switch closes the slash menu, Enter on `/model ` does nothing, `/mod` goes out as a prompt, or a message says to
   "Choose again" with no list to choose from.
 
-- [`slash-menu-key-hint-never-shown.md`](slash-menu-key-hint-never-shown.md) — The line "Enter runs · Tab completes ·
-  Esc closes" appears only while the agent reports no settings and nothing is queued, so the menu doesn't say that Enter
-  runs a command at once.
-
 - [`agent-commands-past-sixty-four-missing.md`](agent-commands-past-sixty-four-missing.md) — If an agent offers more
   than 64 commands, the rest never appear in the slash menu and nothing says so, so a user takes a custom command for
   not installed.
-
-- [`refused-setting-warning-shows-raw-ids.md`](refused-setting-warning-shows-raw-ids.md) — When an agent refuses a
-  `/effort` or `/model` change, the warning names the setting and the choice by internal IDs such as `thought_level`,
-  not by the words the menu used.
-
-- [`permission-mode-shown-not-changeable.md`](permission-mode-shown-not-changeable.md) — An Antigravity (Farhelm)
-  session shows Permissions beside Model and Effort, but unlike those it has no command to change it, and nothing says
-  that Restart with is the way.
-
-- [`undelivered-prompt-quote-escapes-apostrophes.md`](undelivered-prompt-quote-escapes-apostrophes.md) — The warning
-  that names an undelivered prompt shows `don\'t` for "don't" and codes for some accents and joined emoji, so the only
-  surviving piece of the prompt looks corrupted.
 
 - [`queued-prompts-released-all-at-once.md`](queued-prompts-released-all-at-once.md) — When a permission request is
   answered, all prompts queued behind it go to Antigravity in one step, each marking the one before as finished, instead
   of being worked through in order.
 
-- [`form-hides-answer-limits.md`](form-hides-answer-limits.md) — An agent's question form knows the limits of an answer
-  (date notation, number range, number of choices) but tells the user only after refusing one, and says
-  `Select all that apply` when only two may be chosen.
-
 - [`number-answer-refuses-usual-spellings.md`](number-answer-refuses-usual-spellings.md) — In an agent's number
   question, `.5`, `5.`, `+2.5` or `1,000` is refused with only `Enter a number`, so the user is not told what is wrong
   with the number they entered.
 
-- [`form-text-cannot-be-copied.md`](form-text-cannot-be-copied.md) — While an agent's question waits, none of its text
-  can be selected or copied, so an address, path or command it asks about has to be retyped before the user can look it
-  up.
-
-- [`form-key-line-misstates-keys.md`](form-key-line-misstates-keys.md) — A question form's key line never says that Tab
-  reaches the `Other` box or that Shift+Enter breaks a line, and with focus on a button it still offers Space as
-  `Select`, although Space then presses that button.
-
-- [`form-and-menu-overflow-unmarked.md`](form-and-menu-overflow-unmarked.md) — An agent's question form or command menu
-  that is taller than its space is cut off with nothing to show that more follows, so options go unnoticed, and Enter
-  can send a suggested option that was never in view.
-
 - [`form-double-click-skips-question.md`](form-double-click-skips-question.md) — Double-clicking Next or Skip in an
   agent's multi-question form moves on two questions, so the one in between goes by unanswered, and a double-clicked
   Skip also erases an answer it already had.
-
-- [`permission-request-text-cannot-be-copied.md`](permission-request-text-cannot-be-copied.md) — The text of a waiting
-  permission request from an agent in the Farhelm interface can't be selected or copied, so a user who wants to check a
-  command before allowing it has to retype it or allow it unchecked.
 
 - [`repeated-approve-key-types-in-prompt.md`](repeated-approve-key-types-in-prompt.md) — A user approving several
   requests in a row with `y` who presses it a moment too early types a `y` into the prompt editor; the answer keys then
@@ -2338,14 +1657,6 @@ consequences.
   form is gone for good when the agent takes the question back or its turn ends, and one click on `Cancel question` or
   `Decline`, two buttons that don't say how they differ, discards it too.
 
-- [`cancelled-permission-notice-names-nothing.md`](cancelled-permission-notice-names-nothing.md) — When Farhelm cancels
-  an agent's permission request by itself, for example for a very large change, the warning names neither the file or
-  command nor a way to get the work done, and asking again ends the same way.
-
-- [`form-text-reopens-with-caret-first.md`](form-text-reopens-with-caret-first.md) — Returning to a half-written answer
-  in an agent's question form (Edit, Back, or Answer after Minimize) puts the caret at its start, so what the user types
-  next lands in front of it.
-
 - [`form-dropped-file-joins-prompt.md`](form-dropped-file-joins-prompt.md) — A file dropped on the session while the
   user answers an agent's question uploads as if it belonged to the answer, but is attached out of sight to the next
   prompt, and pasting a screenshot into the answer does nothing.
@@ -2354,17 +1665,9 @@ consequences.
   drops while the user types an answer into an agent's question form, the words typed until it returns are lost without
   a word, while the prompt editor would have kept them.
 
-- [`pasted-address-refused-for-space.md`](pasted-address-refused-for-space.md) — An agent's question refuses a correct
-  email address, date or web address pasted with a space before or after it, saying only `Enter an email address`, and
-  the space can't be seen.
-
 - [`right-option-digit-answers-nothing.md`](right-option-digit-answers-nothing.md) — On a Mac, a permission request
   tells a user with a draft to press Option and a digit, but with the right Option key, the default dictation key, that
   starts and cancels a recording and answers nothing.
-
-- [`batch-form-steps-named-other.md`](batch-form-steps-named-other.md) — When Antigravity asks three questions at once,
-  the step buttons and the final review list three entries named only `Other`, without saying which question each
-  belongs to, or that a picked and a typed answer will both be sent.
 
 - [`form-skip-erases-given-answer.md`](form-skip-erases-given-answer.md) — In an agent's multi-question form, pressing
   Skip on a question that already has an answer erases that answer, typed text included, although the user may mean only
@@ -2374,21 +1677,9 @@ consequences.
   permission request, Farhelm goes on showing it and holding new prompts behind it, and records the user's Allow as
   given although the agent no longer acts on it.
 
-- [`required-multi-choice-needs-pick.md`](required-multi-choice-needs-pick.md) — When an agent requires an answer to a
-  pick-several question and none of the choices applies, the form says `This answer is required`, and the only way out
-  is to pick something untrue or decline the whole form.
-
-- [`unanswered-question-choices-unreadable.md`](unanswered-question-choices-unreadable.md) — Once an agent's question is
-  declined, cancelled or taken back, its individual questions and choices can't be read anywhere, so a user who wants to
-  answer in a prompt has to remember them.
-
 - [`question-after-turn-cancelled-unseen.md`](question-after-turn-cancelled-unseen.md) — A question from an agent's
   background work that comes after its turn has ended is cancelled without being shown, and the notice says only
   `outside a turn`, although a permission request at the same moment would be shown.
-
-- [`ran-command-has-no-clean-copy.md`](ran-command-has-no-clean-copy.md) — Copying the row of a command the agent ran
-  gives `run cargo test 84 lines · failed 0:12`, and opening the row never shows the bare command, so rerunning it means
-  editing the paste.
 
 - [`shortened-paths-copy-with-ellipsis.md`](shortened-paths-copy-with-ellipsis.md) — File paths over 38 characters in a
   reply are cut in the middle even in a wide window, and copying the line or table pastes the path with `…` in it, which
@@ -2402,60 +1693,16 @@ consequences.
   conversation that slips more than 4 pixels copies the whole line under it over what was on the clipboard, says
   nothing, and does not open the row that was clicked.
 
-- [`own-answer-row-names-question-other.md`](own-answer-row-names-question-other.md) — When the user answers an
-  Antigravity question in their own words, the line kept in the conversation names the question `Other`, so later nobody
-  can tell what was asked without opening it.
-
-- [`copy-table-gives-no-confirmation.md`](copy-table-gives-no-confirmation.md) — Clicking Copy table under a table in an
-  agent's reply changes nothing on screen, so the user cannot tell whether it was copied without pasting it somewhere.
-
-- [`sideways-swipe-scrolls-transcript.md`](sideways-swipe-scrolls-transcript.md) — A purely sideways scroll over prose
-  or a table that fits moves an agent's conversation up or down, which loses the reader's place and can stop it
-  following new output.
-
 - [`growing-reply-drops-selection-silently.md`](growing-reply-drops-selection-silently.md) — If the user drags down to a
   line the agent is still writing, the highlight vanishes when the line grows and the release copies nothing, so the
   next paste is whatever was copied before.
-
-- [`revealed-link-address-not-clickable.md`](revealed-link-address-not-clickable.md) — A named link to a `file://`
-  address, or to a path with a line and column, looks like any link, but clicking it only reveals text that cannot be
-  clicked either, with no reason given.
 
 - [`new-lines-button-undercounts-output.md`](new-lines-button-undercounts-output.md) — A reader who scrolled up in an
   agent's conversation is told `1 new line` when a whole paragraph has arrived, and gets no button at all while a
   paragraph already begun keeps growing.
 
-- [`following-moves-text-during-drag.md`](following-moves-text-during-drag.md) — While the user drags a selection at the
-  end of an agent's conversation, new output keeps scrolling the text under the pointer, so the release copies other
-  lines than intended.
-
-- [`showing-more-lines-jumps-to-end.md`](showing-more-lines-jumps-to-end.md) — Clicking `… N more lines` while at the
-  bottom of an agent's conversation scrolls to the end of the output, so the line the user was reading and everything
-  they asked for is above the view.
-
-- [`table-cells-show-literal-br.md`](table-cells-show-literal-br.md) — Line breaks that agents write as `<br>` inside
-  table cells appear as that literal text on screen and in Copy table, so several points in one cell run together.
-
-- [`named-link-needs-two-clicks.md`](named-link-needs-two-clicks.md) — Clicking a named link such as `PR 123` in an
-  agent's reply does not open it: the line grows to show the address, and the user must then aim at that and click
-  again.
-
 - [`copy-table-drops-link-addresses.md`](copy-table-drops-link-addresses.md) — Copy table promises to copy every row,
   but a table of named links arrives as names only, with no address and no word that anything was left out.
-
-- [`wrapped-lines-lose-indent.md`](wrapped-lines-lose-indent.md) — Long list items and code lines in an agent's reply
-  wrap back to the left edge, so nested lists lose their shape and one long command looks like two separate lines.
-
-- [`table-arrows-ignore-clicks.md`](table-arrows-ignore-clicks.md) — The arrows at the ends of a wide reply table's
-  scrollbar look like scroll buttons and explain themselves on hover, but clicking them does nothing.
-
-- [`conversation-cannot-be-searched.md`](conversation-cannot-be-searched.md) — Ctrl+F or Cmd+F does nothing in a
-  directly integrated agent's conversation and nothing else searches it, so finding an earlier command or answer means
-  scrolling through everything.
-
-- [`heading-levels-look-alike.md`](heading-levels-look-alike.md) — Every heading in an agent's reply is drawn in the
-  same weight and color with its `#` marks removed, so in a long structured answer a section can't be told from its
-  subsections.
 
 - [`refused-request-gets-green-check.md`](refused-request-gets-green-check.md) — A permission request the user rejected,
   or that was taken away unanswered, stays in the conversation with the same green check mark as one they allowed.
@@ -2467,13 +1714,6 @@ consequences.
   a second time, the opened work shows it twice and the first row says `running` forever, also after the step and the
   turn have ended.
 
-- [`earlier-history-gone-without-reason.md`](earlier-history-gone-without-reason.md) — In a long session the start of
-  the conversation is removed for good behind a dim line, `Earlier transcript not shown`, which gives no reason and
-  reads as if the text could still be opened.
-
-- [`thought-preview-blank-or-raw.md`](thought-preview-blank-or-raw.md) — A folded thought that begins with a blank line
-  shows as an empty `thinking: `, and one that begins with a Markdown title shows its raw asterisks.
-
 - [`plan-steps-shown-nowhere.md`](plan-steps-shown-nowhere.md) — While an agent works through a plan the user sees only
   a count such as `plan 3/7`; the steps reach the app but are shown nowhere, and an old plan's count can return in later
   turns.
@@ -2481,55 +1721,19 @@ consequences.
 - [`stopped-command-counts-as-failed.md`](stopped-command-counts-as-failed.md) — When the user stops a turn, the command
   that was running is shown as a red `failed` row and an amber `1 failed`, as if the command itself had gone wrong.
 
-- [`protocol-jargon-notices-in-conversation.md`](protocol-jargon-notices-in-conversation.md) — Messages Farhelm can't
-  read appear in an agent's conversation in protocol terms, such as `unhandled agent_message_chunk content`, once per
-  run, so the user can't tell whether part of the answer is missing.
-
-- [`empty-tool-drawer-says-nothing.md`](empty-tool-drawer-says-nothing.md) — Opening a tool call that has no output, or
-  whose output is an image, only flips its arrow, so the user can't tell an empty result from a broken click or from
-  output Farhelm left out.
-
 - [`recorded-notice-splits-streaming-reply.md`](recorded-notice-splits-streaming-reply.md) — When a system line that
   Farhelm keeps, such as a failed setting change, arrives while the agent is writing, it cuts the reply in two, and
   inside a code block the rest is drawn as prose and the prose as code.
 
-- [`exit-unknown-label-unexplained.md`](exit-unknown-label-unexplained.md) — Every command Antigravity completes is
-  marked `exit unknown`, which reads as if something went wrong, and nothing in the app says that the agent never
-  reports an exit status.
-
 - [`folded-work-drops-exit-unknown.md`](folded-work-drops-exit-unknown.md) — A turn whose commands exited with errors
   can read as a clean `Worked for 48s`, because the caution `exit unknown` is only on the rows inside the folded work.
-
-- [`reads-group-repeats-its-heading.md`](reads-group-repeats-its-heading.md) — When the agent only read or searched,
-  opening the work row `2 reads` shows a second closed row with the same words, so the first click seems to do nothing.
 
 - [`waiting-counted-as-worked-time.md`](waiting-counted-as-worked-time.md) — A turn that waited hours for the user's
   approval can read `Worked for 8h 00m`, although the agent did almost nothing.
 
-- [`failed-command-preview-shows-start.md`](failed-command-preview-shows-start.md) — A failed or running command shows
-  the first 12 lines of its output, so for a long build or test run the user sees the preamble and must open and scroll
-  through everything to find the error.
-
-- [`single-step-work-row-unnamed.md`](single-step-work-row-unnamed.md) — When a stretch of work is one step, the folded
-  row says only `1 command` or `1 read`, so the user must click to learn what the same single line could have said.
-
-- [`work-cannot-stay-open.md`](work-cannot-stay-open.md) — Opening an agent's work lasts only until its next message or
-  approval; the next steps start closed again, and no setting or command keeps them open.
-
 - [`unapproved-action-shows-running.md`](unapproved-action-shows-running.md) — An edit or command that still waits for
   the user's approval can already be listed in the opened work as `running` with its clock counting, and its final time
   then includes the wait.
-
-- [`transcript-has-no-right-click-menu.md`](transcript-has-no-right-click-menu.md) — Right-clicking a link, a path,
-  highlighted text or the prompt box of a directly integrated agent does nothing, so a mouse user finds no Copy or Paste
-  and can't copy just a link's address.
-
-- [`colour-codes-litter-output.md`](colour-codes-litter-output.md) — Colored startup messages, start errors and command
-  output appear in a directly integrated agent's session with their control codes spelled out, such as
-  `<U+001B>[31merror`, and progress bars as one long line.
-
-- [`long-command-cut-in-its-row.md`](long-command-cut-in-its-row.md) — A command over about 1 KB, such as an inline
-  script, is cut in its row, so when no approval was asked the user can never read all of what the agent ran.
 
 - [`lost-output-marks-running-command-cancelled.md`](lost-output-marks-running-command-cancelled.md) — After Farhelm
   misses some of the agent's output, a command that is still running is shown as `cancelled`, and following the advice
@@ -2551,65 +1755,29 @@ consequences.
   submodules (`launch.rs:3255`) and nothing in the launcher, Settings, docs or terminal says so, so in a repository that
   uses them the agent starts with empty folders and its first build fails.
 
-- [`hidden-repository-cache-never-disclosed.md`](hidden-repository-cache-never-disclosed.md) — Beside the ready
-  checkout, each host keeps a Git cache of every repository (`repo_cache.rs:24`) that the settings and docs do not
-  count; turning ready checkouts off frees nothing by itself, and 30-day cleanup runs only when the supervisor starts.
-
 - [`refused-checkout-save-erases-typed-text.md`](refused-checkout-save-erases-typed-text.md) — When Farhelm refuses a
   checkout folder or post-clone command, the field goes back to the saved value (`checkout_field.rs:534`), so a small
   typo means typing it all again and a long script is gone, with no undo.
-
-- [`checkout-errors-use-unknown-names.md`](checkout-errors-use-unknown-names.md) — A refused Default checkout folder is
-  called a 'checkout root' (`checkout_config.rs:1681`) and a failed ready-checkout switch 'the cached checkout setting'
-  (`settings/checkouts.rs:98`), names that appear nowhere on the page.
 
 - [`host-post-clone-override-is-invisible.md`](host-post-clone-override-is-invisible.md) — Settings says some hosts may
   keep a post-clone command 'set via the CLI' (`checkout_field.rs:60`), but no screen, listing or doc says which hosts
   do or names the command, so one host silently keeps running an old one.
 
-- [`trash-retry-now-shows-no-progress.md`](trash-retry-now-shows-no-progress.md) — After Retry now in the notifications
-  panel the button only greys, its help says it 'can't retry right now' (`rail_notices.rs:963`), and the old failure
-  stays, so the user cannot tell that a retry is running.
-
-- [`left-behind-folder-path-not-copyable.md`](left-behind-folder-path-not-copyable.md) — After a Delete that could not
-  archive its checkout, the bell names the folder left on the host, but the path cannot be selected or copied
-  (`rail_notices.rs:660`), so the user retypes it for SSH.
-
 - [`unreadable-host-blocks-trash-delete-all.md`](unreadable-host-blocks-trash-delete-all.md) — If one connected host's
   trash read fails, Delete all stays grey for every host with its usual help (`trash/dialog.rs:705`), the failed host
   offers no Retry, and nothing says that reopening Trash reads it again.
-
-- [`trash-rows-hide-session-and-path.md`](trash-rows-hide-session-and-path.md) — Trash tells users to copy files out on
-  the host, but a row shows only a timestamped folder name, never the session or full path (`trash/dialog.rs:918`), and
-  nothing can be copied, so they guess and retype.
 
 - [`trash-cannot-restore-a-checkout.md`](trash-cannot-restore-a-checkout.md) — After deleting the wrong session, a user
   finds only Delete in Trash and a sentence about copying files on the host (`trash/dialog.rs:609`); a checkout cannot
   be put back or opened from there.
 
-- [`trash-hides-unmeasured-checkout-sizes.md`](trash-hides-unmeasured-checkout-sizes.md) — A host measures all its trash
-  in 2 seconds and 100,000 files together (`checkout_trash.rs:31`), so large checkouts have no size, the row does not
-  say so, and a total can read '0 B measured'.
-
 - [`unchecked-trash-entry-has-no-action.md`](unchecked-trash-entry-has-no-action.md) — An entry Trash cannot verify, for
   example after its folder was moved, has no button (`trash/dialog.rs:909`); only Delete all on that host clears it,
   which also deletes every good checkout there.
 
-- [`trash-size-never-mentioned-outside-dialog.md`](trash-size-never-mentioned-outside-dialog.md) — Every deleted
-  session's checkout stays in Trash for good, but the Trash button shows only a count (`trash/listing.rs:591`), so a
-  user whose disk fills up gets no pointer to the gigabytes there.
-
 - [`trash-lists-sleeping-sandboxes-as-unreachable.md`](trash-lists-sleeping-sandboxes-as-unreachable.md) — Trash shows a
   card for each suspended sandbox or container saying it 'isn't reachable' (`trash/dialog.rs:779`), and says the same of
   hosts that only need a sign-in or update, so the user hunts for trash or faults that are not there.
-
-- [`trash-refusal-omits-blocking-session.md`](trash-refusal-omits-blocking-session.md) — Trash answers 'a session uses
-  this archive or a folder inside it' (`checkout_trash.rs:833`) without naming the session or saying that a stopped one
-  counts, so the user has to search all their sessions.
-
-- [`trash-delete-press-shows-nothing.md`](trash-delete-press-shows-nothing.md) — After a row's Delete in Trash the row
-  looks unchanged for up to 20 seconds, while every Delete on every host goes dim without a reason
-  (`trash/dialog.rs:1026`), so the user cannot tell whether the press counted.
 
 - [`checkout-mark-help-cuts-loss-warning.md`](checkout-mark-help-cuts-loss-warning.md) — In a sandbox or container
   session, the branch mark's help puts the paths first and is cut at eight lines (`session_pane/details.rs:451`), which
@@ -2627,10 +1795,6 @@ consequences.
   system call, every permanent delete from Trash is refused in kernel terms (`checkout_trash.rs:236`), and nothing says
   to remove the folders by hand, which does work.
 
-- [`direct-agent-clone-shows-only-starting.md`](direct-agent-clone-shows-only-starting.md) — When Antigravity (Farhelm)
-  starts in a new checkout, the pane likely shows a fixed 'Starting' for the whole download
-  (`direct_agent/view.rs:541`), with no progress or time, so a slow clone looks hung.
-
 - [`export-omits-machine-specific-setup.md`](export-omits-machine-specific-setup.md) — Export & import never says that
   SSH keys, `~/.ssh/config` and the programs custom agents run stay behind, or that an absolute checkout folder arrives
   unchanged, so imported hosts, agents and checkouts fail on the new machine with no hint why.
@@ -2638,14 +1802,6 @@ consequences.
 - [`import-question-hides-lost-hosts.md`](import-question-hides-lost-hosts.md) — Importing over existing remote hosts
   drops them and their sessions from the list. The question names no host and speaks only of local sessions, so the user
   can't tell whether remote agents will be killed. They keep running.
-
-- [`export-result-below-fold.md`](export-result-below-fold.md) — After Export configuration, progress, success and
-  failure are drawn at the very bottom of the page under the separate Import card and are never scrolled to, so a failed
-  export can look as if nothing happened.
-
-- [`import-blockers-hard-to-act-on.md`](import-blockers-hard-to-act-on.md) — When sandboxes, containers or recipes block
-  an import, the question doesn't say where to delete them, uses names the Hosts panel doesn't show, and must be
-  cancelled first, after which the list is gone.
 
 - [`import-renames-this-computer.md`](import-renames-this-computer.md) — An import gives this computer the exported
   machine's name, icon and color, or erases the name it had, while the page and question say its host identity stays as
@@ -2655,17 +1811,9 @@ consequences.
   'Removed 3 previous remote SSH hosts' even when the same three hosts are back in the list, so a complete restore reads
   like a loss and a host really missing from the file looks no different.
 
-- [`transfer-storage-failure-hides-cause.md`](transfer-storage-failure-hides-cause.md) — If Farhelm's own folder can't
-  take the working copy, as on a full disk, export gives no cause, choosing a file to import blames the file, and a
-  confirmed import says settings may have been replaced when nothing was touched.
-
 - [`cut-short-export-called-foreign.md`](cut-short-export-called-foreign.md) — An exported file that was cut short while
   copying, or that a browser unpacked to `.tar`, is refused as 'not a Farhelm configuration file', so the user suspects
   the export or the version instead of copying it again.
-
-- [`welcome-omits-configuration-import.md`](welcome-omits-configuration-import.md) — On a new computer neither Welcome
-  nor the install pages mention Import configuration, and the docs passage about moving to a new Mac says to add each
-  host again, so users re-enter everything by hand.
 
 - [`import-lists-this-machine-twice.md`](import-lists-this-machine-twice.md) — If the old computer managed this machine
   over SSH, an import adds this machine again as a remote host, strips that entry's permissions, tokens and tunnels,
@@ -2683,10 +1831,6 @@ consequences.
   containers still sees Tensorlake snapshot lines on Managed Ubuntu, including a promise that the first session will
   prepare one, which a container session never does.
 
-- [`podman-warning-ids-cannot-be-copied.md`](podman-warning-ids-cannot-be-copied.md) — The warning that Podman may have
-  left containers running tells the user to remove them by ID, but its 64-character IDs cannot be selected or copied
-  from the notification list.
-
 - [`interrupted-container-build-says-not-built.md`](interrupted-container-build-says-not-built.md) — If Farhelm stops
   during a container image build, Settings later says 'Not built' and that image cleanup is unfinished, but never that
   the build was interrupted.
@@ -2701,17 +1845,9 @@ consequences.
 - [`day-old-container-image-refused.md`](day-old-container-image-refused.md) — When a container image is over a day old
   and renewing it fails, for example during a network outage, new sessions fail although a working image is on the host.
 
-- [`recipe-delete-names-host-by-number.md`](recipe-delete-names-host-by-number.md) — When a recipe cannot be deleted,
-  the error names a container host by an internal number and says to delete 'their containers' without saying which
-  ones.
-
 - [`successful-rebuild-shows-cleanup-error.md`](successful-rebuild-shows-cleanup-error.md) — If Farhelm cannot remove
   the old image after a successful container rebuild, the host line shows that cleanup error where it should say the new
   image is ready.
-
-- [`unsuitable-base-image-fails-unclearly.md`](unsuitable-base-image-fails-unclearly.md) — A recipe on an ordinary
-  container image, which usually has no systemd, fails with a raw Podman start error, and other missing requirements are
-  described as 'the sandbox's'.
 
 - [`container-build-cannot-be-cancelled.md`](container-build-cannot-be-cancelled.md) — A container image build started
   by a launch or Rebuild has no Cancel and may run for a long time, even after the user notices the recipe is wrong.
@@ -2723,18 +1859,6 @@ consequences.
 - [`kept-old-image-called-unfinished-cleanup.md`](kept-old-image-called-unfinished-cleanup.md) — After a rebuild,
   'Previous image cleanup is unfinished' stays on the recipe for as long as any older container uses the old image,
   though nothing is wrong and nothing can be done.
-
-- [`container-build-failure-omits-step.md`](container-build-failure-omits-step.md) — While a container image builds, the
-  app names each step, but a failure says only 'container setup failed', so a download error does not show whether
-  Claude Code, Codex or a package caused it.
-
-- [`private-or-short-image-names-unguided.md`](private-or-short-image-names-unguided.md) — The container image field
-  does not say that the container host itself downloads the image, that a private image needs a Podman login there, or
-  that a registry name is needed.
-
-- [`old-agent-versions-hidden-in-images.md`](old-agent-versions-hidden-in-images.md) — A container recipe's line shows
-  only when the image was last prepared, not when its agents were installed, so it can say 'Prepared' today while Claude
-  Code and Codex in it are months old.
 
 - [`loopback-proxy-breaks-containers.md`](loopback-proxy-breaks-containers.md) — If a container host uses a proxy at
   127.0.0.1, Farhelm copies that address into builds and sessions, where it points at the container itself, so downloads
@@ -2756,20 +1880,9 @@ consequences.
   container host cannot be reached, a launch or Rebuild fails with 'could not identify the container host's operating
   system' and leaves out the connection error that explains it.
 
-- [`container-host-check-omits-fix.md`](container-host-check-omits-fix.md) — Reasons such as 'Podman is not rootless'
-  and 'Podman requires cgroup v2' state a fact and give no next step, and 'could not find Podman' appears even when
-  Podman works in the user's own shell.
-
-- [`container-host-sign-in-not-mentioned.md`](container-host-sign-in-not-mentioned.md) — When a container host is
-  waiting for the user to sign in, Settings, Containers and the launcher show a connection error from the Podman check
-  and do not mention the sign-in.
-
 - [`shell-greeting-reported-as-not-linux.md`](shell-greeting-reported-as-not-linux.md) — If a machine's shell startup
   file prints text, the container check says 'containers require a Linux host', though it is a Linux host and Farhelm
   may already be connected to it.
-
-- [`recipe-save-hides-disk-full.md`](recipe-save-hides-disk-full.md) — If saving a recipe fails, for example because the
-  disk is full, the user reads only 'could not save the Tensorlake recipe', even for a container recipe.
 
 - [`uninstalled-podman-blocks-recipe-delete.md`](uninstalled-podman-blocks-recipe-delete.md) — If the user has
   uninstalled Podman on a machine, deleting a recipe fails with 'could not find Podman on this host', removing the host
@@ -2779,25 +1892,13 @@ consequences.
   this helm' promises other installations' containers, but the list holds only this Farhelm's own, so after moving to a
   new machine it says 'None found' while the old containers keep running.
 
-- [`leftover-delete-shows-no-progress.md`](leftover-delete-shows-no-progress.md) — After the user confirms Delete on a
-  leftover container, the question closes and the row stays unchanged for up to 20 seconds with every button greyed out
-  and no word that a deletion is running.
-
 - [`leftover-cleanup-message-never-clears.md`](leftover-cleanup-message-never-clears.md) — When a leftover container's
   Delete takes longer than 20 seconds and then finishes, Settings, Containers keeps listing the container until the user
   presses Refresh.
 
-- [`leftover-refresh-gives-no-sign.md`](leftover-refresh-gives-no-sign.md) — Pressing Refresh in Settings, Containers
-  leaves the old leftover list, 'None found' or an old error unchanged while it is read again, and the button stands
-  beside a different heading.
-
 - [`leftover-container-delete-speaks-of-host.md`](leftover-container-delete-speaks-of-host.md) — A slow Delete of a
   leftover container in Settings answers 'removing the host did not finish', and a second try says 'host 14 is busy with
   another operation', though the user deleted a container.
-
-- [`offline-credential-save-reads-as-fault.md`](offline-credential-save-reads-as-fault.md) — Saving credentials for an
-  offline SSH host says only that delivery 'couldn't be confirmed', never that the host is offline or that Farhelm sends
-  them when it reconnects.
 
 - [`endpoint-example-means-remote-host.md`](endpoint-example-means-remote-host.md) — An SSH host's base URL field
   suggests http://127.0.0.1:8080 without saying it is opened from the remote host, so a proxy on the user's own computer
@@ -2807,21 +1908,9 @@ consequences.
   connected host, no message names the way to resend them, Save is unavailable, and the host's Credentials page shows
   nothing wrong.
 
-- [`subscription-sign-in-option-unexplained.md`](subscription-sign-in-option-unexplained.md) — The recipe editor offers
-  only None or API endpoint for agent sign-in and never says that a Claude or ChatGPT subscriber picks None and signs in
-  inside each new sandbox.
-
 - [`blank-credential-save-looks-like-retry.md`](blank-credential-save-looks-like-retry.md) — A replaced token that
   missed a host leaves a line that names neither the token nor a next step, and pressing Save again with the field empty
   closes as success and sends nothing.
-
-- [`token-with-space-called-too-long.md`](token-with-space-called-too-long.md) — A GitHub or endpoint token pasted with
-  a space or line break inside is refused with 'a token can contain at most 4096 visible ASCII characters', which reads
-  as a length limit.
-
-- [`saved-token-next-step-missing.md`](saved-token-next-step-missing.md) — After saving a token, Settings says only that
-  no recipes or SSH hosts use it; it never says the token does nothing until chosen in a host's settings or a recipe, or
-  where.
 
 - [`saved-secret-cannot-be-checked.md`](saved-secret-cannot-be-checked.md) — The credential, Tensorlake key and ntfy
   token fields show only dots with no Show button, so a wrong paste is noticed only when an agent fails; the SSH sign-in
@@ -2835,14 +1924,6 @@ consequences.
   container is flagged 'Credentials not delivered' when only Claude's first-run setting or gh's Git setup failed, even
   if the recipe selects no credentials.
 
-- [`private-repo-recipe-without-token-unflagged.md`](private-repo-recipe-without-token-unflagged.md) — Launching a
-  private repository in a new sandbox or container whose recipe has no GitHub token stops at a bare Git username prompt;
-  nothing before or after names the token setting.
-
-- [`environment-credential-failure-reason-hidden.md`](environment-credential-failure-reason-hidden.md) — When a token
-  cannot be written to a sandbox or container, Farhelm says only 'could not install the GitHub token', hiding whether
-  the disk was full, the link dropped or a command failed.
-
 - [`rotated-token-blames-valid-recipe.md`](rotated-token-blames-valid-recipe.md) — After a recipe moves to a new token
   and the old one is deleted, the next token replacement flags connected sandboxes with 'could not resolve the recipe's
   ... credential' and withholds the other agent's new token.
@@ -2851,32 +1932,13 @@ consequences.
   needs over 20 seconds is listed as 'couldn't deliver', in the same sentence that says delivery goes on, and the line
   stays after it succeeds.
 
-- [`ssh-agent-forwarding-off-unsaid.md`](ssh-agent-forwarding-off-unsaid.md) — Users whose SSH config forwards their key
-  agent find git over SSH refused in every Farhelm session on that host; neither the app nor the docs says that
-  forwarding is off or what to do.
-
 - [`private-checkout-asks-sign-in-twice.md`](private-checkout-asks-sign-in-twice.md) — On a host without a saved Git
   sign-in, one managed checkout asks for the GitHub user name and token twice with no explanation, so the first answer
   looks rejected.
 
-- [`endpoint-address-refusal-names-wrong-fault.md`](endpoint-address-refusal-names-wrong-fault.md) — An endpoint URL
-  with an underscore in its host name or a mistyped port is refused with 'use an http or https base URL without
-  credentials, query or fragment', which it already satisfies.
-
 - [`claude-codex-base-urls-differ.md`](claude-codex-base-urls-differ.md) — Both endpoint fields show the same example,
   but Claude Code adds /v1/messages and Codex only /responses, so one address in both usually breaks an agent after a
   successful save.
-
-- [`dictation-limit-gives-no-warning.md`](dictation-limit-gives-no-warning.md) — A long dictation is cut off
-  mid-sentence at ten minutes and submitted, and neither the recording pill nor Settings mentions the limit before it is
-  hit.
-
-- [`dictation-key-silent-in-question-form.md`](dictation-key-silent-in-question-form.md) — With an Antigravity question
-  open, the dictation key neither records nor explains why, so a user may speak a whole answer to nothing.
-
-- [`withheld-dictation-send-unexplained.md`](withheld-dictation-send-unexplained.md) — Dictated prompts normally send
-  themselves; when Farhelm leaves one in the input instead, nothing says so, and the user waits for an agent that never
-  started.
 
 - [`dictating-to-waiting-agent-unwarned.md`](dictating-to-waiting-agent-unwarned.md) — When a terminal agent is waiting
   for an answer, dictation starts normally, and only after the user has spoken does Farhelm say the prompt was not given
@@ -2893,15 +1955,6 @@ consequences.
   chord such as Ctrl+R as the voice shortcut saves without a word, after which capitals or that chord no longer reach
   the agent.
 
-- [`level-bar-empty-under-reduce-motion.md`](level-bar-empty-under-reduce-motion.md) — Users with macOS Reduce Motion
-  see an empty level bar however loudly they speak, so a working microphone looks dead.
-
-- [`default-microphone-never-named.md`](default-microphone-never-named.md) — With the default choice, neither the pill,
-  the microphone menu nor Settings names the device in use, so a user on the wrong microphone cannot see it.
-
-- [`microphone-menu-closes-while-choosing.md`](microphone-menu-closes-while-choosing.md) — When the chosen microphone is
-  missing, the message and the open list of replacements both vanish eight seconds after the message appeared.
-
 - [`microphone-permission-prompt-ends-dictation.md`](microphone-permission-prompt-ends-dictation.md) — On first use,
   letting go of the key to click Allow leaves the user with nothing, or with "No audio recorded. Wait for Listening
   before speaking.", and nothing says access is now granted.
@@ -2910,9 +1963,6 @@ consequences.
   button in the session bar only lists input devices; neither it nor its menu names the key that starts dictation, and
   there is no other visible control.
 
-- [`missing-microphone-not-named.md`](missing-microphone-not-named.md) — If a saved microphone is unplugged, the pill
-  says "Unavailable" and Settings says to reconnect "it", with no name to go by.
-
 - [`no-second-session-in-session-sandbox.md`](no-second-session-in-session-sandbox.md) — New leaves the sandbox or
   container of a running session out of its Host menu without saying so, so a user cannot start a second agent on the
   same files there; New and Clone build a new, empty environment instead.
@@ -2920,10 +1970,6 @@ consequences.
 - [`enter-after-checkout-name-refused.md`](enter-after-checkout-name-refused.md) — After typing a new checkout's name,
   pressing Enter straight away answers 'Not launched. Wait for the checkout folder path to load before launching', and
   the user must press again, although other launches wait by themselves.
-
-- [`launcher-list-highlight-silent.md`](launcher-list-highlight-silent.md) — A screen reader user moving through recent
-  setups, templates and results in the launcher's command box is not told which row is highlighted, though Enter acts on
-  it and can start a session.
 
 - [`effort-hides-levels-without-model-list.md`](effort-hides-levels-without-model-list.md) — While the launcher's model
   list is loading or after it failed to load, Effort shows only Default, as if the agent had no other levels, so a user
@@ -2941,10 +1987,6 @@ consequences.
   the bottom of a terminal that is still printing, the rows slide up under the pointer, so the release copies other
   lines than intended over the clipboard.
 
-- [`trackpad-crawls-in-mouse-programs.md`](trackpad-crawls-in-mouse-programs.md) — In a program that takes the mouse, a
-  trackpad sends one scroll step for about three rows of finger travel and never more than one per event, so Claude
-  Code's conversation probably crawls.
-
 - [`tunnel-card-cannot-be-remembered.md`](tunnel-card-cannot-be-remembered.md) — Each time a tool on a remote host opens
   its localhost page, a card asks again, and unlike other link cards it offers no way to stop asking, even after the
   user has accepted tunnels.
@@ -2961,10 +2003,6 @@ consequences.
   inspects encrypted traffic, a Managed Ubuntu container build probably stops at the agent installers with a certificate
   error, and neither the recipe nor the docs offers a way to add the certificate.
 
-- [`mute-does-not-mention-waiting-alerts.md`](mute-does-not-mention-waiting-alerts.md) — A session muted 'Until tomorrow
-  morning' still plays its waiting sound and sends a phone alert when its agent asks something, and the menu does not
-  say so.
-
 - [`old-resume-warning-never-resolves.md`](old-resume-warning-never-resolves.md) — After a user follows a
   missing-conversation warning with Restart with, the session's bell keeps saying that Restart cannot resume the
   conversation, although it now can.
@@ -2977,33 +2015,13 @@ consequences.
   restarts, a quick launch of a container template opens New with "This host needs a Podman check", although the same
   press started that check and Launch works moments later.
 
-- [`new-container-missing-without-reason.md`](new-container-missing-without-reason.md) — When no host passes its Podman
-  check, or none has answered since Farhelm started, the Host menu leaves out New container and nothing says why, though
-  the reason is known.
-
 - [`environment-recipe-choice-not-remembered.md`](environment-recipe-choice-not-remembered.md) — New container remembers
   the last container host but always fills in the first recipe, so someone with several recipes can easily launch, and
   for a sandbox pay for, the wrong one.
 
-- [`container-host-advice-names-missing-refresh.md`](container-host-advice-names-missing-refresh.md) — Several reasons a
-  container host cannot be used end in "press Refresh". In the launcher there is no such button, and nothing says that
-  it is in Settings under Containers.
-
-- [`failed-container-build-hides-recipe-route.md`](failed-container-build-hides-recipe-route.md) — A wrong package name
-  in a container recipe fails the launch with build output, but the launcher only offers Launch again and never mentions
-  that recipes are edited in Settings.
-
 - [`new-sandbox-hides-outdated-snapshot.md`](new-sandbox-hides-outdated-snapshot.md) — After a recipe edit without a
   rebuild, Settings warns that the snapshot is outdated, but New sandbox offers the recipe without a word and the billed
   sandbox starts without the new packages.
-
-- [`container-host-reason-cut-off.md`](container-host-reason-cut-off.md) — In New container's host list, an unusable
-  host's reason is clipped to one line and hovering shows only a general sentence about Podman, so the user cannot read
-  why the host is unavailable.
-
-- [`missing-recipe-shown-without-name.md`](missing-recipe-shown-without-name.md) — When a template uses a deleted
-  recipe, the Recipe control says only "Unavailable recipe", so the user cannot tell which recipe to recreate or
-  replace.
 
 - [`failed-launch-cleanup-names-missing-command.md`](failed-launch-cleanup-names-missing-command.md) — When a failed
   launch leaves its sandbox or container behind, the message says to retry "Delete environment" in Hosts, a command that
@@ -3012,14 +2030,6 @@ consequences.
 - [`environment-launch-cannot-be-cancelled.md`](environment-launch-cannot-be-cancelled.md) — After launching with the
   wrong recipe, or creating the wrong sandbox in Add host, nothing stops the work: the pill has no Cancel and Delete is
   unavailable until setup ends.
-
-- [`environment-launch-timeout-hides-cause.md`](environment-launch-timeout-hides-cause.md) — When a new sandbox or
-  container does not connect within 30 seconds, the launch says only "timed out" and the machine is deleted, along with
-  the host entry that held the real connection error.
-
-- [`queued-environment-launch-looks-stuck.md`](queued-environment-launch-looks-stuck.md) — When four other setups or
-  updates are running, a new sandbox or container launch just counts seconds and names no step, so a queued launch looks
-  stuck.
 
 - [`failed-launch-step-shown-running.md`](failed-launch-step-shown-running.md) — When a new sandbox or container launch
   fails, the pill goes on counting seconds on the failed step while Farhelm deletes the machine, so the user keeps
@@ -3045,28 +2055,9 @@ consequences.
   recipe is being rebuilt waits for the rebuild and fails if it fails. The previous image still works and launching
   again would use it, but the error does not say so.
 
-- [`unchecked-file-path-stays-silent.md`](unchecked-file-path-stays-silent.md) — When the host is slow or a file path's
-  check fails, pointing at or clicking the path does nothing and says nothing, so the user cannot tell a connection
-  problem from a missing file.
-
 - [`download-has-no-progress-or-cancel.md`](download-has-no-progress-or-cancel.md) — A download of up to 100 MB shows
   only "Downloading…": no file name, size or progress, and no way to cancel, so a slow link looks the same as a stuck
   one and a wrong click cannot be stopped.
-
-- [`download-result-fades-unseen.md`](download-result-fades-unseen.md) — "Saved to …" shows for five seconds even if the
-  user is in another app, then leaves no trace; while shown, it cannot be clicked to open or reveal the file, and its
-  path cannot be copied.
-
-- [`download-failure-names-no-file.md`](download-failure-names-no-file.md) — With several downloads running, "Download
-  failed: …" names no file and hides the later successes, so the user cannot tell which file is missing.
-
-- [`attachment-failure-line-cannot-be-dismissed.md`](attachment-failure-line-cannot-be-dismissed.md) — After a failed
-  paste or drop, a red message stays over the bottom right of the terminal, where agents draw their prompt, until the
-  user attaches something else; it has no close button.
-
-- [`uploaded-path-cannot-be-copied.md`](uploaded-path-cannot-be-copied.md) — When an upload lands but its path could not
-  be typed, Farhelm shows the long host path in text that cannot be selected, copied or inserted, and the next paste
-  erases it.
 
 - [`uploaded-path-joins-typed-word.md`](uploaded-path-joins-typed-word.md) — Farhelm types an attached file's path with
   a space after it but none before, so "look at" becomes "look at/home/…", and a slow upload can land in the middle of a
@@ -3076,44 +2067,17 @@ consequences.
   together with files, the message says "nothing was uploaded" although the files uploaded, so the user may drop them
   again and make second copies.
 
-- [`dragged-file-shows-no-target.md`](dragged-file-shows-no-target.md) — Nothing marks the terminal while a file is
-  dragged over it, and a file dropped elsewhere in the window, such as on a session's row, is ignored without a word.
-
 - [`mac-drop-needs-saved-file.md`](mac-drop-needs-saved-file.md) — On a Mac, dragging a picture from Photos or a web
   page, a mail attachment, or selected text onto a session is ignored without a word; only files already on disk are
   accepted.
-
-- [`finished-upload-moves-the-view.md`](finished-upload-moves-the-view.md) — When an upload finishes while the user is
-  reading history or selecting text, the terminal jumps to the bottom and the selection is lost, although the user did
-  nothing.
-
-- [`unlisted-file-type-hides-setting.md`](unlisted-file-type-hides-setting.md) — Cmd-clicking a file such as a PDF says
-  "this file type can't be opened automatically", although the user can add the type in Settings; the message never
-  mentions that.
 
 - [`copy-offered-for-uncopyable-files.md`](copy-offered-for-uncopyable-files.md) — The file preview offers "copy
   contents" for PDFs, archives and AVIF images, but that copy always fails, and only after the whole file has been read
   from the host.
 
-- [`refused-large-upload-hides-reason.md`](refused-large-upload-hides-reason.md) — When a host refuses a large upload
-  partway, for example because its disk is full, Farhelm may say that "the connection to the helm" was lost instead of
-  giving the reason.
-
-- [`local-save-error-omits-computer.md`](local-save-error-omits-computer.md) — When a download fails because the user's
-  own disk is full or Downloads is not writable, the message is a bare system error that reads as a problem on the
-  remote host.
-
-- [`text-encoding-called-not-text.md`](text-encoding-called-not-text.md) — Copying the contents of a text file that is
-  not UTF-8, such as a spreadsheet export or a Windows log, fails with "the file is not text", which is untrue and does
-  not suggest downloading it.
-
 - [`linked-file-takes-target-name.md`](linked-file-takes-target-name.md) — Clicking a path that is a symbolic link saves
   the file under the target's name, which can be a long hash with no extension, and copying an image through such a link
   fails as not an image.
-
-- [`mac-open-failure-shows-status.md`](mac-open-failure-shows-status.md) — On a Mac, Cmd-clicking a file whose type has
-  no app says "not opened: the default-app opener exited with exit status: 1", which does not tell the user to choose an
-  app.
 
 - [`linux-downloads-folder-not-found.md`](linux-downloads-folder-not-found.md) — On a Linux desktop with no configured
   Downloads folder, every file download fails with "native Downloads save is unavailable", which names neither the cause
@@ -3135,10 +2099,6 @@ consequences.
   leftover Tensorlake sandbox in Settings says that its files, sessions and snapshots go, but not that unpushed changes
   and running processes go too, which the same question for a container does say.
 
-- [`restart-with-form-names-no-session.md`](restart-with-form-names-no-session.md) — The Restart with form is titled
-  only 'Restart session' and shows agent, host and folder. Opened later from a notice, it looks the same for two
-  sessions of one agent in one folder.
-
 - [`failed-session-refresh-looks-healthy.md`](failed-session-refresh-looks-healthy.md) — When Farhelm stays connected to
   a host but can no longer save or read its session list, the host stays green and "Connected" and its sessions keep old
   statuses, with the reason only in Hosts details.
@@ -3147,57 +2107,21 @@ consequences.
   name the host are refused with "names an install no host here has", although the same host is listed and connected,
   and its recent folders and setups are gone; no text warned of either.
 
-- [`local-supervisor-error-leads-with-internals.md`](local-supervisor-error-leads-with-internals.md) — If Farhelm's
-  background process on this computer is not running, its row in Hosts opens with a quoted internal error naming a
-  supervisor, a socket path and an error number, and the one helpful sentence comes last.
-
-- [`hosts-details-repeat-the-same-error.md`](hosts-details-repeat-the-same-error.md) — With Details on, an unreachable
-  SSH host shows its long connection error under "Last connection error" and then the same text again a few lines below,
-  which fills the narrow sidebar.
-
 - [`duplicate-advice-omits-removing-this-entry.md`](duplicate-advice-omits-removing-this-entry.md) — When two entries
   reach one machine, the red duplicate row tells the user to remove the other, working entry or change this address; it
   never says that this extra entry can simply be removed.
-
-- [`removed-duplicate-named-by-number.md`](removed-duplicate-named-by-number.md) — After the user removes one of two
-  entries for the same machine, the other stays "Duplicate" and says it is the same machine as "host 3", a number shown
-  nowhere, instead of saying that Retry will now connect it.
 
 - [`menu-take-over-skips-question.md`](menu-take-over-skips-question.md) — Take over in a host's menu acts at once and
   never says that the other Farhelm loses the host and its sessions; the same action in Add host asks, warns and starts
   on Cancel.
 
-- [`owner-shown-as-unknown-code.md`](owner-shown-as-unknown-code.md) — Before Take over, the user sees only that a host
-  is managed by "helm ab12"; no window shows any Farhelm its own code, so the user cannot tell which of their computers
-  has the host.
-
 - [`menu-actions-hide-sign-in-question.md`](menu-actions-hide-sign-in-question.md) — Choosing Retry on a host that needs
   sign-in starts the same sign-in as the Sign in button but never opens the password box, so the question can expire
   unseen after two minutes; Adopt and Take over behave the same.
 
-- [`host-settings-lacks-sign-in-button.md`](host-settings-lacks-sign-in-button.md) — After a new SSH destination is
-  saved in Host settings, the host may ask for a password; the dialog only changes to "Waiting for sign-in", covers the
-  Answer button, and the question expires after two minutes.
-
-- [`host-refusals-use-internal-numbers.md`](host-refusals-use-internal-numbers.md) — When Farhelm refuses Adopt, Retry
-  or Take over, the dialog says things like "host 7 already holds identity ...; host 2 cannot adopt it", with numbers
-  shown nowhere in the app, so the user cannot tell which host to fix.
-
-- [`refused-password-never-named.md`](refused-password-never-named.md) — When SSH refuses a mistyped password, code or
-  key passphrase, the box just closes, or comes back empty; the host reads "Sign-in needed", the same as after a cancel
-  or an expired question, and the reason is only in detail text.
-
 - [`host-key-question-looks-like-password.md`](host-key-question-looks-like-password.md) — The first question for a new
   SSH host is SSH's "continue connecting (yes/no/[fingerprint])?" over a field that shows dots, with no Yes or No
   button, so the user must work out that the word yes has to be typed.
-
-- [`security-key-notice-lacks-touch-instruction.md`](security-key-notice-lacks-touch-instruction.md) — When SSH waits
-  for a tap on a hardware security key, the box shows only "Confirm user presence for key ..." with a fingerprint and a
-  Cancel button, and nothing says to touch the key.
-
-- [`second-sign-in-question-unexplained.md`](second-sign-in-question-unexplained.md) — A host that needs a password or
-  code asks once "For setup and updates" and soon again "For sessions"; the app does not say that these are two
-  connections, so the first answer looks rejected.
 
 - [`stray-click-discards-sign-in-answer.md`](stray-click-discards-sign-in-answer.md) — One click outside the SSH sign-in
   box, or Escape, closes it and throws away a half-typed password, while the host still waits and the two minutes keep
@@ -3207,14 +2131,6 @@ consequences.
   on this computer dies while the app is open, the only remedy offered is to quit and reopen Farhelm, which discards
   unsent text and interrupts work on every other host.
 
-- [`startup-file-output-gives-protocol-error.md`](startup-file-output-gives-protocol-error.md) — If a line in .bashrc on
-  a host starts printing text, the host becomes unreachable with "frame length ... exceeds maximum" and words that blame
-  Farhelm; nothing says that startup output is the cause.
-
-- [`last-connection-error-buries-reason.md`](last-connection-error-buries-reason.md) — The "Last connection error" for
-  an SSH host opens with "SSH started: yes" and a long ssh command the user never typed; the reason, such as "Connection
-  refused", is at the end of one unbroken grey paragraph.
-
 - [`retry-reuses-dead-ssh-connection.md`](retry-reuses-dead-ssh-connection.md) — After a network change, choosing Retry
   ("Reconnect to this host now") reuses the dead SSH connection and times out for up to about a minute, although a fresh
   connection would work at once.
@@ -3223,10 +2139,6 @@ consequences.
   Farhelm is cloned, the copy carries the same Farhelm ID; Farhelm says that both addresses are one machine and offers
   only remedies that leave one of the two unusable.
 
-- [`ssh-errors-shown-as-escaped-strings.md`](ssh-errors-shown-as-escaped-strings.md) — Nearly every SSH connection
-  failure is shown wrapped in quotation marks, with backslashes before SSH's own quoted words and the cause repeated, so
-  the one useful phrase is hard to find and is copied with the noise.
-
 - [`retry-on-suspended-host-promises-reconnect.md`](retry-on-suspended-host-promises-reconnect.md) — On a suspended
   sandbox or container the first item in the host menu is Retry, "Reconnect to this host now"; it only checks again,
   finds the host still suspended and says nothing, while Resume is what the user needs.
@@ -3234,21 +2146,9 @@ consequences.
 - [`connection-attempt-count-off-by-one.md`](connection-attempt-count-off-by-one.md) — While a host reconnects, Hosts
   details count wrong: the first and second tries both read "Attempt 1", and the last of seven reads "Attempt 6".
 
-- [`dropped-connection-reason-only-logged.md`](dropped-connection-reason-only-logged.md) — If Farhelm drops a connected
-  host, for example because the host took over 30 seconds to list its sessions, the reason is never shown; a host that
-  keeps dropping just alternates between Connected and Connecting.
-
 - [`owner-connected-now-is-stale.md`](owner-connected-now-is-stale.md) — A host owned by another Farhelm shows
   "connected now" from a single earlier check that is never repeated, so it still says so days after the other Farhelm
   was closed and discourages a harmless Take over.
-
-- [`unreachable-host-shows-no-since-time.md`](unreachable-host-shows-no-since-time.md) — "Unreachable, retrying" looks
-  the same after one minute and after a week, so the user cannot tell a short drop from a long outage or judge how old
-  the shown session states are.
-
-- [`container-error-hides-offline-host-machine.md`](container-error-hides-offline-host-machine.md) — If the computer
-  that runs a container is off or unreachable, the container's sessions say only "the connection attempt did not
-  complete within 20s: checking host status"; nothing says which machine did not answer.
 
 - [`mismatch-advice-omits-retry.md`](mismatch-advice-omits-retry.md) — A host with a changed ID stays stuck after its
   address is corrected in the SSH config or DNS; the advice names only Adopt or a new destination, and Adopt then clears
@@ -3257,10 +2157,6 @@ consequences.
 - [`error-advises-unsupported-state-dir-flag.md`](error-advises-unsupported-state-dir-flag.md) — If the home folder's
   path contains a character SSH cannot take, Tailscale and sandbox connections fail with advice to move Farhelm's state
   directory with --state-dir; the desktop app has no such option and silently ignores it.
-
-- [`long-account-name-message-misleads.md`](long-account-name-message-misleads.md) — On a Mac whose account name has 18
-  or more characters, every failed connection to a host starts with "The SSH socket needs 104 bytes ... and the limit is
-  103", which hides the real cause and offers no way out.
 
 - [`deleted-environment-reads-as-retrying.md`](deleted-environment-reads-as-retrying.md) — Farhelm learns at the first
   check that a sandbox or container no longer exists, but its status says for a minute that it is connecting and then
@@ -3274,14 +2170,6 @@ consequences.
   host key, Farhelm shows only SSH's last two lines and drops the ones that name the known_hosts entry to remove, then
   retries forever; the user learns the fix only by running ssh in a terminal.
 
-- [`offline-tailscale-machine-not-named.md`](offline-tailscale-machine-not-named.md) — When a Tailscale host is asleep,
-  Farhelm looks it up in Tailscale, waits 20 seconds and reports a failed SSH sign-in, although Tailscale's own answer
-  can say that the machine is offline.
-
-- [`broken-ssh-setup-reported-as-internals.md`](broken-ssh-setup-reported-as-internals.md) — A typo in ~/.ssh/config
-  makes hosts unreachable with "could not read the shared SSH socket path", and a missing ssh program gives only "No
-  such file or directory (os error 2)"; neither names the SSH config or ssh.
-
 - [`refused-logins-retried-without-limit.md`](refused-logins-retried-without-limit.md) — When a server stops accepting
   the user's key or login name, Farhelm tries about seven times in the first minute and then every 45 seconds without
   end; servers that ban repeated failures may block the user's address, terminal included.
@@ -3289,14 +2177,6 @@ consequences.
 - [`last-connected-time-is-connection-start.md`](last-connected-time-is-connection-start.md) — Before Take over, Farhelm
   says when the other Farhelm "was last connected", but the time is when its last connection started, so one that was
   connected for five days until two minutes ago looks five days old.
-
-- [`reboot-guide-omits-remote-macs.md`](reboot-guide-omits-remote-macs.md) — The website's "After a reboot" section
-  covers remote Linux hosts and the user's own Mac but not remote Macs, the one kind that stays down until the user
-  chooses Update in the host's menu.
-
-- [`host-failure-warning-names-neither-action.md`](host-failure-warning-names-neither-action.md) — After a failed setup
-  or update the session list says 'Setup or update needs attention', which names neither the action nor the failure,
-  although Farhelm knows both.
 
 - [`host-failures-acknowledged-unseen.md`](host-failures-acknowledged-unseen.md) — Failure marks for all hosts disappear
   as soon as the Hosts panel opens, and a setup or update that fails while the panel is open but scrolled elsewhere is
@@ -3310,17 +2190,9 @@ consequences.
   SSH destination is kept in Add host and Host settings, so SSH fails on a name that looks right, and saving it can
   disconnect a host that worked.
 
-- [`ssh-destination-form-omits-ports.md`](ssh-destination-form-omits-ports.md) — A user whose SSH server uses another
-  port is never told how to enter it: 'host:2222' fails like an unknown machine, and '-p 2222 host' or an empty field
-  gets only '... is not a usable ssh destination'.
-
 - [`add-host-cancel-may-still-add.md`](add-host-cancel-may-still-add.md) — Cancel in Add host promises 'Close without
   adding a host', but pressed during the check it does not stop it, so a machine that already runs Farhelm is added
   anyway; a confirmed takeover also completes.
-
-- [`sandbox-continue-disabled-without-reason.md`](sandbox-continue-disabled-without-reason.md) — In Add host's sandbox
-  form Continue is greyed out with no reason, and a recipe the user just wrote that Tensorlake cannot run comes back
-  unselected without a word.
 
 - [`add-host-kind-switch-clears-sandbox.md`](add-host-kind-switch-clears-sandbox.md) — In Add host, switching from the
   sandbox form to SSH and back clears the sandbox name and recipe, while the SSH fields survive the same round trip.
@@ -3333,39 +2205,17 @@ consequences.
   answers 'To set it up again, open its menu in Hosts', but that menu has no such item; a machine that lost Farhelm, or
   whose setup was cut off, never gets told that Update is what restores it.
 
-- [`folded-host-steps-cannot-reopen.md`](folded-host-steps-cannot-reopen.md) — Collapse on a running host setup has no
-  way back except the switch that opens every host's details, and a failed run's block can be neither folded nor
-  dismissed.
-
 - [`failed-host-run-outlives-recovery.md`](failed-host-run-outlives-recovery.md) — If the last step of a setup or update
   gives up waiting and the host connects a little later, its row stays open with a red 'Failed' block and advice to run
   it again, until another run replaces it or the app restarts.
-
-- [`queued-host-updates-look-stuck.md`](queued-host-updates-look-stuck.md) — Update all works on four hosts at a time;
-  the others show 0 steps done and a running clock with no word that they are waiting their turn, so they look broken.
-
-- [`host-upload-shows-no-amount.md`](host-upload-shows-no-amount.md) — While Farhelm is copied to a slow host the row
-  shows only the step and a clock; the helm knows how many bytes have arrived but does not show it, so slow and stuck
-  look alike.
 
 - [`reinstalled-host-update-gives-two-remedies.md`](reinstalled-host-update-gives-two-remedies.md) — After a machine was
   wiped, Update installs Farhelm there but ends as failed and tells the user both to adopt the new identity and to run
   the update again; running it again is always refused until they adopt.
 
-- [`host-refusals-use-internal-words.md`](host-refusals-use-internal-words.md) — When something changes between a click
-  and the work, messages say 'probe again', 'ADD used it as-is' or 'changed since UPDATE planning', naming steps the app
-  has no control for.
-
-- [`host-refusals-number-hosts.md`](host-refusals-number-hosts.md) — Several host refusals say 'host 3' or show raw
-  values such as Some("..."), but the app lists hosts by name, so the user cannot tell which host is meant.
-
 - [`hosts-update-all-includes-current-hosts.md`](hosts-update-all-includes-current-hosts.md) — Update all in Hosts
   promises to update hosts 'with an available update' but also reinstalls hosts that are already current and tries
   machines that are off, each of which is then marked as failed.
-
-- [`host-refusal-text-cannot-be-copied.md`](host-refusal-text-cannot-be-copied.md) — A refused update's dialog or a
-  failed setup step can hold paths and remote errors that the user needs in a terminal or a search, but the text cannot
-  be selected and has no Copy button.
 
 - [`read-update-refusal-still-warns.md`](read-update-refusal-still-warns.md) — After the user reads and closes the
   reason an update was refused, the host still gets a 'Setup or update needs attention' warning, and its Details opens
@@ -3375,17 +2225,9 @@ consequences.
   Mac says 'Automatic startup at screen login is unverified.', a developer's note, and only small text says that every
   reboot of that Mac needs a manual Update.
 
-- [`host-update-omits-sessions-survive.md`](host-update-omits-sessions-survive.md) — Update starts on one click, and
-  neither its help nor the automatic update setting says that sessions on the host keep running, so a user with agents
-  working there puts it off or stops them for nothing.
-
 - [`declined-update-sign-in-reported-failed.md`](declined-update-sign-in-reported-failed.md) — Cancelling or missing the
   SSH question of an update is shown as a failed update with a warning, and a question that an automatic update opened
   never says that it is for an update.
-
-- [`ssh-setup-question-has-no-back.md`](ssh-setup-question-has-no-back.md) — In the question after Add host, a user who
-  spots a mistake in the SSH destination or a missing alias can only cancel, which discards everything they typed; the
-  sandbox version of the question has Back.
 
 - [`leaving-new-recipe-closes-add-host.md`](leaving-new-recipe-closes-add-host.md) — Pressing Escape on an unsaved new
   recipe in Add host asks to save or discard and says both 'go back', but either answer closes Add host, so the user
@@ -3393,18 +2235,6 @@ consequences.
 
 - [`add-host-tabs-dead-while-checking.md`](add-host-tabs-dead-while-checking.md) — While Add host checks an SSH address,
   the choice between SSH and sandbox looks normal but ignores clicks and arrow keys, with no word why.
-
-- [`old-host-cleanup-names-no-command.md`](old-host-cleanup-names-no-command.md) — For a host too old to update, Farhelm
-  tells the user to stop 'its Farhelm supervisor service' and delete files by hand, but gives neither the service's name
-  nor a command, in one dense paragraph.
-
-- [`docs-old-host-steps-circular.md`](docs-old-host-steps-circular.md) — The website tells users with a remote host
-  older than 0.39.0 to remove it from Hosts and add it again, but its old Farhelm keeps running, is found again, and
-  Update refuses it as before.
-
-- [`mac-missing-command-lacks-guidance.md`](mac-missing-command-lacks-guidance.md) — Setting up or updating a Mac that
-  lacks a command Farhelm needs says only 'remote Mac provisioning requires the command sha256sum', with no hint that
-  macOS may be too old or how to provide it.
 
 - [`unsupported-host-told-to-run-manually.md`](unsupported-host-told-to-run-manually.md) — Adding a host with an
   unsupported processor or system ends with 'Run the supervisor manually', although no Farhelm build exists for it, and
@@ -3426,14 +2256,6 @@ consequences.
   fails, the only path shown is a random temporary file on the user's own computer, and a dropped connection reads only
   'the payload transfer stalled'.
 
-- [`mac-app-refusal-omits-opening-it.md`](mac-app-refusal-omits-opening-it.md) — Adding a Mac that has the Farhelm app
-  installed but not running says setup is not supported and to update Farhelm there, when opening the app on that Mac is
-  what would help.
-
-- [`host-step-errors-shown-escaped.md`](host-step-errors-shown-escaped.md) — When a setup, update or uninstall step
-  fails on the host, the host's error is shown as one string with literal \n and backslashed quotes, so advice of
-  several lines and commands in it are hard to read and wrong when copied.
-
 - [`host-download-failure-blames-add-host.md`](host-download-failure-blames-add-host.md) — When Farhelm cannot download
   its program for a host, the error always says 'add host needs farhelm's vX release assets ... this machine could not
   reach it', also for updates, so it names the wrong action and leaves unclear which computer has no connection.
@@ -3442,17 +2264,9 @@ consequences.
   disk space while preparing a setup or update, the failure appears on the remote host's upload step and does not say
   whose disk is full, so the user cleans up the wrong machine.
 
-- [`restart-supervisor-advice-has-no-way.md`](restart-supervisor-advice-has-no-way.md) — The website, and one error in
-  the app, say to restart the supervisor on a host, but no control, command or page says how, and quitting the app does
-  not do it.
-
 - [`section-switch-drops-typed-destination.md`](section-switch-drops-typed-destination.md) — A new SSH destination or
   alias typed in Host settings is thrown away without a word when the user looks at another section, while every other
   section keeps its draft.
-
-- [`host-settings-close-dead-during-save.md`](host-settings-close-dead-during-save.md) — While Host settings is saving,
-  which can take 20 seconds, Close, the x and Escape do nothing and nothing says why; for a destination or alias the
-  dialog does not even say that it is saving.
 
 - [`launch-refusal-line-outlives-launch.md`](launch-refusal-line-outlives-launch.md) — A line at the top of Hosts that
   says a command can't start while a session is launching stays after that launch has ended (`panel_lines`,
@@ -3462,18 +2276,6 @@ consequences.
   the Tailscale switch while a session launches answers that it "can't start while a session is launching"; it never
   says "not saved", and it stays after the launch.
 
-- [`uninstall-refusals-hide-the-way-out.md`](uninstall-refusals-hide-the-way-out.md) — Uninstall on a host that is
-  reachable but not connected says only to try again once it is connected, not that Update starts its stopped service,
-  or that Remove drops the host.
-
-- [`uninstall-plan-says-agent-hosts.md`](uninstall-plan-says-agent-hosts.md) — The uninstall question says that it will
-  "Stop the supervisor and its terminal and agent hosts", where "hosts" means background processes, although everywhere
-  else a host is a machine.
-
-- [`uninstall-refusal-doubles-title-quotes.md`](uninstall-refusal-doubles-title-quotes.md) — When Uninstall is refused
-  because sessions are running, each session's title appears as ""fix login"", and quotes inside a title are escaped
-  with backslashes.
-
 - [`automatic-update-starts-behind-uninstall-question.md`](automatic-update-starts-behind-uninstall-question.md) — While
   the user reads the Uninstall question, an automatic update of that host can start; pressing Uninstall is then refused,
   and Farhelm is busy updating the host being removed.
@@ -3482,24 +2284,8 @@ consequences.
   alias during its update shows an error that stays after the change has applied, and Cancel closes the field although
   the change is still coming.
 
-- [`confirmed-question-freezes-without-progress.md`](confirmed-question-freezes-without-progress.md) — After confirming
-  a slow action such as Delete sandbox, the question only greys its buttons for up to 20 seconds, with no progress
-  words, and Escape and Cancel do nothing.
-
-- [`unreachable-host-row-cannot-be-dismissed.md`](unreachable-host-row-cannot-be-dismissed.md) — A host that the user
-  has switched off on purpose keeps a "1 host needs attention: Unreachable, retrying" panel above the sessions for as
-  long as it is off.
-
-- [`offline-machine-lists-every-container.md`](offline-machine-lists-every-container.md) — When a machine that runs
-  containers goes offline, the sidebar lists it and every container on it, suspended ones too, as separate hosts that
-  are "Unreachable, retrying".
-
 - [`attention-heading-counts-working-hosts.md`](attention-heading-counts-working-hosts.md) — The sidebar says "1 host
   needs attention" while the only listed host is being set up, updated or deleted normally, or has an optional update.
-
-- [`same-short-name-hosts-indistinguishable.md`](same-short-name-hosts-indistinguishable.md) — Hosts such as
-  devbox.east.example and devbox.west.example both appear as "devbox" in the attention list, the filter chip and the
-  empty message, beside buttons that act at once.
 
 - [`host-list-change-closes-session-menu.md`](host-list-change-closes-session-menu.md) — When an unrelated host starts
   or finishes an update or drops off the network, the list above the sessions changes height, moves every session row
@@ -3508,9 +2294,6 @@ consequences.
 - [`metered-warning-opens-wrong-host.md`](metered-warning-opens-wrong-host.md) — When one of several billed sandboxes is
   empty or failed to delete, the amber button in the sidebar names none and opens Hosts at the first billed one, which
   may be fine.
-
-- [`rail-captions-cut-to-same-text.md`](rail-captions-cut-to-same-text.md) — In the narrow sidebar, gpu-box-1 and
-  gpu-box-2, or two LAN addresses, show the same cloud icon and a caption cut off before the part that differs.
 
 - [`connected-row-hides-failed-tunnels.md`](connected-row-hides-failed-tunnels.md) — In Hosts, a host whose tunnels
   failed or whose credentials were not delivered says only "Connected" beside an amber dot, and one whose session list
@@ -3528,24 +2311,12 @@ consequences.
   describes Update as "Install the newer Farhelm version", even on a host that is up to date or one where Update's use
   is to start a stopped Farhelm.
 
-- [`busy-host-menu-greys-without-reason.md`](busy-host-menu-greys-without-reason.md) — While a host is being set up or
-  updated, its menu greys Retry, Settings, Uninstall, Remove and Delete, but each still describes what it does and none
-  says why or for how long.
-
-- [`failed-deletion-line-garbles-its-reason.md`](failed-deletion-line-garbles-its-reason.md) — When deleting a sandbox
-  or container fails, Hosts says "Click Retry to try again: <reason>", as if the retry had failed, and the row has no
-  Retry button.
-
 - [`retry-on-connected-host-drops-connection.md`](retry-on-connected-host-drops-connection.md) — The first item in a
   healthy host's menu is Retry, "Try the connection again"; choosing it disconnects the host and interrupts its open
   terminals.
 
 - [`update-offered-despite-identity-refusal.md`](update-offered-despite-identity-refusal.md) — On a host with a changed,
   duplicate or unverified identity the menu offers Update as usual, but choosing it can only end in a refusal.
-
-- [`settings-menu-item-misnames-sections.md`](settings-menu-item-misnames-sections.md) — A host's menu describes
-  Settings with a "Name" that the dialog calls Alias, and for an SSH host it never mentions the Credentials and Tunnels
-  sections.
 
 - [`removing-host-strands-trashed-checkouts.md`](removing-host-strands-trashed-checkouts.md) — Removing a host, or
   uninstalling Farhelm from it, drops its Trash from the app while the trashed checkouts stay on that machine's disk,
@@ -3554,21 +2325,9 @@ consequences.
 - [`row-says-uninstalling-while-checking.md`](row-says-uninstalling-while-checking.md) — Choosing Uninstall makes the
   host's row in Hosts say "Uninstalling…" while Farhelm is only checking the host and has not asked yet.
 
-- [`busy-host-refusals-use-internal-number.md`](busy-host-refusals-use-internal-number.md) — When a host is busy,
-  Remove, the Tailscale switch and Uninstall are refused with "host 3 is busy" or "host 3 already has a provisioning
-  operation in flight", an internal number.
-
-- [`settings-update-check-shows-no-result.md`](settings-update-check-shows-no-result.md) — Settings, App, Check for
-  updates goes back to its old label whatever happened. Up to date, Check failed and an installed update show only
-  beside the version behind the dimmed dialog, and the failure's reason can't be read until Settings closes.
-
 - [`failed-restart-to-update-shows-nothing.md`](failed-restart-to-update-shows-nothing.md) — When Restart to update
   can't start its helper, or the update was withdrawn a moment earlier, the menu closes and the app stays open. The
   advice to quit and reopen is only in the version's hover text.
-
-- [`update-reminder-cannot-be-snoozed.md`](update-reminder-cannot-be-snoozed.md) — Once an update waits, the version
-  pill flashes and an arrow bounces every 15 minutes of active use until the user restarts. Opening the menu doesn't
-  count as having seen it, and there is no Later or setting.
 
 - [`clicking-check-failed-erases-it.md`](clicking-check-failed-erases-it.md) — The amber 'Check failed' beside the
   version is a button that only dismisses itself. Its hover gives the reason but not that a click removes it, so a user
@@ -3590,29 +2349,13 @@ consequences.
   Finder .DS_Store, sits inside Farhelm.app, uninstall stops with 'bundle directory ... contains unexpected entry ...'.
   It doesn't say that nothing was removed or that moving the file out and retrying fixes it.
 
-- [`uninstall-hides-spare-repository-copies.md`](uninstall-hides-spare-repository-copies.md) — Farhelm keeps a ready
-  clone of each repository in a hidden folder inside the checkout folder. Both uninstalls name only the data folder as
-  kept, so these copies, possibly gigabytes, stay unnoticed with nothing left to clean them up.
-
 - [`uninstall-leaves-stopped-session-processes.md`](uninstall-leaves-stopped-session-processes.md) — A stopped session
   keeps a Farhelm process until it is deleted. Users told to 'stop' their sessions before uninstalling are left with one
   hidden process per stopped session, with no word about it and no program left to end them.
 
-- [`uninstall-silent-while-stopping-supervisor.md`](uninstall-silent-while-stopping-supervisor.md) — After answering y,
-  nothing is printed until everything is over. Waiting for the background supervisor to stop can take up to 15 seconds,
-  so the terminal looks hung in the middle of a deletion.
-
-- [`uninstall-dry-run-reads-like-removal.md`](uninstall-dry-run-reads-like-removal.md) — 'farhelm uninstall --dry-run'
-  prints 'remove the app ...' and 'stop the desktop app's supervisor ...' and exits without a heading or a closing line,
-  so its output reads like a log of what was done.
-
 - [`moved-app-uninstall-command-dead.md`](moved-app-uninstall-command-dead.md) — If Farhelm.app was dragged to
   /Applications, the documented ~/.local/bin/farhelm uninstall can't start. Uninstalling from inside the app works but
   leaves the dead link, saying it no longer belongs to this installation.
-
-- [`open-app-uninstall-refusal-unclear.md`](open-app-uninstall-refusal-unclear.md) — Running uninstall with Farhelm
-  open, the likeliest mistake, fails after the confirmation with a sentence about a held lock file. It doesn't say that
-  nothing was removed or that sessions should be stopped before quitting.
 
 - [`uninstall-silent-about-remote-leftovers.md`](uninstall-silent-about-remote-leftovers.md) — Uninstall's plan and
   closing message say nothing about remote hosts, where Farhelm and agents keep running, or Tensorlake sandboxes, whose
@@ -3630,69 +2373,21 @@ consequences.
   older release on purpose and it opens, automatic updates install the latest one over it moments later. Neither the
   installer nor the website says so or names the setting that stops it.
 
-- [`same-version-reinstall-called-update.md`](same-version-reinstall-called-update.md) — A user who runs the installer
-  to make sure they have the latest version is told that Farhelm is ready and to quit and reopen it to finish updating,
-  even when that version was already installed and running.
-
 - [`background-update-replaces-own-command.md`](background-update-replaces-own-command.md) — If the user keeps their own
   wrapper or link at ~/.local/bin/farhelm, every automatic update renames it and puts Farhelm's link there. Only the
   app's log says so, so the typed command changes with no explanation.
-
-- [`failed-install-leaves-user-guessing.md`](failed-install-leaves-user-guessing.md) — When an update fails partway, for
-  example on a full disk, the installer names an internal step such as 'flushing MacOS' and says only to run it again.
-  It doesn't say that Farhelm still opens or what to fix first.
 
 - [`repaired-install-still-shows-warning.md`](repaired-install-still-shows-warning.md) — After the user runs the command
   the warning gives, and it succeeds, Farhelm keeps saying that the install didn't finish for up to a day, or until a
   check by hand when automatic updates are off. It can stand beside 'update ready'.
 
-- [`unsupported-login-shell-not-mentioned.md`](unsupported-login-shell-not-mentioned.md) — Farhelm supports only bash
-  and zsh as login shells. The installer doesn't mention it, and the alert that can follow tells the user to check
-  startup files that are fine.
-
-- [`installer-network-failure-says-http-000.md`](installer-network-failure-says-http-000.md) — If the installer can't
-  reach its site, it says 'could not determine the latest release (HTTP 000)' and to set FARHELM_VERSION, which fails
-  the same way. It hides the real reason and doesn't say that it ignores proxy settings in ~/.curlrc.
-
-- [`installer-download-failure-shows-raw-error.md`](installer-download-failure-shows-raw-error.md) — If the main
-  download fails or the disk fills, the installer stops with only curl's or tar's own line. It doesn't say whether
-  anything was installed or to run it again. On a very slow line a 10-minute limit means it can never finish.
-
-- [`installer-folder-permission-error-bare.md`](installer-folder-permission-error-bare.md) — When ~/.local or
-  ~/.local/bin belongs to root, for example after another tool's sudo install, the installer ends with 'mkdir:
-  Permission denied'. It doesn't say what it needed there or how to repair the folder.
-
-- [`installer-intel-mac-refusal-unclear.md`](installer-intel-mac-refusal-unclear.md) — On an Intel Mac the installer
-  says 'farhelm has no release build for Darwin x86_64' and links to the releases page. It never says that Intel Macs
-  aren't supported, and the only x86_64 file there is for Linux.
-
 - [`installer-version-advice-easily-misapplied.md`](installer-version-advice-easily-misapplied.md) — The installer says
   'set FARHELM_VERSION=vX.Y.Z to pick one'. Typed in front of the documented curl command, the variable never reaches
   the installer, which then installs the latest version without a word about the one asked for.
 
-- [`installer-linux-refusal-omits-host-setup.md`](installer-linux-refusal-omits-host-setup.md) — Someone who pastes the
-  install command on the Linux machine where agents should run reads that Linux is supported for 'session hosts'. It
-  doesn't say to add the machine from the Mac app and that nothing needs installing there by hand.
-
 - [`updates-fail-behind-system-proxy.md`](updates-fail-behind-system-proxy.md) — On a Mac whose network needs the proxy
   from System Settings, every update fails. The check uses that proxy, but the installer it starts doesn't. The hover
   gives only an exit status, day after day.
-
-- [`startup-alert-advises-developer-setting.md`](startup-alert-advises-developer-setting.md) — If a program is missing
-  from Farhelm.app, the alert says to reinstall or set FARHELM_DESKTOP_FARHELM, a developer variable that an app opened
-  from the Dock never sees. It doesn't give the install command.
-
-- [`slow-startup-shows-nothing.md`](slow-startup-shows-nothing.md) — Farhelm waits up to 30 seconds for the login shell,
-  and longer for its background service, before any window opens. With slow shell startup files it looks at every launch
-  as if it had not started.
-
-- [`shell-failure-alert-omits-last-error.md`](shell-failure-alert-omits-last-error.md) — When the login shell fails,
-  Farhelm quotes the first 1 KB of its error output. Harmless early warnings can fill that and push out the last line,
-  which usually names the failure. Line breaks show as codes such as <U+000A>.
-
-- [`failed-update-check-hides-cause.md`](failed-update-check-hides-cause.md) — Whether the user is offline, behind a
-  blocking proxy or on hotel Wi-Fi with a login page, a failed check says only that it couldn't check get.farhelm.io.
-  The real cause is known and written only to a log that the user can't open.
 
 - [`damaged-update-setting-blocks-startup.md`](damaged-update-setting-blocks-startup.md) — If the small file with the
   automatic-updates choice can't be read or rewritten, Farhelm refuses to open with a raw file or parse error. It
@@ -3714,17 +2409,9 @@ consequences.
   longer match, it won't open and says only to restore both from one backup. Without a backup there is no next step, and
   it doesn't say that agents started since the backup keep running unseen.
 
-- [`wake-pill-shows-no-elapsed-time.md`](wake-pill-shows-no-elapsed-time.md) — A launch that first resumes a suspended
-  sandbox or container shows one fixed line for a wait that can pass two minutes, with no elapsed time, no session name
-  and no cancel, so a slow resume looks the same as a stuck one.
-
 - [`launch-notice-calls-question-a-failure.md`](launch-notice-calls-question-a-failure.md) — After the user moved on,
   one banner, "Session didn't start", covers a launch that only needs a yes or no, a refused Restart with whose agent is
   still running, and a refused Replace with, and it never says which session it means.
-
-- [`checkout-quick-launch-shows-nothing.md`](checkout-quick-launch-shows-nothing.md) — A quick-launch key for a template
-  with a new GitHub checkout shows no sign of life while a slow host answers about the folder, for up to 20 seconds, and
-  New is meanwhile refused because a launch is pending.
 
 - [`slow-launch-warning-outlives-success.md`](slow-launch-warning-outlives-success.md) — When a session starts after the
   app's 20-second wait, the launcher or its banner goes on saying that the start timed out, the session is not opened,
@@ -3750,10 +2437,6 @@ consequences.
   first session starts, the welcome text goes, the session does not open, and the main area stays empty with nothing
   saying to click the session in the sidebar.
 
-- [`compact-row-cuts-launch-error.md`](compact-row-cuts-launch-error.md) — In compact rows a failed launch's reason
-  shows only as hover help cut at eight short lines, and the part lost is the end, where Farhelm puts the terminal's
-  last output. The bar above it cuts the same text.
-
 - [`custom-agent-switch-blames-missing-support.md`](custom-agent-switch-blames-missing-support.md) — Choosing a custom
   agent after picking a model says 'Cleared model because this agent doesn't support it' above a Model field that
   accepts one, and moving between two custom agents empties both fields silently.
@@ -3762,45 +2445,17 @@ consequences.
   'Permissions changed' banner restores the whole form from before the agent switch, so a prompt, name or folder typed
   since then vanishes and cannot be brought back.
 
-- [`model-id-space-refused-at-launch.md`](model-id-space-refused-at-launch.md) — A model ID pasted with a trailing space
-  looks accepted in the launcher; Launch then fails with 'model id must be one literal non-option argument without
-  whitespace or control characters'.
-
-- [`custom-model-id-not-editable.md`](custom-model-id-not-editable.md) — Clicking into the launcher's Model field to fix
-  one character of a long custom model ID empties the field, so the ID can be neither edited nor copied and has to be
-  typed again.
-
-- [`custom-command-yolo-lock-unexplained.md`](custom-command-yolo-lock-unexplained.md) — In a command launch, setting
-  Agent type to a custom agent changes the user's 'Runs in YOLO mode: No' to Yes and makes No do nothing, with no reason
-  shown; the YOLO question then says 'You marked this command' as YOLO.
-
 - [`custom-agent-model-names-refused.md`](custom-agent-model-names-refused.md) — The Model field for a user's own agent
   refuses dots, slashes, colons and capitals, so ordinary names such as gpt-5.5 or vendor/model cannot be used, and
   nothing in the app says a wrapper can map a short name.
-
-- [`command-agent-without-resume-unwarned.md`](command-agent-without-resume-unwarned.md) — The Command tab says
-  declaring the agent type lets Farhelm 'track and resume it', but without also ticking Resume and writing a resume
-  command the session can never be restarted, and nothing says so before Launch.
 
 - [`restart-with-suggests-switching-agent.md`](restart-with-suggests-switching-agent.md) — In Restart with, entering
   another agent's model answers 'Switch to Claude to use it', but the agent is fixed in that dialog, and nothing points
   to Replace with, which can do it.
 
-- [`restart-with-id-request-lacks-guidance.md`](restart-with-id-request-lacks-guidance.md) — When Farhelm has no saved
-  conversation, Restart with asks for 'its ID or session file' but does not say where to find it, which of the two the
-  agent takes, or that Replace with works without one.
-
 - [`clone-to-command-loses-tracking.md`](clone-to-command-loses-tracking.md) — Cloning an agent session and moving to
   the Command tab fills in the agent's command but leaves the agent type unset, so the copy has no conversation tracking
   or Restart, and nothing says so.
-
-- [`deleted-custom-agent-refusal-lacks-remedy.md`](deleted-custom-agent-refusal-lacks-remedy.md) — With a deleted custom
-  agent selected, Launch answers 'The selected custom agent is no longer registered' and gives no next step, although
-  the Command tab and the agent's own help do.
-
-- [`opencode-provider-refused-without-remedy.md`](opencode-provider-refused-without-remedy.md) — Entering a model such
-  as anthropic/claude-x for OpenCode is accepted by the form and refused at Launch with 'only the opencode provider is
-  supported', without saying that a blank Model uses the user's own OpenCode setup.
 
 - [`codex-higher-efforts-not-offered.md`](codex-higher-efforts-not-offered.md) — For Codex the launcher offers only low,
   medium and high effort, even for models that support more, and does not say that a higher level set in the user's
@@ -3818,37 +2473,13 @@ consequences.
   in Custom permission flags clashes with flags Farhelm adds itself, so the launch fails with an agent error about
   something the user never typed.
 
-- [`codex-profile-refused-without-alternative.md`](codex-profile-refused-without-alternative.md) — Farhelm refuses -p or
-  --profile in Codex's Custom flags and says to remove it, but does not say how to use the profile's settings, and a
-  declared custom command with a profile fails in Codex instead.
-
 - [`placeholder-before-semicolon-refusal-misleads.md`](placeholder-before-semicolon-refusal-misleads.md) — A valid
   command such as cd {cwd}; make is refused with 'write {cwd} unquoted as its own word', which it already is in Bash;
   nothing says a space is needed before the semicolon.
 
-- [`conversation-id-folder-requirement-unsaid.md`](conversation-id-folder-requirement-unsaid.md) — Pasting a Claude
-  conversation ID while another folder is selected starts a session that ends with 'no conversation found', and neither
-  the field nor the docs say the folder has to match.
-
 - [`wrapper-memory-shared-across-hosts.md`](wrapper-memory-shared-across-hosts.md) — The wrapper prefix last used for an
   agent is filled in for every host, so a wrapper that exists only on one machine makes the next launch on another
   machine fail with a command that is not found there.
-
-- [`clone-host-note-names-nothing.md`](clone-host-note-names-nothing.md) — When Clone can't keep the original session's
-  host, the launcher says to check the host 'selected below', but the host field is above, and it names neither the old
-  host nor why it wasn't used (`launcher/entry.rs:512`).
-
-- [`yolo-answers-say-start-for-restart.md`](yolo-answers-say-start-for-restart.md) — After pressing Restart or Replace
-  in the launcher, the YOLO question's answers say 'Start YOLO session anyway' and 'Start guarded session instead', as
-  if a second session would start (`launcher/view/yolo_question.rs:301`).
-
-- [`launcher-mixes-harness-and-agent.md`](launcher-mixes-harness-and-agent.md) — New says 'Harness default', 'Choose a
-  harness' and 'Choose a harness first' beside an Agent tab and messages that say 'Choose an agent', so a new user is
-  told to pick something nothing on screen is called (`launcher/view/model_field.rs:52`).
-
-- [`templates-dead-while-saving-template.md`](templates-dead-while-saving-template.md) — While Save as template is open,
-  templates in the launcher's side list and search still look available, but a click or Enter on one does nothing and
-  gives no reason (`launcher/view/search.rs:443`, `search/start.rs:122`).
 
 - [`clear-prompt-button-cannot-be-undone.md`](clear-prompt-button-cannot-be-undone.md) — The launcher shows Clear
   initial prompt under any typed prompt; one mistaken click erases the text and Undo can't restore it, unlike selecting
@@ -3858,21 +2489,9 @@ consequences.
   choosing Goose, Pi, a custom agent or a shell hides the box, and Launch starts the session without the message and
   never says so (`launcher/request.rs:608`).
 
-- [`restart-with-hides-command-mistake.md`](restart-with-hides-command-mistake.md) — Restart with answers a mistake in a
-  command or resume command with only 'Correct the command before restarting'; New names the field and the exact problem
-  (`launcher/request.rs:478`).
-
-- [`saved-choice-refusal-names-neither.md`](saved-choice-refusal-names-neither.md) — Cloning a session whose effort its
-  model no longer offers says 'The saved model or effort is no longer supported' and marks neither, while the form shows
-  the old effort as an ordinary button (`launcher/request.rs:446`).
-
 - [`save-as-template-discards-launch.md`](save-as-template-discards-launch.md) — Save as template sits beside Launch,
   but a successful save closes the launcher, drops the form with any unticked values and opens Templates, so the user
   has to build the launch again (`launcher/view/save.rs:117`).
-
-- [`yolo-stop-asking-hides-the-undo.md`](yolo-stop-asking-hides-the-undo.md) — 'Start, and don't ask again on this host'
-  turns the YOLO question off for a host for good and doesn't say that this can be undone or where, unlike the app's
-  other such answers (`launcher/view/yolo_question.rs:646`).
 
 - [`save-as-template-ignores-later-edits.md`](save-as-template-ignores-later-edits.md) — With Save as template open the
   launcher can still be edited, but the panel keeps the old values: choosing the recipe it asks for changes nothing, and
@@ -3890,14 +2509,6 @@ consequences.
   template named X already exists' stays on screen after the name is changed or the refused field is unticked, so the
   new choice looks refused too (`templates/save_panel.rs:105`).
 
-- [`templates-show-custom-agent-id.md`](templates-show-custom-agent-id.md) — Save as template and every template list
-  name a custom agent by its fixed ID, not the display name on the launcher's button, so after a rename they show the
-  old name (`templates/save.rs:203`, `templates/summary.rs:80`).
-
-- [`save-as-template-gives-editor-advice.md`](save-as-template-gives-editor-advice.md) — Save as template can refuse
-  with 'Enter a resume command, or remove this field', but the panel has only tick boxes and nothing to fill in or
-  remove (`templates/fields.rs:553`).
-
 - [`restart-with-refuses-updated-agent-settings.md`](restart-with-refuses-updated-agent-settings.md) — After a custom
   agent's command or a folder-trust switch changes in Settings, Restart with is the documented way to apply it, but it
   refuses with 'Change a setting before restarting' (`launcher/request.rs:472`).
@@ -3910,14 +2521,6 @@ consequences.
   subfolders or 1,024 entries, Browse leaves folders out and says "Narrow the path and browse again", but typing part of
   a name is refused as a folder that does not exist.
 
-- [`browse-lists-hidden-folders-first.md`](browse-lists-hidden-folders-first.md) — Browse usually starts in the home
-  folder, where it lists `.cache`, `.config`, `.ssh` and every other hidden folder first, each as a full path, so the
-  user has to scroll past them to find a project.
-
-- [`folder-field-never-completes-paths.md`](folder-field-never-completes-paths.md) — The Folder field opens a list that
-  filters as the user types, but it knows only folders used before, so a new folder's whole path has to be typed from
-  memory even though the product contract promises completion.
-
 - [`offline-host-says-resolving-folder.md`](offline-host-says-resolving-folder.md) — With a disconnected or not yet
   verified host, the Folder line of a managed checkout says "Resolving checkout folder…" for as long as the form is
   open, although nothing was asked and only a Launch press reveals why.
@@ -3925,14 +2528,6 @@ consequences.
 - [`git-suffix-repository-clones-wrong-address.md`](git-suffix-repository-clones-wrong-address.md) — `acme/bar.git`, as
   left over from a clone address, is offered as a valid repository with a ready folder, but the session then clones
   `https://github.com/acme/bar.git.git` and fails in its terminal.
-
-- [`stale-checkout-preview-refusal-confusing.md`](stale-checkout-preview-refusal-confusing.md) — If another launch takes
-  the shown checkout folder first, Launch answers "the checkout preview is no longer current; obtain a new preview
-  before resubmitting" and then a second instruction, although the launcher has already fetched the new folder.
-
-- [`checkout-refusals-omit-path-and-setting.md`](checkout-refusals-omit-path-and-setting.md) — When a new checkout's
-  folder is refused, the launcher says things like "choose another title", "the checkout root is not a directory" or
-  only "Permission denied (os error 13)", without naming the folder, the Name field or the Checkout folder setting.
 
 - [`non-latin-checkout-name-refused.md`](non-latin-checkout-name-refused.md) — Typing a session name in a non-Latin
   script for a managed checkout is refused with "the name contains no usable characters; use letters, digits or
@@ -3966,10 +2561,6 @@ consequences.
   the checkout folder for one host, the error stays in the launcher when the user picks another host whose checkout
   folder is fine, and nothing on the form dismisses it.
 
-- [`relative-folder-refused-in-internal-words.md`](relative-folder-refused-in-internal-words.md) — Typing `projects/app`
-  in Folder gives no warning, and Launch then answers "a relative path would resolve against the supervisor process, not
-  the client" without saying to start with `/` or `~/` or marking the field.
-
 - [`failed-clone-repository-stays-suggested.md`](failed-clone-repository-stays-suggested.md) — Farhelm remembers a
   repository before it tries to clone it, so a typing mistake such as `acme/wbesite` is suggested in later launches
   beside the right name, and nothing in the app removes it.
@@ -3977,10 +2568,6 @@ consequences.
 - [`clone-host-round-trip-loses-folder.md`](clone-host-round-trip-loses-folder.md) — When cloning a session that is not
   the open one, picking another host and then the original host again fills Folder with the open session's folder, the
   host's latest folder or `~`, so the clone can start in the wrong project.
-
-- [`checkout-guide-misdescribes-repository-suggestions.md`](checkout-guide-misdescribes-repository-suggestions.md) — The
-  guide says that suggestions include clones under the host's checkout folder, but Farhelm suggests only repositories
-  launched from it before, so a user who points it at a folder full of clones sees none of them.
 
 - [`missing-checkout-folder-name-called-taken.md`](missing-checkout-folder-name-called-taken.md) — If a checkout's
   folder was deleted by hand but its session is still listed, reusing the name is refused with "a directory with that
@@ -3990,49 +2577,13 @@ consequences.
   owner has an underscore in the name, as company-managed GitHub accounts such as `jdoe_acme` do, are refused, and the
   launcher answers the exact owner/repo with "No repository matches. Type owner/repo directly."
 
-- [`setting-word-becomes-session-name.md`](setting-word-becomes-session-name.md) — Typing `approve`, `chat`, `custom` or
-  an effort the agent lacks says 'Choose a harness first'; once an agent is chosen, the same word only offers to name
-  the session (`launcher/search.rs:869`).
-
-- [`agent-chosen-hides-other-agents-models.md`](agent-chosen-hides-other-agents-models.md) — With Codex chosen, typing
-  `opus` in the launcher preselects 'Set session name: opus'; `claude opus` and `opus high` do the same with or without
-  an agent (`launcher/search.rs:867`).
-
-- [`search-empty-message-names-missing-control.md`](search-empty-message-names-missing-control.md) — `model:` with Grok
-  or a shell, `effort:` with Cursor, OpenCode or Grok and `perms:yolo` on the Command tab say 'No ... matches', although
-  the agent or tab has no such setting (`launcher/search.rs:968`).
-
-- [`host-search-cannot-find-new-environments.md`](host-search-cannot-find-new-environments.md) — Typing `host:sandbox`
-  or `host:container` in the launcher answers 'No host matches', while the Host picker in the same form lists New
-  sandbox and New container (`launcher/search.rs:670`).
-
-- [`recent-search-misses-words-on-row.md`](recent-search-misses-words-on-row.md) — `recent:` finds nothing for an
-  effort, permission, recipe or `~/` path printed on the row, or for two words such as `codex widgets`
-  (`launcher/search.rs:843`).
-
-- [`recent-list-leaves-out-setups-unsaid.md`](recent-list-leaves-out-setups-unsaid.md) — The Recent list shows only this
-  folder's setups plus any repository or sandbox setup, cut to three; nothing says more exist or mentions `recent:`, and
-  a narrow window shows no list (`launcher/recents.rs:177`).
-
-- [`clicking-recent-setup-hides-the-others.md`](clicking-recent-setup-hides-the-others.md) — Taking a recent setup
-  filters the Recent list by the choices it just filled in, so after a wrong click the right one is gone, and Reset
-  choices may not bring it back (`launcher/view/recents.rs:40`).
-
 - [`grok-word-cannot-switch-agents.md`](grok-word-cannot-switch-agents.md) — With Codex or Claude chosen, `grok` answers
   'No model matches. Enter a custom model ID...', though `claude` and `codex` typed there switch agents
   (`launcher/search.rs:634`).
 
-- [`agent-search-misses-common-names.md`](agent-search-misses-common-names.md) — The launcher's search knows agents only
-  by their short label, so `claude code`, `shell` and `terminal` preselect 'Set session name' and no agent is chosen
-  (`launcher/search.rs:510`).
-
 - [`pasted-github-address-offered-as-folder.md`](pasted-github-address-offered-as-folder.md) — Pasting
   `https://github.com/acme/widgets` or a `git@` address into the launcher preselects 'Use this path'; the launch is
   refused as 'not absolute', and `gh:` before the address finds nothing (`launcher/search.rs:515`).
-
-- [`unusable-recent-setups-look-usable.md`](unusable-recent-setups-look-usable.md) — The Recent list offers setups whose
-  recipe or container host is gone, unmarked and named 'on host 7'; only taking one shows that it cannot launch
-  (`launcher/recents.rs:178`).
 
 - [`command-launches-missing-from-recents.md`](command-launches-missing-from-recents.md) — A user who launches their own
   command from New's Command tab finds it neither in the Recent list nor under `recent:`, with no hint that Clone or a
@@ -4042,21 +2593,9 @@ consequences.
   typed initial prompt is kept but hidden; Enter on a recent Pi, Goose or shell setup then launches without it and
   closes the launcher unsaid (`launcher/view/search/start.rs:158`).
 
-- [`command-box-omits-name-label.md`](command-box-omits-name-label.md) — Typing `website` to name a session offers only
-  a saved folder or recent setups if one contains the word; 'Set session name' is missing and the launcher never
-  mentions `name:` (`launcher/search.rs:868`).
-
 - [`arrow-keys-ignore-clicked-start-row.md`](arrow-keys-ignore-clicked-start-row.md) — The clicked recent setup or
   template keeps the selection color, but Down highlights the first row, so two rows look selected and Enter may launch
   the wrong one (`launcher/view/search/start.rs:297`).
-
-- [`recent-setup-details-cut-without-cue.md`](recent-setup-details-cut-without-cue.md) — Below a highlighted recent
-  setup, long permission flags push the wrapper prefix out of a 140-pixel area; nothing shows that more is hidden or
-  mentions Page Down (`launcher/view/search.rs:1298`).
-
-- [`retired-container-setup-refusal-misleads.md`](retired-container-setup-refusal-misleads.md) — A recent setup from the
-  retired container support looks usable, but choosing it answers 'Containerized sessions are retired and support Delete
-  only', which is about sessions, not setups (`launcher/view/search.rs:487`).
 
 - [`search-refusal-outlives-its-cause.md`](search-refusal-outlives-its-cause.md) — 'New containers and sandboxes always
   start in their home folder' and similar refusals stay under the command box after the user changes the form, because
@@ -4065,10 +2604,6 @@ consequences.
 - [`command-tab-switch-raises-yolo-unwarned.md`](command-tab-switch-raises-yolo-unwarned.md) — With Guarded chosen for
   Codex, typing `opencode` while the Command tab is open lands on the Agent tab with YOLO and no red 'Permissions
   changed' banner (`launcher/draft.rs:1093`).
-
-- [`command-box-invites-fixed-fields.md`](command-box-invites-fixed-fields.md) — Restart with's box says 'type an agent,
-  host, folder, model or name…' though all but the model are refused, and its hint says Enter 'launches' where it
-  restarts (`launcher/view.rs:866`, `launcher/view/search.rs:773`).
 
 - [`command-pane-blank-with-leftover-text.md`](command-pane-blank-with-leftover-text.md) — After typing in the launcher
   and clicking into the form, the side column shows neither matches nor recent setups, and clicking the box again does
@@ -4089,18 +2624,6 @@ consequences.
   also turns on "Clear saved token" to get rid of the old one ends up with no token saved, while the form says the
   settings were saved.
 
-- [`ntfy-setup-refusals-miss-the-slip.md`](ntfy-setup-refusals-miss-the-slip.md) — Small ntfy setup slips get unhelpful
-  answers: a topic pasted with a trailing space is refused as if it had bad letters, and a server typed without https://
-  gets "enter a valid server URL" with no mention of what is missing.
-
-- [`blocked-alert-switch-asks-no-agent.md`](blocked-alert-switch-asks-no-agent.md) — Turning on the "Agent is blocked"
-  phone alert usually sends nothing, because agents are told to report being blocked only by a second switch that is off
-  by default; the form shows no warning about it.
-
-- [`blocked-criteria-lose-line-breaks.md`](blocked-criteria-lose-line-breaks.md) — The box for "What counts as blocked"
-  invites a list, but Save turns every line break into a space and shows the rules run together; neither that nor the
-  1000-character limit is mentioned.
-
 - [`phone-alerts-stop-while-asleep.md`](phone-alerts-stop-while-asleep.md) — Phone alerts stop when the computer running
   Farhelm goes to sleep, although agents on other machines keep working and asking; Settings and the docs say only to
   keep the window open.
@@ -4108,10 +2631,6 @@ consequences.
 - [`open-session-silent-when-user-away.md`](open-session-silent-when-user-away.md) — A user who leaves Farhelm in front
   and steps away hears no waiting or approval sound from the open session: an active window counts as watching, even if
   nobody has touched it.
-
-- [`no-attention-sign-outside-window.md`](no-attention-sign-outside-window.md) — With the computer muted and Farhelm
-  behind another window, nothing shows that an agent is waiting: no Dock badge, attention request or title change, only
-  a sound played once.
 
 - [`quiet-hours-do-not-silence-sounds.md`](quiet-hours-do-not-silence-sounds.md) — A user who wants Farhelm's sounds off
   for a call or the night finds only Quiet hours, which silences phone alerts alone and does not say so; the computer
@@ -4128,18 +2647,6 @@ consequences.
   within a minute, the rest send no phone alert; the only trace is "(and 3 more)" on some later alert, perhaps hours
   later, and the app never mentions the limit.
 
-- [`refused-test-alert-shows-raw-reply.md`](refused-test-alert-shows-raw-reply.md) — When Send test is refused, the user
-  reads up to 512 characters of the server's raw JSON or HTML, with line breaks shown as "<U+003C>U+000A>", and no hint
-  to check the token or address.
-
-- [`phone-alert-says-this-machine.md`](phone-alert-says-this-machine.md) — Phone alerts for sessions on the user's own
-  computer read "<title> on this machine is waiting for you"; read on a phone that names no computer, and two computers
-  sharing a topic cannot be told apart.
-
-- [`ntfy-setup-omits-subscribing.md`](ntfy-setup-omits-subscribing.md) — A first-time ntfy user fills in the form, sees
-  "Test alert sent" and gets nothing on the phone: that the ntfy app must be installed and subscribed to the topic is
-  said only in a hover tooltip.
-
 - [`closing-bell-resolves-unseen-notices.md`](closing-bell-resolves-unseen-notices.md) — Closing the notifications panel
   marks entries below the visible part read; for a deleted session's leftover files that also resolves them, so Clear
   resolved can remove the only mention of where the files are, unseen.
@@ -4147,30 +2654,6 @@ consequences.
 - [`closing-feedback-discards-typed-message.md`](closing-feedback-discards-typed-message.md) — One Escape, Cancel or ×
   in Send feedback discards a long typed message with no question, and reopening the dialog starts blank, even after a
   failed send that said "Your text is still here".
-
-- [`feedback-thanks-vanishes-too-soon.md`](feedback-thanks-vanishes-too-soon.md) — The thanks after sending feedback
-  shows for 1.5 seconds and then the dialog closes, so a user who looked away during the send, or reads slowly, never
-  sees a confirmation.
-
-- [`feedback-refusal-shows-only-http-number.md`](feedback-refusal-shows-only-http-number.md) — A refused feedback send
-  reads "returned an error (HTTP 429)" or "(HTTP 503)" with advice to try again, so a user who hit the send limit is not
-  told that waiting about ten minutes is what helps.
-
-- [`feedback-length-limit-hides-count.md`](feedback-length-limit-hides-count.md) — Pasting a log into Send feedback
-  disables Send and says only that the message is longer than 4000 characters, so the user cuts text by guesswork until
-  the line goes away.
-
-- [`copy-buttons-never-confirm-click.md`](copy-buttons-never-confirm-click.md) — Copy on a host setup plan, a host's
-  last connection error, the uninstall notice and approval cards changes nothing on screen, while other copy controls
-  say "Copied", so the user cannot tell whether the click worked.
-
-- [`feedback-dialog-ignores-enter-to-send.md`](feedback-dialog-ignores-enter-to-send.md) — In Send feedback, Cmd+Enter
-  (Ctrl+Enter on Linux) in the message and Enter in the contact line do nothing, with no hint, and on a Mac plain Tab
-  skips Send by default.
-
-- [`expired-announcement-shown-without-date.md`](expired-announcement-shown-without-date.md) — An unread announcement
-  opens at the next start even after its expiry or after the update it asked for, and neither that dialog nor the
-  history shows a date, so old advice looks current.
 
 - [`finished-sessions-keep-terminals-in-memory.md`](finished-sessions-keep-terminals-in-memory.md) — A finished session
   keeps its terminal in memory, up to about 56 MB with a full history, until it is deleted, so a user who keeps old
@@ -4187,34 +2670,6 @@ consequences.
   times out, its button works again with no warning, and a second press can start a second replacement with the same
   title and folder while the first is still under way.
 
-- [`half-finished-replace-names-raw-ids.md`](half-finished-replace-names-raw-ids.md) — When Replace starts the new
-  session but cannot remove the old one, its message names both only by long internal ids that the app shows nowhere,
-  while the two rows have the same title.
-
-- [`row-menu-lacks-restart.md`](row-menu-lacks-restart.md) — The row menu of an ended or interrupted session offers
-  Clone, Replace with, Replace, Stop and Delete but no Restart, so a user who wants the conversation back is led to
-  Replace, which discards it.
-
-- [`replace-question-omits-folder-stays.md`](replace-question-omits-folder-stays.md) — Replace's question lists what is
-  killed and discarded but never says that the new session opens in the same folder with uncommitted work in place,
-  which Delete's question on the same session gives reason to doubt.
-
-- [`command-sessions-called-agents.md`](command-sessions-called-agents.md) — For a session that runs a plain command
-  such as a dev server, Stop, Replace and Restart speak of "the agent" and of discarding a conversation, neither of
-  which exists.
-
-- [`restart-question-omits-what-stays.md`](restart-question-omits-what-stays.md) — Restart's question says only that it
-  stops the agent and its processes, ends in a colon with nothing after it, and does not say that the conversation
-  continues and terminal tabs stay open.
-
-- [`restart-refusals-address-programs.md`](restart-refusals-address-programs.md) — Refused Restarts tell the user to
-  "refresh the session", "re-present the offer" or "send the restart again with that consent", none of which the app can
-  do, and several leave out what would work.
-
-- [`old-session-refusals-say-launch-kinds.md`](old-session-refusals-say-launch-kinds.md) — A session from an early
-  release that cannot be restarted with changed settings or copied is refused as "created before launch kinds", a term
-  that exists only inside the project.
-
 - [`dropped-link-error-hides-unknown-outcome.md`](dropped-link-error-hides-unknown-outcome.md) — If a host's connection
   drops during a Stop, Restart, Rename or Delete, the session says only "the supervisor connection closed after the
   request was sent", not that the action may have happened.
@@ -4226,10 +2681,6 @@ consequences.
 - [`recloned-checkout-refuses-restart.md`](recloned-checkout-refuses-restart.md) — If the user clones a Farhelm-made
   checkout again at the same path or moves it behind a link, Restart of its session always fails with an internal
   "identity" message that offers no way on, though the folder is there.
-
-- [`missing-checkout-restart-error-unnamed.md`](missing-checkout-restart-error-unnamed.md) — When a checkout's folder
-  was renamed, deleted or is on an unplugged disk, Restart says only "No such file or directory (os error 2)" or
-  "identity no longer matches (Missing)", without naming the folder.
 
 - [`moved-folder-blocks-restart.md`](moved-folder-blocks-restart.md) — After the user moves or renames a project folder,
   even with a link left at the old path, Restart refuses every session there for good and names no way to continue the
@@ -4275,14 +2726,6 @@ consequences.
   recipe names hosts, builds and images but not the launch templates that use it, so a template later fails with 'Recipe
   "name" is unavailable' (`settings/recipes/editor/leaving.rs:226`).
 
-- [`recipe-cannot-be-duplicated.md`](recipe-cannot-be-duplicated.md) — Recipe names are permanent and there is no
-  Duplicate, so fixing a mistyped name or making a variant means retyping every package, tunnel, endpoint and credential
-  choice (`settings/recipes/editor.rs:327`).
-
-- [`recipe-delete-shows-no-progress.md`](recipe-delete-shows-no-progress.md) — After the user confirms Delete on a
-  recipe, the editor only greys out for up to 20 seconds; the button still reads 'Delete' and no line says that a
-  deletion is running (`settings/recipes/editor.rs:745`).
-
 - [`container-recipe-told-to-rebuild-snapshot.md`](container-recipe-told-to-rebuild-snapshot.md) — After a recipe's base
   is changed to a container image, the Tensorlake snapshot built for the old base stays in the account, and only
   deleting the recipe or another paid build removes it.
@@ -4295,10 +2738,6 @@ consequences.
   key, Settings says to remove a folder and create a new key, but shows no Create button and no way to check again until
   Settings is reopened (`settings/tensorlake_ssh_key.rs:274`).
 
-- [`tensorlake-setup-omits-tl-instructions.md`](tensorlake-setup-omits-tl-instructions.md) — Setting up Tensorlake
-  requires a command from its separate `tl` tool, but neither Settings nor the docs link to it or say how to install it
-  and sign in (`settings/tensorlake_ssh_key.rs:75`).
-
 - [`key-test-ignores-unsaved-key.md`](key-test-ignores-unsaved-key.md) — With a replacement Tensorlake key typed but not
   saved, Test checks the old key and answers 'The key works' beside the new one, without saying which key it tested
   (`settings/tensorlake_key.rs:562`).
@@ -4307,37 +2746,9 @@ consequences.
   is deleted but its snapshots are not, restarting Farhelm drops the row with Retry cleanup, and the list says 'None
   found' while the snapshots may still bill (`tensorlake/orphans.rs:44`).
 
-- [`old-preparation-failure-shows-no-time.md`](old-preparation-failure-shows-no-time.md) — A recipe's red 'Preparation
-  failed' line gives no time and stays until the next new host or session, so an old failure looks like a current one
-  (`settings/recipes/prepared.rs:104`).
-
-- [`leftover-sandbox-delete-shows-no-progress.md`](leftover-sandbox-delete-shows-no-progress.md) — After the user
-  confirms Delete on a leftover sandbox, the row still reads as before and buttons only turn unavailable, for up to 20
-  seconds (`settings/tensorlake_sandboxes.rs:413`).
-
 - [`failed-sandbox-setup-keeps-rejected-size.md`](failed-sandbox-setup-keeps-rejected-size.md) — After a sandbox setup
   fails over its CPU, memory or disk size, changing the recipe and re-running uses the old size again, though no sandbox
   exists yet, and nothing says to delete the host and add it again (`provisioning/tensorlake_add.rs:907`).
-
-- [`add-host-shows-raw-build-steps.md`](add-host-shows-raw-build-steps.md) — While Add host builds a snapshot, Hosts
-  shows internal names such as 'Snapshot build: ClaudeCode' without a step count, and a failure does not say which step
-  failed (`tensorlake/build.rs:605`).
-
-- [`create-wait-says-few-minutes.md`](create-wait-says-few-minutes.md) — If the connection drops while Farhelm asks
-  Tensorlake for a sandbox, Retry, setup and Delete are refused for up to 15 minutes, but each message says to try again
-  'in a few minutes' (`tensorlake/build.rs:2090`).
-
-- [`sandbox-capacity-wait-hides-reason.md`](sandbox-capacity-wait-hides-reason.md) — When Tensorlake has no room for a
-  sandbox, a launch, setup or build sits at 'creating' for many minutes without a reason, and the failure afterwards
-  drops or codes the reason Tensorlake gave (`tensorlake/hosts.rs:520`).
-
-- [`rejected-key-message-omits-settings.md`](rejected-key-message-omits-settings.md) — When the Tensorlake key has
-  expired, setup, launch and Delete say only 'Tensorlake rejected the API key (HTTP 401)' and to try again, not that it
-  must be replaced in Settings (`tensorlake/api.rs:237`).
-
-- [`preparation-name-clash-names-no-sandbox.md`](preparation-name-clash-names-no-sandbox.md) — When a leftover sandbox
-  blocks snapshot preparation, the message says to remove 'a sandbox' in Tensorlake without naming it, and Settings'
-  list of leftovers leaves it out (`tensorlake/build.rs:1792`).
 
 - [`add-host-fails-with-rebuild.md`](add-host-fails-with-rebuild.md) — Adding a Tensorlake host while its recipe is
   being rebuilt waits for the whole rebuild and fails if it fails, although the recipe's previous snapshot is still good
@@ -4347,17 +2758,9 @@ consequences.
   every listed requirement, the build can fail with 'Unable to locate package gh', a package that Farhelm adds and the
   editor never mentions (`tensorlake/build_script.rs:146`).
 
-- [`setup-rerun-shows-internal-snapshot-note.md`](setup-rerun-shows-internal-snapshot-note.md) — Re-running a sandbox's
-  setup after its sandbox was requested shows the step note 'recover the host's recorded prepared-snapshot create',
-  which means nothing to a user (`provisioning/tensorlake_add.rs:1608`).
-
 - [`quitting-kills-snapshot-build-unwarned.md`](quitting-kills-snapshot-build-unwarned.md) — Closing Farhelm or
   restarting it to update ends a running billed snapshot build without a warning, though sessions survive a quit; the
   row later says the build 'stopped when the helm stopped' (`desktop.rs:85`).
-
-- [`snapshot-build-end-not-announced.md`](snapshot-build-end-not-announced.md) — When a snapshot build that takes many
-  minutes finishes or fails, nothing outside the recipe screens says so, so an early failure can go unnoticed until the
-  sandbox is wanted (`tensorlake/build.rs:655`).
 
 - [`farhelm-snapshot-base-builds-then-fails.md`](farhelm-snapshot-base-builds-then-fails.md) — A recipe based on a
   snapshot of a sandbox that ran Farhelm passes the whole billed build and reads 'Snapshot built', but every host or
@@ -4399,10 +2802,6 @@ consequences.
   meanwhile disappeared removes its row but leaves a red 'no such sandbox or snapshot (HTTP 404)' under the list, though
   nothing is left to do (`tensorlake/orphans.rs:211`).
 
-- [`refused-ssh-key-unexplained-on-reconnect.md`](refused-ssh-key-unexplained-on-reconnect.md) — When Tensorlake no
-  longer accepts Farhelm's SSH key, every existing sandbox becomes unreachable with raw 'Permission denied (publickey)'
-  text; only new sandboxes get the advice to register the key again (`tensorlake/ssh.rs:182`).
-
 - [`quiet-command-sandbox-suspended-unwarned.md`](quiet-command-sandbox-suspended-unwarned.md) — A long command that
   prints nothing in a sandbox session's main terminal reads Idle and is suspended after 30 minutes, while the setting's
   help warns only about extra shell tabs (`environment_ui.rs:1682`).
@@ -4411,25 +2810,9 @@ consequences.
   session whose terminal Farhelm cannot read stops a sandbox from ever auto-suspending while connected, and nothing says
   why it stays awake and bills (`environment/auto_suspend.rs:26`).
 
-- [`skipped-sessions-get-red-lines.md`](skipped-sessions-get-red-lines.md) — Pressing Resume or Suspend on a mixed
-  selection leaves a red "skipped" line on every marked session that doesn't run in a sandbox or container, and the line
-  can't be dismissed.
-
 - [`batch-yolo-questions-outlive-permanent-answer.md`](batch-yolo-questions-outlive-permanent-answer.md) —
   Restart/Replace on several YOLO sessions puts one large question under each. "Start, and don't ask again on this host"
   starts only that session, and the others go on asking, so some never start.
-
-- [`running-mark-hides-restart-replace.md`](running-mark-hides-restart-replace.md) — After a reboot, one still-running
-  session among the marked ones makes Restart/Replace disappear from the marked bar and menu, and nothing says why or
-  which session is the cause.
-
-- [`disabled-restart-replace-help-misleads.md`](disabled-restart-replace-help-misleads.md) — When marked sessions only
-  need their container resumed, the disabled Restart/Replace says something is running or the host "isn't ready". In
-  mixed selections it sends "retired" sessions to a command they don't have.
-
-- [`bulk-delete-rows-end-mid-sentence.md`](bulk-delete-rows-end-mid-sentence.md) — In the question for deleting several
-  sessions, each row ends in a colon with nothing after it. An ended session's row says only "Delete anyway:", so the
-  text looks cut off and doesn't say what happens.
 
 - [`second-stop-press-claims-not-started.md`](second-stop-press-claims-not-started.md) — A double-click on Stop in the
   marked bar leaves a red "not started, another operation was in progress. Try again." on a session whose Stop is
@@ -4442,10 +2825,6 @@ consequences.
 - [`failed-bulk-rows-lose-their-marks.md`](failed-bulk-rows-lose-their-marks.md) — When some sessions of a bulk Stop or
   Delete fail, all marks are cleared and no count of failures appears. The user has to find the red rows, which may be
   out of view, and mark them again to retry.
-
-- [`suspend-skip-reason-hides-already-suspended.md`](suspend-skip-reason-hides-already-suspended.md) — When a marked
-  sandbox is already suspended, bulk Suspend lists it as skipped because the action "is unavailable in the host's
-  current state", without saying that the sandbox is already suspended.
 
 - [`quitting-drops-queued-bulk-work.md`](quitting-drops-queued-bulk-work.md) — A confirmed bulk Stop, Delete or
   Restart/Replace sends one session at a time per host. Quitting or losing the connection to the helm partway drops the
@@ -4471,29 +2850,13 @@ consequences.
   Mark read clear the marks as soon as they are chosen. A user who wants to move nine sessions to a group and then mute
   them has to mark all nine again.
 
-- [`marked-menu-mixes-marked-and-selected.md`](marked-menu-mixes-marked-and-selected.md) — In the menu for marked
-  sessions, one item says "selected sessions" where all others say "marked", so it may seem to mean the open session.
-  The heading, "Session metadata", is an internal term.
-
-- [`replace-refusal-uses-unexplained-terms.md`](replace-refusal-uses-unexplained-terms.md) — When Restart/Replace on
-  marked sessions can't tell whether one can resume, the error speaks of "conversation reports" and a "Resume link",
-  terms the app never explains, and doesn't say what to do.
-
 - [`ungroup-dissolves-group-in-one-click.md`](ungroup-dissolves-group-in-one-click.md) — Ungroup sits directly under
   Move down in a group's menu and acts at once, so one slip scatters a hand-built group's sessions with no question and
   no undo, and the user has to find and regroup every member.
 
-- [`pin-to-top-stays-inside-group.md`](pin-to-top-stays-inside-group.md) — Pin to top says it keeps the session above
-  unpinned ones, but a session in a group moves only to the top of that group, below other groups' unpinned sessions and
-  out of sight when the group is collapsed.
-
 - [`global-pins-replaces-remove-from-group.md`](global-pins-replaces-remove-from-group.md) — For a pinned session, Move
   to group offers Global pins where every other session gets Remove from group. The name appears nowhere else in the app
   and looks like one more group, so the way out of the group is hard to recognize.
-
-- [`menu-group-changes-look-ignored.md`](menu-group-changes-look-ignored.md) — When Move to group or Ungroup is chosen
-  with the pointer over the list, the rows stay in their old place for 5 seconds or until the pointer leaves, with no
-  message, so the command looks failed. An ungrouped heading stays but ignores clicks.
 
 - [`group-vanishes-with-last-session.md`](group-vanishes-with-last-session.md) — Deleting or moving out a group's last
   session removes the group with its name, position and folded state, and nothing at the Delete says so. A user who
@@ -4506,14 +2869,6 @@ consequences.
 - [`collapsed-group-hides-member-failures.md`](collapsed-group-hides-member-failures.md) — A folded group's heading
   shows nothing when a session inside it ended in an error, was interrupted, or refused a Stop, Delete or Restart. The
   user finds out only on opening the group, and a running member even shows a green dot.
-
-- [`drag-handle-without-any-destination.md`](drag-handle-without-any-destination.md) — With no groups, every session
-  still has a handle that says it moves the session into or out of a group. The row lifts, no destination appears and
-  the drop does nothing, with no word on how to make a group.
-
-- [`marked-drag-offers-pointless-destination.md`](marked-drag-offers-pointless-destination.md) — With two pins marked,
-  dragging one no longer reorders: a whole area lights up, and letting go does nothing. Marked ungrouped sessions are
-  even offered a strip to remove them from a group they are not in.
 
 - [`group-drag-cannot-land-last.md`](group-drag-cannot-land-last.md) — To move a group last, the user has to drop it on
   the lower half of the last group's name. Below that group's sessions, where it would land, nothing happens, and the
@@ -4531,10 +2886,6 @@ consequences.
   removes its old sessions but not their group memberships. A group that held only those sessions is never drawn again,
   yet New group refuses its name with 'a group already has that name'.
 
-- [`launch-under-filter-hides-new-session.md`](launch-under-filter-hides-new-session.md) — With the list filtered to
-  Waiting or to one host, a newly launched or cloned session is missing from the sidebar and nothing says the filter
-  hides it. If it did not open, only a four-second pill mentions it.
-
 - [`host-filter-omits-its-containers.md`](host-filter-omits-its-containers.md) — Clicking a machine on the host rail
   leaves out the container sessions running on it and can say 'No sessions on' that machine, though the app calls them
   containers on that machine. No filter shows them.
@@ -4551,81 +2902,13 @@ consequences.
   never read, because it needs Take over, sign-in or an update, says 'No sessions on devbox.' as a fact. After moving to
   a new Mac this looks as if the sessions were lost.
 
-- [`status-filter-drops-row-under-pointer.md`](status-filter-drops-row-under-pointer.md) — Under a status filter, a
-  session whose status changes vanishes at once, so rows jump under the pointer, a clicked Waiting session loses its own
-  row, and an open menu or Delete question closes unanswered with no word why.
-
-- [`no-filter-shows-ended-sessions.md`](no-filter-shows-ended-sessions.md) — The status filter offers All, Running,
-  Waiting and Idle. After a host restart, or when cleaning up, the user has to pick interrupted and finished sessions
-  out of the whole list one by one to restart or delete them.
-
-- [`opened-session-row-stays-off-screen.md`](opened-session-row-stays-off-screen.md) — In a list longer than the window,
-  a session opened from the quick switcher or just launched can have its row out of view. The list stays where it was,
-  with no highlighted row to show where the open session is.
-
-- [`new-order-opens-list-midway.md`](new-order-opens-list-midway.md) — After scrolling down and choosing another order,
-  host or status, the list shows the middle of the new list, not its top, with no scrollbar or other sign that rows are
-  above. The first visible row looks like the newest one.
-
-- [`title-order-puts-ten-before-two.md`](title-order-puts-ten-before-two.md) — Title A-Z compares numbers character by
-  character, so repo-10 comes before repo-2. Farhelm names unnamed checkouts with such numbers itself, so a user
-  scanning for one looks in the wrong place.
-
 - [`unmuted-running-session-stays-down.md`](unmuted-running-session-stays-down.md) — Unmuting a session whose agent is
   working does not bring it back up to the active sessions, although the order promises them first. It stays among idle
   and finished ones until its next task starts, perhaps hours later.
 
-- [`finished-long-task-sorts-below-older.md`](finished-long-task-sorts-below-older.md) — The default order sorts
-  finished sessions by when their work began, so the longer a task ran, the further down its fresh result lands. With
-  many sessions it is out of view, below ages like 2h and 5h.
-
-- [`main-area-blank-after-filtered-delete.md`](main-area-blank-after-filtered-delete.md) — Deleting the open session
-  when a filter shows no other leaves the whole main area empty, with no text or button, though other sessions exist.
-  Clearing the filter then opens a session the user did not pick.
-
-- [`session-limit-notice-omits-remedy.md`](session-limit-notice-omits-remedy.md) — When a host has more than 500
-  sessions, the notice says older ones aren't accessible in Farhelm and offers only Send feedback. It never says that
-  deleting listed sessions brings the older ones back.
-
-- [`switcher-matches-hidden-home-prefix.md`](switcher-matches-hidden-home-prefix.md) — The quick switcher searches the
-  home folder part that its rows show as ~, so a word like home, or the user's account name, matches every session with
-  nothing highlighted, and Enter opens one where a new name was meant.
-
-- [`switcher-search-cannot-combine-words.md`](switcher-search-cannot-combine-words.md) — Typing 'login devbox' to pick
-  one of two login sessions by its host finds nothing in the quick switcher, because the whole text must fit in the
-  title, the host or the folder alone. The list says 'No sessions match'.
-
-- [`empty-switcher-blames-the-search.md`](empty-switcher-blames-the-search.md) — On a new installation the template list
-  says 'No templates match' and the quick switcher 'No sessions match' although nothing was typed. The template list
-  does not say what a template is or where to create one.
-
-- [`switcher-does-not-mark-open-session.md`](switcher-does-not-mark-open-session.md) — The quick switcher lists the open
-  session like any other and often has it selected first, so opening the switcher and pressing Enter returns the user to
-  where they already are, with no sign of it.
-
-- [`switcher-cuts-folder-at-its-end.md`](switcher-cuts-folder-at-its-end.md) — Long folders in the quick switcher lose
-  their last part, the project name that tells similar sessions apart, and hovering does not show the path. The sidebar
-  cuts the same path at its start.
-
-- [`switcher-pick-clears-both-filters.md`](switcher-pick-clears-both-filters.md) — Picking a session in the quick
-  switcher that only the status filter hides also throws away the chosen host, even when the session is on that host.
-  Nothing says the filters changed, and both have to be chosen again.
-
 - [`hidden-character-copy-warning-vanishes.md`](hidden-character-copy-warning-vanishes.md) — Copying a command or folder
   that holds invisible characters or a line break shows a warning that vanishes after 1.5 seconds, before most people
   can read it.
-
-- [`linux-toolbar-click-takes-terminal-keyboard.md`](linux-toolbar-click-takes-terminal-keyboard.md) — On Linux,
-  clicking a text size button or a copy field moves the keyboard there: further typing never reaches the agent, and each
-  space or Enter presses the button again.
-
-- [`details-bar-omits-unknown-exit-code.md`](details-bar-omits-unknown-exit-code.md) — When an agent was killed, the
-  open session's bottom bar says only "Exited", without the "(code unknown)" its row shows, beside an age that looks
-  like the time it ended.
-
-- [`narrow-window-clips-session-toolbar.md`](narrow-window-clips-session-toolbar.md) — At the smallest window size
-  Farhelm allows, the right end of an open session's toolbar, Delete first, is cut off, and with a tunnel open the
-  terminal tabs disappear at 900 pixels.
 
 - [`retired-container-card-contradicts-itself.md`](retired-container-card-contradicts-itself.md) — Opening a container
   session from an early version says that containerized sessions are retired and to create a new container session. It
@@ -4646,37 +2929,17 @@ consequences.
   on a host with an older Farhelm says to update a "binary" so two programs "speak the same protocol version". It never
   mentions Update or an update already running.
 
-- [`session-card-names-absent-controls.md`](session-card-names-absent-controls.md) — For a duplicate, changed,
-  disconnected or otherwise-managed host, the session's card tells the user to choose a control that is not on the card
-  and gives no way to reach it.
-
 - [`card-spinner-turns-while-nothing-runs.md`](card-spinner-turns-while-nothing-runs.md) — The card over an unavailable
   session shows a turning spinner for problems that only the user can fix, such as a needed sign-in or a removed host,
   so it looks as if waiting will help.
-
-- [`unreachable-card-offers-no-retry.md`](unreachable-card-offers-no-retry.md) — A user who has just fixed the network
-  can only wait at the session's card, for up to 45 seconds plus the connection time; the card has no Retry and doesn't
-  say when the next try is.
 
 - [`ended-session-card-guesses-cause.md`](ended-session-card-guesses-cause.md) — After a host reboots, a session that
   had finished or been stopped says its terminal "may have exited outside Farhelm, never started, or been lost", though
   Farhelm knows how it ended.
 
-- [`menu-items-greyed-without-reason.md`](menu-items-greyed-without-reason.md) — While a session is held (a request in
-  flight, an unanswered question, a sandbox changing state or one that failed to delete), Rename, Mark read, Pin, Mute
-  and Move to group are greyed with their ordinary help. A muted session's bell still says Unmute and ignores the click.
-
 - [`ended-session-menu-describes-running-agent.md`](ended-session-menu-describes-running-agent.md) — On a session that
   has already ended, the menu still offers a red Stop that "Ends the agent and its processes" and a Clone that "keeps
   this session running". The user picks Stop to be sure, sees "Stopping…" for a moment, and is told nothing.
-
-- [`command-menu-names-env-variable.md`](command-menu-names-env-variable.md) — A session launched from a command such as
-  `PORT=3000 npm run dev` is described as "PORT=3000" in its menu header, the quick switcher's help, Rename and the
-  hover card. A quoted path with a space shows only a fragment.
-
-- [`cancelled-rename-leaves-unlabelled-error.md`](cancelled-rename-leaves-unlabelled-error.md) — When a rename is
-  refused and the user closes the dialog, the refusal stays in red on the session's row and across the top of the open
-  session, without saying it was about a rename, until another action on that session starts.
 
 - [`slow-rename-locks-whole-window.md`](slow-rename-locks-whole-window.md) — While a rename waits for a slow or silent
   host, the Rename dialog covers the window and Cancel, Close and Escape do nothing for up to 20 seconds, so no other
@@ -4686,49 +2949,21 @@ consequences.
   spaces, succeeds without a word. The row then has no name, and the Stop, Replace and Delete questions quote an empty
   pair of quotation marks.
 
-- [`rename-shortcut-silently-refused.md`](rename-shortcut-silently-refused.md) — Pressing the Rename shortcut does
-  nothing and says nothing while the open session has a slow request pending, an unanswered question, or a sandbox that
-  is suspending or failed to delete.
-
-- [`rename-paste-hides-line-break.md`](rename-paste-hides-line-break.md) — Pasting a title copied with its line ending
-  leaves the Rename field looking empty, and saving is refused with "title must not contain control characters", which
-  does not tell the user that an invisible line break is the cause.
-
 - [`switcher-hides-unreachable-host.md`](switcher-hides-unreachable-host.md) — For a session on an unreachable,
   suspended or signed-out host, the quick switcher's hover states the last known status, such as "Running", as if it
   were current. The reason that the sidebar shows is missing.
-
-- [`unreachable-host-rows-name-supervisor.md`](unreachable-host-rows-name-supervisor.md) — When a host is off or the
-  network is down, its sessions say "Waiting for supervisor", an internal term that names the wrong culprit, while Hosts
-  says "Unreachable, retrying" for the same host. A normal first connection reads the same.
-
-- [`killed-agent-says-code-unknown.md`](killed-agent-says-code-unknown.md) — An agent killed for memory, crashed or
-  ended by Stop's own signal is listed as "Exited (code unknown)", as if Farhelm had lost track, while its terminal says
-  "Process ended by signal 9". Neither place explains the signal in words.
 
 - [`timed-mute-end-hides-finished-work.md`](timed-mute-end-hides-finished-work.md) — When a mute "For 1 hour" or "Until
   tomorrow morning" runs out, everything the session did meanwhile is marked as already read, so nothing tells the user
   that the agent finished. The menu does not mention it.
 
-- [`mark-unread-invisible-on-running-session.md`](mark-unread-invisible-on-running-session.md) — Choosing Mark unread on
-  a running or waiting session, or clicking its dot, changes nothing on screen, so it looks broken. Mark read likewise
-  offers to clear an unread indicator that is not shown.
-
 - [`ended-while-away-gets-no-notice.md`](ended-while-away-gets-no-notice.md) — An agent that exits or crashes while the
   user is elsewhere gets no unread mark and no sound, and its row leaves the Running, Waiting and Idle filters and a
   collapsed group's mark. Its end is easier to miss than an ordinary finished turn.
 
-- [`hover-card-omits-failure-reason.md`](hover-card-omits-failure-reason.md) — The session hover card says only "Error"
-  for a failed session and "Running" for one whose host is unreachable or suspended. In compact view the reason is only
-  in the hover of a tiny icon, which the keyboard cannot reach.
-
 - [`yolo-shield-hover-hides-latch.md`](yolo-shield-hover-hides-latch.md) — After an agent is switched out of its
   no-checks mode, the amber shield stays until a restart by design, but its hover says only "YOLO observed on the
   agent's status line", so the switch back seems to have failed.
-
-- [`unclassified-word-explains-nothing.md`](unclassified-word-explains-nothing.md) — "Unclassified" marks both an old
-  session whose permission mode was never recorded and a muted session whose status is not known yet. Neither hover says
-  what is unknown, and the first calls a Claude session a "Command".
 
 - [`hover-card-launch-model-looks-current.md`](hover-card-launch-model-looks-current.md) — After the model, effort or
   mode is changed inside an agent, the session's hover card still states the launch choices ("Guarded · Model: …") with
@@ -4746,22 +2981,6 @@ consequences.
   conversation cannot be resumed, containers may still be running) show only as a bell on its sidebar row. If a
   collapsed group, a filter or scrolling hides the row, nothing else says so, even while that session is open.
 
-- [`action-error-line-cannot-be-dismissed.md`](action-error-line-cannot-be-dismissed.md) — A failed or timed-out action
-  leaves a red line on the session's row and across the open session. It has no close button and stays after the problem
-  is over, including "the host did not answer" after a slow Restart that then succeeded.
-
-- [`submenu-closes-on-diagonal-move.md`](submenu-closes-on-diagonal-move.md) — Moving the pointer diagonally from Mute
-  or Move to group towards a lower entry of the open submenu crosses the next menu item, which closes the submenu at
-  once. The user must go back and move straight sideways first.
-
-- [`unnamed-sessions-share-folder-name.md`](unnamed-sessions-share-folder-name.md) — Sessions started without a name in
-  the same folder all get the folder's name, so several agents in one project look alike in the list, and a Stop or
-  Delete question that names "app" fits all of them.
-
-- [`shell-startup-errors-mention-agent.md`](shell-startup-errors-mention-agent.md) — When a plain Bash or Zsh session
-  fails or is stopped while starting, its row says "the agent was never started" or "stopped before the agent finished
-  starting", although the user launched a shell and no agent.
-
 - [`agent-stop-says-stopped-by-user.md`](agent-stop-says-stopped-by-user.md) — When an agent stops another session under
   a standing "without asking" permission, the session reads "stopped by user" and nothing in the app says that an agent
   did it. The user thinks they stopped it by mistake.
@@ -4770,29 +2989,13 @@ consequences.
   a session's terminal, the list keeps showing its last status, such as Running or Waiting, as if it were current, for
   good if the terminal stays unreadable. If the agent had already ended, Delete is refused every time.
 
-- [`switch-save-hides-reason.md`](switch-save-hides-reason.md) — When a Settings switch, the color theme, the web link
-  choice or the auto-suspend picker fails to save, the user reads only "Could not save ... Try again."; the reason
-  Farhelm was given is dropped, so a lasting cause such as a full disk looks like a glitch.
-
-- [`unread-switch-offers-no-retry.md`](unread-switch-offers-no-retry.md) — If the first read of an agent trust, hook
-  setup or "Keep a checkout ready" switch fails, it stays disabled over "Could not load or save ..." with no Retry; only
-  closing and reopening Settings reads it again, and nothing says so.
-
 - [`settings-pages-claim-every-host.md`](settings-pages-claim-every-host.md) — The Appearance, Notifications, Terminal
   and Sessions pages, and the Settings subtitle, say "Every host on this helm" although they change this app's window,
   sounds and click handling, so a user may think a theme or a sound is pushed to their machines.
 
-- [`settings-close-waits-silently.md`](settings-close-waits-silently.md) — Pressing Close or Escape in Settings while a
-  save or test is out changes nothing on screen, for up to 20 seconds with a slow service or host; the next click or key
-  then silently cancels the close, so Settings stays open.
-
 - [`token-replacement-stalls-settings.md`](token-replacement-stalls-settings.md) — While a token replacement waits on a
   slow host (up to 20 s) or an ntfy Send test on its server (5 s), other Settings changes and most session actions wait
   unexplained; a theme pick does not apply and the next one is refused as "already saving".
-
-- [`settings-hosts-page-misdirects.md`](settings-hosts-page-misdirects.md) — Settings has a page called Hosts with no
-  hosts and no word about where they are; the recipe editor beside it says "Delete that host in Hosts first", so a user
-  opens that page and finds nothing to delete.
 
 - [`quit-drops-settings-edits.md`](quit-drops-settings-edits.md) — Quitting with Cmd+Q or the window's close button
   while Settings holds an unsaved recipe, post-clone script or alert form drops it without a word, although closing
@@ -4802,18 +3005,6 @@ consequences.
   folder-trust question offers to answer it, but turning the setting on only affects later sessions: the hint vanishes,
   the question still waits, and nothing says the user must answer this one.
 
-- [`settings-fields-ignore-enter.md`](settings-fields-ignore-enter.md) — Pressing Enter after typing a checkout folder,
-  pasting a token or key, or filling a custom agent's fields in Settings does nothing and says nothing, although Enter
-  saves a host's name in Host settings and submits Add host.
-
-- [`custom-command-refusal-misleads.md`](custom-command-refusal-misleads.md) — Registering a custom agent as "my-agent
-  --fast", or by an absolute path with a space in it, is refused with "use a program name on PATH, an absolute path, or
-  a path beginning with ~/"; nothing says that arguments and spaces are not allowed.
-
-- [`custom-agent-page-lacks-docs-link.md`](custom-agent-page-lacks-docs-link.md) — The custom agent page asks users to
-  implement a resume flag and a reporting command and to "check the custom agents docs for updates", but offers no link,
-  so they must find the right page on the website themselves.
-
 - [`custom-agent-edit-skips-old-sessions.md`](custom-agent-edit-skips-old-sessions.md) — After correcting a custom
   agent's command or turning on resumption in Settings, Restart on an existing session still uses the old command and
   options; nothing in the editor says that only Restart with picks up the change.
@@ -4822,29 +3013,9 @@ consequences.
   custom agent mentions only existing sessions; a saved template that uses the agent later answers "Not launched. The
   selected custom agent is no longer registered".
 
-- [`search-result-opens-page-top.md`](search-result-opens-page-top.md) — Choosing "Grace period", "Priority" or "GitHub
-  tokens" in Settings search opens its page at the top, with the setting further down and unmarked, while neighboring
-  results jump to theirs; with a credential editor open, that editor covers the result.
-
-- [`file-types-error-names-field.md`](file-types-error-names-field.md) — A mistake in "File types to open with
-  Cmd-click", such as tar.gz or spaces instead of commas, is answered with "open_extensions entry ... must use letters,
-  digits, +, - or _ and no inner dot": an unknown name, and no hint to use commas.
-
-- [`file-types-default-not-restorable.md`](file-types-default-not-restorable.md) — After changing which file types open
-  on Cmd-click, the user cannot get the original list back: Settings has no reset and does not show the default, and
-  clearing the field turns opening off for every type.
-
 - [`search-lists-undrawn-warnings.md`](search-lists-undrawn-warnings.md) — Searching Settings for "browser" or "scripts"
   offers "An agent-written page may run in your browser"; with the default file types that text is not on the page, so
   opening the result shows the Terminal page without it.
-
-- [`settings-search-denies-other-controls.md`](settings-search-denies-other-controls.md) — Searching Settings for
-  "font", "zoom" or "keyboard shortcuts" answers "No matches" and suggests other words, although Farhelm has these
-  controls elsewhere, so the user concludes that they do not exist.
-
-- [`added-form-rows-start-unfocused.md`](added-form-rows-start-unfocused.md) — After Add tunnel in Host settings or a
-  recipe, or New recipe in Settings, typing goes nowhere because focus is not in the new form's first field, while New
-  credential starts in its name.
 
 - [`gone-sandbox-delete-advises-resume.md`](gone-sandbox-delete-advises-resume.md) — After a sandbox or container was
   deleted outside Farhelm, deleting its leftover session warns that files and unpushed changes will be destroyed and
@@ -4857,10 +3028,6 @@ consequences.
 - [`dead-host-sessions-lack-visible-exit.md`](dead-host-sessions-lack-visible-exit.md) — Delete, Replace and Restart
   look usable on a session whose host is gone, ask their question and are then refused every time. Only removing the
   host clears the sessions, and its question says they "keep running".
-
-- [`resume-help-says-already-starting.md`](resume-help-says-already-starting.md) — Pointing at Resume for a stopped
-  container or sandbox shows "Starting the container again…", though nothing starts until the user presses it. A user
-  can take it for progress and wait.
 
 - [`whole-environment-delete-says-stopping-agent.md`](whole-environment-delete-says-stopping-agent.md) — After the user
   confirms deleting a session with its suspended sandbox or container, the row, the top bar and the terminal area say
@@ -4898,10 +3065,6 @@ consequences.
   works in the sandbox's or container's home folder, Delete asks "Delete this session and its checkout?". It has none.
   The user cannot tell whether the files they work on stay.
 
-- [`refused-resume-looks-like-diagnostics.md`](refused-resume-looks-like-diagnostics.md) — When Resume on a suspended
-  session's card is refused, the reason appears in small grey text like the diagnostics around it, without the red ink
-  or the "Resume:" that other refusals have. It can look as if the press did nothing.
-
 - [`suspended-card-promises-stopped-agent-continues.md`](suspended-card-promises-stopped-agent-continues.md) — After
   Stop and suspend, the session's card says "Its processes are preserved and continue when you resume it". The agent was
   stopped and does not continue. After Resume the user finds an ended session that needs Restart.
@@ -4910,21 +3073,9 @@ consequences.
   question, no button is marked, yet Enter presses one. In some questions Enter confirms and in others it cancels, while
   the filled button looks like the default in both. A user can believe that a sandbox was suspended when it was not.
 
-- [`cleanup-failures-speak-in-internals.md`](cleanup-failures-speak-in-internals.md) — When Farhelm cannot confirm that
-  a session's processes are gone, Stop, Restart and tab close show text about cgroup scopes and process-tree sweeps. It
-  does not say whether the agent ended or that trying again within a minute must fail.
-
 - [`missing-checkout-deleted-without-word.md`](missing-checkout-deleted-without-word.md) — The Delete question promises
   that the checkout's folder moves to the trash. If the folder had been moved or renamed by hand, Delete succeeds
   without a word and the trash does not contain it.
-
-- [`not-archived-notice-avoids-word-trash.md`](not-archived-notice-avoids-word-trash.md) — When a deleted session's
-  checkout cannot go to the trash, the notice says it "was not archived", gives internal reasons, and does not say that
-  Trash will not list it and that the user has to remove it. In a sandbox no trash was offered at all.
-
-- [`delete-notice-omits-host-or-session.md`](delete-notice-omits-host-or-session.md) — After a Delete, the notice about
-  a checkout left behind or a container still running names no host and no session, and the row is gone by then. The
-  bell's version names the host but not the session.
 
 - [`removed-checkout-root-said-to-stay.md`](removed-checkout-root-said-to-stay.md) — After the whole checkouts folder
   was removed or its disk unplugged, every Delete warns that the checkout "stays where it is" with the reason "No such
@@ -4942,10 +3093,6 @@ consequences.
   its hold on a terminal, Stop and Restart fail with "the terminal host is unavailable: ...". The text does not say that
   nothing was stopped, whether waiting helps, or what else would end the agent.
 
-- [`shell-session-refusals-say-agent.md`](shell-session-refusals-say-agent.md) — The app asks "Stop the shell?" for a
-  Bash or Zsh session, but refusals of Stop and Delete and Stop's notice answer about "this session's agent", which the
-  session does not have.
-
 - [`power-loss-makes-session-undeletable.md`](power-loss-makes-session-undeletable.md) — If the machine loses power
   within seconds of starting a session or opening a tab, a small record may be left empty. From then on Delete refuses
   that session on every try, also after reboots, and only removing a file by hand helps.
@@ -4958,18 +3105,12 @@ consequences.
   template brings it back without its quick-launch mark and number key, and nothing tells the user the shortcuts are
   gone.
 
-- [`new-template-told-to-click-bolt.md`](new-template-told-to-click-bolt.md) — An unsaved new template tells the user to
-  click the bolt in the list to mark it for quick launch, but it has no row in the list until it is saved.
-
 - [`open-template-changed-elsewhere-unsaid.md`](open-template-changed-elsewhere-unsaid.md) — When an agent or the
   command line changes the template open in the editor, nothing says the form is out of date and clicking its row does
   not reload it.
 
 - [`old-template-opens-as-unsaved.md`](old-template-opens-as-unsaved.md) — Opening an older template that still stores
   the removed workspace-trust setting shows "Unsaved changes" at once, with nothing on screen that differs.
-
-- [`added-template-field-not-focused.md`](added-template-field-not-focused.md) — After choosing a field in "+ Add
-  field", the new box does not get the keyboard, so what the user types is lost or presses a nearby button.
 
 - [`duplicate-cannot-keep-template-edits.md`](duplicate-cannot-keep-template-edits.md) — A user who edits a template and
   then presses Duplicate cannot keep the edits as a second template: Save overwrites the original and Discard drops the
@@ -4978,32 +3119,15 @@ consequences.
 - [`template-saves-relative-folder.md`](template-saves-relative-folder.md) — The template editor saves a relative folder
   such as projects/app without a word, and every session started from the template is then refused.
 
-- [`template-advice-names-missing-agent-tab.md`](template-advice-names-missing-agent-tab.md) — The template editor tells
-  the user to choose an agent "on the Agent tab", but the editor has no tabs; the control is called "Switches launcher
-  to".
-
 - [`template-keeps-other-agents-model.md`](template-keeps-other-agents-model.md) — Changing a template's agent keeps the
   old agent's model with no warning; Save accepts it and later use of the template is refused.
-
-- [`template-model-suggestions-missing-unexplained.md`](template-model-suggestions-missing-unexplained.md) — The
-  template editor's Model field can show no suggestions, because the list failed to load or no agent is chosen, while
-  its help says to pick from them.
 
 - [`template-choice-switch-loses-values.md`](template-choice-switch-loses-values.md) — Clicking another "Runs on" or
   Approvals choice in the template editor and then clicking back silently loses the host, recipe or typed permission
   flags.
 
-- [`template-host-list-omits-hosts-silently.md`](template-host-list-omits-hosts-silently.md) — A host that was never
-  reached, or whose identity changed, is missing from the template editor's Host list with nothing saying why.
-
 - [`template-refusal-stays-after-fix.md`](template-refusal-stays-after-fix.md) — After a refused save, the template
   editor keeps showing the reason even when the user has corrected it, until the next Save.
-
-- [`open-quote-reported-as-missing-flags.md`](open-quote-reported-as-missing-flags.md) — With an unclosed quote in a
-  template's custom permission flags, Save says the flags are missing although the user has typed them.
-
-- [`add-field-menu-opens-empty.md`](add-field-menu-opens-empty.md) — In a template set to Don't switch that already has
-  a host, destination and name, "+ Add field" opens an empty box with no explanation.
 
 - [`base-name-help-promises-numbering.md`](base-name-help-promises-numbering.md) — Template help says a base name adds
   -2, -3 and so on when taken, but with an ordinary folder it never does, so sessions share one name.
@@ -5026,38 +3150,16 @@ consequences.
 - [`template-resume-ignored-without-agent.md`](template-resume-ignored-without-agent.md) — A command template can hold a
   resume command without an agent type; it is saved, never used, and nothing says an agent type is needed.
 
-- [`template-approvals-named-three-ways.md`](template-approvals-named-three-ways.md) — Templates call a setting
-  "Approvals" that the launcher calls "Permissions" or "Runs in YOLO mode", so its messages do not lead to the right
-  template field.
-
 - [`template-delete-drops-unsaved-edits.md`](template-delete-drops-unsaved-edits.md) — Deleting a template with unsaved
   edits asks nothing and promises Undo, but Undo restores the last saved version and the edits are gone.
-
-- [`template-click-beside-field-loses-caret.md`](template-click-beside-field-loses-caret.md) — In the Templates and
-  Rename dialogs, clicking empty space takes the caret out of the field, and what the user types next goes nowhere.
-
-- [`template-number-key-menu-cut-off.md`](template-number-key-menu-cut-off.md) — In a short window, the menu that gives
-  a template a number shortcut runs off the bottom; it does not scroll, so its last numbers cannot be seen or clicked.
 
 - [`folder-template-switches-to-agent-tab.md`](folder-template-switches-to-agent-tab.md) — Save as template also stores
   which launcher tab was open without listing it, so a folder-only template can hide a command and stop a sequence from
   launching.
 
-- [`template-row-shows-bare-digit-key.md`](template-row-shows-bare-digit-key.md) — In New's side list, a template with
-  the shortcut Cmd+1 (Ctrl+Shift+1 on Linux) shows a key cap reading only `1`; pressing 1 there types into the search
-  box.
-
 - [`template-model-step-hides-cleared-effort.md`](template-model-step-hides-cleared-effort.md) — Applying a template
   that sets both agent and model to a filled-in form can reset the effort or permission mode without the message that
   picking the same agent by hand shows.
-
-- [`template-list-has-three-names.md`](template-list-has-three-names.md) — Keyboard shortcuts calls the Cmd+J list
-  "Templates", which is also the template manager's name; the list is titled "Template launcher" and its Close help says
-  "Close the quick switcher".
-
-- [`unassigned-template-key-not-named.md`](unassigned-template-key-not-named.md) — Pressing a number key with no
-  template opens Templates with a line that reads like a tip, and a sequence with an unassigned key is refused, neither
-  saying which key had no template.
 
 - [`digit-first-template-name-untypable.md`](digit-first-template-name-untypable.md) — Typing a template name such as
   `3d-viewer` in a sequence queues whatever template is on key 3; on French keyboards names starting with é, è, ç or à
@@ -5067,29 +3169,9 @@ consequences.
   that sets no host or folder starts in the open session's project, and the editor says only that fields not shown are
   "left as is", so the agent can start in the wrong project.
 
-- [`template-summary-hides-host-and-folder.md`](template-summary-hides-host-and-folder.md) — Template lists describe a
-  template's host, folder and command only as "Host", "Destination" and "Command", so per-project templates look alike
-  and the user cannot see where one will start.
-
-- [`container-template-summary-shows-host-number.md`](container-template-summary-shows-host-number.md) — A template
-  saved for a new container on the host "buildbox" is listed as "New web container on host 3", a number the user has
-  never seen, so they cannot tell which machine it uses.
-
-- [`quick-launch-naming-dialog-unexplained.md`](quick-launch-naming-dialog-unexplained.md) — After a quick launch a
-  dialog headed only "Rename session" takes the keyboard, so a user who starts typing the first message names the
-  session with it and the agent receives nothing.
-
 - [`naming-dialog-swallows-next-template.md`](naming-dialog-swallows-next-template.md) — After a quick launch the naming
   dialog swallows the next template shortcut silently, and a template sequence typed there renames the first session to
   the keys instead of starting a second.
-
-- [`template-refusals-garbled-and-unnamed.md`](template-refusals-garbled-and-unnamed.md) — When a template cannot be
-  applied, the message is often broken English with internal words ("its YOLO answer custom agents always run in YOLO
-  mode") and names no host, recipe or remedy.
-
-- [`sequence-mistakes-unmarked-and-uncorrectable.md`](sequence-mistakes-unmarked-and-uncorrectable.md) — In a template
-  sequence a mistyped name looks like a valid template, Backspace never removes a queued entry, and Enter then throws
-  the whole sequence away.
 
 - [`accented-names-untypable-in-sequence.md`](accented-names-untypable-in-sequence.md) — In a template sequence, text
   composed with an accent key or an input method is dropped, or ends the sequence and sends the rest to the agent, so
@@ -5127,61 +3209,21 @@ consequences.
   followed by a container template launches in the container's empty home with nothing said about the dropped folder;
   the other order is refused.
 
-- [`scrolled-terminal-hides-new-output.md`](scrolled-terminal-hides-new-output.md) — While a terminal is scrolled back,
-  nothing says that it shows old output or that more has arrived, and no key or button jumps to the end, so a working
-  agent can look frozen.
-
 - [`lost-output-hole-unmarked.md`](lost-output-hole-unmarked.md) — After Farhelm loses part of a terminal's output, the
   lines around the hole join without a mark. The only notice is above the oldest line, up to 12,000 lines away, and
   reads as if only older output were gone.
-
-- [`cursor-invisible-on-light-background.md`](cursor-invisible-on-light-background.md) — The terminal cursor is always
-  white, so in a program that paints a light background a bar, underline or unfocused cursor cannot be seen, and the
-  user cannot tell where typing will land.
-
-- [`stall-notice-blames-terminal.md`](stall-notice-blames-terminal.md) — When Farhelm's own view falls too far behind,
-  the red line says `Detached: terminal stopped consuming output (stalled)`. It reads as a hung agent and never says
-  that the session is still running.
-
-- [`loading-history-joined-without-gap.md`](loading-history-joined-without-gap.md) — After a resize on a slow
-  connection, or a first load that was cut off, scrolling up shows output from hours ago joined to the current screen.
-  The lines between are missing, and nothing says they are loading.
 
 - [`shell-tab-waits-after-host-recovers.md`](shell-tab-waits-after-host-recovers.md) — If a shell tab is opened while
   Farhelm on the host is still taking its terminal back, it stops with a message that Farhelm keeps trying, but stays
   dead until the user presses Reconnect.
 
-- [`terminal-history-has-no-search.md`](terminal-history-has-no-search.md) — A terminal keeps at least 10,000 lines, but
-  there is no way to search them. The usual Find shortcut does nothing, so finding an earlier error means scrolling and
-  reading.
-
-- [`signal-exit-line-unexplained.md`](signal-exit-line-unexplained.md) — After Stop, or when the system kills an agent
-  for memory, the terminal says only `Process ended by signal 15` or `9`. It never says that the user stopped it or what
-  the number means.
-
 - [`ended-terminal-swallows-typing.md`](ended-terminal-swallows-typing.md) — In a terminal whose agent has exited, the
   cursor still looks focused, but keys and pastes vanish without a word, and nothing in the terminal says that Restart
   continues the session.
 
-- [`prompt-icons-cut-off.md`](prompt-icons-cut-off.md) — Folder, home, clock and git icons in shell prompts and file
-  listings lose up to two fifths of their width in Farhelm, because its font draws them wider than one cell and the
-  terminal clips them.
-
-- [`reconnect-press-shows-no-progress.md`](reconnect-press-shows-no-progress.md) — Pressing Reconnect on a detached
-  terminal removes the red notice at once. The old screen then looks connected, but everything typed is dropped until
-  the reattach finishes, and nothing says it is still connecting.
-
 - [`reconnecting-screen-cannot-be-read.md`](reconnecting-screen-cannot-be-read.md) — When a host is unreachable, the app
   still holds the session's screen and scrollback, but it darkens them almost to black and blocks scrolling, selecting
   and copying, so the agent's last answer cannot be reread or saved.
-
-- [`thin-bars-vanish-small-text.md`](thin-bars-vanish-small-text.md) — On a non-Retina monitor with terminal text at 12
-  points or smaller, one-eighth-wide block characters are not drawn in some columns, so thin borders and meters show
-  gaps.
-
-- [`bright-black-text-low-contrast.md`](bright-black-text-low-contrast.md) — Text that programs print in ANSI bright
-  black, such as shell suggestions and comments, is gray on dark gray at about 2.4 to 1 in every terminal, and no
-  setting changes the colors or raises the contrast.
 
 - [`steady-block-cursor-blinks.md`](steady-block-cursor-blinks.md) — A user whose editor or shell asks for a steady
   block cursor still sees it blink in Farhelm, and no setting stops it apart from reduced motion.
@@ -5193,10 +3235,6 @@ consequences.
 - [`combined-emoji-split-in-terminal.md`](combined-emoji-split-in-terminal.md) — In a terminal, a thumbs-up with a skin
   tone, a woman technologist or a flag shows as its separate parts. Joined and skin-tone emoji take four or more
   columns, so programs that count two draw the rest of the row out of line.
-
-- [`linux-terminal-lacks-copy-key.md`](linux-terminal-lacks-copy-key.md) — On Linux, Ctrl+Shift+C over selected terminal
-  text does nothing, so text whose automatic copy was since replaced cannot be copied again by key, though the same key
-  copies in a directly integrated agent (`actions.rs:1382`).
 
 - [`mac-held-capital-does-not-repeat.md`](mac-held-capital-does-not-repeat.md) — On a Mac, holding j in vim repeats, but
   a held Shift+J or any held Russian letter goes to the macOS accent feature and likely types once
@@ -5218,24 +3256,9 @@ consequences.
   use the mouse, every drag, even one that moves a split, raises a copy notice that covers text for 30 seconds, ignores
   typing, can't be turned off, and may be false.
 
-- [`bracketed-file-paths-never-link.md`](bracketed-file-paths-never-link.md) — Printed paths containing brackets or
-  parentheses, such as app/[id]/page.tsx in web projects or report(1).pdf, are split at them, so the file never becomes
-  a link and nothing says why.
-
-- [`path-touching-text-never-links.md`](path-touching-text-never-links.md) — A printed path that touches an option name,
-  a table border or a diff's a/ or b/ prefix is looked up with that text included, so it silently never becomes a link.
-
-- [`path-with-line-range-never-links.md`](path-with-line-range-never-links.md) — Agents' file references with a line
-  range (src/main.rs:12-20) or a GitHub-style suffix (#L12) never become links, although src/main.rs:12 does, and
-  nothing says why.
-
 - [`shell-cd-links-wrong-file.md`](shell-cd-links-wrong-file.md) — In a shell tab after cd, relative file names are
   looked up in the session's starting folder, so hovering does nothing or a click downloads a different file with the
   same name.
-
-- [`terminal-link-address-cannot-be-copied.md`](terminal-link-address-cannot-be-copied.md) — When a terminal hyperlink
-  shows a word such as docs or #123, its real address appears only in a hover that can't be selected, so the user must
-  open the link to copy it.
 
 - [`shift-click-range-select-fails.md`](shift-click-range-select-fails.md) — Clicking at the start of a long stretch and
   Shift-clicking at its end selects nothing in a terminal, and Shift-clicking above a selection replaces it with only
@@ -5245,47 +3268,16 @@ consequences.
   places, so when a full-screen program redraws them the highlight sits on other text, and pressing Cmd+C replaces the
   correct copy with it.
 
-- [`double-click-word-takes-punctuation.md`](double-click-word-takes-punctuation.md) — Double-clicking a name in a
-  terminal also copies a full stop, colon, semicolon or table border that follows it, so a pasted branch or file name
-  fails.
-
 - [`file-scheme-hyperlinks-are-dead.md`](file-scheme-hyperlinks-are-dead.md) — File names that a tool marks as file://
   hyperlinks, as ls --hyperlink does, can't be hovered or downloaded and nothing says why, although the same name
   printed plainly can.
-
-- [`selection-invisible-on-light-background.md`](selection-invisible-on-light-background.md) — Selecting text on a white
-  or reversed background, such as a pager's status line, shows no highlight, so the user can't see what they selected
-  and copied.
-
-- [`web-link-open-failure-is-silent.md`](web-link-open-failure-is-silent.md) — If the desktop has no working browser
-  association, clicking a web link in a terminal does nothing and says nothing, although it is underlined and shows a
-  hand.
-
-- [`terminal-lacks-middle-and-right-click.md`](terminal-lacks-middle-and-right-click.md) — In a terminal, right-click
-  offers no Copy or Paste menu, and on Linux middle-click pastes nothing and a selection doesn't fill the buffer other
-  apps middle-click from.
-
-- [`wheel-crawls-in-pagers.md`](wheel-crawls-in-pagers.md) — In full-screen programs without mouse support, such as
-  less, man and git log, each wheel event moves one line however far it scrolled, so getting through a long page takes
-  far too many turns.
-
-- [`new-terminal-wait-unexplained.md`](new-terminal-wait-unexplained.md) — New terminal turns grey while anything on the
-  session is pending, its help still says it opens a tab, and a tab that takes up to 20 seconds to open shows no
-  progress.
 
 - [`late-new-terminal-result-not-shown.md`](late-new-terminal-result-not-shown.md) — When a terminal tab takes over 20
   seconds to open, the red "still being carried out" line stays after the tab appears unshown, and a late failure goes
   only to a log.
 
-- [`failed-tab-close-names-internal-id.md`](failed-tab-close-names-internal-id.md) — When a terminal tab cannot be
-  closed, by its button or by Stop, the message names it by an internal ID instead of Terminal 2, gives no next step,
-  and stays with no way to dismiss it.
-
 - [`tab-past-limit-opens-unviewable.md`](tab-past-limit-opens-unviewable.md) — The 33rd shell tab of a session opens but
   cannot be viewed, the notice's advice to close one tab can be untrue, and the tab shortcuts do nothing from there.
-
-- [`failed-new-terminal-message-unclear.md`](failed-new-terminal-message-unclear.md) — A failed New terminal quotes the
-  session's internal ID, repeats itself, speaks of an "agent terminal host" and often gives no next step.
 
 - [`slow-failing-shell-tab-vanishes.md`](slow-failing-shell-tab-vanishes.md) — If the user's shell startup files fail
   later than 250 ms after a tab opens, the tab appears and vanishes with no message, on every try.
@@ -5297,13 +3289,6 @@ consequences.
 - [`shell-tab-band-misdescribes-lost-terminal.md`](shell-tab-band-misdescribes-lost-terminal.md) — The red band on a
   shell tab Farhelm cannot reach calls its helper process a "host", the word for a machine, and names restarting the
   supervisor as the remedy even where that changes nothing.
-
-- [`tunnel-list-cannot-open-or-copy.md`](tunnel-list-cannot-open-or-copy.md) — The list of a session's open tunnels
-  offers only Close, so a user who closed the browser tab must find the printed link again or type the address by hand.
-
-- [`tunnel-carries-one-port-unsaid.md`](tunnel-carries-one-port-unsaid.md) — A remote web app opened through a tunnel
-  appears, but calls to its API on another localhost port, or to its original address, reach the user's own Mac and fail
-  with no explanation.
 
 - [`tunnel-drops-localhost-site-name.md`](tunnel-drops-localhost-site-name.md) — Opening a named localhost link such as
   shop.localhost:3000 through a tunnel uses plain 127.0.0.1, so a server that picks the site by name serves the wrong
@@ -5317,14 +3302,6 @@ consequences.
   localhost link again while the first click is still opening shows a red 'Another tunnel action is already in progress'
   that stays after the page opens.
 
-- [`failed-tunnel-open-names-no-link.md`](failed-tunnel-open-names-no-link.md) — When a remote localhost link cannot be
-  opened through a tunnel, the red message gives only a reason such as 'the helm is shutting down' and names neither the
-  link nor what failed.
-
-- [`tunnel-retry-seconds-never-count-down.md`](tunnel-retry-seconds-never-count-down.md) — Hosts says 'Tunnels failed
-  (retrying in 30s)' and the number stays the same until the next failure, so a user who fixed the cause cannot tell
-  when Farhelm tries again.
-
 - [`host-settings-hides-tunnel-failure.md`](host-settings-hides-tunnel-failure.md) — The page where tunnels are edited
   says only to check Hosts for their status, and its header shows a green Connected while the same host is amber with
   failed tunnels everywhere else.
@@ -5332,17 +3309,6 @@ consequences.
 - [`local-links-switch-bypasses-tunnel.md`](local-links-switch-bypasses-tunnel.md) — Once local-network links from a
   remote host open without asking, an agent's localhost link opens the user's own Mac, the tunnel offer that would have
   worked is gone, and nothing says so.
-
-- [`tunnel-save-error-names-no-row.md`](tunnel-save-error-names-no-row.md) — With several tunnels, one empty or mistyped
-  port makes Save answer only 'Tunnel ports must be from 1 to 65535', with no row or field named or marked, even when
-  the box is just empty.
-
-- [`tunnel-limit-greys-add-button.md`](tunnel-limit-greys-add-button.md) — In a host's settings the Add tunnel button is
-  disabled after 32 tunnels, and neither the page nor the button's help says that there is a limit.
-
-- [`tunnel-row-boxes-lose-their-labels.md`](tunnel-row-boxes-lose-their-labels.md) — A tunnel row's three boxes are
-  named only by grey hints that vanish once filled, and 'Host' in Host settings means a machine on the user's side, so
-  '8080 → localhost : 3000' is easily misread.
 
 - [`low-tunnel-port-never-works.md`](low-tunnel-port-never-works.md) — Farhelm accepts port 80 or 443 as a tunnel's port
   on a host, where an ordinary account normally may not open it, then retries forever with only 'Permission denied' as
