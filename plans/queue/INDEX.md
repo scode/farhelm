@@ -14,7 +14,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight aa3cb9] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
 - [in-flight 654f2a] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
 - [complete] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
-- [complete] `tab-job-lifetime.md` — Explain what happens to jobs when a shell exits.
+- [landing 641b7b] `tab-job-lifetime.md` — Explain what happens to jobs when a shell exits.
 - [pending] `shared-job-lifetime.md` — Explain when closing a session can end shared programs. (after `tab-job-lifetime.md`)
 - [pending] `recover-waiting.md` — Recover waiting messages after a host reboot.
 - [pending] `confirm-batch-replace.md` — Name sessions that Restart/Replace will replace. (after `restart-jobs.md`)
