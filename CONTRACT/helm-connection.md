@@ -333,6 +333,7 @@ test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::page_keys_scroll_the_glob
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_that_takes_focus_scrolls_its_row_into_view,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::enter_reveals_a_yolo_answer_after_the_listing_changed,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::enter_reveals_a_yolo_answer_below_a_row_still_in_view,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::update_and_rerun_start_nothing_once_the_host_is_at_another_address,
 review
 
 ### R-5NHH8: Sub-second early input

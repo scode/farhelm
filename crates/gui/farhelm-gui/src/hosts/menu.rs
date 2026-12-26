@@ -7,8 +7,14 @@
 //! [`Role::Menu`] of their own, each an icon, a label and a description line, walked with Up and Down.
 //!
 //! [`offers::current_menu_offers`] reads the pushed host, its retained run, and the operation store while this menu
-//! draws, so an open menu follows the host. It
-//! draws Retry first, which tries the host's connection again now, then Adopt for a mismatched identity, naming the
+//! draws, so whether each command can act follows the host while the menu is open. Which commands it holds does not:
+//! a draw that would show others closes the menu instead ([`HostMenu::unchanged`]; R-2805S), as a session row's menu
+//! does, since a setup that ends under the user's pointer would otherwise put Uninstall where Settings was. The header
+//! keeps the words it opened with for the same reason, as they wrap and could push every command down. A host whose
+//! address changes meanwhile is therefore still named by the old one, so Update and Re-run, which would go to the new
+//! address without a question, then start nothing and say so in Hosts ([`HostMenu::address`]).
+//!
+//! The menu draws Retry first, which tries the host's connection again now, then Adopt for a mismatched identity, naming the
 //! identity it accepts as the host reported it when the menu opened, which is the one the click sends
 //! ([`super::remedies`]), and which on a host whose machine's deletion failed deletes it again; then Re-run on an SSH
 //! host or a Tensorlake sandbox whose setup failed, which runs it again ([`super::setup::rerun`]), and on a host whose
@@ -39,15 +45,15 @@ use farhelm_proto::ui_channel::HostView;
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, div, px,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::identity::{phase, row_name};
+use super::identity::{display_name, phase, row_name};
 use super::offers::{self, HostKind, Lifecycle, Offers, Rerun, Update};
 use crate::actions::THIS_PLATFORM;
 use crate::assets::Icon;
 use crate::components::{
-    HoverHelp, IconButton, MenuHeader, MenuItem, MenuStart, Role, Tier, menu_separator,
+    HoverHelp, IconButton, MenuFace, MenuHeader, MenuItem, MenuStart, Role, Tier, menu_separator,
     toggle_arrow_keys,
 };
 use crate::environment_ui::ProviderUi;
@@ -84,6 +90,11 @@ const PANEL_WIDTH: f32 = 246.;
 
 /// The toggle's hover help, the old toggle's words.
 const TOGGLE_HELP: &str = "Host actions: settings, update, retry, remove and more";
+
+/// Why Update and Re-run start nothing once the host is at another address than the menu names ([`still_at`]), after
+/// the command and the host's name.
+const ADDRESS_CHANGED: &str = "didn't start because its address changed while the menu was open. \
+    Open the menu again to use the new address.";
 
 /// The toggle's right margin (`.host-row-menu`), which with the row's gap before it is the row's trailing gutter.
 const TOGGLE_MARGIN: f32 = 2.;
@@ -213,8 +224,13 @@ pub fn open_menu(
         .find(|(_, acts)| *acts)
         .or(walk.first())
         .map_or_else(|| settings_focus.clone(), |(focus, _)| (*focus).clone());
+    let name = row_name(&view);
     let menu = cx.new(|_| HostMenu {
         host,
+        header: header(&view, &name),
+        address: named_address(&view).map(str::to_owned),
+        name,
+        drawn: None,
         opener: opener.clone(),
         retry_focus,
         adopt_focus,
@@ -271,10 +287,24 @@ fn actions_label(name: &HostSentence) -> String {
     MenuHeader::clamp_sentence("Host actions for ", name.clone())
 }
 
-/// The open menu of one host: drawn from the store while it is open, so its header and its commands follow the host,
-/// except the identity Adopt names, which the menu froze when it opened ([`HostMenu::adopt_identity`]).
+/// The open menu of one host: drawn from the store while it is open, so whether its commands can act follows the host.
+/// It closes once its commands would be others ([`HostMenu::unchanged`]). What it says about the host is frozen from the
+/// opening: the header, and the identity Adopt names ([`HostMenu::adopt_identity`]).
 pub(crate) struct HostMenu {
     host: i64,
+    /// The host's name as the menu opened, in the menu's accessible name.
+    name: HostSentence,
+    /// The header as the menu opened. A new build or a lost connection could otherwise wrap it to another number of
+    /// lines and move every command (R-2805S).
+    header: MenuHeader,
+    /// The address the header names the host by ([`named_address`]). Update and Re-run act on a machine without showing
+    /// it first, so once the host is at another address than the one the user was shown they start nothing (R-G9KB0)
+    /// and say so ([`still_at`]). An address the user saved can land while the menu is open, because it may have waited
+    /// for an install or update on the host (R-F39XV).
+    address: Option<String>,
+    /// The commands as first drawn, the destructive ones in a group of their own, or `None` before that: what the user
+    /// opened the menu on.
+    drawn: Option<[Vec<MenuFace>; 2]>,
     /// The control the menu was opened from, which the settings dialog names as its opener: closing it returns focus
     /// there only if it held focus as the menu opened (R-DK175).
     opener: FocusHandle,
@@ -313,6 +343,35 @@ pub(crate) struct HostMenu {
     layer: Option<LayerId>,
 }
 
+impl HostMenu {
+    /// Whether `groups`, the commands about to be drawn, are the ones this menu already shows. When they are not, this
+    /// closes the menu, and the caller draws nothing, so that a press aimed at a command the user saw never lands on the
+    /// one that took its place (R-2805S). It is the host menu's half of what a session row's menu does
+    /// (`session_list::menu`'s `RowMenu::unchanged`).
+    ///
+    /// The close waits until the frame is done, since a layer cannot be closed while the window draws. The empty frame
+    /// covers the time until then: it has no commands, so none of their handlers needs a check of its own. The action
+    /// frames are cleared because nothing draws what they hold any more.
+    fn unchanged(
+        &mut self,
+        groups: &[Vec<MenuItem>; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let faces = groups
+            .each_ref()
+            .map(|group| group.iter().map(MenuItem::face).collect::<Vec<_>>());
+        if *self.drawn.get_or_insert_with(|| faces.clone()) == faces {
+            return true;
+        }
+        self.rerun_frame.clear();
+        self.remove_frame.clear();
+        let menu = cx.weak_entity();
+        window.defer(cx, move |window, cx| close(&menu, window, cx));
+        false
+    }
+}
+
 impl Render for HostMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = layers::panel(cx)
@@ -326,7 +385,6 @@ impl Render for HostMenu {
             self.remove_frame.clear();
             return panel;
         };
-        let name = row_name(&view);
         // Retry, first in the old order, in every phase but an environment's deletion.
         let retry = offered.retry.map(|enabled| {
             let (menu, host) = (cx.weak_entity(), self.host);
@@ -431,7 +489,7 @@ impl Render for HostMenu {
                 })
             });
         let rerun = rerun(&view, &offered).map(|(which, enabled)| {
-            let (menu, host) = (cx.weak_entity(), self.host);
+            let (menu, host, address) = (cx.weak_entity(), self.host, self.address.clone());
             // Only ordinary setup uses the general preference. The provider
             // owns both the pre-probe disclosure and the skip decision.
             let (asks, note) = match which {
@@ -484,6 +542,9 @@ impl Render for HostMenu {
                     // setup confirmation and an Update's refusal open only through it.
                     let mark = Mark::take(cx);
                     close(&menu, window, cx);
+                    if !still_at(host, address.as_deref(), "Re-run", cx) {
+                        return;
+                    }
                     match which {
                         Rerun::Setup => super::setup::rerun(drawn, *asks, mark, window, cx),
                         Rerun::Update => super::update::rerun(host, mark, window, cx),
@@ -494,7 +555,7 @@ impl Render for HostMenu {
             self.rerun_frame.clear();
         }
         let update = offered.update.map(|offered| {
-            let (menu, host) = (cx.weak_entity(), self.host);
+            let (menu, host, address) = (cx.weak_entity(), self.host, self.address.clone());
             MenuItem::new(
                 "host-menu-update",
                 Icon::Update,
@@ -513,7 +574,9 @@ impl Render for HostMenu {
                         // refuses an Update of a host whose run started meanwhile.
                         let mark = Mark::take(cx);
                         close(&menu, window, cx);
-                        super::update::start(host, mark, window, cx);
+                        if still_at(host, address.as_deref(), "Update", cx) {
+                            super::update::start(host, mark, window, cx);
+                        }
                     }
                     // The app's own check: its progress and outcome show beside the version readout, so the menu only
                     // closes. The updater runs one check at a time, so a press during one joins it.
@@ -625,29 +688,36 @@ impl Render for HostMenu {
                 super::uninstall::start(host, mark, window, cx);
             })
         });
-        let destructive: Vec<AnyElement> = uninstall
-            .map(IntoElement::into_any_element)
+        let groups: [Vec<MenuItem>; 2] = [
+            [
+                retry,
+                lifecycle,
+                adopt,
+                take_over,
+                rerun,
+                update,
+                Some(settings),
+            ]
             .into_iter()
-            .chain(remove.map(IntoElement::into_any_element))
-            .chain(delete.map(IntoElement::into_any_element))
-            .collect();
-        let removal = (!destructive.is_empty())
-            .then(|| std::iter::once(menu_separator(cx).into_any_element()).chain(destructive));
-        panel.child(header(&view, &name)).child(
+            .flatten()
+            .collect(),
+            [uninstall, remove, delete].into_iter().flatten().collect(),
+        ];
+        if !self.unchanged(&groups, window, cx) {
+            return panel;
+        }
+        let [commands, destructive] = groups;
+        panel.child(self.header.clone()).child(
             div()
                 .id("host-menu-items")
                 .role(Role::Menu)
-                .aria_label(actions_label(&name))
+                .aria_label(actions_label(&self.name))
                 .flex()
                 .flex_col()
-                .children(retry)
-                .children(lifecycle)
-                .children(adopt)
-                .children(take_over)
-                .children(rerun)
-                .children(update)
-                .child(settings)
-                .children(removal.into_iter().flatten()),
+                .children(commands)
+                .when(!destructive.is_empty(), |items| {
+                    items.child(menu_separator(cx)).children(destructive)
+                }),
         )
     }
 }
@@ -658,6 +728,32 @@ fn close(menu: &WeakEntity<HostMenu>, window: &mut Window, cx: &mut App) {
     if let Some(layer) = layer {
         layers::close(layer, window, cx);
     }
+}
+
+/// The address `view`'s header names it by: an SSH host's destination. `None` for a host the header names otherwise,
+/// an environment by its own name or the helm's own machine, whose destination the user is never shown there.
+fn named_address(view: &HostView) -> Option<&str> {
+    let environment = view.environment.is_some() || HostKind::of(view).provider().is_some();
+    view.destination.as_deref().filter(|_| !environment)
+}
+
+/// Whether host `host` is still at `address`, the one the menu names it by ([`HostMenu::address`]), so that `command`,
+/// pressed in that menu, may start. When it is not, the Hosts panel's line says that the command didn't start and why:
+/// the menu has closed as it does for one that did, so silence would look like success (R-0GZCQ). A host no longer
+/// listed gets no line, since there is nothing left to press again on.
+fn still_at(host: i64, address: Option<&str>, command: &str, cx: &mut App) -> bool {
+    let Some(view) = super::listed(host, cx) else {
+        return false;
+    };
+    if named_address(&view) == address {
+        return true;
+    }
+    let line = HostSentence::new("hosts-address-changed")
+        .text(format!("{command} "))
+        .host(&display_name(&view))
+        .text(format!(": {ADDRESS_CHANGED}"));
+    super::setup::not_started(line, cx);
+    false
 }
 
 /// The title matches the row. Under it, identify an environment by its exact resource name, even when the row
@@ -675,8 +771,8 @@ fn header(view: &HostView, name: &HostSentence) -> MenuHeader {
     } else if HostKind::of(view).provider().is_some() {
         // The manager can still list an environment after its binding has left the registry.
         summary.mono(&HostText::from_host(view.name.as_str()))
-    } else if let Some(destination) = &view.destination {
-        summary.mono(&HostText::from_host(destination.as_str()))
+    } else if let Some(address) = named_address(view) {
+        summary.mono(&HostText::from_host(address))
     } else {
         summary.text("Local host")
     };

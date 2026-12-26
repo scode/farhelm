@@ -2777,26 +2777,6 @@
   does. About 45 lines, tests included.
 - Execution: planned in `plans/queue/host-setup-questions-hold.md`
 
-## host-menu-items-move-under-click.md
-
-- Outcome: `fix spec+code`
-- Assessment: While a machine's menu is open, items can appear or vanish as background work starts or ends. The items
-  below shift, so a click can land on a different command than the one you aimed at. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/menu.rs re-reads the current
-  commands on every draw, and hosts/offers.rs around :590-650 drops and restores Update and Re-run as runs start and
-  end. Re-run and Remove check that they act on what was shown; Update does not. The queued plan
-  menus-act-on-what-you-chose.md covers only the sidebar's session and group menus. Not verified: Not run; no
-  misdirected click was observed. Bucket: `other`. Arguably high: a click can land on another command, though removal
-  still asks for confirmation.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix spec+code`.
-  Rules to change: R-2805S.
-- Completion criteria: Close the host menu when its items change, as the queued plan will do for session menus, and
-  widen the rule's exception to it. Alternative: freeze the items while the menu is open. About 70 lines, tests
-  included. The rule states the behavior.
-- Execution: planned in `plans/queue/host-setup-questions-hold.md`
-
 ## always-update-rule-describes-missing-save.md
 
 - Outcome: `fix spec`
