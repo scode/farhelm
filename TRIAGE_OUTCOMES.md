@@ -1,17 +1,5 @@
 # Triage outcomes
 
-## unticked-approvals-follow-last-mode.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by code inspection. The help leaves the effect of omitting the mode unclear. The visible form
-  retains its selection. A quick launch can inherit the last mode, which is a separate bug. No live reproduction.
-- Decision: On 2026-12-26, “Should Farhelm make these three small changes to settings?” settled 3 items. The maintainer
-  chose “Make all three — Explain Always allow and the template checkbox, and keep explanatory paragraphs from changing
-  settings. Small to medium changes.” Explain what leaving Approvals unchecked means when saving a template.
-- Completion criteria: Say that the template leaves Guarded or YOLO unspecified. Applying it in New keeps the visible
-  choice. Launching by name uses the intrinsic default for omitted settings. Keep the checkbox behavior.
-- Execution: planned in `plans/queue/template-mode-help.md`
-
 ## tab-end-kills-users-tmux-server.md
 
 - Outcome: `fix spec+code`

@@ -84377,3 +84377,16 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   where the shown choice still applies. Test with the separate host question disabled.
 - Execution: change `lvwwtusslwxmkokzzkyztswyurpmroyn`, bookmark `plan/visible-yolo/01-outcome`,
   [#6923](https://github.com/scode/farhelm/pull/6923/changes)
+
+## unticked-approvals-follow-last-mode.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed by code inspection. The help leaves the effect of omitting the mode unclear. The visible form
+  retains its selection. A quick launch can inherit the last mode, which is a separate bug. No live reproduction.
+- Decision: On 2026-12-26, “Should Farhelm make these three small changes to settings?” settled 3 items. The maintainer
+  chose “Make all three — Explain Always allow and the template checkbox, and keep explanatory paragraphs from changing
+  settings. Small to medium changes.” Explain what leaving Approvals unchecked means when saving a template.
+- Completion criteria: Say that the template leaves Guarded or YOLO unspecified. Applying it in New keeps the visible
+  choice. Launching by name uses the intrinsic default for omitted settings. Keep the checkbox behavior.
+- Execution: change `vpxvkqqmspzzqtzmllrrmvuvuwoptrlv`, bookmark `plan/template-mode-help/01-outcome`
+  [#6927](https://github.com/scode/farhelm/pull/6927/changes).

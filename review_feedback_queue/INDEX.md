@@ -53,10 +53,6 @@ consequences.
   cannot start (not installed, failed clone, broken shell startup), the initial prompt the user typed is gone: no agent
   got it, the failed session does not show it, and Replace and Clone come up without it.
 
-- [`unticked-approvals-follow-last-mode.md`](unticked-approvals-follow-last-mode.md) — Save as template lists
-  'Approvals: Guarded' unticked and doesn't say that launches will then use the mode last chosen in New, which can later
-  be YOLO (`templates/save.rs:143`).
-
 - [`restart-replace-discards-sessions-unasked.md`](restart-replace-discards-sessions-unasked.md) — One click on
   Restart/Replace deletes every marked session that can't resume and starts an empty one in its place. Unless one of
   them has an open terminal tab, nothing asks or says which ones, though a single session's Replace asks first.

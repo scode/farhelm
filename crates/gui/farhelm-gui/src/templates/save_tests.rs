@@ -1751,6 +1751,30 @@ fn the_panel_says_why_a_place_is_left_out(cx: &mut TestAppContext) {
     assert_eq!((body.get("host"), body.get("target")), (None, None));
 }
 
+/// A remembered YOLO looks like a value to save even while unchecked. Explain the two launch paths
+/// before the user decides, and verify that checking the box actually pins that mode.
+#[gpui::test]
+fn approvals_explains_the_omission_and_saves_the_mode_on_request(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
+    click(cx, "launcher-save-template");
+    assert!(painted(cx).contains("Unchecked leaves the mode unspecified."));
+    let checkbox = test_support::center(cx, "save-template-field-permissions");
+    cx.simulate_mouse_move(checkbox, None, gpui::Modifiers::none());
+    test_support::advance(cx, crate::layers::HOVER_DELAY);
+    let help = cx.update(|window, cx| crate::layers::shown_tooltip(window, cx));
+    let text = help.expect("Approvals hover help").text.to_string();
+    assert!(text.contains("doesn't set an approval mode (such as Guarded or YOLO)"));
+    assert!(text.contains("session launcher keeps the mode shown"));
+    assert!(text.contains("by name or shortcut uses the agent's default"));
+    // Waiting for the tooltip also lets New check the folder. Count the save separately.
+    for request in helm.commands() {
+        assert_eq!(request.path, "/api/browse-directory");
+    }
+    click(cx, "save-template-field-permissions");
+    let (_, body) = save_as(&mut helm, "explicit", cx);
+    assert_eq!(body["permissions"], "yolo");
+}
+
 /// The panel's own controls decide what is saved: R-0ZDVS, "A saved template contains exactly the checked fields",
 /// and the session-name row "offers base or fixed name" (R-XHRZ4). Specified: with Codex and a typed name, unchecking
 /// Agent type and choosing Fixed name saves the launch kind and the name as fixed, without the agent type.

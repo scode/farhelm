@@ -55,6 +55,12 @@ const PAD: f32 = 12.;
 /// `.templates-hint` and the panel's small lines: 12-pixel text at a 1.5 line height.
 const SMALL_LINE_HEIGHT: f32 = 18.;
 
+/// Only the agent row stores a mode. The command row also says “Approvals” but describes the command itself.
+const APPROVALS_HELP: &str = "Check to save this mode. If unchecked, the template doesn't set an approval mode \
+    (such as Guarded or YOLO). Applying it in the session launcher keeps the mode shown unless switching agents \
+    resets it. Launching this template alone by name or shortcut uses the agent's default (Guarded if available, \
+    otherwise YOLO).";
+
 /// What the panel calls when the user is done with it without saving (its Cancel).
 pub(crate) type OnCancel = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -312,7 +318,11 @@ impl SavePanel {
         let checkbox = Checkbox::new(
             SharedString::from(format!("save-template-field-{}", field.key())),
             format!("{label}:"),
-            HoverHelp::tooltip(format!("Keep this {kept} in the template")),
+            if field == Field::Permissions {
+                HoverHelp::tooltip(APPROVALS_HELP)
+            } else {
+                HoverHelp::tooltip(format!("Keep this {kept} in the template"))
+            },
             Role::CheckBox,
         )
         .checked(self.checked.contains(&field))
@@ -380,12 +390,22 @@ impl SavePanel {
                     .children(value),
             )
             .children(kind.map(|kind| div().flex_none().child(kind)))
+            // Keep the hint beside the value so it doesn't push Save below the fold. The checkbox
+            // explains both launch paths on hover and to screen readers.
+            .children((field == Field::Permissions).then(|| {
+                small_line(
+                    "save-template-approvals-hint",
+                    "Unchecked leaves the mode unspecified.".into(),
+                    palette.fg_1,
+                    Role::Label,
+                )
+            }))
             .into_any_element()
     }
 }
 
-/// The name hint and omission reason stay fixed while the panel is open, so a label suffices. The folder
-/// warning can appear on a tick and needs a status announcement.
+/// The hints and omission reason stay fixed while the panel is open, so a label suffices.
+/// The folder warning can appear on a tick and needs a status announcement.
 fn small_line(
     id: &'static str,
     text: SharedString,
