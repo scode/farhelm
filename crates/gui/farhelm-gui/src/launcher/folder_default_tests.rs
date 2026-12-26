@@ -167,6 +167,50 @@ fn new_waits_for_the_hosts_last_folder_and_starts_there(cx: &mut TestAppContext)
     );
 }
 
+/// The folder arriving must not move the caret of a user who is editing the model beside it (R-RBT5F). The same resync
+/// that writes the folder also visits the model field, and used to select its text, so the next key replaced the id.
+/// Specified: `gpt-5` applied under Codex and the caret moved to before its last character; the host's history settles
+/// the folder; an `x` typed then goes in at the caret.
+#[gpui::test]
+fn the_folder_arriving_keeps_the_caret_in_the_model_field(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_without_a_session(cx);
+    let (history, others): (Vec<_>, Vec<_>) = sent(&mut helm, cx)
+        .into_iter()
+        .partition(|command| command.path.starts_with("/api/launch-history"));
+    assert!(
+        !history.is_empty(),
+        "the premise: the history was asked for"
+    );
+    for command in others {
+        helm.reply(command.id, 200, None);
+    }
+    settle(cx);
+    test_support::click(cx, "launcher-harness-Codex");
+    super::view_tests::click_in_body(cx, "launcher-model");
+    cx.simulate_input("gpt-5");
+    settle(cx);
+    // Enter leaves the id selected, and an arrow alone would only collapse that selection.
+    test_support::keys(cx, "enter end left");
+    assert_eq!(
+        draft(cx).agent.model.as_deref(),
+        Some("gpt-5"),
+        "the premise"
+    );
+    assert_eq!(
+        draft(cx).folder_default,
+        FolderDefault::Pending,
+        "the premise"
+    );
+    for command in history {
+        helm.reply(command.id, 200, Some(remote_history()));
+    }
+    settle(cx);
+    assert_eq!(draft(cx).folder.value(), "/srv/remote-work", "the premise");
+    cx.simulate_input("x");
+    settle(cx);
+    assert_eq!(super::view_tests::model_text(cx), "gpt-x5");
+}
+
 /// A host chosen after New settled makes the folder wait again for that host's own default, and its history settles it
 /// as the first host's did. Why: R-QNDMB, "Changing the host re-seeds a folder the user has not typed or picked" (old
 /// "the launcher's folder follows each host's last launch until the user types one", its host change).

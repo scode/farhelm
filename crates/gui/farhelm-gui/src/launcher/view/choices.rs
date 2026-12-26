@@ -125,12 +125,13 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.draft.agent.harness;
         let wrapper = self.remembered_wrapper(harness, None, cx);
         let edit = self
             .draft
             .choose_harness(harness, self.catalog.as_deref(), wrapper.as_deref());
         self.chose(edit, window, cx);
-        self.retry_typed_model(RetryAfter::UserAction, window, cx);
+        self.follow_agent_choice(before, RetryAfter::UserAction, window, cx);
         self.check_hook_question(window, cx);
     }
 

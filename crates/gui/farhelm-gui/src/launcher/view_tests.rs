@@ -2527,10 +2527,26 @@ fn model_field_open(
 }
 
 /// The text the model field shows.
-pub(super) fn model_text(cx: &mut VisualTestContext) -> String {
+pub(crate) fn model_text(cx: &mut VisualTestContext) -> String {
     read(cx, |launcher, _, cx| {
         launcher.model_input.text(cx).to_string()
     })
+}
+
+/// The words painted in the model field: its text, or its placeholder while it is empty.
+pub(crate) fn field_words(cx: &mut VisualTestContext) -> Vec<String> {
+    let nodes = crate::test_support::frame(cx);
+    let at = nodes
+        .iter()
+        .position(|node| node.element_id.as_deref() == Some("launcher-model"))
+        .expect("the model field is drawn");
+    let field = nodes[at].bounds;
+    // Nodes come in the order they are drawn, so those before the field are the page behind the dialog.
+    nodes[at..]
+        .iter()
+        .filter(|node| field.contains(&node.bounds.center()))
+        .flat_map(|node| crate::session_list::tests::painted(std::slice::from_ref(node)))
+        .collect()
 }
 
 /// Focusing the model field empties it and opens its list under it: the default, the chosen agent type's catalog
@@ -2625,7 +2641,7 @@ fn escape_closes_the_model_list_first(cx: &mut TestAppContext) {
         Some("gpt-5"),
         "the premise: gpt-5 is chosen"
     );
-    // The field kept focus after the pick, so typing, not a click, opens the list again, as in the old combobox.
+    // The field kept focus after the pick, so typing opens the list again; a click or an arrow would too (R-CE2QH).
     keys(cx, "x y z");
     assert!(
         has_node(cx, "launcher-model-list"),
@@ -3778,14 +3794,6 @@ fn the_model_error_lasts_until_a_pick_or_escape(cx: &mut TestAppContext) {
     assert_eq!(model_text(cx), "sonnet", "with the text it is about");
     keys(cx, "escape");
     assert!(!has_node(cx, "launcher-model-error"), "Escape clears it");
-    // Focused afresh, the field empties itself for typing.
-    keys(cx, "tab");
-    click_in_body(cx, "launcher-model");
-    assert_eq!(
-        model_text(cx),
-        "",
-        "the premise: the field is empty for typing"
-    );
     keys(cx, "s o n n e t enter");
     assert!(
         has_node(cx, "launcher-model-error"),

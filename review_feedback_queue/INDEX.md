@@ -1222,10 +1222,6 @@ consequences.
   subtracting JSON envelope headroom, so control-character-heavy events of those kinds exceed `MAX_EVENT_BYTES` and drop
   on checkpoint restore (reply text was fixed).
 
-- [`trailing-model-enter-empty-leaves-stale-row-error.md`](trailing-model-enter-empty-leaves-stale-row-error.md) —
-  Pressing Enter on an empty model field after #5504's stale-row refusal closes the list while leaving STALE_ROW stuck
-  under the field.
-
 - [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
   `DirectAgentView::settle_stale` names a take-back it can't settle by ID (earlier rows trimmed, or a prompt saved
   without an ID) in the open-run note even on a closed run, rather than as dropped, and `drop_unsendable` overwrites
@@ -1318,18 +1314,6 @@ consequences.
 - [`app-switch-wipes-typed-model.md`](app-switch-wipes-typed-model.md) — The launcher's model field treats window
   deactivation as leaving it (launcher/view/model_field.rs:143), so switching apps drops half-typed text and its refusal
   line, and shows a chosen model as blank.
-
-- [`model-list-does-not-reopen.md`](model-list-does-not-reopen.md) — The launcher's model list opens only on focus or
-  typing (launcher/view/model_field.rs:143), so after a pick or Escape a click, Down or Up in the still focused field
-  does nothing.
-
-- [`model-typing-joins-harness-default-label.md`](model-typing-joins-harness-default-label.md) — After Escape or an
-  Enter pick the model field keeps focus on its display text (launcher/view/model_field.rs:262), so typing 'opus' yields
-  'Harness defaultopus', which Enter stores as the model.
-
-- [`model-refusal-outlives-its-fix.md`](model-refusal-outlives-its-fix.md) — ModelField::error
-  (launcher/view/model_field.rs:73) is cleared only inside the field, so choosing the agent it names, a search pick, a
-  template or Reset leaves a false line, and Restart with stays refused.
 
 - [`launch-without-setup-does-nothing-silently.md`](launch-without-setup-does-nothing-silently.md) — continue_launch
   (launcher/view/hook_question.rs:373) clears the Restart setup question and sets no message when the draft can't

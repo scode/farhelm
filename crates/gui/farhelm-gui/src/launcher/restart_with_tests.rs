@@ -2135,6 +2135,55 @@ fn leaving_the_model_field_restarts_with_the_typed_model(cx: &mut TestAppContext
     assert_eq!(body["with"]["model"], json!("other"), "{body}");
 }
 
+/// Restart must not stay refused for a model the user has already settled another way. Either way of settling it here
+/// makes the draft the stored launch again, which by itself has nothing to restart with (R-RXD4A), so the reason has to
+/// become that one. Specified, for a, stored on gpt-5: `sonnet` typed and refused under Codex, then the search pick of
+/// gpt-5, or Reset choices, takes the message away; Restart then says that a setting has to change, and once the effort
+/// does it sends gpt-5.
+#[gpui::test]
+fn restart_goes_out_once_a_refused_model_is_settled_elsewhere(cx: &mut TestAppContext) {
+    for settled_by in ["search", "reset"] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("a"));
+        assert!(restart_with(cx, "a"));
+        super::view_tests::answer_catalog(&mut helm, cx, Some(super::view_tests::model_catalog()));
+        click_in_body(cx, "launcher-model");
+        cx.simulate_input("sonnet");
+        settle(cx);
+        keys(cx, "enter");
+        assert!(
+            has_node(cx, "launcher-model-error"),
+            "the premise: the text was refused"
+        );
+        if settled_by == "search" {
+            test_support::click(cx, "launcher-search-row");
+            cx.simulate_input("model:gpt-5");
+            settle(cx);
+            keys(cx, "enter");
+        } else {
+            test_support::click(cx, "launcher-reset");
+        }
+        assert!(!has_node(cx, "launcher-model-error"), "{settled_by}");
+        restarts(&mut helm, cx);
+        test_support::click(cx, "launcher-launch");
+        assert!(restarts(&mut helm, cx).is_empty(), "{settled_by}");
+        assert_eq!(
+            shown_refusal(cx).as_deref(),
+            Some("Restart error. Change a setting before restarting"),
+            "{settled_by}: the model is no longer what refuses it"
+        );
+        edit_draft(cx, |draft| draft.choose_effort(None));
+        let body = pressed(&mut helm, cx)
+            .body
+            .expect("a restart carries a body");
+        assert_eq!(
+            body["with"]["model"],
+            json!("gpt-5"),
+            "{settled_by}: {body}"
+        );
+    }
+}
+
 /// Restart with of a directly integrated agent's session holds the harness rather than offering chips, and the held
 /// harness is marked as prominently as a chip would be (R-X7A0R: Restart with badges "its held agent"): it carries the
 /// amber Experimental badge and is named with it, and the amber callout sits right under it, before the model field.

@@ -15,11 +15,15 @@ use serde_json::json;
 use super::draft::LaunchDraft;
 use super::launch_tests::creates;
 use super::view_tests::{
-    Field, answer_catalog, click_in_body, codex, draft, fixture_hosts, focused, has_node,
-    launch_help, launcher_on, model_catalog, model_text, name_of, shown_refusal,
+    Field, answer_catalog, click_in_body, codex, draft, field_words, fixture_hosts, focused,
+    has_node, launch_help, launcher_on, model_catalog, model_text, name_of, shown_refusal,
 };
 use crate::test_support::{self, keys, settle};
 
+/// The line under text that waited for the model list while the user stayed in the field.
+const LIST_ARRIVED: &str = "Model list loaded. Press Enter to apply what you typed.";
+/// The line under a highlighted row, or its filter, that left the list.
+const ROW_GONE: &str = "That option is no longer available. Pick another from the list.";
 /// What the launcher says when Launch is pressed over a model it could not apply.
 const CHOOSE_A_MODEL: &str = "Not launched. Choose a model before launching";
 /// The same while the text only waits for the model list.
@@ -28,6 +32,29 @@ const WAIT_FOR_MODELS: &str = "Not launched. Wait for the model list to load bef
 /// The line under the model field, if one is drawn.
 fn reason(cx: &mut VisualTestContext) -> Option<String> {
     name_of(cx, "launcher-model-error")
+}
+
+/// A point on the bare edge of the form beside the model field, where a press gives nothing focus.
+fn beside_the_field(cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    let body = test_support::bounds(cx, "launcher-body");
+    let field = test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("launcher-model"))
+        .expect("the model field is drawn")
+        .bounds;
+    let at = gpui::point(body.left() + gpui::px(3.), field.center().y);
+    assert!(
+        body.contains(&at) && !field.contains(&at),
+        "the premise: beside the field, in the form"
+    );
+    at
+}
+
+/// Click there.
+fn click_beside_the_field(cx: &mut VisualTestContext) {
+    let at = beside_the_field(cx);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    settle(cx);
 }
 
 /// New on host1 with no agent type chosen and the model catalog read.
@@ -297,7 +324,8 @@ fn clicking_back_to_refused_text_opens_its_list(cx: &mut TestAppContext) {
     assert_eq!(model_text(cx), "my-model");
     assert!(reason(cx).is_some());
     keys(cx, "escape");
-    assert_eq!(model_text(cx), "Harness default");
+    assert_eq!(model_text(cx), "");
+    assert_eq!(field_words(cx), ["Harness default"]);
     assert_eq!(reason(cx), None);
     assert!(has_node(cx, "launcher"), "the launcher is still open");
 }
@@ -335,11 +363,19 @@ fn the_model_list_arriving_leaves_the_command_tab_alone(cx: &mut TestAppContext)
 /// A family word names a model only once the list is read, and the user has already moved on by then. Specified, in New
 /// with Claude chosen and the read unanswered: `sonnet` typed and Launch clicked sends nothing, says to wait, and
 /// keeps the word with "Models are still loading."; the answer applies the word's model; a failed read says so under
-/// the field instead, and Launch asks for a model. The same under macOS's click rule, where the click on Launch leaves
-/// focus in the field.
+/// the field instead, and Launch asks for a model. Under macOS's click rule the click on Launch leaves focus in the
+/// field, so the answer changes only the reason (R-RBT5F), and a later click on Launch, or Enter, applies the word. That
+/// click must also launch: applying the word on the press answers the footer's refusal, and losing that line before the
+/// release would move the button from under the pointer.
 #[gpui::test]
 fn a_family_word_is_applied_when_the_model_list_arrives(cx: &mut TestAppContext) {
-    for (answered, macos) in [(true, false), (false, false), (true, true), (false, true)] {
+    for (answered, macos, applied_by) in [
+        (true, false, "the answer"),
+        (false, false, ""),
+        (true, true, "enter"),
+        (true, true, "launch"),
+        (false, true, ""),
+    ] {
         let mut window = cx.new_app();
         let (mut helm, cx) = launcher_on(&mut window, LaunchDraft::new(Some(1), "~".into(), None));
         if macos {
@@ -358,9 +394,19 @@ fn a_family_word_is_applied_when_the_model_list_arrives(cx: &mut TestAppContext)
                 .then(|| json!([{ "id": "claude-sonnet-9", "family": "sonnet", "harness": "claude", "efforts": [] }])),
         );
         if answered {
-            assert_eq!(draft(cx).agent.model.as_deref(), Some("claude-sonnet-9"));
-            assert_eq!(model_text(cx), "claude-sonnet-9");
-            assert_eq!(reason(cx), None);
+            if macos {
+                assert_eq!(model_text(cx), "sonnet", "no text changes under the caret");
+                assert_eq!(draft(cx).agent.model, None);
+                assert_eq!(reason(cx).as_deref(), Some(LIST_ARRIVED));
+            }
+            if applied_by == "enter" {
+                keys(cx, "enter");
+            }
+            if applied_by != "launch" {
+                assert_eq!(draft(cx).agent.model.as_deref(), Some("claude-sonnet-9"));
+                assert_eq!(model_text(cx), "claude-sonnet-9");
+                assert_eq!(reason(cx), None);
+            }
             test_support::click(cx, "launcher-launch");
             assert_eq!(
                 launched_model(&mut helm, cx).as_deref(),
@@ -411,37 +457,298 @@ fn a_model_discarded_with_escape_is_not_launched(cx: &mut TestAppContext) {
 
 /// After Escape or Enter the field shows the chosen model to a user who may well type again, and that text must not
 /// become part of the new one: a model named "Harness defaultopus" doesn't exist. Specified, in New under Codex:
-/// `first` typed, Escape, then `second` typed, with or without a click into the field before it, launches `second`;
-/// the same with Enter in place of Escape.
+/// `first` typed, Escape, then `second` typed, directly, after a click into the field, or after Home, launches `second`;
+/// the same with Enter in place of Escape, except that Home there is how the user edits the id in place.
 #[gpui::test]
 fn typing_again_replaces_the_model_shown(cx: &mut TestAppContext) {
     for ended_by in ["escape", "enter"] {
-        for click_first in [false, true] {
+        for first in ["", "click", "home"] {
             let mut window = cx.new_app();
             let (mut helm, cx) = new_form(&mut window);
             test_support::click(cx, "launcher-harness-Codex");
             type_model(cx, "first");
             keys(cx, ended_by);
-            assert!(
-                focused(cx, Field::Model) && !model_text(cx).is_empty(),
-                "the premise: the field shows a model and has focus"
-            );
-            if click_first {
-                click_in_body(cx, "launcher-model");
-                assert_eq!(model_text(cx), "", "a click empties the field");
-                assert!(has_node(cx, "launcher-model-list"), "and opens its list");
+            let shown = if ended_by == "enter" {
+                "first"
+            } else {
+                "Harness default"
+            };
+            assert!(focused(cx, Field::Model), "the premise: still in the field");
+            assert_eq!(field_words(cx), [shown], "the field shows the choice");
+            match first {
+                "click" => {
+                    click_in_body(cx, "launcher-model");
+                    assert_eq!(model_text(cx), "", "a click empties the field");
+                    assert!(has_node(cx, "launcher-model-list"), "and opens its list");
+                }
+                "home" => keys(cx, "home"),
+                _ => {}
             }
             cx.simulate_input("second");
             settle(cx);
-            assert_eq!(model_text(cx), "second");
+            let typed = if (ended_by, first) == ("enter", "home") {
+                "secondfirst"
+            } else {
+                "second"
+            };
+            assert_eq!(model_text(cx), typed, "{ended_by} then {first:?}");
             test_support::click(cx, "launcher-launch");
             assert_eq!(
                 launched_model(&mut helm, cx).as_deref(),
-                Some("second"),
-                "{ended_by}, click first: {click_first}"
+                Some(typed),
+                "{ended_by} then {first:?}"
             );
         }
     }
+}
+
+/// A message is about a row or a text, and goes with it. With nothing left in the field to correct it would refuse
+/// every launch for no reason the user can act on. Specified, under Codex with nothing typed: the highlighted model
+/// leaves the list as the agent type changes, and Enter says that the option is gone; a second Enter, or Tab, closes the
+/// list and takes the message away, and Launch then goes out with the agent's default model.
+#[gpui::test]
+fn a_vanished_rows_message_goes_once_the_empty_field_is_done_with(cx: &mut TestAppContext) {
+    for done in ["enter", "tab"] {
+        let mut window = cx.new_app();
+        let (mut helm, cx) = clone_form(&mut window);
+        click_in_body(cx, "launcher-model");
+        keys(cx, "down down");
+        super::folder_default_tests::edit_draft(cx, |draft| {
+            draft.agent.harness = Some(LaunchHarness::Claude);
+            draft.agent.model = None;
+        });
+        keys(cx, "enter");
+        assert_eq!(reason(cx).as_deref(), Some(ROW_GONE), "the premise: {done}");
+        assert_eq!(model_text(cx), "", "the premise: nothing was typed");
+        keys(cx, done);
+        assert_eq!(reason(cx), None, "{done}");
+        assert!(!has_node(cx, "launcher-model-list"), "{done}");
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(launched_model(&mut helm, cx), None, "{done}");
+    }
+}
+
+/// A filter for a row of the earlier agent's list means nothing under another agent, and is never tried again by itself
+/// (R-WHFSN), so choosing one drops it with its message. Left there it would refuse Launch over a row the user has moved
+/// on from. Specified: `mini` typed with its Codex row highlighted, the agent type becomes Claude and Enter says that
+/// the option is gone; a click on the Claude already chosen keeps both, and a click on Codex drops both, choosing no
+/// model.
+#[gpui::test]
+fn another_agent_drops_a_vanished_rows_filter(cx: &mut TestAppContext) {
+    let (_helm, cx) = clone_form(cx);
+    type_model(cx, "mini");
+    keys(cx, "down down");
+    super::folder_default_tests::edit_draft(cx, |draft| {
+        draft.agent.harness = Some(LaunchHarness::Claude);
+        draft.agent.model = None;
+    });
+    keys(cx, "enter");
+    assert_eq!(reason(cx).as_deref(), Some(ROW_GONE), "the premise");
+    test_support::click(cx, "launcher-harness-Claude");
+    assert_eq!(model_text(cx), "mini", "the same agent settles nothing");
+    assert_eq!(reason(cx).as_deref(), Some(ROW_GONE));
+    test_support::click(cx, "launcher-harness-Codex");
+    assert_eq!(model_text(cx), "Harness default");
+    assert_eq!(reason(cx), None);
+    assert_eq!(draft(cx).agent.model, None);
+}
+
+/// The line that says "Press Enter to apply what you typed" shows only where Enter does that. Otherwise the user would
+/// lose the instruction that helps. Specified, with the model list unread and focus kept in the field: under no agent,
+/// `my-model` refused for want of one still asks for an agent once the list arrives; under Claude, `sonnet` then says
+/// that Enter applies it, until Down moves to a row, which Enter would pick instead. With Down pressed before the list
+/// arrives, nothing is said, and the text is still there.
+#[gpui::test]
+fn the_list_arriving_says_only_what_enter_would_do(cx: &mut TestAppContext) {
+    let unread = || LaunchDraft::new(Some(1), "~".into(), None);
+    {
+        let mut window = cx.new_app();
+        let (mut helm, cx) = launcher_on(&mut window, unread());
+        type_model(cx, "my-model");
+        keys(cx, "enter");
+        let needs_agent = Some("Choose an agent before entering a custom model ID.");
+        assert_eq!(reason(cx).as_deref(), needs_agent, "the premise");
+        answer_catalog(&mut helm, cx, Some(model_catalog()));
+        assert!(focused(cx, Field::Model), "the premise: still in the field");
+        assert_eq!(reason(cx).as_deref(), needs_agent);
+    }
+    for down_first in [false, true] {
+        let mut window = cx.new_app();
+        let (mut helm, cx) = launcher_on(&mut window, unread());
+        test_support::click(cx, "launcher-harness-Claude");
+        type_model(cx, "sonnet");
+        click_beside_the_field(cx);
+        assert_eq!(
+            reason(cx).as_deref(),
+            Some("Models are still loading."),
+            "the premise"
+        );
+        if down_first {
+            keys(cx, "down");
+        }
+        answer_catalog(&mut helm, cx, Some(model_catalog()));
+        assert!(focused(cx, Field::Model), "the premise: still in the field");
+        if !down_first {
+            assert_eq!(reason(cx).as_deref(), Some(LIST_ARRIVED));
+            keys(cx, "down");
+        }
+        assert_eq!(reason(cx), None);
+        assert_eq!(model_text(cx), "sonnet");
+    }
+}
+
+/// Undo puts back the agent and model from before a switch, and with them the reason to refuse text typed since.
+/// Without that, Launch would stay refused for a text about an agent that is gone. Specified, in New: Guarded, then
+/// Pi, which cannot run it, raises the banner; `sonnet` typed there is refused; Undo leaves no message and no text.
+#[gpui::test]
+fn undo_takes_the_message_of_text_typed_since_away(cx: &mut TestAppContext) {
+    let (_helm, cx) = new_form(cx);
+    for word in ["perms:guarded", "harness:pi"] {
+        test_support::click(cx, "launcher-search-row");
+        cx.simulate_input(word);
+        settle(cx);
+        keys(cx, "enter");
+    }
+    assert!(
+        has_node(cx, "launcher-escalation-undo"),
+        "the premise: the switch can be undone"
+    );
+    type_model(cx, "sonnet");
+    keys(cx, "enter");
+    assert!(reason(cx).is_some(), "the premise: the text was refused");
+    test_support::click(cx, "launcher-escalation-undo");
+    assert_eq!(draft(cx).agent.harness, None, "the premise: undone");
+    assert_eq!(reason(cx), None);
+    assert_eq!(model_text(cx), "Harness default");
+}
+
+/// The message under the field goes when the model is settled by any other control, also when the draft ends up as it
+/// was. Otherwise Launch stays refused for a text the user has already replaced. Specified, in a Clone of a gpt-5
+/// session with "Codex doesn't offer sonnet" showing: a click on Claude, which offers it, the search pick of the gpt-5
+/// already chosen, and Reset choices each leave no message.
+#[gpui::test]
+fn settling_the_model_elsewhere_takes_the_message_away(cx: &mut TestAppContext) {
+    for settled_by in ["agent", "search", "reset"] {
+        let mut window = cx.new_app();
+        let (_helm, cx) = clone_form(&mut window);
+        type_model(cx, "sonnet");
+        keys(cx, "enter");
+        assert_eq!(
+            reason(cx).as_deref(),
+            Some("Codex doesn't offer sonnet. Switch to Claude to use it."),
+            "the premise"
+        );
+        let model = match settled_by {
+            "agent" => {
+                test_support::click(cx, "launcher-harness-Claude");
+                Some("sonnet")
+            }
+            "search" => {
+                test_support::click(cx, "launcher-search-row");
+                cx.simulate_input("model:gpt-5");
+                settle(cx);
+                keys(cx, "enter");
+                Some("gpt-5")
+            }
+            _ => {
+                test_support::click(cx, "launcher-reset");
+                None
+            }
+        };
+        assert_eq!(draft(cx).agent.model.as_deref(), model, "{settled_by}");
+        assert_eq!(reason(cx), None, "{settled_by}");
+        assert_eq!(
+            model_text(cx),
+            model.unwrap_or("Harness default"),
+            "{settled_by}"
+        );
+    }
+}
+
+/// Everything works with only the keyboard: with the list closed by Escape and the field still focused, an arrow brings
+/// the list back instead of doing nothing (R-CE2QH). Specified, in a Clone of a gpt-5 session: Down opens the list on an
+/// emptied field that still says which model is chosen, with the first row highlighted; the next keys filter the rows.
+#[gpui::test]
+fn an_arrow_reopens_the_closed_list(cx: &mut TestAppContext) {
+    let (_helm, cx) = clone_form(cx);
+    click_in_body(cx, "launcher-model");
+    keys(cx, "escape");
+    assert!(
+        focused(cx, Field::Model) && !has_node(cx, "launcher-model-list"),
+        "the premise: closed, with focus still in the field"
+    );
+    keys(cx, "down");
+    assert!(has_node(cx, "launcher-model-list"));
+    assert_eq!(model_text(cx), "", "emptied for typing, as focusing does");
+    assert_eq!(field_words(cx), ["gpt-5"]);
+    assert_eq!(
+        super::view_tests::selected_state(cx, "launcher-model-default"),
+        Some(true)
+    );
+    keys(cx, "m i n i");
+    assert!(has_node(cx, "launcher-model-option-Codex-gpt-5-mini"));
+    assert!(!has_node(cx, "launcher-model-option-Codex-gpt-5"));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-5"));
+}
+
+/// An id with an invisible character is shown spelled out, and that spelling is another id, which must never be saved
+/// (R-3K9DF). Specified, in a Clone of a session whose model hides a zero-width space: after Escape the focused field
+/// is empty with the spelling as its placeholder; `x` typed there and applied is the whole id; leaving the field with
+/// nothing typed shows the spelling again and keeps the stored id.
+#[gpui::test]
+fn a_spelled_out_id_never_becomes_part_of_a_typed_one(cx: &mut TestAppContext) {
+    let stored = "gpt\u{200b}5";
+    let spelled = "gpt<U+200B>5";
+    for typed in ["", "x"] {
+        let mut window = cx.new_app();
+        let source =
+            super::draft_tests::session(codex(Some(stored), None, Some(LaunchPermission::Guarded)));
+        let (mut helm, cx) = launcher_on(&mut window, LaunchDraft::clone_of(&source, Some(1)));
+        answer_catalog(&mut helm, cx, Some(model_catalog()));
+        assert_eq!(model_text(cx), spelled, "the premise");
+        click_in_body(cx, "launcher-model");
+        keys(cx, "escape");
+        assert_eq!(model_text(cx), "");
+        assert_eq!(field_words(cx), [spelled]);
+        cx.simulate_input(typed);
+        settle(cx);
+        keys(cx, "tab");
+        if typed.is_empty() {
+            assert_eq!(draft(cx).agent.model.as_deref(), Some(stored));
+            assert_eq!(model_text(cx), spelled);
+        } else {
+            assert_eq!(draft(cx).agent.model.as_deref(), Some("x"));
+        }
+    }
+}
+
+/// Text left in the closed field by a click elsewhere is still the user's to apply with Enter, also when it was a filter
+/// whose row had left the list, which nothing applies by itself. Specified, in a Clone of a gpt-5 session: `mini` typed
+/// with its row highlighted, the agent type becomes Claude; a click on the form's bare edge says that the option is gone
+/// and closes the list with focus still in the field; Enter there applies `mini`.
+#[gpui::test]
+fn enter_applies_kept_text_with_the_list_closed(cx: &mut TestAppContext) {
+    let (_helm, cx) = clone_form(cx);
+    type_model(cx, "mini");
+    keys(cx, "down down");
+    super::folder_default_tests::edit_draft(cx, |draft| {
+        draft.agent.harness = Some(LaunchHarness::Claude);
+    });
+    click_beside_the_field(cx);
+    assert_eq!(reason(cx).as_deref(), Some(ROW_GONE));
+    assert!(
+        focused(cx, Field::Model) && !has_node(cx, "launcher-model-list"),
+        "the premise: the click closed the list and moved no focus"
+    );
+    click_beside_the_field(cx);
+    assert_eq!(
+        model_text(cx),
+        "mini",
+        "another click still applies nothing"
+    );
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("mini"));
+    assert_eq!(reason(cx), None);
 }
 
 /// The latest choice of a model wins, wherever it was made. Specified: with `my-model` refused for want of an agent
@@ -496,6 +803,59 @@ fn a_new_reason_does_not_move_the_control_being_clicked(cx: &mut TestAppContext)
     assert!(reason(cx).is_some(), "and the reason shows");
 }
 
+/// The same for a reason that the press answers: the line may not go before the release. Specified, in New under Claude:
+/// `sonnet` waiting in the focused field with the model list just arrived, and More options pressed; while the button is
+/// down the model is applied, More options has not moved and the line is still there, and once it is up More options
+/// has opened and the line is gone.
+#[gpui::test]
+fn an_answered_reason_does_not_move_the_control_being_clicked(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    test_support::click(cx, "launcher-harness-Claude");
+    // Shown and hidden again, which scrolls the body to where More options can be clicked.
+    click_in_body(cx, "launcher-more-options");
+    click_in_body(cx, "launcher-more-options");
+    assert!(!has_node(cx, "launcher-wrapper"), "the premise: closed");
+    type_model(cx, "sonnet");
+    click_beside_the_field(cx);
+    answer_catalog(&mut helm, cx, Some(model_catalog()));
+    assert_eq!(reason(cx).as_deref(), Some(LIST_ARRIVED), "the premise");
+    let before = test_support::bounds(cx, "launcher-more-options");
+    let at = before.center();
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("sonnet"));
+    assert_eq!(
+        test_support::bounds(cx, "launcher-more-options"),
+        before,
+        "nothing moved under the pressed pointer"
+    );
+    assert_eq!(reason(cx).as_deref(), Some(LIST_ARRIVED));
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    assert!(has_node(cx, "launcher-wrapper"), "the click opened it");
+    assert_eq!(reason(cx), None);
+}
+
+/// The app never hears some releases: a press on the window's edge can become a resize that the compositor finishes. A
+/// reason held back for the release would then stay hidden, and Launch would be refused without a word under the field.
+/// Specified, in New with no agent type: `my-model` typed and the form's edge pressed shows no reason yet; the pointer
+/// then moving over the form with no button down shows it.
+#[gpui::test]
+fn a_release_nobody_hears_does_not_hide_the_reason(cx: &mut TestAppContext) {
+    let (_helm, cx) = new_form(cx);
+    type_model(cx, "my-model");
+    let at = beside_the_field(cx);
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(reason(cx), None, "the premise: held back");
+    let moved = at + gpui::point(gpui::px(1.), gpui::px(1.));
+    cx.simulate_mouse_move(moved, None, gpui::Modifiers::none());
+    settle(cx);
+    assert!(reason(cx).is_some());
+}
+
 /// A custom agent has a model field of its own that takes any id, so text that was only waiting for an agent type goes
 /// there rather than being lost. Specified, in New with `my-model` refused for want of an agent type: choosing a
 /// registered custom agent makes `my-model` its model.
@@ -541,7 +901,7 @@ fn switching_to_another_app_applies_no_typed_model(cx: &mut TestAppContext) {
         cx.deactivate_window();
         settle(cx);
         assert_eq!(draft(cx).agent.model, None);
-        assert_eq!(model_text(cx), "Harness default");
+        assert_eq!(model_text(cx), "");
     }
     let (_helm, cx) = new_form(cx);
     type_model(cx, "my-model");

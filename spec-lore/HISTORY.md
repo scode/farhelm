@@ -39,6 +39,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   the lower row is a path of its own; the plan rejected that, because it breaks real cuts in the middle of a folder
   path. The answer "can't be read" counts because the supervisor gives it for a path below a file. Source: triage
   outcome `two-long-paths-joined-as-one.md`, plan `terminal-links-open-whole`.
+- 2026-12-24 (R-BFTM7): the maintainer decided that a message is tied to what it is about and goes away with it, and
+  that what the user typed or chose last wins. Until then the message about a row that had left the model list stayed
+  after Enter or Tab in the emptied field and after another agent was chosen, and refused every launch. The rule now
+  says what ends a message, that a click outside the field counts as leaving it with its list open or closed, and that
+  an arriving model list changes only the reason while the user is in the field. Before that, the list applied the text
+  there if a click elsewhere had closed the field's list. Source: triage outcomes
+  `trailing-model-enter-empty-leaves-stale-row-error.md` and `model-refusal-outlives-its-fix.md`, plan
+  `launcher-finds-agents-and-models`.
 - 2026-12-24 (R-PZ31S): the maintainer decided that every message that says something untrue gets the smallest
   correction that makes it true. Until then a `folder:` or `recent:` search said that nothing matched while the history
   was still being read, after its read failed, and for a host that was not connected. It now says "no match" only of a

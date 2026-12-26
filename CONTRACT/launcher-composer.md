@@ -116,8 +116,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 
 **Models and custom agents**
 
-- R-BFTM7: A custom model id is typed into the model field and applied with Enter, on leaving the field or by picking a
-  template; it needs a chosen harness, and text not yet applied blocks the launch.
+- R-BFTM7: A custom model id is typed into the model field and applied with Enter, on leaving the field, on a click
+  outside it or by picking a template; it needs a chosen harness, and text not yet applied blocks the launch.
 - R-0S0W2: Both launcher tabs keep a saved custom agent choice visible while its registration list loads or a read
   fails, and can use a retained entry.
 - R-6HFD1: Without the entry, Launch waits and says whether the list is loading or the read failed; a successful list
@@ -517,20 +517,25 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::only_a_fresh_ente
 ### R-BFTM7: Custom model ids
 
 This holds in New, Clone, Replace with and Restart with, wherever the model field is shown. Leaving the field resolves
-typed text as Enter does, except that a highlight on the row that switches the list counts as none. A press elsewhere in
-the launcher is leaving, even one that moves no focus. Picking a template, by shortcut included, first resolves the text
-the same way, even if the field keeps focus and even if the template is then refused or has to wait.
+typed text as Enter does, except that a highlight on the row that switches the list counts as none. A click outside the
+field and its list that leaves focus in the field, on the launcher's empty space (R-K8WN2) or on a control that takes no
+focus from a click, as on a Mac, resolves it the same way, whether the list is open or closed. Enter still applies text
+kept this way, with the list open or closed. Picking a template, by shortcut included, first resolves the text the same
+way, even if the field keeps focus and even if the template is then refused or has to wait.
 
-Text that cannot be applied stays with its reason, also when the user returns to the field, and is tried again when a
-harness is chosen or the model list arrives. The list arriving changes no text while the user is in the field (R-RBT5F),
-though the reason goes until the text is resolved again; on the Command tab it changes nothing. In both cases the text
-waits until they leave the field or come back to the Agent tab. Text refused because its highlighted row left the list
-is not tried again until the user types, moves the highlight or presses Enter (R-WHFSN).
+Text that cannot be applied stays with its reason, also when the user returns to the field. It is tried again when a
+harness is chosen, also by a click that left focus in the field, and when the model list arrives, though while the user
+is in the field an arriving list changes only the reason, never the text (R-RBT5F). On the Command tab neither tries it:
+the text waits until the user comes back to the Agent tab. Text refused because its highlighted row left the list is not
+tried again until the user types, moves the highlight or presses Enter (R-WHFSN).
 
-With nothing typed, leaving chooses nothing, even with a row highlighted. Escape discards the text. When the field shows
-the chosen model again and keeps focus, the next text typed replaces it. A later choice of a model, or of an agent type
-that offers none, replaces text not yet applied. A registered custom agent chosen later, by hand or by a template that
-names no model, takes that text as its own model, unless the text was refused because its highlighted row left the list.
+With nothing typed, leaving chooses nothing, even with a row highlighted, and drops any reason still shown there. Escape
+that closes the list, Enter in the emptied field, and Reset choices, discard the text and its reason; with the list
+already closed, Escape closes the launcher as usual (R-X7RG1). A later choice of a model by any control, even of the
+model already chosen, or of an agent type that offers none, replaces them. So does an Undo that changes the agent or the
+model, and a later choice of another agent when the text's highlighted row had left the list. A registered custom agent
+chosen later, by hand or by a template that names no model, takes that text as its own model, unless the text was
+refused because its highlighted row left the list.
 
 Known gap: switching to another app discards text still being typed. Text already refused stays.
 
@@ -554,7 +559,14 @@ test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::kept_text_does_no
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_uses_the_model_typed_in_the_field,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::leaving_the_model_field_restarts_with_the_typed_model,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_template_press_first_settles_a_typed_model,
-test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_templates_custom_agent_takes_a_typed_model
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_templates_custom_agent_takes_a_typed_model,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_vanished_rows_message_goes_once_the_empty_field_is_done_with,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::another_agent_drops_a_vanished_rows_filter,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::settling_the_model_elsewhere_takes_the_message_away,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::undo_takes_the_message_of_text_typed_since_away,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::the_list_arriving_says_only_what_enter_would_do,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::enter_applies_kept_text_with_the_list_closed,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_goes_out_once_a_refused_model_is_settled_elsewhere
 
 ### R-0S0W2: A saved custom agent while its list loads
 

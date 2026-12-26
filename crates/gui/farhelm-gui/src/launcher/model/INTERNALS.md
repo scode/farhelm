@@ -7,7 +7,8 @@ Rules for changing the launcher's model field and dropdown.
 **Model field**
 
 - R-CE2QH: The model field is a bounded combobox over the selected harness's catalog that can reveal other harnesses'
-  rows suffixed with their harness, and accepts a custom ID only after an explicit harness choice.
+  rows suffixed with their harness, opens on focus and, while focused and closed, on a click, Up, Down or typing (which
+  replaces the shown choice; detail), and accepts a custom ID only after an explicit harness choice.
 - R-95K17: Enter applies an arrow-highlighted model row over the typed text, so a half-typed filter never becomes a
   custom ID.
 - R-JE7NV: Model rows are not tab stops: they render as non-focusing `OptionRow`s in a floating popover (R-1A6DV,
@@ -24,7 +25,12 @@ Rules for changing the launcher's model field and dropdown.
 ### R-CE2QH: The model combobox
 
 Beyond R-98DHP (picking another harness's model switches harness; custom IDs need an explicit harness), the list is the
-selected harness's catalog filtered by the typed text, and the full list suffixes each foreign row with its harness.
+selected harness's catalog filtered by the typed text, and the full list suffixes each foreign row with its harness. The
+list opens when the field takes focus, and in a focused field with a closed list on a click, Up, Down or typing. After a
+choice or Escape, text typed there replaces the shown choice instead of joining it. Opening the list by focus, a click,
+Up or Down empties the field, unless it holds text not yet applied (R-BFTM7). A shown model id can still be edited in
+place by first moving the caret with the keyboard. An id that holds invisible characters cannot, since its spelled-out
+form must never be saved (R-3K9DF). The words "Harness default" never become part of a typed id.
 
 Why: this keeps known ownership visible while preserving the custom-model contract without a separate disclosure.
 
@@ -32,7 +38,11 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::show_all_lists_every_agents_models_and_picking_one_switches_the_agent,
 test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::model_options_filter_and_keep_harness_defaults,
 test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::a_borrowed_catalog_is_offered_as_the_borrowers_own,
-test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::antigravity_acp_offers_antigravitys_models_as_its_own
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::antigravity_acp_offers_antigravitys_models_as_its_own,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::an_arrow_reopens_the_closed_list,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::typing_again_replaces_the_model_shown,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_spelled_out_id_never_becomes_part_of_a_typed_one,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_templates_model_shows_in_the_emptied_field
 
 ### R-95K17: Enter takes the highlighted model
 
