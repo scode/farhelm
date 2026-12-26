@@ -247,7 +247,7 @@ async fn recorded(state: &AppState) -> anyhow::Result<Vec<Recorded>> {
             key: binding.key,
         });
     }
-    for (recipe, _, state) in state.store.tensorlake_recipe_rows().await? {
+    for (recipe, state) in state.store.tensorlake_recipe_states().await? {
         let set_aside =
             |role: MachineRole| state.set_aside.iter().any(|entry| entry.role() == role);
         for (entry, key) in state.tensorlake_entries(&recipe, &tag) {

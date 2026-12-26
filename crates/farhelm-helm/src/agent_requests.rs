@@ -2685,13 +2685,7 @@ async fn resolve_agent_create(
         // reaches here: `create_for_agent` sends it to the environment path,
         // and `--host` drops template placements.
         let rows = state.store.list_hosts().await?;
-        let recipes: Vec<String> = state
-            .store
-            .tensorlake_recipe_rows()
-            .await?
-            .into_iter()
-            .map(|(name, ..)| name)
-            .collect();
+        let recipes = state.store.tensorlake_recipe_names().await?;
         let places = existing_places(&rows);
         let (resolution, target) = crate::agent_launch::resolve_placed(
             &templates,
@@ -4622,7 +4616,7 @@ async fn require_recipe_without_host(
     recipe: &str,
     account: farhelm_proto::Place,
 ) -> anyhow::Result<()> {
-    let Some((definition, _)) = state.store.tensorlake_recipe_row(recipe).await? else {
+    let Some(definition) = state.store.tensorlake_recipe_spec(recipe).await? else {
         return Ok(());
     };
     if definition.base.supports(account.provider()) {
@@ -4697,13 +4691,7 @@ async fn plan_environment_create(
             template
         })
         .collect();
-    let recipes: Vec<String> = state
-        .store
-        .tensorlake_recipe_rows()
-        .await?
-        .into_iter()
-        .map(|(name, ..)| name)
-        .collect();
+    let recipes = state.store.tensorlake_recipe_names().await?;
     let places = existing_places(&rows);
     let views = crate::hosts::host_views(state).await?;
     let custom_agents = state.store.custom_agents().await?;
@@ -9598,7 +9586,8 @@ mod tests {
 
     /// Spec: a create naming a sandbox template and then one that names an
     /// installed host creates its session on that host, in the later
-    /// template's folder.
+    /// template's folder, even if neither the recipe's settings nor its
+    /// build record can be read.
     ///
     /// Why: templates stack and the last placement wins (R-GGHZ4), but each
     /// is checked as it is applied, so an ordinary create has to know the
@@ -9610,6 +9599,11 @@ mod tests {
         let seen = spawn_create_responder(peer, None);
         let (h, local, _remote) = creating_fleet(client_side, vec![session("asker", 1)]).await;
         put_recipe(&h, "dev").await;
+        // Both the environment check and the ordinary create resolve this
+        // template stack. Each needs the recipe's name alone.
+        crate::environment::recipes::tests_support::break_build_state(&h.store, "dev").await;
+        crate::environment::recipes::tests_support::replace_spec(&h.store, "dev", "{}").await;
+        assert!(h.store.tensorlake_recipe_spec("dev").await.is_err());
         let sandbox = farhelm_proto::LaunchTarget::Environment {
             recipe: "dev".into(),
             place: farhelm_proto::Place::TensorlakeAccount,

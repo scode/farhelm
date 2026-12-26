@@ -628,9 +628,9 @@ impl RecipeBuilds {
                 .supports(farhelm_proto::ProviderKind::Tensorlake),
             "this recipe's base cannot run on Tensorlake"
         );
-        let (_, state) = self
+        let state = self
             .store
-            .tensorlake_recipe_row(name)
+            .tensorlake_recipe_state(name)
             .await?
             .ok_or_else(|| anyhow::anyhow!("the recipe no longer exists"))?;
         if !self.is_building(name)
@@ -695,9 +695,9 @@ impl RecipeBuilds {
                 }
             }
         }
-        let (_, state) = self
+        let state = self
             .store
-            .tensorlake_recipe_row(name)
+            .tensorlake_recipe_state(name)
             .await?
             .ok_or_else(|| anyhow::anyhow!("the recipe no longer exists"))?;
         // Only a build that this setup waited for speaks for it. With the
@@ -1322,9 +1322,8 @@ impl RecipeBuilds {
     /// The recipe's recorded state, or an error once it is deleted.
     async fn recipe_state(&self, recipe: &str) -> anyhow::Result<RecipeState> {
         self.store
-            .tensorlake_recipe_row(recipe)
+            .tensorlake_recipe_state(recipe)
             .await?
-            .map(|(_, state)| state)
             .ok_or_else(|| anyhow::anyhow!("the recipe was deleted"))
     }
 
@@ -1601,8 +1600,8 @@ impl RecipeBuilds {
         key: &ApiKey,
     ) -> Result<Vec<Doubt>, TensorlakeError> {
         let _source = self.snapshot_mutex(recipe).lock_owned().await;
-        let state = match self.store.tensorlake_recipe_row(recipe).await {
-            Ok(Some((_, state))) => state,
+        let state = match self.store.tensorlake_recipe_state(recipe).await {
+            Ok(Some(state)) => state,
             Ok(None) => return Ok(Vec::new()),
             Err(error) => {
                 tracing::warn!("Tensorlake snapshot cleanup: storage failed: {error:#}");
@@ -1696,9 +1695,9 @@ impl RecipeBuilds {
             // it has nothing left to wait for.
             let _ = task.await;
         }
-        let (_, state) = self
+        let state = self
             .store
-            .tensorlake_recipe_row(name)
+            .tensorlake_recipe_state(name)
             .await
             .map_err(CleanupRefusal::Storage)?
             .ok_or(CleanupRefusal::Missing)?;
@@ -2012,9 +2011,9 @@ impl RecipeBuilds {
             if built_only {
                 anyhow::ensure!(
                     self.store
-                        .tensorlake_recipe_row(name)
+                        .tensorlake_recipe_state(name)
                         .await?
-                        .is_some_and(|(_, state)| state.snapshot.is_some()),
+                        .is_some_and(|state| state.snapshot.is_some()),
                     "This recipe has no built snapshot. Build it in Settings → Recipes first."
                 );
             } else {
@@ -2044,9 +2043,9 @@ impl RecipeBuilds {
                 !receiver.borrow().persistence_failed,
                 "Farhelm could not save preparation progress"
             );
-            let (_, state) = self
+            let state = self
                 .store
-                .tensorlake_recipe_row(name)
+                .tensorlake_recipe_state(name)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("the recipe no longer exists"))?;
             if let Some(failure) = state.last_prepare_failure {
@@ -2258,11 +2257,10 @@ impl RecipeBuilds {
         // freshness read and admission. Avoid a second billed create.
         let state = self
             .store
-            .tensorlake_recipe_row(&ctx.recipe)
+            .tensorlake_recipe_state(&ctx.recipe)
             .await
             .map_err(|_| prepare_failed(creating, "Farhelm could not read preparation progress"))?
-            .ok_or_else(|| prepare_failed(creating, "the recipe was deleted"))?
-            .1;
+            .ok_or_else(|| prepare_failed(creating, "the recipe was deleted"))?;
         let source = state
             .snapshot
             .ok_or_else(|| prepare_failed(creating, "the recipe has no built snapshot"))?;

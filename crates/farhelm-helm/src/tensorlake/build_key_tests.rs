@@ -861,6 +861,34 @@ async fn the_key_check_lists_what_a_typed_key_does_not_reach() {
     assert_eq!(saved.api_key().unwrap().expose(), KEY);
 }
 
+/// The key check still warns about every billed resource when it can't
+/// read the recipe's definition. Saving the old key's fingerprint needs
+/// that definition, so a failed write must leave the answer intact.
+#[farhelm_testtrace::test]
+async fn the_key_check_includes_snapshots_of_an_unreadable_recipe() {
+    let helm = Helm::new().await;
+    let expected = helm.plant_all().await;
+    helm.plant(|state| state.tensorlake_keys.clear()).await;
+    let before = helm.state().await.unwrap();
+    assert!(before.tensorlake_keys.is_empty());
+    let store = &helm.harness.store;
+    tests_support::replace_spec(store, RECIPE, "{}").await;
+    assert!(store.tensorlake_recipe_spec(RECIPE).await.is_err());
+
+    assert_eq!(helm.check(OTHER).await, expected);
+    assert!(
+        !crate::test_capture::matching(
+            &crate::test_capture::current(),
+            "could not record which Tensorlake key reaches an entry",
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        store.tensorlake_recipe_state(RECIPE).await.unwrap(),
+        Some(before)
+    );
+}
+
 /// Spec: with nothing recorded, or for the key that is already saved, the
 /// check asks Tensorlake nothing and lists nothing. A key that Save would
 /// refuse is refused, without repeating it.

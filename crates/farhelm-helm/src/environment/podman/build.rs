@@ -641,10 +641,10 @@ impl Podman {
     /// A missing place entry has never owned resources; a missing recipe is
     /// a refusal, because no later operation may recreate a deleted catalog row.
     async fn state(&self, name: &str, place: HostId) -> anyhow::Result<PodmanRecipeState> {
-        let (_, state) = self
+        let state = self
             .0
             .store
-            .tensorlake_recipe_row(name)
+            .tensorlake_recipe_state(name)
             .await?
             .context("the recipe no longer exists")?;
         Ok(state.podman.get(&place).cloned().unwrap_or_default())
@@ -1064,10 +1064,10 @@ impl Podman {
         deletion: &crate::environment::build::DeleteGuard,
     ) -> anyhow::Result<()> {
         self.0.builds.cancel_podman(name, deletion).await?;
-        let (_, state) = self
+        let state = self
             .0
             .store
-            .tensorlake_recipe_row(name)
+            .tensorlake_recipe_state(name)
             .await?
             .context("the recipe no longer exists")?;
         let mut failures = Vec::new();
