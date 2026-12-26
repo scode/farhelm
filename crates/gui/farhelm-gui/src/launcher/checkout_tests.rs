@@ -2049,6 +2049,13 @@ fn a_failed_checkout_folder_recheck_still_retries_the_preview(cx: &mut TestAppCo
     }
     settle(cx);
     assert_single_refreshed_preview(&mut helm, cx, "/home/user/checkouts/bar-1");
+    test_support::click(cx, "launcher-search-box");
+    test_support::keys(cx, "f o l d e r : n o p e");
+    assert_eq!(
+        name_of(cx, "launcher-search-message").as_deref(),
+        Some("No folder matches"),
+        "the history read before is still searched"
+    );
 }
 
 /// Changing hosts while setup is rechecked still needs the saved revision. The first host's reply

@@ -1501,7 +1501,7 @@ impl Launcher {
 
     /// The draft's chosen host as the store's registry holds it now; `None` when no host is chosen or the registry no
     /// longer lists it. Every view of the chosen host (its name, connection, installation, history) reads it here.
-    fn chosen_host<'a>(&self, cx: &'a App) -> Option<&'a HostView> {
+    pub(super) fn chosen_host<'a>(&self, cx: &'a App) -> Option<&'a HostView> {
         let id = self.draft.host?;
         self.store
             .read(cx)

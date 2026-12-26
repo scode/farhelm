@@ -256,6 +256,8 @@ impl Launcher {
             hosts: &hosts,
             templates: templates.as_deref(),
             history: history.as_ref(),
+            host_history: self.host_history_state(cx),
+            environment_history: self.environment_history_state(),
             host: host.as_ref(),
             repositories: &repositories,
             repository_history: self.repository_read(),

@@ -13,7 +13,7 @@ use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelecti
 
 use super::draft::Tab;
 use super::search::{
-    Group, Inputs, Message, Results, Row, Scope, SearchPermission, scoped, search,
+    Group, HistoryState, Inputs, Message, Results, Row, Scope, SearchPermission, scoped, search,
 };
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::tests::{aliased, connected, connecting, host};
@@ -80,6 +80,8 @@ struct Draft {
     hosts: Vec<HostView>,
     templates: Result<Vec<TemplateRow>, HostSentence>,
     history: Option<LaunchHistoryReply>,
+    host_history: HistoryState,
+    environment_history: HistoryState,
 }
 
 impl Draft {
@@ -96,6 +98,8 @@ impl Draft {
             hosts: hosts(),
             templates: Ok(Vec::new()),
             history: None,
+            host_history: HistoryState::Read,
+            environment_history: HistoryState::Read,
         }
     }
 
@@ -121,6 +125,8 @@ impl Draft {
             hosts: &self.hosts,
             templates: self.templates.as_deref(),
             history: self.history.as_ref(),
+            host_history: self.host_history,
+            environment_history: self.environment_history,
             host: Some(&placement),
             repositories: &[],
             repository_history: &self.repository_history,
@@ -1608,9 +1614,10 @@ fn exact_shell_search_takes_priority_over_a_past_model() {
     );
 }
 
-/// Without a history read (none yet, or none for this host), no saved folder, recent setup or past model is offered,
+/// With no history to offer (no host chosen, or nothing in it), no saved folder, recent setup or past model is offered,
 /// and a `folder:` word that is not a path says it has no match. Why: these rows belong to the chosen host's history
-/// only; offering a stale one would fill another host's folder.
+/// only; offering a stale one would fill another host's folder. A history that was not read is another case, with its
+/// own words ([`an_unread_history_is_not_a_miss`]).
 #[test]
 fn no_history_offers_no_history_rows() {
     let draft = Draft::agent(None);
@@ -1622,6 +1629,75 @@ fn no_history_offers_no_history_rows() {
             text: "No folder matches",
             warning: true
         })
+    );
+}
+
+/// While a history was not read, a `folder:` or `recent:` query with no rows says so in place of "no match". `folder:`
+/// speaks of the host's history alone; `recent:` searches the launches into new environments too, so it says "no match"
+/// only when both were read, and otherwise reports a read still out before a failed one before a missing connection.
+/// Why: "No folder matches" told the user that a folder they had used was gone, when nobody had looked (R-PZ31S).
+#[test]
+fn an_unread_history_is_not_a_miss() {
+    use HistoryState::{Failed, Loading, NotConnected, Read};
+    let message = |host_history, environment_history, query: &str| {
+        let results = Draft {
+            host_history,
+            environment_history,
+            ..Draft::agent(None)
+        }
+        .search(query);
+        assert!(results.rows.is_empty(), "{query}: {results:?}");
+        let message = results.message.expect("an empty result says why");
+        assert_eq!(
+            message.warning,
+            !message.text.starts_with("Loading"),
+            "only a read still out is a hint: {message:?}"
+        );
+        message.text
+    };
+    for environment in [Read, Failed, Loading] {
+        for (host, text) in [
+            (Read, "No folder matches"),
+            (
+                NotConnected,
+                "This host isn't connected, so its recent folders can't be searched. Type a path instead.",
+            ),
+            (Failed, "Couldn't load recent folders. Type a path instead."),
+            (Loading, "Loading recent folders…"),
+        ] {
+            assert_eq!(message(host, environment, "folder:src"), text);
+        }
+    }
+    let failed = "Couldn't load all recent setups. Close this dialog and reopen it to try again.";
+    for (host, environment, text) in [
+        (Read, Read, "No recent setup matches"),
+        (
+            NotConnected,
+            Read,
+            "This host isn't connected, so its recent setups can't be searched.",
+        ),
+        (Failed, Read, failed),
+        (Read, Failed, failed),
+        (NotConnected, Failed, failed),
+        (Loading, Read, "Loading recent setups…"),
+        (Read, Loading, "Loading recent setups…"),
+        (Failed, Loading, "Loading recent setups…"),
+        (NotConnected, Loading, "Loading recent setups…"),
+    ] {
+        assert_eq!(
+            message(host, environment, "recent:src"),
+            text,
+            "{host:?} {environment:?}"
+        );
+    }
+    let offered = Draft {
+        host_history: Failed,
+        ..with_history(None, Vec::new(), &["/work/src"])
+    };
+    assert_eq!(
+        offered.rows("folder:src"),
+        vec![Row::Folder("/work/src".to_owned())],
+        "a row that is offered shows whatever the state"
     );
 }
 
