@@ -87,17 +87,17 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   choice with an optional text shares one screen, other forms go a question at a time to a review, and nothing is sent
   without an explicit Submit, Decline or Cancel question after R-N40W8's guard. One row that opens keeps what was asked
   and answered. Chat stays chat (detail).
-- R-ATSYP: The host refuses new prompts while 64 or more sent prompts have no sign of a read (R-ACCKR). Accepted
-  prompts in a connected session go straight to the host's single prompt queue and are sent in order once
-  the agent is ready or the turn ends (surviving session switches, app restarts, disconnects, and supervisor restarts),
-  except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed while ready and
-  working at once, in order, ending its open turn there (exception in detail); `Esc` takes back the newest queued prompt
-  shown (into the editor, or, if the editor holds anything, its text, if any, into the prompt history), and with none,
-  or with a newer prompt of the user's own still on its way, stops the agent, whatever the editor holds and also while a
-  form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in `/clear` never touches
-  waiting prompts (R-QHC43). These key actions apply only to presses and repeats that dictation has not consumed under
-  R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says why, Escape puts an open form away before it
-  does anything else, and Ctrl+C doesn't stop the turn.
+- R-ATSYP: The host refuses new prompts while 64 or more sent prompts have no sign of a read (R-ACCKR). Accepted prompts
+  in a connected session go straight to the host's single prompt queue and are sent in order once the agent is ready or
+  the turn ends (surviving session switches, app restarts, disconnects, and supervisor restarts), except that an agent
+  that takes a prompt mid-turn (its harness part says which) gets each one typed while ready and working at once, in
+  order, ending its open turn there (exception in detail); `Esc` takes back the newest queued prompt shown (into the
+  editor, or, if the editor holds anything, its text, if any, into the prompt history). A newer prompt of the user's own
+  still on its way comes first. Escape takes it back if queued and stops its turn if running. With none, Escape stops
+  the agent, whatever the editor holds and also while a form waits, one action per fresh press (`Ctrl+C` and edge cases
+  in detail). The built-in `/clear` never touches waiting prompts (R-QHC43). These key actions apply only to presses and
+  repeats that dictation has not consumed under R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says
+  why, Escape puts an open form away before it does anything else, and Ctrl+C doesn't stop the turn.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -657,30 +657,32 @@ A directly integrated session has one prompt queue, and it is on the session's h
 (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR); the desktop app keeps none. Enter sends a prompt to
 the host at once, whatever the agent is doing short of waiting on a form (below), and the host gives it to the agent or
 holds it. The queue keeps the order prompts came in and holds at most 16 prompts and 128 KiB; a prompt past either bound
-is refused, and the app, which checks the same bounds first, keeps the draft and its attachments and says why. The
-host also refuses new prompts while 64 or more sent prompts have no sign of a read (R-ACCKR). While the
-app is not connected to the host, Enter refuses the prompt the same way. A prompt on its way to the host shows as
-`sending…` and one the host holds as queued. Since the queue lives on the host, it outlives the desktop app, disconnects
-and supervisor restarts, and every viewer of the session sees the same one. Restart starts the new run with an empty
-queue and names each prompt the old run still held in a warning (one a reboot ended goes unnamed, R-8D35C). A prompt
-still on its way from the app when another run replaces the old one never goes to the new run; the app drops it with a
-note (R-A70GF). Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness part's to say
-(Antigravity (Farhelm): R-7SXR6); a prompt waits while the agent starts and while a question is waiting, whatever its
-harness part says.
+is refused, and the app, which checks the same bounds first, keeps the draft and its attachments and says why. The host
+also refuses new prompts while 64 or more sent prompts have no sign of a read (R-ACCKR). While the app is not connected
+to the host, Enter refuses the prompt the same way. A prompt on its way to the host shows as `sending…` and one the host
+holds as queued. Since the queue lives on the host, it outlives the desktop app, disconnects and supervisor restarts,
+and every viewer of the session sees the same one. Restart starts the new run with an empty queue and names each prompt
+the old run still held in a warning (one a reboot ended goes unnamed, R-8D35C). A prompt still on its way from the app
+when another run replaces the old one never goes to the new run; the app drops it with a note (R-A70GF). Which agents
+take a prompt mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity (Farhelm):
+R-7SXR6); a prompt waits while the agent starts and while a question is waiting, whatever its harness part says.
 
 Escape retracts the newest queued prompt shown, if it is still the newest shown when pressed and still queued when the
 host gets the request; its text and attachments come back in the editor, and a `/command` comes back as the prompt it
 was, not as a command to run or a menu to open. It comes back into the editor only while the editor is empty (no text,
 no attachments, no upload under way): otherwise what the user started is neither overwritten nor joined, and the prompt
 is named beside it and its text, if it has any, kept in the prompt history (Up), with a note saying how many attached
-files to add again. A press whose prompt already went to the agent does nothing and never cancels the turn. A prompt the
-host refuses comes back the same way at once. When no prompt is shown queued, or a newer one of the user's own is still
-on its way, Escape stops the agent: the turn of that prompt first, otherwise the turn shown, and never a later one. A
-second press while the same prompt still shows as on its way goes on to what else is shown. If that prompt waits by
-then, the press does nothing, and the next one takes it back. With no turn it refuses the permission request shown, or
-gives up on a setting change or a `/clear` that the app shows as unanswered. The draft stays as it is throughout.
-Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn cancelled needs a press
-of its own, while copying and typing keep their repeats.
+files to add again. If the prompt shown queued already went to the agent, the press does nothing and never cancels the
+turn. A prompt the host refuses comes back the same way at once.
+
+Escape names the user's newest prompt still on its way and takes it back if it waits by then. In an empty editor Ctrl+C
+names the prompt on its way to the agent first, ahead of one expected to wait behind it. Either key stops the turn of
+the prompt it names if it runs. Ctrl+C leaves a waiting prompt alone and stops the turn shown if it is still open. A
+second press while the same prompt still shows as on its way goes on to what else is shown. With no prompt to take back,
+Escape stops the turn shown, never a later one. With no turn it refuses the permission request shown, or gives up on a
+setting change or a `/clear` that the app shows as unanswered. The draft stays as it is throughout. Holding `Esc` or
+Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn cancelled needs a press of its own, while
+copying and typing keep their repeats.
 
 The built-in `/clear` leaves the queue alone (R-QHC43). Later prompts follow whichever conversation it leaves. If a send
 predating the command appears neither sent nor held on reattach, the app names it as uncertain without putting it back

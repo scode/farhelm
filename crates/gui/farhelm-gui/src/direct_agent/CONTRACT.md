@@ -171,25 +171,22 @@ files did not come back, except that a note quoting a prompt leaves that out on 
 (R-1S9PD). A note that quotes a prompt and counts others gives the count first, since the note is cut to two lines and a
 long prompt would hide it. In a narrow pane the words before the quote can then push the quote out of view, leaving it
 to the note's accessible name. On a closed surface no note offers Up or re-attaching. A retraction the reattach cut off
-is settled more strictly, since its prompt may have gone to the agent since: it goes back to the editor (its chips named
-after their host files, since the host's queue doesn't carry the names the app showed) only when the snapshot shows the
-whole transcript of this conversation with no prompt of its ID there or in the queue. A prompt shown in either needs
-nothing. Any other is named, or, when the run is closed, named as dropped. A `/clear` from another viewer during the
-reconnect starts a conversation whose transcript cannot show a prompt sent before it, so such a retraction then comes
-back into the editor under the unconfirmed note though it went: an accepted gap. A prompt still on its way when the
-supervisor echoes or queues a later one sent on the same attachment was refused, since the supervisor handles one
-attachment's input in order (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is handed back the
-same way, with a note saying the host did not take it. This covers a refusal dropped past the backlog. A later prompt's
-refusal says nothing about an earlier one, which may have run, since a refusal can overtake that prompt's answer
-(R-HCKBW). Prompts handed back one after another, for whatever reasons, share one note, which accounts for each that is
-not back in the editor, except when their own run closes, where the note speaks only for the prompts lost with it
-(below). A later refusal and the recovery note remain independently readable beside the editor even with the transcript
-scrolled away. After a dispatched `/clear` the transcript has been replaced, so a snapshot without a send that was still
-outstanding then doesn't show that it never went. When neither sent nor held in the snapshot, name it in the uncertainty
-note even for an empty editor and leave the draft alone.
-
-Accepted gap: a prompt saved without an ID can't be looked up, so its cut-off take-back is always named, or named as
-dropped on a closed run, even if the queue still lists it.
+is settled more strictly once the queue listed its prompt, since it may have gone to the agent since. It goes back to
+the editor (with the original chip names if Escape caught it on its way, otherwise the host file names) only when the
+snapshot shows the whole transcript of this conversation with no prompt of its ID there or in the queue. A prompt shown
+in either needs nothing. Any other is named, or, when the run is closed, named as dropped. A `/clear` from another
+viewer during the reconnect starts a conversation whose transcript cannot show a prompt sent before it, so such a
+retraction then comes back into the editor under the unconfirmed note though it went: an accepted gap. A prompt still on
+its way when the supervisor echoes or queues a later one sent on the same attachment was refused, since the supervisor
+handles one attachment's input in order (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is
+handed back the same way, with a note saying the host did not take it. This covers a refusal dropped past the backlog. A
+later prompt's refusal says nothing about an earlier one, which may have run, since a refusal can overtake that prompt's
+answer (R-HCKBW). Prompts handed back one after another, for whatever reasons, share one note, which accounts for each
+that is not back in the editor, except when their own run closes, where the note speaks only for the prompts lost with
+it (below). A later refusal and the recovery note remain independently readable beside the editor even with the
+transcript scrolled away. After a dispatched `/clear` the transcript has been replaced, so a snapshot without a send
+that was still outstanding then doesn't show that it never went. When neither sent nor held in the snapshot, name it in
+the uncertainty note even for an empty editor and leave the draft alone.
 
 Prompts on their way belong to one run, the run the first snapshot the surface applies names. A replacement drops them
 with a warning, even if history lacks a Restart separator: a snapshot naming another run, or unable to name its run, is

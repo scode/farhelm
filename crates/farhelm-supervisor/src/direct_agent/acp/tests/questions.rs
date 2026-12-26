@@ -514,12 +514,7 @@ fn a_restored_driver_answers_the_form_the_saved_one_held() {
         panic!("expected a suggested answer");
     };
     assert_eq!(suggestion, "Subject\n\nBody");
-    agent.driver = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
     assert_eq!(agent.driver.view().pending_questions, before);
     let sent = agent.sent.len();
     agent
@@ -1257,12 +1252,8 @@ fn forms_past_the_count_or_the_shared_size_are_declined() {
             [question(0), question(1), question(2)],
             "{case}: a small one fits, and the refused one used no ID"
         );
-        AcpDriver::restore(
-            &ADAPTER,
-            agent.driver.save(),
-            QueuedPromptIds::starting_at_one(),
-        )
-        .unwrap_or_else(|why| panic!("{case}: {why}"));
+        AcpDriver::restore(&ADAPTER, agent.driver.save())
+            .unwrap_or_else(|why| panic!("{case}: {why}"));
     }
 }
 
@@ -1687,11 +1678,9 @@ fn a_held_prompt_waits_for_everything_asked_of_the_user() {
     assert_eq!(prompts_sent(&stopped), ["go", "held"]);
 
     let mut taken_back = asking();
-    let id = taken_back.driver.queued_prompts()[0].id;
+    let id = taken_back.driver.queued_prompts()[0].prompt_id.clone();
     let sent = taken_back.sent.len();
-    taken_back
-        .input(DirectAgentInput::RetractQueued { id })
-        .expect("taken back");
+    taken_back.input(take_back(&id)).expect("taken back");
     assert!(taken_back.driver.queued_prompts().is_empty());
     assert_eq!(taken_back.sent.len(), sent, "the agent is told nothing");
     assert_eq!(waiting(&taken_back), [question(0), question(1)]);
@@ -1744,7 +1733,7 @@ fn a_waiting_form_keeps_its_conversation_and_settings() {
     let held = agent.driver.queued_prompts();
     assert_eq!(held.len(), 1, "the refusal left it");
     agent
-        .input(DirectAgentInput::RetractQueued { id: held[0].id })
+        .input(take_back(&held[0].prompt_id))
         .expect("taken back");
     assert_eq!(agent.sent.len(), sent, "the agent heard none of it");
     assert_eq!(waiting(&agent), [question(0)]);

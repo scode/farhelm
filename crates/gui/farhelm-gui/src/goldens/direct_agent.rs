@@ -496,16 +496,23 @@ fn dictated(frame: Frame) -> QueuedPrompt {
     } else {
         Some(prefix.len()..text.len())
     };
+    let attachments = vec![WAV.into()];
+    let recordings = vec![PromptRecording {
+        attachment: 0,
+        duration_ms: 6_000,
+        instruction,
+    }];
     QueuedPrompt {
-        id: 1,
+        checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
+            &text,
+            &attachments,
+            &recordings,
+            Some("voice"),
+        ),
         text,
-        attachments: vec![WAV.into()],
-        recordings: vec![PromptRecording {
-            attachment: 0,
-            duration_ms: 6_000,
-            instruction,
-        }],
-        prompt_id: None,
+        attachments,
+        recordings,
+        prompt_id: "voice".into(),
     }
 }
 

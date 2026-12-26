@@ -622,9 +622,14 @@ cited rule; nothing here is a current rule.
 
 ## Which prompts the agent read
 
-- 2026-12-24 (R-ACCKR, R-AE47K, R-PS4ZX, R-650Q4): the maintainer chose one record on the host for what became of
-  each prompt and accepted that output the agent was already finishing can count as a read. Format 10 keeps that
-  evidence across adoption. The limit of 64 sent without evidence of a read applies to new admissions, since an
-  older checkpoint can already hold more. A close and a handoff must also be ordered. Otherwise a Restart can show
-  a waiting message as sent when the old runtime could no longer send it. Sources are the `keep-typed-messages`
-  plan and triage outcome `prompt-released-as-restart-closes-shown-sent.md`.
+- 2026-12-24 (R-ACCKR, R-AE47K, R-PS4ZX, R-650Q4): the maintainer chose one record on the host for what became of each
+  prompt and accepted that output the agent was already finishing can count as a read. Format 10 keeps that evidence
+  across adoption. The limit of 64 sent without evidence of a read applies to new admissions, since an older checkpoint
+  can already hold more. A close and a handoff must also be ordered. Otherwise a Restart can show a waiting message as
+  sent when the old runtime could no longer send it. Sources are the `keep-typed-messages` plan and triage outcome
+  `prompt-released-as-restart-closes-shown-sent.md`.
+- 2026-12-24 (R-HCKBW, R-ACCKR, R-PS4ZX): Escape can take back a prompt before the viewer learns that it waited. The
+  same press after release can stop the turn it started. A press on a prompt already shown waiting still cannot cancel a
+  turn. One stop decided against both the queue and the open turn avoids a second race at release. The prompt record
+  supplies the ID across adoption, replacing the process counter. The attachment check keeps a late press from acting on
+  a rebuilt queue. Source: plan `keep-typed-messages`.

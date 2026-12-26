@@ -110,8 +110,8 @@
 //!
 //! ## Publishing a removal from the queue (R-650Q4)
 //!
-//! A viewer taking a prompt back (`DirectAgentInput::RetractQueued`)
-//! removes it from the queue and sends the agent nothing. A core rebuilt
+//! Both kinds of stop that take a prompt back remove it from the queue
+//! and send the agent nothing. A core rebuilt
 //! from a checkpoint taken before the removal still holds that prompt and
 //! will send it in turn. So a removal is held back the same way a cleared conversation is: the step
 //! asks for a checkpoint at once, and its events, and every later step's,
@@ -176,7 +176,8 @@ use super::prompts::{MAX_UNREAD, PromptRecord, PromptState, UndeliveredList};
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
-    DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PendingChange, QueuedPrompt,
+    DirectAgentPhase, DirectAgentSnapshot, IfWaiting, NoticeKind, PendingChange, QueuedPrompt,
+    StopTarget,
 };
 use farhelm_proto::{FailedRun, SessionStatus};
 use tokio::sync::{Notify, broadcast, watch};
@@ -1712,7 +1713,23 @@ impl Core {
     /// a prompt back is still a real removal. Only a retraction that removed
     /// something asks for a checkpoint, through `apply`.
     pub(crate) fn on_input(&mut self, input: DirectAgentInput, now_ms: u64) -> Result<(), String> {
-        if let DirectAgentInput::RetractQueued { .. } = input {
+        // A prompt can leave the queue between the keypress and this
+        // step. Only bypass admission if the stop cannot cancel a turn
+        // *now*. Nothing can release it before the driver handles it.
+        let queue_only = match &input {
+            DirectAgentInput::Stop {
+                target: StopTarget::Queued { .. },
+            } => true,
+            DirectAgentInput::Stop {
+                target:
+                    StopTarget::Prompt {
+                        prompt_id,
+                        if_waiting: None | Some(IfWaiting::TakeBack),
+                    },
+            } => self.driver.queued(prompt_id),
+            _ => false,
+        };
+        if queue_only {
             let mut out = Effects::observed(now_ms);
             self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
             debug_assert!(
@@ -1802,28 +1819,13 @@ impl Core {
 
     /// How many of this core's queued prompts `restored`'s driver does not
     /// hold: prompts accepted after the stored checkpoint was taken, which
-    /// the core rebuilt from it will never send. Prompts are matched by
-    /// text and attachments alone. A restored driver gives every prompt a
-    /// fresh queue id, and one queued by an older build has no ID from its
-    /// sender. Only the number lost matters, so the content is enough.
-    /// Recording metadata affects only what the viewer folds,
-    /// so it can't distinguish two deliveries either.
+    /// the core rebuilt from it will never send. Two sends of the same
+    /// text can have different fates, even with identical attachments.
     fn queued_prompts_missing_from(&self, restored: &Core) -> usize {
-        let mut kept = restored.driver.queued_prompts();
         self.driver
             .queued_prompts()
             .into_iter()
-            .filter(|prompt| {
-                match kept.iter().position(|other| {
-                    other.text == prompt.text && other.attachments == prompt.attachments
-                }) {
-                    Some(index) => {
-                        kept.remove(index);
-                        false
-                    }
-                    None => true,
-                }
-            })
+            .filter(|prompt| !restored.driver.queued(&prompt.prompt_id))
             .count()
     }
 
@@ -3820,8 +3822,8 @@ impl DirectAgentHandle {
     /// the turn a stop names or the conversation a prompt continues may no
     /// longer be what the viewer was looking at. Taking a queued prompt back
     /// is the exception. It is dropped without a word, like any retraction
-    /// that finds nothing, because the rebuilt queue has fresh ids that no
-    /// earlier viewer can have named (R-ACCKR).
+    /// that finds nothing. A rebuilt queue can still hold the same ID,
+    /// but only a viewer of this core can change it (R-ACCKR).
     pub(crate) fn viewer_input(
         &self,
         seen: CoreInstall,
@@ -3868,7 +3870,9 @@ impl DirectAgentHandle {
             // shortly: from this attachment no retry can succeed.
             if seen.is_some_and(|seen| seen != state.install) {
                 return match input {
-                    DirectAgentInput::RetractQueued { .. } => Ok(()),
+                    DirectAgentInput::Stop {
+                        target: StopTarget::Queued { .. },
+                    } => Ok(()),
                     _ => Err(SENT_BEFORE_READOPTION.to_string()),
                 };
             }
@@ -4681,12 +4685,8 @@ async fn start_replay(
         {
             restored.record.ledger = uuid::Uuid::from_bytes(bytes).simple().to_string();
         }
-        let (driver, protocol) = super::restore_driver(
-            kind,
-            &restored.protocol,
-            restored.driver.clone(),
-            super::QueuedPromptIds::process(),
-        )?;
+        let (driver, protocol) =
+            super::restore_driver(kind, &restored.protocol, restored.driver.clone())?;
         // Only the host supplies the checkpoint offset. Accepting a
         // position beyond it could fence out genuine later switches.
         if driver.config_accepted_at() > offset {

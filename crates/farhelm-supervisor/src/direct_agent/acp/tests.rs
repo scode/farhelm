@@ -20,7 +20,7 @@ mod stops;
 
 static ADAPTER: AntigravityAcp = AntigravityAcp;
 
-use crate::direct_agent::TEST_RUN_TAG;
+use crate::direct_agent::{TEST_RUN_TAG, take_back};
 
 /// The stream ID the driver under test mints for its `number`th tool call
 /// (counting from 0): what a viewer sees for that call.
@@ -126,7 +126,7 @@ impl Agent {
     /// The driver under test for a run tagged `run_tag` ([`AcpState::run_tag`]).
     fn with_run_tag(adapter: &'static dyn AcpAdapter, plan: LaunchPlan, run_tag: u64) -> Self {
         Agent {
-            driver: AcpDriver::new(adapter, run_tag, QueuedPromptIds::starting_at_one()),
+            driver: AcpDriver::new(adapter, run_tag),
             plan,
             sent: Vec::new(),
             kinds: Vec::new(),
@@ -1011,8 +1011,7 @@ fn an_oversized_refusal_or_restored_failure_is_clamped() {
 
     let mut oversized = saved.clone();
     oversized["phase"]["detail"] = json!(huge);
-    let restored = AcpDriver::restore(&ADAPTER, oversized, QueuedPromptIds::starting_at_one())
-        .expect("an oversized detail restores");
+    let restored = AcpDriver::restore(&ADAPTER, oversized).expect("an oversized detail restores");
     let DriverPhase::Failed(detail) = restored.view().phase else {
         panic!("the restored run is still failed");
     };
@@ -1022,8 +1021,7 @@ fn an_oversized_refusal_or_restored_failure_is_clamped() {
     let within = "y".repeat(MAX_FAILURE_DETAIL);
     let mut exact = saved;
     exact["phase"]["detail"] = json!(within);
-    let restored =
-        AcpDriver::restore(&ADAPTER, exact, QueuedPromptIds::starting_at_one()).expect("restores");
+    let restored = AcpDriver::restore(&ADAPTER, exact).expect("restores");
     assert_eq!(restored.view().phase, DriverPhase::Failed(within));
 }
 
@@ -1125,8 +1123,7 @@ fn a_pending_load_saves_the_resume_reason_only_when_there_is_one() {
         ),
     ] {
         let mut restored = Agent::new(continuing(true));
-        restored.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-            .expect("restores");
+        restored.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
         restored.line(json!({ "jsonrpc": "2.0", "id": id,
                               "error": { "code": -32000, "message": "broken" } }));
         let DriverPhase::Failed(detail) = restored.driver.view().phase else {
@@ -1165,12 +1162,7 @@ fn an_agent_that_advertises_neither_way_continues_no_conversation() {
         neither.answer("initialize", json!({ "agentCapabilities": {} }));
         assert!(neither.driver.view().continues_no_conversation);
         assert_eq!(neither.driver.save()["continues_none"], json!(true));
-        let restored = AcpDriver::restore(
-            &ADAPTER,
-            neither.driver.save(),
-            QueuedPromptIds::starting_at_one(),
-        )
-        .expect("restores");
+        let restored = AcpDriver::restore(&ADAPTER, neither.driver.save()).expect("restores");
         assert!(restored.view().continues_no_conversation);
     }
 
@@ -1514,9 +1506,7 @@ fn invalid_saved_context_leaves_the_rest_of_metadata_alone() {
     let mut saved = agent.driver.save();
     for pair in [json!({"size":10}), json!({"used":11,"size":10})] {
         saved["meta"]["context"] = pair;
-        let restored =
-            AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
-                .unwrap();
+        let restored = AcpDriver::restore(&ADAPTER, saved.clone()).unwrap();
         assert_eq!(restored.view().meta, agent.driver.view().meta);
     }
 }
@@ -2124,12 +2114,7 @@ fn pending_after_refresh(name: &str, by_config: bool, adopt: bool) -> Agent {
             "options": [{ "value": "default", "name": "Default" }] }]
     }));
     if adopt {
-        agent.driver = AcpDriver::restore(
-            &ADAPTER,
-            agent.driver.save(),
-            QueuedPromptIds::starting_at_one(),
-        )
-        .unwrap();
+        agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).unwrap();
         agent.driver.after_supervisor_restart();
     }
     let before = agent.driver.view();
@@ -2669,9 +2654,7 @@ fn a_switch_during_startup_latches_only_if_the_run_starts() {
     assert!(!view.yolo_latched);
     let saved = agent.driver.save();
     for failure in ["refusal", "end", "gap"] {
-        agent.driver =
-            AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
-                .expect("restores");
+        agent.driver = AcpDriver::restore(&ADAPTER, saved.clone()).expect("restores");
         match failure {
             "refusal" => agent.fail("session/set_config_option", "no"),
             "end" => agent.end(),
@@ -2682,8 +2665,7 @@ fn a_switch_during_startup_latches_only_if_the_run_starts() {
         assert!(!agent.driver.view().yolo_latched);
         assert!(prompts_sent(&agent).is_empty());
     }
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     assert!(!agent.driver.view().yolo_latched);
     confirm_auto(&mut agent);
     assert_eq!(prompts_sent(&agent), ["first"]);
@@ -2754,8 +2736,7 @@ fn a_restored_guarded_start_still_needs_an_asking_mode() {
     let mut agent = guarded_start_waiting_for_model();
     let mut saved = agent.driver.save();
     saved["meta"] = Value::Null;
-    agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-        .expect("restores with empty metadata");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores with empty metadata");
     assert!(agent.driver.view().meta.current_mode.is_none());
     agent.answer("session/set_config_option", json!({}));
     let DriverPhase::Failed(detail) = agent.driver.view().phase else {
@@ -2790,8 +2771,7 @@ fn a_restored_guarded_start_still_needs_an_asking_mode() {
 fn a_supervisor_restart_can_only_clear_the_yolo_latch() {
     let restored = |saved: Value| {
         let mut agent = Agent::new(plan());
-        agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-            .expect("restores");
+        agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
         agent
     };
     let restarted = |saved: Value| {
@@ -2980,8 +2960,7 @@ fn a_restored_driver_answers_the_request_the_saved_one_held() {
         "params": { "options": [ { "optionId": "yes", "name": "Yes", "kind": "allow_once" } ] } }),
     );
     let saved = agent.driver.save();
-    let restored = AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
-        .expect("restores");
+    let restored = AcpDriver::restore(&ADAPTER, saved.clone()).expect("restores");
     assert_eq!(restored.save(), saved);
     agent.driver = restored;
     let request = agent.driver.view().pending_permissions[0]
@@ -3072,26 +3051,25 @@ fn prompts_sent(agent: &Agent) -> Vec<String> {
         .collect()
 }
 
-/// The queue as a `QueueUpdated` lists it: `(id, text)` for each waiting
-/// prompt sent with [`prompt`], oldest first, with no attachments.
-fn listed(prompts: &[(u64, &str)]) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
+/// Expected queue for the texts sent with [`prompt`], oldest first.
+fn listed(prompts: &[&str]) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
     prompts
         .iter()
-        .map(|(id, text)| farhelm_proto::direct_agent::QueuedPrompt {
-            id: *id,
+        .map(|text| farhelm_proto::direct_agent::QueuedPrompt {
+            checkpoint_bytes: queued_prompt_bytes(text, &[], &[], Some(&id_of(text))),
             text: (*text).to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
-            prompt_id: Some(id_of(text)),
+            prompt_id: id_of(text),
         })
         .collect()
 }
 
 /// A `QueueUpdated` listing `prompts` ([`listed`]), naming `retracted`.
-fn queue_update(prompts: &[(u64, &str)], retracted: Option<u64>) -> DirectAgentOutput {
+fn queue_update(prompts: &[&str], retracted: Option<&str>) -> DirectAgentOutput {
     DirectAgentOutput::QueueUpdated {
         prompts: listed(prompts),
-        retracted,
+        retracted: retracted.map(id_of),
     }
 }
 
@@ -3105,8 +3083,8 @@ fn queue_update(prompts: &[(u64, &str)], retracted: Option<u64>) -> DirectAgentO
 /// Specified: on an agent that takes prompts only between turns, a prompt
 /// sent while idle goes out with no queue update; each of two prompts sent
 /// during the turn produces exactly one update listing the whole queue
-/// (ids 1, then 1 and 2); the turn's end produces exactly `TurnFinished`,
-/// the update listing only id 2, `UserPrompt` and `TurnStarted`, in that
+/// (two, then two and three); the turn's end produces exactly `TurnFinished`,
+/// the update listing only three, `UserPrompt` and `TurnStarted`, in that
 /// order; and the ids a snapshot lists match the last update's.
 #[test]
 fn every_queue_change_is_one_whole_queue_update_ahead_of_the_echo() {
@@ -3123,15 +3101,12 @@ fn every_queue_change_is_one_whole_queue_update_ahead_of_the_echo() {
     );
     let from = agent.events.len();
     agent.input(prompt("two")).expect("two");
-    assert_eq!(
-        events_since(&agent, from),
-        [queue_update(&[(1, "two")], None)]
-    );
+    assert_eq!(events_since(&agent, from), [queue_update(&["two"], None)]);
     let from = agent.events.len();
     agent.input(prompt("three")).expect("three");
     assert_eq!(
         events_since(&agent, from),
-        [queue_update(&[(1, "two"), (2, "three")], None)]
+        [queue_update(&["two", "three"], None)]
     );
     let from = agent.events.len();
     agent.line(json!({ "jsonrpc": "2.0", "id": first, "result": { "stopReason": "end_turn" } }));
@@ -3148,8 +3123,8 @@ fn every_queue_change_is_one_whole_queue_update_ahead_of_the_echo() {
         ),
         "{step:?}"
     );
-    assert_eq!(step[1], queue_update(&[(2, "three")], None));
-    assert_eq!(agent.driver.queued_prompts(), listed(&[(2, "three")]));
+    assert_eq!(step[1], queue_update(&["three"], None));
+    assert_eq!(agent.driver.queued_prompts(), listed(&["three"]));
 }
 
 /// Why: R-HCKBW. Taking a waiting prompt back is the user editing what
@@ -3160,10 +3135,10 @@ fn every_queue_change_is_one_whole_queue_update_ahead_of_the_echo() {
 /// warning, and above all no cancel of the turn it started, and the same
 /// for an id the queue never had.
 ///
-/// Specified: with `two` (id 1) and `three` (id 2) waiting behind a turn,
-/// retracting id 1 produces exactly an update listing id 2 alone and
-/// naming 1 as retracted, and reports one retraction; the turn's end then
-/// sends `three`; retracting id 2 (now sent) or id 99 succeeds with no
+/// Specified: with `two` and `three` waiting behind a turn,
+/// retracting `two` produces exactly an update listing `three` alone and
+/// naming `two` as retracted, and reports one retraction; the turn's end then
+/// sends `three`; retracting `three` (now sent) or an unknown ID succeeds with no
 /// event, no message to the agent and no removal reported.
 #[test]
 fn a_retraction_takes_back_only_a_prompt_still_waiting() {
@@ -3174,12 +3149,10 @@ fn a_retraction_takes_back_only_a_prompt_still_waiting() {
     agent.input(prompt("two")).expect("two");
     agent.input(prompt("three")).expect("three");
     let from = agent.events.len();
-    agent
-        .input(DirectAgentInput::RetractQueued { id: 1 })
-        .expect("retracted");
+    agent.input(take_back(&id_of("two"))).expect("retracted");
     assert_eq!(
         events_since(&agent, from),
-        [queue_update(&[(2, "three")], Some(1))]
+        [queue_update(&["three"], Some("two"))]
     );
     assert_eq!(agent.queue_removals, 1);
     agent.line(json!({ "jsonrpc": "2.0", "id": first, "result": { "stopReason": "end_turn" } }));
@@ -3187,9 +3160,9 @@ fn a_retraction_takes_back_only_a_prompt_still_waiting() {
 
     let sent = agent.sent.len();
     let from = agent.events.len();
-    for stale in [2, 99] {
+    for stale in ["three", "missing"] {
         agent
-            .input(DirectAgentInput::RetractQueued { id: stale })
+            .input(take_back(&id_of(stale)))
             .expect("a stale retraction is no error");
     }
     assert!(events_since(&agent, from).is_empty());
@@ -3203,7 +3176,7 @@ fn a_retraction_takes_back_only_a_prompt_still_waiting() {
 /// retraction must not depend on the run being ready (R-HCKBW).
 ///
 /// Specified: a prompt sent before `initialize` is answered is held (one
-/// update listing it as id 1); retracting id 1 empties the queue with an
+/// update listing it). Taking it back empties the queue with an
 /// update naming it, and the session then opens with nothing sent.
 #[test]
 fn a_retraction_works_while_the_session_starts() {
@@ -3211,13 +3184,8 @@ fn a_retraction_works_while_the_session_starts() {
     agent.begin();
     let from = agent.events.len();
     agent.input(prompt("early")).expect("held while starting");
-    assert_eq!(
-        events_since(&agent, from),
-        [queue_update(&[(1, "early")], None)]
-    );
-    agent
-        .input(DirectAgentInput::RetractQueued { id: 1 })
-        .expect("retracted");
+    assert_eq!(events_since(&agent, from), [queue_update(&["early"], None)]);
+    agent.input(take_back(&id_of("early"))).expect("retracted");
     assert_eq!(agent.driver.queued_prompts(), []);
     assert_eq!(agent.queue_removals, 1);
     agent.answer(
@@ -3280,73 +3248,6 @@ fn prompts_dropped_at_the_end_leave_with_a_warning_and_one_update() {
             .iter()
             .any(|event| matches!(event, DirectAgentOutput::QueueUpdated { .. }))
     );
-}
-
-/// Why: an id names a waiting prompt only while a viewer could quote it.
-/// A runtime that re-adopts its host restores the queue from the stored
-/// checkpoint, which keeps no ids, and a retraction a viewer aimed at the
-/// old core can arrive at the new one; with ids restarting per driver, it
-/// could take back a different prompt. Ids therefore come from one counter
-/// the whole supervisor process shares, and a restore takes fresh ones
-/// (R-6A50T). A checkpoint keeps none of these ids, only the ones the
-/// prompts were sent with (R-AE47K).
-///
-/// Specified: with one shared counter, two prompts queued behind a turn
-/// get ids 1 and 2; the saved state holds the ID each was sent with and
-/// neither of those two; a driver restored from it
-/// with the same counter lists the same prompts as ids 3 and 4, a
-/// retraction of id 1 there changes nothing, and one of id 3 takes back
-/// the first; a restore with a counter of its own starts again at 1.
-#[test]
-fn restored_prompts_take_fresh_ids_from_the_shared_counter() {
-    let ids = QueuedPromptIds::starting_at_one();
-    let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
-    agent.driver = AcpDriver::new(&BETWEEN_TURNS, TEST_RUN_TAG, ids);
-    agent.open(json!({}), json!({}));
-    agent.input(prompt("one")).expect("one");
-    agent.input(prompt("two")).expect("two");
-    agent.input(prompt("three")).expect("three");
-    assert_eq!(
-        agent.driver.queued_prompts(),
-        listed(&[(1, "two"), (2, "three")])
-    );
-    let saved = agent.driver.save();
-    assert_eq!(
-        saved["queued"],
-        json!([
-            { "text": "two", "attachments": [], "prompt_id": id_of("two") },
-            { "text": "three", "attachments": [], "prompt_id": id_of("three") },
-        ])
-    );
-
-    let mut restored = AcpDriver::restore(&BETWEEN_TURNS, saved.clone(), ids).expect("restores");
-    assert_eq!(
-        restored.queued_prompts(),
-        listed(&[(3, "two"), (4, "three")])
-    );
-    let mut out = Effects::default();
-    restored
-        .on_input(
-            DirectAgentInput::RetractQueued { id: 1 },
-            &plan(),
-            1,
-            &mut out,
-        )
-        .expect("stale");
-    assert!(out.is_empty());
-    restored
-        .on_input(
-            DirectAgentInput::RetractQueued { id: 3 },
-            &plan(),
-            1,
-            &mut out,
-        )
-        .expect("retracted");
-    assert_eq!(restored.queued_prompts(), listed(&[(4, "three")]));
-
-    let alone = AcpDriver::restore(&BETWEEN_TURNS, saved, QueuedPromptIds::starting_at_one())
-        .expect("restores");
-    assert_eq!(alone.queued_prompts(), listed(&[(1, "two"), (2, "three")]));
 }
 
 /// Why: Antigravity runs a command it was told to leave running (a dev
@@ -3667,8 +3568,7 @@ fn a_second_cancel_answers_a_request_still_pending() {
         "premise: no cancel yet"
     );
     saved["turn"]["cancel_sent"] = json!(true);
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     assert_eq!(
         agent.driver.view().pending_permissions.len(),
         1,
@@ -3762,12 +3662,7 @@ fn carried_commands_keep_their_own_identity_beside_a_colliding_id() {
     };
 
     // Recovery: a supervisor restart restores the driver from its state.
-    agent.driver = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
 
     agent.line(
         json!({ "jsonrpc": "2.0", "id": "ask-1", "method": "session/request_permission",
@@ -4308,9 +4203,7 @@ fn a_call_after_a_gap_never_takes_a_lost_calls_id() {
     );
 
     let mut after_gap = || {
-        agent.driver =
-            AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
-                .expect("restores");
+        agent.driver = AcpDriver::restore(&ADAPTER, saved.clone()).expect("restores");
         agent.gap();
         call_in(&mut agent, "t4")
     };
@@ -4357,9 +4250,7 @@ fn a_permission_request_after_a_gap_never_takes_a_lost_ones_number() {
     assert_eq!(asked(&mut agent, "lost"), "p0", "premise: the first number");
 
     for _ in 0..2 {
-        agent.driver =
-            AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
-                .expect("restores");
+        agent.driver = AcpDriver::restore(&ADAPTER, saved.clone()).expect("restores");
         agent.gap();
         assert_eq!(asked(&mut agent, "next"), format!("p{GAP_CALL_STRIDE}"));
     }
@@ -4399,8 +4290,7 @@ fn a_running_call_adopted_from_format_two_keeps_its_stream_id() {
         );
     }
     state.insert("open_tools".to_string(), json!(["t1"]));
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
 
     let from = agent.events.len();
     agent.update(
@@ -4575,8 +4465,7 @@ fn a_session_restored_from_before_the_flag_keeps_queueing() {
         .as_object_mut()
         .expect("meta is an object")
         .remove("mid_turn_prompts");
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     assert!(!agent.driver.view().meta.mid_turn_prompts);
     agent.input(prompt("two")).expect("held");
     assert_eq!(prompts_sent(&agent), ["one"]);
@@ -4788,8 +4677,7 @@ fn pending_permission_requests_have_a_byte_budget() {
         over.push(first.clone());
     }
     saved["permissions"] = Value::Array(over);
-    let Err(refused) = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-    else {
+    let Err(refused) = AcpDriver::restore(&ADAPTER, saved) else {
         panic!("a state over the byte budget is refused");
     };
     assert!(
@@ -4831,12 +4719,7 @@ fn exact_approval_content_takes_precedence_over_all_pending_times() {
     expected.push(second);
     assert_eq!(agent.driver.view().pending_permissions, expected);
     assert!(!answered_cancelled(&agent, "fits"));
-    let restored = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .unwrap();
+    let restored = AcpDriver::restore(&ADAPTER, agent.driver.save()).unwrap();
     assert_eq!(restored.view().pending_permissions, expected);
 }
 
@@ -5189,11 +5072,10 @@ fn restoring_reads_stream_parts_tolerantly_and_frozen_parts_strictly() {
     };
     let mut saved = agent.driver.save();
     saved["meta"] = json!({ "modes": "not a list" });
-    let restored = AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
-        .expect("tolerant");
+    let restored = AcpDriver::restore(&ADAPTER, saved.clone()).expect("tolerant");
     assert!(restored.view().meta.modes.is_empty());
     saved["surprise"] = json!(1);
-    assert!(AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).is_err());
+    assert!(AcpDriver::restore(&ADAPTER, saved).is_err());
 }
 
 // ---- A fresh conversation (`/clear`) ---------------------------------------------------
@@ -5552,12 +5434,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
         "the late answer is ignored: {:?}",
         agent.events
     );
-    let mut restarted = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("restores");
+    let mut restarted = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
     restarted.after_supervisor_restart();
     assert!(
         restarted.view().yolo_latched,
@@ -5718,8 +5595,7 @@ fn idle_with_queued_prompt() -> Agent {
     });
     let mut saved = agent.driver.save();
     saved["queued"] = json!([{ "text": "same", "attachments": ["/old"] }]);
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     assert_eq!(agent.driver.queued_prompts().len(), 1);
     assert_eq!(agent.driver.phase(), DriverPhase::Ready);
     assert!(agent.driver.view().turn.is_none());
@@ -6479,12 +6355,7 @@ fn a_guarded_clear_that_cannot_be_guarded_fails_the_run() {
     assert_eq!(methods_from_new(&no_mode, 1), vec!["session/new"]);
     assert_eq!(no_mode.fresh_transcripts, 1, "the new conversation opened");
     failed(&mut no_mode);
-    let restored = AcpDriver::restore(
-        &ADAPTER,
-        no_mode.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .unwrap();
+    let restored = AcpDriver::restore(&ADAPTER, no_mode.driver.save()).unwrap();
     assert_eq!(restored.prior_choices(), Some(prior));
 
     let mut refused = idle(guarded);
@@ -6619,12 +6490,7 @@ fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
             json!({ "sessionId": "s2", "configId": "model", "value": "pro" }),
             "premise"
         );
-        agent.driver = AcpDriver::restore(
-            &ADAPTER,
-            agent.driver.save(),
-            QueuedPromptIds::starting_at_one(),
-        )
-        .expect("restores");
+        agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
         assert_eq!(agent.driver.queued_prompts().len(), 1);
         for report in [mode, "auto"] {
             agent.line(update_in("s2", mode_update(report)));
@@ -6745,9 +6611,7 @@ fn a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass() {
             None => {
                 let mut saved = agent.driver.save();
                 saved["meta"]["current_mode"] = json!("auto");
-                agent.driver =
-                    AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-                        .expect("restores");
+                agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
                 assert_eq!(
                     agent.driver.view().meta.current_mode.as_deref(),
                     Some("auto"),
@@ -6968,8 +6832,7 @@ fn a_restored_clear_cannot_forget_a_saved_loss_of_guarded() {
         agent.input(prompt("held")).expect("queued");
         let mut saved = agent.driver.save();
         saved["meta"]["current_mode"] = json!("bypass");
-        agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-            .expect("restores");
+        agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
         assert_eq!(
             agent.driver.view().meta.current_mode.as_deref(),
             Some("bypass")
@@ -7558,20 +7421,14 @@ fn a_restored_clear_finishes_where_the_saved_one_stood() {
             .any(|request| request["call"] == json!({ "t": "new_conversation" })),
         "{saved}"
     );
-    agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-        .expect("format 2's state restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("format 2's state restores");
     agent.answer("session/new", json!({ "sessionId": "s2" }));
     agent.expect_request("session/set_config_option");
     assert_eq!(
         agent.sent.last().unwrap()["params"],
         json!({"sessionId":"s2","configId":"mode","value":"auto"})
     );
-    agent.driver = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
     agent.answer(
         "session/set_config_option",
         json!({"configOptions":with_mode(config_at("pro", "high"), mode_option("auto"))}),
@@ -7953,8 +7810,7 @@ fn a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prom
         { "text": "first \"one\"\nsecond line", "attachments": [] },
         { "text": "y".repeat(100), "attachments": ["/work/notes.txt"] },
     ]);
-    agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-        .expect("an old session stays readable");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("an old session stays readable");
     let sent_before = agent.sent.len();
     let mut out = Effects::default();
     agent.driver.on_restored(FORMAT_V9, false, &mut out);
@@ -7978,12 +7834,7 @@ fn a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prom
     );
     assert!(agent.driver.queued_prompts().is_empty());
 
-    agent.driver = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
     let mut again = Effects::default();
     agent.driver.on_restored(FORMAT_V9, false, &mut again);
     assert!(
@@ -8062,8 +7913,7 @@ fn a_restored_conversation_past_the_bound_refuses_a_cancel_and_takes_a_permissio
     );
     let mut saved = agent.driver.save();
     saved["session_id"] = json!("x".repeat(200));
-    agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-        .expect("an old session stays readable");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("an old session stays readable");
     let mut out = Effects::default();
     agent.driver.on_restored(FORMAT_V9, false, &mut out);
     agent.take(out);
@@ -8214,12 +8064,7 @@ fn a_request_about_a_running_call_shows_its_whole_action() {
         .expect("the drawer's start");
     assert_ne!(drawer, [whole], "premise: the drawer's copy is cut");
 
-    let restored = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("restores");
+    let restored = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
     assert_eq!(restored.view().pending_permissions, pending);
     agent.driver = restored;
     agent
@@ -8388,12 +8233,7 @@ fn a_request_retitling_its_call_still_shows_the_calls_own_title() {
         }),
         "the drawer takes the request's title: {events:?}"
     );
-    let restored = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("restores");
+    let restored = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
     assert_eq!(
         restored.view().pending_permissions,
         std::slice::from_ref(&asked)
@@ -9011,8 +8851,7 @@ fn a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled() {
         );
     }
     state.insert("open_tools".to_string(), json!([ADOPTED]));
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
 
     let from = agent.events.len();
     agent.line(ask(
@@ -9211,8 +9050,7 @@ fn after_a_restore_every_ended_call_is_refused_until_it_starts_again() {
     held_and_refused_by_the_user(&mut agent, "t3 before", summary("t3"));
 
     let saved = agent.driver.save();
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     assert_refused(&mut agent, "t1 after", summary("t1"), NOT_KEPT);
     assert_refused(&mut agent, "t2 after", summary("t2"), NOT_KEPT);
 
@@ -9250,8 +9088,7 @@ fn an_adopted_call_never_borrows_the_action_of_a_call_sharing_its_id() {
         state.remove(field).expect("premise: format 3 writes it");
     }
     state.insert("open_tools".to_string(), json!([shared]));
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t2",
                          "title": "Read README.md", "status": "in_progress" }));
     let calls = agent.driver.save()["calls"].clone();
@@ -9297,8 +9134,7 @@ fn restored_calls_sharing_an_id_keep_separate_actions_within_the_budget() {
     }
     let mut saved = agent.driver.save();
     saved["calls"][2]["id"] = saved["calls"][0]["id"].clone();
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
 
     start(&mut agent, "t3");
     let calls = agent.driver.save()["calls"].clone();
@@ -9423,12 +9259,7 @@ fn a_loaded_conversations_calls_lend_nothing_to_the_new_runs_requests() {
     assert!(requests_shown(&agent.events).is_empty());
     // A supervisor restart in the middle of the replay keeps its calls, and
     // the restored driver forgets them as this one would have.
-    agent.driver = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
 
     let from = agent.events.len();
     // Answered by its ID: the cancel went out after the load's request.
@@ -10255,7 +10086,7 @@ fn running_calls_keep_their_actions_within_a_budget() {
 
     let saved = agent.driver.save();
     assert!(
-        AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one()).is_ok(),
+        AcpDriver::restore(&ADAPTER, saved.clone()).is_ok(),
         "premise"
     );
     let mut every = saved.clone();
@@ -10263,24 +10094,17 @@ fn running_calls_keep_their_actions_within_a_budget() {
     for call in every["calls"].as_array_mut().expect("calls") {
         call["action"] = action.clone();
     }
-    let Err(refused) = AcpDriver::restore(&ADAPTER, every, QueuedPromptIds::starting_at_one())
-    else {
+    let Err(refused) = AcpDriver::restore(&ADAPTER, every) else {
         panic!("actions over the budget restored");
     };
     assert!(refused.contains("kept tool call actions"), "{refused}");
     let mut one = saved.clone();
     one["calls"][1]["action"]["details"]["body"][0]["text"] =
         json!("x".repeat(MAX_PENDING_PERMISSION_BYTES));
-    assert!(
-        AcpDriver::restore(&ADAPTER, one, QueuedPromptIds::starting_at_one()).is_err(),
-        "one too large"
-    );
+    assert!(AcpDriver::restore(&ADAPTER, one).is_err(), "one too large");
     let mut path = saved;
     path["calls"][1]["action"]["details"]["locations"] = json!([ { "path": "/work/a\u{0}b" } ]);
-    assert!(
-        AcpDriver::restore(&ADAPTER, path, QueuedPromptIds::starting_at_one()).is_err(),
-        "a NUL path"
-    );
+    assert!(AcpDriver::restore(&ADAPTER, path).is_err(), "a NUL path");
 
     let prompt_id = agent
         .sent
@@ -10336,8 +10160,7 @@ fn a_request_restored_without_its_action_takes_only_a_refusal() {
         .expect("a request")
         .remove("details")
         .expect("premise: this build keeps the action");
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     let request = agent.driver.view().pending_permissions[0].clone();
     assert_eq!(request.title, "rm -rf build");
     assert!(request.locations.is_empty() && request.body.is_empty());
@@ -10390,8 +10213,7 @@ fn a_request_restored_without_its_action_takes_only_a_refusal() {
         .expect("a request")
         .remove("details")
         .expect("premise: this build keeps the action");
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     let request = agent.driver.view().pending_permissions[0].clone();
     assert_eq!(
         request.options.len(),
@@ -10801,8 +10623,7 @@ fn a_restore_refuses_a_state_whose_parts_contradict_each_other() {
 
     let mut resumed = Agent::new(launch);
     resumed.driver =
-        AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
-            .expect("a launch saved mid-setup restores");
+        AcpDriver::restore(&ADAPTER, saved.clone()).expect("a launch saved mid-setup restores");
     // The model's request went out before the save; the restored driver
     // still waits on it, so the answer must carry that request's id.
     resumed.sent = configuring.sent.clone();
@@ -10970,9 +10791,7 @@ fn a_restore_refuses_a_state_whose_parts_contradict_each_other() {
             }),
         ),
     ] {
-        let Err(error) =
-            AcpDriver::restore(&ADAPTER, state.clone(), QueuedPromptIds::starting_at_one())
-        else {
+        let Err(error) = AcpDriver::restore(&ADAPTER, state.clone()) else {
             panic!("{what} is refused")
         };
         assert!(error.contains(reason), "{what}: {error}");
@@ -10980,7 +10799,6 @@ fn a_restore_refuses_a_state_whose_parts_contradict_each_other() {
             farhelm_proto::AgentKind::AntigravityAcp,
             crate::direct_agent::PROTOCOL_ACP,
             state,
-            QueuedPromptIds::starting_at_one(),
         ) else {
             panic!("adoption refuses {what}")
         };
@@ -11001,8 +10819,7 @@ fn a_restore_refuses_a_state_whose_parts_contradict_each_other() {
             .is_some_and(|steps| steps.iter().any(|step| step["t"] == "prompt")),
         "premise: the setup steps, launch prompt included, are kept: {failed}"
     );
-    AcpDriver::restore(&ADAPTER, failed, QueuedPromptIds::starting_at_one())
-        .expect("a failed run keeping setup steps still restores");
+    AcpDriver::restore(&ADAPTER, failed).expect("a failed run keeping setup steps still restores");
 }
 
 /// Why: a restored checkpoint is untrusted (R-HADPJ). Counters at the top
@@ -11035,8 +10852,7 @@ fn a_restore_refuses_unbounded_counters_and_identifiers() {
                 "configOptions": with_mode(config_at("flash", "low"), mode_option("default")) }),
     );
     let saved = configuring.driver.save();
-    AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
-        .expect("premise: the state restores");
+    AcpDriver::restore(&ADAPTER, saved.clone()).expect("premise: the state restores");
     // The model's request is out, and the effort waits behind it, then the
     // initial prompt: the edits below rely on that layout.
     assert_eq!(saved["startup"][0]["t"], "carry", "premise: {saved}");
@@ -11051,7 +10867,7 @@ fn a_restore_refuses_unbounded_counters_and_identifiers() {
     let edited = |edit: &dyn Fn(&mut Value)| {
         let mut state = saved.clone();
         edit(&mut state);
-        AcpDriver::restore(&ADAPTER, state, QueuedPromptIds::starting_at_one())
+        AcpDriver::restore(&ADAPTER, state)
     };
     for (what, reason, edit) in [
         (
@@ -11196,12 +11012,7 @@ fn a_bypass_after_the_label_limit_latches_on_a_live_switch() {
         let view = agent.driver.view();
         assert_eq!(view.meta.current_mode.as_deref(), Some("auto"));
         assert!(view.yolo_latched);
-        let mut restored = AcpDriver::restore(
-            &ADAPTER,
-            agent.driver.save(),
-            QueuedPromptIds::starting_at_one(),
-        )
-        .unwrap();
+        let mut restored = AcpDriver::restore(&ADAPTER, agent.driver.save()).unwrap();
         restored.after_supervisor_restart();
         assert!(restored.view().yolo_latched);
     }
@@ -11242,7 +11053,7 @@ fn a_restored_duplicate_keeps_the_conflicting_bypass_label() {
     assert_eq!(modes[1]["name"], "Auto");
     let count = modes.len();
     modes.push(json!({ "id": "auto", "name": "Bypass permissions" }));
-    agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).unwrap();
     let view = agent.driver.view();
     assert_eq!(view.phase, DriverPhase::Starting);
     assert_eq!(view.meta.modes.len(), count);
@@ -11303,8 +11114,7 @@ fn a_mode_listed_twice_is_kept_once() {
         .expect("premise: the saved modes")
         .extend([repeated.clone(), repeated]);
     assert_eq!(saved["meta"]["modes"].as_array().map(Vec::len), Some(4));
-    let restored =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    let restored = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     let ids: Vec<String> = restored
         .view()
         .meta
@@ -11441,10 +11251,10 @@ fn a_prompts_id_reaches_the_queue_and_echo_but_never_the_agent() {
             })
             .expect("taken");
     }
-    let named = |queue: &[farhelm_proto::direct_agent::QueuedPrompt]| -> Vec<Option<String>> {
+    let named = |queue: &[farhelm_proto::direct_agent::QueuedPrompt]| -> Vec<String> {
         queue.iter().map(|held| held.prompt_id.clone()).collect()
     };
-    let waiting = [Some(ids[1].to_string()), Some(ids[2].to_string())];
+    let waiting = [ids[1].to_string(), ids[2].to_string()];
     assert_eq!(named(&agent.driver.queued_prompts()), waiting);
     let last_update = agent.events.iter().rev().find_map(|event| match event {
         DirectAgentOutput::QueueUpdated { prompts, .. } => Some(named(prompts)),
@@ -11625,8 +11435,7 @@ fn saved_choices_keep_the_position_of_the_reply_that_settled_them() {
         // The format 4 goldens start at offset zero and omit this field.
         assert_eq!(saved["accepted_at"], json!(position));
         state_fits_format(FORMAT_V4, &saved_before_forms(&agent)).unwrap();
-        agent.driver =
-            AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+        agent.driver = AcpDriver::restore(&ADAPTER, saved).unwrap();
         assert_eq!(agent.driver.config_accepted_at(), position);
         let pair = agent.driver.settled_config_overrides().unwrap();
         assert_eq!(pair.model.as_deref(), Some("pro"));
@@ -11662,8 +11471,7 @@ fn bare_success_keeps_the_switch_after_option_withdrawal() {
         options.as_array_mut().unwrap().remove(index);
         agent.update(json!({"sessionUpdate":"config_option_update", "configOptions":options}));
         let saved = agent.driver.save();
-        agent.driver =
-            AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+        agent.driver = AcpDriver::restore(&ADAPTER, saved).unwrap();
         agent.answer("session/set_config_option", json!({}));
         assert_eq!(agent.driver.settled_config_overrides(), expected);
         assert_eq!(agent.driver.view().meta.config_options.len(), 1);
@@ -11723,7 +11531,7 @@ fn an_accepted_switch_saves_the_resulting_pair() {
     assert!(agent.driver.view().meta.config_options.is_empty());
     let saved = agent.driver.save();
     assert!(state_fits_format(FORMAT_V3, &saved).is_err());
-    agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).unwrap();
     agent.answer(
         "session/set_config_option",
         json!({"configOptions": config_at("pro","low")}),
@@ -11892,8 +11700,7 @@ fn a_rejected_choice_updates_the_pair_only_after_setup() {
         assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "thinking");
         assert_eq!(agent.driver.settled_config_overrides(), None);
         let saved = agent.driver.save();
-        agent.driver =
-            AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+        agent.driver = AcpDriver::restore(&ADAPTER, saved).unwrap();
         agent.answer("session/set_config_option", json!({}));
         assert_eq!(
             agent.driver.settled_config_overrides(),
@@ -12351,12 +12158,7 @@ fn the_lost_output_guard_survives_a_restore() {
     agent.gap();
     agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
                          "title": "cargo test", "kind": "execute", "status": "in_progress" }));
-    agent.driver = AcpDriver::restore(
-        &ADAPTER,
-        agent.driver.save(),
-        QueuedPromptIds::starting_at_one(),
-    )
-    .expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
     let mut out = Effects::default();
     agent.driver.on_restored(FORMAT_V9, false, &mut out);
     assert!(out.is_empty(), "nothing left to settle");
@@ -12404,9 +12206,7 @@ fn each_kind_of_loss_is_named_in_the_warning() {
         ),
     ] {
         saved["tool_state_lost"] = json!(loss);
-        agent.driver =
-            AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
-                .expect("restores");
+        agent.driver = AcpDriver::restore(&ADAPTER, saved.clone()).expect("restores");
         agent.line(ask(loss, json!({ "toolCallId": "t1" })));
         assert!(answered_cancelled(&agent, loss));
         assert_eq!(
@@ -12415,7 +12215,7 @@ fn each_kind_of_loss_is_named_in_the_warning() {
         );
     }
     saved["tool_state_lost"] = json!("solar_flare");
-    assert!(AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).is_err());
+    assert!(AcpDriver::restore(&ADAPTER, saved).is_err());
 }
 
 /// What the warning says of a request cancelled because Farhelm had to ignore
@@ -12743,9 +12543,7 @@ fn an_unreadable_message_engages_the_lost_tool_guard() {
             agent.raw(&line);
             if restored {
                 let saved = agent.driver.save();
-                agent.driver =
-                    AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-                        .expect("restores");
+                agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
             }
 
             for (id, call, cause) in [
@@ -13552,8 +13350,7 @@ fn the_guard_after_a_forgotten_call_lasts_until_the_turns_answer() {
 
     let saved = agent.driver.save();
     assert_eq!(saved["tool_state_lost"], "evicted_running");
-    agent.driver =
-        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
     assert!(!held(&mut agent, "restored"));
     let from = agent.events.len();
     agent.line(ask("tracked", json!({ "toolCallId": "t1" })));

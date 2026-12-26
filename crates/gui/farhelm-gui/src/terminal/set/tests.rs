@@ -6814,11 +6814,16 @@ fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedP
         .iter()
         .zip(first..)
         .map(|(text, id)| farhelm_proto::direct_agent::QueuedPrompt {
-            id,
+            checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
+                text,
+                &[],
+                &[],
+                Some(&id.to_string()),
+            ),
             text: (*text).into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
-            prompt_id: None,
+            prompt_id: id.to_string(),
         })
         .collect()
 }
@@ -7000,7 +7005,7 @@ fn queue_updated(
 ) -> farhelm_proto::direct_agent::DirectAgentOutput {
     farhelm_proto::direct_agent::DirectAgentOutput::QueueUpdated {
         prompts: queue(texts, first),
-        retracted,
+        retracted: retracted.map(|id| id.to_string()),
     }
 }
 
@@ -7516,7 +7521,7 @@ fn escape_waits_for_a_parked_surface_to_be_shown_again(cx: &mut TestAppContext) 
             &sent[..],
             [DirectAgentInput::Stop {
                 target: StopTarget::Prompt {
-                    if_waiting: None,
+                    if_waiting: Some(farhelm_proto::direct_agent::IfWaiting::TakeBack),
                     ..
                 }
             }]
@@ -7654,9 +7659,17 @@ fn a_parked_surface_settles_after_a_reconnect_to_the_same_run(cx: &mut TestAppCo
     let mut held = queue(&["first"], 1);
     held[0].prompt_id = window.cx.update(|_, cx| {
         let view = view.upgrade().expect("the premise: a's surface is parked");
-        view.read(cx).in_flight_ids().pop()
+        view.read(cx)
+            .in_flight_ids()
+            .pop()
+            .expect("the premise: on its way")
     });
-    assert!(held[0].prompt_id.is_some(), "the premise: on its way");
+    held[0].checkpoint_bytes = farhelm_proto::direct_agent::queued_prompt_bytes(
+        "first",
+        &[],
+        &[],
+        Some(&held[0].prompt_id),
+    );
     agents.borrow_mut()[0].0.drop_link();
     settle(window.cx);
     attach_direct_holding(
@@ -8259,7 +8272,11 @@ fn a_pending_retraction_keeps_the_parked_surface_until_it_settles(cx: &mut TestA
     keys(window.cx, "escape");
     assert_eq!(
         sent_inputs(&agents, 0),
-        [DirectAgentInput::RetractQueued { id: 1 }],
+        [DirectAgentInput::Stop {
+            target: farhelm_proto::direct_agent::StopTarget::Queued {
+                prompt_id: "1".into()
+            }
+        }],
         "the premise: Escape asked for the queued prompt back"
     );
     let view = view.downgrade();
@@ -8333,7 +8350,11 @@ fn a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface(cx: &mut T
     keys(window.cx, "escape");
     assert_eq!(
         sent_inputs(&agents, 0),
-        [DirectAgentInput::RetractQueued { id: 1 }],
+        [DirectAgentInput::Stop {
+            target: farhelm_proto::direct_agent::StopTarget::Queued {
+                prompt_id: "1".into()
+            }
+        }],
         "the premise: Escape asked for the queued prompt back"
     );
     window.cx.simulate_input("new");

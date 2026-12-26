@@ -8,6 +8,13 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Protocol changelog
 
+- 2026-12-24 (R-MG4R6, R-QEZRK, R-6A50T, R-7KWMV, R-62WE3): the maintainer approved one ID per message throughout
+  its life. This replaces protocol 107's separate queue ID and take-back input. Escape can name the prompt before
+  it knows whether the prompt queued. The stop takes it back if it did and stops its turn otherwise. Even a queue
+  entry saved without an ID now has one on the wire. Each entry reports its size as saved, since the saved ID
+  may also be a repeated one that the supervisor replaced on restore.
+  This joined protocol 119 before it shipped. Source is the `keep-typed-messages` plan.
+
 - 2026-12-24 (R-5T2HF): `last_activity_at` of a directly integrated agent stopped meaning its last protocol event, which
   a changed model or a usage report at rest also moved, and means the last time the supervisor saw it working or
   starting to wait. The field and its format did not change. Source: triage outcome

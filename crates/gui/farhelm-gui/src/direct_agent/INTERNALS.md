@@ -10,12 +10,12 @@ links are found and followed.
 **Prompts**
 
 - R-DBDAA: Beyond R-ATSYP, once past the guard and active dictation (R-Y35VV), a fresh press of Escape puts an open form
-  away, then stops the turn of a newer prompt of the user's own still on its way, or else takes back only the newest
-  host-queued prompt shown, restoring it on confirmation, or with none shown stops what is shown: the turn of a prompt
-  on its way to the agent (one the supervisor echoed included), or else the open turn, or with no turn a permission
-  request or a pending change (a stale press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn,
-  except while a form waits. A stop names its target. Only a stop for a prompt echoed while the agent starts, or for one
-  without an ID, waits for that turn's start (detail).
+  away, then takes back a newer prompt of the user's own still on its way if it waits or stops its turn if it runs.
+  Otherwise it takes back only the newest host-queued prompt shown, restoring it on confirmation, or with none shown
+  stops what is shown: the turn of a prompt on its way to the agent (one the supervisor echoed included), or else the
+  open turn, or with no turn a permission request or a pending change (a stale press is a no-op). Ctrl+C clears draft
+  text first and otherwise stops the turn, except while a form waits. A stop names its target at once, even before the
+  turn's start (detail).
 
 **The transcript**
 
@@ -153,9 +153,9 @@ Each press of Escape does the first of these that the frame on screen showed, wh
 as it is.
 
 1. Put an open form away (R-YC4WY).
-2. Stop the turn of the user's own newest prompt still on its way, by the prompt's ID. It is newer than every held one.
-   A second press while the same prompt still shows as on its way skips this step.
-3. Ask the supervisor to retract the newest held prompt, by its queue id.
+2. Name the user's own newest prompt still on its way. Take it back if the supervisor queued it and stop its turn if it
+   runs. A second press while the same prompt still shows as on its way skips this step.
+3. Ask the supervisor to retract the newest held prompt by its prompt ID, only if it still waits.
 4. Stop what else runs or waits: the turn, or with no turn open the permission request shown, or else the pending change
    that the activity line names (R-F20D9). A change that can't be given up (R-ZE9PQ) sends nothing, and the line then
    names the way out at once.
@@ -168,47 +168,30 @@ stop, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJM9P). Whil
 nothing can be stopped: Escape still puts an open form away, and is otherwise the editor's only over a prompt still
 shown waiting. `Answer →`, `Minimize` and `Stop turn` beside a form's line take Escape as the editor does.
 
-One retraction waits at a time, and presses while it waits send nothing more. The queue update that names its id as
-retracted confirms it, and the next draw puts the prompt's text and attachments back in the editor, a `/command` kept a
-prompt (R-51AQN), but only into an empty editor: text, chips or an upload under way (R-1S9PD) started meanwhile are
-never overwritten or joined, so the prompt is then named beside them and its text, if it has any, kept in the prompt
-history, the note saying how many attached files to add again. An update that drops the prompt without naming it (it
-went to the agent) ends the wait with nothing restored, and one naming a prompt this view did not ask for restores
-nothing either. Two viewers that ask for the same prompt at once both get it back: the supervisor removes it once and
-names it in the one update both receive. A reconnect cuts the wait off, and since a rebuilt queue's ids are fresh
-(R-ACCKR) the new snapshot settles it by the prompt's own ID. Still held, it never went and the user can press again. In
-the transcript, it went to the agent and nothing comes back. In neither, it was taken back and its confirmation lost, or
-its row is gone: only a snapshot showing the whole transcript of this conversation rules the second out, and only then
-does it come back into the editor. Any other is named, and so is any prompt without an ID, even one still held
-(R-A70GF's accepted gap), and kept in the prompt history, never put back, since Enter could run it twice; a closed run
-names it as dropped. A `/clear` from another viewer during the gap starts a conversation whose transcript cannot show a
-prompt sent before it, so a prompt that went out before that clear reads as never sent and comes back into the editor
-under the unconfirmed note: an accepted gap.
+While a retraction waits, another press over the held prompt sends nothing more. A newer send can have a take-back of
+its own outstanding at the same time. The queue update that names a prompt's ID as retracted confirms it, and the next
+draw puts the prompt's text and attachments back in the editor, a `/command` kept a prompt (R-51AQN), but only into an
+empty editor: text, chips or an upload under way (R-1S9PD) started meanwhile are never overwritten or joined, so the
+prompt is then named beside them and its text, if it has any, kept in the prompt history, the note saying how many
+attached files to add again. An update that drops the prompt without naming it (it went to the agent) ends the wait with
+nothing restored, and one naming a prompt this view did not ask for restores nothing either. Two viewers that ask for
+the same prompt at once both get it back: the supervisor removes it once and names it in the one update both receive. A
+reconnect settles a take-back by the same prompt ID (R-A70GF).
 
 Escape, Ctrl+C and Stop turn go by the frame on screen (R-TS3VJ), and each stop names what that frame showed, so that
 one that arrives late ends nothing newer (R-HCKBW). What a frame showed counts for its own connection only, since turn
-numbers and queue ids can start again, and is forgotten whenever the conversation is covered, inert, out of view or cut
-off from its stream. A press before the next frame is on screen does nothing. A closed, inert, retired or catching-up
-surface cannot send.
+numbers can start again, and is forgotten whenever the conversation is covered, inert, out of view or cut off from its
+stream. A press before the next frame is on screen does nothing. A closed, inert, retired or catching-up surface cannot
+send.
 
 A turn can be running before the viewer hears of its start. A prompt on its way to the agent, the user's own or one the
-supervisor echoed while the agent is ready, is therefore stopped first, by the prompt's ID and at once, since input on
-one attachment stays in order. An echoed prompt without an ID (R-QEZRK) can't be named, so a press waits for its turn's
-start as during startup (below). One of the user's own that is bound for the queue comes after an echoed one or an
-earlier one that went straight to the agent, whose turn it will wait behind. If the supervisor has queued the prompt,
-Escape's stop does nothing, since the next press takes it back, while Ctrl+C's ends the older turn that the frame
-showed, if it is still open. With no such prompt, or on a second press for the same one with a turn or, for Escape, a
+supervisor echoed even during startup, is therefore stopped by the prompt's ID at once. Input on one attachment stays in
+order. A replay has no ID (R-QEZRK) and never arms a stop. One of the user's own that is bound for the queue comes after
+an echoed one or an earlier one that went straight to the agent, whose turn it will wait behind. Ctrl+C stops that turn
+and leaves the queue alone. If the supervisor queued the prompt Ctrl+C named, the stop ends the older turn that the
+frame showed, if still open. With no such prompt, or on a second press for the same one with a turn or, for Escape, a
 permission request or a pending change shown, the stop names what is shown. Stop turn names the turn that its line was
 drawn for, and a click that began over an earlier frame does nothing.
-
-A live prompt during startup may be history, the launch prompt or one the supervisor just released from a hold. The
-viewer waits for the next event to establish that the prompt went to the agent (R-6A50T). A press waits only for
-that evidence, and the stop goes out by the number of the turn that started. Repeated presses in the same gap
-still send at most one stop. Another prompt, a warning, a refusal or a phase change consumes it without
-sending. Snapshot history never qualifies. A replacement snapshot, a failure or loss of the attachment drops the pending
-press, even if the surface later shows a turn. A prompt the user queued may have taken the turn over by the time the
-stop arrives, which then does nothing. The ordinary rules for sending prompts and settling held prompts do not change
-(R-A70GF).
 
 A prompt can still show as sending after a dropped refusal (R-A70GF). A stop that names it then does nothing, and the
 next press goes on to what else is shown. The stop still counts as user input (R-KAMR0, R-8XZ82). There is no retry on a
@@ -238,6 +221,8 @@ test:tests.rs::escape_takes_back_only_the_newest_prompt_on_screen,
 test:tests.rs::escape_waits_for_a_returning_surface_to_be_shown,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::escape_waits_for_a_parked_surface_to_be_shown_again,
 test:tests.rs::escape_names_a_prompt_on_its_way_and_then_takes_it_back,
+test:tests.rs::ctrl_c_leaves_a_prompt_that_waits_by_then_in_the_queue,
+test:tests.rs::a_take_back_before_the_queue_listing_can_be_asked_again_after_takeover,
 test:tests/stopping.rs::escape_reaches_idle_over_a_chip, test:tests.rs::a_retracted_prompt_returns_with_its_attachments,
 test:tests.rs::a_retraction_meets_a_draft_typed_meanwhile,
 test:tests.rs::a_retraction_with_files_meeting_a_draft_says_to_attach_them_again,
@@ -257,11 +242,10 @@ test:tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn,
 test:tests.rs::both_keys_cancel_before_and_after_the_prompt_echo,
 test:tests.rs::a_ready_relay_is_interruptible_without_a_local_send,
 test:tests.rs::a_warning_does_not_settle_or_prevent_interrupting_a_send,
-test:tests.rs::a_launch_prompt_needs_its_turn_start_to_confirm_one_interrupt,
+test:tests.rs::a_launch_prompt_can_be_stopped_before_its_turn_starts,
 test:tests.rs::a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over,
 test:tests.rs::a_startup_interrupt_never_stops_a_prompt_on_its_way_that_takes_over,
-test:tests.rs::intervening_output_consumes_a_startup_interrupt,
-test:tests.rs::a_new_submission_discards_a_startup_interrupt,
+test:tests.rs::a_replayed_prompt_cannot_arm_a_stop, test:tests.rs::a_new_submission_survives_a_startup_interrupt,
 test:tests.rs::a_startup_interrupt_requires_an_uninterrupted_live_attachment,
 test:tests.rs::a_reconnect_never_replays_a_startup_interrupt, test:tests.rs::an_interrupt_cannot_come_from_a_snapshot,
 test:tests.rs::a_retired_surface_forgets_a_startup_interrupt,

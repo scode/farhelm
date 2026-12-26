@@ -32,8 +32,8 @@ than a grid is R-HJEGZ.
 **What the stream carries**
 
 - R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, the pending change (what the supervisor waits
-  for between turns), live changes to each, prompt retraction, a stop that names what it is aimed at, the refusal of any
-  viewer input (always told apart from a warning the conversation keeps, and a refused clear from any other), form
+  for between turns), live changes to each, a stop that names its target (including a waiting prompt), the refusal of
+  any viewer input (always told apart from a warning the conversation keeps, and a refused clear from any other), form
   questions with the user's answers and how each was resolved, lost turn continuity (live signal and retained
   `OutputLost` warning) and one fixed Restart information notice text. Optional reply, tool, permission, question and
   turn-finish times are live observations only (Unix ms, omissions in detail). Timing never identifies an approval or a
@@ -48,13 +48,13 @@ than a grid is R-HJEGZ.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: Attach sends one snapshot then live events. It names the run (input reaches only it, `unknown` matches none),
-  phase, state, active turn's fixed start and uncertainty, held prompts with the supervisor's ids and the app's prompt
-  IDs, the pending change, pending requests with exact actions (times as space permits, older checkpoints in detail),
-  waiting questions whole and bounded transcript (a bounded prefix of this run's checkout notices pinned before the
-  newest suffix while starting or failed). No nested snapshot, replayed phase, queue, pending or uncertainty change,
-  live question or refusal. Replay and adoption never date history (prompt and turn ordering in detail). Snapshot
-  metadata supplies the current run's context reading (R-MG4R6) when available and space permits without displacing
-  other data. Absence clears any prior reading, regardless of transcript history.
+  phase, state, active turn's fixed start and uncertainty, held prompts with their prompt IDs, the pending change,
+  pending requests with exact actions (times as space permits, older checkpoints in detail), waiting questions whole and
+  bounded transcript (a bounded prefix of this run's checkout notices pinned before the newest suffix while starting or
+  failed). No nested snapshot, replayed phase, queue, pending or uncertainty change, live question or refusal. Replay
+  and adoption never date history (prompt and turn ordering in detail). Snapshot metadata supplies the current run's
+  context reading (R-MG4R6) when available and space permits without displacing other data. Absence clears any prior
+  reading, regardless of transcript history.
 - R-BGGMT: A viewer draws a diff as changed lines only; the supervisor drops only byte-identical surrounding lines so
   both draw identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its
   changed lines, saying so in the call's body; changing either side bumps the protocol unless every desktop at that
@@ -62,9 +62,9 @@ than a grid is R-HJEGZ.
 - R-Q6JN1: A prompt can list the recordings Farhelm's dictation attached to it (which attachment, audio length, byte
   range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
   No list means the origin is unknown. Every field is bounded (detail).
-- R-QEZRK: Each prompt has a unique ID made by the sending app or, for a launch's first prompt or another agent's,
-  the supervisor. The supervisor returns it unchanged on the held prompt, the `UserPrompt` and a refusal (older
-  prompts and replay in detail), refuses an ID still in its record and never gives the ID to the agent.
+- R-QEZRK: Each prompt has a unique ID made by the sending app or, for a launch's first prompt or another agent's, the
+  supervisor. The queue, echo, refusal, stop and prompt record use that ID (older prompts and replay in detail). The
+  supervisor refuses an ID still in its record and never gives the ID to the agent.
 
 **Decoding and bounds**
 
@@ -144,10 +144,14 @@ shared constant (`RESTART_SEPARATOR`), not an event of its own, so a viewer find
 text. The supervisor writes it, and reads it to keep the current run's checkout notices across a load's replay
 (R-A6JEC). It is kept in checkpoints, so changing the text would leave earlier runs' lines unrecognized.
 
-The inputs are what the user does in the direct surface: send a prompt, take a waiting prompt back by its id
-(`retract_queued`, R-6A50T), stop what the viewer was shown: a turn, a prompt's turn, a permission request or a pending
-change (R-HCKBW), answer a permission request, submit, decline or cancel a question (`respond_question`), change the
-mode or a configuration option, and ask for a fresh conversation on the running agent (R-119V8).
+The viewer can send a prompt, stop what it was shown (R-HCKBW), answer a permission request, submit, decline or cancel a
+question (`respond_question`), change the mode or a configuration option, and ask for a fresh conversation on the
+running agent (R-119V8).
+
+A stop names a turn, a prompt, a permission request or a pending change. A stop aimed at a queued prompt takes it back
+if it still waits and never cancels a turn. One aimed at a prompt still on its way stops the turn it started if still
+open. If the prompt waits instead, `if_waiting` says to take it back or to stop the older turn it names. With no
+`if_waiting`, a waiting prompt and the older turn are both left alone.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_additive_in_snapshots_and_live_metadata,
@@ -273,31 +277,28 @@ A phase change is live only. It tells a viewer that the phase changed since the 
 transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is
 refused as one nesting a snapshot is.
 
-Each held prompt carries a queue id the supervisor gave it, required on the wire, which a viewer quotes to take that
-prompt back (`retract_queued`); the id holds only within one supervisor process and changes when the supervisor rebuilds
-its runtime from a checkpoint (R-ACCKR), so a viewer takes these ids from its latest snapshot or queue update, never
-from memory. Every change to the held prompts after the snapshot comes live as a queue update holding the whole list,
-which replaces the viewer's copy; one that took a prompt back at a viewer's request names its id, so that viewer can
-return the prompt to its editor. A queue update is live only, like a phase change: in a transcript it would put back
-prompts that have since left, and a snapshot whose transcript holds one is refused the same way.
+Each held prompt carries its prompt ID (R-QEZRK), which a viewer quotes to take it back. Every change to the held
+prompts after the snapshot comes live as a queue update holding the whole list, which replaces the viewer's copy. One
+that took a prompt back at a viewer's request names its prompt ID in `retracted`, so that viewer can return the prompt
+to its editor. A queue update is live only, like a phase change. In a transcript it would put back prompts that have
+since left, and a snapshot whose transcript holds one is refused the same way.
 
 A prompt's `UserPrompt` comes when the prompt goes to the agent, directly followed by its turn's `TurnStarted`, with no
 event between them; a held prompt that goes to the agent leaves the held list by a queue update before its `UserPrompt`,
-and one taken back leaves by a queue update alone. A held prompt and its `UserPrompt` each carry the ID the app gave the
-prompt (the supervisor's own for another agent's prompt, R-D4659), absent where R-QEZRK says. A refused prompt is named
-by a live-only message to the viewer that sent it. A viewer whose prompt's fate a reconnect cut off therefore looks for
-that ID in the transcript and among the held prompts. It never treats the prompt as unsent when the ID is in either, nor
-as delivered when it is in neither (R-PXT0D). In neither, it may still have been delivered: its row can have been
-trimmed, or be missing after a Restart (R-A70GF). If a clear followed that send and neither shows it, its fate stays
-uncertain (R-A70GF).
+and one taken back leaves by a queue update alone. A held prompt and its `UserPrompt` carry the same ID. A live-only
+refusal names the prompt to its sender. A viewer whose prompt's fate a reconnect cut off therefore looks for that ID in
+the transcript and among the held prompts. It never treats the prompt as unsent when the ID is in either, nor as
+delivered when it is in neither (R-PXT0D). In neither, it may still have been delivered: its row can have been trimmed,
+or be missing after a Restart (R-A70GF). If a clear followed that send and neither shows it, its fate stays uncertain
+(R-A70GF).
 
 A `session/load` replay (R-TK73X) carries the conversation's earlier prompts as `UserPrompt` events too, with no
 `TurnStarted` after them, and runs only while the phase is starting. No prompt goes to the agent before it is ready
 (R-MG4R6), but the step that makes it ready can send some (a launch's initial prompt, and prompts held while it
 started), and the move to ready is told after that step's own events (R-ZE9PQ): each such prompt and its `TurnStarted`
 come while the phase still reads starting, and a prompt sent in any later step comes after the move to ready. A viewer
-therefore reads a `UserPrompt` that comes while the agent starts as history unless the next event is its `TurnStarted`,
-and knows of the turn that runs by the time it reads ready.
+recognizes a live prompt sent during startup by its ID (R-QEZRK), so a stop need not wait for `TurnStarted`. A load's
+replay has no prompt ID.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_clear_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_is_flat_and_bounded,
@@ -351,12 +352,11 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_vie
 
 ### R-QEZRK: A prompt's ID
 
-The ID is required on the send input, unique across apps and sends and bounded like every identifier (R-77XBE).
-It counts toward the queue's measure (R-7KWMV). It is absent on `session/load` history and on transcript rows saved
-without one. For a waiting prompt saved without one the supervisor derives an ID (R-AE47K) and includes it in the
-echo, leaving the queue listing and measure unchanged. A retraction quotes the separate queue `id`, which the
-supervisor assigns afresh on a rebuild (R-ACCKR). A duplicate check covers only the prompt record. Nothing is
-resent (R-PXT0D).
+The ID is required on the send input and on every held prompt, unique across apps and sends and bounded like every
+identifier (R-77XBE). It is absent on `session/load` history and on transcript rows saved without one. For a waiting
+prompt saved without one the supervisor derives an ID (R-AE47K) and includes it in the queue listing and echo. The ID
+stays the same through supervisor restarts. A duplicate check covers only the prompt record. Nothing is resent
+(R-PXT0D).
 
 enforced_by:
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_prompt_id_is_required_on_a_send_and_bounded_everywhere,
@@ -437,6 +437,10 @@ The supervisor's prompt-queue bounds (R-ACCKR: `DIRECT_AGENT_MAX_QUEUED_PROMPTS`
 queue entry) live here too, so the composer refuses a prompt the queue would refuse before it clears the editor, while
 the supervisor's refusal stays the authority. A supervisor and a desktop of other builds meet at one protocol version
 (R-AF6SM), so changing a bound or the measure bumps the protocol (R-BHMV9).
+
+Each listed prompt carries its share of the queue bound in bytes (`checkpoint_bytes`, 1 through 131072). The viewer
+counts that value. When an older checkpoint omitted or repeated an ID, the replacement lives in the prompt record and
+the restored queue slot is measured without an ID.
 
 The bounds on questions live here for the same reason, and changing one bumps the protocol too. At most 8 wait at once,
 with at most 32 fields each and 64 options for a choice, and together they encode to at most 64 KiB (`question_bytes`).

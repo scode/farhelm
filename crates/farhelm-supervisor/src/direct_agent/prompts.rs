@@ -15,7 +15,6 @@ use farhelm_proto::direct_agent::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::QueuedPromptIds;
 use super::transcript::fits_stream_id;
 
 /// Stop taking new prompts once this many are out without evidence of
@@ -346,7 +345,7 @@ impl UndeliveredList {
 // ---- Waiting prompts --------------------------------------------------------
 
 /// Everything the driver needs to send a waiting prompt and echo it to
-/// viewers after a supervisor restart. Queue IDs are assigned afresh.
+/// viewers after a supervisor restart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct QueuedPrompt {
@@ -412,15 +411,15 @@ impl QueuedPrompt {
     }
 }
 
-/// A queue update always shows the entire FIFO. The numeric handles
-/// belong only to this supervisor process. An adoption mints fresh ones
-/// so that a retraction cannot remove the wrong prompt.
+/// The record supplies the ID for each slot, even if an older checkpoint
+/// omitted one or reused one. Keep derived IDs out of the saved slots so
+/// a queue that filled its budget before an upgrade still fits after it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct PromptQueue {
     held: VecDeque<QueuedPrompt>,
     #[serde(skip)]
-    ids: VecDeque<(u64, Option<String>)>,
+    ids: VecDeque<String>,
 }
 
 impl PromptQueue {
@@ -429,7 +428,7 @@ impl PromptQueue {
     }
 
     /// Check what a snapshot will show before installing a saved queue.
-    pub(crate) fn restore(&mut self, ids: QueuedPromptIds) -> Result<(), String> {
+    pub(crate) fn restore(&mut self) -> Result<(), String> {
         if self.held.len() > MAX_QUEUED_PROMPTS || self.bytes() > MAX_QUEUED_PROMPT_BYTES {
             return Err("queued prompts over their bound".into());
         }
@@ -443,7 +442,13 @@ impl PromptQueue {
             .validate()
             .map_err(|error| format!("a queued prompt: {error}"))?;
         }
-        self.ids = self.held.iter().map(|_| (ids.next(), None)).collect();
+        // The core binds migrated IDs before exposing the queue. A driver
+        // restored on its own can already use a modern slot's saved ID.
+        self.ids = self
+            .held
+            .iter()
+            .map(|q| q.prompt_id.clone().unwrap_or_default())
+            .collect();
         Ok(())
     }
 
@@ -454,12 +459,8 @@ impl PromptQueue {
             .fold(0, usize::saturating_add)
     }
 
-    /// Refuse before changing either the listing or the handles.
-    pub(crate) fn enqueue(
-        &mut self,
-        prompt: QueuedPrompt,
-        ids: QueuedPromptIds,
-    ) -> Result<(), String> {
+    /// Refuse before changing either the listing or the IDs.
+    pub(crate) fn enqueue(&mut self, prompt: QueuedPrompt) -> Result<(), String> {
         if self.held.len() >= MAX_QUEUED_PROMPTS {
             return Err("too many prompts are waiting for the agent".to_string());
         }
@@ -469,16 +470,15 @@ impl PromptQueue {
                     .to_string(),
             );
         }
+        self.ids
+            .push_back(prompt.prompt_id.clone().expect("new prompts have IDs"));
         self.held.push_back(prompt);
-        self.ids.push_back((ids.next(), None));
         Ok(())
     }
 
     pub(crate) fn dequeue(&mut self) -> Option<QueuedPrompt> {
         let mut held = self.held.pop_front()?;
-        if let Some((_, Some(id))) = self.ids.pop_front() {
-            held.prompt_id = Some(id);
-        }
+        held.prompt_id = self.ids.pop_front();
         Some(held)
     }
 
@@ -486,14 +486,20 @@ impl PromptQueue {
         std::iter::from_fn(|| self.dequeue()).collect()
     }
 
-    /// Only the exact prompt still waiting under this handle can leave.
-    pub(crate) fn retract(&mut self, id: u64) -> Option<QueuedPrompt> {
-        let index = self.ids.iter().position(|(queued, _)| *queued == id)?;
-        let mut held = self.held.remove(index)?;
-        if let Some((_, Some(id))) = self.ids.remove(index) {
-            held.prompt_id = Some(id);
-        }
-        Some(held)
+    /// A stop naming a prompt may affect an older turn only while this
+    /// prompt is still behind it.
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.ids.iter().any(|queued| queued == id)
+    }
+
+    /// Removing a prompt never releases its neighbors or sends agent input.
+    pub(crate) fn retract(&mut self, id: &str) -> bool {
+        let Some(index) = self.ids.iter().position(|queued| queued == id) else {
+            return false;
+        };
+        self.held.remove(index);
+        self.ids.remove(index);
+        true
     }
 
     /// Pair by FIFO order. A format 6 queue may occupy exactly 128 KiB
@@ -505,19 +511,17 @@ impl PromptQueue {
         legacy: bool,
     ) -> Result<(), String> {
         let conflict = || "a waiting prompt disagrees with the prompt record".to_string();
-        for (held, (_, override_id)) in self.held.iter_mut().zip(&mut self.ids) {
+        for (held, slot) in self.held.iter_mut().zip(&mut self.ids) {
             let id = waiting.next().ok_or_else(conflict)?;
-            if held.prompt_id.as_ref() == Some(&id) {
-                continue;
+            if held.prompt_id.as_ref().is_some_and(|saved| saved != &id) {
+                if !legacy {
+                    return Err(conflict());
+                }
+                // Older writers accepted duplicate IDs. The record alone
+                // carries the replacement, as for a prompt without an ID.
+                held.prompt_id = None;
             }
-            if held.prompt_id.is_some() && !legacy {
-                return Err(conflict());
-            }
-            // Older writers accepted duplicate IDs. Keep that prompt at
-            // its original cost or less by storing its new ID separately,
-            // just as for one that arrived without an ID.
-            held.prompt_id = None;
-            *override_id = Some(id);
+            *slot = id;
         }
         if waiting.next().is_some() {
             return Err(conflict());
@@ -534,17 +538,13 @@ impl PromptQueue {
         self.held
             .iter()
             .zip(&self.ids)
-            .map(
-                |(prompt, (id, _))| farhelm_proto::direct_agent::QueuedPrompt {
-                    id: *id,
-                    text: prompt.text.clone(),
-                    attachments: prompt.attachments.clone(),
-                    recordings: prompt.stream_recordings(),
-                    // A viewer measures the saved queue using these same
-                    // fields. An older entry takes no bytes for its ID.
-                    prompt_id: prompt.prompt_id.clone(),
-                },
-            )
+            .map(|(prompt, id)| farhelm_proto::direct_agent::QueuedPrompt {
+                checkpoint_bytes: prompt.bytes(),
+                text: prompt.text.clone(),
+                attachments: prompt.attachments.clone(),
+                recordings: prompt.stream_recordings(),
+                prompt_id: id.clone(),
+            })
             .collect()
     }
 }

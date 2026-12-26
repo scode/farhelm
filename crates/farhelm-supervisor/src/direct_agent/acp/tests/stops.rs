@@ -16,8 +16,8 @@ use super::*;
 // ---- The user's side --------------------------------------------------------------
 
 /// Stop the turn that the prompt with `text` started; if that prompt still
-/// waits, stop turn `if_waiting` instead, when given.
-fn stop_prompt(text: &str, if_waiting: Option<u64>) -> DirectAgentInput {
+/// waits, follow the waiting branch chosen by the viewer.
+fn stop_prompt(text: &str, if_waiting: Option<IfWaiting>) -> DirectAgentInput {
     DirectAgentInput::Stop {
         target: StopTarget::Prompt {
             prompt_id: id_of(text),
@@ -149,7 +149,7 @@ fn a_stop_of_a_prompt_ends_the_turn_it_started() {
     assert!(second > first, "premise: the prompt started its own turn");
     assert_ignored(
         &mut split,
-        stop_prompt("first", Some(second)),
+        stop_prompt("first", Some(IfWaiting::Turn(second))),
         "its turn is over",
     );
     split.input(stop_prompt("second", None)).expect("stop");
@@ -157,9 +157,8 @@ fn a_stop_of_a_prompt_ends_the_turn_it_started() {
 }
 
 /// Why: a prompt the app shows as on its way may already wait in the
-/// host's queue. Escape then has to leave everything as it is, since its
-/// next press takes the prompt back, while Ctrl+C means the turn that the
-/// prompt waits behind (R-DBDAA). Only the app knows which was pressed.
+/// host's queue. Only the app knows whether the user meant to cancel
+/// the turn that the prompt waits behind (R-DBDAA).
 ///
 /// Spec: with turn 1 open and a prompt queued behind it, a stop of the
 /// prompt that names no older turn changes nothing, and so does one naming
@@ -175,10 +174,18 @@ fn a_stop_of_a_waiting_prompt_does_what_the_viewer_asked_for() {
     assert_eq!(agent.driver.queued_prompts().len(), 1, "premise: it waits");
 
     assert_ignored(&mut agent, stop_prompt("second", None), "it waits");
-    assert_ignored(&mut agent, stop_prompt("second", Some(7)), "no turn 7");
-    assert_ignored(&mut agent, stop_prompt("never", Some(1)), "no such prompt");
+    assert_ignored(
+        &mut agent,
+        stop_prompt("second", Some(IfWaiting::Turn(7))),
+        "no turn 7",
+    );
+    assert_ignored(
+        &mut agent,
+        stop_prompt("never", Some(IfWaiting::Turn(1))),
+        "no such prompt",
+    );
     agent
-        .input(stop_prompt("second", Some(1)))
+        .input(stop_prompt("second", Some(IfWaiting::Turn(1))))
         .expect("the older turn");
     assert_eq!(cancels(&agent), 1);
     assert_eq!(agent.driver.queued_prompts().len(), 1, "still queued");
@@ -187,9 +194,50 @@ fn a_stop_of_a_waiting_prompt_does_what_the_viewer_asked_for() {
     assert_eq!(prompts_sent(&agent), ["first", "second"], "premise");
     assert_ignored(
         &mut agent,
-        stop_prompt("first", Some(2)),
+        stop_prompt("first", Some(IfWaiting::Turn(2))),
         "its turn is over",
     );
+}
+
+/// Escape on a prompt still on its way has two possible effects. The
+/// release step decides which, even when the viewer has seen no update.
+/// A stop based on an actual queue update can only ever take it back.
+#[test]
+fn escape_takes_back_a_waiting_send_or_stops_its_own_turn() {
+    let escape = || stop_prompt("next", Some(IfWaiting::TakeBack));
+    for released in [false, true] {
+        let mut agent = between_turns();
+        agent.input(prompt("first")).unwrap();
+        agent.input(prompt("next")).unwrap();
+        assert_eq!(agent.driver.queued_prompts(), listed(&["next"]));
+        if released {
+            agent.answer("session/prompt", json!({"stopReason":"end_turn"}));
+            assert_eq!(prompts_sent(&agent), ["first", "next"]);
+            assert_ignored(&mut agent, take_back(&id_of("next")), "already sent");
+        }
+        let turn = agent.expect_request("session/prompt");
+        let from = agent.events.len();
+        agent.input(escape()).unwrap();
+        assert!(agent.driver.queued_prompts().is_empty());
+        if released {
+            assert_eq!(cancels(&agent), 1);
+            assert_eq!(agent.queue_removals, 0);
+            agent.line(json!({"jsonrpc":"2.0","id":turn,"result":{"stopReason":"cancelled"}}));
+        } else {
+            assert_eq!(cancels(&agent), 0);
+            assert_eq!(agent.driver.view().turn.unwrap().turn, 1);
+            assert_eq!(agent.queue_removals, 1);
+            assert_eq!(
+                events_since(&agent, from),
+                [queue_update(&[], Some("next"))]
+            );
+            agent.answer("session/prompt", json!({"stopReason":"end_turn"}));
+            assert_eq!(prompts_sent(&agent), ["first"]);
+        }
+        agent.input(prompt("later")).unwrap();
+        assert_ignored(&mut agent, escape(), "already settled");
+        assert_ignored(&mut agent, take_back(&id_of("next")), "already settled");
+    }
 }
 
 /// Why: R-A6JEC keeps every request that names a conversation ID past the
@@ -229,8 +277,7 @@ fn stops_that_name_no_conversation_work_past_the_id_bound() {
 fn restore_past_the_bound(agent: &mut Agent) {
     let mut saved = agent.driver.save();
     saved["session_id"] = json!("x".repeat(200));
-    agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
-        .expect("an old session stays readable");
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("an old session stays readable");
 }
 
 // ---- Permission requests between turns --------------------------------------------

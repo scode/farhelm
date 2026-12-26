@@ -396,7 +396,7 @@ async fn a_reattach_sees_input_accepted_while_waiting_to_take_over() {
             DirectAgentOutput::QueueUpdated { prompts, .. }
                 if prompts.len() == 1 && prompts[0].text == "first" =>
             {
-                Some(prompts[0].id)
+                Some(prompts[0].prompt_id.clone())
             }
             _ => None,
         })
@@ -431,7 +431,7 @@ async fn a_reattach_sees_input_accepted_while_waiting_to_take_over() {
     drop(slot);
     assert_eq!(tx.capacity(), 0, "the attach must be waiting for the slot");
     old.input(2, &prompt("second")).await;
-    old.input(2, &DirectAgentInput::RetractQueued { id }).await;
+    old.input(2, &crate::direct_agent::take_back(&id)).await;
     old.until("saved take-back leaving just the second prompt", |p| {
         p.on(2).iter().any(|e| {
             matches!(e, DirectAgentOutput::QueueUpdated { prompts, retracted: Some(taken) }
@@ -452,10 +452,7 @@ async fn a_reattach_sees_input_accepted_while_waiting_to_take_over() {
             panic!("expected snapshot");
         };
         assert_eq!(snapshot.queued_prompts.len(), 1);
-        assert_eq!(
-            snapshot.queued_prompts[0].prompt_id.as_deref(),
-            Some("second")
-        );
+        assert_eq!(snapshot.queued_prompts[0].prompt_id, "second");
     })
     .await
     .expect("replacement snapshot");
@@ -2284,12 +2281,24 @@ fn a_restart_names_each_prompt_its_run_still_held() {
         kind: NoticeKind::Info,
         text: "the run".to_string(),
     };
-    let held = |id: u64, text: &str, attachments: &[&str]| QueuedPrompt {
-        id,
-        text: text.to_string(),
-        attachments: attachments.iter().map(|path| path.to_string()).collect(),
-        recordings: Vec::new(),
-        prompt_id: Some(format!("prompt-{id}")),
+    let held = |id: u64, text: &str, attachments: &[&str]| {
+        let attachments = attachments
+            .iter()
+            .map(|path| path.to_string())
+            .collect::<Vec<_>>();
+        let prompt_id = format!("prompt-{id}");
+        QueuedPrompt {
+            checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
+                text,
+                &attachments,
+                &[],
+                Some(&prompt_id),
+            ),
+            text: text.to_string(),
+            attachments,
+            recordings: Vec::new(),
+            prompt_id,
+        }
     };
     let run = |queued: Vec<QueuedPrompt>| CarriedRun {
         transcript: vec![before.clone()],
@@ -11045,9 +11054,15 @@ async fn check_conversation_survives_failed_restarts(supervisor_restarts: bool) 
     // withdrawn prompt is shown as gone only once a checkpoint holds that
     // (R-650Q4), and so holds the prompt sent before it.
     send("taken back", "prompt-4");
-    let last = runtime.carried_run().queued.last().expect("queued").id;
+    let last = runtime
+        .carried_run()
+        .queued
+        .last()
+        .expect("queued")
+        .prompt_id
+        .clone();
     runtime
-        .input(DirectAgentInput::RetractQueued { id: last })
+        .input(crate::direct_agent::take_back(&last))
         .expect("retracted");
     super::host_terminals::poll_until("the queue to be saved", || runtime.attach().is_ok()).await;
     let waiting: Vec<_> = runtime
@@ -11366,11 +11381,16 @@ async fn only_an_unconfirmed_launch_nothing_followed_reads_an_older_host() {
             KnownRun {
                 followed,
                 queued: vec![QueuedPrompt {
-                    id: 9,
+                    checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
+                        "held here",
+                        &[],
+                        &[],
+                        Some("held-here"),
+                    ),
                     text: "held here".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
-                    prompt_id: Some("held-here".to_string()),
+                    prompt_id: "held-here".to_string(),
                 }],
                 ..KnownRun::default()
             },

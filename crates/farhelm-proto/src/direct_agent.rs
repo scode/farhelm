@@ -105,8 +105,7 @@ pub const DIRECT_AGENT_MAX_QUEUED_PROMPTS: usize = 16;
 /// Every viewer's catch-up snapshot lists them whole (R-6A50T), and a snapshot never drops one, since a viewer would
 /// then take a held prompt for an unsent one: an eighth of the stream's output bound leaves room for the pending
 /// permission requests and the trimmed session state beside them. Sixteen prompts at the prompt bound would not fit.
-/// The ids a snapshot or a queue update adds ([`QueuedPrompt::id`], at most twenty digits each) are not counted:
-/// sixteen of them are well inside that room. Shared for the same reason as [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`].
+/// The wire reports each slot's cost because an older checkpoint can hold a different ID or none at all.
 pub const DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
 
 /// Count the checkpoint entry's JSON bytes against [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`].
@@ -438,18 +437,17 @@ pub enum DirectAgentOutput {
     PhaseChanged { phase: DirectAgentPhase },
     /// The prompts the supervisor holds for the agent changed: `prompts` is the whole queue after the change, oldest
     /// first, and replaces the list the snapshot or an earlier update gave. The supervisor sends one whenever a prompt
-    /// joins the queue, leaves it for the agent, is taken back with [`DirectAgentInput::RetractQueued`] or is dropped
+    /// joins the queue, leaves it for the agent, is taken back with [`DirectAgentInput::Stop`] or is dropped
     /// because the agent can take no more work. On a dequeue it comes before the prompt's
     /// [`DirectAgentOutput::UserPrompt`], so that echo and its `TurnStarted` stay adjacent (R-6A50T). Live only, like
     /// a phase change: [`DirectAgentOutput::validate`] refuses it inside a snapshot's transcript, and a viewer that
     /// attaches later reads the queue from the snapshot's `queued_prompts`.
     QueueUpdated {
         prompts: Vec<QueuedPrompt>,
-        /// The prompt this change took back at a viewer's request, absent for every other change. It names the
-        /// prompt by its supervisor id only; the viewer that asked already holds its text and attachments from the
-        /// list it acted on, so it can return them to its editor.
+        /// The ID of the prompt taken back at a viewer's request, absent for every other change. The viewer that
+        /// asked already has the text and attachments, either from its own send or from the queue it saw.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        retracted: Option<u64>,
+        retracted: Option<String>,
     },
     /// What the supervisor waits for between turns changed; the new value replaces the one the snapshot or an earlier
     /// change gave. Without this a viewer sees an idle agent while a `/clear` is refused for a reason it cannot name,
@@ -587,23 +585,15 @@ fn instruction_range<'de, D: serde::Deserializer<'de>>(
 /// A held prompt keeps its recordings so a viewer can take it back even after reconnecting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedPrompt {
-    /// The supervisor's name for this prompt while it waits, which [`DirectAgentInput::RetractQueued`] quotes back.
-    /// Unique within one supervisor process, never reused there (a prompt restored after the supervisor re-adopts the
-    /// agent's host gets a fresh one, so a retraction aimed at the old id finds nothing), and never 0. Not kept across
-    /// a supervisor restart: a viewer must take the ids from its latest snapshot or update, never from memory.
-    /// Required on the wire, since a viewer that defaulted it could retract the wrong prompt.
-    pub id: u64,
+    /// The same ID across queue updates, a supervisor restart and the eventual echo or take-back (R-QEZRK).
+    pub prompt_id: String,
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recordings: Vec<PromptRecording>,
-    /// The ID the prompt was sent with ([`DirectAgentInput::SendPrompt`]), or the supervisor's own for a prompt from
-    /// another agent. Unlike `id`, it stays the same when the supervisor restarts and for the prompt's
-    /// [`DirectAgentOutput::UserPrompt`], so it is how a viewer recognizes its prompt after a reconnect. Absent for a
-    /// prompt queued by a build from before prompts had IDs. A retraction never quotes it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_id: Option<String>,
+    /// Use the reported cost because a derived ID takes no space in the restored queue slot (R-7KWMV).
+    pub checkpoint_bytes: usize,
 }
 
 /// A turn in progress, as a snapshot reports it.
@@ -1068,7 +1058,8 @@ impl DirectAgentOutput {
                 text,
             } => question::validate_refusal(request_id, submission_id, text)?,
             DirectAgentOutput::SessionMetaUpdated(meta) => meta.validate()?,
-            DirectAgentOutput::QueueUpdated { prompts, .. } => {
+            DirectAgentOutput::QueueUpdated { prompts, retracted } => {
+                check_prompt_id(retracted.as_deref())?;
                 check_list("queued prompts", prompts.len())?;
                 for prompt in prompts {
                     prompt.validate()?;
@@ -1080,10 +1071,18 @@ impl DirectAgentOutput {
 }
 
 impl QueuedPrompt {
+    /// Include restored slots at their original cost when checking whether a new draft fits.
+    pub fn checkpoint_bytes(&self) -> usize {
+        self.checkpoint_bytes
+    }
+
     /// Check a held prompt the way its echo will be checked, the ID included.
     fn validate(&self) -> Result<(), DirectAgentError> {
+        if !(1..=DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES).contains(&self.checkpoint_bytes) {
+            return Err(bound!("invalid queued prompt size"));
+        }
         validate_prompt(&self.text, &self.attachments, &self.recordings)?;
-        check_prompt_id(self.prompt_id.as_deref())
+        check_prompt_id(Some(&self.prompt_id))
     }
 }
 
@@ -1239,10 +1238,6 @@ pub enum DirectAgentInput {
     /// or waits ([`DirectAgentOutput::ClearRefused`]). See R-BWGME for the driver's rules and R-QHC43 for the editor's
     /// handling of `/clear`.
     NewConversation,
-    /// Take back the waiting prompt with this id (a [`QueuedPrompt::id`]) so the user can edit it. The supervisor
-    /// answers with a [`DirectAgentOutput::QueueUpdated`] naming it in `retracted`. A prompt that already left the
-    /// queue (sent or dropped) makes this a silent no-op: it never cancels a turn (R-HCKBW).
-    RetractQueued { id: u64 },
     /// Submit, decline or cancel a waiting form, by the IDs it was given ([`QuestionRequest`]).
     ///
     /// The supervisor takes at most one response per form. It answers this one with a
@@ -1273,11 +1268,13 @@ pub enum StopTarget {
     Prompt {
         /// The ID the prompt was sent with.
         prompt_id: String,
-        /// The older turn to stop instead if the prompt still waits in the queue, for a viewer that showed one. Absent,
-        /// a prompt that waits makes the stop do nothing.
+        /// What to do if the prompt is still waiting. Absent means leave it and any older turn alone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        if_waiting: Option<u64>,
+        if_waiting: Option<IfWaiting>,
     },
+    /// Take back a prompt the viewer saw waiting. If it has since gone to the agent, leave its turn alone.
+    /// A successful take-back names the prompt in [`DirectAgentOutput::QueueUpdated`].
+    Queued { prompt_id: String },
     /// One permission request that waits with no turn open, which is answered as cancelled. A request of an open turn
     /// goes with the turn instead.
     Request { request_id: String },
@@ -1285,10 +1282,23 @@ pub enum StopTarget {
     Pending { id: u64 },
 }
 
+/// The viewer hasn't seen whether its prompt started a turn. A single stop lets the supervisor decide against
+/// the queue and turn together, so release can't race a second request (R-HCKBW).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IfWaiting {
+    /// Remove only the waiting prompt (R-DBDAA).
+    TakeBack,
+    /// Stop only the named turn (R-DBDAA).
+    Turn(u64),
+}
+
 impl StopTarget {
     fn validate(&self) -> Result<(), DirectAgentError> {
         match self {
-            StopTarget::Prompt { prompt_id, .. } => check_prompt_id(Some(prompt_id)),
+            StopTarget::Prompt { prompt_id, .. } | StopTarget::Queued { prompt_id } => {
+                check_prompt_id(Some(prompt_id))
+            }
             StopTarget::Request { request_id } => check_id("permission request id", request_id),
             StopTarget::Turn { .. } | StopTarget::Pending { .. } => Ok(()),
         }
@@ -1325,8 +1335,7 @@ impl DirectAgentInput {
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
-            | DirectAgentInput::NewConversation
-            | DirectAgentInput::RetractQueued { .. } => DIRECT_AGENT_MAX_INPUT_MESSAGE,
+            | DirectAgentInput::NewConversation => DIRECT_AGENT_MAX_INPUT_MESSAGE,
         }
     }
 
@@ -1343,7 +1352,7 @@ impl DirectAgentInput {
                 check_prompt_id(Some(prompt_id))
             }
             DirectAgentInput::Stop { target } => target.validate(),
-            DirectAgentInput::NewConversation | DirectAgentInput::RetractQueued { .. } => Ok(()),
+            DirectAgentInput::NewConversation => Ok(()),
             DirectAgentInput::RespondPermission {
                 request_id,
                 option_id,
