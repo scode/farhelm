@@ -439,27 +439,6 @@ pub(super) fn block(
     cx: &mut App,
 ) -> Div {
     let agent = trust.agent;
-    let contents = div()
-        .flex()
-        .items_start()
-        .gap(px(8.))
-        .child(card::agent_mark(agent.harness(), cx))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(card::switch_copy(agent.label(), "", cx))
-                .children(
-                    agent
-                        .help()
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, text)| card::help(("trust-help", index), text, cx)),
-                ),
-        );
     let switch = trust
         .state
         .consent_switch(
@@ -470,7 +449,6 @@ pub(super) fn block(
             window,
             cx,
         )
-        .content(contents)
         .accessible_description(agent.switch_description())
         .focus(&trust.focus);
     let failure = configured::failure(
@@ -484,7 +462,10 @@ pub(super) fn block(
         .flex_col()
         .gap(px(BLOCK_GAP))
         .min_w_0()
-        .child(switch)
+        .child(card::consent_heading(agent.harness(), switch, cx))
+        .children(agent.help().into_iter().enumerate().map(|(index, text)| {
+            card::consent_help(format!("{}-help-{index}", agent.id()), text, cx)
+        }))
         .children(failure)
         .children(choices::busy_line(refused, agent.id(), cx))
         .children(agent.has_caution().then(|| caution(cx)));
@@ -499,7 +480,7 @@ pub(super) fn block(
 fn caution(cx: &App) -> impl IntoElement {
     let palette = theme::palette(cx);
     let paragraph = |(index, text)| {
-        card::help(("settings-claude-trust-caution", index), text, cx)
+        card::consent_help(format!("settings-claude-trust-caution-{index}"), text, cx)
             .line_height(px(CAUTION_LINE_HEIGHT))
             .text_color(theme::color(palette.warn_bright))
     };

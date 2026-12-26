@@ -94,7 +94,7 @@ fn the_page_behind_a_dialog_takes_no_clicks_and_empty_space_keeps_focus(cx: &mut
 
 /// A dialog R-K8WN2 does not list as keeping focus on an empty-space click (Rename, say) moves focus to the dialog
 /// itself on such a click, as a click on a web dialog's background did, and Enter then presses its main action
-/// (R-JM7S7; label text counts as empty space, since labels are not selectable). The rule is per
+/// (R-JM7S7, label text counts as empty space even when selectable). The rule is per
 /// dialog: the test above covers a dialog that keeps focus, this one a dialog that does not.
 #[gpui::test]
 fn a_dialog_without_the_rule_takes_focus_on_an_empty_space_click(cx: &mut TestAppContext) {

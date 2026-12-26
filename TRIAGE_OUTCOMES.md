@@ -38,18 +38,6 @@
   choice. Launching by name uses the intrinsic default for omitted settings. Keep the checkbox behavior.
 - Execution: planned in `plans/queue/template-mode-help.md`
 
-## consent-text-toggles-switch.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by code inspection. The whole explanation belongs to the switch. A click saves immediately and
-  can grant folder trust or enable persistent hooks. Actual slips were not measured. No live reproduction.
-- Decision: On 2026-12-26, “Should Farhelm make these three small changes to settings?” settled 3 items. The maintainer
-  chose “Make all three — Explain Always allow and the template checkbox, and keep explanatory paragraphs from changing
-  settings. Small to medium changes.” Make it possible to read or select the explanation without giving consent.
-- Completion criteria: Only the switch and short label should toggle folder trust or hook setup. Keep explanations
-  accessible and paths selectable.
-- Execution: planned in `plans/queue/settings-consent.md`
-
 ## stopping-turn-ends-background-commands-unsaid.md
 
 - Outcome: `fix code`

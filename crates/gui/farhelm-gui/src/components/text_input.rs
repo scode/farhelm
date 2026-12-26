@@ -1422,7 +1422,8 @@ pub enum Vertical {
 /// item does what the focused element's keys do. GPUI enables a menu item only while something on the focused
 /// element's path handles its action: a focused editable field enables all six, a read-only one only Copy and Select
 /// All (Kit handles its Paste, Cut, Undo and Redo only while the field is editable, and [`TextInput`] hands Paste on
-/// only then too), a focused terminal Copy, Paste and Select All, and anywhere else none.
+/// only then too), a focused terminal Copy, Paste and Select All, and elsewhere only what the focused view handles
+/// itself (Settings and a direct agent's surface take Copy).
 ///
 /// Beside each item the menu shows its action's first binding with no context, or failing that its first binding of
 /// all. The terminal's three actions have no context-free binding, so on a Mac each shows that fallback, its single row
