@@ -9,7 +9,7 @@
 //! the six-rung restart after a protocol fault, all drawn by the shared [`chrome`]. Unlike a terminal it opens at once,
 //! since a transcript has no size to fit first.
 //!
-//! The snapshot rebuilds the transcript. The prompt record that follows settles the outbox, even
+//! The snapshot rebuilds the transcript. The prompt record and list that follow settle the outbox, even
 //! if a slow link went quiet partway through it. A replay marker or live event before both are
 //! complete is a protocol fault (R-48NJ4, R-6TMK4).
 //!
@@ -119,7 +119,8 @@
 //! it didn't work and what does, so the view remembers what was asked and when ([`DirectAgentView::stopping`]) and the
 //! activity line says so ([`DirectAgentView::stop_line`]).
 //!
-//! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the drafts kept
+//! Up on the editor's first line steps back through the prompt history (including the host's undelivered
+//! messages interleaved with the transcript by ID, then the drafts kept
 //! there and the prompts handed back that found the editor taken, then what the supervisor holds and what is still on
 //! its way, each only if it has text) and Down on its last line forward again, back to the draft the user left. A walk
 //! whose entries have all gone (a held prompt taken back by another viewer, or dropped by a failed run) ends on either
@@ -3402,6 +3403,8 @@ impl DirectAgentView {
 
     /// A snapshot may need several messages to carry the prompt IDs and texts.
     /// Settle nothing on a prefix. A later live list addition stands on its own.
+    /// Apply the list before the save so a message the host had no room to
+    /// store in full still has its local text when Up reaches it.
     fn prompt_record(
         &mut self,
         ledger: String,
@@ -3412,10 +3415,12 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(mut parts) = self.catch_up.take() else {
-            if !last || !record.is_empty() {
+            if !last || !record.is_empty() || !self.transcript.remember(undelivered) {
                 return false;
             }
-            self.outbox.borrow_mut().listed(&undelivered, accepted);
+            self.outbox
+                .borrow_mut()
+                .listed(self.transcript.undelivered(), accepted);
             return true;
         };
         if parts
@@ -3435,6 +3440,15 @@ impl DirectAgentView {
             self.catch_up = Some(parts);
             return true;
         }
+        let mut ids = std::collections::HashSet::new();
+        if parts
+            .record
+            .iter()
+            .any(|entry| !ids.insert(entry.prompt_id.as_str()))
+            || !self.transcript.remember(parts.undelivered)
+        {
+            return false;
+        }
         let Some(run) = self.run else { return false };
         let clearing = opening(self.unanswered.as_ref().map(|u| &u.change));
         // A closed surface put even unknown messages into history. A record
@@ -3451,7 +3465,7 @@ impl DirectAgentView {
             &ledger,
             accepted,
             &parts.record,
-            &parts.undelivered,
+            self.transcript.undelivered(),
         );
         // These need no editor decision. A hidden pane can account for them
         // immediately without parking the attachment for another draw.
@@ -4949,7 +4963,8 @@ impl DirectAgentView {
         slash::step(from, vertical, rows.ids.len()).map(|index| rows.ids[index].clone())
     }
 
-    /// The prompt history, oldest first: the transcript's prompts, the drafts the user cleared or a history walk left
+    /// The prompt history, oldest first. Start with the host's conversation and undelivered messages,
+    /// then the drafts the user cleared or a history walk left
     /// behind and the prompts handed back that found the editor taken, then the prompts the supervisor holds and those
     /// on their way, with a repeat right after itself shown once. An entry without text, such as a prompt sent with
     /// files alone, is left out ([`recallable`]): a walk stopped on one looks like an empty editor, and the arrows
@@ -4963,9 +4978,16 @@ impl DirectAgentView {
     /// row when the two differ that way, or only in their record's origin (a kept draft Tab completed after the same
     /// prompt sent).
     fn history_entries(&self, cx: &App) -> Vec<(String, Option<slash::Completed>)> {
+        let outbox = self.outbox.borrow();
         let mut entries: Vec<(String, Option<slash::Completed>)> = self
             .transcript
-            .prompts()
+            .prompts_with_local(|id| {
+                outbox
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == id)
+                    .map(|entry| entry.payload.text.as_str())
+            })
             .map(|prompt| self.read_back(prompt, cx))
             .collect();
         // A kept draft is already in the editor's spelling where Farhelm wrote a name, and escaping it again would
@@ -4979,7 +5001,6 @@ impl DirectAgentView {
             },
         ));
         // A snapshot can retain a local copy for an ID the host already shows.
-        let outbox = self.outbox.borrow();
         let local = outbox.entries.iter().filter(|entry| {
             entry.payload.place != Some(Place::Editor) && !self.transcript.has_prompt(&entry.id)
         });

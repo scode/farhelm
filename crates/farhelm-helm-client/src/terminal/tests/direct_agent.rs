@@ -9,7 +9,8 @@
 
 use super::*;
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentPhase, DirectAgentSnapshot, SessionMeta, StopTarget,
+    After, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentPhase, DirectAgentSnapshot, SessionMeta,
+    StopTarget, Undelivered,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -262,6 +263,46 @@ async fn a_marker_after_idle_cannot_overtake_the_prompt_record() {
             next_agent(&mut events).await,
             DirectAgentEvent::Output(prompts())
         );
+    })
+    .await
+    .expect("the stream test finished in time");
+}
+
+/// The host can learn of a discard before the next checkpoint. The viewer needs the addition
+/// and the save in order, even though catch-up used the same `Prompts` tag as the addition.
+#[tokio::test]
+async fn a_live_undelivered_prompt_arrives_before_its_save() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (handle, mut events, _accepted, mut peer) =
+            agent_attached(ChannelConfig::default()).await;
+        handle.input(Attachment(1), vec![prompt("fix the bug")]);
+        assert_eq!(next_input(&mut peer.socket).await, prompt("fix the bug"));
+        let addition = DirectAgentOutput::Prompts {
+            ledger: "session".into(),
+            accepted: 1,
+            record: Vec::new(),
+            undelivered: vec![Undelivered {
+                prompt_id: "prompt-1".into(),
+                text: Some("fix the bug".into()),
+                attachments: Vec::new(),
+                missing_files: 0,
+                uncertain: false,
+                after: After::First,
+            }],
+            last: true,
+        };
+        let save = DirectAgentOutput::PromptsSaved {
+            prompt_ids: vec!["prompt-1".into()],
+            accepted: 1,
+        };
+        send_output(&mut peer.socket, &addition).await;
+        send_output(&mut peer.socket, &save).await;
+        for expected in [addition, save] {
+            assert_eq!(
+                next_agent(&mut events).await,
+                DirectAgentEvent::Output(expected)
+            );
+        }
     })
     .await
     .expect("the stream test finished in time");

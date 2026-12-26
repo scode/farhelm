@@ -1087,10 +1087,10 @@ fn prompt_catch_up_fits_whole_entries_in_bounded_frames() {
         .collect();
     let mut kept: Vec<_> = (0..DIRECT_AGENT_MAX_UNDELIVERED)
         .map(|i| Undelivered {
-            missing_files: 0,
             prompt_id: format!("held-{i}"),
             text: Some("x".repeat(7500)),
             attachments: vec!["/file".into()],
+            missing_files: 0,
             uncertain: true,
             after: After::Prompt(record[i].prompt_id.clone()),
         })
@@ -1134,6 +1134,56 @@ fn prompt_catch_up_fits_whole_entries_in_bounded_frames() {
     assert!(prompt_messages(&ledger, 1, vec![], kept).is_err());
 }
 
+/// Adding B can evict A even if B itself is evicted on adding C and A would fit beside C.
+/// A viewer must see the additions in order, including B, to retain exactly what the host did.
+/// An exit can exceed either bound, and each update must stand alone once the viewer is live.
+#[test]
+fn live_additions_preserve_the_whole_eviction_order() {
+    let entry = |i: usize, text: String| Undelivered {
+        prompt_id: format!("p{i}"),
+        text: Some(text),
+        attachments: vec![],
+        missing_files: 0,
+        uncertain: false,
+        after: After::LastWithoutId,
+    };
+    let by_count: Vec<_> = (0..=DIRECT_AGENT_MAX_UNDELIVERED)
+        .map(|i| entry(i, "next".into()))
+        .collect();
+    let by_size = vec![
+        entry(0, "a".repeat(1024)),
+        entry(1, "\u{1}".repeat(174_600)),
+        entry(2, "c".repeat(1024)),
+    ];
+    // The middle entry fits with its envelope but the escaped text leaves no room for either neighbour.
+    assert!(undelivered_bytes(&by_size[..2]) > DIRECT_AGENT_MAX_UNDELIVERED_BYTES);
+    assert!(undelivered_bytes(&by_size[1..]) > DIRECT_AGENT_MAX_UNDELIVERED_BYTES);
+    for additions in [by_count, by_size] {
+        assert!(prompt_messages("session", 129, vec![], additions.clone()).is_err());
+        let messages = prompt_additions("session", 129, additions.clone()).unwrap();
+        assert!(messages.len() > 1);
+        let mut seen = Vec::new();
+        for message in messages {
+            let DirectAgentOutput::Prompts {
+                ledger,
+                accepted,
+                record,
+                undelivered,
+                last,
+            } = DirectAgentOutput::decode(&message.encode().unwrap()).unwrap()
+            else {
+                unreachable!()
+            };
+            assert_eq!(ledger, "session");
+            assert_eq!(accepted, 129);
+            assert!(last && record.is_empty() && !undelivered.is_empty());
+            seen.extend(undelivered);
+        }
+        assert_eq!(seen, additions);
+    }
+    assert!(prompt_additions("session", 129, vec![]).unwrap().is_empty());
+}
+
 /// An empty record still closes catch-up. Replaying an old save from history could tell the
 /// editor to drop a draft whose only copy is local, so neither message belongs in the transcript.
 #[test]
@@ -1163,10 +1213,10 @@ fn prompt_updates_obey_the_same_bounds_as_catch_up() {
         record: vec![],
         last: true,
         undelivered: vec![Undelivered {
-            missing_files: 0,
             prompt_id: "p".into(),
             text: None,
             attachments: vec![path.into()],
+            missing_files: 0,
             uncertain: false,
             after: After::Prompt(id.into()),
         }],
@@ -1190,6 +1240,50 @@ fn prompt_updates_obey_the_same_bounds_as_catch_up() {
         saved: false,
     };
     assert!(check_prompt_record(&vec![entry; DIRECT_AGENT_MAX_PROMPT_RECORD + 1], &[]).is_err());
+}
+
+/// A count replaces all paths only after the host has dropped the text. Pin both JSON spellings
+/// because a viewer measuring different bytes could evict a prompt still available on reconnect.
+#[test]
+fn missing_files_replace_the_paths_of_an_undelivered_prompt() {
+    let mut entry = Undelivered {
+        prompt_id: "p".into(),
+        text: None,
+        attachments: vec![],
+        missing_files: 0,
+        uncertain: false,
+        after: After::First,
+    };
+    let update = |entry: &Undelivered| DirectAgentOutput::Prompts {
+        ledger: "session".into(),
+        accepted: 1,
+        record: vec![],
+        undelivered: vec![entry.clone()],
+        last: true,
+    };
+    let decode = |entry: &Undelivered| {
+        DirectAgentOutput::decode(&serde_json::to_vec(&update(entry)).unwrap())
+    };
+    assert_eq!(
+        serde_json::to_string(&entry).unwrap(),
+        r#"{"prompt_id":"p","text":null,"attachments":[],"uncertain":false,"after":"First"}"#
+    );
+    assert_eq!(decode(&entry).unwrap(), update(&entry));
+    entry.missing_files = 32;
+    assert_eq!(
+        serde_json::to_string(&entry).unwrap(),
+        r#"{"prompt_id":"p","text":null,"attachments":[],"missing_files":32,"uncertain":false,"after":"First"}"#
+    );
+    assert_eq!(decode(&entry).unwrap(), update(&entry));
+
+    entry.missing_files = 33;
+    assert!(decode(&entry).is_err());
+    entry.missing_files = 1;
+    entry.attachments.push("/file".into());
+    assert!(decode(&entry).is_err());
+    entry.attachments.clear();
+    entry.text = Some(String::new());
+    assert!(decode(&entry).is_err());
 }
 
 /// An unknown field is tolerated, as the grid stream tolerates one.

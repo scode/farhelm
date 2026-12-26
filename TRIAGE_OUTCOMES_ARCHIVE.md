@@ -83510,3 +83510,166 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   behavior.
 - Execution: Fixed as decided. Change `mtpskwkw`, bookmark `plan/keep-typed-messages/05-outbox`,
   [#6771](https://github.com/scode/farhelm/pull/6771/changes).
+
+## trailing-closed-run-discards-later-in-flight-prompts.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on main (`c755f4a1f`) by source inspection. When a direct agent exits with several prompts
+  unread, the app keeps the text of none of them. The count is already shown (#6074); lost attachments are not counted.
+- Decision: Not asked again. On 2026-12-23 the maintainer reviewed the council's decision on this case
+  (`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`): "Yes to getting the messages back. No to
+  the limit because of the reasons we just discussed." The text is kept by the supervisor on the host, not in the open
+  view, so it survives switching sessions and closing the app.
+- Completion criteria: After an agent exits and restarts, Up recalls the full text of every prompt it never read, also
+  after switching sessions or closing the app. Farhelm says how many it never read and whether attachments need adding
+  again, and resends nothing by itself. Update R-A70GF and R-ACCKR. The `TODO.md` entry under "Plan follow-ups" about
+  the host keeping undelivered prompts is the same work: schedule them as one plan and remove both.
+- Execution: Fixed as decided. Change `xqyvzvuy`, bookmark `plan/keep-typed-messages/06-keep-undelivered`,
+  [#6773](https://github.com/scode/farhelm/pull/6773/changes).
+
+## restart-unwritten-prompt-unnamed.md
+
+- Outcome: `fix spec+code`
+- Assessment: You send a message to a stuck agent, then restart it. The conversation shows the message as sent, but no
+  agent got it and nothing says so. Confirmed. Low to moderate. The text usually stays readable. Checked on main
+  (`c755f4a1f`) by source inspection, not reproduced. Bucket: `high` fits better.
+- Decision: One question settled 8 findings: "In Farhelm's chat view, should typed messages and past conversations
+  survive restarts and reconnects?" The maintainer chose "Nothing typed or shown is lost silently" on 2026-12-24: Every
+  message whose fate is unclear can be recalled with Up and is counted in the notice. Your unfinished draft survives
+  switching sessions. A failed restart keeps the old conversation. Roughly 900 lines, best planned with the work you
+  approved on 2026-12-23. On the council's opinion they wrote: "rare circumstances that are very high complexity burden
+  to actually fix and that don't matter too much would be acceptable as exceptions." Not chosen: keeping unfinished
+  drafts after the app closes, which the council also suggested. Rules to change: R-ACCKR.
+- Completion criteria: Warn that it may not have been delivered; about 100–160 lines. Covered by a test. The rule states
+  the behavior. If this turns out to need a lot of complexity for something rare that matters little, block and bring it
+  back.
+- Execution: Fixed as decided. Change `xqyvzvuy`, bookmark `plan/keep-typed-messages/06-keep-undelivered`,
+  [#6773](https://github.com/scode/farhelm/pull/6773/changes).
+
+## trailing-reopened-runtime-lost-prompt-unwarned.md
+
+- Outcome: `fix code`
+- Assessment: You send a prompt in the Farhelm interface while the agent's host process is stuck, and then try Delete or
+  Restart, which fails. The session comes back, but the prompt you sent is gone and nothing says so. In the same
+  situation, prompts you had just removed from the queue can come back and be sent. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. A runtime reopened after the failure is given the closed one's
+  queued prompts (crates/farhelm-supervisor/src/service/core/direct_agents.rs:4061-4092;
+  direct_agent/runtime.rs:3191-3213), but when it adopts the host it warns only by comparing with an earlier live core,
+  which it doesn't have (runtime.rs, just after reconcile, about 4176-4181; 1642-1684). The handed-over prompts are used
+  only if the host never comes back (3529). Messages already sent but not yet saved, and removals not yet saved, are not
+  handed over at all. Every accepted input asks for a save at once, so on a healthy host the window is about one round
+  trip. Not verified: How often a stuck host fails a Delete or Restart and is adopted again later. Bucket: `high`. other
+  fits better: a very narrow window and a prompt that can be retyped.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `fix code`.
+- Completion criteria: Hand the unsaved messages and unsaved removals over along with the queued prompts, and at the
+  first adoption give the same warnings as after a lost connection. About 130 lines, tests included.
+- Execution: Fixed as decided. Change `xqyvzvuy`, bookmark `plan/keep-typed-messages/06-keep-undelivered`,
+  [#6773](https://github.com/scode/farhelm/pull/6773/changes).
+
+## trailing-rehydrate-failed-discards-recovery-warnings.md
+
+- Outcome: `fix code`
+- Assessment: You send a message to a chat-view agent just as its connection drops while its old conversation is being
+  reloaded. Farhelm warns that the message may not have arrived, but if the reload then fails, the older conversation
+  comes back without the warning. You can believe the agent got the message. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. crates/farhelm-supervisor/src/direct_agent/runtime.rs:1901-1905: when a reload
+  fails, the kept transcript replaces the replay and no warning is issued again. runtime.rs:1642-1678
+  (warn_about_lost_input) writes the warning into the replay transcript and into repeat_recovery_warnings, which only
+  fresh_transcript (1852) reads back. runtime.rs:2044-2060 (notice) copies only checkout-preparation notices into the
+  kept transcript. The finding holds as written. It needs three things together: a connection lost before the accepted
+  input's urgent checkpoint, a reload running at that moment, and that reload then failing. Not verified: Whether the
+  shipped Antigravity agent ever continues a conversation through the reload route rather than a plain resume. Bucket:
+  `high`. `other` is defensible: three unlikely events must coincide, and the feedback itself says triage may lower it.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Issue the kept warnings again after the old transcript is restored, or copy them into the kept
+  transcript when they are made, as checkout notices already are. It could be folded into the held plan's PR 5. About 40
+  lines, tests included.
+- Execution: Fixed as decided. Change `xqyvzvuy`, bookmark `plan/keep-typed-messages/06-keep-undelivered`,
+  [#6773](https://github.com/scode/farhelm/pull/6773/changes).
+
+## trailing-restart-fallback-stale-queued-warnings.md
+
+- Outcome: `fix code`
+- Assessment: You restart a chat-view session just as a /clear finishes. The new run's warnings about messages that were
+  never sent come from a moment earlier, so a message you queued in between is dropped without being named, or one that
+  was sent is listed as unsent. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/service/core/direct_agents.rs:3447-3452 prepares the carried run when Restart is
+  decided. 3556-3565 prepares it again after the old run closes, but falls back to the earlier one on any error, and
+  restart_carry (869-921) returns an error for a changed conversation before it looks at the queue. R-BQ832 allows that
+  fallback for the transcript only. The finding holds as written. Not verified: Not run; the window is the short time
+  between deciding the restart and closing the old run. Bucket: `high`. `other` is arguable because the window is so
+  narrow, but a queued message can be dropped unnamed. What settles it: R-ACCKR: "Restart drops what the run still holds
+  too ... and names each in a warning that opens the new run". R-ATSYP: "names each prompt the old run still held in a
+  warning". The fix follows directly: always take the warnings from the queue at close, and keep the fallback for the
+  transcript. Caveat: the held plan keep-typed-messages.md (PRs 5-6) reworks the same functions without mentioning this
+  fallback, so the two should be coordinated.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Build the warnings from the old run's queue as it stood at close, even when the transcript falls
+  back to the earlier copy. It could be folded into the held plan's PR 6. About 55 lines, tests included. Size gate: if
+  the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the
+  changelog fragment), execution blocks and brings the item back to the maintainer. The size gate was for a fix of its
+  own and does not apply inside the plan named below.
+- Execution: Fixed as decided. Change `xqyvzvuy`, bookmark `plan/keep-typed-messages/06-keep-undelivered`,
+  [#6773](https://github.com/scode/farhelm/pull/6773/changes).
+
+## echoed-prompt-lost-at-supervisor-stop.md
+
+- Outcome: `fix spec+code`
+- Assessment: You send a message to a chat-view agent at the moment Farhelm's background service on that host stops, for
+  example during an update. The message appears in the conversation, but after the service returns it is missing and was
+  never sent to the agent. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/direct_agent/runtime.rs:3284-3322: input is applied and published to viewers at once,
+  before it is saved. The serving loop checks for closing at its top, before the flush that saves and then sends.
+  sync_viewers (3589-3603) holds back only removals and /clear openings until they are saved. R-4TAK1 accepts that an
+  unsaved input change can be lost, but the reason it gives ("viewers were never shown such a removal") covers removals,
+  not a new message. R-ATSYP says the queue outlives supervisor restarts. Not verified: I did not re-read how the
+  desktop app settles a message in flight when the connection drops (crates/gui/farhelm-gui/src/direct_agent/view.rs),
+  so whether the text can be recalled there is not confirmed. The timing window was not measured. Bucket: `high`. `high`
+  is right: typed text can be lost, but only within a very short window.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix spec+code`. Rules to change: R-4TAK1.
+- Completion criteria: (a) Save accepted input one last time on an orderly stop, and state the remaining crash case in
+  the rule. (b) Show a message only once it is saved, which also covers crashes but delays every message slightly. About
+  100 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `xqyvzvuy`, bookmark `plan/keep-typed-messages/06-keep-undelivered`,
+  [#6773](https://github.com/scode/farhelm/pull/6773/changes).
+
+## closed-run-carry-test-never-closes.md
+
+- Outcome: `fix code`
+- Assessment: When you restart an agent, Farhelm names every message that was still waiting. The test for that never
+  actually closes the old run, so a change that forgot the waiting messages on closing would pass, and your unsent
+  messages would vanish without a word. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  Point 1: runtime/tests.rs:3643-3663 installs a core in a handle that reports Closed and never calls close(), although
+  its doc says that closing must not have emptied the queue. mark_closed (runtime.rs:3843-3846) leaves the queue alone
+  today. Point 2: no test feeds an agent event after a close and reads the carry. Point 3: the fallback at
+  service/core/direct_agents.rs:3556-3565 is not reached with a moved conversation; clear_gated_agent
+  (service/core/tests/direct_agents.rs:4912) answers a clear with the same session/load reply. The two product defects
+  behind points 2 and 3 are queued separately (prompt-released-as-restart-closes-shown-sent.md,
+  trailing-restart-fallback-stale-queued-warnings.md). The held plan keep-typed-messages.md, PR 6, lists the test 'A
+  queued prompt released after the close is warned about', which is point 2. Not verified: Point 3 rests on the helpers'
+  text and a search, not on reading every test that uses them. Bucket: `other`. other is right for a test gap; the
+  defects behind it have their own entries.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Point 1 only: serve the core in a handle, call its real close, then read the carry. Leave points
+  2 and 3 to the plan and finding that fix those defects. About 12 lines, tests included.
+- Execution: Fixed as decided. Change `xqyvzvuy`, bookmark `plan/keep-typed-messages/06-keep-undelivered`,
+  [#6773](https://github.com/scode/farhelm/pull/6773/changes).

@@ -99,7 +99,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   editor holds and also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in
   `/clear` never touches waiting prompts (R-QHC43). These key actions apply only to presses and repeats that dictation
   has not consumed under R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says why, Escape puts an open
-  form away before it does anything else, and Ctrl+C doesn't stop the turn.
+  form away before it does anything else, and Ctrl+C doesn't stop the turn. Restart starts with an empty queue. The host
+  warns about each prompt the agent did not get or may not have got and keeps its text for Up, even across Restart,
+  until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions
+  in detail).
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -145,11 +148,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   truncation-safe origin labels, and screen-reader origin prefixes); on duplicate names such as `/clear`, Farhelm's
   built-in always lists first and runs on a typed name plus Enter unless an agent command was explicitly picked,
   completed, or recalled. Farhelm's `/clear` starts a fresh conversation only when the agent is ready and idle, no
-  message waits and the connected conversation has been on screen. Otherwise it changes nothing, keeps the draft where
-  the app can tell, and says what is in the way. The app can ask for a clear after Escape targeted a message on its way
-  (the host still checks). If a reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). A
-  strip on the editor's top edge shows the settings the agent reports, as Model, Effort and Permissions, and never what
-  the launch asked for (detail).
+  message waits and the connected conversation has been on screen. Opening one removes the old conversation's
+  undelivered messages from Up (R-ATSYP). Otherwise it changes nothing, keeps the draft where the app can tell, and says
+  what is in the way. The app can ask for a clear after Escape targeted a message on its way (the host still checks). If
+  a reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). A strip on the editor's top edge
+  shows the settings the agent reports, as Model, Effort and Permissions, and never what the launch asked for (detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) shows the last available context reading for
   this run, conversation and model on the prompt strip, even when idle or waiting for an answer (resets and size limits
   in detail). Use spare space only, dropping the eight segments before the percentage (rounding in detail). Use dim fill
@@ -664,12 +667,20 @@ is refused. The app checks those bounds first. On refusal it keeps the draft and
 the same while disconnected. The host also refuses new prompts while 64 or more sent prompts have no sign of a read
 (R-ACCKR). A prompt on its way to the host shows as `sending…` and one the host holds as queued. Since the queue lives
 on the host, it outlives the desktop app, disconnects and supervisor restarts, and every viewer of the session sees the
-same one. Restart starts the new run with an empty queue and names each prompt the old run still held in a warning (one
-a reboot ended goes unnamed, R-8D35C). A prompt still on its way from the app when another run replaces the old one
-never goes to the new run. The app gives it back or keeps its text under Up with a note if delivery is uncertain
-(R-A70GF). Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness part's to say
-(Antigravity (Farhelm), R-7SXR6). A prompt waits while the agent starts and while a question is waiting, whatever its
-harness part says.
+same one. Restart starts the new run with an empty queue. A prompt still on its way from the app never goes to the
+replacement run. The app gives it back or keeps its text under Up with a note if delivery is uncertain (R-A70GF).
+
+When a run ends, fails, loses its session or is restarted, Farhelm warns about each message the agent didn't get or may
+not have got, including a launch's first message and any held for a clear. Each warning says which and how many files to
+add again. Several messages get one more line with both totals. Up recalls their full text, even after switching
+sessions, closing the app or restarting the supervisor. Nothing is resent. A successful `/clear` removes these messages
+(R-QHC43). Past 128 messages or 1 MiB encoded, the oldest go with a warning. See R-ACCKR for the limits on what counts
+as read, what text can be kept and what survives losing the supervisor or the host. A reboot can leave a message unnamed
+(R-8D35C). A message with only files counts in the warnings but has no text to recall.
+
+Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity
+(Farhelm), R-7SXR6). A prompt waits while the agent starts and while a question is waiting, whatever its harness part
+says.
 
 Escape skips prompts already asked for on this attachment. It retracts the newest queued prompt shown that remains, if
 it is still the newest such prompt shown when pressed and still queued when the host gets the request. Its text and
@@ -703,6 +714,8 @@ After a stop the activity line says that the agent is stopping, and once the sam
 has not stopped and that Restart ends it, or Stop where Restart isn't offered (R-3XDE5).
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::undelivered_prompts_age_out_in_order_with_a_warning,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::a_clear_releases_messages_only_into_the_new_conversation,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::a_refused_or_failed_clear_returns_the_message_and_allows_another_send,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
@@ -976,9 +989,10 @@ line says what is in the way. Escape ends a turn, takes back a waiting message, 
 gives up on an unanswered setting change or on a clear (except one that is setting up a new Guarded conversation), as
 long as the agent honors a stop (R-ATSYP). Otherwise the running agent is asked for a fresh conversation. Only once it
 names a valid new one does Farhelm clear the transcript and update the conversation Restart resumes when the agent
-supports continuing. Farhelm never retries the command on a guess. Uploaded files stay on the host, and chips still in
-the editor stay there. If a reconnect leaves a message's fate unknown, the app says so and keeps its text under Up
-(R-A70GF).
+supports continuing. Opening a new conversation also removes from Up the messages the old conversation's agent didn't
+get or may not have got (R-ATSYP). A refused or failed clear that opens nothing removes none. Farhelm never retries the
+command on a guess. Uploaded files stay on the host, and chips still in the editor stay there. If a reconnect leaves a
+message's fate unknown, the app says so and keeps its text under Up (R-A70GF).
 
 In the menu, Up and Down move the highlight, Tab completes the highlighted command or choice into the editor, and Enter
 runs it. Esc closes the menu without clearing the draft or cancelling a turn. During voice dictation, Esc cancels
@@ -1013,6 +1027,7 @@ as `/clear`), Farhelm's built-in always lists first and is highlighted by defaul
 command keeps it as an agent prompt.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_steps_over_a_prompt_already_asked_to_stop,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,

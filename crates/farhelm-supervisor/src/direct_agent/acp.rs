@@ -168,7 +168,7 @@ use super::checkpoint::{
 };
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
-    Rehydrate, SessionEnd, StepBound, held_prompt_label, is_false,
+    Rehydrate, SessionEnd, StepBound, is_false,
 };
 use super::prompts::{MAX_MIGRATED_OPEN, PromptQueue, PromptState, QueuedPrompt, QueuedRecording};
 use super::transcript::{
@@ -1487,6 +1487,10 @@ pub(crate) struct AcpDriver {
     adapter: &'static dyn AcpAdapter,
     /// A launch's first send has no viewer to supply its ID.
     initial_id: String,
+    /// A pre-10 checkpoint can hold viewers' prompts for a clear whose
+    /// opening is still undecided. Later entries come from other agents
+    /// and may go to either conversation.
+    legacy_clear: Vec<String>,
 }
 
 impl AcpDriver {
@@ -1499,6 +1503,7 @@ impl AcpDriver {
             line_end: 0,
             adapter,
             initial_id: format!("initial-{run_tag:016x}"),
+            legacy_clear: Vec::new(),
         }
     }
 
@@ -1807,6 +1812,7 @@ impl AcpDriver {
         questions_fit(&state.questions)?;
         Ok(AcpDriver {
             initial_id: format!("initial-{:016x}", state.run_tag),
+            legacy_clear: Vec::new(),
             state,
             line_end: 0,
             adapter,
@@ -1939,27 +1945,27 @@ impl AcpDriver {
         self.state.resume || self.state.load_session
     }
 
-    /// Drop every queued prompt, each with a warning saying `why` it was
-    /// not delivered and which prompt it was: each was accepted (a
-    /// viewer's, or another agent's delivery that was told it succeeded),
-    /// so none may vanish silently, and the user must be able to tell which
-    /// ones to send again ([`held_prompt_label`]). The queue update that
-    /// empties every viewer's list follows the warnings, and only when
-    /// something was dropped.
+    /// The runtime settles the whole batch before viewers see the
+    /// empty queue. A waiting prompt has no echo to recover its text from.
     fn drop_queued(&mut self, why: &str, out: &mut Effects) {
-        let dropped = self.state.queued.take_all();
-        if dropped.is_empty() {
+        self.legacy_clear.clear();
+        self.drop_first(DIRECT_AGENT_MAX_QUEUED_PROMPTS, why, out);
+    }
+
+    /// Only the prefix held at migration was typed for the new
+    /// conversation. A failed opening must never release it into the old one.
+    fn drop_legacy_clear(&mut self, out: &mut Effects) {
+        let count = self.legacy_clear.len();
+        self.legacy_clear.clear();
+        self.drop_first(count, "the conversation was not cleared", out);
+    }
+
+    fn drop_first(&mut self, count: usize, why: &str, out: &mut Effects) {
+        if count == 0 || self.state.queued.is_empty() {
             return;
         }
-        for prompt in dropped {
-            out.dropped_prompts.extend(prompt.prompt_id);
-            out.notice(
-                NoticeKind::Warning,
-                format!(
-                    "A queued prompt was not delivered ({}): {why}",
-                    held_prompt_label(&prompt.text, prompt.attachments.len())
-                ),
-            );
+        for prompt in self.state.queued.drop_first(count) {
+            out.dropped_prompts.push((prompt, why.to_string()));
         }
         self.queue_changed(None, out);
     }
@@ -3158,7 +3164,7 @@ impl AcpDriver {
     }
 
     /// The fresh conversation was not opened (`why`): the current one goes
-    /// on with its transcript. Prompts held meanwhile go to it. Never a
+    /// on with its transcript. Only another agent's prompts can go to it. Never a
     /// failure of the run: the agent still serves the conversation it had.
     fn keep_conversation(&mut self, why: &str, now_ms: u64, out: &mut Effects) {
         self.state.phase = Phase::Ready;
@@ -3166,6 +3172,7 @@ impl AcpDriver {
             NoticeKind::Warning,
             format!("The conversation was not cleared: {why}; it goes on as before"),
         );
+        self.drop_legacy_clear(out);
         self.send_queued(now_ms, out);
     }
 
@@ -3265,6 +3272,7 @@ impl AcpDriver {
         self.state.meta.commands.clear();
         let options_reported = result.config_options.is_some();
         self.apply_opening_config(result.config_options.as_deref(), true);
+        self.legacy_clear.clear();
         out.fresh_transcript = true;
         out.event(DirectAgentOutput::SessionMetaUpdated(
             self.state.meta.clone(),
@@ -3317,6 +3325,9 @@ impl AcpDriver {
     /// were confirmed.
     fn clear_cut_short(&mut self, why: CutShort, plan: &LaunchPlan, out: &mut Effects) {
         let opened = self.clear_has_opened();
+        if !opened {
+            self.drop_legacy_clear(out);
+        }
         self.state
             .requests
             .retain(|request| !request.call.is_clear_step());
@@ -3607,6 +3618,7 @@ impl AcpDriver {
     /// a queue update on its way and must leave the turn alone.
     fn take_back(&mut self, prompt_id: String, out: &mut Effects) {
         if self.state.queued.retract(&prompt_id) {
+            self.legacy_clear.retain(|id| id != &prompt_id);
             out.taken_back = Some(prompt_id.clone());
             out.queue_removed = true;
             self.queue_changed(Some(prompt_id), out);
@@ -6099,6 +6111,10 @@ impl DirectAgentDriver for AcpDriver {
         format!("{:016x}", self.state.run_tag)
     }
 
+    fn set_initial_id(&mut self, id: String) {
+        self.initial_id = id;
+    }
+
     fn on_prompt_written(&mut self, id: &str, ignore_through: Option<u64>) {
         if let Some((index, p)) = self
             .state
@@ -6260,6 +6276,16 @@ impl DirectAgentDriver for AcpDriver {
             }
             record.recorded_through(1);
         } else {
+            if starting
+                && initial
+                && let Some(first) = record
+                    .entries
+                    .iter()
+                    .find(|p| p.state == PromptState::Waiting)
+            {
+                // Restart carries the ledger, so the new launch need not have its default ID.
+                self.initial_id.clone_from(&first.prompt_id);
+            }
             let unread: std::collections::HashSet<_> = record
                 .entries
                 .iter()
@@ -6291,6 +6317,12 @@ impl DirectAgentDriver for AcpDriver {
                 return Err("the launch prompt is missing from the prompt record".into());
             }
         }
+        self.legacy_clear = record
+            .entries
+            .iter()
+            .filter(|p| p.legacy_clear)
+            .map(|p| p.prompt_id.clone())
+            .collect();
         self.state.queued.bind(
             record
                 .entries
@@ -6362,14 +6394,6 @@ impl DirectAgentDriver for AcpDriver {
             }
             _ => None,
         }
-    }
-
-    /// A clear holds the queue for the whole of `Clearing`: from
-    /// `session/new` going out until the new conversation's last setup step
-    /// is answered (or the clear ends otherwise), so a prompt sent meanwhile
-    /// never reaches it before Guarded's mode applies.
-    fn clear_holds_prompts(&self) -> bool {
-        self.state.phase == Phase::Clearing && !self.state.queued.is_empty()
     }
 
     fn view(&self) -> DriverView {

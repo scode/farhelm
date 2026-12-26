@@ -60,13 +60,12 @@ Found by the whole-product user-experience review. Source reading only; nothing 
 
 A directly integrated agent has the same loss by a route of its own. `fail`
 (`crates/farhelm-supervisor/src/direct_agent/acp.rs:1827-1846`) clears the steps of the start, the launch prompt
-included. The messages for a refused handshake or session (3628-3646) and the end of the agent (`on_end`, 5515-5540) do
-not mention the prompt. An agent that is not signed in yet is an ordinary cause.
+included. A warning now quotes the start of the prompt, but the whole text is still out of reach. An agent that is not
+signed in yet is an ordinary cause.
 
 The failed session draws no prompt editor, so Up cannot recall anything, and Restart is unavailable without a recorded
 conversation (R-S249S, R-3XDE5). Prompts that the user queued while the agent was starting are lost with it. The plan
-`plans/queue/keep-typed-messages.md` and the `TODO.md` entry about prompts that an Antigravity (Farhelm) agent never got
-cover recall after a Restart, not this case.
+`keep-typed-messages` brings prompts back after a Restart, not in this case.
 
 The fix should show the whole text with a Copy control on the failed session, or carry it into the editor of the session
 that Replace starts, and should never send it by itself. To verify, use a test agent that refuses `session/new`.

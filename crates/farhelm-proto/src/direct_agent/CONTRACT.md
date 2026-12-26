@@ -32,14 +32,14 @@ than a grid is R-HJEGZ.
 **What the stream carries**
 
 - R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, the pending change (what the supervisor waits
-  for between turns), live changes to each, the prompt record and save notices, a stop by target, the refusal of any
-  viewer input (always told apart from a warning the conversation keeps, and a refused clear from any other), form
-  questions with the user's answers and how each was resolved, lost turn continuity (live signal and retained
-  `OutputLost` warning) and one fixed Restart information notice text. Optional reply, tool, permission, question and
-  turn-finish times are live observations only (Unix ms, omissions in detail). Timing never identifies an approval or a
-  question. Each live metadata update replaces the optional context reading. Tokens used and capacity are unsigned
-  64-bit counts with positive capacity and usage at most that capacity. Absence clears the reading. Omit it before
-  displacing other data.
+  for between turns), live changes to each, the prompt record, undelivered prompts and save notices, a stop by target,
+  the refusal of any viewer input (always told apart from a warning the conversation keeps, and a refused clear from any
+  other), form questions with the user's answers and how each was resolved, lost turn continuity (live signal and
+  retained `OutputLost` warning) and one fixed Restart information notice text. Optional reply, tool, permission,
+  question and turn-finish times are live observations only (Unix ms, omissions in detail). Timing never identifies an
+  approval or a question. Each live metadata update replaces the optional context reading. Tokens used and capacity are
+  unsigned 64-bit counts with positive capacity and usage at most that capacity. Absence clears the reading. Omit it
+  before displacing other data.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
   checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id` unless an
   output gap retired that call.
@@ -47,15 +47,15 @@ than a grid is R-HJEGZ.
   fields.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
-- R-6A50T: Attach sends one snapshot, then the whole prompt record through `last`, then `ReplayComplete`, then live
-  events. The snapshot names the run (input reaches only it, `unknown` matches none), conversation number, phase, state,
-  active turn's fixed start and uncertainty, held prompts with their prompt IDs, the pending change (including whether a
-  clear named its conversation), pending requests with exact actions (times as space permits, older checkpoints in
-  detail), waiting questions whole and bounded transcript (a bounded prefix of this run's checkout notices pinned before
-  the newest suffix while starting or failed). No nested snapshot, replayed phase, queue, pending or uncertainty change,
-  live question, refusal, prompt record or save notice. Replay and adoption never date history (ordering in detail).
-  Snapshot metadata supplies the current run's context reading (R-MG4R6) when available and space permits without
-  displacing other data. Absence clears any prior reading, regardless of transcript history.
+- R-6A50T: Attach sends one snapshot, then the whole prompt record and undelivered list through `last`, then
+  `ReplayComplete`, then live events. The snapshot names the run (input reaches only it, `unknown` matches none),
+  conversation number, phase, state, active turn's fixed start and uncertainty, held prompts with their prompt IDs, the
+  pending change (including whether a clear named its conversation), pending requests with exact actions (times as space
+  permits, older checkpoints in detail), waiting questions whole and bounded transcript (a bounded prefix of this run's
+  checkout notices pinned before the newest suffix while starting or failed). No nested snapshot, replayed phase, queue,
+  pending or uncertainty change, live question, refusal, prompt record or save notice. Replay and adoption never date
+  history (ordering in detail). Snapshot metadata supplies the current run's context reading (R-MG4R6) when available
+  and space permits without displacing other data. Absence clears any prior reading, regardless of transcript history.
 - R-BGGMT: A viewer draws a diff as changed lines only; the supervisor drops only byte-identical surrounding lines so
   both draw identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its
   changed lines, saying so in the call's body; changing either side bumps the protocol unless every desktop at that
@@ -64,8 +64,9 @@ than a grid is R-HJEGZ.
   range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
   No list means the origin is unknown. Every field is bounded (detail).
 - R-QEZRK: Each prompt has a unique ID made by the sending app or, for a launch's first prompt or another agent's, the
-  supervisor. The queue, echo, refusal, stop, save notice and record use that ID (older prompts and replay in detail).
-  The supervisor refuses an ID still in its record and never gives the ID to the agent.
+  supervisor. The queue, echo, refusal, stop, save notice, record and undelivered list use that ID (older prompts and
+  replay in detail). The supervisor refuses an ID still in its record or undelivered list and never gives the ID to the
+  agent.
 
 **Decoding and bounds**
 
@@ -75,7 +76,7 @@ than a grid is R-HJEGZ.
   against its form (detail).
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
   strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both, and so is an encoded question
-  response. The prompt queue, record and waiting questions have shared bounds (detail).
+  response. The prompt queue, record, undelivered list and waiting questions have shared bounds (detail).
 - R-MQ6EB: A prompt's attachments are at most 32 absolute host paths of at most 4096 bytes without control characters
   (the app sends upload paths; nothing checks that), never file contents.
 
@@ -98,8 +99,9 @@ capacity as unsigned 64-bit counts. Reject a zero capacity or usage above capaci
 reading. Omit the pair for space before displacing any other data.
 
 A viewer learns what became of its prompts from the record on attach and from live events. `PromptsSaved` names the
-prompts first saved as waiting or sent and gives the number accepted at that checkpoint (R-650Q4). An echo or queue
-update alone does not establish that the supervisor could recover the prompt after a restart.
+prompts first saved as waiting or sent and gives the number accepted at that checkpoint (R-650Q4). It also names a
+prompt when a checkpoint first holds its entry in the undelivered list. An echo, queue update or addition to the list
+alone does not establish that the supervisor could recover the prompt after a restart.
 
 A question is a form: a message, optional title and description, and ordered fields that each take text, a yes or no, an
 integer, a number, or one or several of listed options, with the constraints and defaults the agent gave. A field left
@@ -299,12 +301,20 @@ event between them; a held prompt that goes to the agent leaves the held list by
 and one taken back leaves by a queue update alone. A held prompt and its `UserPrompt` carry the same ID. A live-only
 refusal names the prompt to its sender.
 
-The snapshot and prompt record come from the same instant (R-ZE9PQ). The record follows in one or more `Prompts`
-messages before `ReplayComplete` and any live event. Each carries the same record ID (`ledger`) and total number of
-prompts accepted (`accepted`). Together they list every open prompt and the last 64 settled ones by acceptance order,
-with state, evidence of a read and whether saved (R-ACCKR). Even an empty record ends with a message marked `last`.
-Until then the viewer settles nothing. After a reconnect it settles sends from that record by ID alone (R-A70GF). A
-transcript may have lost the row or replayed the same text for a different prompt.
+The snapshot, prompt record and list of undelivered prompts come from the same instant (R-ZE9PQ). The record and list
+follow in one or more `Prompts` messages before `ReplayComplete` and any live event. Each carries the same record ID
+(`ledger`) and total number of prompts accepted (`accepted`). Together they list every open prompt and the last 64
+settled ones by acceptance order, with state, evidence of a read and whether saved (R-ACCKR). Even an empty record ends
+with a message marked `last`. Until then the viewer settles nothing. After a reconnect it settles sends from that record
+by ID alone (R-A70GF). A transcript may have lost the row or replayed the same text for a different prompt.
+
+The `undelivered` list in those messages carries the prompts the agent did not get or may not have got, oldest first.
+Each names its prompt, says whether delivery is uncertain and where the text belongs under Up (R-F8PMQ). Missing text
+means the supervisor could not keep it whole. Empty text means a prompt with files alone. When even the attachment paths
+would not fit, the supervisor sends their count in `missing_files` so the viewer can still say how many files to add
+again. Otherwise it sends the paths and omits the count (zero), as in the checkpoint. Each later `Prompts` message adds
+to that list, with `last` set and no record entries. A viewer applies additions in order, dropping the oldest past
+either bound (R-7KWMV). A fresh attachment replaces the list, including after a successful `/clear`.
 
 A `session/load` replay (R-TK73X) carries the conversation's earlier prompts as `UserPrompt` events too, with no
 `TurnStarted` after them, and runs only while the phase is starting. No prompt goes to the agent before it is ready
@@ -317,6 +327,8 @@ replay has no prompt ID.
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_clear_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_clear_names_the_conversation_boundary,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_settlement_is_outside_the_transcript,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::live_additions_preserve_the_whole_eviction_order,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_live_undelivered_prompt_arrives_before_its_save,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_is_flat_and_bounded,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_additive_in_snapshots_and_live_metadata,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_checked_on_both_metadata_paths,
@@ -368,8 +380,8 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_vie
 The ID is required on the send input and on every held prompt, unique across apps and sends and bounded like every
 identifier (R-77XBE). It is absent on `session/load` history and on transcript rows saved without one. For a waiting
 prompt saved without one the supervisor derives an ID (R-AE47K) and includes it in the queue listing and echo. The ID
-stays the same through supervisor restarts. A duplicate check covers only the prompt record. Nothing is resent
-(R-PXT0D).
+stays the same through supervisor restarts. The duplicate check covers the prompt record and the undelivered list,
+including a list kept until a clear is saved (R-ACCKR). Nothing is resent (R-PXT0D).
 
 enforced_by:
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_prompt_id_is_required_on_a_send_and_bounded_everywhere,
@@ -421,7 +433,9 @@ A permission request offers at least one option. Free text (prompts, replies, di
 size alone, and is escaped by its renderer, never here (R-TVR0D).
 
 The prompt ledger, each recorded or saved prompt ID and each ID used to place a prompt in recall order are identifiers
-too. The bounds on the record apply to individual messages and to the entire catch-up (R-7KWMV).
+too. The bounds on the record and undelivered list apply to individual messages and to the entire catch-up (R-7KWMV). An
+undelivered prompt's attachment paths obey R-MQ6EB even when the supervisor no longer has the text. A nonzero
+`missing_files` requires absent text and an empty path list and cannot exceed the same 32 files.
 
 A question has at least one field, and a choice at least one option, all within the shared counts (R-7KWMV). Its
 `request_id`, a response's `submission_id` and every field and option handle are identifiers, and handles are unique
@@ -435,6 +449,7 @@ constraints is not a malformed message but the user's to correct (R-7KWMV's shar
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_updates_obey_the_same_bounds_as_catch_up,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::missing_files_replace_the_paths_of_an_undelivered_prompt,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::identifiers_are_bounded,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_prompt_id_is_required_on_a_send_and_bounded_everywhere,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_options_are_bounded,
@@ -462,8 +477,11 @@ the restored queue slot is measured without an ID.
 The viewer relies on the record keeping the 64 settled prompts accepted last. In addition it can have up to 4,096 open
 prompts restored from an older checkpoint's outstanding writes plus the 16 in the queue (R-ACCKR). So the record and a
 save notice each name at most 4,176 prompts. A record too large for one output message splits only between entries. It
-fits beside the snapshot within the 16 MiB attachment bound (R-4DZA6). The `undelivered` list, empty for now, has room
-for 128 entries and at most 1 MiB of JSON in all. Each entry has to fit in a message with its envelope.
+fits beside the snapshot within the 16 MiB attachment bound (R-4DZA6).
+
+The `undelivered` list holds at most 128 entries and 1 MiB of JSON, including paths, escapes, brackets and commas
+(`undelivered_bytes`). Each entry must fit in a message with its envelope. Live additions may span several messages when
+one ending displaces older entries, even entries added at that same ending. Each message fits both bounds.
 
 The bounds on questions live here for the same reason, and changing one bumps the protocol too. At most 8 wait at once,
 with at most 32 fields each and 64 options for a choice, and together they encode to at most 64 KiB (`question_bytes`).
@@ -474,6 +492,7 @@ the protocol as well. The largest question and its largest response fit together
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_bound_is_below_the_frame_ceiling,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_catch_up_fits_whole_entries_in_bounded_frames,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::live_additions_preserve_the_whole_eviction_order,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::decode_holds_prompts_to_their_bound,
 test:crates/farhelm-proto/src/direct_agent/question/tests.rs::pending_questions_are_bounded_together,
 test:crates/farhelm-proto/src/direct_agent/question/tests.rs::a_response_is_held_below_the_frame_ceiling,

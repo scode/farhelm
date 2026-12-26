@@ -476,8 +476,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_promp
 
 A directly integrated agent's runtime does queue a prompt behind a running turn when its agent takes no prompt mid-turn
 or R-S4ME6 holds it, and while its session starts or a conversation clear runs (R-D4659, R-BWGME), but that queue is the
-agent's next turns. The runtime records what became of a prompt for viewers (R-ACCKR). Each delivery here gets a new
-ID, so a retry is still a new prompt.
+agent's next turns. The runtime records what became of a prompt for viewers (R-ACCKR). Each delivery here gets a new ID,
+so a retry is still a new prompt.
 
 enforced_by: review
 

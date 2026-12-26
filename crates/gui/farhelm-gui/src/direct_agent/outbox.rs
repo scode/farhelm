@@ -28,6 +28,8 @@ enum State {
     Ready,
     Sending,
     Seen(PromptState),
+    /// The host has shown this ID in the recovery list, but has yet to save it.
+    Listed,
     Returned(HandedBack),
     /// The host saved the ID but had no room for the text in its undelivered list.
     History,
@@ -56,6 +58,7 @@ impl<T> Entry<T> {
     pub(crate) fn returned(&self) -> Option<HandedBack> {
         match self.state {
             State::Returned(why) => Some(why),
+            State::Listed | State::History => None,
             _ if self.closed => Some(HandedBack::Possible),
             _ => None,
         }
@@ -94,7 +97,7 @@ impl<T> Entry<T> {
                 self.state = State::Returned(HandedBack::Retracted);
                 true
             }
-            State::Seen(PromptState::Undelivered | PromptState::Uncertain) if self.text_missing => {
+            State::Listed if self.text_missing => {
                 self.state = State::History;
                 true
             }
@@ -256,23 +259,25 @@ impl<T> Outbox<T> {
         });
     }
 
-    /// The list can arrive before its checkpoint. A missing text needs the local copy even after save.
-    pub(crate) fn listed(&mut self, additions: &[Undelivered], accepted: u64) {
+    /// The list can arrive before its checkpoint. The warning in the transcript
+    /// already accounts for it. Keep a copy for rollback and for missing text.
+    /// A saved textless entry follows the same eviction rules as its host ID.
+    pub(crate) fn listed(&mut self, list: &[Undelivered], accepted: u64) {
         self.accepted = accepted;
-        for item in additions {
-            if let Some(entry) = self
-                .entries
-                .iter_mut()
-                .find(|entry| entry.id == item.prompt_id)
-            {
-                entry.state = State::Seen(if item.uncertain {
-                    PromptState::Uncertain
-                } else {
-                    PromptState::Undelivered
-                });
-                entry.text_missing = item.text.is_none();
+        self.entries.retain_mut(|entry| {
+            let Some(item) = list.iter().find(|item| item.prompt_id == entry.id) else {
+                // Eviction can race the checkpoint acknowledgement. Don't keep a
+                // fallback once the host has stopped offering that slot in history.
+                entry.text_missing = false;
+                return entry.state != State::History;
+            };
+            entry.text_missing = item.text.is_none();
+            if entry.state == State::History {
+                return entry.text_missing;
             }
-        }
+            entry.state = State::Listed;
+            true
+        });
     }
 
     /// Only these IDs have made it across the checkpoint boundary. The count tells later sends
@@ -300,7 +305,14 @@ impl<T> Outbox<T> {
         self.entries.retain_mut(|entry| {
             entry.closed = false;
             match entry.state {
-                State::Returned(_) | State::History => return true,
+                State::Returned(_) => return true,
+                // A clear or eviction drops even the local fallback. Otherwise the next
+                // view would resurrect a message the host removed.
+                State::History => {
+                    return undelivered
+                        .iter()
+                        .any(|item| item.prompt_id == entry.id && item.text.is_none());
+                }
                 State::Held => {
                     if same && conversation > self.conversation && !clearing {
                         entry.state = State::Ready;
@@ -320,12 +332,10 @@ impl<T> Outbox<T> {
             let listed = undelivered.iter().find(|item| item.prompt_id == entry.id);
             entry.text_missing = listed.is_some_and(|item| item.text.is_none());
             if let Some(found) = record.iter().find(|item| item.prompt_id == entry.id) {
-                // The host saves the outcome on exit but doesn't yet keep the text in its
-                // undelivered list. A waiting prompt never even had a transcript row.
-                entry.state = match (found.state, found.saved, listed) {
-                    (PromptState::Undelivered, true, None) => State::Returned(HandedBack::CutOff),
-                    (PromptState::Uncertain, true, None) => State::Returned(HandedBack::Possible),
-                    _ => State::Seen(found.state),
+                entry.state = if listed.is_some() {
+                    State::Listed
+                } else {
+                    State::Seen(found.state)
                 };
                 entry.saved = found.saved;
                 let keep = !found.saved || entry.keep_after_save(true);
@@ -445,7 +455,6 @@ mod tests {
 
     /// Every row of the settlement table must still hold after a closure. In particular,
     /// seeing a queue entry or an echo cannot by itself justify forgetting the local copy.
-    /// Neither can a saved outcome when the host has no text to give back.
     #[test]
     fn a_snapshot_accounts_for_each_id_even_after_close() {
         use PromptState::*;
@@ -474,15 +483,6 @@ mod tests {
                             assert_eq!(left.returned(), None);
                         } else if requested && state == TakenBack {
                             assert_eq!(left.unwrap().returned(), Some(HandedBack::Retracted));
-                        } else if matches!(state, Undelivered | Uncertain) {
-                            let left = left.unwrap();
-                            assert_eq!(left.payload, ("same", "left.txt"));
-                            let why = if state == Undelivered {
-                                HandedBack::CutOff
-                            } else {
-                                HandedBack::Possible
-                            };
-                            assert_eq!(left.returned(), Some(why));
                         } else {
                             assert!(
                                 left.is_none(),

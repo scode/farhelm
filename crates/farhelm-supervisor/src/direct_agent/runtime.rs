@@ -171,7 +171,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::prompts::{MAX_UNREAD, PromptRecord, PromptState, UndeliveredList};
+use super::prompts::{
+    After, LossWarnings, MAX_UNREAD, PromptRecord, PromptState, Undelivered, UndeliveredList,
+};
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
@@ -404,6 +406,10 @@ struct Intent {
     prompt_id: Option<String>,
     bytes: Vec<u8>,
     kind: OutboundKind,
+    /// A user's mode or setting change goes out as protocol bookkeeping
+    /// just like a startup setting. Only a loss before the checkpoint
+    /// needs this distinction, so it never goes into the checkpoint.
+    user_setting: bool,
     /// In a checkpoint the host accepted, so a runtime that replaces this
     /// core still has it. A re-adoption warns about messages that never
     /// made it into one ([`Core::recorded_through`]). This says nothing
@@ -597,8 +603,16 @@ pub(crate) struct Core {
     protocol: &'static str,
     driver: Box<dyn DirectAgentDriver>,
     transcript: Transcript,
-    record: PromptRecord,
-    undelivered: UndeliveredList,
+    pub(crate) record: PromptRecord,
+    pub(crate) undelivered: UndeliveredList,
+    /// The checkpoint and any new losses belong to the new
+    /// conversation. Restart can still need the old list until the
+    /// checkpoint containing the opening has been accepted.
+    before_clear_list: Option<UndeliveredList>,
+    unsaved_losses: std::collections::HashMap<String, u64>,
+    /// A Restart reading an old host takes the warnings below its
+    /// separator, where replay of the previous history cannot drop them.
+    prompt_warnings: Option<LossWarnings>,
     conversation: u64,
     /// The carried transcript, set aside while `session/load` replays the
     /// conversation's history into `transcript`, which starts with this
@@ -669,6 +683,11 @@ pub(crate) struct Core {
     /// ([`Self::unsaved_opening`]) shares this order with intents but takes
     /// no position in the host's input stream.
     next_input_seq: u64,
+    /// Last input accepted from a viewer or another agent that still
+    /// needs saving on an orderly stop. A setting change or a stop can
+    /// change state without producing a prompt or even an outbound message.
+    /// A checkpoint already in progress covers only inputs before its mark.
+    unsaved_input: Option<u64>,
     /// Sequence of the latest removal from the queue at the user's request
     /// (a retraction, `Effects::queue_removed`)
     /// that no checkpoint the host accepted holds yet. Its checkpoint
@@ -684,7 +703,7 @@ pub(crate) struct Core {
     /// still to come), each is issued again in the new one, or no viewer
     /// would ever see it (`CONTRACT.md`, R-BWGME). A new opening here ends
     /// that possibility. Not checkpointed: they are this adoption's.
-    repeat_recovery_warnings: Vec<String>,
+    repeat_recovery_warnings: Vec<DirectAgentOutput>,
     /// Sequence, in the order [`Self::recorded_through`] reads, of the
     /// latest step in which the agent named the new conversation a `/clear`
     /// asked for, while no checkpoint the host accepted holds that step
@@ -765,6 +784,9 @@ impl Core {
             next_input_seq: record.accepted,
             record,
             undelivered: UndeliveredList::default(),
+            before_clear_list: None,
+            unsaved_losses: Default::default(),
+            prompt_warnings: None,
             conversation: 0,
             #[cfg(any(test, feature = "test-seams"))]
             wire_tap: None,
@@ -793,6 +815,7 @@ impl Core {
             told_pending: None,
             dirty: false,
             urgent: false,
+            unsaved_input: None,
             reset_viewers: false,
             unsaved_queue_change: None,
             repeat_recovery_warnings: Vec::new(),
@@ -832,6 +855,7 @@ impl Core {
                 bytes: intent.bytes,
                 prompt_id: intent.prompt_id,
                 kind: intent.kind,
+                user_setting: false,
                 recorded: true,
                 seq,
             })
@@ -844,6 +868,9 @@ impl Core {
             plan: restored.plan,
             record: restored.record,
             undelivered: restored.undelivered,
+            before_clear_list: None,
+            unsaved_losses: Default::default(),
+            prompt_warnings: None,
             conversation: restored.conversation,
             protocol,
             before_clear: driver.prior_choices(),
@@ -877,6 +904,7 @@ impl Core {
             told_pending: None,
             dirty: false,
             urgent: false,
+            unsaved_input: None,
             reset_viewers: false,
             next_input_seq,
             unsaved_queue_change: None,
@@ -1649,7 +1677,7 @@ impl Core {
         self.settle_prompts();
         // Nothing unwritten can reach the agent any more.
         for intent in std::mem::take(&mut self.intents) {
-            if intent.kind.is_users() {
+            if intent.kind.is_users() && intent.kind != OutboundKind::Prompt {
                 self.notice(
                     NoticeKind::Warning,
                     format!(
@@ -1662,17 +1690,262 @@ impl Core {
         }
     }
 
-    /// Classify open prompts before losing the evidence of handoff.
-    /// A reply proves a read independently of a delayed write ACK.
-    fn settle_prompts(&mut self) {
-        let unsent = self
+    /// Recover text before losing the queue, transcript or evidence of
+    /// handoff. A dropped queue entry never had a transcript row. A
+    /// pre-10 row may have no usable ID, but the following turn still
+    /// identifies it within this run. Never borrow from a previous run.
+    fn prompt_losses(
+        &self,
+        dropped: &[(QueuedPrompt, String)],
+        only: Option<&str>,
+        ending: bool,
+    ) -> Vec<Undelivered> {
+        use std::collections::{HashMap, HashSet};
+        let wanted =
+            |id: &str| ending || only == Some(id) || dropped.iter().any(|(p, _)| p.prompt_id == id);
+        let mut entries = self
+            .record
+            .entries
+            .iter()
+            .filter(|p| p.open() && wanted(&p.prompt_id))
+            .peekable();
+        if entries.peek().is_none() {
+            return Vec::new();
+        }
+        let held = self.driver.queued_prompts();
+        let unsent: HashSet<_> = self
             .intents
             .iter()
             .filter(|i| i.delivery.waits_to_send())
             .filter_map(|i| i.prompt_id.as_deref())
             .collect();
-        self.record.settle(&unsent, self.next_input_seq);
+        let mut after = After::First;
+        let mut echoes = HashMap::new();
+        let mut turns = HashMap::new();
+        let mut previous = None;
+        for event in self.transcript.events() {
+            match event {
+                DirectAgentOutput::UserPrompt {
+                    prompt_id,
+                    text,
+                    attachments,
+                    ..
+                } => {
+                    after = prompt_id
+                        .clone()
+                        .map_or(After::LastWithoutId, After::Prompt);
+                    if let Some(id) = prompt_id {
+                        echoes.insert(id, (text, attachments));
+                    }
+                    previous = Some((text, attachments));
+                }
+                DirectAgentOutput::TurnStarted { turn, .. } => {
+                    if let Some(prompt) = previous.take() {
+                        turns.insert(*turn, prompt);
+                    }
+                }
+                DirectAgentOutput::Notice { text, .. }
+                    if text == farhelm_proto::direct_agent::RESTART_SEPARATOR =>
+                {
+                    turns.clear();
+                    echoes.clear();
+                    previous = None;
+                }
+                _ => previous = None,
+            }
+        }
+        entries
+            .map(|entry| {
+                let id = &entry.prompt_id;
+                let (text, attachments) = if let Some(q) = held
+                    .iter()
+                    .chain(dropped.iter().map(|(p, _)| p))
+                    .find(|p| &p.prompt_id == id)
+                {
+                    (Some(q.text.clone()), q.attachments.clone())
+                } else if entry.state == PromptState::Waiting {
+                    // The launch's initial prompt is the only waiting
+                    // prompt kept outside the queue.
+                    (self.plan.initial_prompt.clone(), Vec::new())
+                } else if let Some(&(text, attachments)) = match entry.legacy_turn {
+                    Some(turn) => turns.get(&turn),
+                    None => echoes.get(id),
+                } {
+                    (Some(text.clone()), attachments.clone())
+                } else {
+                    (None, Vec::new())
+                };
+                Undelivered {
+                    prompt_id: id.clone(),
+                    missing_files: if text.is_none() {
+                        entry.missing_files
+                    } else {
+                        0
+                    },
+                    text,
+                    attachments,
+                    uncertain: only.is_none()
+                        && entry.state == PromptState::Sent
+                        && !unsent.contains(id.as_str()),
+                    after: after.clone(),
+                }
+                .fit()
+            })
+            .collect()
+    }
+
+    /// Only unsaved acceptances are candidates for rollback. A stored
+    /// take-back is final, and an unsaved one can be undone by adoption.
+    /// Neither warrants inventing an undelivered prompt.
+    fn unsaved_prompts(&self) -> Vec<Undelivered> {
+        let mut missing = self.prompt_losses(&[], None, true);
+        missing.retain(|p| {
+            self.record
+                .get(&p.prompt_id)
+                .is_some_and(|entry| !entry.saved)
+        });
+        missing.extend(
+            self.undelivered
+                .0
+                .iter()
+                .filter(|p| self.unsaved_losses.contains_key(&p.prompt_id))
+                .cloned(),
+        );
+        missing
+    }
+
+    /// When the host lost an opening it can also have lost a prompt
+    /// settled just before it. Recover those only in the previous
+    /// conversation. The checkpoint with the opening clears them.
+    fn before_clear_unsaved_prompts(&self) -> Vec<Undelivered> {
+        self.before_clear_list
+            .iter()
+            .flat_map(|list| &list.0)
+            .filter(|p| self.unsaved_losses.contains_key(&p.prompt_id))
+            .cloned()
+            .collect()
+    }
+
+    /// Settle only a copy for Restart. If the replacement fails, the
+    /// same host still owns every prompt in the original queue.
+    fn settled_copy(&self) -> (PromptRecord, UndeliveredList, Vec<DirectAgentOutput>) {
+        let mut record = self.record.clone();
+        let mut list = self.undelivered.clone();
+        let mut warnings = Vec::new();
+        if let Some(before) = &self.before_clear_list {
+            // A host lost before accepting the opening leaves Restart
+            // in the previous conversation, with its list. Any losses
+            // since the opening are still losses.
+            let mut combined = before.clone();
+            warnings.extend(combined.append(&list.0));
+            list = combined;
+        }
+        let losses = self.prompt_losses(&[], None, true);
+        record.finish(&losses, self.next_input_seq);
+        warnings.extend(list.add(&losses, &[]));
+        (record, list, warnings)
+    }
+
+    /// Restart carries the ledger and acceptance count. A new launch
+    /// starts a new run, so its own first prompt gets a fresh ID.
+    pub(crate) fn carry_prompts(&mut self, mut record: PromptRecord, list: UndeliveredList) {
+        record.recorded_through(u64::MAX);
+        if self.plan.initial_prompt.is_some() {
+            let mut id = self.record.initial_id();
+            while record.get(&id).is_some() || list.contains(&id) {
+                id.push('-');
+            }
+            self.driver.set_initial_id(id.clone());
+            record.accept(id, self.next_input_seq);
+            self.next_input_seq += 1;
+        }
+        self.record = record;
+        self.undelivered = list;
+    }
+
+    /// Recovery happens before the new core has viewers. Keep the
+    /// warnings with those for other input, to repeat after a replay.
+    fn recover_prompts(&mut self, mut missing: Vec<Undelivered>) -> Vec<DirectAgentOutput> {
+        missing.retain(|p| {
+            self.record.get(&p.prompt_id).is_none() && !self.undelivered.contains(&p.prompt_id)
+        });
+        if missing.is_empty() {
+            return Vec::new();
+        }
+        let warnings =
+            self.record
+                .recover(&mut self.undelivered, missing.clone(), self.next_input_seq);
+        self.mark_losses(&missing);
+        warnings
+    }
+
+    /// A single exit can settle 80 prompts. Track acknowledgements
+    /// through the list even for entries trimmed from the 64 settled
+    /// slots before the checkpoint was taken.
+    fn mark_losses(&mut self, losses: &[Undelivered]) {
+        for p in losses {
+            self.unsaved_losses
+                .insert(p.prompt_id.clone(), self.next_input_seq);
+        }
+        self.unsaved_losses.retain(|id, _| {
+            self.undelivered.contains(id)
+                || self
+                    .before_clear_list
+                    .as_ref()
+                    .is_some_and(|list| list.contains(id))
+        });
         self.next_input_seq += 1;
+        self.urgent = true;
+        self.dirty = true;
+    }
+
+    /// A disposition can still need a final save after the input
+    /// itself was saved and its entry aged out of the record.
+    fn list_unsaved(&self) -> bool {
+        !self.unsaved_losses.is_empty() || self.opening_unsaved()
+    }
+
+    /// A live discard, a queue the driver cannot release and the end
+    /// of a run all use the same list and produce the same warnings.
+    /// Restart reads warnings separately to place them below its separator.
+    fn report_losses(
+        &mut self,
+        dropped: &[(QueuedPrompt, String)],
+        only: Option<&str>,
+        ending: bool,
+    ) {
+        let losses = self.prompt_losses(dropped, only, ending);
+        if losses.is_empty() {
+            return;
+        }
+        self.record.finish(&losses, self.next_input_seq);
+        if let Some(held) = &mut self.prompt_warnings {
+            held.record(&losses, dropped);
+            held.eviction(self.undelivered.append(&losses));
+            self.mark_losses(&losses);
+            return;
+        }
+        let warnings = self.undelivered.add(&losses, dropped);
+        self.mark_losses(&losses);
+        for warning in warnings {
+            self.emit(warning);
+        }
+        // A batch can itself evict older entries. Viewers need the
+        // entire batch to make the same evictions in the same order.
+        match farhelm_proto::direct_agent::prompt_additions(
+            &self.record.ledger,
+            self.record.accepted,
+            losses.iter().map(Into::into).collect(),
+        ) {
+            Ok(parts) => self.fresh.extend(parts),
+            Err(_) => self.reset_viewers = true,
+        }
+    }
+
+    /// Final pass for a run ending without a queue update. The queue
+    /// path may already have settled everything in this same step.
+    fn settle_prompts(&mut self) {
+        self.report_losses(&[], None, true);
     }
 
     /// `detail`, with the last lines the agent wrote to stderr, newest
@@ -1767,7 +2040,13 @@ impl Core {
         }
         let mut accepted = None;
         if let DirectAgentInput::SendPrompt { prompt_id, .. } = &input {
-            if self.record.get(prompt_id).is_some() {
+            if self.record.get(prompt_id).is_some()
+                || self.undelivered.contains(prompt_id)
+                || self
+                    .before_clear_list
+                    .as_ref()
+                    .is_some_and(|l| l.contains(prompt_id))
+            {
                 return Err("This prompt ID has already been used.".into());
             }
             if self.record.unread() >= MAX_UNREAD {
@@ -1786,13 +2065,24 @@ impl Core {
         {
             self.before_clear = Some(pair);
         }
+        let setting = matches!(
+            input,
+            DirectAgentInput::SetMode { .. } | DirectAgentInput::SetConfigOption { .. }
+        );
+        let before = self.intents.len();
         let mut out = Effects::observed(now_ms);
         self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
+        self.unsaved_input = Some(self.next_input_seq);
         if let Some(id) = accepted {
             self.record.accept(id, self.next_input_seq);
-            self.next_input_seq += 1;
         }
+        self.next_input_seq += 1;
         self.apply(out, now_ms);
+        if setting {
+            for intent in self.intents.iter_mut().skip(before) {
+                intent.user_setting = true;
+            }
+        }
         self.urgent = true;
         Ok(())
     }
@@ -1841,16 +2131,24 @@ impl Core {
             .collect()
     }
 
-    /// How many of this core's queued prompts `restored`'s driver does not
-    /// hold: prompts accepted after the stored checkpoint was taken, which
-    /// the core rebuilt from it will never send. Two sends of the same
-    /// text can have different fates, even with identical attachments.
-    fn queued_prompts_missing_from(&self, restored: &Core) -> usize {
-        self.driver
-            .queued_prompts()
-            .into_iter()
-            .filter(|prompt| !restored.driver.queued(&prompt.prompt_id))
-            .count()
+    /// A reconnect can compare against the displaced core. A runtime
+    /// reopened after Delete or Restart has only this part of it left.
+    fn unsaved_input(&self) -> UnsavedInput {
+        UnsavedInput {
+            prompts: self.unsaved_prompts(),
+            conversation: self.conversation,
+            before_clear: self.before_clear_unsaved_prompts(),
+            messages: self
+                .unrecorded_user_messages()
+                .into_iter()
+                .filter(|kind| *kind != OutboundKind::Prompt)
+                .collect(),
+            settings: self
+                .intents
+                .iter()
+                .filter(|i| i.user_setting && !i.recorded)
+                .count(),
+        }
     }
 
     /// Warn from the live core we replaced (R-650Q4). Even if the host
@@ -1870,29 +2168,53 @@ impl Core {
     /// supervisor restart, before a checkpoint holding them is accepted can
     /// lose them, as it loses any other unsaved notice.
     fn warn_about_lost_input(&mut self, old: &Core) {
-        let mut warnings = Vec::new();
-        for kind in old.unrecorded_user_messages() {
+        self.recover_input(old.unsaved_input());
+    }
+
+    /// Compare IDs before replay. A prompt already saved may have
+    /// moved from the queue to the write-ahead record or vice versa.
+    fn recover_input(&mut self, lost: UnsavedInput) {
+        let mut warnings = self.recover_prompts(lost.missing_since(self.conversation));
+        for kind in lost.messages {
             let advice = if kind == OutboundKind::NewConversation {
                 "Check the conversation before using /clear again."
             } else {
                 "Send it again if the agent did not act on it."
             };
-            warnings.push(format!(
-                "{} may not have been delivered. The connection to the agent's host was lost. {advice}",
+            warnings.push(DirectAgentOutput::Notice { kind: NoticeKind::Warning, text: format!(
+                "{} may not have been delivered. The connection to the agent was lost. {advice}",
                 capitalized(kind.noun())
-            ));
+            ) });
         }
-        for _ in 0..old.queued_prompts_missing_from(self) {
-            warnings.push(
-                "A queued prompt may not have been delivered. The connection to the agent's \
-                 host was lost. Send it again if the agent did not act on it."
-                    .to_string(),
-            );
+        for _ in 0..lost.settings {
+            warnings.push(DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                text: "A setting change may not have been delivered. The connection to the agent was lost. Check the setting before changing it again.".into(),
+            });
         }
         for warning in &warnings {
-            self.notice(NoticeKind::Warning, warning.clone());
+            self.emit(warning.clone());
         }
         self.repeat_recovery_warnings = warnings;
+    }
+
+    /// Both saved prompts and newly saved losses release a viewer's
+    /// pending copy. An older loss may be in the list alone by now.
+    fn prompt_acknowledgement(&self) -> Option<DirectAgentOutput> {
+        let mut saved = self.record.acknowledgement();
+        for loss in &self.undelivered.0 {
+            if self.unsaved_losses.contains_key(&loss.prompt_id)
+                && self.record.get(&loss.prompt_id).is_none()
+                && let DirectAgentOutput::PromptsSaved { prompt_ids, .. } = saved
+                    .get_or_insert_with(|| DirectAgentOutput::PromptsSaved {
+                        prompt_ids: Vec::new(),
+                        accepted: self.record.accepted,
+                    })
+            {
+                prompt_ids.push(loss.prompt_id.clone());
+            }
+        }
+        saved
     }
 
     /// A live acceptance reaches viewers under the same lock as the
@@ -1910,6 +2232,10 @@ impl Core {
     /// intent nor a retraction at or after `mark` is covered.
     pub(crate) fn recorded_through(&mut self, mark: u64) {
         self.record.recorded_through(mark);
+        self.unsaved_losses.retain(|_, seq| *seq >= mark);
+        if self.unsaved_input.is_some_and(|seq| seq < mark) {
+            self.unsaved_input = None;
+        }
         for intent in &mut self.intents {
             if intent.seq < mark {
                 intent.recorded = true;
@@ -1920,6 +2246,7 @@ impl Core {
         }
         if self.unsaved_opening.is_some_and(|seq| seq < mark) {
             self.unsaved_opening = None;
+            self.before_clear_list = None;
             // Another clear can begin before this acknowledgement.
             // Its prior pair now includes any fallback from the first
             // clear. In Ready the ordinary accessor takes over instead.
@@ -1969,6 +2296,13 @@ impl Core {
         self.unsaved_queue_change.is_some()
     }
 
+    /// The host can replay output on its own. What it cannot replay
+    /// is a viewer's input (including a take-back), another agent's
+    /// prompt or a change to the list of undelivered prompts.
+    fn needs_stop_checkpoint(&self) -> bool {
+        self.unsaved_input.is_some() || self.queue_change_unsaved() || self.list_unsaved()
+    }
+
     /// The first sequence number outside a checkpoint taken now. Take it
     /// under the same lock as the body for [`Self::recorded_through`].
     pub(crate) fn input_mark(&self) -> u64 {
@@ -1997,13 +2331,15 @@ impl Core {
         }
         self.dirty = true;
         self.urgent = true;
-        self.notice(
-            NoticeKind::Warning,
-            format!(
-                "{} was not delivered: Farhelm could not send it to the agent's host",
-                capitalized(intent.kind.noun())
-            ),
-        );
+        if intent.kind != OutboundKind::Prompt {
+            self.notice(
+                NoticeKind::Warning,
+                format!(
+                    "{} was not delivered: Farhelm could not send it to the agent's host",
+                    capitalized(intent.kind.noun())
+                ),
+            );
+        }
     }
 
     /// Settle what a supervisor restart clears, on a starting supervisor's
@@ -2022,13 +2358,6 @@ impl Core {
     /// ([`super::driver::DriverView::continues_no_conversation`]).
     pub(crate) fn continues_no_conversation(&self) -> bool {
         self.driver.view().continues_no_conversation
-    }
-
-    /// Whether a `/clear` still holds prompts for the conversation it is
-    /// setting up ([`super::driver::DirectAgentDriver::clear_holds_prompts`]),
-    /// which a Restart must not drop (R-BQ832).
-    pub(crate) fn clear_holds_prompts(&self) -> bool {
-        self.driver.clear_holds_prompts()
     }
 
     /// Whether viewers must attach again (`reset_viewers`), clearing it.
@@ -2062,9 +2391,6 @@ impl Core {
             self.record
                 .change(&id, PromptState::TakenBack, self.next_input_seq);
         }
-        for id in dropped_prompts {
-            self.undelivered_prompt(Some(id));
-        }
         // A removal at the user's request waits for a checkpoint before any
         // viewer sees it (module docs, "Publishing a removal from the
         // queue"), so the step asks for one at once.
@@ -2085,6 +2411,13 @@ impl Core {
         // than at the next due checkpoint.
         if fresh_transcript {
             self.conversation += 1;
+            let prior = std::mem::take(&mut self.undelivered);
+            self.before_clear_list.get_or_insert(prior);
+            // Keep the prior list's outstanding save marks too. A
+            // rollback to an older checkpoint still needs those IDs.
+            for entry in &mut self.record.entries {
+                entry.legacy_clear = false;
+            }
             self.transcript = Transcript::default();
             self.set_aside = None;
             self.reset_viewers = true;
@@ -2094,7 +2427,7 @@ impl Core {
             // The warnings an adoption gave about lost input went into the
             // transcript just dropped; the new one carries them again.
             for warning in std::mem::take(&mut self.repeat_recovery_warnings) {
-                self.notice(NoticeKind::Warning, warning);
+                self.emit(warning);
             }
         }
         let mut replaced_warnings = Vec::new();
@@ -2131,7 +2464,7 @@ impl Core {
                 // (R-ACCKR), which no viewer would see again. They go out
                 // again after the replay, as the newest events, which no trim
                 // reaches soon; ahead of a long replay they would be the
-                // first to go. A failed replay needs none of this: it puts
+                // first to go. A failed replay instead puts
                 // the carried transcript back, warnings and all.
                 //
                 // They go ahead of this step's own events: the step that
@@ -2144,6 +2477,7 @@ impl Core {
             }
             Some(Rehydrate::Failed) => {
                 if let Some(mut kept) = self.set_aside.take() {
+                    replaced_warnings = self.replay_warnings();
                     // A call the agent started while a `session/resume` was
                     // out is still open in it: the driver forgot that call
                     // when it went on to the load, and the run is over now,
@@ -2160,9 +2494,19 @@ impl Core {
         for warning in replaced_warnings {
             self.emit(warning);
         }
+        let mut dropped = Some(dropped_prompts).filter(|d| !d.is_empty());
         for event in events {
+            if matches!(&event, DirectAgentOutput::QueueUpdated { .. })
+                && let Some(batch) = dropped.take()
+            {
+                // The warnings precede the update that empties the queue.
+                let ending =
+                    self.output_is_over() || matches!(self.driver.phase(), DriverPhase::Failed(_));
+                self.report_losses(&batch, None, ending);
+            }
             self.emit(event);
         }
+        debug_assert!(dropped.is_none(), "a dropped prompt needs a queue update");
         for message in outbound {
             // Only one opening can be in flight (R-BWGME). Issuing
             // our own means any inherited one is over.
@@ -2178,6 +2522,7 @@ impl Core {
                 delivery: Delivery::Unassigned,
                 bytes: message.bytes,
                 kind: message.kind,
+                user_setting: false,
                 recorded: false,
                 seq: self.next_input_seq,
             });
@@ -2444,9 +2789,7 @@ impl Core {
     fn undelivered_prompt(&mut self, id: Option<String>) {
         if let Some(id) = id {
             self.driver.forget_prompt(&id);
-            self.record
-                .change(&id, PromptState::Undelivered, self.next_input_seq);
-            self.next_input_seq += 1;
+            self.report_losses(&[], Some(&id), false);
         }
     }
 
@@ -2466,13 +2809,15 @@ impl Core {
         ) {
             self.input_lost = true;
         }
-        self.notice(
-            NoticeKind::Warning,
-            format!(
-                "{} was not delivered: the agent stopped reading its input",
-                capitalized(kind.noun())
-            ),
-        );
+        if kind != OutboundKind::Prompt {
+            self.notice(
+                NoticeKind::Warning,
+                format!(
+                    "{} was not delivered: the agent stopped reading its input",
+                    capitalized(kind.noun())
+                ),
+            );
+        }
         let mut out = Effects::default();
         self.driver.on_undelivered(kind, &mut out);
         // Settled whenever the host reports it, deferred output or not, so
@@ -2681,10 +3026,15 @@ impl Core {
         self.transcript.events().cloned().collect()
     }
 
-    /// What a Restart would carry from this core
-    /// ([`DirectAgentHandle::carried_run`]): the transcript, the
-    /// conversation it belongs to, and the prompts still waiting, which the
-    /// Restart drops.
+    /// Recovery can issue warnings during a load. Keep those when a
+    /// failure or Restart replaces the partial replay with the history
+    /// from before it. Checkout notices already occur in both copies.
+    fn replay_warnings(&self) -> Vec<DirectAgentOutput> {
+        current_run_warnings(&self.transcript)
+    }
+
+    /// A Restart settles a copy. If starting the new run fails, the
+    /// old one may still have to send every prompt it holds.
     ///
     /// The conversation is the driver's, and not
     /// [`CoreStatus::conversation`], which withholds a cleared
@@ -2697,24 +3047,72 @@ impl Core {
     ///
     /// While a `session/load` replays, the transcript is the one set aside:
     /// the Restart ends the replay, and what it had repeated so far is only
-    /// part of a conversation its agent still holds (R-A6JEC). This run's
-    /// warnings are then split off, from before the replay and since,
-    /// because the next run may load the conversation too, and only what
-    /// stands below its separator survives that replay (R-ACCKR).
+    /// part of a conversation its agent still holds (R-A6JEC).
     pub(crate) fn carried_run(&self) -> CarriedRun {
-        let (transcript, warnings) = match &self.set_aside {
-            Some(set_aside) => {
-                let mut warnings = current_run_warnings(set_aside);
-                warnings.extend(current_run_warnings(&self.transcript));
-                (without_current_run_warnings(set_aside), warnings)
-            }
-            None => (self.transcript_events(), Vec::new()),
-        };
+        let (transcript, mut warnings) = self.restart_transcript();
+        let (record, list, settled) = self.settled_copy();
+        warnings.extend(settled);
         CarriedRun {
             transcript,
             warnings,
             conversation: self.driver.view().conversation,
-            queued: self.driver.queued_prompts(),
+            saved_conversation: self.conversation,
+            prompts: Some((record, list)),
+        }
+    }
+
+    /// Only the private copy read from an old host can settle in place.
+    /// Include its last open prompts in the same total as those settled
+    /// by reconciliation or journal replay, even across an interrupted load.
+    fn finish_host_read(
+        &mut self,
+        interrupted_load: Option<(Vec<DirectAgentOutput>, Vec<DirectAgentOutput>)>,
+    ) -> CarriedRun {
+        self.settle_prompts();
+        let mut run = self.carried_run();
+        if let Some((transcript, warnings)) = interrupted_load {
+            run.transcript = transcript;
+            run.warnings = warnings;
+        }
+        run.warnings.extend(
+            self.prompt_warnings
+                .take()
+                .expect("reading a host for Restart")
+                .finish(),
+        );
+        run
+    }
+
+    /// The prompt record must continue through an exit that interrupts
+    /// a load, but the history to carry is already known before the exit.
+    fn restart_transcript(&self) -> (Vec<DirectAgentOutput>, Vec<DirectAgentOutput>) {
+        let warnings = self.restart_warnings();
+        let history = self.set_aside.as_ref().unwrap_or(&self.transcript);
+        let transcript = if warnings.is_empty() {
+            history.events().cloned().collect()
+        } else {
+            without_current_run_warnings(history)
+        };
+        (transcript, warnings)
+    }
+
+    /// An exit or live discard can already have settled prompts. Only
+    /// the transcript still has those warnings and their batch counts.
+    /// Keep them with the list so choosing an earlier
+    /// transcript after a racing clear, or loading the conversation in
+    /// the new run can't discard them. Prompt warnings are ordinary
+    /// notices. Keep the run's warnings together so this works without
+    /// recognizing them by their wording. An interrupted load also owes
+    /// the warnings it gave while replaying (R-TK73X).
+    fn restart_warnings(&self) -> Vec<DirectAgentOutput> {
+        if let Some(kept) = &self.set_aside {
+            let mut warnings = current_run_warnings(kept);
+            warnings.extend(self.replay_warnings());
+            warnings
+        } else if !self.undelivered.0.is_empty() {
+            current_run_warnings(&self.transcript)
+        } else {
+            Vec::new()
         }
     }
 
@@ -2907,30 +3305,108 @@ impl Stopped {
     }
 }
 
+/// Input that may be absent from the host's checkpoint. Positions
+/// are local to a core, so only IDs and message kinds survive here.
+#[derive(Debug, Clone, Default)]
+struct UnsavedInput {
+    conversation: u64,
+    before_clear: Vec<Undelivered>,
+    prompts: Vec<Undelivered>,
+    messages: Vec<OutboundKind>,
+    settings: usize,
+}
+
+impl UnsavedInput {
+    /// A lost opening rolls back its empty list too. A checkpoint
+    /// that did save the opening must never revive these older losses.
+    fn missing_since(&self, saved_conversation: u64) -> Vec<Undelivered> {
+        let mut missing = Vec::new();
+        if saved_conversation < self.conversation {
+            missing.extend_from_slice(&self.before_clear);
+        }
+        missing.extend_from_slice(&self.prompts);
+        missing
+    }
+}
+
+/// What survives a lost host or an unsuccessful attempt to replace
+/// it. Only a successful Restart uses the settled copy. A reopen uses
+/// the host's checkpoint and adds back only input it missed.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Recovery {
+    pub(crate) run: CarriedRun,
+    unsaved: UnsavedInput,
+}
+
+impl Core {
+    fn recovery(&self) -> Recovery {
+        // Without a transcript only the prompts and their warnings carry (R-TK73X).
+        // Include losses on either side of an opening the host hadn't saved.
+        let mut warnings = self
+            .before_clear_list
+            .as_ref()
+            .map_or_else(Vec::new, |before| UndeliveredList::warnings(&before.0, &[]));
+        warnings.extend(UndeliveredList::warnings(&self.undelivered.0, &[]));
+        let (record, list, settled) = self.settled_copy();
+        warnings.extend(settled);
+        Recovery {
+            run: CarriedRun {
+                prompts: Some((record, list)),
+                warnings,
+                ..Default::default()
+            },
+            unsaved: self.unsaved_input(),
+        }
+    }
+}
+
 /// What a Restart carries from the run it replaces ([`DirectAgentHandle::carried_run`]).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct CarriedRun {
     pub(crate) transcript: Vec<DirectAgentOutput>,
-    /// The run's own warnings, oldest first, when a `session/load` was still
-    /// replaying. `transcript` is then the history from before the replay
-    /// and holds none of them; otherwise it holds them all and this is empty
-    /// (R-TK73X).
+    /// Warnings kept with the list or from an interrupted load,
+    /// followed by those for prompts settled by Restart itself.
+    /// They follow the separator so a load in the new run repeats them.
     pub(crate) warnings: Vec<DirectAgentOutput>,
     pub(crate) conversation: Option<String>,
-    /// The prompts the run still held for its agent. A Restart starts the
-    /// new run with an empty queue, and stopping the old agent tells its
-    /// closed runtime nothing, so no driver ever drops these with a
-    /// warning; the carry writes one per prompt into the transcript the new
-    /// run shows (`service::core::direct_agents::restart_carry`), or the
-    /// user would never learn they did not go.
-    pub(crate) queued: Vec<QueuedPrompt>,
+    /// When reading an old host, the generation it actually saved.
+    /// Replaying an opening can advance the live generation again.
+    pub(crate) saved_conversation: u64,
+    /// No record means there was no runtime to read. Even a record
+    /// with nothing open keeps its ledger and lifetime acceptance count.
+    pub(crate) prompts: Option<(PromptRecord, UndeliveredList)>,
+}
+
+impl From<Vec<DirectAgentOutput>> for CarriedRun {
+    fn from(transcript: Vec<DirectAgentOutput>) -> Self {
+        Self {
+            transcript,
+            ..Self::default()
+        }
+    }
 }
 
 impl CarriedRun {
+    /// A host read after a failed Restart is authoritative for what
+    /// it saved. A closed runtime can still hold later prompts. Only
+    /// those absent by ID are new acceptances for the host's ledger.
+    pub(crate) fn include_missing(&mut self, old: KnownRun) {
+        if let Some((record, list)) = &mut self.prompts {
+            // The host might have cleared an older list, or trimmed
+            // settled entries. Adding those back would undo the clear.
+            let missing = old.recovery.unsaved.missing_since(self.saved_conversation);
+            self.warnings.extend(record.recover(list, missing, 0));
+        }
+    }
+
     /// Whether the run has anything a Restart would show the user. Warnings
     /// or held prompts alone count: this run may be their only copy.
     pub(crate) fn has_history(&self) -> bool {
-        !(self.transcript.is_empty() && self.warnings.is_empty() && self.queued.is_empty())
+        !self.transcript.is_empty()
+            || !self.warnings.is_empty()
+            || self.prompts.as_ref().is_some_and(|(record, list)| {
+                !list.0.is_empty() || record.entries.iter().any(|entry| entry.open())
+            })
     }
 }
 
@@ -2940,10 +3416,6 @@ impl CarriedRun {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ClosingReading {
     pub(crate) status: DirectStatus,
-    /// Whether a `/clear` still held prompts for its new conversation at
-    /// that moment ([`Core::clear_holds_prompts`]). Read under the same lock
-    /// as the close, so a prompt sent just before it is in the reading.
-    pub(crate) clear_holds_prompts: bool,
 }
 
 /// One coherent look at a run ([`DirectAgentHandle::reading`]). `status` is
@@ -3117,6 +3589,10 @@ impl DirectStatus {
 
 /// What the task and the handle share.
 struct Shared {
+    /// Closing normally leaves the host untouched. Only the supervisor's
+    /// final close supplies a deadline. The runtime watches it separately
+    /// from `wake` so even a request waiting for a silent host ends in time.
+    stop_deadline: watch::Sender<Option<tokio::time::Instant>>,
     /// The core and the viewers' channel, swapped together on adoption so
     /// an attach always pairs a snapshot with the events after it.
     state: Mutex<SharedState>,
@@ -3221,15 +3697,9 @@ struct SharedState {
     /// ([`KnownRun::continues_none`]). The session list then keeps not
     /// offering Restart (R-3XDE5) rather than offer one only to refuse it.
     continues_none: bool,
-    /// The prompts the core this runtime dropped ([`retire`])
-    /// still held for its agent. Nothing sends them once the host is gone
-    /// or refused for good, and no driver drops them with a warning, since
-    /// no exit record is read; a later Restart names each in the new run's
-    /// transcript instead (R-ACCKR; [`DirectAgentHandle::carried_run`]), as
-    /// it does for a run whose core it closes. Until a core is dropped it
-    /// holds what the runtime was started with ([`KnownRun::queued`],
-    /// usually nothing).
-    dropped_queue: Vec<QueuedPrompt>,
+    /// The run this runtime retired, or the one a failed Delete or
+    /// Restart left it before its first adoption.
+    recovery: Recovery,
     /// Whether this runtime, or the one it was reopened for
     /// ([`KnownRun::followed`]), ever had a run in hand: a core caught up
     /// with its host. It stays set once the core is dropped, since what it
@@ -3385,8 +3855,9 @@ pub(crate) struct KnownRun {
     /// they were accepted at. The store takes only a later position than it
     /// holds, so handing on a saved pair changes nothing (R-ZRWZT).
     pub(crate) config_overrides: Option<DirectConfigOverrides>,
-    /// The prompts still held for the agent, for a Restart to name (R-ACCKR).
-    pub(crate) queued: Vec<QueuedPrompt>,
+    /// The previous runtime's evidence in case the host never answers,
+    /// and its unsaved input to check against the host if it does.
+    pub(crate) recovery: Recovery,
     /// Whether the closed runtime ever followed a run. Without it a Restart
     /// after a second failure could take the reopened runtime for one that
     /// never read its host, and carry an older host's history in place of
@@ -3486,6 +3957,7 @@ impl DirectAgentHandle {
             refused_before: known.refused,
         });
         let shared = Arc::new(Shared {
+            stop_deadline: watch::channel(None).0,
             state: Mutex::new(SharedState {
                 core: None,
                 install: CoreInstall::default(),
@@ -3494,7 +3966,7 @@ impl DirectAgentHandle {
                 checkpoint_stored: false,
                 child: known.pinned_child,
                 continues_none: known.continues_none,
-                dropped_queue: known.queued,
+                recovery: known.recovery,
                 followed: known.followed,
                 replaced_launch: known.replaced_launch,
                 dropped_config_overrides: known.config_overrides,
@@ -3528,6 +4000,7 @@ impl DirectAgentHandle {
         let last_named = Self::named_in(&status);
         let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
         let shared = Arc::new(Shared {
+            stop_deadline: watch::channel(None).0,
             state: Mutex::new(SharedState {
                 core: None,
                 install: CoreInstall::default(),
@@ -3536,7 +4009,7 @@ impl DirectAgentHandle {
                 checkpoint_stored: false,
                 child: None,
                 continues_none: false,
-                dropped_queue: Vec::new(),
+                recovery: Recovery::default(),
                 followed: false,
                 replaced_launch: false,
                 dropped_config_overrides: None,
@@ -3729,15 +4202,15 @@ impl DirectAgentHandle {
     /// rechecked; whatever roots a sweep uses [`Self::pinned_child_root`].
     pub(crate) fn known_run(&self) -> KnownRun {
         let state = self.shared.state.lock().expect("direct agent state lock");
-        let (config_overrides, queued, continues_none) = match state.core.as_ref() {
+        let (config_overrides, recovery, continues_none) = match state.core.as_ref() {
             Some(core) => (
                 core.offered_config_overrides(),
-                core.driver.queued_prompts(),
+                core.recovery(),
                 core.continues_no_conversation(),
             ),
             None => (
                 state.dropped_config_overrides.clone(),
-                state.dropped_queue.clone(),
+                state.recovery.clone(),
                 state.continues_none,
             ),
         };
@@ -3749,7 +4222,7 @@ impl DirectAgentHandle {
             pinned_child: state.child,
             adopted_host: state.host,
             config_overrides,
-            queued,
+            recovery,
             followed: state.followed,
             replaced_launch: state.replaced_launch,
             last_named,
@@ -3949,16 +4422,10 @@ impl DirectAgentHandle {
     /// link decides ahead of that status whether the agent runs, so an exit
     /// in it lets no Restart past a refused host or a closed runtime.
     ///
-    /// Work the core starts on its own is covered the same way: a prompt
-    /// held behind a `/clear` is released while the task feeds the core the
-    /// agent's last reply under this lock, so it is either in the reading
-    /// or released into a closed runtime whose task sends nothing more
-    /// (`serve` returns at its next turn, and a released prompt is not
-    /// given a position before then). A prompt the clear still holds at the
-    /// close is in the reading too (`ClosingReading::clear_holds_prompts`),
-    /// and a Restart refuses a running agent's hold rather than close over
-    /// it (`INTERNALS.md`, R-BQ832). A runtime someone else already closed
-    /// reads as `Link::Closed`, whatever its task has published yet.
+    /// A clear can release prompts and set the agent working just
+    /// before this lock is taken. Prompts still waiting at the close
+    /// go into the copy Restart carries. A runtime someone else already
+    /// closed reads as `Link::Closed` whatever its task has published yet.
     ///
     /// The lock is held only while the core's status is computed and
     /// `may_close` runs, so `may_close` must be quick and touch no
@@ -3978,10 +4445,7 @@ impl DirectAgentHandle {
         if let Some(core) = &state.core {
             status.core = Some(core.status());
         }
-        let reading = ClosingReading {
-            status,
-            clear_holds_prompts: state.core.as_ref().is_some_and(Core::clear_holds_prompts),
-        };
+        let reading = ClosingReading { status };
         if !may_close(&reading) {
             return Err(Box::new(reading));
         }
@@ -3997,16 +4461,24 @@ impl DirectAgentHandle {
         close_shared(&self.shared);
     }
 
-    /// [`Self::close`], for a runtime closed only because an orderly stop has
-    /// begun: its host and agent keep running for the next supervisor, and
-    /// its launch's window may still be starting, so the stop's wait for
-    /// that window to hold its version keeps waiting (R-PZH2F). The flag is
-    /// set before the close, so a reader that sees the runtime closed also
-    /// sees why.
-    pub(crate) fn close_for_stop(&self) {
+    /// Leave the host for the next supervisor. A runtime closed at
+    /// publication has taken no input and needs no save deadline. Its
+    /// launch may still be starting, so the hold wait needs to know
+    /// why it closed (R-PZH2F). For a published runtime the deadline
+    /// bounds the last save, including any host request in progress.
+    pub(crate) fn close_for_stop(&self, deadline: Option<tokio::time::Instant>) {
+        let mut state = self.shared.state.lock().expect("direct agent state lock");
+        if state.closed {
+            // Restart or Delete already owns this close. A late save
+            // could change the checkpoint after the run was carried.
+            return;
+        }
         self.stop_closed
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        self.close();
+        self.shared.stop_deadline.send_replace(deadline);
+        mark_closed(&mut state);
+        drop(state);
+        self.shared.wake.notify_one();
     }
 
     /// Whether [`Self::close_for_stop`] closed this runtime, as a flag that
@@ -4094,31 +4566,12 @@ impl DirectAgentHandle {
         }
     }
 
-    /// Whether a `/clear` still holds prompts for the conversation it is
-    /// setting up ([`Core::clear_holds_prompts`]; `false` with no core), as
-    /// Restart's decision-time check reads it. The check that counts is
-    /// [`Self::close_if`]'s ([`ClosingReading::clear_holds_prompts`]): a
-    /// prompt sent after this read, while Restart settles earlier launches,
-    /// can start such a hold.
-    pub(crate) fn clear_holds_prompts(&self) -> bool {
-        self.shared
-            .state
-            .lock()
-            .expect("direct agent state lock")
-            .core
-            .as_ref()
-            .is_some_and(Core::clear_holds_prompts)
-    }
-
     /// What a Restart carries from this run, read together under the
     /// state lock so the transcript is the conversation's it names: the
     /// transcript (empty with no core), the conversation the core is in
     /// (R-K32D7; a cleared one not yet saved included, [`Core::carried_run`]),
-    /// and the prompts it still held, which the Restart names as not
-    /// delivered. A core dropped with its host still gives its prompts
-    /// (`SharedState::dropped_queue`), though nothing else, and a runtime
-    /// reopened after a failed Delete or Restart that never adopted the
-    /// host gives the closed one's ([`KnownRun::queued`]).
+    /// and the settled prompts, even after a host disappears or a
+    /// reopened runtime never adopts it ([`KnownRun::recovery`]).
     /// A core still catching up with its host's tail is not the one read
     /// here: `serve` installs a core only once it has caught up, or once its
     /// output waits for room (`INTERNALS.md`, R-K32D7).
@@ -4136,15 +4589,7 @@ impl DirectAgentHandle {
         let state = self.shared.state.lock().expect("direct agent state lock");
         match state.core.as_ref() {
             Some(core) => core.carried_run(),
-            // A core dropped with its host (gone, or refused for good)
-            // carries no transcript (R-KTME5), but the prompts it still held
-            // never went and nothing else names them.
-            None => CarriedRun {
-                transcript: Vec::new(),
-                warnings: Vec::new(),
-                conversation: None,
-                queued: state.dropped_queue.clone(),
-            },
+            None => state.recovery.run.clone(),
         }
     }
 }
@@ -4269,6 +4714,40 @@ fn socket_dir_reason(error: &crate::hosts::HostsDirError) -> String {
     }
 }
 
+/// The stop deadline covers the whole recovery, including a connect
+/// already in progress and the wait between attempts. A silent host
+/// can hold up any one of these steps.
+async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
+    let mut stop = shared.stop_deadline.subscribe();
+    tokio::select! {
+        () = run_connections(Arc::clone(&shared), &config) => {}
+        () = async {
+            let deadline = (*stop.wait_for(Option::is_some).await
+                .expect("the runtime holds the sender")).expect("a stop deadline");
+            tokio::time::sleep_until(deadline).await;
+        } => {
+            tracing::warn!(socket = %config.socket.display(), "agent host did not finish closing before exit");
+            set_closed(&shared);
+        }
+    }
+}
+
+/// An orderly stop can find us between connections, with input only
+/// the displaced core knows about. A failed Delete or Restart can
+/// also leave that evidence in a reopened runtime still connecting.
+/// Only a stop with a deadline can keep trying after a close.
+fn closed_without_recovery(shared: &Shared) -> bool {
+    let state = shared.state.lock().expect("direct agent state lock");
+    if !state.closed || shared.stop_deadline.borrow().is_none() {
+        return state.closed;
+    }
+    if let Some(core) = &state.core {
+        return !core.needs_stop_checkpoint();
+    }
+    let lost = &state.recovery.unsaved;
+    lost.prompts.is_empty() && lost.before_clear.is_empty()
+}
+
 /// The runtime's task: connect to the agent's host and serve it, again after
 /// every lost connection, until the runtime is closed or the host is gone or
 /// refused for good.
@@ -4278,14 +4757,14 @@ fn socket_dir_reason(error: &crate::hosts::HostsDirError) -> String {
 /// connection that lasted starts them over, since messages are refused while
 /// the link is down: without that, a session that ran for days would answer
 /// every later hiccup with the longest wait.
-async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
+async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
     let mut backoff = RECONNECT_FIRST;
     // The socket directory reason last warned about, so a directory that
     // keeps failing its check logs once rather than on every retry. A
     // different reason (the directory changed shape) warns again.
     let mut warned_refusal: Option<String> = None;
     loop {
-        if is_closed(&shared) {
+        if closed_without_recovery(&shared) {
             set_closed(&shared);
             return;
         }
@@ -4301,7 +4780,7 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 Ok((connection, info)) => {
                     set_link(&shared, Link::Connecting);
                     let since = tokio::time::Instant::now();
-                    let ended = serve(&shared, &config, connection, info).await;
+                    let ended = serve(&shared, config, connection, info).await;
                     // Judged by how long it lasted and not by whether the
                     // host was adopted: a host that fails right after its
                     // adoption must still back off, while one that served
@@ -4328,8 +4807,8 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 // told the host is gone (R-05KGH, R-ZE9PQ). The core goes with
                 // them: a Restart then has no transcript to carry from this
                 // runtime (R-BQ832; `service/core/host_launch`
-                // `CONTRACT.md`, R-KTME5), only a warning for each prompt
-                // the core still held (`SharedState::dropped_queue`).
+                // `CONTRACT.md`, R-KTME5). Keep the prompt record, list
+                // and warnings in `SharedState::recovery`.
                 retire(&shared, Link::Gone);
                 return;
             }
@@ -4425,7 +4904,7 @@ fn retire(shared: &Shared, link: Link) {
     let state = &mut *guard;
     let last = state.core.take().map(|core| {
         state.continues_none = core.continues_no_conversation();
-        state.dropped_queue = core.driver.queued_prompts();
+        state.recovery = core.recovery();
         state.dropped_config_overrides = core.offered_config_overrides();
         state.last_named = last_named(state.last_named.take(), &core);
         state.unread |= core.leaves_unread();
@@ -4771,19 +5250,9 @@ pub(crate) enum HostRunUnread {
 /// the read: room comes only from sending, which never happens here, so
 /// waiting for it would never finish. What was read up to there is returned.
 ///
-/// The run is given as [`Core::carried_run`] gives it, except that the
-/// prompts are the ones held just before the agent's exit, if it ended. The
-/// Restart that failed stopped that agent itself, after closing the runtime,
-/// so nobody saw the exit drop them. The warnings the exit leaves in the old
-/// run's transcript are not enough: a `session/load` replay takes that
-/// transcript's place, and only what the new run says survives it (R-ACCKR).
-/// A resumed session therefore names them twice, once in each run.
-///
-/// A `session/load` still replaying when the agent ended is given as it
-/// stood just before that exit too, for the same reason: the exit puts the
-/// set-aside transcript back with the run's warnings in it, and drops the
-/// ones given during the replay (R-TK73X). The exit itself then goes unsaid,
-/// as it does when a Restart stops a running agent.
+/// An exit or lost input during the read can settle a prompt before
+/// we reach the end of the journal. Its warning belongs below the new
+/// separator too, where a subsequent load can repeat it (R-ACCKR).
 ///
 /// `connection` must have read nothing yet, and `info` must be the newest
 /// answer on it, so that an exit it reports is waited for. It is taken by
@@ -4804,28 +5273,24 @@ pub(crate) async fn read_host_run(
     }
     let read = async {
         let ReplayStart { mut core, seq, .. } = start_replay(&mut connection, info, kind).await?;
+        let saved_conversation = core.conversation;
+        core.prompt_warnings = Some(LossWarnings::default());
         core.reconcile(info);
-        let mut held_at_exit = Vec::new();
         let mut interrupted_load = None;
         while !(core.deferred || core.caught_up_with(info)) {
             let event = connection
                 .next_event()
                 .await
                 .map_err(|error| Ended::Lost(error.to_string()))?;
-            if matches!(event, AgentEvent::Exited { .. }) {
-                held_at_exit = core.driver.queued_prompts();
-                if core.set_aside.is_some() {
-                    interrupted_load = Some(core.carried_run());
-                }
+            if matches!(event, AgentEvent::Exited { .. }) && core.set_aside.is_some() {
+                interrupted_load = Some(core.restart_transcript());
             }
             if let Some(ended) = apply_event(Some(&mut core), event, seq, now_ms()) {
                 return Err(ended);
             }
         }
-        let mut run = interrupted_load.unwrap_or_else(|| core.carried_run());
-        if run.queued.is_empty() {
-            run.queued = held_at_exit;
-        }
+        let mut run = core.finish_host_read(interrupted_load);
+        run.saved_conversation = saved_conversation;
         Ok(run)
     };
     match tokio::time::timeout(limit, read).await {
@@ -4970,15 +5435,15 @@ async fn serve(
         core.after_supervisor_restart();
     }
     core.reconcile(&info);
-    // What the core it replaces may have lost is judged against the stored
-    // checkpoint's state, before the tail moves this core on: a prompt that
-    // was queued there counts as missing even if the tail would send it.
-    // The core replaced stays in place meanwhile (a reconnect's), still
-    // unpublished as connected, until this one takes over below.
+    // Compare against the checkpoint before the tail can move a
+    // prompt out of the queue. Keep the old evidence until installation
+    // in case this attempt loses the connection too.
     {
         let state = shared.state.lock().expect("direct agent state lock");
         if let Some(old) = state.core.as_ref() {
             core.warn_about_lost_input(old);
+        } else {
+            core.recover_input(state.recovery.unsaved.clone());
         }
     }
     // Replay the tail into this core while the link reads connecting and
@@ -4988,6 +5453,11 @@ async fn serve(
     // the live loop (module docs, "Deferring the agent's output"), and
     // what it stops at is output no earlier core processed either, since
     // one stopped at the same byte with the same messages unsent.
+    // A stop can still save recovered prompts. Finish replay to
+    // the ordinary installation boundary first. Saving the old
+    // core could overwrite a checkpoint whose reply was lost.
+    let save_on_close =
+        |core: &Core| shared.stop_deadline.borrow().is_some() && core.needs_stop_checkpoint();
     let interrupted = loop {
         if core.deferred || core.caught_up_with(&info) {
             break None;
@@ -5004,13 +5474,14 @@ async fn serve(
             }
             () = shared.wake.notified() => {}
         }
-        if is_closed(shared) {
+        if is_closed(shared) && !save_on_close(&core) {
             break Some(Ended::Closed);
         }
     };
-    {
+    let closing = {
         let mut state = shared.state.lock().expect("direct agent state lock");
-        let interrupted = interrupted.or_else(|| state.closed.then_some(Ended::Closed));
+        let interrupted = interrupted
+            .or_else(|| (state.closed && !save_on_close(&core)).then_some(Ended::Closed));
         if let Some(ended) = interrupted {
             // Nothing else ever sees this core. If the host is gone at the
             // next connect, what is kept here is all that stops a bulk
@@ -5027,14 +5498,61 @@ async fn serve(
         state.viewers = viewers;
         core.take_fresh();
         core.take_reset_viewers();
+        state.recovery = Recovery::default();
         state.core = Some(core);
         // Under the same hold, so no input made over the replaced core can
         // reach this one ([`CoreInstall`]).
         state.install.0 += 1;
         state.followed = true;
         state.unread = false;
+        state.closed
+    };
+    // Only the installed core may replace this host's checkpoint. Before
+    // installation there can still be a core from a different connection
+    // in SharedState. Every close of the live connection comes back here,
+    // including one noticed while a request was reading output.
+    let ended = if closing {
+        // Installed for the save alone. Never offer this connection
+        // to viewers or start the protocol on it.
+        Ended::Closed
+    } else {
+        publish_status(shared, true);
+        follow(
+            shared,
+            config,
+            &mut connection,
+            &info,
+            offset,
+            &mut last_seq,
+        )
+        .await
+    };
+    if !matches!(ended, Ended::Closed) || shared.stop_deadline.borrow().is_none() {
+        return ended;
     }
-    publish_status(shared, true);
+    // A checkpoint can hold unassigned intents. The next supervisor
+    // assigns their positions before sending. Running flush here
+    // would also try to hand the input over after the close.
+    if with_core(shared, |core| core.needs_stop_checkpoint()) == Some(true)
+        && publish_checkpoint(shared, &mut connection, &mut last_seq)
+            .await
+            .is_err()
+    {
+        tracing::warn!(socket = %config.socket.display(), "could not save outstanding agent input before exit");
+    }
+    ended
+}
+
+/// Drive an adopted host until the connection ends. Keep the connection
+/// with the caller for the final checkpoint on an orderly stop.
+async fn follow(
+    shared: &Shared,
+    config: &RuntimeConfig,
+    connection: &mut AgentConnection,
+    info: &Info,
+    offset: u64,
+    last_seq: &mut u64,
+) -> Ended {
     // The drain may have taken a wake meant for the loop (input, a close):
     // the loop's first round looks at everything anyway.
 
@@ -5051,18 +5569,18 @@ async fn serve(
         // run's first message follows whatever the launch already printed.
         // A core that deferred during the replay waits until its deferred
         // output has been read too.
-        if !began && caught_up(shared, &info) {
+        if !began && caught_up(shared, info) {
             // Not yet when the record has no room for the opening message;
             // the acknowledgements that make room come back here.
             began = with_core(shared, |core| core.begin(now_ms())).unwrap_or(true);
             refresh(shared);
         }
-        let flushed = match flush(shared, &mut connection, &mut last_seq).await {
+        let flushed = match flush(shared, connection, last_seq).await {
             Ok(flushed) => flushed,
             Err(ended) => return ended,
         };
         if with_core(shared, |core| core.deferral_can_end()) == Some(true) {
-            match resume_deferred_output(shared, config, &mut connection, &mut last_seq).await {
+            match resume_deferred_output(shared, config, connection, last_seq).await {
                 Ok(at) => {
                     checkpointed_at = tokio::time::Instant::now();
                     checkpointed_offset = at;
@@ -5078,7 +5596,7 @@ async fn serve(
                     || core.offset().saturating_sub(checkpointed_offset) >= CHECKPOINT_OUTPUT)
         });
         if due == Some(true) {
-            match publish_checkpoint(shared, &mut connection, &mut last_seq).await {
+            match publish_checkpoint(shared, connection, last_seq).await {
                 Ok(at) => {
                     checkpointed_at = tokio::time::Instant::now();
                     checkpointed_offset = at;
@@ -5127,14 +5645,14 @@ async fn serve(
                     Ok(event) => event,
                     Err(error) => return Ended::Lost(error.to_string()),
                 };
-                if let Some(ended) = on_event(shared, event, last_seq) {
+                if let Some(ended) = on_event(shared, event, *last_seq) {
                     return ended;
                 }
                 refresh(shared);
             }
             () = shared.wake.notified() => {}
             _ = poll.tick(), if ask_info => {
-                let mut feed = Feed::new(shared, last_seq);
+                let mut feed = Feed::new(shared, *last_seq);
                 let info = connection.info(&mut |event| feed.take(event)).await;
                 if let Err(ended) = feed.finish() {
                     return ended;
@@ -5406,12 +5924,16 @@ async fn publish_checkpoint(
     connection: &mut AgentConnection,
     last_seq: &mut u64,
 ) -> Result<u64, Ended> {
-    let Some((offset, body, mark)) = with_core(shared, |core| {
-        (core.offset(), core.checkpoint_body(), core.input_mark())
+    let Some((offset, body, mark, saved)) = with_core(shared, |core| {
+        (
+            core.offset(),
+            core.checkpoint_body(),
+            core.input_mark(),
+            core.prompt_acknowledgement(),
+        )
     }) else {
         return Ok(0);
     };
-    let saved = body.runtime.record.acknowledgement();
     let blob = tokio::task::spawn_blocking(move || checkpoint::encode(body))
         .await
         .map_err(|join| Ended::Lost(format!("encoding a checkpoint failed: {join}")))?;
@@ -5419,7 +5941,13 @@ async fn publish_checkpoint(
     let reply = connection
         .checkpoint(offset, blob, &mut |event| feed.take(event))
         .await;
-    feed.finish()?;
+    // Output after close belongs to the next supervisor's replay. It
+    // cannot undo a checkpoint the host accepted while we ignored it.
+    // Record that acceptance before deciding whether any newer input
+    // needs one last save.
+    if !matches!(feed.ended, Some(Ended::Closed)) {
+        feed.finish()?;
+    }
     match reply {
         Ok(CheckpointReply::Accepted { seq, .. }) => {
             *last_seq = seq;

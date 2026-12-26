@@ -189,23 +189,36 @@ impl PromptRecord {
         }
     }
 
-    /// At the end of a run, the write-ahead record can prove non-delivery
-    /// only for a message never handed over. An absent intent can already
-    /// have been written without the agent reading it.
-    pub(crate) fn settle(&mut self, unsent: &HashSet<&str>, seq: u64) {
-        for entry in self.entries.iter_mut().filter(|p| p.open()) {
-            entry.state = if entry.state == PromptState::Waiting
-                || unsent.contains(entry.prompt_id.as_str())
-            {
-                PromptState::Undelivered
-            } else {
+    /// Change every open disposition even when only the newest ones
+    /// will still fit the record. The list keeps its own longer window.
+    pub(crate) fn finish(&mut self, losses: &[Undelivered], seq: u64) {
+        for p in losses {
+            let state = if p.uncertain {
                 PromptState::Uncertain
+            } else {
+                PromptState::Undelivered
             };
-            entry.saved = false;
-            entry.seq = seq;
-            entry.legacy_clear = false;
+            self.change(&p.prompt_id, state, seq);
         }
-        self.trim();
+    }
+
+    /// The old core accepted these after the host's last checkpoint.
+    /// Input goes out only after a checkpoint, so the missing prompts
+    /// can never have reached the agent. A second adoption of the same
+    /// checkpoint must still add each prompt only once.
+    pub(crate) fn recover(
+        &mut self,
+        list: &mut UndeliveredList,
+        mut missing: Vec<Undelivered>,
+        seq: u64,
+    ) -> Vec<DirectAgentOutput> {
+        missing.retain(|p| self.get(&p.prompt_id).is_none() && !list.contains(&p.prompt_id));
+        for prompt in &mut missing {
+            prompt.uncertain = false;
+            self.accept(prompt.prompt_id.clone(), seq);
+            self.change(&prompt.prompt_id, PromptState::Undelivered, seq);
+        }
+        list.add(&missing, &[])
     }
 
     /// Trim only after a transition out of the open set. The vector's
@@ -302,12 +315,163 @@ pub(crate) struct Undelivered {
     pub(crate) after: After,
 }
 
+impl Undelivered {
+    /// Count files the user has to reattach even if only the count survived.
+    fn file_count(&self) -> usize {
+        self.attachments.len() + usize::from(self.missing_files)
+    }
+
+    /// The warning quotes only a short, escaped start. Text under Up
+    /// comes from the full entry, including for a multiline prompt.
+    pub(crate) fn warning(&self, queued_reason: Option<&str>) -> DirectAgentOutput {
+        let files = self.file_count();
+        let label = match &self.text {
+            Some(text) => super::driver::held_prompt_label(text, files),
+            None => "text no longer available".into(),
+        };
+        let mut text = if let Some(why) = queued_reason {
+            format!(
+                "A queued prompt was not delivered ({label}): {}.",
+                why.trim_end_matches('.')
+            )
+        } else if self.uncertain {
+            format!("A prompt may not have been delivered ({label}).")
+        } else {
+            format!("A prompt was not delivered ({label}).")
+        };
+        match files {
+            0 => {}
+            1 => text.push_str(" Attach the file again if you resend it."),
+            n => text.push_str(&format!(" Attach all {n} files again if you resend it.")),
+        }
+        warning(text)
+    }
+
+    /// Keep space for the wire envelope as well as the prompt. A
+    /// launch prompt can be larger than one sent from the editor.
+    pub(crate) fn fit(mut self) -> Self {
+        if wire::prompt_additions(&"x".repeat(64), i64::MAX as u64, vec![(&self).into()]).is_err() {
+            self.text = None;
+        }
+        self
+    }
+}
+
+fn warning(text: String) -> DirectAgentOutput {
+    DirectAgentOutput::Notice {
+        kind: wire::NoticeKind::Warning,
+        text,
+    }
+}
+
+/// One Restart can discover losses in several steps of the host read.
+/// Count them as they happen. By the end some may have fallen off the
+/// list, and the list can also contain losses from a previous run.
+#[derive(Default, Debug)]
+pub(crate) struct LossWarnings {
+    notices: Vec<DirectAgentOutput>,
+    prompts: usize,
+    files: usize,
+}
+
+impl LossWarnings {
+    pub(crate) fn record(
+        &mut self,
+        losses: &[Undelivered],
+        queued: &[(wire::QueuedPrompt, String)],
+    ) {
+        for p in losses {
+            let reason = queued
+                .iter()
+                .find(|(q, _)| q.prompt_id == p.prompt_id)
+                .map(|(_, why)| why.as_str());
+            self.notices.push(p.warning(reason));
+            self.prompts += 1;
+            self.files += p.file_count();
+        }
+    }
+
+    /// List eviction is worth reporting but never counts as a lost prompt.
+    pub(crate) fn eviction(&mut self, notice: Option<DirectAgentOutput>) {
+        self.notices.extend(notice);
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<DirectAgentOutput> {
+        if self.prompts > 1 {
+            let attachments = match self.files {
+                0 => String::new(),
+                1 => " with 1 file".to_owned(),
+                n => format!(" with {n} files"),
+            };
+            self.notices.push(warning(format!(
+                "{} prompts{attachments} may need resending.",
+                self.prompts
+            )));
+        }
+        self.notices
+    }
+}
+
 /// Kept separately from the transcript so output alone cannot evict the
 /// only copy of a message.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct UndeliveredList(pub(crate) Vec<Undelivered>);
 
 impl UndeliveredList {
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.0.iter().any(|p| p.prompt_id == id)
+    }
+
+    /// Report each newly settled prompt and, for a batch, the total the user needs to check.
+    pub(crate) fn add(
+        &mut self,
+        losses: &[Undelivered],
+        queued: &[(wire::QueuedPrompt, String)],
+    ) -> Vec<DirectAgentOutput> {
+        if losses.is_empty() {
+            return Vec::new();
+        }
+        let mut warnings = Self::warnings(losses, queued);
+        warnings.extend(self.append(losses));
+        warnings
+    }
+
+    /// A retired host leaves no transcript. Rebuild just the prompt warnings from the list,
+    /// without importing unrelated warnings from the lost conversation.
+    pub(crate) fn warnings(
+        losses: &[Undelivered],
+        queued: &[(wire::QueuedPrompt, String)],
+    ) -> Vec<DirectAgentOutput> {
+        let mut warnings = LossWarnings::default();
+        warnings.record(losses, queued);
+        warnings.finish()
+    }
+
+    /// Joining two lists on Restart can evict entries even if neither list filled up on its own.
+    /// Only that eviction needs a new warning. Measure each entry once, including commas and
+    /// brackets, since a migration can settle thousands at once.
+    pub(crate) fn append(&mut self, losses: &[Undelivered]) -> Option<DirectAgentOutput> {
+        self.0.extend_from_slice(losses);
+        let mut bytes = 2;
+        let mut keep = 0;
+        for entry in self.0.iter().rev().take(wire::DIRECT_AGENT_MAX_UNDELIVERED) {
+            bytes += serde_json::to_vec(entry).expect("serializable entry").len()
+                + usize::from(keep != 0);
+            if bytes > wire::DIRECT_AGENT_MAX_UNDELIVERED_BYTES {
+                break;
+            }
+            keep += 1;
+        }
+        if self.0.len() > keep {
+            self.0.drain(..self.0.len() - keep);
+            return Some(warning(
+                "Farhelm ran out of room for undelivered prompts and dropped the oldest ones."
+                    .into(),
+            ));
+        }
+        None
+    }
+
     /// Measure escaped text and paths as stored. Restore must impose
     /// the same bounds even on a blob from an untrusted process.
     pub(crate) fn validate(&self) -> Result<(), String> {
@@ -397,14 +561,14 @@ impl PromptRecord {
 
     /// Take this from the checkpoint being sent. The live record can
     /// already contain a later send or take-back by the time the host
-    /// replies. A take-back has its own saved signal (QueueUpdated).
-    /// A terminal loss has no text here to acknowledge. A viewer that
-    /// still holds the only copy needs to keep it when the run ends.
+    /// replies. Include changed dispositions as well as new prompts.
+    /// The runtime adds losses trimmed from this record but still in
+    /// the list. A later change waits for its own checkpoint.
     pub(crate) fn acknowledgement(&self) -> Option<DirectAgentOutput> {
         let prompt_ids: Vec<_> = self
             .entries
             .iter()
-            .filter(|p| !p.saved && matches!(p.state, PromptState::Waiting | PromptState::Sent))
+            .filter(|p| !p.saved)
             .map(|p| p.prompt_id.clone())
             .collect();
         (!prompt_ids.is_empty()).then_some(DirectAgentOutput::PromptsSaved {
@@ -554,8 +718,15 @@ impl PromptQueue {
         Some(held)
     }
 
-    pub(crate) fn take_all(&mut self) -> VecDeque<QueuedPrompt> {
-        std::iter::from_fn(|| self.dequeue()).collect()
+    /// A pre-10 queue can have a prefix intended only for a new
+    /// conversation. Drain just that prefix if the opening fails.
+    pub(crate) fn drop_first(&mut self, count: usize) -> Vec<wire::QueuedPrompt> {
+        let mut dropped = self.listing();
+        dropped.truncate(count);
+        for _ in &dropped {
+            self.dequeue();
+        }
+        dropped
     }
 
     /// A stop naming a prompt may affect an older turn only while this

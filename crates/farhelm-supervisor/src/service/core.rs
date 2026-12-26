@@ -12682,7 +12682,7 @@ impl Supervisor {
                     conversation: named_conversation.clone(),
                     initial_prompt: prompt.clone(),
                     extra_instructions: extra_instructions.clone(),
-                    carried: Vec::new(),
+                    carried: Default::default(),
                     // Not a Restart: a named create that cannot continue its
                     // conversation fails too, only with a create's wording
                     // (R-A6JEC).

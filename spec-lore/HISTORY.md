@@ -587,6 +587,12 @@ retired: R-KCWCF
   reconnect, the app keeps the text under Up and says it may have arrived. See plan `keep-typed-messages` and triage
   outcomes `trailing-multiple-before-clear-in-flight-dropped.md` and
   `trailing-cutoff-prompt-note-claims-not-received.md`.
+- 2026-12-24 (R-ATSYP, R-QHC43): On 2026-12-23 the maintainer chose to keep the full text of messages the agent never
+  got, even across app restarts. On 2026-12-24 the maintainer included messages that might have arrived, chose 128
+  messages and 1 MiB per session with a warning when the oldest go, and chose to remove them when `/clear` opens a new
+  conversation. This replaces the 2026-12-13 provision for only a warning on Restart. The new run still starts with an
+  empty queue. See plan `keep-typed-messages` and triage outcomes
+  `trailing-closed-run-discards-later-in-flight-prompts.md` and `echoed-prompt-lost-at-supervisor-stop.md`.
 - 2026-12-24 (R-ATSYP): One press of Escape takes back a message even if the app hasn't heard that it is waiting yet.
   This supersedes the `stop-first-then-clear` choice to require a second press in that case. The supervisor knows
   whether the message is waiting or running when it gets the stop, so the user needn't wait for a round trip to find out
@@ -2415,6 +2421,14 @@ retired: R-M5WZD
   the remaining ways something of the user's is lost). It used to carry the partial replay, so when the next load failed
   too, the earlier history was gone. Carrying both was the alternative; it repeats messages. Source: triage outcome
   `restart-during-load-drops-set-aside-history.md`, plan `direct-history-survives-restart`.
+- 2026-12-24 (R-TK73X, R-BPTZ2): The maintainer approved keeping a prompt the clear still holds at close as one the
+  agent didn't get. Losing it was the reason to refuse Restart on 2026-12-13 (`trailing-clear-restart-held-prompts.md`).
+  This replaces that refusal and the 2026-12-14 choice to carry only warnings when there is no transcript. Even when
+  Restart takes the transcript it selected earlier, what needs recovering is determined at close. Consent to stop a
+  working agent and the window confirmed on 2026-12-12 stay as they were. See plan `keep-typed-messages` and triage
+  outcomes `restart-unwritten-prompt-unnamed.md`, `trailing-rehydrate-failed-discards-recovery-warnings.md`,
+  `trailing-restart-fallback-stale-queued-warnings.md`, `trailing-reopened-runtime-lost-prompt-unwarned.md` and
+  `closed-run-carry-test-never-closes.md`.
 - 2026-12-24 (R-6HGQG, R-Q6EV7, R-75ND8, R-3XDE5): asked what to do with a report that nothing ties to its launch once
   the session's terminal is gone, the maintainer decided "Discard it, and name this as an accepted gap". Such reports
   used to wait for good, and kept Replace of several sessions refusing the session. Source: planning question of
@@ -3521,10 +3535,9 @@ retired: R-0TFT7
   tunnels from remote sessions come to Linux. Few people meet it, since that app has no installer. Source: triage
   outcome `trailing-linux-remote-loopback-link-unwarned.md`, plan `rules-terminal-and-agents`.
 
-- 2026-12-24 (R-ATSYP): the maintainer chose one record on the host for messages in the chat view. Ending a turn
-  locally gives no assurance that the agent read the message. To bound the record even when an agent takes messages
-  mid-turn and hangs, the host refuses new messages at 64 sent without evidence of a read. Source is the
-  `keep-typed-messages` plan.
+- 2026-12-24 (R-ATSYP): the maintainer chose one record on the host for messages in the chat view. Ending a turn locally
+  gives no assurance that the agent read the message. To bound the record even when an agent takes messages mid-turn and
+  hangs, the host refuses new messages at 64 sent without evidence of a read. Source is the `keep-typed-messages` plan.
 
 ## Agent CLI
 

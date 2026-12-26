@@ -7,7 +7,7 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 While the agent waits for an approval you send three prompts, then see that the first is wrong. The rows show each
 prompt's first line and "queued", and nothing to click. Escape takes back the newest one, but nothing in the app says
 so. Even if you know it, you have to take back the third and the second before you reach the first, clearing the editor
-each time, and then send them again. The one alternative you can see is `/clear`, which deletes them all.
+each time, and then send them again. `/clear` is no way out: it is refused while prompts wait.
 
 ## Details
 
@@ -17,8 +17,8 @@ files or uploads. The strip's key hint is drawn only while nothing is queued
 (`crates/gui/farhelm-gui/src/direct_agent/view/prompt_strip.rs:663`), so it is never up when there is something to take
 back.
 
-The request to the host already names the prompt by its ID (`RetractQueued { id }`, view.rs:4283), so a "Take back"
-control on each row needs no protocol change. A smaller fix is to show "Esc takes it back" beside the newest row.
+The request to the host already names the prompt by its ID (`StopTarget::Queued`), so a "Take back" control on each row
+needs no protocol change. A smaller fix is to show "Esc takes it back" beside the newest row.
 
 Confidence: confirmed from source.
 

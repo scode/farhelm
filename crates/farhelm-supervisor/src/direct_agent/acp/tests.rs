@@ -151,6 +151,21 @@ impl Agent {
             self.kinds.push(message.kind);
         }
         self.broken = self.broken.take().or(out.protocol_broken);
+        // Model the runtime's warning for the prompts the driver
+        // handed back. The runtime tests cover persistence and batching.
+        for (prompt, why) in out.dropped_prompts {
+            self.events.push(
+                crate::direct_agent::prompts::Undelivered {
+                    prompt_id: prompt.prompt_id,
+                    text: Some(prompt.text),
+                    attachments: prompt.attachments,
+                    missing_files: 0,
+                    uncertain: false,
+                    after: crate::direct_agent::prompts::After::First,
+                }
+                .warning(Some(&why)),
+            );
+        }
         self.events.extend(out.events);
         self.rehydrate.extend(out.rehydrate);
         self.fresh_transcripts += usize::from(out.fresh_transcript);
@@ -1944,7 +1959,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
             .iter()
             .any(|(kind, text)| *kind == NoticeKind::Warning
                 && text.contains("queued prompt was not delivered")
-                && text.ends_with("the agent's session failed to start"))
+                && text.ends_with("the agent's session failed to start."))
     );
 
     // A Restart of a Guarded session is held to the same.
@@ -3204,7 +3219,7 @@ fn a_retraction_works_while_the_session_starts() {
 /// Specified: with two prompts waiting behind a turn, the agent's end
 /// produces a warning naming each, then one update listing no prompt, and
 /// reports no removal at the user's request; an end with an empty queue
-/// produces no update.
+/// produces no update. The turn can finish between the warnings and the update.
 #[test]
 fn prompts_dropped_at_the_end_leave_with_a_warning_and_one_update() {
     let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
@@ -3218,6 +3233,7 @@ fn prompts_dropped_at_the_end_leave_with_a_warning_and_one_update() {
     let after_warnings: Vec<&DirectAgentOutput> = step
         .iter()
         .skip_while(|event| !matches!(event, DirectAgentOutput::Notice { text, .. } if text.contains("\"two\"")))
+        .filter(|event| matches!(event, DirectAgentOutput::Notice { kind: NoticeKind::Warning, .. } | DirectAgentOutput::QueueUpdated { .. }))
         .collect();
     assert!(
         matches!(
@@ -5800,79 +5816,6 @@ fn a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation() {
     );
 }
 
-/// Why: a Restart refuses a run whose `/clear` still holds prompts, since
-/// the session reads Idle through the clear and the Restart would only
-/// name those prompts as not delivered, giving up prompts no consent
-/// covered (R-BWGME, R-BQ832). The driver has to report that hold for the whole of the
-/// clear's setup, the steps after the agent names the new conversation
-/// included (where the reviewed loss happened: a Restart before the mode
-/// reply), and stop reporting it once the prompts went out, or the retry
-/// the refusal promises would be refused too.
-///
-/// Specified: a Guarded run reports no hold while idle, nor while its clear
-/// waits for `session/new` with nothing queued. A prompt sent then is a
-/// hold, and still one once the agent names `s2` while Guarded's mode is
-/// being applied, with the session reading Ready (Idle). Once the setup is
-/// answered and the prompt has gone to `s2`, there is no hold.
-#[test]
-fn a_clear_reports_the_prompts_it_holds_until_they_go_out() {
-    let mut agent = idle(LaunchPlan {
-        guarded: true,
-        ..plan()
-    });
-    assert!(!agent.driver.clear_holds_prompts(), "an idle run");
-    agent
-        .input(DirectAgentInput::NewConversation)
-        .expect("an idle session clears");
-    assert!(
-        !agent.driver.clear_holds_prompts(),
-        "a clear with nothing waiting holds nothing"
-    );
-    agent.input(prompt("after the clear")).expect("held");
-    assert!(
-        agent.driver.clear_holds_prompts(),
-        "held while session/new is out"
-    );
-
-    agent.answer(
-        "session/new",
-        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
-    );
-    assert_eq!(
-        agent.sent.last().expect("mode change")["params"]["configId"],
-        "mode",
-        "premise: Guarded's mode is still to be applied"
-    );
-    assert_eq!(agent.driver.view().phase, DriverPhase::Ready, "Idle");
-    assert!(
-        agent.driver.clear_holds_prompts(),
-        "held through the new conversation's setup"
-    );
-
-    confirm_auto(&mut agent);
-    // Answer the rest of the setup, however many steps the carried
-    // settings take, until the held prompt goes out.
-    for _ in 0..4 {
-        let method = agent.sent.last().expect("a request")["method"]
-            .as_str()
-            .expect("a method")
-            .to_string();
-        if method == "session/prompt" {
-            break;
-        }
-        agent.answer(&method, json!({}));
-    }
-    assert_eq!(
-        conversation_prompts(&agent).last(),
-        Some(&("s2".to_string(), "after the clear".to_string())),
-        "premise: the held prompt went to the new conversation"
-    );
-    assert!(
-        !agent.driver.clear_holds_prompts(),
-        "nothing is held once it went out"
-    );
-}
-
 /// Why: the plan's error-preservation rule: a clear the agent does not
 /// complete must cost the user nothing. The current conversation still
 /// serves the agent, so the run must neither fail (R-N0Z5E) nor lose the
@@ -6772,7 +6715,7 @@ fn a_guarded_clear_cut_short_by_lost_output_fails_whatever_mode_was_reported() {
         );
         assert!(
             warnings(&agent)[0].ends_with(
-                "queued prompt was not delivered (\"held\"): the new conversation could not be set up"
+                "queued prompt was not delivered (\"held\"): the new conversation could not be set up."
             ),
             "{what}: {:?}",
             warnings(&agent)
