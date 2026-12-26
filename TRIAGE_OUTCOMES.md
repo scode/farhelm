@@ -2358,24 +2358,6 @@
   clause, together with step-explanation-rules-contradict.md, which edits the same rule. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## container-build-status-checks-forever.md
-
-- Outcome: `fix code`
-- Assessment: You choose a container recipe that the host no longer lists, for example because it was deleted. The
-  launcher keeps saying it is checking the recipe's status, although no answer is coming. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. place_note (launcher/view/placement.rs:254, about 249-290) shows
-  the checking text whenever there is neither a place nor an error, and leaves early only for a missing host.
-  launcher/view/destination_rows.rs:99-133 can give an empty recipe name. The helm leaves out rows for deleted or
-  unsupported recipes (crates/farhelm-helm/src/hosts.rs:6287), so a complete answer can still have no row. Bucket:
-  `other`. `other` fits.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Show the checking text only while an answer is still due. With no recipe chosen show nothing, and
-  with an answer lacking the recipe say it is not available on that host. About 30 lines, tests included.
-- Execution: planned in `plans/queue/launcher-environments-explain.md`
-
 ## restart-with-omits-changed-marks.md
 
 - Outcome: `fix code`

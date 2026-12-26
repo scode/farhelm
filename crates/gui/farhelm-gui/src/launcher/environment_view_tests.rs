@@ -439,30 +439,53 @@ fn push_place(helm: &mut FakeHelm, cx: &mut gpui::VisualTestContext, view: Recip
     test_support::settle(cx);
 }
 
-/// R-2D97P: for New container "the note says whether the recipe is ready there or builds on first launch",
-/// which is what tells a user whether Launch takes seconds or minutes. Specified: with `web` chosen on host1, the note
-/// says "Checking build status…" until the helm pushes `web`'s place there, then "Builds on first launch here (a few
-/// minutes)" for a place with nothing built and nothing building, then "Ready on host1" once it is ready.
-#[gpui::test]
-fn the_note_follows_the_recipe_place(cx: &mut TestAppContext) {
-    let places = CollectionState {
+/// The recipe places collection with no rows, for the helm's first snapshot. Without it there the launcher has had no
+/// answer about any recipe, and pushes to it are ignored ([`window_with_more`]).
+fn no_places(availability: Availability) -> CollectionState {
+    let mut meta = meta(&[]);
+    meta.availability = availability;
+    CollectionState {
         collection: Collection::RecipePlaces,
-        meta: meta(&[]),
+        meta,
         entries: Vec::new(),
-    };
+    }
+}
+
+/// New container chosen on host1 in a launcher on host1 to host3, with `more` in the helm's first snapshot.
+fn new_container(
+    cx: &mut TestAppContext,
+    more: Vec<CollectionState>,
+) -> (FakeHelm, &mut gpui::VisualTestContext) {
     let (mut helm, cx) = window_with_more(
         cx,
         command_draft(),
         fixture_hosts(&[0, 1, 2]),
         plain_preferences(),
-        vec![places],
+        more,
     );
     answer_except(&mut helm, cx, |_| false);
     pick_host_menu_row(cx, "launcher-host-option-New container");
+    (helm, cx)
+}
+
+/// R-2D97P: the note under Container host is what tells a user whether Launch takes seconds or minutes, and "Checking
+/// build status…" promises that the answer is coming. It used to stay up for good for a recipe the host doesn't offer.
+/// Specified: with `web` chosen on host1, the note says "Checking build status…" while the helm has sent no places, and
+/// "This recipe isn't available on host1" when it has sent them without `web` there; then "Builds on first launch here (a
+/// few minutes)" for a place with nothing built and nothing building; "Ready on host1" once it is ready; and a failed
+/// Rebuild's reason instead of that, though the previous image is still ready.
+#[gpui::test]
+fn the_note_follows_the_recipe_place(cx: &mut TestAppContext) {
+    let mut unanswered = cx.new_app();
+    let (_helm, unanswered) = new_container(&mut unanswered, Vec::new());
+    assert_eq!(
+        name_of(unanswered, "launcher-place-note").as_deref(),
+        Some("Checking build status…")
+    );
+    let (mut helm, cx) = new_container(cx, vec![no_places(Availability::Available)]);
     assert_eq!(
         name_of(cx, "launcher-place-note").as_deref(),
-        Some("Checking build status…"),
-        "the premise: nothing pushed about web on host1 yet"
+        Some("This recipe isn't available on host1")
     );
     push_place(&mut helm, cx, web_place(false));
     assert_eq!(
@@ -474,6 +497,107 @@ fn the_note_follows_the_recipe_place(cx: &mut TestAppContext) {
         name_of(cx, "launcher-place-note").as_deref(),
         Some("Ready on host1")
     );
+    const FAILED: &str = "Rebuild failed: no such package. New sessions use the previous image.";
+    push_place(
+        &mut helm,
+        cx,
+        RecipePlaceView {
+            reason: Some(FAILED.into()),
+            ..web_place(true)
+        },
+    );
+    assert_eq!(name_of(cx, "launcher-place-note").as_deref(), Some(FAILED));
+}
+
+/// A failed read says nothing about the recipe, so it must neither look like an answer still to come nor claim that the
+/// recipe is missing (R-YAEY1). Specified: a first read that failed gives the failure's reason, and so does a failed
+/// read after one that found no status for `web` on host1. Once `web` has been read ready there, a failed read, which
+/// keeps the rows it had, leaves "Ready on host1". The failure is in the warning color and the rest is not (R-QXVGM).
+#[gpui::test]
+fn the_note_gives_the_reason_when_build_status_cannot_be_read(cx: &mut TestAppContext) {
+    const UNREADABLE: &str = "Couldn't load build status: the database is locked";
+    let failed = || Availability::Unavailable {
+        error: "the database is locked".into(),
+    };
+    let note = |cx: &mut gpui::VisualTestContext| {
+        let shown = name_of(cx, "launcher-place-note");
+        let warns = super::view_tests::read(cx, |launcher, _, cx| {
+            let palette = crate::theme::palette(cx);
+            let target = launcher.draft.target.as_ref().expect("a new container");
+            let (_, ink) = launcher
+                .place_note_words(target, palette, cx)
+                .expect("a note");
+            ink == palette.warn
+        });
+        assert_eq!(
+            warns,
+            shown.as_deref() == Some(UNREADABLE),
+            "{shown:?}: the ink"
+        );
+        shown
+    };
+    let mut unread = cx.new_app();
+    let (_helm, unread) = new_container(&mut unread, vec![no_places(failed())]);
+    assert_eq!(note(unread).as_deref(), Some(UNREADABLE));
+
+    let (mut helm, cx) = new_container(cx, vec![no_places(Availability::Available)]);
+    let fail = |cx: &mut gpui::VisualTestContext, helm: &mut FakeHelm, kept: &[&str]| {
+        let mut meta = meta(kept);
+        meta.availability = failed();
+        helm.push(CollectionChanges {
+            collection: Collection::RecipePlaces,
+            meta,
+            upsert: Vec::new(),
+            remove: Vec::new(),
+        });
+        settle(cx);
+    };
+    assert_eq!(
+        note(cx).as_deref(),
+        Some("This recipe isn't available on host1"),
+        "the premise: a read without a status for web"
+    );
+    fail(cx, &mut helm, &[]);
+    assert_eq!(note(cx).as_deref(), Some(UNREADABLE));
+
+    push_place(&mut helm, cx, web_place(true));
+    assert_eq!(note(cx).as_deref(), Some("Ready on host1"));
+    let web = RecipePlaceView::key("web", Place::PodmanHost(1));
+    fail(cx, &mut helm, &[web.as_str()]);
+    assert_eq!(note(cx).as_deref(), Some("Ready on host1"));
+}
+
+/// With no recipe there is no build to report, but why the host can't be used still matters (R-CWJ7Q). Specified: with
+/// an empty catalog, New container on host1 shows no note; once host1's Podman check fails, the note gives that reason.
+#[gpui::test]
+fn without_a_recipe_the_note_gives_only_the_hosts_reason(cx: &mut TestAppContext) {
+    const BROKEN: &str = "Podman is not installed on this host";
+    let no_recipes = CollectionState {
+        collection: Collection::Recipes,
+        meta: meta(&[]),
+        entries: Vec::new(),
+    };
+    let listed = no_places(Availability::Available);
+    let (mut helm, cx) = new_container(cx, vec![no_recipes, listed]);
+    let target = draft(cx).target.expect("a new container is chosen");
+    assert_eq!(
+        (target.recipe(), target.place()),
+        ("", Place::PodmanHost(1))
+    );
+    assert_eq!(name_of(cx, "launcher-place-note"), None);
+
+    let mut hosts = fixture_hosts(&[0, 1, 2]);
+    let check = &mut hosts.entries[0].value["container_check"];
+    check["usable"] = json!(false);
+    check["reason"] = json!(BROKEN);
+    helm.push(CollectionChanges {
+        collection: hosts.collection,
+        meta: hosts.meta,
+        upsert: hosts.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+    assert_eq!(name_of(cx, "launcher-place-note").as_deref(), Some(BROKEN));
 }
 
 /// R-1Q83D: an edit to a recipe reaches no container until its image is rebuilt, and the launcher is where a user would
@@ -560,7 +684,7 @@ fn the_note_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut Test
     }
 }
 
-/// A note about a host that is gone would say "Checking build status…" with nothing left to check; the old
+/// A note about a host that is gone would describe a build that can't happen; the old
 /// `PlacementPicker` drew none without a listed place. Specified: with New container on host1, once the registry stops
 /// listing host1 the Container host select stays, keeping host1 as the chosen place, and no build note is drawn.
 /// Launch says why it cannot start. Pressing the retained New container segment keeps that refusal visible, because

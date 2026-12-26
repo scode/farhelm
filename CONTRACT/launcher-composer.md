@@ -225,6 +225,7 @@ styling so the label stays readable over the selection fill (R-X7A0R).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::empty_results_say_why_and_warn_only_on_a_miss,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_gives_the_reason_when_build_status_cannot_be_read,
 review
 
 ### R-YYJ0Y: What the host picker lists
