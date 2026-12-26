@@ -930,7 +930,7 @@ pub(crate) fn launcher_wait(cx: &mut App) -> Option<&'static str> {
 /// [`launcher_wait`]'s words while a launch is pending (the launcher holds one launch at a time). The old app had none:
 /// it never greyed these triggers, and its launcher refused a second opening silently. The host commands that wait
 /// for every launch say the same while one is in flight, in the Hosts attention list (`super::attention`), a host's menu
-/// and the rest of Hosts (`crate::hosts`).
+/// and the rest of Hosts (`crate::hosts`), and so does Sign in wherever it is drawn ([`crate::sign_in`]).
 pub(crate) const LAUNCH_PENDING: &str = "Wait for the pending launch to finish";
 
 /// The accessible name of a host command held back while a session launch is in flight, `label` with [`LAUNCH_PENDING`]

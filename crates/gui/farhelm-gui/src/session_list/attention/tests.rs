@@ -1330,13 +1330,15 @@ fn always_update_asks_for_the_displayed_hosts_and_the_preference(cx: &mut TestAp
 /// Specified: with a launch's create out, Update all, Always update and each row's Update are still focusable, each is
 /// named "<label> unavailable: wait for the pending launch to finish" (a busy button's state reaches assistive
 /// technology only through its name) and has "Wait for the pending launch to finish" as its hover help, and pressing
-/// each sends nothing. Two rows name their own hosts whether the buttons are ready or waiting.
+/// each sends nothing. The Sign in of a host that needs one does the same (R-9ZQ3Y). Two rows name their own hosts
+/// whether the buttons are ready or waiting.
 #[gpui::test]
 fn update_actions_wait_visibly_while_a_launch_is_in_flight(cx: &mut TestAppContext) {
     let listed = [
         remote(3, "older", old_build()),
         remote(6, "other", old_build()),
         remote(4, "down", unreachable()),
+        remote(5, "locked", HostStateView::SignInNeeded),
     ];
     let (mut fake, cx) = open(cx, &listed, &[], &[], false);
     let launch = crate::hosts::tests::start_work(
@@ -1350,9 +1352,14 @@ fn update_actions_wait_visibly_while_a_launch_is_in_flight(cx: &mut TestAppConte
         ("host-attention-always-update", "Always update"),
         ("host-attention-update-3", "Update host older"),
         ("host-attention-update-6", "Update host other"),
+        ("host-attention-sign-in-5", "Sign in"),
     ] {
-        let focusable = node(&frame(cx), control).is_some_and(|node| node.flags.focusable);
-        assert!(focusable, "{control} stays keyboard-reachable");
+        let flags = node(&frame(cx), control).map(|node| (node.flags.focusable, node.flags.click));
+        assert_eq!(
+            flags,
+            Some((true, false)),
+            "{control} stays keyboard-reachable and takes no click"
+        );
         assert_eq!(
             label(&frame(cx), control),
             format!("{name} unavailable: wait for the pending launch to finish")
@@ -1378,6 +1385,7 @@ fn update_actions_wait_visibly_while_a_launch_is_in_flight(cx: &mut TestAppConte
         label(&nodes, "host-attention-update-6"),
         "Update host other"
     );
+    assert_eq!(label(&nodes, "host-attention-sign-in-5"), "Sign in");
     assert_ne!(
         hover_help(cx, "host-attention-update-3").as_deref(),
         Some(crate::session_list::menu::LAUNCH_PENDING)

@@ -33,7 +33,8 @@
 //!   waiting on that host (decided by the migration's settings-and-hosts area on 2026-11-15). The line is the latest
 //!   remedy refused; it ends when that remedy starts on any host, when the other is refused in its place, when Add host
 //!   opens, or on a reset, and other host work starting leaves it standing. While Hosts is closed a window notice leads
-//!   to it.
+//!   to it. Sign in with no question open sends Retry too, and is drawn unavailable with the reason meanwhile
+//!   ([`crate::sign_in`], R-9ZQ3Y), so only a press on a frame drawn before the launch started ends on that line.
 
 #[cfg(test)]
 mod tests;
@@ -244,8 +245,8 @@ pub(super) fn take_over(
 
 /// Send `remedy` for `host` under the host's key (the module docs), unless a session launch is in flight, when the
 /// Hosts panel's line says it was not started. A press that meets other work on the key sends and records nothing: the
-/// menu offers both only on an idle host, so only a press racing a frame gets there. True means the request was
-/// queued, so a caller may wait for this host's sign-in question.
+/// menu offers both only on an idle host, and Sign in is unavailable on a busy one (R-9ZQ3Y), so only a press racing a
+/// frame gets there. True means the request was queued, so a caller may wait for this host's sign-in question.
 fn send(host: i64, remedy: Remedy, mark: Mark, window: AnyWindowHandle, cx: &mut App) -> bool {
     status::command_chosen(host, cx);
     if super::launch_in_flight(cx) {

@@ -1810,6 +1810,12 @@ retired: R-976QA
 - 2026-12-24 (R-1AZV3): the maintainer decided that an action that fails, is refused or is dropped says so where the
   user is looking, or in a notice if they moved on; for a message that shows only in Hosts, a notice opens Hosts;
   source: the triage outcomes for `refused-host-setup-silent-from-rail` and `host-command-refusal-hidden-from-rail`.
+- 2026-12-24 (R-9ZQ3Y, R-X9EF2): the maintainer decided that an action that is refused or dropped says so where the user
+  acted. Sign in is therefore unavailable, with the reason, while a session launch is pending; letting it run then was
+  the alternative and was not taken. The plan applied the same to another request for the host in flight and to a check
+  that has not finished its own sign-in, but not to a run that is going on, which may need the sign-in. R-X9EF2, which
+  already named the other changes that wait for a launch on any host, now names Sign in too; source: the triage outcome
+  for `sign-in-button-silent-during-launch` and the `screen-readers-hear-changes` plan.
 
 ## Host setup and provisioning
 

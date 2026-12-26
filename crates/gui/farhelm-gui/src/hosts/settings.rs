@@ -247,7 +247,7 @@ pub(crate) fn settings_button(
 ) -> Button {
     let opener = opener.clone();
     let help = if busy {
-        "Wait for the current work on this host to finish"
+        super::HOST_WORK_PENDING
     } else {
         "Fix this host's SSH destination"
     };

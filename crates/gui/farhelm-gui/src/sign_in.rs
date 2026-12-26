@@ -2,6 +2,10 @@
 //!
 //! One owner per window decides whether a question can open on its own. Buttons supply their drawn anchors, and the
 //! owner keeps input marks and a single open layer. A question removed by the helm cannot keep an editable field.
+//!
+//! With no question open, Sign in asks the host to connect again, which Farhelm does not start during a session launch
+//! or beside other work on that host. The button is then unavailable and says why, on every surface that draws it
+//! ([`held_back`], R-9ZQ3Y).
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -16,12 +20,13 @@ use gpui::{
     Styled as _, WeakEntity, Window, WindowId, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::components::{Button, HoverHelp, Tier};
+use crate::components::{Button, HoverHelp, Tier, unavailable_name};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::setup_sign_in::Waiting;
 use crate::layers::{self, Anchor, LayerId, Popover};
-use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
+use crate::operations::OpKey;
+use crate::session_list::menu::LAUNCH_PENDING;
 use crate::sign_in_form::SignInForm;
 use crate::{session, theme};
 
@@ -482,8 +487,33 @@ pub(crate) fn started_run(
     window.refresh();
 }
 
-/// The same action opens the pending question from any of the three surfaces, or asks the host to retry. Only the
-/// attention row calls it Answer. The other surfaces name the action Sign in in both states.
+/// Why Sign in cannot act on `host` now, in the words its help shows; `None` while it can (R-9ZQ3Y).
+///
+/// An open question can always be answered: nothing that waits here is needed for that, and the question expires. With
+/// none open, the press would send the host menu's Retry, which [`crate::hosts::remedies::retry`] refuses during a
+/// launch and the operation store refuses beside other work on the host. That work includes the hold of a setup,
+/// update, uninstall or address-change check between two questions of its own sign-in, when no question is open but the
+/// next is on its way.
+///
+/// A run that is already going on is deliberately not a reason, unlike for Host settings. Its last step cannot lift a
+/// host's Sign-in needed by itself and fails on it (R-MX1T3, R-SWJ9D), so the user may have to sign in before the run
+/// gets there.
+fn held_back(host: i64, cx: &App) -> Option<&'static str> {
+    if question(host, cx).is_some() {
+        return None;
+    }
+    if crate::hosts::launch_in_flight(cx) {
+        return Some(LAUNCH_PENDING);
+    }
+    let key = OpKey::host(&HostView::key(host));
+    session::current_operations(cx)
+        .is_some_and(|operations| operations.read(cx).in_flight(&key).is_some())
+        .then_some(crate::hosts::HOST_WORK_PENDING)
+}
+
+/// The same action opens the pending question from any of the three surfaces, or asks the host to retry, unless
+/// something holds that back ([`held_back`]). Only the attention row calls it Answer. The other surfaces name the
+/// action Sign in in both states.
 pub(crate) fn action(host: &HostView, state: Status, id: String, attention: bool) -> Action {
     Action {
         host: host.id,
@@ -525,25 +555,19 @@ impl RenderOnce for Action {
             });
         }
         let track = location.anchor.track_visibility(location.visible.clone());
-        // With no question open this sends the host menu's Retry, so it waits for a session launch as Retry does
-        // (R-X9EF2). With one open it only shows that question, which nothing has to wait for.
-        let waits = question(id_host, cx).is_none() && crate::hosts::launch_in_flight(cx);
+        let held_back = held_back(id_host, cx);
         let control = Button::new(
             self.id,
             self.label,
-            HoverHelp::tooltip(if waits {
-                LAUNCH_PENDING
-            } else {
-                "Sign in to this SSH host"
-            }),
+            HoverHelp::tooltip(held_back.unwrap_or("Sign in to this SSH host")),
             Role::Button,
         )
         .tier(Tier::Neutral)
         .compact()
-        .when(waits, |button| {
+        .when_some(held_back, |button, reason| {
             button
                 .busy(true)
-                .accessible_name(waiting_for_launch(self.label))
+                .accessible_name(unavailable_name(self.label, reason))
         })
         .focus(&location.focus)
         .on_click(move |_, window, cx| {

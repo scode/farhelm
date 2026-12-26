@@ -125,7 +125,9 @@ itself in the session-list part.
 - R-6KH77: The attention list above sessions has one row per host with its rail mark, short name (or, for an unaliased
   session-owned environment, its Hosts label, R-3YMM2), state and the action that state offers.
 - R-9ZQ3Y: SSH sign-in rows (Waiting for sign-in / Answer; Sign-in needed / Sign in) count as problems and take
-  precedence over the host's other status.
+  precedence over the host's other status; with no question open, Sign in is unavailable and says why while a session
+  launch this window sent is pending, another request that holds that host's actions is in flight, or a setup, update,
+  uninstall or address-change check the user started on that host has not finished its own sign-in.
 - R-2CZJV: For other hosts, live setup, update or uninstall progress shows ahead of a required update or a problem, and
   a problem shows ahead of an optional update (a required protocol-skew update takes precedence over a credential or
   setup/Update warning).
@@ -656,9 +658,20 @@ An open SSH question shows **Waiting for sign-in** with **Answer**. A connection
 **Sign-in needed** with **Sign in**. These rows appear among the problems and take precedence over the rest of the
 host's status.
 
+With no question open, **Sign in** retries the connection. Farhelm does not start that while a session launch this
+window sent is pending, while another request that holds the host's actions is in flight (R-RY5HT), or while a setup,
+update, uninstall or address-change check the user started on the host has not finished its own sign-in. The button then
+stays in place but is unavailable and says why, here, in Hosts and on the unavailable session card. A setup, update or
+uninstall run that is already going on does not by itself make it unavailable, because the run may need that sign-in to
+finish (R-MX1T3, R-SWJ9D). An open question can still be answered.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::cue_reasons_follow_one_sign_in_and_distinguish_retrying_from_identity_failure,
-review
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::update_actions_wait_visibly_while_a_launch_is_in_flight,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::sign_in_says_what_it_waits_for_on_every_surface,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::sign_in_waits_between_the_questions_of_a_setup_check,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_run_in_progress_does_not_hold_sign_in_back,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_question_can_be_answered_during_a_launch, review
 
 ### R-2CZJV: Which reason a host's row shows
 

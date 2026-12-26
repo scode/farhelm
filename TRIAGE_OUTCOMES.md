@@ -373,30 +373,6 @@
   first. About 35 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## sign-in-button-silent-during-launch.md
-
-- Outcome: `fix code`
-- Assessment: One of your hosts needs you to sign in again, and the sidebar shows a Sign in button. If a session is
-  being started anywhere, which can take minutes for a new sandbox, pressing the button does nothing and gives no
-  reason. It works if you press it again later. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. The button's click calls the host retry and ignores a false answer (sign_in.rs:549-559). During any launch
-  the retry returns false after writing its reason to a line drawn only in the Hosts panel (hosts/remedies.rs:226-237),
-  which is not shown while the session list is. The Update button beside it is drawn busy with an explanation for this
-  very reason (session_list/attention.rs:34-41, 961-984); the sign-in branch passes no launch state
-  (attention.rs:993-1000). A host with other work running gives the same silence, logged only at debug level
-  (remedies.rs:271-274). Not verified: Not run. Bucket: `high`. Borderline; `other` is reasonable, since pressing again
-  later works and an earlier triage discarded it.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Draw Sign in unavailable with "Wait for the pending launch to finish", as Update is.
-  Alternatively let sign-in run during a launch, since a host that needs sign-in has no connection to lose; that would
-  change the exclusion rule. About 60 lines, tests included.
-- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
-
 ## echoed-prompt-lost-at-supervisor-stop.md
 
 - Outcome: `fix spec+code`
