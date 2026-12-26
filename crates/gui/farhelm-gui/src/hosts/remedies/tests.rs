@@ -320,7 +320,7 @@ fn fixing_the_destination_instead_is_the_host_settings_dialog(cx: &mut TestAppCo
     assert!(
         remedy.contains("fix its SSH destination")
             && remedy.contains("resets this host's permissions to ask")
-            && remedy.contains("clears its saved credentials and configured outbound tunnels"),
+            && remedy.contains("clears its saved credentials, configured outbound tunnels"),
         "{remedy}"
     );
     click(cx, "host-menu-toggle-2");

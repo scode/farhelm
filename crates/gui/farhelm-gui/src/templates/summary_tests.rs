@@ -55,7 +55,7 @@ fn template_values_are_host_text() {
         ..TemplateFields::default()
     };
     assert_eq!(
-        parts(&fields),
+        parts(&fields, &[]),
         vec![
             Part::Host("model\u{200B}x".into()),
             Part::Words(" · ".into()),
@@ -130,12 +130,13 @@ fn explicit_unavailable_modes_keep_their_names() {
     }
 }
 
-/// A template's placement is how a user tells a container template from a sandbox one in the list, so it reads as the
-/// environment it makes, in the launcher's words: the old summary's "New " and `target_label` with no hosts, so a
-/// container's place is its host's id ("New web container on host 1") and a sandbox reads "New web sandbox". The
-/// label, which holds the recipe, is drawn as host text.
+/// A container template should name the same machine as the launcher. A removed host and a template
+/// disabled by Adopt both need a new choice. Neither ID is a name. Keep each name isolated so a
+/// right-to-left value cannot move the app's words or the other name.
 #[test]
 fn a_placement_reads_as_the_environment_it_makes() {
+    use crate::hosts::tests::reference_hosts;
+
     let placed = |place| TemplateFields {
         target: Some(LaunchTarget::Environment {
             recipe: "web".into(),
@@ -143,15 +144,26 @@ fn a_placement_reads_as_the_environment_it_makes() {
         }),
         ..TemplateFields::default()
     };
-    assert_eq!(
-        plain(&placed(Place::PodmanHost(1))),
-        "New web container on host 1"
-    );
+    let listed = reference_hosts();
+    let hosts = listed.iter().collect::<Vec<_>>();
+    let prefix = vec![
+        Part::Words("New ".into()),
+        Part::Host("web".into()),
+        Part::Words(" ".into()),
+    ];
+    let mut container = prefix.clone();
+    container.push(Part::Words("container".into()));
+    let mut named = container.clone();
+    named.extend([Part::Words(" on ".into()), Part::Host("build-box".into())]);
+    assert_eq!(parts(&placed(Place::PodmanHost(2)), &hosts), named);
+    container.push(Part::Words(" on an unavailable host".into()));
+    for id in [0, 7] {
+        assert_eq!(parts(&placed(Place::PodmanHost(id)), &hosts), container);
+    }
     assert_eq!(plain(&placed(Place::TensorlakeAccount)), "New web sandbox");
-    assert_eq!(
-        parts(&placed(Place::TensorlakeAccount)),
-        vec![Part::Words("New ".into()), Part::Host("web sandbox".into())]
-    );
+    let mut sandbox = prefix;
+    sandbox.push(Part::Words("sandbox".into()));
+    assert_eq!(parts(&placed(Place::TensorlakeAccount), &hosts), sandbox);
 }
 
 /// The retired workspace-trust field is never mentioned, since applying a template ignores it, and a retired container

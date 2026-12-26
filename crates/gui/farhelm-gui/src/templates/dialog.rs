@@ -58,7 +58,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_proto::launcher::{LaunchCatalogModel, LaunchTemplate};
-use farhelm_proto::ui_channel::{Availability, Collection};
+use farhelm_proto::ui_channel::{Availability, Collection, HostView};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement as _,
@@ -881,6 +881,7 @@ impl TemplatesDialog {
     fn row(
         &mut self,
         template: &LaunchTemplate,
+        parts: &[summary::Part],
         bindings: &Bindings,
         busy: bool,
         window: &mut Window,
@@ -1004,7 +1005,7 @@ impl TemplatesDialog {
                     .text_color(theme::color(row_detail_ink(palette, open, palette.fg_1)))
                     .child(summary::line(
                         format!("template-summary-{}", template.name),
-                        &summary::parts(&template.fields),
+                        parts,
                     )),
             );
         if marked {
@@ -1341,10 +1342,12 @@ impl Render for TemplatesDialog {
         let (templates, unavailable) = match &store {
             Some(store) => {
                 let collections = store.read(cx).collections();
-                let templates: Vec<LaunchTemplate> = collections
+                // Resolve each summary while the templates and hosts are borrowed from the same frame.
+                let hosts = collections.ordered::<HostView>();
+                let templates: Vec<_> = collections
                     .ordered::<LaunchTemplate>()
                     .into_iter()
-                    .cloned()
+                    .map(|template| (template.clone(), summary::parts(&template.fields, &hosts)))
                     .collect();
                 let unavailable = match collections
                     .meta(Collection::Templates)
@@ -1392,14 +1395,14 @@ impl Render for TemplatesDialog {
                 !templates.is_empty()
                     && !templates
                         .iter()
-                        .any(|template| bindings.is_marked(&template.name)),
+                        .any(|(template, _)| bindings.is_marked(&template.name)),
                 |list| list.pb(px(ROW_CHORD_HEIGHT + ROW_LINE_GAP)),
             )
             .child(layers::beside_edge("templates-help-edge", window, cx))
             .children(
                 templates
                     .iter()
-                    .map(|template| self.row(template, &bindings, busy, window, cx))
+                    .map(|(template, parts)| self.row(template, parts, &bindings, busy, window, cx))
                     .collect::<Vec<_>>(),
             );
         let sidebar = div()

@@ -428,47 +428,68 @@ fn a_sandbox_hosts_menu_offers_delete_sandbox_and_no_remove(cx: &mut TestAppCont
     );
 }
 
-/// Why this matters: Adopt resets more on an ordinary SSH host than on any other kind (R-NQMYN), and its help is the
-/// last thing the user reads before accepting the new install. Help that names credentials and tunnels on a sandbox
-/// warns of a loss that cannot happen; help that leaves them out on an SSH host hides one that does.
-///
-/// Specified: over Adopt in the open menu of a host whose identity changed, the help says that the permissions are reset
-/// to ask, and on `build-box`, an SSH host, also that its saved credentials and outbound tunnels are cleared; on a
-/// Tensorlake sandbox it says only the first.
-#[gpui::test]
-fn adopts_help_says_what_adopting_resets_on_this_kind_of_host(cx: &mut TestAppContext) {
-    let changed = || HostStateView::IdentityMismatch {
-        recorded: "old-id".into(),
-        reported: "new-id".into(),
-    };
-    let mut listed = reference_hosts();
-    listed[1].state = changed();
-    listed.push(host(4, "tensorlake", changed()));
-    let (_helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed)]);
-    cx.simulate_resize(size(px(1600.), px(1000.)));
-    test_support::settle(cx);
-    for (toggle, help) in [
-        (
-            "host-menu-toggle-2",
-            "Accept this host's new ID. This resets its permissions to ask and clears its saved credentials and \
-             configured outbound tunnels.",
-        ),
-        (
-            "host-menu-toggle-4",
-            "Accept this host's new ID. This resets its permissions to ask.",
-        ),
-    ] {
-        click(cx, toggle);
-        let adopt = bounds(cx, "host-menu-adopt");
-        cx.simulate_mouse_move(adopt.center(), None, gpui::Modifiers::none());
-        test_support::advance(cx, layers::HOVER_DELAY);
-        let shown = cx
-            .update(|window, cx| layers::shown_tooltip(window, cx))
-            .expect("Adopt's help shows over the open menu");
-        assert_eq!(shown.text.as_ref(), help, "{toggle}");
-        keys(cx, "escape");
-        assert!(!any_open(cx), "the menu closed before the next one opens");
-    }
+/// Adopt acts on one click. Its last warning must fit even on SSH hosts, where credentials and tunnels
+/// are lost as well. Both SSH and local hosts warn about container templates and recent setups even
+/// with none in the snapshot. The remaining kinds warn only about permissions.
+#[test]
+fn adopts_help_says_what_adopting_resets_on_this_kind_of_host() {
+    use crate::theme::metrics;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let changed = || HostStateView::IdentityMismatch {
+            recorded: "old-id".into(),
+            reported: "new-id".into(),
+        };
+        let mut listed = reference_hosts();
+        listed[0].state = changed();
+        listed[1].state = changed();
+        listed.push(host(4, "tensorlake", changed()));
+        listed.push(host(5, "podman", changed()));
+        listed.push(host(6, "future-kind", changed()));
+        let (_helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed)]);
+        cx.simulate_resize(size(px(1600.), px(1000.)));
+        test_support::settle(cx);
+        let permissions = "Accept this host's new ID. This resets its permissions to ask.";
+        for (toggle, help) in [
+            (
+                "host-menu-toggle-2",
+                "Accept this host's new ID. This resets its permissions to ask, clears its saved credentials, \
+                 configured outbound tunnels, and recent container setups, and disables container templates that use it.",
+            ),
+            (
+                "host-menu-toggle-1",
+                "Accept this host's new ID. This resets its permissions to ask, clears its recent container setups, \
+                 and disables container templates that use it.",
+            ),
+            ("host-menu-toggle-4", permissions),
+            ("host-menu-toggle-5", permissions),
+            ("host-menu-toggle-6", permissions),
+        ] {
+            click(cx, toggle);
+            let adopt = bounds(cx, "host-menu-adopt");
+            cx.simulate_mouse_move(adopt.center(), None, gpui::Modifiers::none());
+            test_support::advance(cx, layers::HOVER_DELAY);
+            let shown = cx
+                .update(|window, cx| layers::shown_tooltip(window, cx))
+                .expect("Adopt's help shows over the open menu");
+            assert_eq!(shown.text.as_ref(), help, "{toggle}");
+            // The driver records the whole string even when the card clips its last line.
+            // With the bundled font, leave room to spare before the clamp (R-AVV1M).
+            let painted = frame(cx)
+                .into_iter()
+                .flat_map(|node| node.texts)
+                .find(|text| text.text.as_ref() == help)
+                .expect("painted Adopt warning");
+            let clamp = f32::from(metrics::TOOLTIP_LINE_HEIGHT) * metrics::TOOLTIP_MAX_LINES as f32;
+            assert!(
+                f32::from(painted.bounds.size.height) < clamp - 0.5,
+                "{toggle}: {:?}",
+                painted.bounds
+            );
+            keys(cx, "escape");
+            assert!(!any_open(cx), "the menu closed before the next one opens");
+        }
+    });
 }
 
 /// Why this matters: a sighted user reads in the hover help why Suspend waits and what Adopt resets. The menu shows
@@ -498,7 +519,11 @@ fn a_menus_help_reaches_a_screen_reader(cx: &mut TestAppContext) {
     let adopt = test_support::spoken_description(cx, "Adopt").expect("Adopt is described");
     assert!(adopt.starts_with("Accept identity new-id. "), "{adopt}");
     assert!(
-        adopt.contains("clears its saved credentials and configured outbound tunnels"),
+        adopt.contains("clears its saved credentials, configured outbound tunnels"),
+        "{adopt}"
+    );
+    assert!(
+        adopt.contains("and recent container setups, and disables container templates that use it"),
         "{adopt}"
     );
     assert_eq!(

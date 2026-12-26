@@ -527,8 +527,7 @@ impl LaunchStepNames {
     /// The names for a launch of `recipe` at `place`. `place_name` is the
     /// helm's display name for a host-backed place, as Hosts shows it, and
     /// account places ignore it. The shared launch always supplies the name;
-    /// without one a place host reads "host <id>", as the launcher's label for
-    /// such a container does.
+    /// without one a place host reads "host <id>".
     pub(crate) fn at(place: Place, recipe: &str, place_name: Option<&str>) -> Self {
         match place {
             Place::TensorlakeAccount => Self {

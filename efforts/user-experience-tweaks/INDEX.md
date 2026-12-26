@@ -13,7 +13,7 @@
 - [Host setup and connections](#host-setup-and-connections) (53)
 - [Installation and updates](#installation-and-updates) (24)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (27)
-- [Launch templates](#launch-templates) (22)
+- [Launch templates](#launch-templates) (21)
 - [Launcher](#launcher) (51)
 - [Notifications and feedback](#notifications-and-feedback) (14)
 - [Prompts and forms](#prompts-and-forms) (29)
@@ -1158,10 +1158,6 @@
   template's host, folder and command only as "Host", "Destination" and "Command", so per-project templates look alike
   and the user cannot see where one will start.
 
-- [`container-template-summary-shows-host-number.md`](container-template-summary-shows-host-number.md) — A template
-  saved for a new container on the host "buildbox" is listed as "New web container on host 3", a number the user has
-  never seen, so they cannot tell which machine it uses.
-
 - [`quick-launch-naming-dialog-unexplained.md`](quick-launch-naming-dialog-unexplained.md) — After a quick launch a
   dialog headed only "Rename session" takes the keyboard, so a user who starts typing the first message names the
   session with it and the agent receives nothing.
@@ -1361,7 +1357,7 @@
   (`launcher/search.rs:510`).
 
 - [`unusable-recent-setups-look-usable.md`](unusable-recent-setups-look-usable.md) — The Recent list offers setups whose
-  recipe or container host is gone, unmarked and named 'on host 7'; only taking one shows that it cannot launch
+  recipe or container host is gone. They still take up space at the top and selecting one replaces the form
   (`launcher/recents.rs:178`).
 
 - [`command-box-omits-name-label.md`](command-box-omits-name-label.md) — Typing `website` to name a session offers only

@@ -1328,7 +1328,9 @@ fn the_card_words_the_remaining_host_states() {
         (
             changed_identity(),
             "Session unavailable — host identity mismatch",
-            "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets this host's permissions to ask and clears its saved credentials and configured outbound tunnels.",
+            "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets this host's \
+             permissions to ask, clears its saved credentials, configured outbound tunnels, and recent container \
+             setups, and disables container templates that use it.",
             "buildbox: Expected host ID install-1, but this address now reports install-2. Farhelm won't connect until you choose what to do from this host's menu.",
         ),
         (

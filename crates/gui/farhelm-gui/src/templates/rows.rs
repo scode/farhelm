@@ -19,6 +19,7 @@
 use farhelm_proto::launcher::{
     LaunchTemplate, LauncherKind, TemplateFields, stacked_quick_launch_eligible,
 };
+use farhelm_proto::ui_channel::HostView;
 use gpui::{App, Window};
 
 use super::dispatch::{self, Origin, Reference};
@@ -112,7 +113,7 @@ pub fn matches(filter: &str, name: &str) -> bool {
 /// The templates whose names contain `filter` (trimmed), in the store's order, or why the templates cannot be listed.
 ///
 /// Matching is the old search's: a substring of the name after Unicode lowercasing both, so `Build` finds `nightly
-/// build` and an empty filter finds every template. Templates and the ⚡ and number-key bindings are read from the store
+/// build` and an empty filter finds every template. Templates, hosts and the ⚡ and number-key bindings come from the store
 /// now, so a list redrawn on each push stays current. While the helm reports its templates unavailable, the answer is
 /// the old switcher's "Couldn't load templates:" with the helm's words, for the caller to show where it shows rows.
 /// Before the first snapshot the store holds nothing, and the answer is no rows.
@@ -126,6 +127,7 @@ pub fn rows(filter: &str, cx: &App) -> Result<Vec<Row>, HostSentence> {
         return Ok(Vec::new());
     };
     let collections = store.read(cx).collections();
+    let hosts = collections.ordered::<HostView>();
     let bindings = Bindings::current(cx);
     Ok(collections
         .ordered::<LaunchTemplate>()
@@ -133,7 +135,7 @@ pub fn rows(filter: &str, cx: &App) -> Result<Vec<Row>, HostSentence> {
         .filter(|template| matches(filter, &template.name))
         .map(|template| Row {
             name: template.name.clone(),
-            summary: summary::parts(&template.fields),
+            summary: summary::parts(&template.fields, &hosts),
             mark: TemplateMark::from_fields(Some(&template.fields)),
             marked: bindings.is_marked(&template.name),
             key: bindings.key_of(&template.name),

@@ -754,15 +754,19 @@ pub(crate) fn remedy<'a>(
     }
 }
 
-/// What adopting a new identity resets on a host of `kind`, to follow "its" or "this host's": the permissions on every
-/// kind, and on an ordinary SSH host also the credentials and outbound tunnels only it has (R-NQMYN). The mismatch
-/// remedy and the help of the menu's Adopt both take it from here, so the two cannot promise different things.
-pub(crate) fn adopting_resets(kind: HostKind) -> &'static str {
-    if kind.offers_credentials() {
-        "permissions to ask and clears its saved credentials and configured outbound tunnels"
-    } else {
-        "permissions to ask"
+/// The mismatch remedy and Adopt help share this warning after "its" or "this host's".
+/// Permissions reset everywhere and SSH hosts also lose credential choices and tunnels (R-NQMYN).
+/// Warn about disabled container templates (R-43XN2) and cleared recent setups (R-9E7MH)
+/// wherever the host can hold containers, regardless of what the app currently lists.
+pub(crate) fn adopting_resets(kind: HostKind) -> String {
+    match (kind.offers_credentials(), kind.holds_containers()) {
+        (true, true) => "permissions to ask, clears its saved credentials, configured outbound tunnels, \
+                         and recent container setups, and disables container templates that use it",
+        (false, true) => "permissions to ask, clears its recent container setups, and disables container templates that use it",
+        (true, false) => "permissions to ask and clears its saved credentials and configured outbound tunnels",
+        (false, false) => "permissions to ask",
     }
+    .to_owned()
 }
 
 /// [`remedy`] for an entry of `kind` whose machine another entry, `other`, already holds: which of the two to give up.
