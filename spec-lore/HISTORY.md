@@ -76,6 +76,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   deliberately holding the shortcut before returning has to release all modifiers and press again. This relies on macOS
   reporting the current flags as the window becomes active.
 
+- 2026-12-26 (R-SQ526) In `delete-empty-tensorlake-without-key`, the maintainer relaxed the 2026-12-24 key requirement
+  only for entries with neither a sandbox ID nor an outstanding create. After a definite refusal, clearing the key could
+  strand the entry and block recipe deletion even though Delete had no reason to contact Tensorlake. Hosts warns the
+  user to check for leftovers because a crash or an older version can lose both records.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.

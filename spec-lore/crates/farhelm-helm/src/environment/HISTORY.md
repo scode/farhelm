@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-TDZ5G) The maintainer's decision in `delete-empty-tensorlake-without-key` (R-SQ526, R-7X291) narrows the
+  2026-12-24 refusal. With neither a sandbox ID nor an outstanding create, the ordinary Delete confirmation suffices for
+  local removal. With either record, deletion without a key still gets 409. Hosts can offer Forget separately only when
+  eligible (R-V61JM).
+
 - 2026-12-26 (R-3575J, R-A7P8K, R-MGMZY) A whole-environment Delete that fails after its 20-second reply now puts the
   reason in the notices bell. Before, only the helm's log kept the failure unless the helm already knew the host's seal
   and could show it with Retry. This closes the gap in R-AJ1SR for both routes. The request was the TODO entry on late

@@ -249,15 +249,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
   From plan `host-commands-do-not-wait`. Plan: `plans/queue/slow-host-remove-and-forget.md`.
 
-- **Allow Delete on a failed Tensorlake entry without a saved API key when nothing is recorded at Tensorlake.** When a
-  failed Tensorlake row has neither a saved sandbox ID nor an outstanding creation request, Delete makes no Tensorlake
-  request when a key is saved, yet currently refuses without a saved key and can block recipe deletion. Relax `R-SQ526`
-  (and `crates/farhelm-helm/src/tensorlake/INTERNALS.md` `R-7X291`) so Delete removes such a row locally even without a
-  saved API key, without touching any same-name sandbox, and warns the user to check Tensorlake for leftovers in case a
-  crash or an older version lost the tracking record. Keep the saved-key requirement for any entry that has a sandbox ID
-  or an outstanding creation request. From plan `replaced-key-keeps-sandboxes`. Plan:
-  `plans/queue/delete-empty-tensorlake-without-key.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

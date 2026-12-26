@@ -27,6 +27,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   together with their key evidence, matching the prepared snapshot to its actual source, and check with Tensorlake when
   a deletion reply is lost.
 
+- 2026-12-26 (R-7X291) The maintainer approved dropping the 2026-12-24 key requirement when the row has neither a
+  sandbox ID nor an outstanding create (`delete-empty-tensorlake-without-key`). A key cannot establish ownership by name
+  alone. Removal makes no Tensorlake call and leaves any same-name sandbox and its snapshots alone. Even an old
+  outstanding create still requires a key for deletion.
+
 - 2026-12-26 (R-PEHDG, R-BY75T, R-6982A, R-D6B9J, R-CBBM5) The plan `deletes-spare-what-you-use` accepted that a recipe
   saved after cleanup read the recipes could lose its base. In `tensorlake-snapshot-and-setup-follow-ups`, the
   maintainer chose to close that gap for recipe creation and edits and to spare recipe bases during builder and preparer

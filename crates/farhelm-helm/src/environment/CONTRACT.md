@@ -246,8 +246,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 
 **Removing an environment host**
 
-- R-TDZ5G: Removing a Tensorlake host without an API key is refused with 409; the entry is forgotten only if the user
-  then chooses that in a second question (R-ZSN74), never as a fallback.
+- R-TDZ5G: With neither a saved sandbox ID nor an outstanding create, Tensorlake host removal is local even without an
+  API key (R-SQ526). With either record and no key, the helm returns 409 and keeps the host listed with the reason.
+  Forgetting an eligible unconfirmed entry requires separate consent in Hosts (R-ZSN74, R-V61JM).
 - R-91NWJ: The panel's uninstall of a sandbox host is refused with a "delete the sandbox instead" remedy, and an agent's
   host remove is refused before any card.
 
@@ -1054,12 +1055,14 @@ leftover sessions include, for example, one left by a failed Replace.
 
 enforced_by: review
 
-### R-TDZ5G: Removal needs the API key
+### R-TDZ5G: When removal needs the API key
 
-Beyond R-ZSN74 (a removal made without a saved API key leaves the host listed with the reason): the refusal's status
-is 409.
+While the sandbox may still appear, the helm refuses keyless deletion without offering Forget. Passing the settle window
+alone never turns a recorded create into local removal.
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::delete_after_definite_refusal_removes_only_the_entry_with_or_without_a_key,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_pending_create_of_any_age_blocks_keyless_deletion,
 test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::hosts_offers_to_forget_a_sandbox_and_does_it_on_consent,
 test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::consent_forgets_only_what_is_still_unconfirmed, review
 

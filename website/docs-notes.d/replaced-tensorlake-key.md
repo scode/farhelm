@@ -11,4 +11,7 @@
   delivered to it (R-42X20).
 - Easy to miss: a sandbox created before this version, and deleted outside Farhelm before any saved key reached it, now
   needs that second question too. Farhelm does not know which key it belonged to (R-A9HEB).
+- After a failed setup, **Delete sandbox** removes just the entry if Farhelm has neither a sandbox ID nor a pending
+  creation request. It needs no key and makes no Tensorlake call. Check Tensorlake for leftovers in case a crash or
+  an older version lost the record (R-SQ526).
 - The pages on Tensorlake sandboxes, managing hosts, settings and security mention none of this.

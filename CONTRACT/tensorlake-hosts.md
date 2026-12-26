@@ -25,8 +25,9 @@ the environments-sandbox-sessions part.
 - R-6ZWQB: If **Delete sandbox** fails after its 20-second reply, the notices bell says why and the sandbox stays
   listed. One already known to be sealed shows the reason with Retry in Hosts instead. If no saved key can confirm
   deletion, the notice points to **Delete sandbox** in Hosts. Only deleting again can offer to forget the entry.
-- R-SQ526: With a saved API key, a Tensorlake row with neither a saved sandbox ID nor an outstanding create is removed
-  without touching any same-name sandbox; any leftover is the user's to handle (known gap in detail).
+- R-SQ526: With neither a saved sandbox ID nor an outstanding create, Delete removes only the entry, with or without a
+  saved API key, without contacting Tensorlake or touching any same-name sandbox. The Hosts confirmation warns the user
+  to check Tensorlake for leftovers if a crash or an older version lost the records.
 - R-2GEDF: An outstanding Tensorlake create whose sandbox ID is unknown recovers its sandbox by exact recorded name
   without asking; cleanup then targets the recorded ID.
 - R-8ZHNE: Hosts calls it **Delete sandbox**, offers no Uninstall, and always asks with a plain dialog;
@@ -227,14 +228,17 @@ review
 
 ### R-SQ526: Rows with nothing to find the sandbox by
 
-Such a removal forgets only the entry (R-QPNYR). The API-key requirement still applies: without a saved API key the
-removal is refused and the host stays listed (R-ZSN74). A row like this records nothing at Tensorlake, so the refusal
-does not offer to forget it.
+The ordinary Delete confirmation covers this local removal (R-QPNYR). There is no second question about forgetting an
+unconfirmed sandbox (R-ZSN74).
 
-Known gap: when a legacy installation or a power loss lost both records, the entry cannot recover its sandbox by name;
-the user removes the host entry and handles any leftover sandbox explicitly.
+The known gap is that a crash, power loss or older installation can lose both records. A name alone cannot identify a
+leftover sandbox. The user handles any leftover explicitly.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::an_ordinary_failure_never_offers_to_forget,
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::delete_after_definite_refusal_removes_only_the_entry_with_or_without_a_key,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_pending_create_of_any_age_blocks_keyless_deletion,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_deletion_no_saved_key_can_confirm_keeps_the_host,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it,
 review
 
 ### R-2GEDF: Recovering an outstanding create by name

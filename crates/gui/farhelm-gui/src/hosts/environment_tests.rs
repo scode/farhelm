@@ -351,14 +351,12 @@ fn a_clicked_approval_card_leaves_a_machines_deletion_on_cancel(cx: &mut TestApp
 
 // ---- Delete sandbox and Delete container ---------------------------------------------------------------------------
 
-/// Why this matters: deleting a sandbox destroys every session and file in it and cannot be undone, so it
-/// always asks, whatever "Remove hosts without asking" says (that preference covers forgetting an entry), and the
-/// question names the sandbox the user can look up and what goes with it (the old `RemoveCopy::for_host`).
+/// Hosts must warn about both irreversible deletion and a possible leftover. The GUI can't tell from the
+/// sandbox name alone whether the helm has a record that lets it delete the sandbox.
 ///
-/// Specified: with "Remove hosts without asking" on, `gpubox`'s menu offers "Delete sandbox" (described "Terminate this
-/// Tensorlake sandbox and delete its snapshots") and no Remove; choosing it asks "Delete sandbox · gpubox", whose body
-/// names `farhelm-host-k7q2` and says "Delete the whole sandbox? … This cannot be undone.", with only Cancel and Delete
-/// sandbox, and sends nothing; Delete sandbox then sends `DELETE /api/hosts/4` under the host's key.
+/// Even with "Remove hosts without asking" on, both outcomes appear on screen and in the accessible name.
+/// Focus starts on Cancel.
+/// Cancel sends nothing. Confirming sends the ordinary host Delete without consent to forget a tracked sandbox.
 #[gpui::test]
 fn delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, connected(), vec![skip_everything(true)]);
@@ -383,16 +381,30 @@ fn delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it(cx: &mut 
         "it asked, though removing hosts without asking is on"
     );
     let text = painted(cx);
+    let explanation = label(cx, "host-remove-explanation").unwrap_or_default();
     for shown in [
         "farhelm-host-k7q2",
         "Delete the whole sandbox? Every session, running process, file, checkout, unpushed change and snapshot in \
          it will be permanently removed, except any snapshot that a recipe on this helm \
          uses as its base. This cannot be undone.",
+        "If Farhelm has neither a sandbox ID nor a pending creation request, it removes only this host entry. \
+         Check Tensorlake for leftover sandboxes in case a crash or an older version lost the record.",
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
+        assert!(
+            explanation.contains(shown),
+            "{shown:?} reaches a screen reader: {explanation}"
+        );
     }
     assert_eq!(answers(cx), ["Cancel", "Delete sandbox"]);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert!(helm.commands().is_empty(), "nothing before an answer");
+    click(cx, "prompt-cancel");
+    assert!(!any_open(cx), "Cancel closed the question");
+    assert!(helm.commands().is_empty(), "Cancel kept the host");
+
+    click(cx, "host-menu-toggle-4");
+    click(cx, "host-menu-delete");
     click(cx, "prompt-confirm");
     let (_, body) = one_command(&mut helm, Method::Delete, "/api/hosts/4");
     assert_eq!(body, Value::Null);
