@@ -74,3 +74,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`close-chat-speech`](reports/close-chat-speech.report.md) landed 2026-12-26 in #6869: Close the screen reader announcement report.
 - [`close-dialog-scroll`](reports/close-dialog-scroll.report.md) landed 2026-12-26 in #6870: Close the dialog scrolling report.
 - [`close-request-length`](reports/close-request-length.report.md) landed 2026-12-26 in #6873: Close the long permission request report.
+- [`session-activity-and-status-follow-ups`](reports/session-activity-and-status-follow-ups.report.md) landed 2026-12-26 in #6865, #6871, #6879, #6890: Post-resize activity input clear, Restart age/read/chime preservation, away-death and turn-start timestamps, and agent-host wording.
