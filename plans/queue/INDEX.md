@@ -17,7 +17,7 @@ Priority: direct-agent-codex expedited 610eb5866f76528b
 - [complete] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
 - [complete] `shared-job-lifetime.md` — Explain when closing a session can end shared programs. (after `tab-job-lifetime.md`)
 - [pending] `recover-waiting.md` — Recover waiting messages after a host reboot.
-- [in-flight e4f1b3] `confirm-batch-replace.md` — Name sessions that Restart/Replace will replace. (after `restart-jobs.md`)
+- [complete] `confirm-batch-replace.md` — Name sessions that Restart/Replace will replace. (after `restart-jobs.md`)
 - [pending] `ended-drafts.md` — Keep drafts accessible after an agent exits. (after `confirm-batch-replace.md`, `replace-history.md`)
 - [pending] `failed-first-message.md` — Recover the first message after a failed start. (after `recover-waiting.md`)
 - [pending] `tab-to-answer.md` — Use Tab to move from chat to answers. (after `recover-waiting.md`)
