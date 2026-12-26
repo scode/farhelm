@@ -103,3 +103,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`claude-endpoint`](reports/claude-endpoint.report.md) landed 2026-12-26 in #6907: Use the Claude Code connection you chose.
 - [`expired-signin`](reports/expired-signin.report.md) landed 2026-12-26 in #6916: Keep password typing away from the terminal.
 - [`new-tab-focus`](reports/new-tab-focus.report.md) landed 2026-12-26 in #6913: Direct typing to the new terminal tab immediately.
+- [`sandbox-origin`](reports/sandbox-origin.report.md) landed 2026-12-26 in #6911: Show where a sandbox came from before deletion.
