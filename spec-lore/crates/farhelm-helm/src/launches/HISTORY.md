@@ -106,3 +106,7 @@ nothing here is a current rule.
 - undated (R-8RHAP, R-V97RC): helm schema 102 added the helm-wide repository history. Its migration seeded it from
   preserved ordinary and environment launch intent, using the stored timestamps across installations and, for a launch
   represented in both tables, the helm's admission time; source: I0497.3.
+- 2026-12-24 (R-6AHDZ): the maintainer decided that Farhelm never takes away what the user chose last, so the user's own
+  recent launches got a bound of their own. Until then they shared the window of 100 creates with command launches and
+  agents' sessions, which pushed them out by design. Saying so in the rule was the alternative not taken. Source: triage
+  outcome `agent-creates-evict-recent-setups.md`, plan `replies-match-session-changes`.

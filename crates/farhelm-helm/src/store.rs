@@ -88,8 +88,13 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// Keep suggestions useful without letting routine creates grow helm.db
-/// forever. The same bounded window supplies recency and frequency; callers
-/// must never turn an idempotent replay into a second record.
+/// forever. A host installation's recent setups, its recent folders and its
+/// window of recognized creates are each cut to this many newest rows on their
+/// own, so filling one never empties another (R-6AHDZ). Setups for new
+/// containers and sandboxes have a window of this size of their own, which
+/// command launches there use up too (R-A5HE0). How often a setup was used is
+/// counted from the kept rows, so callers must never turn an idempotent replay
+/// into a second record.
 pub(crate) const MAX_LAUNCH_HISTORY: i64 = 100;
 
 /// Return whether one durable history key is newer under the SQL order.
@@ -203,7 +208,8 @@ fn upsert_folder_history(
 /// A shell launch updates its own wrapper memory and leaves the remembered
 /// agent permission in place, since the shell had no mode to choose.
 /// Returns whether the history row was new. A create with no
-/// explicit selection records nothing here and returns `false`.
+/// explicit selection records nothing here and returns `false`, and it never
+/// pushes a recorded launch out either (R-6AHDZ).
 ///
 /// The selection comes from the caller, never from `create.entry.launch`:
 /// that field is the supervisor's reply, which a remote host controls, and
@@ -11659,9 +11665,10 @@ impl HelmStore {
                 (ordering_kind, ordering_value, entry.id.as_str()),
                 (kind, value, session_id.as_str()),
             )) {
-                // The session-id row was deliberately reclaimed from the
-                // bounded admission window. Letting this old observation
-                // back in would resurrect history that the window evicted.
+                // This session was already pushed out of the bounded admission
+                // window, or sorts behind one that was. Its row may be gone,
+                // so the key alone could not recognize a repeat, and letting
+                // the old observation in would bring evicted history back.
                 tx.commit().context("committing ignored old create history")?;
                 return Ok(false);
             }
@@ -11771,10 +11778,17 @@ impl HelmStore {
                 repository_history::record(&tx, repo)?;
             }
 
-            // Find the newest row that will be evicted before deleting it.
+            // Find the newest row behind the window before deleting any.
             // Persisting this lower watermark is what keeps a delayed replay
             // from re-admitting an observation after its id row has been
-            // reclaimed to honor the window bound.
+            // reclaimed to honor the window bound. A row that a kept launch
+            // holds back from eviction still counts here. While the order
+            // stays the same, such rows sort behind the newest 100, so this
+            // finds the row just displaced. The switch to time order can move
+            // one back in front, and then several rows fall out at once. That
+            // is safe: the held row's time entered the fallback frontier when
+            // the row was displaced, and that frontier refuses everything
+            // behind it.
             let evicted_cutoff: Option<(i64, i64, String, i64)> = tx
                 .query_row(
                     "SELECT ordering_kind, ordering_value, session_id, created_at FROM create_history_sessions
@@ -11819,19 +11833,18 @@ impl HelmStore {
                 .context("recording create-history eviction cutoff")?;
             }
 
-            // Folder history is independently bounded, but structured rows
-            // are projections of the admission window. A raw create can
-            // therefore evict a structured setup and its frequency weight.
+            // The user's own launches, the folders and the window are bounded
+            // one by one. A command launch or an agent's create adds no row to
+            // `launch_history`, so however many arrive, they never push out a
+            // setup the user launched or lower how often it counts (R-6AHDZ).
             tx.execute(
-                "DELETE FROM launch_history
-                 WHERE host_id = ?1 AND host_identity = ?2
-                   AND NOT EXISTS (
-                       SELECT 1 FROM create_history_sessions AS admission
-                       WHERE admission.host_id = launch_history.host_id
-                         AND admission.host_identity = launch_history.host_identity
-                         AND admission.session_id = launch_history.session_id
-                   )",
-                rusqlite::params![host, identity],
+                "DELETE FROM launch_history WHERE rowid IN (
+                     SELECT rowid FROM launch_history
+                     WHERE host_id = ?1 AND host_identity = ?2
+                     ORDER BY ordering_kind DESC, ordering_value DESC, session_id ASC
+                     LIMIT -1 OFFSET ?3
+                 )",
+                rusqlite::params![host, identity, MAX_LAUNCH_HISTORY],
             )
             .context("evicting old structured launch records")?;
             tx.execute(
@@ -11844,28 +11857,27 @@ impl HelmStore {
                 rusqlite::params![host, identity, MAX_LAUNCH_HISTORY],
             )
             .context("evicting old folder records")?;
+            // After the launches, never before: a launch that was just evicted
+            // must release its admission row in the same transaction. A kept
+            // launch needs that row, because only it says which repository a
+            // fresh checkout was made from; without it the setup would come
+            // back as an ordinary folder launch. So the table holds at most
+            // the window and one row per kept launch.
             tx.execute(
                 "DELETE FROM create_history_sessions WHERE rowid IN (
                      SELECT rowid FROM create_history_sessions
                      WHERE host_id = ?1 AND host_identity = ?2
                      ORDER BY ordering_kind DESC, ordering_value DESC, session_id ASC
                      LIMIT -1 OFFSET ?3
+                 ) AND NOT EXISTS (
+                     SELECT 1 FROM launch_history
+                     WHERE launch_history.host_id = create_history_sessions.host_id
+                       AND launch_history.host_identity = create_history_sessions.host_identity
+                       AND launch_history.session_id = create_history_sessions.session_id
                  )",
                 rusqlite::params![host, identity, MAX_LAUNCH_HISTORY],
             )
             .context("evicting old create-history admissions")?;
-            tx.execute(
-                "DELETE FROM launch_history
-                 WHERE host_id = ?1 AND host_identity = ?2
-                   AND NOT EXISTS (
-                       SELECT 1 FROM create_history_sessions AS admission
-                       WHERE admission.host_id = launch_history.host_id
-                         AND admission.host_identity = launch_history.host_identity
-                         AND admission.session_id = launch_history.session_id
-                   )",
-                rusqlite::params![host, identity],
-            )
-            .context("removing structured projections evicted from the admission window")?;
             tx.commit().context("committing create history")?;
             Ok(folder_changed || launch_changed || environment_changed || github_repo.is_some())
         })
@@ -11990,8 +12002,12 @@ impl HelmStore {
     ///
     /// Corrupt historical JSON or repo intent is skipped rather than made into
     /// a malformed API result. A fresh setup must never degrade into an ordinary
-    /// folder setup just because its provenance cannot be decoded. The next
-    /// successful record can still evict it through the normal bounded window.
+    /// folder setup just because its provenance cannot be decoded. A skipped
+    /// row still counts toward the bound, and newer launches push it out like
+    /// any other.
+    ///
+    /// The repository comes from the launch's admission row, which the create
+    /// transaction keeps for as long as the launch itself.
     pub async fn launch_history(
         &self,
         host: HostId,
@@ -12558,8 +12574,9 @@ mod tests {
     }
 
     /// Count the four history tables without exposing a production-only
-    /// diagnostics API. Bound tests use this to prove that one accepted
-    /// create transaction leaves every durable projection in lockstep.
+    /// diagnostics API, in the order admissions, cutoffs, launches, folders.
+    /// Bound tests use this to prove that one accepted create transaction
+    /// leaves every table within its own bound.
     fn history_counts(store: &HelmStore, host: HostId, identity: &str) -> (i64, i64, i64, i64) {
         let conn = store.conn.lock();
         let count = |table: &str| {
@@ -16143,17 +16160,12 @@ mod tests {
         );
     }
 
-    /// Raw creates share the admission window with structured creates.
-    ///
-    /// This prevents a one-time structured setup from surviving as a
-    /// suggestion after later raw launches have evicted its unique session
-    /// record; frequency is derived from these surviving projections.
-    #[tokio::test]
-    async fn raw_creates_evict_structured_projections_from_the_shared_window() {
-        let (_dir, store) = fresh_store().await;
-        let host = host_with_identity(&store, "window.example", "identity-a").await;
-        let structured = SessionInfo {
-            creation_seq: Some(1),
+    /// One of the user's own launches of the plain Codex setup, sequenced and
+    /// timestamped alike. The recent-setups tests need many of these beside
+    /// creates that are no setup, which plain [`session`] rows stand for.
+    fn own_setup(id: &str, sequence: u64) -> SessionInfo {
+        SessionInfo {
+            creation_seq: Some(sequence),
             launch: crate::launches::test_agent_launch(LaunchSelection {
                 custom_agent: None,
                 permission_flags: None,
@@ -16165,51 +16177,305 @@ mod tests {
                 container: None,
                 workspace_trust: None,
             }),
-            ..session("structured", 1)
-        };
-        assert!(
-            store
-                .record_create_history(host, "identity-a", &structured)
-                .await
-                .expect("admit structured create")
-        );
-        for sequence in 2..=101 {
-            let raw = SessionInfo {
+            ..session(id, sequence as i64)
+        }
+    }
+
+    /// Admit one command launch per sequence number, each in a folder of its
+    /// own. These are the creates that must not cost the user a recent setup.
+    async fn admit_command_launches(
+        store: &HelmStore,
+        host: HostId,
+        sequences: std::ops::RangeInclusive<u64>,
+    ) {
+        for sequence in sequences {
+            let command = SessionInfo {
                 creation_seq: Some(sequence),
-                ..session(&format!("raw-{sequence}"), sequence as i64)
+                ..session(&format!("command-{sequence:03}"), sequence as i64)
             };
             assert!(
                 store
-                    .record_create_history(host, "identity-a", &raw)
+                    .record_create_history(host, "identity-a", &command)
                     .await
-                    .expect("admit raw create")
+                    .expect("admit command launch")
             );
         }
+    }
+
+    /// The working directories of the recent launches, newest first. Every
+    /// test session has a folder named after its id, so this says which
+    /// launches were kept.
+    async fn recent_launch_folders(store: &HelmStore, host: HostId) -> Vec<String> {
+        store
+            .launch_history(host, "identity-a")
+            .await
+            .expect("read recent launches")
+            .into_iter()
+            .map(|launch| launch.cwd)
+            .collect()
+    }
+
+    /// An agent that starts many sessions, or a user who runs many commands,
+    /// must not empty the New dialog's recent setups: neither is a setup the
+    /// user chose there. They used to share one window of 100 with them.
+    ///
+    /// Specified: 200 command launches and agents' creates after one setup of
+    /// the user's leave that setup, fill the create window and the folders to
+    /// their own bounds, and keep the setup's admission row beside the window.
+    #[tokio::test]
+    async fn other_creates_leave_recent_setups() {
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "window.example", "identity-a").await;
         assert!(
             store
-                .launch_history(host, "identity-a")
+                .record_create_history(host, "identity-a", &own_setup("own", 1))
                 .await
-                .expect("read projections")
-                .is_empty()
+                .expect("admit the user's setup")
         );
+        for sequence in (2..=200).step_by(2) {
+            admit_command_launches(&store, host, sequence..=sequence).await;
+            // An agent's create replies with a full agent launch, but carries
+            // no selection of the user's.
+            let agents = own_setup(&format!("agents-{sequence}"), sequence + 1);
+            assert!(
+                store
+                    .record_create_history_with_destination(
+                        host,
+                        "identity-a",
+                        &admitted_row(host, &agents),
+                        HistoryPaths {
+                            canonical_cwd: &agents.cwd,
+                            display_cwd: &agents.cwd,
+                        },
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("admit an agent's create")
+            );
+        }
+        assert_eq!(recent_launch_folders(&store, host).await, ["/own"]);
         assert_eq!(
             history_counts(&store, host, "identity-a"),
-            (100, 1, 0, 100),
-            "the shared window, its cutoff, structured projection, and separately bounded folders all have their documented sizes"
+            (101, 1, 1, 100),
+            "the window and the setup's own row, one cutoff, the setup, and the folders at their bound"
         );
-        assert!(
-            !store
-                .record_create_history(host, "identity-a", &structured)
+    }
+
+    /// Recent setups must stay bounded without the window's help, and a launch
+    /// that leaves them must release the admission row it held, or helm.db
+    /// would grow with every setup ever used.
+    ///
+    /// Specified: with 100 setups of the user's and 100 newer command
+    /// launches, a 101st setup pushes out the oldest one and nothing else. The
+    /// admissions are then the newest 100 creates and the 99 older setups.
+    #[tokio::test]
+    async fn the_users_own_101st_setup_pushes_out_the_oldest() {
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "own-bound.example", "identity-a").await;
+        for sequence in 1..=100 {
+            store
+                .record_create_history(
+                    host,
+                    "identity-a",
+                    &own_setup(&format!("own-{sequence:03}"), sequence),
+                )
                 .await
-                .expect("reject evicted replay")
+                .expect("admit a setup of the user's");
+        }
+        admit_command_launches(&store, host, 101..=200).await;
+        assert_eq!(
+            history_counts(&store, host, "identity-a"),
+            (200, 1, 100, 100),
+            "every setup survives 100 command launches"
         );
+
+        store
+            .record_create_history(host, "identity-a", &own_setup("own-101", 201))
+            .await
+            .expect("admit the 101st setup");
+        let folders = recent_launch_folders(&store, host).await;
+        assert_eq!(folders.len(), 100);
+        assert_eq!(folders.first().map(String::as_str), Some("/own-101"));
+        assert_eq!(folders.last().map(String::as_str), Some("/own-002"));
+        assert_eq!(
+            history_counts(&store, host, "identity-a"),
+            (199, 1, 100, 100),
+            "the setup that left took its admission row along"
+        );
+    }
+
+    /// A recent checkout setup knows its repository only through its admission
+    /// row. If the window evicted that row, the setup would come back as a
+    /// launch into the old checkout's folder, and the folder New fills in
+    /// would follow it there.
+    ///
+    /// Specified: a checkout setup still names its repository after 100 later
+    /// creates, on this open of the database and the next.
+    #[tokio::test]
+    async fn a_checkout_setup_keeps_its_repository_behind_the_window() {
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "checkout-window.example", "identity-a").await;
+        let repo = farhelm_proto::parse_github_repo("acme/bar").expect("parse repository");
+        let checkout = own_setup("checkout", 1);
+        store
+            .record_create_history_with_destination(
+                host,
+                "identity-a",
+                &admitted_row(host, &checkout),
+                HistoryPaths {
+                    canonical_cwd: &checkout.cwd,
+                    display_cwd: &checkout.cwd,
+                },
+                Some(&repo),
+                checkout.launch.agent_selection(),
+            )
+            .await
+            .expect("admit the checkout setup");
+        admit_command_launches(&store, host, 2..=101).await;
+
+        let before = store.launch_history(host, "identity-a").await.unwrap();
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].github_repo.as_ref(), Some(&repo));
+        drop(store);
+        let reopened = HelmStore::open(&dir.path().join("helm.db"))
+            .await
+            .expect("reopen store");
+        assert_eq!(
+            reopened.launch_history(host, "identity-a").await.unwrap(),
+            before
+        );
+    }
+
+    /// The create window decides which creates count, and keeping a setup past
+    /// it must not loosen that: a repeated reply would otherwise count the
+    /// setup again or bring an evicted create back.
+    ///
+    /// Specified: with one create evicted and one setup kept behind the
+    /// window, a replay of either records nothing, before and after a reopen.
+    #[tokio::test]
+    async fn replays_behind_the_window_record_nothing_beside_a_kept_setup() {
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "kept-replay.example", "identity-a").await;
+        let evicted = SessionInfo {
+            creation_seq: Some(1),
+            ..session("evicted", 1)
+        };
+        let kept = own_setup("kept", 2);
+        for entry in [&evicted, &kept] {
+            assert!(
+                store
+                    .record_create_history(host, "identity-a", entry)
+                    .await
+                    .expect("admit an old create")
+            );
+        }
+        admit_command_launches(&store, host, 3..=102).await;
+        let counts = history_counts(&store, host, "identity-a");
+        assert_eq!(counts, (101, 1, 1, 100), "one row was kept, one evicted");
+
+        let refuse_both = async |store: &HelmStore| {
+            for entry in [&evicted, &kept] {
+                assert!(
+                    !store
+                        .record_create_history(host, "identity-a", entry)
+                        .await
+                        .expect("refuse a replay"),
+                    "{} is a replay",
+                    entry.id
+                );
+            }
+            assert_eq!(history_counts(store, host, "identity-a"), counts);
+            assert_eq!(recent_launch_folders(store, host).await, ["/kept"]);
+        };
+        refuse_both(&store).await;
+        drop(store);
+        let reopened = HelmStore::open(&dir.path().join("helm.db"))
+            .await
+            .expect("reopen store");
+        refuse_both(&reopened).await;
+    }
+
+    /// A create without a sequence number sorts an installation's history
+    /// again, by time. Setups kept behind the window are then sorted with all
+    /// other rows and can land in front of it or stay behind it, which is the
+    /// one moment when more than one row falls out of the window at once.
+    ///
+    /// Specified: both setups survive the switch in time order, only creates
+    /// that are no setup are evicted, and no replay of any of them is accepted
+    /// afterwards, also after a reopen.
+    #[tokio::test]
+    async fn setups_behind_the_window_survive_the_switch_to_time_order() {
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "kept-switch.example", "identity-a").await;
+        // The first setup's host clock ran ahead, so by time it is newer than
+        // every command launch; by sequence both setups are the oldest.
+        let ahead = SessionInfo {
+            created_at: 1_000,
+            ..own_setup("ahead", 1)
+        };
+        let behind = own_setup("behind", 2);
+        for entry in [&ahead, &behind] {
+            store
+                .record_create_history(host, "identity-a", entry)
+                .await
+                .expect("admit an old setup");
+        }
+        admit_command_launches(&store, host, 3..=102).await;
+        assert_eq!(
+            recent_launch_folders(&store, host).await,
+            ["/behind", "/ahead"]
+        );
+        assert_eq!(history_counts(&store, host, "identity-a"), (102, 1, 2, 100));
+
+        let legacy = SessionInfo {
+            creation_seq: None,
+            created_at: 2_000,
+            ..own_setup("legacy", 0)
+        };
+        assert!(
+            store
+                .record_create_history(host, "identity-a", &legacy)
+                .await
+                .expect("switch to time order")
+        );
+        let kept = ["/legacy", "/ahead", "/behind"];
+        assert_eq!(recent_launch_folders(&store, host).await, kept);
+        let counts = history_counts(&store, host, "identity-a");
+        assert_eq!(
+            counts,
+            (101, 1, 3, 100),
+            "the two oldest command launches made room, and the oldest setup stayed behind the window"
+        );
+
+        drop(store);
+        let reopened = HelmStore::open(&dir.path().join("helm.db"))
+            .await
+            .expect("reopen store");
+        let evicted = [3, 4].map(|sequence| SessionInfo {
+            creation_seq: Some(sequence),
+            ..session(&format!("command-{sequence:03}"), sequence as i64)
+        });
+        for entry in [&legacy, &ahead, &behind].into_iter().chain(&evicted) {
+            assert!(
+                !reopened
+                    .record_create_history(host, "identity-a", entry)
+                    .await
+                    .expect("refuse a replay"),
+                "{} is a replay",
+                entry.id
+            );
+        }
+        assert_eq!(history_counts(&reopened, host, "identity-a"), counts);
+        assert_eq!(recent_launch_folders(&reopened, host).await, kept);
     }
 
     /// An eviction cutoff is durable admission state, not an in-memory hint.
     ///
     /// Reopening between eviction and retry exercises the failure mode where
     /// a reclaimed primary-key row would otherwise let an old create rebuild
-    /// its structured projection and inflate frequency.
+    /// its structured projection and inflate frequency. The later creates are
+    /// setups too, since only those push an older setup out.
     #[tokio::test]
     async fn evicted_create_replay_stays_rejected_after_reopen() {
         let (dir, store) = fresh_store().await;
@@ -16242,6 +16508,7 @@ mod tests {
                     "identity-a",
                     &SessionInfo {
                         creation_seq: Some(sequence),
+                        launch: crate::launches::test_agent_launch(selection.clone()),
                         ..session(&format!("later-{sequence}"), sequence as i64)
                     },
                 )
@@ -16257,13 +16524,9 @@ mod tests {
                 .expect("consult durable cutoff"),
             "the replay cannot recreate an evicted structured setup"
         );
-        assert!(
-            reopened
-                .launch_history(host, "identity-a")
-                .await
-                .expect("read structured projections")
-                .is_empty()
-        );
+        let launches = recent_launch_folders(&reopened, host).await;
+        assert_eq!(launches.len(), MAX_LAUNCH_HISTORY as usize);
+        assert!(!launches.contains(&first.cwd));
     }
 
     /// Legacy observations retain their protocol fallback rather than a
@@ -16417,6 +16680,8 @@ mod tests {
     /// eviction, not reinterpret the timestamp attached to the newest
     /// sequence eviction. A clock-disordered early create is the regression:
     /// it was evicted by sequence but would look recent by timestamp alone.
+    /// The later creates are setups too, so that the early one is evicted
+    /// rather than kept as a recent setup.
     #[tokio::test]
     async fn fallback_switch_rejects_a_clock_disordered_evicted_replay_after_reopen() {
         let (dir, store) = fresh_store().await;
@@ -16435,7 +16700,7 @@ mod tests {
         };
         let early = SessionInfo {
             creation_seq: Some(1),
-            launch: crate::launches::test_agent_launch(selection),
+            launch: crate::launches::test_agent_launch(selection.clone()),
             ..session("clock-ahead", 10_000)
         };
         store
@@ -16449,6 +16714,7 @@ mod tests {
                     "identity-a",
                     &SessionInfo {
                         creation_seq: Some(sequence),
+                        launch: crate::launches::test_agent_launch(selection.clone()),
                         ..session(&format!("sequence-{sequence:03}"), sequence as i64)
                     },
                 )
