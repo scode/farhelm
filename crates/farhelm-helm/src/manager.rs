@@ -849,9 +849,8 @@ pub fn peer_text(text: &str) -> String {
 
 /// [`peer_text`] with a caller-chosen byte cap, for peers whose diagnostics
 /// have a different natural size than a supervisor's one-sentence refusals.
-/// The escaping half is identical and non-negotiable; only the bound varies.
-/// Its one other caller, the old desktop webview's console pipe, went with the
-/// Dioxus UI.
+/// The cap applies before escaping. Leave room for quotes, escapes and the
+/// truncation marker when combining several excerpts in one diagnostic.
 pub fn peer_text_capped(text: &str, cap: usize) -> String {
     let truncated = text.len() > cap;
     // Split on a char boundary — `text` is a Rust `String`, so a byte

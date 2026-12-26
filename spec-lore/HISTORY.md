@@ -1981,6 +1981,20 @@ retired: R-976QA
   in the `host-setup-update-and-uninstall-follow-ups` plan. Failed and uncertain uninstalls join setup and Update
   failures on the avatar and in the attention list. A required Update keeps its button. Adopt clears a failed
   uninstall's mark only while that run is still the latest. A refusal before the run starts keeps its dialog or notice.
+- 2026-12-26 (R-8NGCK): the maintainer narrowed the 2026-12-24 decision to the user's own tailnet. A short name could
+  otherwise choose another tailnet's machine for SSH sign-in. That machine needs its full Tailscale name or IP, as does
+  any machine when Tailscale assigns names but the helm cannot identify the local tailnet. Where Tailscale assigns no
+  names, reported hostnames still work except for machines marked as outside the tailnet. The maintainer approved
+  showing possible replacements for the user to verify, including when a shared machine has the old name. Source: plan
+  `tailscale-short-name-scoping`.
+- 2026-12-26 (R-SD8RV): the maintainer extended the 2026-12-24 exception for ambiguous names. Even behind an alias,
+  candidates can appear wherever the refusal does, including in replies to agents, when only a shared machine matches,
+  when the local tailnet is unknown or when local machines report an unmatched name. Source: plan
+  `tailscale-short-name-scoping`.
+- 2026-12-26 (R-S6JK2): the maintainer accepted a limit on the rename remedy recorded on 2026-12-25. For a container
+  host with no recorded machine and account, a rename cannot restore a saved short name for a shared machine or make an
+  unknown local tailnet identifiable. **Forget this host** drops Farhelm's records of the host, containers and recipe
+  images without cleaning up the machine. Source: plan `tailscale-short-name-scoping`.
 
 ## Host setup and provisioning
 

@@ -384,8 +384,10 @@ longer possible.
 
 Known gap: without a recorded machine and account, a Tailscale host whose registered name is not, or is no longer, the
 one Tailscale assigned is not found by that name (R-8NGCK), and its address cannot be corrected either. Renaming the
-machine in Tailscale to the registered name restores the route, once no other machine holds that name. The refusal says
-so.
+machine in Tailscale to the registered name restores the route, once no other machine holds that name; the refusal says
+so. When such an unrecorded host was saved under a short name for a machine shared from another tailnet (or when the
+local tailnet cannot be determined from Tailscale's status), renaming cannot move the machine into the user's own
+tailnet, leaving **Forget this host** as the recovery path.
 
 enforced_by: test:crates/farhelm-helm/src/store/podman.rs::place_removal_names_all_referring_containers,
 test:crates/farhelm-helm/src/hosts.rs::an_unrecorded_machine_keeps_its_address_and_names_the_tailscale_rename,

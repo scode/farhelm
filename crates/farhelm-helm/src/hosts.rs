@@ -1268,13 +1268,11 @@ async fn move_referenced_place(
 /// Why the address of container host `row` stays when Farhelm never recorded
 /// which machine and account it is, with the way out for a Tailscale host.
 ///
-/// Farhelm finds a Tailscale host only by the name Tailscale assigned (R-8NGCK).
-/// After a rename in Tailscale the saved name finds nothing, or finds another
+/// After a rename in Tailscale the saved name may find nothing or find another
 /// machine. Nothing can confirm a new address here, and deleting the containers
-/// needs the host to be reachable, so apart from forgetting the host (R-S6JK2)
-/// only a rename back gets the user out. Farhelm can't tell why the user is
-/// changing the address, so the sentence is conditional, and it doesn't promise
-/// that the user may rename machines there.
+/// needs the host to be reachable. Suggest a rename back conditionally. The row
+/// can't tell us whether the user may rename the machine or whether its short
+/// name would qualify even then (R-8NGCK, R-S6JK2).
 ///
 /// A host saved by IP address has no name to give back and gets the plain
 /// refusal. Where the control server assigns no names, Farhelm goes by the name
@@ -2440,12 +2438,12 @@ mod tests {
     };
 
     /// A Tailscale host whose name no longer matches can't be reached to delete its containers. Without a recorded
-    /// machine its address can't be corrected either, so the refusal has to name the way out.
+    /// machine its address can't be corrected either, so the refusal suggests a possible remedy.
     ///
     /// Spec (R-S6JK2): refusing the address change of a Tailscale host with no recorded machine adds that renaming the
     /// machine in Tailscale to the saved name makes it reachable, naming the short name alone when a login or a full
     /// DNS name was saved. A host saved by IP address has no such name, and an ordinary SSH host is not found through
-    /// Tailscale, so neither says it.
+    /// Tailscale, so neither says it. This checks the advice, which has the known limits in R-S6JK2.
     #[farhelm_testtrace::test]
     async fn an_unrecorded_machine_keeps_its_address_and_names_the_tailscale_rename() {
         let directory = tempfile::tempdir().unwrap();

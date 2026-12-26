@@ -9,7 +9,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ffi::OsStr,
     fs,
     io::{Read, Write},
@@ -641,11 +641,23 @@ struct Status {
     #[serde(rename = "Self")]
     local: Option<Peer>,
     peer: Option<BTreeMap<String, Peer>>,
+    current_tailnet: Option<Tailnet>,
+    #[serde(rename = "MagicDNSSuffix")]
+    suffix: Option<String>,
+}
+
+/// Only the naming domain is relevant to a short lookup. The display name may differ.
+#[derive(Deserialize)]
+struct Tailnet {
+    #[serde(rename = "MagicDNSSuffix")]
+    suffix: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Peer {
+    #[serde(default)]
+    sharee_node: bool,
     host_name: String,
     #[serde(rename = "DNSName")]
     dns_name: String,
@@ -656,57 +668,69 @@ struct Peer {
 }
 
 impl Status {
-    /// Exact IPs and qualified names take priority. Short names must identify a single node across the tailnet.
-    ///
-    /// A short name is the first label of the DNS name Tailscale assigned (R-8NGCK). The hostname a node reports for
-    /// itself is not one: the node found here decides which SSH host keys are trusted, and any machine in the tailnet
-    /// can report any hostname, so matching it would let that machine stand in for the real one or make its name
-    /// ambiguous. Only when no node has a DNS name (a control server without MagicDNS) is there nothing assigned to
-    /// prefer, and the reported hostnames are the only names left.
-    fn resolve(&self, host: &str) -> anyhow::Result<(IpAddr, &[String])> {
-        let peers = || {
+    /// Prefer the current field to its deprecated top-level spelling. On older clients we can
+    /// still infer the suffix from Self, but a peer's name says nothing about our own tailnet.
+    fn local_suffix(&self) -> Option<&str> {
+        [
+            self.current_tailnet
+                .as_ref()
+                .and_then(|t| t.suffix.as_deref()),
+            self.suffix.as_deref(),
             self.local
-                .iter()
-                .chain(self.peer.iter().flat_map(BTreeMap::values))
-        };
+                .as_ref()
+                .and_then(Peer::assigned_name)
+                .map(|(_, suffix)| suffix),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|s| s.trim_matches('.'))
+        .find(|s| !s.is_empty())
+    }
+
+    /// Self is a possible destination and also counts when deciding whether this network assigns names.
+    fn peers(&self) -> impl Iterator<Item = &Peer> {
+        self.local
+            .iter()
+            .chain(self.peer.iter().flat_map(BTreeMap::values))
+    }
+
+    /// The chosen peer supplies both the address and the keys. Decide whether the user gave
+    /// an explicit address before matching anything, so even a single-label DNSName in status
+    /// can't turn a short name into an exact match outside the local tailnet (R-8NGCK).
+    fn resolve(&self, host: &str) -> anyhow::Result<(IpAddr, &[String])> {
         let name = host.trim_end_matches('.');
         let exact_ip = host.parse::<IpAddr>().ok();
-        let mut matches = peers().filter(|peer| match exact_ip {
-            Some(ip) => peer
-                .addresses
-                .as_deref()
-                .is_some_and(|ips| ips.contains(&ip)),
-            None => peer
-                .dns_name
-                .trim_end_matches('.')
-                .eq_ignore_ascii_case(name),
-        });
-        let peer = match (matches.next(), matches.next()) {
-            (Some(peer), None) => Some(peer),
-            (None, None) if exact_ip.is_none() && !name.contains('.') => {
-                let names_assigned = peers().any(|peer| !peer.dns_name.is_empty());
-                let mut matches = peers().filter(|peer| {
-                    if names_assigned {
-                        peer.dns_name.split_once('.')
-                            .is_some_and(|(short, _)| short.eq_ignore_ascii_case(name))
-                    } else {
-                        peer.host_name.eq_ignore_ascii_case(name)
-                    }
-                });
-                let first = matches.next();
-                if let (Some(first), Some(second)) = (first, matches.next()) {
-                    let first = first.display_address();
-                    let second = second.display_address();
-                    bail!(
-                        "More than one Tailscale node has that name. Enter a full MagicDNS name or Tailscale IP, such as {first:?} or {second:?}."
-                    );
+        let suffix = self.local_suffix();
+        let peer = if exact_ip.is_none() && !name.contains('.') {
+            self.resolve_short(name, suffix)?
+        } else {
+            let mut matches = self.peers().filter(|peer| match exact_ip {
+                Some(ip) => peer
+                    .addresses
+                    .as_deref()
+                    .is_some_and(|ips| ips.contains(&ip)),
+                None => peer
+                    .dns_name
+                    .trim_end_matches('.')
+                    .eq_ignore_ascii_case(name),
+            });
+            match (matches.next(), matches.next()) {
+                (Some(peer), None) => peer,
+                (None, None) => {
+                    let old_name = name
+                        .split_once('.')
+                        .filter(|(_, tail)| {
+                            exact_ip.is_none()
+                                && suffix.is_some_and(|s| s.eq_ignore_ascii_case(tail))
+                        })
+                        .map(|(label, _)| label);
+                    return Err(self.unmatched(old_name, suffix, &[]));
                 }
-                first
+                _ => bail!(
+                    "More than one Tailscale node matches this destination. Enter its Tailscale IP."
+                ),
             }
-            (None, None) => None,
-            _ => bail!("More than one Tailscale node matches this destination. Enter its Tailscale IP."),
-        }
-        .context("No Tailscale node matches this destination. Enter its node name or Tailscale IP.")?;
+        };
         let keys = peer
             .keys
             .as_deref()
@@ -719,27 +743,160 @@ impl Status {
             .context("Tailscale does not advertise a network address for that node.")?;
         Ok((address, keys))
     }
+
+    /// A machine can report any hostname. Only consider it for a connection if there are
+    /// no assigned names anywhere in this status. Otherwise it's a hint at most.
+    fn resolve_short(&self, name: &str, suffix: Option<&str>) -> anyhow::Result<&Peer> {
+        let assigned = self.peers().any(|peer| !peer.dns_name.is_empty());
+        let (local, outside): (Vec<_>, Vec<_>) = self
+            .peers()
+            .filter(|peer| {
+                if assigned {
+                    peer.dns_name
+                        .split('.')
+                        .next()
+                        .is_some_and(|label| label.eq_ignore_ascii_case(name))
+                } else {
+                    peer.host_name.eq_ignore_ascii_case(name)
+                }
+            })
+            .partition(|peer| peer.is_local(suffix));
+
+        // Some status responses have DNSName values but no domain on any machine.
+        // Even a populated suffix can't establish membership for a bare label.
+        if assigned && (suffix.is_none() || !self.peers().any(|p| p.assigned_name().is_some())) {
+            // Without a known suffix, only nameless peers can supply an unverified hint.
+            let reported = self.reported_hints(Some(name), None, !outside.is_empty());
+            bail!(
+                "Farhelm can't tell which machines belong to your tailnet. Check Tailscale's machine list or run `tailscale status` and enter the full Tailscale name or IP.{reported}{}",
+                candidates(
+                    "Matches",
+                    outside.into_iter().filter_map(Peer::display_address),
+                    if reported.is_empty() { 253 } else { 128 }
+                )
+            );
+        }
+        match local.as_slice() {
+            [peer] => Ok(*peer),
+            [] if !assigned && !outside.is_empty() => bail!(
+                "Short names only work in your own tailnet. Check Tailscale's machine list or run `tailscale status` and enter the Tailscale IP.{}",
+                candidates(
+                    "Outside your tailnet",
+                    outside.into_iter().filter_map(Peer::display_ip),
+                    253
+                )
+            ),
+            [] => Err(self.unmatched(Some(name), suffix, &outside)),
+            _ => bail!(
+                "More than one Tailscale node has that name. Check Tailscale's machine list or run `tailscale status` and enter the machine's Tailscale IP.{}",
+                candidates(
+                    "Matches",
+                    local.iter().filter_map(|peer| peer.display_ip()),
+                    253
+                )
+            ),
+        }
+    }
+
+    /// Keep reported hostnames out of selection even when there's only one suggestion.
+    /// Give the instructions first, since escaping an unusual name can push the end of
+    /// the list past the host manager's diagnostic limit (R-GZX6D).
+    fn reported_hints(
+        &self,
+        old_name: Option<&str>,
+        suffix: Option<&str>,
+        another_list: bool,
+    ) -> String {
+        let hints = self
+            .peers()
+            .filter(|peer| {
+                old_name.is_some_and(|name| peer.host_name.eq_ignore_ascii_case(name))
+                    && peer.is_local(suffix)
+            })
+            .filter_map(Peer::display_address);
+        // Budget for two full DNS names or four shorter excerpts. A nameless peer
+        // with no IP takes no space, so it shouldn't shorten the other list.
+        candidates(
+            "Machines reporting that hostname (unverified — check in Tailscale before changing the address)",
+            hints,
+            if another_list { 128 } else { 253 },
+        )
+    }
+
+    /// Show both leads when another tailnet has the old name and a local machine still reports it.
+    fn unmatched(
+        &self,
+        old_name: Option<&str>,
+        suffix: Option<&str>,
+        outside: &[&Peer],
+    ) -> anyhow::Error {
+        let reported = self.reported_hints(old_name, suffix, !outside.is_empty());
+        let mut message = if outside.is_empty() {
+            "No Tailscale node matches this destination. Check Tailscale's machine list or run `tailscale status` to find the machine's Tailscale name or IP."
+        } else {
+            "Short names only work in your own tailnet. Check Tailscale's machine list or run `tailscale status` and enter the full Tailscale name or IP."
+        }.to_owned();
+        message.push_str(&reported);
+        message.push_str(&candidates(
+            "Outside your tailnet",
+            outside.iter().filter_map(|peer| peer.display_address()),
+            if reported.is_empty() { 253 } else { 128 },
+        ));
+        anyhow!(message)
+    }
 }
 
 impl Peer {
-    /// Name candidates in an ambiguous lookup without dumping the tailnet's status or keys.
-    fn display_address(&self) -> String {
-        if self.dns_name.is_empty() {
-            return self
-                .addresses
-                .as_deref()
-                .and_then(|ips| ips.first())
-                .map_or_else(
-                    || self.host_name.chars().take(253).collect(),
-                    ToString::to_string,
-                );
-        }
-        self.dns_name
-            .trim_end_matches('.')
-            .chars()
-            .take(253)
-            .collect()
+    /// Compare the entire suffix after the first label. A common DNS parent isn't enough.
+    fn assigned_name(&self) -> Option<(&str, &str)> {
+        self.dns_name.trim_end_matches('.').split_once('.')
     }
+
+    /// ShareeNode identifies a peer we shared a machine with. In the other direction,
+    /// a machine shared with us keeps its own tailnet's suffix. For nameless peers the
+    /// flag is the only signal available, including when considering replacement hints.
+    fn is_local(&self, suffix: Option<&str>) -> bool {
+        !self.sharee_node
+            && (self.dns_name.is_empty()
+                || self
+                    .assigned_name()
+                    .is_some_and(|(_, tail)| suffix.is_some_and(|s| s.eq_ignore_ascii_case(tail))))
+    }
+
+    /// Don't suggest the reported hostname itself. It would send the user back to the same refusal.
+    fn display_address(&self) -> Option<String> {
+        if self.assigned_name().is_some() {
+            Some(self.dns_name.trim_end_matches('.').to_ascii_lowercase())
+        } else {
+            self.display_ip()
+        }
+    }
+
+    /// A duplicate assigned name can't disambiguate its owners, but an IP can.
+    fn display_ip(&self) -> Option<String> {
+        self.addresses.as_ref()?.first().map(ToString::to_string)
+    }
+}
+
+/// Count distinct addresses before cutting or escaping them. Two peers with the same
+/// address still count separately when deciding whether a name is ambiguous.
+fn candidates(label: &str, addresses: impl Iterator<Item = String>, cap: usize) -> String {
+    let addresses: BTreeSet<_> = addresses.collect();
+    if addresses.is_empty() {
+        return String::new();
+    }
+    let shown = addresses
+        .iter()
+        .take(2)
+        .map(|address| crate::manager::peer_text_capped(address, cap))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut list = format!(" {label}: {shown}");
+    if addresses.len() > 2 {
+        list.push_str(&format!(" and {} more", addresses.len() - 2));
+    }
+    list.push('.');
+    list
 }
 
 /// Keep the private key files for a single destination together, including earlier prepared snapshots.
@@ -892,6 +1049,7 @@ mod tests {
         ssh_sign_in_args,
     };
 
+    // Two different nodes claim the same assigned name. Only their IPs distinguish them.
     const FIXTURE: &str = r#"{
         "TUN": true, "BackendState": "Running",
         "Self": {"HostName": "local", "DNSName": "local.tail.example.",
@@ -904,16 +1062,18 @@ mod tests {
                 "TailscaleIPs": ["100.100.12.35"], "sshHostKeys": ["ssh-ed25519 BBBB"]},
             "nodekey:b": {"HostName": "queue", "DNSName": "queue.tail.example.",
                 "TailscaleIPs": ["100.100.12.36"], "sshHostKeys": []},
-            "nodekey:c": {"HostName": "one", "DNSName": "race.a.example.",
+            "nodekey:c": {"HostName": "one", "DNSName": "race.tail.example.",
                 "TailscaleIPs": ["100.100.12.37"], "sshHostKeys": ["ssh-ed25519 CCCC"]},
-            "nodekey:d": {"HostName": "two", "DNSName": "race.b.example.",
-                "TailscaleIPs": ["100.100.12.38"], "sshHostKeys": ["ssh-ed25519 DDDD"]}
+            "nodekey:d": {"HostName": "two", "DNSName": "race.tail.example.",
+                "TailscaleIPs": ["100.100.12.38"], "sshHostKeys": ["ssh-ed25519 DDDD"]},
+            "nodekey:e": {"HostName": "three", "DNSName": "guest.other.example.",
+                "TailscaleIPs": ["100.100.12.39"], "sshHostKeys": ["ssh-ed25519 EEEE"]}
         }
     }"#;
 
     /// A status whose peers are `(HostName, DNSName, IP)`, each advertising a host key that names its IP, so a test can
     /// tell which node it was given. This machine reports `helm` and has `own_dns_name`.
-    fn status_of(own_dns_name: &str, peers: &[(&str, &str, &str)]) -> Status {
+    fn status_json(own_dns_name: &str, peers: &[(&str, &str, &str)]) -> serde_json::Value {
         let peers: serde_json::Map<String, serde_json::Value> = peers
             .iter()
             .map(|(host_name, dns_name, ip)| {
@@ -926,12 +1086,16 @@ mod tests {
                 )
             })
             .collect();
-        serde_json::from_value(serde_json::json!({
+        serde_json::json!({
             "TUN": true, "BackendState": "Running",
             "Self": {"HostName": "helm", "DNSName": own_dns_name, "TailscaleIPs": ["100.100.1.1"]},
             "Peer": peers,
-        }))
-        .unwrap()
+        })
+    }
+
+    /// Use the fields common to older clients. Only Self identifies the local tailnet here.
+    fn status_of(own_dns_name: &str, peers: &[(&str, &str, &str)]) -> Status {
+        serde_json::from_value(status_json(own_dns_name, peers)).unwrap()
     }
 
     /// Spec (R-8NGCK): a short name finds the node Tailscale assigned it to. A node that only reports the name is never
@@ -960,27 +1124,238 @@ mod tests {
         }
     }
 
-    /// Spec (R-8NGCK): when Tailscale lists no DNS name for any node, this machine included, the reported hostname is
-    /// the node name, and two nodes reporting the same one are refused.
+    /// Spec (R-8NGCK): when Tailscale lists no DNS name for any node, this machine included, only local
+    /// nodes compete by reported hostname. A ShareeNode still needs an explicit IP.
     ///
     /// Why: a control server without MagicDNS assigns no names at all. Requiring one there would cut off hosts that
     /// connect by name today and gain nothing, since no assigned name exists to protect.
     #[farhelm_testtrace::test]
     fn a_reported_name_works_where_no_node_has_an_assigned_one() {
-        let status = status_of(
+        let mut json = status_json(
             "",
             &[
                 ("dev", "", "100.100.3.1"),
                 ("twin", "", "100.100.3.2"),
                 ("twin", "", "100.100.3.3"),
+                ("dev", "", "100.100.3.4"),
+                ("away", "", "100.100.3.5"),
             ],
         );
+        json["Peer"]["nodekey:100.100.3.4"]["ShareeNode"] = true.into();
+        json["Peer"]["nodekey:100.100.3.5"]["ShareeNode"] = true.into();
+        let status: Status = serde_json::from_value(json).unwrap();
         let (address, _) = status.resolve("Dev").unwrap();
         assert_eq!(address, "100.100.3.1".parse::<IpAddr>().unwrap());
         let error = status.resolve("twin").unwrap_err().to_string();
         assert!(error.contains("More than one Tailscale node"), "{error}");
         assert!(error.contains("100.100.3.2"), "{error}");
         assert!(error.contains("100.100.3.3"), "{error}");
+        let error = status.resolve("away").unwrap_err().to_string();
+        assert!(
+            error.contains("Tailscale IP") && error.contains("100.100.3.5"),
+            "{error}"
+        );
+        assert_eq!(
+            status.resolve("100.100.3.5").unwrap().1,
+            ["ssh-ed25519 100.100.3.5"]
+        );
+        let error = status.resolve("absent").unwrap_err().to_string();
+        assert!(error.contains("tailscale status"), "{error}");
+    }
+
+    /// A disagreeing legacy suffix or Self name must never redirect SSH to another machine. A flagged peer
+    /// can't compete even when its suffix looks local (R-8NGCK).
+    #[farhelm_testtrace::test]
+    fn short_names_use_the_first_available_local_suffix() {
+        let mut json = status_json(
+            "helm.self.example.",
+            &[
+                ("a", "dev.current.example.", "100.100.4.1"),
+                ("b", "dev.legacy.example.", "100.100.4.2"),
+                ("c", "dev.self.example.", "100.100.4.3"),
+                ("d", "dev.current.example.", "100.100.4.4"),
+                ("e", "dev.sub.current.example.", "100.100.4.5"),
+            ],
+        );
+        json["Peer"]["nodekey:100.100.4.4"]["ShareeNode"] = true.into();
+        for (current, legacy, ip) in [
+            (
+                serde_json::json!({"MagicDNSSuffix": ".CURRENT.example."}),
+                "legacy.example",
+                "100.100.4.1",
+            ),
+            (serde_json::Value::Null, ".LEGACY.example.", "100.100.4.2"),
+            (
+                serde_json::json!({"MagicDNSSuffix": "."}),
+                "",
+                "100.100.4.3",
+            ),
+        ] {
+            json["CurrentTailnet"] = current;
+            json["MagicDNSSuffix"] = legacy.into();
+            let status: Status = serde_json::from_value(json.clone()).unwrap();
+            let (address, keys) = status.resolve("DEV.").unwrap();
+            assert_eq!(address, ip.parse::<IpAddr>().unwrap());
+            assert_eq!(keys, [format!("ssh-ed25519 {ip}")]);
+        }
+    }
+
+    /// One outside peer is enough to redirect a login. Even a unique match needs the full name or IP,
+    /// and each address in the refusal must lead to the corresponding peer (R-8NGCK).
+    #[farhelm_testtrace::test]
+    fn outside_machines_require_an_explicit_address() {
+        let peers = [
+            ("a", "guest.a.example", "100.100.5.1"),
+            ("b", "guest.b.example", "100.100.5.2"),
+        ];
+        for outside in [&peers[..1], &peers[..]] {
+            let status = status_of("helm.tail.example.", outside);
+            let error = status.resolve("guest").unwrap_err().to_string();
+            assert!(
+                error.contains("tailnet") && error.contains("full") && error.contains("IP"),
+                "{error}"
+            );
+            for &(_, dns, ip) in outside {
+                assert!(error.contains(dns), "{error}");
+                for host in [dns, ip] {
+                    let (address, keys) = status.resolve(host).unwrap();
+                    assert_eq!(address, ip.parse::<IpAddr>().unwrap());
+                    assert_eq!(keys, [format!("ssh-ed25519 {ip}")]);
+                }
+            }
+        }
+    }
+
+    /// An assigned name on a peer tells us nothing about which tailnet is ours. Even a short name with
+    /// no match needs the explanation, and a reported name isn't evidence of ownership (R-8NGCK).
+    #[farhelm_testtrace::test]
+    fn an_unknown_tailnet_refuses_every_short_name() {
+        // Even a literal DNSName match isn't a qualified name.
+        let mut json = status_json("helm", &[("old", "dev.", "100.100.6.1")]);
+        for suffix in ["", "helm"] {
+            json["MagicDNSSuffix"] = suffix.into();
+            let bare: Status = serde_json::from_value(json.clone()).unwrap();
+            let error = bare.resolve("dev").unwrap_err().to_string();
+            assert!(
+                error.contains("tailnet") && error.contains("100.100.6.1"),
+                "{error}"
+            );
+        }
+        // An unknown suffix rules out suggesting the named peer by its report.
+        // A nameless peer can still supply an IP to check, never a connection.
+        let mut json = status_json(
+            "",
+            &[
+                ("old", "dev.tail.example.", "100.100.6.1"),
+                ("old", "", "100.100.6.2"),
+                ("old", "", "100.100.6.3"),
+            ],
+        );
+        json["Peer"]["nodekey:100.100.6.3"]["ShareeNode"] = true.into();
+        let status: Status = serde_json::from_value(json).unwrap();
+        for host in ["dev", "old", "absent"] {
+            let error = status.resolve(host).unwrap_err().to_string();
+            assert!(
+                error.contains("tailnet") && error.contains("full") && error.contains("IP"),
+                "{error}"
+            );
+            assert_eq!(error.contains("dev.tail.example"), host == "dev", "{error}");
+            assert_eq!(error.contains("100.100.6.2"), host == "old", "{error}");
+            assert_eq!(error.contains("unverified"), host == "old", "{error}");
+            assert!(!error.contains("100.100.6.3"), "{error}");
+        }
+        for host in ["dev.tail.example", "100.100.6.1"] {
+            assert_eq!(status.resolve(host).unwrap().1, ["ssh-ed25519 100.100.6.1"]);
+        }
+    }
+
+    /// A peer chooses its own hostname. It must neither get a connection by reporting an old name
+    /// nor advertise itself across tailnets in the instructions for fixing that name (R-8NGCK).
+    #[farhelm_testtrace::test]
+    fn reported_names_only_suggest_local_addresses() {
+        let mut json = status_json(
+            "helm.tail.example.",
+            &[
+                ("old", "foreign.other.example.", "100.100.7.1"),
+                ("old", "flagged.tail.example.", "100.100.7.2"),
+                ("old", "", "100.100.7.3"),
+                ("OLD", "new.tail.example.", "100.100.7.4"),
+                ("old", "", "100.100.7.5"),
+                ("old", "", "100.100.7.6"),
+                ("100.100.7.9", "unrelated.tail.example.", "100.100.7.7"),
+            ],
+        );
+        json["Peer"]["nodekey:100.100.7.2"]["ShareeNode"] = true.into();
+        json["Peer"]["nodekey:100.100.7.3"]["TailscaleIPs"] = serde_json::Value::Null;
+        json["Peer"]["nodekey:100.100.7.6"]["ShareeNode"] = true.into();
+        let status: Status = serde_json::from_value(json).unwrap();
+        for host in ["old", "Old.TAIL.example."] {
+            let error = status.resolve(host).unwrap_err().to_string();
+            for hint in [
+                "tailscale status",
+                "check",
+                "report",
+                "new.tail.example",
+                "100.100.7.5",
+            ] {
+                assert!(error.to_ascii_lowercase().contains(hint), "{host}: {error}");
+            }
+            for excluded in [
+                "foreign.other.example",
+                "flagged.tail.example",
+                "100.100.7.6",
+                " more",
+            ] {
+                assert!(!error.contains(excluded), "{host}: {error}");
+            }
+        }
+        for host in ["old.other.example", "old.sub.tail.example", "100.100.7.9"] {
+            let error = status.resolve(host).unwrap_err().to_string();
+            assert!(error.contains("tailscale status"), "{host}: {error}");
+            assert!(
+                !error.contains("tail.example") && !error.contains("100.100.7.5"),
+                "{host}: {error}"
+            );
+        }
+    }
+
+    /// A shared peer may have the local machine's old name. Both leads must survive the manager's
+    /// 1024-byte limit, even with two addresses on each side (R-8NGCK, R-GZX6D).
+    #[farhelm_testtrace::test]
+    fn a_shared_name_does_not_hide_a_local_hint() {
+        let peers = [
+            ("a", "dev.a.example", "100.100.8.1"),
+            ("b", "dev.b.example", "100.100.8.2"),
+            ("dev", "dev-1.tail.example", "100.100.8.3"),
+            ("dev", "dev-2.tail.example", "100.100.8.4"),
+        ];
+        let status = status_of("helm.tail.example.", &peers);
+        let error = status.resolve("dev").unwrap_err().to_string();
+        assert!(error.len() <= 1024, "{error}");
+        assert!(
+            error.contains("tailnet") && error.to_ascii_lowercase().contains("report"),
+            "{error}"
+        );
+        for (_, dns, _) in peers {
+            assert!(error.contains(dns), "{error}");
+        }
+    }
+
+    /// A malformed status can put controls and oversized strings in an address. A cut in a multibyte
+    /// character must be safe and visible, so the user can tell the address is incomplete (R-H3RQE).
+    #[farhelm_testtrace::test]
+    fn candidates_are_escaped_and_marked_when_cut() {
+        let dns = format!("dev.\n\x1b{}.end.example", "界".repeat(100));
+        let status = status_of("helm.tail.example.", &[("a", &dns, "100.100.9.1")]);
+        let error = status.resolve("dev").unwrap_err().to_string();
+        assert!(
+            error.contains(r"dev.\n\u{1b}") && error.contains("(truncated)"),
+            "{error}"
+        );
+        assert!(
+            !error.contains(['\n', '\x1b']) && !error.contains("end.example"),
+            "{error}"
+        );
     }
 
     /// A short name matches an assigned DNS prefix, while an explicit IPv6 address stays IPv6.
@@ -1001,14 +1376,16 @@ mod tests {
         }
     }
 
-    /// Choosing an ambiguous short name or a node without advertised keys must leave access unprepared.
+    /// Ambiguity in either spelling and a missing key must leave access unprepared. Otherwise
+    /// SSH could authenticate a machine the user didn't choose (R-FQ3VN).
     #[farhelm_testtrace::test]
     fn requires_one_node_with_a_key() {
         let status: Status = serde_json::from_str(FIXTURE).unwrap();
         for (host, message) in [
-            ("race", "full MagicDNS name"),
-            ("race", "race.a.example"),
-            ("race", "race.b.example"),
+            ("race", "More than one Tailscale node"),
+            ("race", "100.100.12.37"),
+            ("race", "100.100.12.38"),
+            ("race.tail.example", "More than one Tailscale node"),
             ("builder", "No Tailscale node"),
             ("100.100.12.33", "does not advertise SSH host keys"),
             ("queue.tail.example", "does not advertise SSH host keys"),
@@ -1203,6 +1580,73 @@ mod tests {
         assert!(detail.contains("status") && detail.contains("--json"));
         assert!(detail.contains(&format!("Exit status: {code}")));
         error
+    }
+
+    /// An alias hides the destination, but the user still needs to see which machines to check (R-SD8RV).
+    /// Check the ordinary error an agent gets, without opening the private command detail.
+    #[farhelm_testtrace::test]
+    fn candidates_remain_in_the_public_refusal() {
+        let known: Status = serde_json::from_str(FIXTURE).unwrap();
+        let unknown = status_of("", &[("box", "dev.tail.example.", "100.100.10.1")]);
+        for (status, host, candidate) in [
+            (&known, "race", "100.100.12.37"),
+            (&known, "guest", "guest.other.example"),
+            (&known, "builder", "build.tail.example"),
+            (&unknown, "dev", "dev.tail.example"),
+        ] {
+            let reason = status.resolve(host).unwrap_err();
+            let error = status_failure(
+                Path::new("tailscale"),
+                None,
+                b"private warning",
+                None,
+                reason,
+            );
+            let public = format!("{error:#}");
+            assert!(public.contains(candidate), "{host}: {public}");
+            assert!(!public.contains("private warning"), "{host}: {public}");
+        }
+    }
+
+    /// A successful status command can return the entire tailnet. Only two distinct candidate addresses
+    /// may reach either audience, even when many peers have the short name (R-H3RQE).
+    #[farhelm_testtrace::test]
+    async fn status_failure_limits_candidates_in_both_diagnostics() {
+        let mut json = status_json(
+            "helm.tail.example.",
+            &[("box", "other.tail.example.", "100.100.11.1")],
+        );
+        // One repeated name makes a count of peers differ from a count of addresses.
+        for i in 0..=50 {
+            json["Peer"][format!("nodekey:{i}")] = serde_json::json!({
+                "HostName": "private-host",
+                "DNSName": format!("dev.{}.example.", i % 50),
+                "TailscaleIPs": [format!("100.100.12.{i}")],
+                "sshHostKeys": ["ssh-ed25519 PRIVATEKEY"],
+            });
+        }
+        let error = failed_status(&json.to_string(), "", 0).await;
+        let public = format!("{error:#}");
+        let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+        for text in [public.as_str(), detail] {
+            assert!(text.contains("and 48 more"), "{text}");
+            assert_eq!(text.matches("dev.").count(), 2, "{text}");
+            let shown = (0..50)
+                .filter(|i| text.contains(&format!("dev.{i}.example")))
+                .count();
+            assert_eq!(shown, 2, "{text}");
+            for private in [
+                "BackendState",
+                "nodekey:",
+                "private-host",
+                "ssh-ed25519",
+                "PRIVATEKEY",
+                "other.tail.example",
+                "100.100.",
+            ] {
+                assert!(!text.contains(private), "{text}");
+            }
+        }
     }
 
     /// A CLI wrapper can fail without a nonzero exit. Its words belong to the local
