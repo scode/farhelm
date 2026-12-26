@@ -46,11 +46,13 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-record_args=(--kind development)
+kind=development
+record_args=(--kind "$kind")
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --kind|--output-root)
       [ "$#" -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }
+      [ "$1" != --kind ] || kind=$2
       record_args+=("$1" "$2")
       shift 2
       ;;
@@ -489,10 +491,19 @@ fi
 # --------------------------------------------------------------------------
 
 echo "== provisioning $ssh_alias from this workspace's helm"
-# Match the workspace selection already built by the release gate
-# (.github/dist-build-setup.yml, "Run the test suite"). Narrow to
-# provisioning_real in nextest since selecting just -p farhelm in Cargo
-# can change feature resolution and trigger a rebuild.
+# What Cargo builds to run the one test. The release gate has already built the
+# whole workspace's tests (.github/dist-build-setup.yml, "Run the test suite"),
+# so there the same selection reuses that build, while `-p farhelm` would
+# resolve other features and compile much of it again. A run by hand
+# usually starts without that build, and would compile the desktop GUI and
+# everything else in the workspace for a test that needs none of it. The deflake
+# sweep does have that build but passes no --kind, so it compiles some crates
+# again, once per sweep; that is accepted.
+if [ "$kind" = release ]; then
+  build_selection=(--workspace --exclude farhelm-desktop)
+else
+  build_selection=(-p farhelm --test provisioning_real)
+fi
 output="$run_dir/nextest.log"
 set +e
 (
@@ -503,7 +514,7 @@ set +e
         --selection 'CentOS provisioning over ssh' --concurrency '4 nextest slots; one selected test' \
         --keep-farhelm-env FARHELM_TEST_SSH_DESTINATION \
         --keep-farhelm-env FARHELM_TEST_BINARY \
-        -- cargo nextest run --workspace --exclude farhelm-desktop \
+        -- cargo nextest run "${build_selection[@]}" \
         -E "package(farhelm) & binary(provisioning_real) & test(=$test_filter)"
 ) 2>&1 | tee "$output"
 test_status=${PIPESTATUS[0]}
