@@ -1,16 +1,5 @@
 # Triage outcomes
 
-## agent-waiting-on-you-not-announced.md
-
-- Outcome: `discard`
-- Assessment: Partly verified. The open chat suppresses its waiting sound. The form has a label but no arrival
-  announcement. Actual speech is untested. Typing without knowing a request arrived could grant permission. No runtime
-  reproduction.
-- Decision: “Should Farhelm tell screen reader users when it’s their turn, and show when there’s more to read?” settled
-  three reports on 2026-12-26. The maintainer chose “Drop these reports”. Remove this report without changing Farhelm.
-- Completion criteria: Remove only the report and its index entry. No code, specification or follow-up task.
-- Execution: planned in `plans/queue/close-chat-speech.md`
-
 ## dialogs-hide-that-more-follows.md
 
 - Outcome: `discard`
