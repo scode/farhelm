@@ -38,7 +38,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `shared-job-lifetime.md` — Explain when closing a session can end shared programs. (after `tab-job-lifetime.md`)
 - [pending] `recover-waiting.md` — Recover waiting messages after a host reboot.
 - [pending] `confirm-batch-replace.md` — Name sessions that Restart/Replace will replace. (after `restart-jobs.md`)
-- [pending] `replace-history.md` — Explain conversation loss in Replace with.
+- [in-flight 30215d] `replace-history.md` — Explain conversation loss in Replace with.
 - [pending] `ended-drafts.md` — Keep drafts accessible after an agent exits. (after `confirm-batch-replace.md`, `replace-history.md`)
 - [pending] `failed-first-message.md` — Recover the first message after a failed start. (after `recover-waiting.md`)
 - [pending] `tab-to-answer.md` — Use Tab to move from chat to answers. (after `recover-waiting.md`)
