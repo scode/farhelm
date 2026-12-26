@@ -18,6 +18,7 @@ from control import Refused, atomic_json
 import skydive_assignment
 import skydive_commands
 import trial
+import trial_commands
 from trial_guest import track_desktop
 from trial_lifecycle import require_owner
 from window_geometry import NoGestureEffect, require_frame_changes
@@ -146,6 +147,14 @@ def reconcile(run, pair, steps):
         # Even a failed final marker may contain a complete, contradictory
         # trace. Check the individual samples before blaming the release.
         if step.get('ok') is not True and not (action == skydive_commands.FRAMES[-1] and 'frames' in facts):
+            timeout = facts.get('upgrade_timeout')
+            if pair.startswith('upgrade-') and action == 'restarted' and isinstance(timeout, dict):
+                # The report otherwise carries only a reference to the export.
+                # Rebuild the diagnostic from the plan and the allowed fields.
+                snapshot = trial_commands.upgrade_timeout(
+                    run.data['plan']['candidate'].removeprefix('v'), timeout.get('restarted'), timeout)
+                task['upgrade_timeout'] = snapshot
+                return completed, failures, trial_commands.timeout_reason(snapshot)
             if facts.get('product_failure'):
                 failures[action] = facts['product_failure']
             return completed, failures, f'{action} stopped: {step.get("error", "incomplete")}'

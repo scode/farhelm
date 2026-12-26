@@ -19,6 +19,14 @@ METHODS = {'getAXState': (0, 1), 'getScreenshot': (0, 1), 'getAXStateAndScreensh
            'pressKey': (1, 2)}
 
 
+class RunningTimeout(RuntimeError):
+    """Carry the final sample to the caller even when the guest receipt won't leave the VM."""
+
+    def __init__(self, observed):
+        super().__init__('app did not return a running expected version before native binding')
+        self.observed = observed
+
+
 def wait_running(operations, expected, *, label, previous_pids=None, clock=time.monotonic, pause=time.sleep,
                  supervisor=True):
     """Establish process readiness after an owned launch or restart without another UI action.
@@ -40,7 +48,7 @@ back with its supervisor still on the old version.
             return observed
         if clock() >= deadline:
             operations.receipt(label + '-timeout', observed)
-            raise RuntimeError('app did not return a running expected version before native binding')
+            raise RunningTimeout(observed)
         pause(0.25)
 
 

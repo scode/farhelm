@@ -1480,7 +1480,8 @@ systemd or SSH substrate ran.
   an older executor rejected that fallback. The failed claim and evidence remain part of the verdict. The window tests
   check Finder reuse and rebinding, attempt-local geometry and a single evidence-checked retry after a stationary drag
   and two-window Finder ambiguity. They check native image and gesture provenance, measured zoom failures even on
-  blocked runs, and the final panel and Terminal instructions for checking one missed double-click in Finder.
+  blocked runs, and the final panel and Terminal instructions for checking one missed double-click in Finder. Historical
+  upgrade tests check that the report retains a bounded app and supervisor diagnosis after a timeout.
 - `python3 releasing/check-changelog.py format` and `python3 releasing/check-changelog.py --self-test` — the changelog
   layout lint the release gate runs on every tag, and the checker's own fixtures (format variants, including v0.40.0's
   one-time notes policy section, the optional `General release commentary` category at the top of modern sections, the

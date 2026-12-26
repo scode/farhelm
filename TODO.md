@@ -239,19 +239,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   From plans `hosts-reconnect-with-reasons`, `host-settings-keep-edits`. Plan:
   `plans/queue/permanent-refusals-and-missing-hosts.md`.
 
-- **Check the evidence for Mac release test results.** A skipped install or a failed relaunch can currently look like a
-  pass, and the two ways of testing window zoom can disagree about a miss.
-  - Require the full fresh-install completion message for the tested release. Test that a skipped install cannot pass.
-  - In the guest-native test finish all four title-bar double-click measurements unless another failure stops the test.
-    Judge complete saved measurements even on “could not run”. Excuse one miss, fail two or more.
-  - In the supervised test give the final measurement button a distinct prompt to continue to the Finder check after one
-    miss, without telling the operator to stop. Have independent verification reject an unchanged app process across
-    quit and reopen for the test update source. Correct the simulation that hid this.
-  - On an extra upgrade timeout export expected version, restart status and last app and local service versions to the
-    operator's report. Name which stayed behind using fixed messages without copying arbitrary guest output.
-
-  From plans `app-updates-keep-choices`, `tools-release-checks`. Plan: `plans/queue/mac-release-test-evidence.md`.
-
 - **Keep a Tensorlake recipe's usable snapshots when deletion stops.** Deletion currently sets the working snapshots
   aside before finding out whether the old machines can be cleaned up (R-G6YCY, R-3C4T1).
   - Resolve old build and preparation machines and obsolete leftovers first. Check current snapshots without deleting

@@ -17,9 +17,10 @@ import uuid
 
 from checkpoint_contract import relaunch_checks_app_only
 from guest_operations import Operations, write_json
-from guest_ui import wait_running
+from guest_ui import RunningTimeout, wait_running
 from trial_guest import FRESH, FRESH_PAIRS, INSTALLER, UPDATER, install_command, observe, track_desktop
 from trial_monitor import PS_ENV
+from update_path import version
 
 
 def groups(pair, path):
@@ -129,11 +130,58 @@ def agent(ops, side, facts):
     facts.update(hosts=hosts, agent='codex', model=model)
 
 
+def release_number(value):
+    """Allow only bounded release numbers from the guest's files and process paths."""
+    if isinstance(value, str) and len(value) <= 64:
+        try:
+            version('v' + value)
+        except ValueError:
+            return None
+        return value
+    return None
+
+
+def upgrade_timeout(expected, restarted, sample):
+    """Keep the last observation separate from the evidence needed to pass a restart.
+
+    Both the guest export and the host report use this projection. The CLI output
+    and process list can contain arbitrary text. Leave a null for each
+    unreadable version so it can't silently drop out of a comparison.
+    """
+    running = sample.get('running_versions')
+    return dict(expected=release_number(expected), restarted=restarted if type(restarted) is bool else None,
+                installed=release_number(sample.get('installed')), bundle=release_number(sample.get('bundle')),
+                running_versions=[release_number(v) for v in running] if isinstance(running, list) and len(running) <= 8
+                else None)
+
+
+def timeout_reason(snapshot):
+    """Describe the final sample. Disk versions give context but cannot identify the app still in memory."""
+    expected = snapshot['expected']
+    reasons = []
+    if snapshot['restarted'] is False:
+        reasons.append('no replacement app running at the deadline')
+    elif snapshot['restarted'] is None:
+        reasons.append('app restart unknown')
+    disk = (snapshot['installed'], snapshot['bundle'])
+    if expected and any(v and v != expected for v in disk):
+        reasons.append('app installation differs from the expected version')
+    elif None in disk or expected is None:
+        reasons.append('app installation version unavailable')
+    running = snapshot['running_versions']
+    if expected and running and any(v and v != expected for v in running):
+        reasons.append('local supervisor differs from the expected version')
+    elif not running or None in running or expected is None:
+        reasons.append('local supervisor version unavailable')
+    return 'upgrade timed out' + (', ' + ', '.join(reasons) if reasons else '')
+
+
 def retained(facts):
     """Keep the checked parts of receipts, also on failure. Logs have a separate filtered export."""
     result = {key: facts[key] for key in (
         'candidate', 'previous', 'homes', 'clean', 'automatic_updates', 'desktop', 'installer_log_bytes',
-        'latest', 'update_path', 'updater_installed', 'hosts', 'model', 'agent', 'override_active') if key in facts}
+        'latest', 'update_path', 'updater_installed', 'hosts', 'model', 'agent', 'override_active',
+        'upgrade_timeout') if key in facts}
 
     def versions(value):
         """The CLI receipt also contains stderr and argv. Neither belongs in this report."""
@@ -177,8 +225,22 @@ def gate(ops, state, action, facts):
         supervisor = action == 'local' or not relaunch_checks_app_only(ops.task)
         start = time.monotonic()
         try:
-            wait_running(ops, ctx['candidate'].removeprefix('v'), label=action,
+            expected = ctx['candidate'].removeprefix('v')
+            wait_running(ops, expected, label=action,
                          previous_pids=old, supervisor=supervisor)
+        except RunningTimeout as error:
+            if action == 'restarted' and supervisor:
+                # Only the historical upgrade waits for both here. P0 checks
+                # the service separately, so the same diagnosis wouldn't apply.
+                pids = error.observed.get('desktop_pids')
+                restarted = None
+                if pids == []:
+                    restarted = False
+                elif (isinstance(pids, list) and len(pids) == 1 and type(pids[0]) is int and pids[0] > 0
+                      and error.observed.get('desktop_running') is True):
+                    restarted = pids != old
+                facts['upgrade_timeout'] = upgrade_timeout(expected, restarted, error.observed)
+            raise
         finally:
             facts['wait_seconds'] = time.monotonic() - start
     deadline = time.monotonic() + 60
@@ -215,8 +277,10 @@ def gate(ops, state, action, facts):
             raise RuntimeError('remote agent launched before local check')
 
 
-def failure(action, error):
+def failure(action, error, timeout=None):
     """Only forward fixed reasons. A command exception can contain arbitrary guest output."""
+    if timeout is not None:
+        return f'{action} failed ({timeout_reason(timeout)})'
     safe = {
         'desktop still running after Quit',
         'public default changed beyond this candidate; inspect and replan',
@@ -297,7 +361,7 @@ def advance(root, state, command, *, source='terminal'):
                 trial_monitor.start(ops)
             step['ok'] = True
         except Exception as error:
-            step['error'] = failure(action, error)
+            step['error'] = failure(action, error, facts.get('upgrade_timeout'))
         exported = retained(facts)
         if 'skydive' in ctx:
             exported.update(facts.get('proof', {}))
