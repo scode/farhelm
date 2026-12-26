@@ -422,8 +422,9 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_press_focuses_
 ### R-73S9R: The notices region can take the stop
 
 A dialog's notices region can take the body's stop too (`DialogFrame::notices_stop`); the Trash dialog's global
-confirmation, the launcher's notices, the save results in host settings and the reason a centered question's answer
-failed do. Its ring reaches out to the card's sides, since the notices sit inside the footer's padding.
+confirmation, the launcher's notices, the save results in host settings, the Templates dialog's Undo offer and the
+reason a centered question's answer failed do. Its ring reaches out to the card's sides, since the notices sit inside
+the footer's padding.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_the_notices_through_their_stop

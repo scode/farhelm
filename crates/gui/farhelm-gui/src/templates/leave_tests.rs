@@ -703,6 +703,82 @@ fn delete_takes_effect_at_once_and_undo_restores_the_loaded_copy(cx: &mut TestAp
     );
 }
 
+/// A user has only seconds to undo a deletion. When focus returns to the top of an overflowing list, the whole
+/// offer must already be visible and clickable, even in the smallest window. If another template has taken the
+/// name, the user must see why Undo failed without scrolling either.
+#[test]
+fn undo_stays_in_view_above_the_fold_of_a_long_list() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut list = templates();
+        list.extend((0..16).map(|i| template(&format!("other-{i}"), TemplateFields::default())));
+        let (mut helm, cx) = open_header(cx, &list, None);
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(2400.)));
+        settle(cx);
+        open_editor(&mut helm, "template-open-codex-deep", cx);
+        // Keep the editor's Delete button in reach for the click, then constrain the window before the reply.
+        click(cx, "templates-delete");
+        cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(560.)));
+        settle(cx);
+        finish_delete(&mut helm, "codex-deep", &list[1..], cx);
+
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some("templates-new")
+        );
+        let body = test_support::bounds(cx, "templates-body");
+        assert!(test_support::bounds(cx, "templates-count").bottom() > body.bottom());
+        let notice = test_support::bounds(cx, "templates-undo-notice");
+        assert!(
+            notice.top() >= body.bottom() && notice.bottom() <= gpui::px(560.),
+            "{notice:?}"
+        );
+        let help = test_support::label(cx, "templates-undo-help").unwrap();
+        assert!(help.contains("close Templates or delete another template"));
+        assert!(painted(cx).contains(help.as_str()));
+
+        push(&mut helm, &list, Availability::Available, cx);
+        click(cx, "templates-undo");
+        assert!(painted(cx).contains("Can't restore"));
+        let reason = test_support::bounds(cx, "templates-editor-status");
+        assert!(reason.top() >= test_support::bounds(cx, "templates-body").bottom());
+        assert!(reason.bottom() <= gpui::px(560.), "{reason:?}");
+    });
+}
+
+/// A template's name can be 128 bytes long. In the smallest window, such a name in wide letters and a refused Undo
+/// need more room than the notice may take, so the end of the refusal is cut off. Specified (R-W4PPP): with focus on
+/// Undo, Page Down brings the end of the refusal into view.
+#[test]
+fn a_refused_undo_of_a_long_name_scrolls_from_the_keyboard() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let name = "W".repeat(128);
+        let long = template(&name, templates()[0].fields.clone());
+        let (mut helm, cx) = open_header(cx, std::slice::from_ref(&long), None);
+        open_editor(&mut helm, format!("template-open-{name}").leak(), cx);
+        delete_open(&mut helm, &name, &[], cx);
+        cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(560.)));
+        push(&mut helm, &[long], Availability::Available, cx);
+        click(cx, "templates-undo");
+        settle(cx);
+        let region = test_support::bounds(cx, "templates-notices");
+        let refusal = test_support::bounds(cx, "templates-editor-status");
+        assert!(
+            refusal.bottom() > region.bottom(),
+            "the premise: the refusal does not fit: {refusal:?} in {region:?}"
+        );
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some("templates-undo")
+        );
+        keys(cx, "pagedown");
+        settle(cx);
+        assert!(
+            test_support::bounds(cx, "templates-editor-status").bottom()
+                <= region.bottom() + gpui::px(1.)
+        );
+    });
+}
+
 /// The notice's lifetime is R-F116A's: about ten seconds, replaced by a later deletion, ended by closing the dialog.
 /// A replaced notice must not be cut short by the earlier one's deadline. Specified: a second deletion six seconds
 /// after the first shows its own notice, which lasts past the first one's ten seconds and is gone ten seconds after

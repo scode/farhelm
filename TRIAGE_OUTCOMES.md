@@ -56,19 +56,6 @@
   uncertain delivery. Keep this in memory only. No new persistent storage or automatic resend.
 - Execution: planned in `plans/queue/failed-first-message.md`
 
-## template-undo-offer-out-of-view.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by code inspection. Undo sits below the list while focus returns to the top. Closing or deleting
-  again ends it early. The exact window size that hides it was not tested. No live reproduction.
-- Decision: On 2026-12-26, “What should get a second chance before it’s gone for good?” settled four items. The
-  maintainer chose “Ask before permanent loss — Name the checkout, old template or saved key and start on Cancel. Keep
-  ordinary Undo visible and explain when it ends early. Medium change.” Make the existing Undo offer visible. Keep
-  R-F116A.
-- Completion criteria: Keep Undo in view even with a long list. Explain that closing Templates or deleting another
-  template ends it early. Retain the single ten-second offer.
-- Execution: planned in `plans/queue/visible-template-undo.md`
-
 ## first-letter-answers-permission-request.md
 
 - Outcome: `fix spec+code`

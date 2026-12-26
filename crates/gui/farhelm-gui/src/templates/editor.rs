@@ -1383,7 +1383,8 @@ impl Editor {
             let (label, help) = match kind {
                 DeleteKind::Restorable => (
                     "Delete",
-                    "Delete this template. You can undo this for about 10 seconds.",
+                    "Delete this template. You have about 10 seconds to undo it, unless you close Templates or delete \
+                     another template first.",
                 ),
                 DeleteKind::Permanent => (
                     "Delete permanently",

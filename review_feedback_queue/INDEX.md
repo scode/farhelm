@@ -73,10 +73,6 @@ consequences.
   remove the files that the user attached to the session. Neither question says so, and for a managed checkout the
   Delete question adds "no files are deleted".
 
-- [`template-undo-offer-out-of-view.md`](template-undo-offer-out-of-view.md) — With about seven or more templates, or in
-  a small window, the ten-second Undo after Delete is drawn out of sight; closing the dialog or deleting another
-  template also ends it early, and the template is then gone for good.
-
 - [`refused-sequence-typing-reaches-agent.md`](refused-sequence-typing-reaches-agent.md) — While a launch or host change
   is under way the template sequence shortcut does nothing and says nothing, so the template name or number and Enter
   typed next go to the agent in the open terminal.

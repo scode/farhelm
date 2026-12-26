@@ -570,9 +570,8 @@ impl RenderOnce for DialogFrame {
             ))
             .into_any_element(),
         };
-        // A frame with nothing for its footer to hold draws none: the Templates dialog, whose editor carries its own
-        // action row inside the body (R-KRDZQ: "the whole editor, including its action footer, scrolls within the
-        // dialog").
+        // An empty footer takes no space. Templates only needs one for Undo, since the editor carries its own
+        // action row inside the body (R-KRDZQ).
         let has_row = !self.answers.is_empty()
             || self.note.is_some()
             || self.footer_lead.is_some()
