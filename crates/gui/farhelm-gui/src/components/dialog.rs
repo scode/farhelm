@@ -364,9 +364,8 @@ impl DialogFrame {
         self
     }
 
-    /// A band pinned across the top of the body, under the header, that does not scroll with the body: the launcher's
-    /// permission-escalation banner (the old `.permission-escalation-banner`, sticky at the top of the launcher's
-    /// body). The band brings its own look; the frame only places it.
+    /// Pin a band under the header so the launcher's permission-escalation banner or a centered question's
+    /// warnings stay in view while the body scrolls. The caller supplies the styling.
     pub fn top_band(mut self, band: impl IntoElement) -> Self {
         self.top_band = Some(band.into_any_element());
         self

@@ -5,7 +5,7 @@
 //! answer whose action can fail, which keeps its question up with the reason, the debug build's refusal of an option
 //! the question's presentation ignores, a body the feature draws (the host setup confirmation's plan) with the dialog
 //! frame's tile, note and width, a link that opens without answering (R-1FQYB's sandbox question linking Tensorlake
-//! pricing), the bulk question's needs (rewording an open question in place and a keyboard scroll stop for long text),
+//! pricing), the bulk question's needs (rewording in place, warnings above the rows and a keyboard scroll stop),
 //! and returning focus to a named control, which the Templates leave question uses.
 //!
 //! Each test opens its window through the shared harness ([`crate::test_support::open`]: GPUI Kit's `Root` around a
@@ -3224,9 +3224,9 @@ fn a_question_that_can_fail_opens_as_a_layer_only_centered_with_the_empty_click_
 
 // ---- Options a presentation ignores ----------------------------------------------------------------------------------
 
-/// `question` with every option that only some presentations take: the empty-click rule, the loud look, a body, a tile,
-/// a note, a width, a scroll stop and Escape sending focus home. ([`Question::returns_to`] excludes the last, so its
-/// own test covers it.) Each test below asks it one way, and the assertion's message names
+/// `question` with every option that only some presentations take: the empty-click rule, the loud look, a body, a top
+/// band, a tile, a note, a width, a scroll stop and Escape sending focus home. ([`Question::returns_to`] excludes the
+/// last, so its own test covers it.) Each test below asks it one way, and the assertion's message names
 /// exactly the options that way ignores, in the builders' order, so a test pins both what is refused and what is not.
 #[cfg(debug_assertions)]
 fn with_every_presentation_option(question: Question<String>) -> Question<String> {
@@ -3239,6 +3239,7 @@ fn with_every_presentation_option(question: Question<String>) -> Question<String
                 copied: Rc::default(),
             })
         })
+        .top_band(vec!["This cannot be undone.".into()])
         .tile(|_, _| div())
         .note("Undo it with the gear")
         .width(px(560.))
@@ -3273,13 +3274,14 @@ fn a_centered_question_with_an_option_it_ignores_fails_a_debug_build(cx: &mut Te
 /// tile added there for the centered case would vanish whenever the anchored one shows.
 ///
 /// Specified: an anchored question carrying every presentation-specific option fails a debug build as it is asked,
-/// naming `prompt::ask_anchored` with the loud look, the body, the tile, the note, the width and the scroll stop, and
+/// naming `prompt::ask_anchored` with the loud look, body, top band, tile, note, width and scroll stop, and
 /// not the empty-click and Escape-home rules, which an anchored question keeps.
 #[cfg(debug_assertions)]
 #[gpui::test]
 #[should_panic(
     expected = "a question was asked through prompt::ask_anchored with Question::loud, Question::body, \
-                Question::tile, Question::note, Question::width, Question::scroll_stop, which it ignores"
+                Question::top_band, Question::tile, Question::note, Question::width, Question::scroll_stop, \
+                which it ignores"
 )]
 fn an_anchored_question_with_an_option_it_ignores_fails_a_debug_build(cx: &mut TestAppContext) {
     let (cx, row) = open_row(cx);
@@ -3298,15 +3300,15 @@ fn an_anchored_question_with_an_option_it_ignores_fails_a_debug_build(cx: &mut T
 /// return to the terminal R-M8STH asks of the header's questions.
 ///
 /// Specified: an inline question carrying every presentation-specific option fails a debug build as it is asked,
-/// naming the inline constructors with the empty-click rule, the body, the tile, the note, the width, the scroll stop and
+/// naming the inline constructors with the empty-click rule, body, top band, tile, note, width, scroll stop and
 /// the Escape-home rule, and not the loud look, which is the inline question's own.
 #[cfg(debug_assertions)]
 #[gpui::test]
 #[should_panic(
     expected = "a question was asked through prompt::ask_inline or prompt::ask_inline_fallible with \
                 Question::keeps_focus_on_empty_click, \
-                Question::body, Question::tile, Question::note, Question::width, Question::scroll_stop, \
-                Question::returns_home_on_escape, which it ignores"
+                Question::body, Question::top_band, Question::tile, Question::note, Question::width, \
+                Question::scroll_stop, Question::returns_home_on_escape, which it ignores"
 )]
 fn an_inline_question_with_an_option_it_ignores_fails_a_debug_build(cx: &mut TestAppContext) {
     let cx = open(cx, |_, _| div().into_any_element());
@@ -3810,6 +3812,78 @@ fn a_reword_changes_the_words_in_place_and_keeps_focus_where_it_is(cx: &mut Test
     }
 }
 
+/// A consequence of the last row must be visible before scrolling. It must also go away when that row leaves.
+/// Check both lines above a long list, in reading order and without a live announcement, then replace and remove
+/// the band while the keyboard stays on the list.
+#[gpui::test]
+fn the_top_band_stays_above_the_rows_and_changes_with_them(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| div().into_any_element());
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(720.), px(520.)));
+    settle(cx);
+    let built = Built::default();
+    let warnings = ["Files will be lost.", "Tabs will close."];
+    let question = bulk(&["alpha", "beta"], 60, &built).top_band(warnings.map(String::from).into());
+    let open = ask_rewordable(cx, question, &Ran::default());
+    let band = bounds(cx, "prompt-top-band");
+    let body = bounds(cx, "prompt-body");
+    assert!(
+        bounds(cx, "listed-59").bottom() > body.bottom(),
+        "the rows overflow"
+    );
+    assert!(band.bottom() <= body.top());
+    let nodes = frame(cx);
+    let mut words = nodes.iter().filter_map(crate::test_support::spoken);
+    for expected in [warnings[0], warnings[1], "2 sessions are removed."] {
+        assert!(
+            words.any(|text| text == expected),
+            "missing or out of order: {expected}"
+        );
+    }
+    for warning in warnings {
+        let text = painted_text(&nodes, warning);
+        assert!(band.contains(&text.visible_bounds.center()), "{warning}");
+    }
+    let tree = crate::test_support::accessibility_tree(cx);
+    for warning in warnings {
+        assert!(
+            tree.iter().any(|node| node["aria"]["value"] == warning),
+            "{warning}"
+        );
+    }
+    assert!(tree.iter().all(|node| node["aria"]["live"].is_null()));
+
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-body-stop"));
+    let last = bounds(cx, "listed-59");
+    keys(cx, "pagedown");
+    assert!(
+        bounds(cx, "listed-59").top() < last.top(),
+        "the list scrolled"
+    );
+    assert_eq!(bounds(cx, "prompt-top-band"), band);
+
+    let changed = bulk(&["beta"], 60, &built).top_band(vec!["A tab will close.".into()]);
+    assert!(reword(cx, &open, changed));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-body-stop"));
+    let painted = painted_in_question(cx);
+    assert!(painted.iter().any(|text| text == "A tab will close."));
+    assert!(
+        painted
+            .iter()
+            .all(|text| !warnings.contains(&text.as_str()))
+    );
+    assert!(reword(
+        cx,
+        &open,
+        bulk(&["beta"], 60, &built).top_band(Vec::new())
+    ));
+    assert!(cx.debug_bounds("prompt-top-band").is_none());
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-body-stop"));
+    keys(cx, "escape");
+}
+
 /// Why this matters: the answers of a reworded question must act on what it now shows, or the bulk question would
 /// delete the targets of its first wording after the user read the second. And an answer the user gave to the old
 /// words must not authorize the new ones (R-45WFZ: a reword starts the wait for the screen again). The key
@@ -3817,9 +3891,8 @@ fn a_reword_changes_the_words_in_place_and_keeps_focus_where_it_is(cx: &mut Test
 /// frame, so an Enter already queued when a reword lands is handled with the new words drawn and not yet on screen.
 /// Focus starts on Confirm, so that Enter is the likeliest answer of all.
 ///
-/// Specified, on a question about two sessions that is on screen with focus on Confirm: after a reword to one session,
-/// an Enter dispatched as input before the next frame is shown runs nothing and leaves the question open; once that
-/// frame has been shown, Enter confirms once, on the one session, and closes the question.
+/// On a question about two sessions with focus on Confirm, reword to one session with a new warning above the list.
+/// Enter before that frame is shown must leave the question open. Enter after it confirms once on the one session.
 #[gpui::test]
 fn an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown(cx: &mut TestAppContext) {
     let cx = open(cx, |_, _| div().into_any_element());
@@ -3833,7 +3906,9 @@ fn an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown(cx: &mut Test
     // The first words go on screen, so that only the reword can refuse the Enter below. A question not shown yet
     // refuses it anyway.
     show_next_frame(cx);
-    let reworded = cx.update(|window, cx| open.reword(bulk(&["alpha"], 1, &built), window, cx));
+    let warning = "A tab will close.";
+    let changed = bulk(&["alpha"], 1, &built).top_band(vec![warning.into()]);
+    let reworded = cx.update(|window, cx| open.reword(changed, window, cx));
     assert!(reworded, "the premise: the question was reworded");
     // The new wording has drawn but still has to be presented. Raw input preserves that gap.
     cx.simulate_keystrokes("enter");
@@ -3846,6 +3921,7 @@ fn an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown(cx: &mut Test
     assert!(is_open(cx, open.layer()), "and left the question open");
 
     show_next_frame(cx);
+    assert!(painted_in_question(cx).iter().any(|text| text == warning));
     keys(cx, "enter");
     assert_eq!(
         *confirmed.borrow(),
