@@ -53,10 +53,11 @@ pub struct CreateSessionBody {
     /// The registry id of the host to create on. Absent means the helm's own
     /// host, which is also R-8X97J's fallback when no session is open.
     pub host: Option<i64>,
-    /// The connection the launcher was looking at (`HostView::incarnation`),
-    /// so a host retargeted or adopted onto another installation after the
-    /// user chose it refuses the create rather than launching elsewhere
-    /// (R-8X97J).
+    /// The host connection this request was built for
+    /// (`HostView::incarnation`). A host retargeted or adopted onto another
+    /// installation after that refuses the create rather than launching
+    /// elsewhere. An earlier change is not caught here; R-EJQPF says which
+    /// folders are guarded against it.
     pub expected_incarnation: Option<u64>,
     /// The folder, as typed: absolute, `~` or `~/path`. For a managed
     /// checkout, empty or exactly the accepted preview's `binding.cwd`; the

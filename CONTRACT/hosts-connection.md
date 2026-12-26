@@ -98,7 +98,7 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-T9NMW: A destination change that does not adopt a new identity keeps the host's settings, even on a host never
   contacted.
 - R-505C2: The New session dialog's default host and recent setups stay tied to the install the user saw; they do not
-  follow the entry to a new identity.
+  follow the entry to a new identity, except that New, once open, keeps its host entry (accepted, in detail).
 - R-HG9BC: Setup, Update and Uninstall of a Tailscale host with an unchanged destination verify at confirmation that
   Tailscale still identifies the same peer, and use that peer for every step except the sessions connection that ends a
   Setup or Update, which is checked afterwards.
@@ -547,6 +547,10 @@ enforced_by: review
 
 Beyond R-5QZ93 (recent setups are kept per target install): the New session dialog's default host is tied to the install
 the user saw too, and, unlike approvals and settings, neither follows the entry to a new identity.
+
+Accepted: the default host is chosen when New opens. After that, and also when a refused launch is pressed again, New
+keeps its host entry. If the entry has a new identity by then, Launch goes to the new machine, unless R-EJQPF refuses
+the folder. New's own folder, while untouched, is first decided again for that machine (R-EJQPF).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_parks_container_templates_and_forgets_container_setups,
 review

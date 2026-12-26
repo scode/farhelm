@@ -395,10 +395,6 @@ consequences.
   (`direct_agent/slash.rs:426`) prefers an exact name only for choices, so typing `/review` in full and Enter runs
   `/review-pr` if the agent lists that first.
 
-- [`clone-and-browse-folders-not-tied-to-machine.md`](clone-and-browse-folders-not-tied-to-machine.md) — Clone
-  (launcher/draft.rs:625) and Browse (view/browse.rs:138) leave folder_install empty, so a refused launch reopened after
-  its host was adopted onto another machine starts in the same-named folder there (R-YX48Z, R-EJQPF).
-
 - [`delete-notice-band-drops-left-behind-paths.md`](delete-notice-band-drops-left-behind-paths.md) — An unread 'checkout
   was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
   (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).
@@ -1342,10 +1338,6 @@ consequences.
   `status_line_element` displays `"Enter runs the highlighted row · Tab completes it · Esc closes the menu"` whenever
   the slash menu is open, even when no row is highlighted (empty menu, withdrawn pick, or `#5641` omitting the sole
   advertised setting).
-
-- [`trailing-r-ejqpf-pick-vs-choose.md`](trailing-r-ejqpf-pick-vs-choose.md) — Spec text:
-  `CONTRACT/launcher-flow.md:243` (`R-EJQPF`) quotes "Pick the host or folder again" while `launcher/draft.rs:467`
-  (`FOLDER_INSTALLATION_MOVED`) renders "Choose the host or folder again".
 
 - [`trailing-hook-band-copy-misstates-opt-in-and-suppression.md`](trailing-hook-band-copy-misstates-opt-in-and-suppression.md)
   — The conversation-tracking hint and its switch don't say that setup helps only sessions started afterwards, and the
