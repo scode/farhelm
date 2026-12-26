@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`failed-create-keeps-session`](reports/failed-create-keeps-session.report.md) landed 2026-12-24 in #6090: Keep the session when starting it fails and its cleanup can't be confirmed, so that Delete can retry.
 - [`settings-links-at-control`](reports/settings-links-at-control.report.md) landed 2026-12-24 in #6089, #6093, #6094, #6095: Put a button beside messages that name a setting, which opens Settings at that control.
 - [`sandbox-template-places`](reports/sandbox-template-places.report.md) landed 2026-12-24 in #6091, #6092: Treat the Tensorlake account and container hosts alike as places in templates, remembered defaults and launch checks, and tell agents which flag a container-only recipe needs.
 - [`require-systemd-linux`](reports/require-systemd-linux.report.md) landed 2026-12-24 in #6096, #6097, #6098, #6104: Refuse to start or restart a session or open a terminal tab on Linux without a working systemd user manager.
