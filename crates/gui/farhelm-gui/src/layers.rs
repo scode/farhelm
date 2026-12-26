@@ -351,8 +351,11 @@ enum Kind {
     Dialog(DialogOptions),
     /// A popover, placed against its anchor element as its [`Placement`] says and following it as it moves.
     Popover {
-        /// Where the anchor was last drawn.
+        /// Where the anchor was last drawn, whole: what the popover is placed against.
         anchor: AnchorBounds,
+        /// The part of the anchor its clip left in view in that frame, `None` when it was scrolled out whole: where a
+        /// press is the anchor's own rather than one outside the popover ([`close_on_outside_press`]).
+        anchor_visible: AnchorBounds,
         /// Where the popover itself was drawn. An ancestor's outside
         /// press must leave a click inside this surface to the child.
         surface: AnchorBounds,
@@ -1178,6 +1181,7 @@ impl Anchor {
     fn kind(&self, passes_pointer: bool) -> Kind {
         Kind::Popover {
             anchor: self.bounds.clone(),
+            anchor_visible: self.visible.clone(),
             surface: Rc::new(Cell::new(None)),
             placement: self.placement.clone(),
             matches_width: self.matches_width,
@@ -1640,17 +1644,21 @@ fn close_as(id: LayerId, why: CloseCause, window: &mut Window, cx: &mut App) {
 
 /// Close popover `id` with `why` for a press at `position` outside its surface, unless the press is on its anchor or
 /// on a drawn descendant popover. The anchor toggles its own popover: closing here first would let the same click
-/// reopen it. Shared by a drawn surface's outside-press listener and a hidden capped layer's ([`PlacedPopover`]), so
-/// a press closes the layer the same way whether or not it is drawn.
+/// reopen it. Only the part of the anchor in view counts (`anchor_visible`). A row's menu stays open when the row
+/// scrolls out of its list (R-SH3DN), and the row's button is still drawn there, under whatever control lies next to
+/// the list: a press on that control is the control's, and closes the menu like any other.
+///
+/// Shared by a drawn surface's outside-press listener and a hidden capped layer's ([`PlacedPopover`]), so a press
+/// closes the layer the same way whether or not it is drawn.
 fn close_on_outside_press(
     id: LayerId,
     why: CloseCause,
-    anchor: &AnchorBounds,
+    anchor_visible: &AnchorBounds,
     position: Point<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let on_anchor = anchor
+    let on_anchor = anchor_visible
         .get()
         .is_some_and(|bounds| bounds.contains(&position));
     if !on_anchor && !on_descendant_popover(id, position, window, cx) {
@@ -2716,6 +2724,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
             }
             Kind::Popover {
                 anchor,
+                anchor_visible,
                 surface,
                 placement,
                 matches_width,
@@ -2733,7 +2742,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                     CloseCause::Closed
                 };
                 let content = content.when(!passes, |content| {
-                    let pressed = anchor.clone();
+                    let pressed = anchor_visible.clone();
                     // The card takes the pointer from whatever it covers, as the old app's cards did (a web page hands
                     // a press to the topmost element only). A popover has no veil, and GPUI hands a press, a click and
                     // a wheel to every element under the pointer up to the first that blocks them, so without this a
@@ -2759,7 +2768,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                     matches_width: *matches_width,
                     cap_above: *cap_above,
                     hidden: false,
-                    outside_press: (!passes).then_some((id, why)),
+                    outside_press: (!passes).then(|| (id, why, anchor_visible.clone())),
                     child: content.into_any_element(),
                 }
                 .into_any_element()
@@ -2880,11 +2889,12 @@ struct PlacedPopover {
     /// Set at prepaint when a capped layer has less than its least room: then nothing is laid out or painted, and
     /// paint registers only the outside-press listener ([`Self::outside_press`]).
     hidden: bool,
-    /// The layer and the cause an outside press closes it with, for a popover that takes the pointer; `None` for one
-    /// that lets it through ([`Popover::passes_pointer`]), which an outside press never closes. The drawn surface's
-    /// own outside-press listener does this while it is painted; this carries it to [`Self::paint`] for the frames a
-    /// capped layer is hidden, when no surface is painted to listen.
-    outside_press: Option<(LayerId, CloseCause)>,
+    /// The layer, the cause an outside press closes it with and the visible part of its anchor, which that press
+    /// spares ([`close_on_outside_press`]), for a popover that takes the pointer; `None` for one that lets it through
+    /// ([`Popover::passes_pointer`]), which an outside press never closes. The drawn surface's own outside-press
+    /// listener does this while it is painted; this carries it to [`Self::paint`] for the frames a capped layer is
+    /// hidden, when no surface is painted to listen.
+    outside_press: Option<(LayerId, CloseCause, AnchorBounds)>,
     child: AnyElement,
 }
 
@@ -3153,11 +3163,10 @@ impl Element for PlacedPopover {
         // surface that is not drawn, so the listener needs no hit area of its own, and it registers none: nothing
         // here takes a press from what lies under the hidden layer (the same check as the drawn surface's
         // `on_mouse_down_out`, which also stands aside while a native prompt is up).
-        if let Some((id, why)) = self.outside_press {
-            let anchor = self.anchor.clone();
+        if let Some((id, why, pressed)) = self.outside_press.clone() {
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture && !window.has_active_prompt() {
-                    close_on_outside_press(id, why, &anchor, event.position, window, cx);
+                    close_on_outside_press(id, why, &pressed, event.position, window, cx);
                 }
             });
         }

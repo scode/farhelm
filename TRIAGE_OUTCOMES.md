@@ -2444,23 +2444,6 @@
   row, and add a loading text for the effort search. About 50 lines, tests included.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
-## menu-stays-open-over-scrolled-away-row.md
-
-- Outcome: `fix code`
-- Assessment: You open a session's menu, scroll the list so that row slides out of view, then click a control just
-  outside the list. The control works, but the menu may stay open until you press Escape or click elsewhere. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. layers.rs close_on_outside_press (about 1637-1652)
-  exempts the whole anchor rectangle, including the part clipped by the list. The tracker also records the visible part
-  (Anchor.visible), but the popover keeps only the full bounds (about 1168). Rows are kept drawn up to 100 px outside
-  the list (session_list.rs:312), so the hidden rectangle can lie over neighbouring controls. Paths under
-  crates/gui/farhelm-gui/src/. Not verified: Which real controls lie within that hidden strip; I did not run the app.
-  Bucket: `other`. `other` is right: a cosmetic leftover with an easy way out.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Exempt only the visible part of the row, with a test. About 40 lines, tests included.
-- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
-
 ## screen-reader-focus-escapes-open-dialog.md
 
 - Outcome: `fix code`

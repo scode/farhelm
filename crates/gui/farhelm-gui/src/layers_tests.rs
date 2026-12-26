@@ -448,6 +448,112 @@ fn a_popover_follows_its_anchor_and_closes_when_the_anchor_is_gone(cx: &mut Test
     );
 }
 
+/// Why this matters: a session's menu stays open while its row scrolls out of the list, and the row's button is still
+/// drawn there, unseen, under the controls next to the list. The press exemption that lets the button toggle its own
+/// menu covered that hidden part too, so a click on such a control ran it and left the menu open over the page.
+///
+/// What: a menu button in a clipped box, with another control right under the box. With the button in view, a click on
+/// it closes its menu and does not reopen it. With its lower half scrolled out under the control, a click on the half
+/// in view still does, and a click on the control over the other half runs the control and closes the menu. So does a
+/// click there once the button is scrolled out whole.
+#[gpui::test]
+fn a_press_on_a_control_over_the_anchors_hidden_part_closes_the_menu(cx: &mut TestAppContext) {
+    // The box is 60 high, so the 24-high button is in view at 20, half out at 48 and gone at 60.
+    let top = Rc::new(Cell::new(20.));
+    let menu = Rc::new(Cell::new(None::<LayerId>));
+    let opened = Rc::new(Cell::new(0));
+    let presses = Rc::new(Cell::new(0));
+    let (scrolled, shown, opens, ran) =
+        (top.clone(), menu.clone(), opened.clone(), presses.clone());
+    let cx = open(cx, move |window, cx| {
+        let drawn = Rc::new(RefCell::new(None));
+        let button = anchor_element("menu-button", &drawn, window, cx);
+        let anchor = drawn.take().expect("the element made its anchor");
+        let (shown, opens, ran) = (shown.clone(), opens.clone(), ran.clone());
+        let button = button
+            .id("menu-button")
+            .absolute()
+            .top(px(scrolled.get()))
+            .on_click(move |_, window, cx| {
+                if let Some(id) = shown.get().filter(|id| layers::is_open(*id, window, cx)) {
+                    return layers::close(id, window, cx);
+                }
+                opens.set(opens.get() + 1);
+                let start = cx.focus_handle();
+                let view = cx.new(|_| Panel {
+                    controls: vec![("item", start.clone())],
+                    shown: Rc::new(Cell::new(true)),
+                });
+                let popover = Popover::menu(view, cx.focus_handle(), anchor.clone(), start);
+                let mark = Mark::take(cx);
+                shown.set(layers::open_popover(popover, &mark, window, cx));
+            });
+        div()
+            .child(
+                div()
+                    .relative()
+                    .w(px(80.))
+                    .h(px(60.))
+                    .overflow_hidden()
+                    .child(button),
+            )
+            .child(
+                div()
+                    .id("neighbor")
+                    .debug_selector(|| "neighbor".into())
+                    .size(px(24.))
+                    .on_click(move |_, _, _| ran.set(ran.get() + 1)),
+            )
+            .into_any_element()
+    });
+    // Open the menu with the button in view, then scroll the button to `to`. The menu follows it and stays open.
+    let open_then_scroll = |cx: &mut VisualTestContext, to: f32| {
+        top.set(20.);
+        redraw(cx);
+        click(cx, "menu-button");
+        let id = menu.get().expect("the click opened the menu");
+        assert!(is_open(cx, id), "the premise: the click opened the menu");
+        top.set(to);
+        redraw(cx);
+        assert!(
+            is_open(cx, id),
+            "the menu stays open while its button moves"
+        );
+        id
+    };
+
+    for in_view in [20., 48.] {
+        let id = open_then_scroll(cx, in_view);
+        let before = opened.get();
+        let (button, neighbor) = (bounds(cx, "menu-button"), bounds(cx, "neighbor"));
+        let at = button.origin + point(px(10.), px(6.));
+        assert!(
+            button.contains(&at) && at.y < neighbor.top(),
+            "the premise: the click is on the button's part in view, {button:?} above {neighbor:?}"
+        );
+        cx.simulate_click(at, Modifiers::none());
+        settle(cx);
+        assert!(!is_open(cx, id), "the button closed its menu, at {in_view}");
+        assert_eq!(opened.get(), before, "the same click did not reopen it");
+    }
+
+    for hidden in [48., 60.] {
+        let id = open_then_scroll(cx, hidden);
+        let (button, neighbor) = (bounds(cx, "menu-button"), bounds(cx, "neighbor"));
+        let at = point(neighbor.left() + px(10.), neighbor.top() + px(6.));
+        assert!(
+            button.contains(&at) && neighbor.contains(&at),
+            "the premise: the click is over the button's hidden part, {button:?} under {neighbor:?}"
+        );
+        let before = (presses.get(), opened.get());
+        cx.simulate_click(at, Modifiers::none());
+        settle(cx);
+        assert_eq!(presses.get(), before.0 + 1, "the control ran, at {hidden}");
+        assert_eq!(opened.get(), before.1, "the hidden button did not");
+        assert!(!is_open(cx, id), "and the menu closed, at {hidden}");
+    }
+}
+
 /// Escape closes only the topmost layer: a menu open over a dialog closes, and the dialog stays.
 #[gpui::test]
 fn escape_closes_a_menu_over_a_dialog_and_leaves_the_dialog(cx: &mut TestAppContext) {
