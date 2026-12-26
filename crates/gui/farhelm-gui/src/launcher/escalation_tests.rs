@@ -217,6 +217,58 @@ fn a_cross_agent_model_pick_shows_the_escalation_banner(cx: &mut TestAppContext)
     assert_eq!(banner(cx), None);
 }
 
+/// Undo puts back a whole earlier draft, so a click that reaches it before it is drawn busy would throw away the launch
+/// the user has just confirmed, as Reset choices would. Specified: with the banner up and a permanent YOLO answer's host
+/// write out, Undo clicked on the old frame changes nothing, and the write's success starts the OpenCode launch the
+/// answer was given for.
+#[gpui::test]
+fn undo_does_nothing_while_stop_asking_is_out(cx: &mut TestAppContext) {
+    let (mut helm, cx) = escalated(cx);
+    test_support::click(cx, "launcher-launch");
+    let create = only_create(&mut helm, cx);
+    super::yolo_tests::refuse_for_yolo(&mut helm, cx, create.id);
+    test_support::show_next_frame(cx);
+    assert!(banner(cx).is_some(), "the premise: Undo is on screen");
+    let answer = test_support::center(cx, "prompt-alternative-0");
+    let undo = test_support::center(cx, "launcher-escalation-undo");
+    cx.update(|window, cx| {
+        test_support::click_before_redraw(answer, window, cx);
+        test_support::click_before_redraw(undo, window, cx);
+    });
+    settle(cx);
+    let write = helm
+        .commands()
+        .pop()
+        .expect("the premise: a command is out");
+    assert_eq!(
+        write.path, "/api/hosts/1/yolo-without-asking",
+        "the premise: it is the host write"
+    );
+    assert_eq!(
+        draft(cx).agent.harness,
+        Some(LaunchHarness::OpenCode),
+        "the draft keeps its agent"
+    );
+    helm.reply(write.id, 200, Some(json!({})));
+    let launch = only_create(&mut helm, cx);
+    let body = launch.body.expect("a create carries a body");
+    assert_eq!(body["confirm_yolo"], json!(true));
+    assert_eq!(body["launch"]["harness"], json!("open_code"));
+}
+
+/// The one create `helm` received since the last look. The reads sent along with it are answered, because the fake
+/// takes replies only in order and the test goes on to answer the create.
+fn only_create(
+    helm: &mut farhelm_helm_client::fake::FakeHelm,
+    cx: &mut VisualTestContext,
+) -> farhelm_helm_client::fake::FakeCommand {
+    let sent = super::launch_tests::creates(helm, cx);
+    let [create] = &sent[..] else {
+        panic!("one create expected, got {sent:?}")
+    };
+    create.clone()
+}
+
 /// Reset choices empties the search box and closes its results, as the old button did, besides resetting the agent
 /// choices. Why: Reset starts the agent choices over, and a half-typed word in the box belongs to the choices it
 /// replaces.

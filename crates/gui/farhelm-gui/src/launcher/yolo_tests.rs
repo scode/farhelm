@@ -531,6 +531,49 @@ fn a_failed_stop_asking_after_an_edit_says_so_in_the_launcher(cx: &mut gpui::Tes
     );
 }
 
+/// A click on Reset choices can reach the button in the moment before the frame that draws it busy, and the reset would
+/// throw away the launch the user has just confirmed (R-JGR7C). Specified: with a permanent answer's host write out,
+/// Reset clicked on the old frame changes nothing: the question stays, and the write's success starts the Codex launch
+/// it was given for.
+#[gpui::test]
+fn reset_choices_does_nothing_while_stop_asking_is_out(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx, create) = launched_with(cx, yolo_codex_draft());
+    refuse_for_yolo(&mut helm, cx, create.id);
+    test_support::show_next_frame(cx);
+    let answer = test_support::center(cx, "prompt-alternative-1");
+    let reset = test_support::center(cx, "launcher-reset");
+    cx.update(|window, cx| {
+        test_support::click_before_redraw(answer, window, cx);
+        test_support::click_before_redraw(reset, window, cx);
+    });
+    settle(cx);
+    let write = helm
+        .commands()
+        .pop()
+        .expect("the premise: a command is out");
+    assert_eq!(
+        write.path, "/api/hosts/1/yolo-without-asking",
+        "the premise: it is the host write"
+    );
+    assert_eq!(
+        read(cx, |launcher, _, _| launcher.draft.agent.harness),
+        Some(LaunchHarness::Codex),
+        "the draft keeps its agent"
+    );
+    assert!(
+        name_of(cx, "prompt-confirm").is_some(),
+        "the question stays"
+    );
+    helm.reply(write.id, 200, Some(json!({})));
+    let sent = creates(&mut helm, cx);
+    let [launch] = &sent[..] else {
+        panic!("the confirmed launch, not {}", sent.len());
+    };
+    let body = launch.body.as_ref().unwrap();
+    assert_eq!(body["confirm_yolo"], json!(true));
+    assert_eq!(body["launch"]["harness"], json!("codex"));
+}
+
 /// A reconnect to the same verified installation can leave its old confirmation visible. The answer must explain
 /// that the launch changed while leaving the setting and the new connection alone.
 #[gpui::test]

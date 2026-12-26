@@ -66,6 +66,11 @@ pub(super) struct RecipeBuilds {
 }
 
 impl RecipeBuilds {
+    /// The launcher is no longer drawn, so let the running pulse go: only drawing reconsiders it.
+    pub(super) fn hidden(&mut self) {
+        self.pulse = None;
+    }
+
     /// Nothing followed yet. From here on the launcher settles refusals whenever it sees a build start (and a container
     /// host's refused lingering once that host stops warning), and catches up whenever Settings closes
     /// ([`Launcher::settings_closed`]).

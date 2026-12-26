@@ -36,13 +36,13 @@ impl Launcher {
     }
 
     /// Save as template: open the inline panel on what the draft holds now, with focus in its name field (R-MRGZF). Not
-    /// while the panel is open or the YOLO question's host write is out. A draft whose Agent tab holds a retired
-    /// container choice or a wrapper prefix that does not parse cannot be saved as it stands, and the launcher says why
-    /// on a plain line instead, as the old one did. It says so too while a picked template still waits for the model
-    /// list: the panel would capture the draft without it, and the template could not apply under the open panel
-    /// (R-4VP47, R-B589R).
+    /// while the panel is open or an answer's setting is being saved ([`Launcher::answer_saving`]). A draft whose Agent
+    /// tab holds a retired container choice or a wrapper prefix that does not parse cannot be saved as it stands, and
+    /// the launcher says why on a plain line instead, as the old one did. It says so too while a picked template still
+    /// waits for the model list: the panel would capture the draft without it, and the template could not apply under
+    /// the open panel (R-4VP47, R-B589R).
     fn open_save_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.save_panel.is_some() || self.yolo_in_flight(cx) {
+        if self.save_panel.is_some() || self.answer_saving(cx) {
             return;
         }
         if !self.waiting_batches.is_empty() {

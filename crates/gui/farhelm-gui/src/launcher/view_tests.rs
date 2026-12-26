@@ -449,6 +449,50 @@ fn hook_setup_success_continues_the_launch_once(cx: &mut TestAppContext) {
     );
 }
 
+/// Save as template checked only the YOLO answer's save, so a click just after "Set up and launch" opened its panel,
+/// which then refused the launch the user had confirmed (R-JGR7C). Specified: with the hook setup save out, Save as
+/// template clicked on the frame before it is drawn busy opens no panel, and the save's success starts the launch.
+#[gpui::test]
+fn save_as_template_does_nothing_while_hook_setup_is_saving(cx: &mut TestAppContext) {
+    use serde_json::json;
+
+    let draft = LaunchDraft::new(Some(1), "~".into(), None);
+    let (mut helm, cx) = launcher_on(cx, draft);
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
+    settle(cx);
+    let reads = helm.commands();
+    let [read] = reads.as_slice() else {
+        panic!("one setup read: {reads:?}")
+    };
+    helm.reply(read.id, 200, Some(json!({ "enabled": false })));
+    settle(cx);
+    test_support::show_next_frame(cx);
+    let answer = test_support::center(cx, "prompt-confirm");
+    let save = test_support::center(cx, "launcher-save-template");
+    cx.update(|window, cx| {
+        test_support::click_before_redraw(answer, window, cx);
+        test_support::click_before_redraw(save, window, cx);
+    });
+    settle(cx);
+    let writes = helm.commands();
+    let [write] = writes.as_slice() else {
+        panic!("one setup write: {writes:?}")
+    };
+    assert_eq!(
+        write.method,
+        farhelm_helm_client::Method::Put,
+        "the premise: the setup save is out"
+    );
+    assert!(
+        cx.debug_bounds("save-template-panel").is_none(),
+        "the panel stays closed"
+    );
+    helm.reply(write.id, 204, None);
+    settle(cx);
+    assert_eq!(super::launch_tests::creates(&mut helm, cx).len(), 1);
+}
+
 /// The hook answer can authorize a suspended host's normal wake. Such a launch was available when answered even
 /// though the launcher could not yet compile a request on a connected host.
 #[gpui::test]

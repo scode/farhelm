@@ -876,7 +876,10 @@ impl Launcher {
                 let sentence = HostSentence::new("launcher-note-template-dropped").text(words);
                 (Some(sentence), false)
             }
-            Some(super::Note::Banner(_) | super::Note::WakeRefusal(_)) | None => (None, canceled),
+            Some(
+                super::Note::Banner(_) | super::Note::WakeRefusal(_) | super::Note::StaleAnswer(_),
+            )
+            | None => (None, canceled),
         };
         let line = |id: &'static str, sentence: HostSentence| {
             div()

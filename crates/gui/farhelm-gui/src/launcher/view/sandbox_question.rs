@@ -31,7 +31,7 @@ use farhelm_proto::environment::{CreationOwnership, CreationScope};
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::{Availability, Collection};
 use farhelm_proto::{RecipePlaceView, session_requests::EnvironmentCreateBody};
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 use super::Launcher;
 use crate::components::{HoverHelp, Tier};
@@ -108,9 +108,10 @@ impl Launcher {
         };
         if !available || size.is_none() || proposal.is_some_and(|offer| offer.scope != expected) {
             self.wake_refused(
-                HostSentence::new("launcher-proposal-updating").text(
-                    "Recipe setup details are still updating. Press Launch again in a moment.",
-                ),
+                HostSentence::new("launcher-proposal-updating")
+                    .text("Recipe setup details are still updating. Press ")
+                    .text(self.verb(cx))
+                    .text(" again in a moment."),
                 cx,
             );
             return true;
@@ -182,11 +183,14 @@ impl Launcher {
         cx.notify();
     }
 
-    /// The question while it is up, for drawing where the launcher's notices go.
-    pub(in crate::launcher) fn sandbox_inline(&self) -> Option<&Inline<CreationScope>> {
+    /// The question while it is open, for drawing where the launcher's notices go. An answered question stays in
+    /// `sandbox` until the next edit or launch but draws nothing, so without the check its empty notices region would
+    /// remain, with a gap and a Tab stop that scrolls nothing (R-E3V4R).
+    pub(in crate::launcher) fn sandbox_inline(&self, cx: &App) -> Option<&Inline<CreationScope>> {
         self.sandbox
             .as_ref()
             .and_then(|state| state.inline.as_ref())
+            .filter(|inline| inline.is_open(cx))
     }
 }
 
