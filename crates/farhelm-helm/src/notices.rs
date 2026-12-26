@@ -591,19 +591,66 @@ pub(crate) async fn observe_trash(
     }).await
 }
 
+/// Save a finished Delete's notice even when nobody is waiting for the reply.
+/// Failure costs the bell its copy. The session is already gone, so the caller
+/// still gets the successful result and the supervisor's full warning.
+pub(crate) async fn persist_cleanup_notice(
+    state: &AppState,
+    key: crate::store::SessionKey,
+    detail: String,
+) -> Option<i64> {
+    state
+        .store
+        .record_late_delete(key, detail, Arc::clone(state.manager.events()))
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "could not save the Delete notice"))
+        .ok()
+}
+
+/// Keep an existing legacy key only for its own notice. Older helms keyed
+/// cleanup by bare session ID and problems by action plus ID. A bare ID can
+/// itself be "delete-problem:x", so only the saved content tells them apart.
+///
+/// Never fill an empty legacy slot. Clearing a colliding old row must not
+/// change where the next write finds its survivor. New keys begin with a
+/// control character rejected by `farhelm_proto::bare_session_id_problem`.
+/// Choose the key in the same serialized database call as the write.
+fn session_notice_key(
+    conn: &Connection,
+    host: HostId,
+    legacy: &str,
+    problem: bool,
+) -> rusqlite::Result<String> {
+    let reuse: bool = conn.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM notices WHERE host_id = ?1 AND kind = 'late_delete'
+             AND condition_key = ?2 AND (json_extract(content, '$.problem') IS NOT NULL) = ?3
+         )",
+        rusqlite::params![host, legacy, problem],
+        |row| row.get(0),
+    )?;
+    Ok(if reuse {
+        legacy.to_owned()
+    } else {
+        let class = if problem { 'p' } else { 'c' };
+        format!("\x1f{class}{legacy}")
+    })
+}
+
 impl HelmStore {
-    /// Persist a Delete's cleanup details independently of the session it removed: a
-    /// client Delete's once its reply deadline passed, and an agent Delete's always.
-    /// A second observation of the same outcome keeps the original notice's
-    /// read state. Wake the feed after the write so its first read sees it.
+    /// Save a finished Delete's cleanup details and return the notice's ID.
+    /// A second observation keeps the first ID, text and read state. Wake the
+    /// feed after the write so its first read sees the new row. The historical
+    /// kind name covers timely replies too.
     pub(crate) async fn record_late_delete(
         &self,
         key: crate::store::SessionKey,
         detail: String,
         events: Arc<manager::FleetEvents>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<i64> {
         self.conn()
-            .call("late Delete notice task panicked", move |conn| {
+            .call("cleanup notice task panicked", move |conn| {
+                let condition = session_notice_key(conn, key.host, &key.session_id, false)?;
                 let content = serde_json::to_string(&NoticeContent::LateDelete {
                     detail,
                     problem: None,
@@ -612,12 +659,17 @@ impl HelmStore {
                     "INSERT INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
                      VALUES (?1, 'late_delete', ?2, ?3, 0, 0, ?4)
                      ON CONFLICT(host_id, kind, condition_key) DO NOTHING",
-                    rusqlite::params![key.host, key.session_id, raised_now(), content],
+                    rusqlite::params![key.host, condition, raised_now(), content],
                 )?;
                 if changed != 0 {
                     events.bump();
+                    return Ok(conn.last_insert_rowid());
                 }
-                Ok(())
+                Ok(conn.query_row(
+                    "SELECT id FROM notices WHERE host_id = ?1 AND kind = 'late_delete' AND condition_key = ?2",
+                    rusqlite::params![key.host, condition],
+                    |row| row.get(0),
+                )?)
             })
             .await
     }
@@ -642,6 +694,8 @@ impl HelmStore {
                     LateAction::Replace => "replace",
                     LateAction::Stop => "stop",
                 };
+                let legacy = format!("{action}-problem:{}", key.session_id);
+                let condition = session_notice_key(conn, key.host, &legacy, true)?;
                 // A partial Stop's text is the list of the tabs left open, and the user needs every name in it. It is
                 // saved whole, like the supervisor's cleanup text.
                 let detail = match problem.outcome {
@@ -658,12 +712,7 @@ impl HelmStore {
                 conn.execute(
                     "INSERT OR REPLACE INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
                      VALUES (?1, 'late_delete', ?2, ?3, 0, 0, ?4)",
-                    rusqlite::params![
-                        key.host,
-                        format!("{action}-problem:{}", key.session_id),
-                        raised_now(),
-                        content
-                    ],
+                    rusqlite::params![key.host, condition, raised_now(), content],
                 )?;
                 events.bump();
                 Ok(())
@@ -741,7 +790,7 @@ pub(crate) async fn marks(
             let tx = conn.transaction()?;
             let changed = {
                 let sql = match body.action {
-                    // A late Delete, Replace or Stop is an event. Once read, it has no
+                    // A cleanup notice or late problem is an event. Once read, it has no
                     // active condition to resolve and is available to Clear resolved.
                     MarkAction::Read => {
                         "UPDATE notices SET read = 1,
@@ -1187,7 +1236,8 @@ pub(crate) mod tests {
     }
 
     /// A completed Delete has no later condition read to resolve its notice.
-    /// Read acknowledgement makes it clearable with the ordinary panel action.
+    /// A read mark leaves it in history, resolved and clearable. Observing
+    /// the cleanup again must return that same ID without re-alerting.
     #[farhelm_testtrace::test]
     async fn a_late_checkout_notice_can_be_cleared_after_it_is_read() {
         let harness = FleetBuilder::new().await.start().await;
@@ -1207,7 +1257,17 @@ pub(crate) mod tests {
         mark(&harness, "clear_resolved", &ids).await;
         assert_eq!(harness.store.notices().await.unwrap().notices, [notice]);
         mark(&harness, "read", &ids).await;
-        assert!(harness.store.notices().await.unwrap().notices[0].resolved);
+        let saved = harness.store.notices().await.unwrap().notices;
+        assert_eq!(saved.len(), 1);
+        assert!(saved[0].resolved && saved[0].read);
+        let again = persist_cleanup_notice(
+            &harness.state,
+            crate::store::SessionKey::new(host, "former-session"),
+            "second observation".into(),
+        )
+        .await;
+        assert_eq!(again, Some(ids[0]));
+        assert_eq!(harness.store.notices().await.unwrap().notices, saved);
         mark(&harness, "clear_resolved", &ids).await;
         assert!(harness.store.notices().await.unwrap().notices.is_empty());
     }
@@ -1337,6 +1397,126 @@ pub(crate) mod tests {
                 ],
                 "cleanup first: {cleanup_first}"
             );
+        }
+    }
+
+    /// Seed the old ambiguous key with either meaning, including a cleanup
+    /// stored without a problem field. Neither writer may discard the other.
+    fn seed_legacy_notice(harness: &rest_harness::Harness, host: HostId, cleanup: bool) -> i64 {
+        let content = if cleanup {
+            r#"{"kind":"late_delete","detail":"left behind"}"#
+        } else {
+            r#"{"kind":"late_delete","detail":"failed",
+                "problem":{"action":"delete","outcome":"failed","session_title":"x"}}"#
+        };
+        harness.store.connection_for_test().lock().query_row(
+            "INSERT INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
+             VALUES (?1, 'late_delete', 'delete-problem:x', 1, 0, 0, ?2) RETURNING id",
+            rusqlite::params![host, content],
+            |row| row.get(0),
+        ).unwrap()
+    }
+
+    /// A bare session ID can spell the old key for a different session's late failure.
+    /// Both notices must survive in either order. Dismissing the cleanup must never
+    /// acknowledge the failure, even if a previous helm saved it. Replacing
+    /// that failure must invalidate its old ID, and clearing one notice must
+    /// leave the other findable by the next write.
+    #[farhelm_testtrace::test]
+    async fn a_session_id_that_looks_like_a_problem_key_keeps_its_own_notice() {
+        use LateAction::{Delete, Replace, Stop};
+        use LateOutcome::{Failed, Partial, Unconfirmed};
+        for (session, problem, cleanup_first, legacy) in [
+            ("delete-problem:x", (Delete, Failed), true, false),
+            ("delete-problem:x", (Delete, Failed), false, false),
+            ("replace-problem:x", (Replace, Unconfirmed), true, false),
+            ("replace-problem:x", (Replace, Unconfirmed), false, false),
+            ("stop-problem:x", (Stop, Partial), true, false),
+            ("stop-problem:x", (Stop, Partial), false, false),
+            ("delete-problem:x", (Delete, Failed), false, true),
+            ("delete-problem:x", (Delete, Failed), true, true),
+        ] {
+            assert_eq!(farhelm_proto::bare_session_id_problem(session), None);
+            let harness = FleetBuilder::new().await.start().await;
+            let host = rest_harness::local_id(&harness.store).await;
+            let cleanup = || {
+                persist_cleanup_notice(
+                    &harness.state,
+                    crate::store::SessionKey::new(host, session),
+                    "left behind".into(),
+                )
+            };
+            let before = if legacy {
+                Some(seed_legacy_notice(&harness, host, cleanup_first))
+            } else if cleanup_first {
+                Some(cleanup().await.expect("the first cleanup is saved"))
+            } else {
+                None
+            };
+            if cleanup_first || !legacy {
+                record_problem(&harness, host, "x", problem, "failed").await;
+            }
+            let notices = harness.store.notices().await.unwrap().notices;
+            let failure = notices
+                .iter()
+                .find(|n| match &n.content {
+                    NoticeContent::LateDelete { problem, .. } => problem.is_some(),
+                    _ => false,
+                })
+                .expect("the failure is saved");
+            assert!(!failure.read && !failure.resolved);
+            let id = cleanup().await.expect("the cleanup is saved");
+            if cleanup_first {
+                assert_eq!(
+                    before,
+                    Some(id),
+                    "saving the problem must leave the original cleanup intact"
+                );
+            }
+            mark(&harness, "read", &[id]).await;
+            assert_eq!(cleanup().await, Some(id));
+            let saved = harness.store.notices().await.unwrap().notices;
+            assert_eq!(saved.len(), 2, "{saved:?}");
+            assert!(
+                saved.contains(failure),
+                "the failure stays unread under its original ID"
+            );
+            let notice = saved.iter().find(|n| n.id == id).unwrap();
+            assert!(notice.read && notice.resolved);
+            assert_eq!(
+                notice.content,
+                NoticeContent::LateDelete {
+                    detail: "left behind".into(),
+                    problem: None
+                }
+            );
+
+            // A stale panel might still hold the first problem's ID.
+            record_problem(&harness, host, "x", problem, "again").await;
+            mark(&harness, "read", &[failure.id]).await;
+            let updated = harness.store.notices().await.unwrap().notices;
+            assert_eq!(updated.len(), 2);
+            assert!(updated.contains(notice));
+            let newer = updated.iter().find(|n| n.id != id).unwrap();
+            assert!(newer.id > failure.id && !newer.read && !newer.resolved);
+
+            // Clear the first writer's row. The other writer must still find
+            // its own notice even though the old key may now be vacant.
+            if cleanup_first {
+                mark(&harness, "clear_resolved", &[id]).await;
+                record_problem(&harness, host, "x", problem, "last").await;
+                let last = harness.store.notices().await.unwrap().notices;
+                assert_eq!(last.len(), 1);
+                assert!(last[0].id > newer.id);
+            } else {
+                mark(&harness, "read", &[newer.id]).await;
+                mark(&harness, "clear_resolved", &[newer.id]).await;
+                assert_eq!(cleanup().await, Some(id));
+                assert_eq!(
+                    harness.store.notices().await.unwrap().notices.as_slice(),
+                    std::slice::from_ref(notice)
+                );
+            }
         }
     }
 

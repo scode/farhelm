@@ -258,10 +258,6 @@ consequences.
   (`direct_agent/transcript.rs`) doesn't know code blocks fenced with tildes, so it shows the tilde lines and reads the
   code between them as Markdown (`R-Z6HX9`).
 
-- [`delete-notice-band-drops-left-behind-paths.md`](delete-notice-band-drops-left-behind-paths.md) — An unread 'checkout
-  was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
-  (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).
-
 - [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
   'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
   was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).

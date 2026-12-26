@@ -4068,10 +4068,11 @@ pub(crate) async fn rename_session(
 /// these routes' only client, sends no intent keys (a settled decision: the
 /// GUI writes no retry keys), so a Replace the user sends again after a
 /// timed-out one may leave a duplicate replacement. That risk is accepted
-/// rather than guarded here. When a Replace or the Delete of one session ends
-/// after the bound, its cleanup notice, or why it failed or could not be
-/// confirmed, goes to the notices bell ([`retain_late_report`]), and so does a
-/// plain Stop's notice about tabs it could not close. Of any other reply that
+/// rather than guarded here. The task for a Replace or the Delete of one
+/// session saves any cleanup notice whenever it ends ([`crate::notices::persist_cleanup_notice`]).
+/// After the bound, [`retain_late_report`] also puts the reason it failed or
+/// could not be confirmed in the bell, as it does for a plain Stop's notice
+/// about tabs it could not close. Of any other reply that
 /// the work produces after the bound, at most a failure is kept, and only in
 /// the log (why a Stop or a Restart was refused, say); the pushed session list
 /// still shows what happened to the sessions.
@@ -4398,10 +4399,9 @@ fn delete_guard(
 /// The client asks for confirmation under R-PAD9D. The supervisor checks
 /// the resulting precondition ([`DeleteQuery`]) at deletion so a stale
 /// listing cannot authorize more than the client asked to stop.
-/// Like `stop_session`, an ordinary success is an empty object; a delete
-/// which completed but left something the user must know about answers
-/// `{"notice": "..."}` (today a checkout it could not archive and left in
-/// place; R-74JV4). An unknown `id` maps to 404.
+/// A bare success is an empty object. A Delete that left a checkout behind
+/// or could not confirm a container stop answers with `notice` and, when
+/// saved in the bell, `notice_id` for Dismiss (R-CJASV). An unknown `id` maps to 404.
 ///
 /// A successful delete FORGETS the session from the helm's own records
 /// before it answers ([`forget_session`]), so the merged list stops showing
@@ -4490,9 +4490,14 @@ pub(crate) async fn delete_session(
                 do_delete_session(&request_state, &delete_key, guard, None).await
             };
             match result {
-                Ok(outcome) => {
+                Ok(mut outcome) => {
                     if let Some(notice) = outcome.notice.clone() {
-                        let _ = send_report.send(LateReport::cleanup(delete_key, notice));
+                        outcome.notice_id = crate::notices::persist_cleanup_notice(
+                            &request_state,
+                            delete_key,
+                            notice,
+                        )
+                        .await;
                     }
                     axum::Json(outcome).into_response()
                 }
@@ -4517,8 +4522,8 @@ pub(crate) async fn delete_session(
 
 /// The text of the 504 an ordinary Delete or Replace, or a plain Stop, answers
 /// when it is still running at the host reply bound. It names the two places
-/// where the outcome can still show: the session list, and the notices bell for
-/// what only a timely reply would have said ([`retain_late_report`]). Stop's
+/// where the outcome can still show, the session list and the notices bell.
+/// The bell gets cleanup details even on a timely reply. Stop's
 /// text promises only what the bell gets from it: not why it failed.
 fn still_running_text(action: LateAction) -> String {
     let unless_done = |action| {
@@ -4569,28 +4574,16 @@ async fn listed_title(state: &AppState, key: &store::SessionKey) -> String {
         .unwrap_or_else(|| key.session_id.clone())
 }
 
-/// What a Delete, Replace or plain Stop has to tell the user besides whether it
-/// worked: the removal's cleanup notice, why the operation did not succeed, or
-/// which tabs Stop could not close. A timely reply says it itself. Past the
-/// reply deadline this goes to the notices bell ([`retain_late_report`]).
+/// A problem the bell reports only if the reply timed out. The task itself
+/// saves cleanup notices regardless of who is still waiting (R-068V0).
 struct LateReport {
     /// The session the user acted on, which for Replace is the original.
     key: store::SessionKey,
     detail: String,
-    /// `None` when a removal succeeded and `detail` is about its cleanup.
-    problem: Option<LateProblem>,
+    problem: LateProblem,
 }
 
 impl LateReport {
-    /// A finished removal's cleanup notice, such as a checkout it left behind.
-    fn cleanup(key: store::SessionKey, notice: String) -> Self {
-        Self {
-            key,
-            detail: notice,
-            problem: None,
-        }
-    }
-
     /// A finished Stop's `notice` about tabs it could not close. Unlike a
     /// removal's cleanup it is saved as a problem, because the session is still
     /// there and the notice has to say which one it is.
@@ -4598,11 +4591,11 @@ impl LateReport {
         Self {
             key,
             detail: notice,
-            problem: Some(LateProblem {
+            problem: LateProblem {
                 action: LateAction::Stop,
                 outcome: LateOutcome::Partial,
                 session_title,
-            }),
+            },
         }
     }
 
@@ -4630,11 +4623,11 @@ impl LateReport {
         Some(Self {
             key,
             detail: format!("{error:#}"),
-            problem: Some(LateProblem {
+            problem: LateProblem {
                 action,
                 outcome,
                 session_title,
-            }),
+            },
         })
     }
 }
@@ -4666,10 +4659,8 @@ fn outcome_is_unconfirmed(error: &anyhow::Error) -> bool {
     }
 }
 
-/// Put the report of an operation whose reply deadline expired into the notices
-/// bell once it ends (R-068V0). Only for an expired reply:
-/// a timely one carried the same text to the client. An operation that ends
-/// with nothing to report drops the sender, and this writes nothing.
+/// Save a problem only after the reply deadline (R-068V0). Successful removals
+/// drop the sender even when they left a checkout behind.
 fn retain_late_report(
     state: Arc<AppState>,
     late_report: tokio::sync::oneshot::Receiver<LateReport>,
@@ -4684,15 +4675,10 @@ fn retain_late_report(
             return;
         };
         let events = Arc::clone(state.manager.events());
-        let recorded = match problem {
-            None => state.store.record_late_delete(key, detail, events).await,
-            Some(problem) => {
-                state
-                    .store
-                    .record_late_problem(key, detail, problem, events)
-                    .await
-            }
-        };
+        let recorded = state
+            .store
+            .record_late_problem(key, detail, problem, events)
+            .await;
         if let Err(error) = recorded {
             warn!(%error, "could not record a late operation's notice");
         }
@@ -5996,11 +5982,14 @@ pub(crate) async fn replace_session(
                 session,
                 delete_notice,
             }) => {
-                if let Some(notice) = delete_notice.clone() {
-                    let _ = send_report.send(LateReport::cleanup(key, notice));
-                }
+                let delete_notice_id = match delete_notice.clone() {
+                    Some(notice) => {
+                        crate::notices::persist_cleanup_notice(&request_state, key, notice).await
+                    }
+                    None => None,
+                };
                 match qualify_session_info(&entry_uuid, session) {
-                    Ok(session) => replace_reply(session, delete_notice),
+                    Ok(session) => replace_reply(session, delete_notice, delete_notice_id),
                     Err(error) => http_error(error),
                 }
             }
@@ -6030,14 +6019,16 @@ pub(crate) async fn replace_session(
 
 /// The replace endpoint's success body ([`farhelm_proto::SessionReplaceReply`]): the new session's own JSON, plus a
 /// `delete_notice` field only when the source's Delete carried one. The notice is the host's text, passed through
-/// verbatim like the delete endpoint's.
+/// verbatim like the delete endpoint's, with its bell ID when saved.
 fn replace_reply(
     session: farhelm_proto::SessionInfo,
     delete_notice: Option<String>,
+    delete_notice_id: Option<i64>,
 ) -> axum::response::Response {
     axum::Json(farhelm_proto::SessionReplaceReply {
         session,
         delete_notice,
+        delete_notice_id,
     })
     .into_response()
 }
