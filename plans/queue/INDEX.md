@@ -32,7 +32,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `template-mode-help.md` — Explain what leaving Approvals unchecked does. (after `fresh-template-base.md`)
 - [in-flight 3b6db2] `settings-consent.md` — Keep explanations separate from consent.
 - [pending] `interrupt-jobs.md` — Explain which commands Stop can end.
-- [in-flight 1798e1] `suspend-limits.md` — Explain what survives a host reboot.
+- [complete] `suspend-limits.md` — Explain what survives a host reboot.
 - [in-flight 5ca2e3] `restart-jobs.md` — Explain which jobs Restart can end.
 - [pending] `delete-jobs.md` — Explain what Delete can stop after an agent exits.
 - [pending] `tab-job-lifetime.md` — Explain what happens to jobs when a shell exits.
