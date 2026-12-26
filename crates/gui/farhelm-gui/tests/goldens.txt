@@ -296,8 +296,8 @@ linux/host-rail-hover-beside--dark.png 4798d5315f53123b7a889f71cde858df04ee682b
 linux/host-rail-hover-beside--light.png edb21d6f197f99979c80910b1b361d2459511852
 linux/host-rail-status--dark.png d928088d2692682a32b31a11b7b43d8c89dcde7a
 linux/host-rail-status--light.png 90cd45ba1b3288e1dff5611f235e5b78692e2e3b
-linux/host-remove-confirmation--dark.png ca9c69f8d7f23b23394b0cb27c4b6f402b4d543d
-linux/host-remove-confirmation--light.png d156b6accffce389ae755de2a173f0f0063b5698
+linux/host-remove-confirmation--dark.png bd20569dfa0cdd63d16c1cfbe0d2c52b92763a4c
+linux/host-remove-confirmation--light.png e46fa5d9735205308d1ade7ad6ae081a922c913e
 linux/host-settings-dialog--dark.png 52321c956754087c16f9fac8f0084f8889d6e6d0
 linux/host-settings-dialog--light.png 0fd56bbab6ceec3b1651804280c7a5bd13b5e268
 linux/host-settings-dialog-end--dark.png 45cd1f81e8a997f628187b7eee6ac20a0ff28c70

@@ -34,6 +34,7 @@ use gpui::{
 };
 
 use super::identity::{display_name, host_mark};
+use super::remove::REMOVE_HELP;
 use crate::assets;
 use crate::components::{Button, DialogFrame, HoverHelp, Role, Tier};
 use crate::focus::{Mark, ReturnTo};
@@ -61,10 +62,6 @@ const BODY_GAP: f32 = 20.;
 
 /// The help of both Close controls, the old dialog's.
 const CLOSE_HELP: &str = "Close this dialog";
-
-/// Remove's help, the old dialog's.
-const REMOVE_HELP: &str =
-    "Remove this host from your list. Its supervisor and sessions keep running.";
 
 /// What the dialog shows, frozen when it opens.
 #[derive(Clone)]

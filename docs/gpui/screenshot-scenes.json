@@ -2423,7 +2423,7 @@
         ["press", "down"],
         ["press", "enter"],
         ["wait", "--text", "Farhelm will remove this host from your list."],
-        ["wait", "--text", "Remove this host from your list. Its supervisor and sessions keep running."]
+        ["wait", "--text", "Remove this host from your list and permanently forget its settings"]
       ]
     },
     {

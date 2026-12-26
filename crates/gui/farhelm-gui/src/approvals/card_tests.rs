@@ -622,11 +622,12 @@ fn a_host_removal_paints_its_notes_and_only_allow_and_deny(cx: &mut TestAppConte
     }));
     let cx = open(cx, drawn);
     let nodes = frame(cx);
-    let texts = painted(&nodes, "approval-req-1-card");
+    // GPUI paints each paragraph separately, including an empty line between paragraphs.
+    // Reassemble the note so a missing paragraph still fails the whole-note check.
+    let texts = painted(&nodes, "approval-req-1-card").join("\n");
     let at = |note: &str| {
         texts
-            .iter()
-            .position(|text| text == note)
+            .find(note)
             .unwrap_or_else(|| panic!("{note:?} painted in {texts:?}"))
     };
     assert!(

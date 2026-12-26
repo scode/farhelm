@@ -57,10 +57,6 @@ consequences.
   question closes itself after two minutes with no limit shown and no word that it expired; if that happens while the
   user types, the rest of the secret and Enter can go into the terminal behind it.
 
-- [`remove-host-hides-lost-settings.md`](remove-host-hides-lost-settings.md) — The Remove question says you can add the
-  host again anytime to reconnect, but not that its name, permissions, credentials choice, tunnels, pins, groups and
-  mutes are deleted for good.
-
 - [`uninstall-hides-lost-settings-and-sessions.md`](uninstall-hides-lost-settings-and-sessions.md) — Uninstall says it
   keeps the host's data, but not that the host's settings in the app, its pins and groups are deleted, or that its ended
   sessions leave the list.
