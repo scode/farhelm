@@ -44,7 +44,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `import-losses.md` — Explain what importing settings replaces.
 - [in-flight cccd94] `confirm-adopt.md` — Explain what Adopt removes before proceeding.
 - [complete] `confirm-takeover.md` — Explain credential removal before Take over.
-- [in-flight 003929] `forget-host.md` — Explain what removing a host forgets.
+- [complete] `forget-host.md` — Explain what removing a host forgets.
 - [in-flight 4bc488] `uninstall-local-loss.md` — Explain which sessions disappear on uninstall.
 - [pending] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
 - [complete] `voice-send.md` — Wait for Send when recording times out.
