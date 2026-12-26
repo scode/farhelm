@@ -70,7 +70,9 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-T7A0N: Leading search labels (`name:`, `host:`, `harness:`, `model:`, `effort:`, `perms:`, `folder:`, `recent:`,
   `tl:`, `gh:`) filter case-insensitively; unknown labels and colons inside model IDs keep their ordinary meaning.
 - R-EYQVX: Launch-composer search matches harnesses, templates (`tl:`), harness-scoped models and efforts, permission
-  words, host and name actions, folders and recent setups (list in detail).
+  words, host and name actions, folders and recent setups (list in detail); a built-in agent matched only by the words
+  in parentheses after its name ranks below folders and recent setups unless another built-in agent matches by its name
+  (detail).
 - R-6HS4Y: On the Agent tab Guarded and YOLO can be chosen before a harness (an agent no longer offered counts as none,
   but a choice equal to its default is still cleared on the switch, and while its saved Custom words are shown neither
   is offered; detail); other permission actions appear only when the harness can represent them; the Command tab offers
@@ -320,12 +322,17 @@ test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::unknown_labels_and_com
 
 The launch-composer search matches harnesses, launch templates (`tl:name`), models scoped by the chosen harness, effort
 words offered by that harness and model plus `effort:default`, bare `yolo` and `guarded` plus the `perms:` choices for
-those modes, custom and supported approval modes, host and name actions, folders and recent setups.
+those modes, custom and supported approval modes, host and name actions, folders and recent setups. A built-in agent
+that matches only through the words in parentheses after its name, such as `farhelm`, is listed after matching folders
+and recent setups when every matching built-in agent matches only that way, so it is not preselected over them.
+Registered custom agents and shells have groups of their own and do not count here. `harness:` queries are unaffected.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::model_rows_follow_the_chosen_agent,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::effort_rows_follow_the_agent_and_its_model,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::templates_are_offered_only_under_tl,
-test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::recent_setups_match_their_place_agent_and_model, review
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::recent_setups_match_their_place_agent_and_model,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::an_agent_found_only_in_parentheses_ranks_below_folders_and_setups,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::agents_that_match_by_name_keep_the_group_in_its_place, review
 
 ### R-6HS4Y: Permission actions by tab
 

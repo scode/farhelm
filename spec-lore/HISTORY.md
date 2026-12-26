@@ -39,6 +39,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   the lower row is a path of its own; the plan rejected that, because it breaks real cuts in the middle of a folder
   path. The answer "can't be read" counts because the supervisor gives it for a path below a file. Source: triage
   outcome `two-long-paths-joined-as-one.md`, plan `terminal-links-open-whole`.
+- 2026-12-24 (R-EYQVX): the maintainer decided that searching for "farhelm" in the launcher finds folders and recent
+  setups first. Until then the agent Antigravity (Farhelm) was preselected over a folder of that name, because its name
+  matched too. The rule now ranks an agent matched only by the words in parentheses after its name below both, whatever
+  the agent. The outcome also allowed separate search words for each agent. The plan chose the ranking, since the
+  changelog already says that "farhelm" finds this agent. Source: triage outcome
+  `trailing-launcher-search-farhelm-picks-antigravity.md`, plan `launcher-finds-agents-and-models`.
 - 2026-12-24 (R-P8CTX, R-Q8HQG, R-QHP63): the maintainer decided that Enter on an agent button launches also for an
   agent whose setup setting has to be read first: the press is remembered and launches once the read finds nothing to
   ask. Until then the press was dropped and nothing said so, and Launch was busy during the read. The maintainer

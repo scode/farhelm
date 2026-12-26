@@ -1381,6 +1381,92 @@ fn a_bare_label_lists_its_whole_kind() {
     assert!(draft.rows("gh:/a").is_empty());
 }
 
+/// Farhelm's own agent says who draws its interface in parentheses, and people keep Farhelm's own checkouts in folders
+/// named after it (R-EYQVX). Specified: `helm` preselects a matching saved folder, or a recent setup where no folder
+/// matches, and lists the agent after both. `h` lists it after both too, although Bash and Zsh, which have a group of
+/// their own, match by name. With neither, `farhelm` preselects the agent. `harness:` keeps its order: `harness:farhelm`
+/// preselects the agent, and `harness:h` lists it before the shells.
+#[test]
+fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
+    let agent = Row::Harness(LaunchHarness::AntigravityAcp);
+    assert_eq!(
+        agent
+            .words("w", &Default::default())
+            .accessible_name()
+            .as_ref(),
+        "Harness: Antigravity (Farhelm)",
+        "the premise"
+    );
+    let entry = launch("/home/dev/farhelm", LaunchHarness::Codex, None);
+    let saved = Row::Folder("/home/dev/farhelm".into());
+    let mut draft = with_history(None, vec![entry.clone()], &["/home/dev/farhelm"]);
+    let both = draft.search("helm");
+    assert_eq!(both.default, 0);
+    assert_eq!(
+        both.rows,
+        vec![saved.clone(), recent(entry.clone()), agent.clone()]
+    );
+
+    assert_eq!(
+        draft.rows("h"),
+        [
+            Row::Harness(LaunchHarness::Bash),
+            Row::Harness(LaunchHarness::Zsh),
+            saved,
+            recent(entry.clone()),
+            agent.clone(),
+        ]
+    );
+
+    draft.history.as_mut().unwrap().folders.clear();
+    let setup = draft.search("helm");
+    assert_eq!(setup.rows[setup.default], recent(entry));
+
+    for query in ["harness:farhelm", "harness:helm"] {
+        let labelled = draft.search(query);
+        assert_eq!(labelled.rows[labelled.default], agent, "{query}");
+    }
+    assert_eq!(
+        draft.rows("harness:h"),
+        [
+            agent.clone(),
+            Row::Harness(LaunchHarness::Bash),
+            Row::Harness(LaunchHarness::Zsh),
+        ]
+    );
+    draft.history = None;
+    let alone = draft.search("farhelm");
+    assert_eq!(alone.rows[alone.default], agent);
+}
+
+/// The group of built-in agents moves as a whole, so its heading shows once. Specified, with a matching folder: `l`,
+/// which Claude's name holds too, leaves the group above the folder, with every agent in it together; `(`, which only
+/// the parentheses hold, moves it below.
+#[test]
+fn agents_that_match_by_name_keep_the_group_in_its_place() {
+    let draft = with_history(None, Vec::new(), &["/srv/old (l)"]);
+    let groups = |query: &str| {
+        let mut groups: Vec<_> = draft
+            .rows(query)
+            .iter()
+            .map(|row| row.group().label())
+            .collect();
+        groups.dedup();
+        groups
+    };
+    let by_name = draft.rows("l");
+    assert!(by_name.contains(&Row::Harness(LaunchHarness::Claude)));
+    assert!(by_name.contains(&Row::Harness(LaunchHarness::AntigravityAcp)));
+    let listed = groups("l");
+    assert_eq!(listed.first(), Some(&"Harnesses"), "{listed:?}");
+    assert_eq!(
+        listed.iter().filter(|label| **label == "Harnesses").count(),
+        1,
+        "{listed:?}"
+    );
+    assert_eq!(groups("("), ["Folders", "Harnesses"]);
+}
+
 /// `folder:` offers only folders and `recent:` only recent setups, while unlabelled text offers both. Why: a label
 /// narrows the search to one kind; a setup that started in a folder is not a folder (old
 /// `folder_scope_does_not_broaden_into_unlabelled_recent_search`).

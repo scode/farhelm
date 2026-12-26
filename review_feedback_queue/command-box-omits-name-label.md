@@ -22,6 +22,6 @@ To verify, call `search` with a saved folder `/home/me/git/website` and the quer
 A fix would always add "Set session name" as the last row for unlabelled text, or use `name:` in the example.
 
 Confidence: confirmed from source. Bucket: `other`; the highlighted row is visible before Enter and the form can be
-corrected. R-CZ78B offers the row for unmatched text and does not accept its absence as a dead end. The queued
-`trailing-launcher-search-farhelm-picks-antigravity.md` notes the same missing row for "farhelm" only. This finding came
+corrected. R-CZ78B offers the row for unmatched text and does not accept its absence as a dead end. The settled
+`trailing-launcher-search-farhelm-picks-antigravity.md` noted the same missing row for "farhelm" only. This finding came
 from the whole-product user-experience review and was read from source, not run.
