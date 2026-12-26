@@ -85,3 +85,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
 - [`interrupt-jobs`](reports/interrupt-jobs.report.md) landed 2026-12-26 in #6895: Explain which commands Stop can end.
 - [`suspend-limits`](reports/suspend-limits.report.md) landed 2026-12-26 in #6885: Explain what survives a host reboot.
+- [`restart-jobs`](reports/restart-jobs.report.md) landed 2026-12-26 in #6886: Explain which jobs Restart can end.
