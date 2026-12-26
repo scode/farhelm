@@ -12066,6 +12066,30 @@ fn markdown_spans_are_drawn_without_markers_and_still_escaped(cx: &mut TestAppCo
     );
 }
 
+/// A quoted shell example must keep its comment marker and backticks on screen and on the clipboard. Losing
+/// either can change what a pasted command does. Only the enclosing quote and tilde fences go away.
+#[gpui::test]
+fn quoted_tilde_code_draws_and_copies_verbatim(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: "> ~~~sh\n> # install\n> echo `pwd` '*ok*'\n> ~~~\n# Next".into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let rows = h.rows();
+    assert_eq!(rows.len(), 3);
+    assert!(rows[0].indented && rows[1].indented && !rows[2].indented);
+    // The drag looks up each endpoint by the exact text drawn in the frame.
+    h.drag_rows("# install", "echo `pwd` '*ok*'");
+    assert_eq!(
+        h.clipboard_text().as_deref(),
+        Some("# install\necho `pwd` '*ok*'")
+    );
+}
+
 /// Why: R-D132T copies a selection as the drag ends, and a copy must hold what the user saw: a folded drawer's summary
 /// rather than its hidden body, markdown without its markers, and no gutter glyphs.
 ///

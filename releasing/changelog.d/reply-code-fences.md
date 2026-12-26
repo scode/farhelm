@@ -2,9 +2,9 @@
 kind: fixed
 ---
 
-In a reply shown in the Farhelm interface, a command the agent fenced with three backticks on a single line no longer
-disappears, and the text after it is no longer drawn as code. A code block fenced with four or more backticks now shows
-a shorter fence inside it instead of ending there.
+In chat replies, a command between three backticks on a single line no longer disappears or turns the rest of the reply
+into code. Blocks fenced with tildes or backticks now display and copy as written, including any shorter fences or
+fences of the other kind inside them.
 
-(Finding `one-line-code-fence-hides-reply-text`, plan `direct-transcript-reads-right`. Blocks fenced with tildes are
-still not recognized.)
+(Finding `one-line-code-fence-hides-reply-text`, plans `direct-transcript-reads-right` and
+`chat-malformed-requests-and-transcript`.)

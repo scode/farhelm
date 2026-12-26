@@ -3188,9 +3188,9 @@ pub(super) enum Place {
 /// ([`super::table::find`]) needs it as written. If they disagreed about where a block ends, a table could swallow
 /// lines the rows draw as code. A tab before a quote mark is layout here exactly because expansion turns it into spaces.
 ///
-/// A fence isn't drawn, so whatever else is on its line is lost to the reader. Only an opening line may hold more, the
-/// block's language, and never another backtick, since the line is then inline code. A closing line holds nothing else.
-/// Taking any other line for a fence would drop part of the reply without a sign (R-Z6HX9).
+/// A fence isn't drawn, so mistaking a command fenced on one line for an opener would hide the command (R-Z6HX9).
+/// An opening line can name the language, but can't repeat the fence character after the opening run. A closing
+/// line holds only the run and optional whitespace.
 #[derive(Default)]
 pub(super) struct ReplyBlocks {
     /// The open code block.
@@ -3201,8 +3201,9 @@ pub(super) struct ReplyBlocks {
 struct Fence {
     /// The quote depth the block is in. A line with fewer quote marks ends it too.
     depth: usize,
-    /// How many backticks opened it. It takes at least as many to close it, so a longer fence can hold a shorter one,
-    /// which is how agents show Markdown that has code blocks of its own.
+    /// A tilde fence can show a backtick fence literally and vice versa.
+    marker: char,
+    /// The opening run sets the minimum length of the closing run, so a longer fence can hold a shorter one.
     run: usize,
 }
 
@@ -3223,17 +3224,19 @@ impl ReplyBlocks {
             self.fence = None;
         }
         let text = body.trim_start();
-        let after = text.trim_start_matches('`');
+        // A line starting with neither marker gives a run of zero, which can't open or close a block.
+        let marker = if text.starts_with('~') { '~' } else { '`' };
+        let after = text.trim_start_matches(marker);
         let run = text.len() - after.len();
         let place = match &self.fence {
-            Some(open) if run >= open.run && after.trim().is_empty() => {
+            Some(open) if marker == open.marker && run >= open.run && after.trim().is_empty() => {
                 self.fence = None;
                 Place::Fence
             }
             Some(_) => Place::Code,
-            // With another backtick after it, as in a command fenced on one line, the run opens inline code.
-            None if run >= 3 && !after.contains('`') => {
-                self.fence = Some(Fence { depth, run });
+            // Leave a command fenced on one line to the inline reader. Tildes there are literal.
+            None if run >= 3 && !after.contains(marker) => {
+                self.fence = Some(Fence { depth, marker, run });
                 Place::Fence
             }
             None => Place::Text,
@@ -7150,9 +7153,8 @@ mod tests {
     }
 
     /// A fence line isn't drawn, so taking a line with a command on it for one would hide the command and turn the
-    /// prose after it into code. Specified: three or more backticks open a block only without another backtick on the
-    /// line, and only a bare run at least as long closes it. Apart from leading prose padding, other lines
-    /// stay visible as code inside a block and ordinary text outside one.
+    /// prose after it into code. Three or more backticks or tildes open a block only without another of the same
+    /// character later on the line. Only a bare run of that character at least as long closes it.
     #[test]
     fn only_fence_lines_are_left_out_of_a_reply() {
         let read = |text: &str| {
@@ -7182,6 +7184,31 @@ mod tests {
             ])
         );
         assert_eq!(
+            read("~~~cargo test~~~\n~~`\n# Next"),
+            expected(&[
+                ("~~~cargo test~~~", Block::Text),
+                ("~~`", Block::Text),
+                ("Next", Block::Heading),
+            ])
+        );
+        assert_eq!(
+            read("~~~~md\n~~~\n````\n~~~~ text\n~~~~~  \n# Next"),
+            expected(&[
+                ("~~~", Block::Code),
+                ("````", Block::Code),
+                ("~~~~ text", Block::Code),
+                ("Next", Block::Heading),
+            ])
+        );
+        assert_eq!(
+            read("```md\n~~~\n# x\n~~~\n```"),
+            expected(&[
+                ("~~~", Block::Code),
+                ("# x", Block::Code),
+                ("~~~", Block::Code),
+            ])
+        );
+        assert_eq!(
             read("````md\n```sh\n# x\n```\n`````  \n**after**"),
             expected(&[
                 ("```sh", Block::Code),
@@ -7198,6 +7225,28 @@ mod tests {
                 ("after", Block::Text),
             ])
         );
+    }
+
+    /// A Markdown example must keep its first blank line and its table delimiter, both as it arrives and on
+    /// replay. If the table scan misses the tilde fence it can take the delimiter away even when the rows
+    /// themselves know they're code.
+    #[test]
+    fn a_tilde_fence_keeps_blank_lines_and_pipe_tables_literal() {
+        let check = |transcript: &Transcript| {
+            let layout = transcript.layout();
+            assert!(layout.tables.is_empty());
+            assert_eq!(texts(&layout.rows), ["", "A|B", "-|-", "1|2"]);
+            assert_eq!(layout.rows[0].mark, Mark::Reply);
+            assert!(layout.rows.iter().all(|row| row.block == Block::Code));
+        };
+        let example = "~~~md\n\nA|B\n-|-\n1|2\n";
+        let mut transcript = Transcript::default();
+        transcript.apply(said(example));
+        check(&transcript);
+        transcript.apply(said("~~~"));
+        check(&transcript);
+        transcript.apply(snapshot(vec![said(&format!("{example}~~~"))]));
+        check(&transcript);
     }
 
     /// An indented table is drawn that far in, so its rows must not hold the indentation as well, and a copy would show
