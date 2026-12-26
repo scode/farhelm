@@ -85,7 +85,7 @@
 //!   built against WebKitGTK but was released only for the Mac, so there is no shipped behavior to keep, and a click
 //!   follows the platform.
 //! - **Which controls Tab reaches** ([`TabReach`]). On macOS, Tab follows the system's Keyboard navigation setting
-//!   exactly as the old app did: with it off, Tab reaches text fields and pop-ups only and skips buttons, and
+//!   except for answers to destructive questions (R-HHRNV). With it off, Tab otherwise skips buttons, and
 //!   Option-Tab reaches every control; with it on, Tab reaches every control. Linux has no such setting, and Tab
 //!   reaches every control there. The desktop binary supplies how to read the setting ([`follow_tab_reach`]), and the
 //!   coordinator reads it on every Tab and Shift+Tab press, as WebKit follows the setting's change at once: the user
@@ -156,8 +156,8 @@ pub const CLICK_FOCUSES_CONTROLS: bool = !cfg!(target_os = "macos");
 pub enum TabReach {
     /// Every focusable control, buttons included: Linux, and macOS with the system's Keyboard navigation setting on.
     EveryControl,
-    /// Text fields and pop-ups only, skipping buttons: macOS with Keyboard navigation off, the system default there.
-    /// R-HHRNV: "Keyboard-only users reach buttons with the system's Keyboard navigation setting or Option-Tab".
+    /// With Keyboard navigation off (the macOS default), Tab skips buttons except for
+    /// answers to destructive questions (R-HHRNV).
     TextFieldsAndPopups,
 }
 
@@ -724,20 +724,26 @@ struct Enclosing {
     offset_y: Pixels,
 }
 
-/// What kind of tab stop a control is, for [`TabReach`]: a plain Tab skips buttons where only text fields and pop-ups
-/// are reached.
+/// The drawn control determines both Tab reach and where focus can return from a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ControlKind {
     /// A text field or pop-up: always in Tab's order.
     Field,
-    /// A button or menu item: in Tab's order only where Tab reaches every control.
-    Button { destructive: bool },
+    /// Returning from a card must avoid Delete. Tabbing away from it must reach Cancel.
+    /// The first decision is per button, the second applies to the whole set of answers.
+    Button { destructive: bool, always_tab: bool },
 }
 
 impl ControlKind {
     /// Use the control's mark (R-XY93X). A danger color alone doesn't rule out a return here.
     fn destructive(self) -> bool {
-        matches!(self, Self::Button { destructive: true })
+        matches!(
+            self,
+            Self::Button {
+                destructive: true,
+                ..
+            }
+        )
     }
 }
 
@@ -1427,8 +1433,8 @@ pub enum OnPress {
     /// A control (a button, a menu item): a primary press focuses it where the platform's click rule says so
     /// ([`pressed`]), and a press of any other mouse button never does. On macOS that is the old app's rule, where no
     /// click focused one (WebKit); on Linux, where no old app shipped, it is this app's decision: only the primary
-    /// press is the button's. It also counts as a button for [`TabReach`]: where Tab reaches text fields and pop-ups
-    /// only, a plain Tab skips it. A pop-up control (a select or combo box) must therefore not use this kind, or it
+    /// press is the button's. The restricted Mac Tab order skips ordinary buttons (R-HHRNV).
+    /// A pop-up control (a select or combo box) must therefore not use this kind, or it
     /// drops out of Tab's order there.
     Control,
     /// A button that a press leaves unfocused on every platform. It still follows the platform's button Tab order,
@@ -1463,7 +1469,10 @@ pub fn track<E: InteractiveElement + ParentElement>(
     on_press: OnPress,
 ) -> E {
     let kind = match on_press {
-        OnPress::Control | OnPress::KeepControl => ControlKind::Button { destructive: false },
+        OnPress::Control | OnPress::KeepControl => ControlKind::Button {
+            destructive: false,
+            always_tab: false,
+        },
         OnPress::Focus | OnPress::Keep => ControlKind::Field,
     };
     track_as(element, handle, on_press, kind)
@@ -1471,17 +1480,22 @@ pub fn track<E: InteractiveElement + ParentElement>(
 
 /// [`track`] for buttons and menu items whose current presentation decides whether a return from a card
 /// can land on them. Record it on every draw since a control can change while the card holds focus.
+/// `always_tab` changes only keyboard traversal, leaving the click and return rules alone.
 pub(crate) fn track_button<E: InteractiveElement + ParentElement>(
     element: E,
     handle: &FocusHandle,
     on_press: OnPress,
     destructive: bool,
+    always_tab: bool,
 ) -> E {
     track_as(
         element,
         handle,
         on_press,
-        ControlKind::Button { destructive },
+        ControlKind::Button {
+            destructive,
+            always_tab,
+        },
     )
 }
 
@@ -2094,12 +2108,12 @@ fn apply_and_reveal(target: Move, window: &mut Window, cx: &mut App) {
 /// (R-FSJA7: every modal dialog keeps Tab within its controls, and R-KR9GC: inside a dialog or menu focus stays
 /// inside), except a popover that lets Tab through, whose controls Tab walks in the page's order ([`walk_through`]),
 /// and a walk starting in the approval region (R-EN4P4).
-/// With `every` false, buttons are skipped ([`TabReach::TextFieldsAndPopups`]); Option-Tab and
+/// With `every` false, ordinary buttons are skipped ([`TabReach::TextFieldsAndPopups`]). Option-Tab and
 /// [`TabReach::EveryControl`] pass `true`.
 ///
-/// When no stop qualifies (a dialog of buttons only, with Tab reaching text fields only), focus stays where it was:
-/// moving it to the dialog itself would let a following Enter press the dialog's main action from a Cancel the user
-/// had chosen. Only focus that started outside the trap is taken to the trap's container.
+/// When no stop qualifies (a dialog of ordinary buttons only, with Tab reaching text fields only), focus stays where it
+/// was: moving it to the dialog itself would let a following Enter press the dialog's main action from a Cancel the
+/// user had chosen. Only focus that started outside the trap is taken to the trap's container.
 ///
 /// Wherever focus ends up is then scrolled into view; the stops passed over on the way are not.
 fn step(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
@@ -2152,7 +2166,7 @@ fn walk(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
         let inside = trap
             .as_ref()
             .is_none_or(|trap| trap.contains_focused(window, cx));
-        if inside && (every || !is_button(focused.as_ref(), window, cx)) {
+        if inside && (every || !skip_button(focused.as_ref(), window, cx)) {
             return;
         }
         if seen.contains(&focused) {
@@ -2206,7 +2220,7 @@ fn walk_through(
     let qualifies = |window: &Window, cx: &App| {
         (container.contains_focused(window, cx)
             || trap.is_none_or(|trap| trap.contains_focused(window, cx)))
-            && (every || !is_button(window.focused(cx).as_ref(), window, cx))
+            && (every || !skip_button(window.focused(cx).as_ref(), window, cx))
     };
     let start = window.focused(cx);
     let mut seen = vec![start.clone()];
@@ -2256,11 +2270,14 @@ fn walk_through(
     true
 }
 
-/// Whether `focused` is a control recorded as a button. A handle never recorded (the root, a layer's container) is not.
-fn is_button(focused: Option<&FocusHandle>, window: &Window, cx: &App) -> bool {
+/// Which buttons the restricted Mac Tab order skips, including when walking through a popover.
+fn skip_button(focused: Option<&FocusHandle>, window: &Window, cx: &App) -> bool {
     matches!(
         focused.and_then(|handle| control_kind(handle, window, cx)),
-        Some(ControlKind::Button { .. })
+        Some(ControlKind::Button {
+            always_tab: false,
+            ..
+        })
     )
 }
 

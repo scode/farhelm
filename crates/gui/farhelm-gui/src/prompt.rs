@@ -1186,13 +1186,24 @@ impl<T: Clone + 'static> Render for Prompt<T> {
                 .on_click(answer(Which::Alternative(index), cx));
                 named(button, &alternative.label, reason)
             });
+        // Give Cancel and the alternatives the same Tab reach as the dangerous answer.
+        // Otherwise Tab can leave Delete selected when the user meant to back out.
+        let destructive = question.confirm.tier.is_destructive()
+            || question
+                .alternatives
+                .iter()
+                .any(|answer| answer.tier.is_destructive());
         let answers: Vec<Button> = std::iter::once(cancel)
             .chain(alternatives)
             .chain(std::iter::once(confirm))
             // The second click of a double-click was aimed at whatever the first one hit, which may be the control that
             // raised this question or the answer to the one before it. Cancel ignores it too, so that the question
             // stays up to be read (R-45WFZ).
-            .map(|answer| answer.first_click_only(true))
+            .map(|answer| {
+                answer
+                    .destructive_question(destructive)
+                    .first_click_only(true)
+            })
             .collect();
         if self.shown == Shown::Inline {
             let answers = answers.into_iter().map(Button::help_below).collect();

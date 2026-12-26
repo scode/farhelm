@@ -13,8 +13,8 @@ guards around closing layers, how the keystroke interceptor orders its work, and
 - R-ED8A6: A press-focusing element takes focus only if the press did not move focus into a control inside it.
 - R-GWYZ0: A focus move a closing layer makes during the press does not count as the press being taken.
 - R-R9P8N: A press on the page's empty space that no element took sends focus home.
-- R-MC09V: Tab reach follows macOS's Keyboard navigation setting, read on every press; on Linux Tab reaches every
-  control.
+- R-MC09V: On macOS Tab follows Keyboard navigation, read on every press, except per R-HHRNV. On Linux it reaches all
+  controls.
 - R-X3YRT: Key presses count toward "the user moved on" before any binding runs, and keys an input method takes count
   when the platform reports them.
 - R-B6QNX: For 500 ms guard Escape after it closes the last menu or dialog, cancels dictation or leaves a card with no
@@ -102,12 +102,12 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_press_on_the_p
 
 ### R-MC09V: Tab reach per platform
 
-Beyond R-HHRNV (on macOS, button-only regions need no extra tab stop): on macOS Tab follows the system's Keyboard
-navigation setting, which the desktop binary reads and the coordinator asks on every Tab and Shift+Tab press, so a
-change applies at once: off (the default), Tab reaches text fields and pop-ups only and Option-Tab reaches every
-control; on, Tab reaches every control. On Linux, Tab reaches every control.
+On macOS the coordinator asks the desktop for Keyboard navigation on each Tab or Shift+Tab. Off by default, it limits
+both keys to text fields, pop-ups and enabled answers to destructive questions (R-HHRNV). With it on, with Option held
+or on Linux, both reach every control.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::the_tab_setting_is_read_on_every_press,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::tab_can_leave_delete_even_when_buttons_are_skipped,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_control_is_reached_and_option_tab_reaches_them
 
 ### R-X3YRT: Every key counts as moving on

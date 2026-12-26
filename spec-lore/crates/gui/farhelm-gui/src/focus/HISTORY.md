@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-MC09V) The decision on `mac-tab-keeps-delete-chosen.md` made destructive questions an exception to the
+  Mac default of skipping buttons. See R-HHRNV in the root history.
+
 - 2026-11-13 (R-MC09V): which controls Tab reaches per platform (macOS following the system Keyboard navigation setting,
   read on every press; Linux reaching every control) was settled for the GPUI migration; source: I0091.7.
 - 2026-12-08 (R-60DWB): decided that closing a dialog or menu opened from a button returns focus to where it was before

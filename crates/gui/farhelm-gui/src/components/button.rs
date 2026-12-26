@@ -188,8 +188,9 @@ pub enum Tier {
 }
 
 impl Tier {
-    /// A new tier needs an explicit decision about whether focus can return to it from a card (R-EN4P4).
-    fn is_destructive(self) -> bool {
+    /// A new tier needs an explicit decision about focus return from a card (R-EN4P4)
+    /// and whether offering this answer keeps the whole question in the Mac Tab order (R-HHRNV).
+    pub(crate) fn is_destructive(self) -> bool {
         match self {
             Self::Danger | Self::DangerGhost | Self::DangerOutline => true,
             Self::Ghost
@@ -398,6 +399,8 @@ pub struct Button {
     keeps_focus: bool,
     /// Whether the later presses of a double-click do nothing at all ([`Button::first_click_only`]).
     first_click_only: bool,
+    /// Answers to a destructive question keep their place in the restricted Mac Tab order.
+    always_tab: bool,
     /// What the button shows in place of its label's text, when it shows more than words.
     content: Option<AnyElement>,
     /// A mark drawn over the button's corner, placed by its caller ([`Button::badge`]).
@@ -480,6 +483,7 @@ impl Button {
             on_dark: false,
             keeps_focus: false,
             first_click_only: false,
+            always_tab: false,
             content: None,
             badge: None,
             side: None,
@@ -497,6 +501,13 @@ impl Button {
     /// Draw it in one of the stylesheet's tiers.
     pub fn tier(mut self, tier: Tier) -> Self {
         self.tier = tier;
+        self
+    }
+
+    /// Keep this answer reachable even when Tab skips ordinary buttons (R-HHRNV).
+    /// The button's own tier still decides whether returning from an approval card is safe.
+    pub(crate) fn destructive_question(mut self, destructive: bool) -> Self {
+        self.always_tab = destructive;
         self
     }
 
@@ -1546,7 +1557,13 @@ impl RenderOnce for Button {
             } else {
                 focus::OnPress::Control
             };
-            let button = focus::track_button(button, &focus, on_press, self.tier.is_destructive());
+            let button = focus::track_button(
+                button,
+                &focus,
+                on_press,
+                self.tier.is_destructive(),
+                self.always_tab,
+            );
             // Registered before the activation below, so the owner's handler sees each key first.
             match self.on_key {
                 Some(on_key) => {

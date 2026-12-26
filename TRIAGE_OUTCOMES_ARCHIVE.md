@@ -84462,3 +84462,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   unfinished input.
 - Execution: `nlqvtnspqnypzznyqmqzotxkwpqqtxxk`, `plan/temporary-input/01-outcome`,
   [#6948](https://github.com/scode/farhelm/pull/6948/changes).
+
+## mac-tab-keeps-delete-chosen.md
+
+- Outcome: `fix spec+code`
+- Assessment: Code inspection confirms the reported behavior. With Mac keyboard navigation off, Tab can skip both
+  buttons and leave Delete selected. Escape and Option-Tab work. Frequency is unknown. No live reproduction during
+  triage.
+- Decision: On 2026-12-26, “On Mac, should bringing Farhelm forward ever press a button?” settled 2 items. The
+  maintainer chose “Change both — Make the first click only bring Farhelm forward and let Tab move between buttons in
+  destructive questions. Medium change.” Tab must let a Mac user move away from a destructive choice. Update R-YNKQ8,
+  R-HHRNV, R-MC09V.
+- Completion criteria: Allow Tab and Shift-Tab to move between buttons in destructive questions even when Mac keyboard
+  navigation skips buttons. Preserve deliberate Enter and Escape.
+- Execution: change `uvouvvxmywnpumrllsvzulxzmtzzyvmn`, bookmark `plan/mac-tab-away/01-outcome`,
+  https://github.com/scode/farhelm/pull/6946/changes

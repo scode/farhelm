@@ -33,10 +33,6 @@ consequences.
   arrives while the user types an answer into its question form, the form goes away, the next letters go to the prompt
   or answer the request, and the form does not come back afterwards.
 
-- [`mac-tab-keeps-delete-chosen.md`](mac-tab-keeps-delete-chosen.md) — With a Mac's default settings, Tab in a Delete
-  question does not move from Delete to Cancel, so a user who presses Tab to back out and then Enter deletes the
-  session.
-
 - [`uninstall-leaves-tokens-unmentioned.md`](uninstall-leaves-tokens-unmentioned.md) — Uninstalling Farhelm from an SSH
   host leaves the GitHub token and API credentials it delivered there, and the question calls them only "the host's
   Farhelm data".
