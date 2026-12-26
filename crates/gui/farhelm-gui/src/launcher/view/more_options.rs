@@ -270,6 +270,7 @@ impl Launcher {
                     Role::Button,
                 )
                 .tier(Tier::Ghost)
+                .focus(&self.more_options_focus)
                 .accessible_name(name.accessible_name())
                 .discloses(open)
                 .busy(must_open)

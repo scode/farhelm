@@ -79,7 +79,8 @@ impl RecipeBuilds {
     }
 
     /// Nothing followed yet. From here on the launcher settles refusals whenever it sees a build start (and a container
-    /// host's lingering refusal as its check changes), and catches up whenever Settings closes
+    /// host's lingering refusal as its check changes), names fallbacks for disappearing controls (R-RW94D)
+    /// and catches up whenever Settings closes
     /// ([`Launcher::settings_closed`]).
     pub(super) fn new(window: &Window, cx: &mut Context<Launcher>) -> Self {
         let window = window.window_handle();
@@ -96,6 +97,7 @@ impl RecipeBuilds {
                 settings::lingering::settle_refusals(cx);
                 launcher.a_build_row_went(window, cx);
                 launcher.check_settings_buttons(window, cx);
+                launcher.check_lingering_button(window, cx);
             }),
             _settings_closed: cx.observe_global::<settings::Closings>(move |launcher, cx| {
                 launcher.settings_closed(window, cx)
@@ -196,16 +198,12 @@ impl Launcher {
                 || self.recipe_builds.rows.contains_focused(window, cx))
     }
 
-    /// A build or Settings button is going away. Prefer a control whose Enter cannot start billed work, but only if
-    /// focus actually loses its control. This leaves a click that didn't focus the button alone, as well as anyone
-    /// who moved elsewhere while waiting for the helm. The mark dates the removal, which can be minutes after Build.
-    ///
-    /// While covered, name a fallback for the return instead (R-RW94D). A launcher hidden for its own launch has
-    /// no open layer and asks for nothing.
+    /// A build or Settings button is going away. Keep the snapshot section's Settings button available as
+    /// a safe landing even after the last build finishes (R-9BKQW).
     pub(super) fn prefer_safe_control(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
-        let Some(layer) = self.layer else {
+        if self.layer.is_none() {
             return;
-        };
+        }
         let builds = self.build_notice().is_some();
         let target = if builds {
             self.recipe_builds.keep_open_settings = true;
@@ -214,9 +212,24 @@ impl Launcher {
             &self.cancel_focus
         };
         cx.notify();
+        self.recover_disappeared_control(target, window, cx);
+    }
+
+    /// Prefer `target` only if the focused control goes away. The mark dates the removal, which can be
+    /// minutes after the press. While covered, name the fallback for the return instead (R-RW94D).
+    /// A launcher hidden for its own launch has no open layer and asks for nothing.
+    pub(super) fn recover_disappeared_control(
+        &self,
+        target: &FocusHandle,
+        window: AnyWindowHandle,
+        cx: &mut App,
+    ) {
+        let Some(layer) = self.layer else {
+            return;
+        };
         let _ = window.update(cx, |_, window, cx| {
             if layers::top_layer(window, cx) == Some(layer) {
-                // Leave the template's preference alone for controls it could have removed (R-ESBSE).
+                // The template already named search (R-ESBSE) or its own tab's safe control (R-0ECGQ).
                 if self.drawn_revision != self.template_revision
                     && !self.template_keeps_build_controls(window, cx)
                 {
