@@ -286,7 +286,8 @@ fn reads_follow_each_hosts_connection_and_trash_epoch_only(cx: &mut TestAppConte
 /// `a_failed_recheck_keeps_the_removal_report_and_the_rechecks_going`'s). Specified, with the local host freeing space
 /// and `build-box` idle: nothing is read before the recheck is due; at three seconds the local host alone is read; a
 /// listing still reporting removal is rechecked three seconds later; one that no longer reports it rights the can, and
-/// nine more seconds read nothing.
+/// nine more seconds read nothing. While a recheck is out, the button keeps the settled words of the listing that the
+/// host still has.
 #[gpui::test]
 fn only_a_host_freeing_space_is_rechecked_until_it_reports_completion(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = open_button(cx, vec![hosts(&[local(), remote()])]);
@@ -309,6 +310,11 @@ fn only_a_host_freeing_space_is_rechecked_until_it_reports_completion(cx: &mut T
     assert_eq!(
         reads(&due).iter().map(|read| read.1).collect::<Vec<_>>(),
         [1]
+    );
+    assert_eq!(
+        button_name(cx),
+        "Checkout trash, 2 trashed checkouts",
+        "a recheck changes no words"
     );
     answer(
         &mut helm,
@@ -598,16 +604,13 @@ fn a_staged_hosts_trash_is_never_read_and_never_deleted_from(cx: &mut TestAppCon
 /// Why this matters: the can is how the user sees, without opening anything, whether archived checkouts take space on
 /// reachable hosts (R-G6BXJ: "Trash shows an outline can when empty, and an open-lid can with a count when it holds
 /// checkouts on reachable hosts"), and an unread host must not make a partial count look complete. Specified: before
-/// any answer the button names a known count with hosts unchecked, can outlined; with both hosts' listings empty it is
-/// "empty"; with three checkouts across them the can is open and named "3 archived checkouts"; an unreachable host's
-/// archives are never counted.
+/// any answer the button says that it is checking hosts, can outlined; with both hosts' listings empty it is "empty";
+/// with three checkouts across them the can is open and named "3 trashed checkouts"; an unreachable host's archives
+/// are never counted.
 #[gpui::test]
 fn the_can_is_outlined_when_empty_and_open_with_a_count_when_full(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = open_button(cx, vec![hosts(&[local(), remote(), down()])]);
-    assert_eq!(
-        button_name(cx),
-        "Checkout trash, 0 trashed checkouts found (some entries or hosts couldn't be checked)"
-    );
+    assert_eq!(button_name(cx), "Checkout trash, checking hosts");
     assert!(
         !snapshot(&button, cx).summary().0,
         "outlined while nothing is known"

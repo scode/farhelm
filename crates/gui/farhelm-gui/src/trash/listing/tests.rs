@@ -515,10 +515,10 @@ fn a_bulk_delete_answer_is_one_notice_that_later_reports_shrink() {
 /// Why this matters: the button's name and help are all a user sees of the trash without opening it: what it holds,
 /// whether the count is complete, which hosts free space while the can is over (R-G5X23: "Its tooltip names the hosts
 /// freeing space"), and that a refusal waits in the dialog (R-WC0GZ: "the trash button's tooltip says to open the trash
-/// to see why"). Specified: an empty settled trash and a full one read as in the old app; an unanswered host makes the
-/// count known only; a host freeing space is named, escaped, and an unreachable one never; a delete in flight alone
-/// says it empties; a kept refusal puts the pointer into the dialog before everything else, so the help's cut
-/// (R-AVV1M) never takes it.
+/// to see why"). Specified: an empty settled trash and a full one read as in the old app; with no answer yet the words
+/// say that hosts are being checked; a host freeing space is named, escaped, and an unreachable one never; a delete in
+/// flight alone says it empties; a kept refusal puts the pointer into the dialog before everything else, so the help's
+/// cut (R-AVV1M) never takes it.
 #[test]
 fn the_summary_and_help_say_what_the_trash_holds_and_who_frees_space() {
     let empty = Snapshot {
@@ -570,17 +570,10 @@ fn the_summary_and_help_say_what_the_trash_holds_and_who_frees_space() {
     waiting.hosts[0].pending = true;
     waiting.hosts[0].listing = None;
     waiting.delete_in_flight = true;
-    assert_eq!(
-        waiting.summary(),
-        (
-            false,
-            "0 trashed checkouts found (some entries or hosts couldn't be checked)".to_owned()
-        )
-    );
+    assert_eq!(waiting.summary(), (false, "checking hosts".to_owned()));
     assert_eq!(
         waiting.help().accessible_name().as_ref(),
-        "Emptying the trash. Trash: 0 trashed checkouts found (some entries or hosts couldn't be checked). Click to \
-         open."
+        "Emptying the trash. Trash: checking hosts. Click to open."
     );
 }
 
@@ -612,4 +605,146 @@ fn the_help_names_every_connected_host_a_delete_runs_on() {
         help.starts_with("Emptying the trash: freeing space on this machine, build-box. Trash: "),
         "{help}"
     );
+}
+
+/// Why this matters: the button once said that hosts "couldn't be checked" whenever any read was out, so it called a
+/// start-up check a failure, and flipped every few seconds while a host freed space and was rechecked. Counts and sizes
+/// that miss something must still say so (R-DNR1S). Specified, each beside a host that answered with one checkout: a
+/// host's first read says that hosts are still being checked; a recheck over a held listing keeps the settled words; a
+/// failed read, also while it is being repeated and also beside a host not answered yet, and an unchecked entry say
+/// that something couldn't be checked; a listing over the batch limit was checked, so its count stands. Hosts that
+/// Farhelm hasn't read yet are still being checked; hosts unavailable with an error couldn't be checked. The help
+/// offers to delete only with settled words and every host within the limit.
+#[test]
+fn the_words_tell_waiting_from_failing() {
+    const CHECKING: &str = "found so far (still checking hosts)";
+    const FAILED: &str = "found (some entries or hosts couldn't be checked)";
+    let answered = shown(
+        1,
+        "this machine",
+        CheckoutTrashListing {
+            checkouts: vec![archive("a", Some(1))],
+            ..CheckoutTrashListing::default()
+        },
+    );
+    let one = shown(
+        2,
+        "build-box",
+        CheckoutTrashListing {
+            checkouts: vec![archive("b", Some(1))],
+            ..CheckoutTrashListing::default()
+        },
+    );
+    let unanswered = HostSnapshot {
+        listing: None,
+        pending: true,
+        ..one.clone()
+    };
+    let failed = HostSnapshot {
+        listing: Some(Err(HostText::from_host("the host timed out"))),
+        ..one.clone()
+    };
+    let rereading = |host: &HostSnapshot| HostSnapshot {
+        pending: true,
+        ..host.clone()
+    };
+    let unchecked_entry = shown(
+        2,
+        "build-box",
+        CheckoutTrashListing {
+            issues: vec![unchecked("u")],
+            ..CheckoutTrashListing::default()
+        },
+    );
+    let over = shown(
+        2,
+        "build-box",
+        CheckoutTrashListing {
+            checkouts: (0..=MAX_SELECTION)
+                .map(|at| archive(&format!("extra-{at}"), None))
+                .collect(),
+            ..CheckoutTrashListing::default()
+        },
+    );
+    let known = |others: Vec<HostSnapshot>| Snapshot {
+        hosts_known: true,
+        hosts: [vec![answered.clone()], others].concat(),
+        ..Snapshot::default()
+    };
+    // The words, and whether the help goes on to offer a delete.
+    let cases = [
+        (
+            "a first read",
+            known(vec![unanswered.clone()]),
+            format!("1 trashed checkout {CHECKING}"),
+            false,
+        ),
+        (
+            "a recheck",
+            known(vec![rereading(&one)]),
+            "2 trashed checkouts".to_owned(),
+            true,
+        ),
+        (
+            "a failed read",
+            known(vec![failed.clone()]),
+            format!("1 trashed checkout {FAILED}"),
+            false,
+        ),
+        (
+            "a recheck after a failure",
+            known(vec![rereading(&failed)]),
+            format!("1 trashed checkout {FAILED}"),
+            false,
+        ),
+        (
+            "an unchecked entry",
+            known(vec![unchecked_entry]),
+            format!("1 trashed checkout {FAILED}"),
+            false,
+        ),
+        (
+            "a failure beside a first read",
+            known(vec![
+                failed,
+                HostSnapshot {
+                    id: 3,
+                    ..unanswered
+                },
+            ]),
+            format!("1 trashed checkout {FAILED}"),
+            false,
+        ),
+        (
+            "over the limit",
+            known(vec![over]),
+            "10002 trashed checkouts".to_owned(),
+            false,
+        ),
+        (
+            "hosts not read",
+            Snapshot::default(),
+            "checking hosts".to_owned(),
+            false,
+        ),
+        (
+            "hosts unavailable",
+            Snapshot {
+                hosts_error: Some(HostText::from_host("database is locked")),
+                ..Snapshot::default()
+            },
+            format!("0 trashed checkouts {FAILED}"),
+            false,
+        ),
+    ];
+    for (case, snapshot, words, offers) in cases {
+        assert_eq!(snapshot.summary().1, words, "{case}");
+        let help = snapshot.help().accessible_name();
+        let rest = if offers {
+            "Managed checkouts move here when their last session is deleted. Click to review or permanently delete them."
+        } else {
+            "Click to open."
+        };
+        assert_eq!(help.as_ref(), format!("Trash: {words}. {rest}"), "{case}");
+    }
 }

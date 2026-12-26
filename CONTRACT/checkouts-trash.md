@@ -239,7 +239,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/trash/tests.rs::the_list_heading_pl
 ### R-G6BXJ: The Trash control's can
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/trash/tests.rs::the_can_is_outlined_when_empty_and_open_with_a_count_when_full
+test:crates/gui/farhelm-gui/src/trash/tests.rs::the_can_is_outlined_when_empty_and_open_with_a_count_when_full,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::the_words_tell_waiting_from_failing
 
 ### R-QVWQ1: What the Trash dialog shows
 
@@ -253,7 +254,8 @@ review
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing,
-test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::totals_qualify_unchecked_entries_and_partial_sizes
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::totals_qualify_unchecked_entries_and_partial_sizes,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::the_words_tell_waiting_from_failing
 
 ### R-ADFJ2: Per-host and global delete
 

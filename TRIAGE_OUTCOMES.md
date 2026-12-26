@@ -1839,27 +1839,6 @@
   states the behavior.
 - Execution: planned in `plans/queue/trash-counts-and-warnings.md`
 
-## trash-reading-shown-as-failed-check.md
-
-- Outcome: `fix code`
-- Assessment: You hover the Trash button right after starting Farhelm, or while a host is freeing space. It says that
-  some entries or hosts couldn't be checked, although nothing failed and Farhelm is only waiting for an answer. While
-  space is being freed, the text flips back and forth every few seconds. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. listing.rs `summary` uses the failure wording whenever all_ready() is false, and
-  all_ready is false while any reachable host's read is out. Every read sets that, the three-second rechecks of a
-  removing host included (trash.rs `read`, `listed`). `help` repeats it, and `summary` is the button's spoken name.
-  trash/tests.rs:609 and listing/tests.rs:537 pin the words for a host that has not answered yet; neither cites a rule
-  for them. Not verified: Each spell lasts about one round trip, so on a fast link it may be too short to notice; not
-  observed. Bucket: `other`. other is right: a false status text without effect on what is deleted.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Say that hosts are still being checked while a first answer is awaited, keep the settled wording
-  during a recheck whose last listing is held, and keep "couldn't be checked" for failed reads and unchecked entries.
-  About 60 lines, tests included.
-- Execution: planned in `plans/queue/trash-counts-and-warnings.md`
-
 ## delete-all-repeats-running-trash-removals.md
 
 - Outcome: `fix spec+code`
