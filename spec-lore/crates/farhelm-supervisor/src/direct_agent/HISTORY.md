@@ -575,6 +575,11 @@ cited rule; nothing here is a current rule.
   would leave a start waiting on a damaged first answer. No shipped agent has been seen to write such a request or
   answer. Source: triage outcome `trailing-broken-line-permission-request-unanswered.md`, plan
   `direct-approvals-show-the-action`.
+- 2026-12-26 (R-2G0T3, R-GB1W8): a damaged or overlong permission request or form counts as lost output wherever its ID
+  is, and so does a complete update with visible text after it on the same line. This narrows the 2026-12-25 treatment
+  of a damaged notification during a `session/load` replay. One with such text now fails the start. The maintainer
+  authorized this change at planning. Source: TODO "Recognize damaged chat permission and form requests even when their
+  ID follows the body", plan `chat-malformed-requests-and-transcript`.
 - 2026-12-25 (R-2G0T3, R-AE47K): a permission request adopted from formats 3 to 8 now loses its details whether or not a
   loss shows, so it can only be refused, and a running call loses its kept action. The builds that wrote those formats
   could misread, shorten or lose part of what the agent said, and the saved state cannot tell. For formats 3 to 6 this

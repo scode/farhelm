@@ -11348,26 +11348,49 @@ fn only_replayed_prompts_carry_no_id() {
     assert_eq!(echoes(&load), [("earlier".to_string(), None)]);
 }
 
-/// Why: a stdout line dropped for its length is lost output only if it
-/// could be something the driver waits on; a notification never is, and
-/// treating an agent's large update as lost would fail a Restart that
-/// replays it or cancel a question mid-turn (R-2G0T3). The driver only
-/// has the line's first bytes, cut anywhere, so the envelope ahead of the
-/// payload is all it can read, and anything it cannot read must count as
-/// possibly awaited, which keeps a dropped answer from wedging a clear.
+/// A dropped request or answer can leave the agent or Farhelm waiting
+/// forever. Treating every large update the same way would fail a Restart
+/// that replays one or cancel a question mid-turn (R-2G0T3). The driver
+/// has only the line's first bytes, cut anywhere, to tell them apart.
 ///
-/// Specified: a head with `method` and no `id` ahead of `params` is a
-/// notification, whatever follows; a request (`id` before or after
-/// `method`), an answer (`result` or `error`, before or after its `id`), a
-/// head cut before the payload, and a head that is not a JSON object are
-/// not.
+/// An update with its method ahead of the payload counts as a notification
+/// unless the head also shows trailing data. A request method alone rules
+/// one out, even escaped. An answer, a head cut before the payload and a
+/// head that is not a JSON object all count as lost output.
 #[test]
 fn only_a_heads_notification_envelope_rules_out_lost_output() {
     let notification = br#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","content":"xxxx"#;
     assert!(is_notification_head(notification));
     let reordered = br#"{"method":"session/update","jsonrpc":"2.0","params":{"x":"#;
     assert!(is_notification_head(reordered));
+    assert!(is_notification_head(
+        b"{\"method\":\"session/update\",\"params\":{}} \t\r"
+    ));
+    assert!(is_notification_head(
+        br#"{"method":{"nested":["elicitation/create"]},"params":{"#
+    ));
+    assert!(is_notification_head(
+        br#"{"method":"fs/read_text_file","params":{},"id":9}"#
+    ));
+    // Even the longest possible spelling of the permission method fits
+    // the bound on decoding a string from the line.
+    let mut escaped = String::new();
+    for byte in "session/request_permission".bytes() {
+        use std::fmt::Write;
+        write!(escaped, "\\u{byte:04x}").unwrap();
+    }
+    assert!(!is_notification_head(
+        format!(r#"{{"method":"{escaped}","params":{{"#).as_bytes()
+    ));
     for (what, head) in [
+        (
+            "escaped request",
+            br#"{"method":"session\/request_permission","params":{"#.as_slice(),
+        ),
+        (
+            "trailing text in the head",
+            br#"{"method":"session/update","params":{}} more"#,
+        ),
         (
             "request, id first",
             &br#"{"jsonrpc":"2.0","id":5,"method":"session/request_permission","params":{"x":"#[..],
@@ -12494,16 +12517,39 @@ const BROKEN_UPDATE: &[u8] = br#"{"jsonrpc":"2.0","method":"session/update","par
 
 /// Lines the agent may write that reported something about a tool call and
 /// that Farhelm cannot tie to one, each with a name for a failure: a line
-/// that starts as a JSON object but does not parse (whole, after spaces, and
-/// cut short), and both kinds of tool call message with no ID, a null one and
-/// one that is no text. They name conversation `session`, since the driver
-/// ignores an update to any other before it looks at what it says.
+/// that starts as a JSON object but does not parse (damage in the method
+/// or payload, with or without whitespace, or cut short), and both kinds
+/// of tool call message with no ID, a null one and one that is no text.
+/// The latter name conversation `session`, since the driver ignores an
+/// update to any other before it looks at what it says.
 fn unreadable_messages(session: &str) -> Vec<(String, Vec<u8>)> {
     let indented = [b"  ".as_slice(), BROKEN_UPDATE].concat();
     let cut = BROKEN_UPDATE[..BROKEN_UPDATE.len() / 2].to_vec();
     let mut lines = vec![
         ("broken".to_string(), BROKEN_UPDATE.to_vec()),
+        (
+            "lone surrogate in method".to_string(),
+            br#"{"method":"session/\ud83dupdate","params":{}}"#.to_vec(),
+        ),
+        (
+            "invalid UTF-8 in method".to_string(),
+            b"{\"method\":\"session/\xffupdate\",\"params\":{}}".to_vec(),
+        ),
+        // Repeated methods alone must not fail a load. Neither order
+        // names a request, unlike the mixed pairs in LOST_LINES.
+        (
+            "update before broken method".to_string(),
+            b"{\"method\":\"session/update\",\"method\":\"\xff\",\"params\":{}}".to_vec(),
+        ),
+        (
+            "update after broken method".to_string(),
+            b"{\"method\":\"\xff\",\"method\":\"session/update\",\"params\":{}}".to_vec(),
+        ),
         ("broken after spaces".to_string(), indented),
+        (
+            "broken before whitespace".to_string(),
+            [BROKEN_UPDATE, b" \t\r"].concat(),
+        ),
         ("cut short".to_string(), cut),
     ];
     for (name, line) in &lines {
@@ -12777,6 +12823,24 @@ fn warned_since(agent: &Agent, from: usize) -> Vec<String> {
         .collect()
 }
 
+/// Keep these as raw lines. Serializing a JSON map can put the ID first,
+/// hiding the case where only the method gives away the request, or
+/// drop a duplicate method altogether. A broken method must not hide
+/// the other one. Trailing text can hide a second message even after
+/// a perfectly readable update.
+const LOST_LINES: &[(&str, &[u8])] = &[
+    ("permission with ID last", br#"{"jsonrpc":"2.0","method":"session/request_permission","params":{"toolCall":{"title":"Edit \ud83d"}},"id":7}"#),
+    ("form with ID last", br#"{"jsonrpc":"2.0","method":"elicitation/create","params":{"message":"Pick \ud83d"},"id":8}"#),
+    ("two messages", br#"{"jsonrpc":"2.0","method":"session/update","params":{}}{"method":"elicitation/create","params":{},"id":9}"#),
+    ("trailing text", br#"{"jsonrpc":"2.0","method":"session/update","params":{}} more"#),
+    ("trailing text after a lone surrogate", br#"{"method":"session/update","params":{"text":"\ud83d"}} more"#),
+    ("missing method value", br#"{"method":,"params":{}}"#),
+    ("request before broken method", b"{\"method\":\"elicitation/create\",\"method\":\"\xff\",\"params\":{},\"id\":8}"),
+    ("request after broken method", b"{\"method\":\"\xff\",\"method\":\"session/request_permission\",\"params\":{},\"id\":7}"),
+    // Repairing the method must not make a damaged key readable too.
+    ("broken key before payload", b"{\"method\":\"\xff\",\"method\":\"session/update\",\"\xff\":1,\"params\":{}}"),
+];
+
 /// Why: a permission request or an answer with one damaged character was
 /// skipped like a stray line. The agent then waited for an answer that never
 /// came, or Farhelm for a turn's end that had come, and Interrupt did not
@@ -12785,9 +12849,9 @@ fn warned_since(agent: &Agent, from: usize) -> Vec<String> {
 /// Specified: during a turn, each of these makes the turn uncertain and is
 /// said to have been ignored: a damaged permission request, the prompt's
 /// damaged answer, a line cut short before its payload, one whose payload
-/// comes first, and one whose first member name is damaged. Farhelm sends
-/// nothing for it. One Interrupt then ends the turn, and the next prompt
-/// goes out.
+/// comes first, one whose first member name is damaged and the late IDs
+/// and trailing data in [`LOST_LINES`]. Farhelm sends nothing for it.
+/// One Interrupt then ends the turn, and the next prompt goes out.
 #[test]
 fn a_damaged_request_or_answer_leaves_a_turn_one_interrupt_can_end() {
     // Each line is written for the ID of the prompt it answers or interrupts.
@@ -12813,7 +12877,7 @@ fn a_damaged_request_or_answer_leaves_a_turn_one_interrupt_can_end() {
             br#"{"json\ud83drpc":"2.0","id":3,"result":{}}"#.to_vec()
         }),
     ];
-    for (name, line) in lines {
+    let check = |name: &str, line: &dyn Fn(&Value) -> Vec<u8>| {
         let mut agent = resumable();
         agent.input(prompt("look")).expect("prompt");
         let turn = agent.expect_request("session/prompt");
@@ -12838,6 +12902,12 @@ fn a_damaged_request_or_answer_leaves_a_turn_one_interrupt_can_end() {
             "next",
             "{name}"
         );
+    };
+    for (name, line) in lines {
+        check(name, &line);
+    }
+    for &(name, line) in LOST_LINES {
+        check(name, &|_| line.to_vec());
     }
 }
 
@@ -12848,7 +12918,7 @@ fn a_damaged_request_or_answer_leaves_a_turn_one_interrupt_can_end() {
 /// withdrawn in what was lost (R-2G0T3).
 ///
 /// Specified: with no turn open, a request waiting and more stray lines than
-/// are noticed gone by, each of two damaged requests gives one warning that
+/// are noticed gone by, each damaged message gives one warning that
 /// quotes nothing. The waiting request is withdrawn and answered cancelled.
 #[test]
 fn a_damaged_request_between_turns_is_always_noticed() {
@@ -12872,6 +12942,11 @@ fn a_damaged_request_between_turns_is_always_noticed() {
             json!({ "title": "SECRET-WORDS DAMAGE" }),
         )));
         assert_eq!(warned_since(&agent, from), [DAMAGED_MESSAGE]);
+    }
+    for &(name, line) in LOST_LINES {
+        let from = agent.events.len();
+        agent.raw(line);
+        assert_eq!(warned_since(&agent, from), [DAMAGED_MESSAGE], "{name}");
     }
     assert!(agent.driver.view().pending_permissions.is_empty());
     assert_eq!(
@@ -12953,15 +13028,72 @@ fn a_damaged_answer_during_a_start_fails_it() {
     }
 }
 
+/// A request lost during setup can leave the agent waiting forever. A
+/// damaged request with its ID last or an update with trailing data must
+/// fail the start even during a load, where damaged updates only warn.
+/// Guarded setup after a clear cannot safely send a held prompt after
+/// the same loss (R-3CZP5).
+#[test]
+fn a_damaged_request_with_its_id_last_or_trailing_data_fails_setup() {
+    for &(name, line) in LOST_LINES {
+        for (method, plan) in [("session/new", plan()), ("session/load", continuing(false))] {
+            let mut agent = Agent::new(plan);
+            agent.begin();
+            agent.answer(
+                "initialize",
+                json!({ "agentCapabilities": { "loadSession": true } }),
+            );
+            agent.expect_request(method);
+            let from = agent.events.len();
+            agent.raw(line);
+            assert_eq!(
+                warned_since(&agent, from).first().map(String::as_str),
+                Some(DAMAGED_MESSAGE),
+                "{name}, {method}"
+            );
+            assert!(
+                matches!(&agent.driver.state.phase, Phase::Failed { detail, .. }
+                if detail.contains("lost while its session was starting")),
+                "{name}, {method}"
+            );
+        }
+
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            ..plan()
+        });
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("idle");
+        agent.answer(
+            "session/new",
+            json!({
+                "sessionId": "s2", "configOptions": with_mode(config(), mode_option("yolo"))
+            }),
+        );
+        agent.expect_request("session/set_config_option");
+        agent.input(prompt("held")).expect("queued");
+        assert_eq!(agent.driver.queued_prompts().len(), 1, "premise");
+        let sent = agent.sent.len();
+        agent.raw(line);
+        assert!(
+            matches!(&agent.driver.view().phase, DriverPhase::Failed(detail)
+            if detail.contains("lost while the new conversation was being set up")),
+            "{name}"
+        );
+        assert_eq!(agent.sent.len(), sent, "{name}: no prompt");
+    }
+}
+
 /// Why: a wrapper around the agent may print a line that opens with a brace
 /// before the agent says anything. Were each of them a damaged message, no
 /// session could start on that host (R-2G0T3, R-X38P6).
 ///
 /// Specified: while `initialize` is out, a lone brace, a banner in braces, a
-/// log line cut short and a brace before an unquoted name are each treated
-/// as a stray line (so only the first three are noticed), and the session
-/// then opens. Such a line counts
-/// as a message only if it opens with one of JSON-RPC's member names or with
+/// log line cut short, a log object followed by text and a brace before an
+/// unquoted name are each treated as a stray line (so only the first three
+/// are noticed), and the session then opens. Such a line counts as a
+/// message only if it opens with one of JSON-RPC's member names or with
 /// a quoted name that cannot be read. A printed list's `{"id": 1},` opens
 /// with one, so it counts too, the accepted cost of not telling them apart.
 #[test]
@@ -12970,6 +13102,7 @@ fn only_a_brace_line_that_opens_like_a_message_is_a_damaged_one() {
         br"{".as_slice(),
         b"{ welcome to the build host }",
         br#"{"level":"info","msg":"#,
+        br#"{"env":"dev"} starting"#,
         b"  { id: 1 }",
     ];
     let mut agent = Agent::new(plan());
