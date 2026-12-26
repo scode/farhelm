@@ -2351,6 +2351,10 @@ retired: R-M5WZD
   message to the list settled on 2026-12-23, because it has the same shape as the failed What's new opt-out; source: the
   triage outcome for `refused-host-setup-silent-from-rail` and the approval of R-9BKQW's wording for the
   `host-setup-questions-hold` plan.
+- 2026-12-24 (R-NS0X3, R-H6N07): the maintainer accepted that closing Settings while a recipe's Delete is out doesn't
+  ask about that recipe's unsaved edits, which are gone if the Delete then fails, because the user has just agreed to
+  delete the whole recipe. The app already did this on purpose, but these rules didn't say it. Source: triage outcome
+  `close-during-recipe-delete-drops-edits.md`, plan `rules-terminal-and-agents`.
 
 ## Desktop app chrome
 

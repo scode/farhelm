@@ -15,6 +15,11 @@ reason = "the one exhaustive per-provider UI wording module (AGENTS.md Code rule
 path = "crates/gui/farhelm-gui/src/settings.rs"
 tag = "permanent"
 reason = "module file beside its directory"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "dialog and footer rule summaries exceed the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Settings: contract

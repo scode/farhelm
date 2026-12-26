@@ -80077,3 +80077,45 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `tvsmmzuszxuu`, bookmark
   `plan/rules-terminal-and-agents/02-uploads-and-resets`,
   [#6607](https://github.com/scode/farhelm/pull/6607/changes).
+
+## close-rule-omits-recipe-delete-exception.md
+
+- Outcome: `fix spec`
+- Assessment: One written rule says closing Settings waits for a recipe being deleted; another says it doesn't, which is
+  what the app does. A reader who trusts the first could make Settings hang open until a deletion ends. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/INTERNALS.md:60 (R-4EZSC) lists 'editor
+  Delete' among what a close waits for. R-NR1D5 says 'Recipe builds and deletes, leftover cleanup and Create SSH key
+  carry on by themselves and do not hold it.' settings/editing.rs:366-376 and the test
+  recipe_leave_tests.rs::a_close_while_the_delete_is_out_closes_at_once follow R-NR1D5. A credential's deletion does
+  hold the close. Bucket: `other`. other is right: text only.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-4EZSC.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in the
+  internal rule that a recipe's deletion is the exception. Pairs with close-during-recipe-delete-drops-edits.md. No code
+  change.
+- Execution: Fixed as decided. Change `sqouoqwuzowo`, bookmark
+  `plan/rules-terminal-and-agents/03-settings-close`,
+  [#6608](https://github.com/scode/farhelm/pull/6608/changes).
+
+## close-during-recipe-delete-drops-edits.md
+
+- Outcome: `fix spec`
+- Assessment: You edit a recipe, decide to delete it, and close Settings while the deletion runs. Settings closes
+  without asking about the edits. If the deletion then fails, the recipe is still there but your unsaved edits are gone.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/recipes/editor/leaving.rs:105
+  asks only when nothing is being deleted. It is deliberate: a comment in editor.rs says 'A pending delete has already
+  made the user's intention about this draft explicit.', the test a_close_while_the_delete_is_out_closes_at_once pins
+  it, and the parity notes say 'Here Settings closes without asking: the recipe is going…'. R-NS0X3 and R-H6N07 have no
+  such exception, and R-NR1D5 speaks only of waiting. Bucket: `other`. other fits: only form edits to a recipe the user
+  chose to delete are at risk.
+- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
+  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
+  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
+  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-NS0X3, R-H6N07.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
+  exception in the two rules, with its reason: the user has just agreed to delete the whole recipe. No code change.
+- Execution: Fixed as decided. Change `sqouoqwuzowo`, bookmark
+  `plan/rules-terminal-and-agents/03-settings-close`,
+  [#6608](https://github.com/scode/farhelm/pull/6608/changes).
