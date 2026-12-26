@@ -404,13 +404,38 @@ fn the_row_draws_stop_restart_replace_clone_and_delete_in_the_old_order(cx: &mut
     }
 }
 
-/// Every control's hover help is the old header's tooltip, the words that tell a mouse user what each one does before
+/// The header and recovery card offer the same one-click Restart of an exited agent.
+pub(super) const RESTART_WARNING: &str = "Restart can stop background jobs the agent started, even if the agent is \
+                                         idle or has exited. It leaves separate terminal tabs running.";
+
+/// Idle and exited agents can leave jobs running and Restart asks nothing in either case. The button and
+/// both menu commands must explain which jobs can stop and which tabs survive before the user acts.
+#[gpui::test]
+fn restart_help_warns_about_jobs_even_for_idle_and_exited_agents(cx: &mut TestAppContext) {
+    for source in [idle("a"), ended("a")] {
+        let mut app = cx.new_app();
+        let (_fake, cx) = open_main(&mut app, snapshot_of(vec![entry(&source, 1)], false));
+        let help = hover(cx, "session-header-restart").unwrap();
+        assert!(help.ends_with(RESTART_WARNING), "{help}");
+        test_support::click(cx, RESTART_CARET);
+        for (item, label) in [
+            ("session-header-restart-options-plain", "Restart"),
+            ("session-header-restart-options-with", "Restart with…"),
+        ] {
+            let help = hover(cx, item).unwrap();
+            assert!(help.ends_with(RESTART_WARNING), "{help}");
+            assert_eq!(test_support::spoken_description(cx, label), Some(help));
+        }
+    }
+}
+
+/// The header's tooltips tell a mouse user what each control does before
 /// the click; Delete's names the platform's shortcut and drops "after you confirm" when Skip session confirmations is
 /// on, so the help never promises a question that will not come. Specified: Stop's, Restart's (for a resumable
 /// session), Replace's and Delete's help on a running session; on Linux the shortcut is spelled Ctrl+Shift+Backspace;
 /// once the preference is pushed on, Delete's help has no "after you confirm".
 #[gpui::test]
-fn each_actions_hover_help_is_the_old_headers_tooltip(cx: &mut TestAppContext) {
+fn header_help_explains_each_action_before_the_click(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], false));
     pending(&mut fake);
     assert_eq!(
@@ -418,8 +443,10 @@ fn each_actions_hover_help_is_the_old_headers_tooltip(cx: &mut TestAppContext) {
         Some("Stop the agent and close its terminal tabs")
     );
     assert_eq!(
-        hover(cx, "session-header-restart").as_deref(),
-        Some("Resume conversation — restarting resumes this conversation.")
+        hover(cx, "session-header-restart"),
+        Some(format!(
+            "Resume conversation — restarting resumes this conversation.\n\n{RESTART_WARNING}"
+        ))
     );
     assert_eq!(
         hover(cx, "session-header-replace").as_deref(),
@@ -1988,7 +2015,7 @@ fn a_caret_menus_pointer_and_arrows_move_one_fill_and_enter_runs_the_hovered_cho
 /// moves to Restart with…, with no help showing; the pointer entering Restart moves focus there; 200 ms later no help
 /// shows, the pointer moves 2 pixels inside Restart, and 200 ms after that still none shows; Down moves focus to
 /// Restart with…, and the pointer moving 2 pixels more inside Restart brings focus back to it; 299 ms later no help
-/// shows, and 1 ms after that Restart's help shows, in its description's words; the pointer going back to the parking
+/// shows, and 1 ms after that Restart's help shows, including the warning about jobs. Going back to the parking
 /// point takes the help down and leaves focus on Restart.
 #[gpui::test]
 fn a_menus_hover_help_stays_the_pointers_after_keyboard_focus(cx: &mut TestAppContext) {
@@ -2023,7 +2050,7 @@ fn a_menus_hover_help_stays_the_pointers_after_keyboard_focus(cx: &mut TestAppCo
         "the premise: the parking point is outside the menu"
     );
     assert_eq!(shown(cx), None, "no time has passed, so no help shows");
-    // Restart's help is its description, the line it paints under its label.
+    // The first paragraph is the line the item paints under its label.
     let words = crate::session_list::host_rail::tests::texts_within(&frame(cx), plain)
         .into_iter()
         .map(|text| text.text.to_string())
@@ -2066,7 +2093,7 @@ fn a_menus_hover_help_stays_the_pointers_after_keyboard_focus(cx: &mut TestAppCo
     test_support::advance(cx, ms(1));
     assert_eq!(
         shown(cx),
-        Some(words),
+        Some(format!("{words}\n\n{RESTART_WARNING}")),
         "Restart's help, a full delay after the pointer came to rest"
     );
 

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::bulk::{
     CHANGED_WHILE_ASKING, CHANGED_WHILE_WAITING, DELETE_ID, ENVIRONMENT_FROZEN, NONE_CAN_START,
-    REPLACE_WOULD_END, START_HELP, START_ID, START_LABEL, STOP_ID,
+    REPLACE_WOULD_END, START_ID, START_LABEL, STOP_ID,
 };
 use super::bulk_tests::skip_notices;
 use super::environment_tests::{
@@ -140,6 +140,12 @@ fn assert_asks(cx: &mut VisualTestContext, title: &str) {
     let painted = painted_frame(cx);
     assert!(painted.iter().any(|text| text == title), "{painted:?}");
 }
+
+/// The bar and the marked menu must both explain the risk before a press that can run without a question.
+pub(super) const START_HELP: &str = "Restart when possible, Replace when not\n\n\
+                                     Restart can stop background jobs the agent started, even if the agent is idle or \
+                                     has exited. It leaves separate terminal tabs running. \
+                                     Replace can also stop background jobs and closes those tabs.";
 
 /// The words a Replace row starts with when it closes one tab.
 const CLOSES_ONE_TAB: &str =
@@ -350,9 +356,9 @@ fn place(cx: &mut VisualTestContext, id: &'static str) -> (f32, f32) {
 /// Why this matters: the action exists to start a fleet again after its host rebooted, and R-3V5KZ offers it only while
 /// every marked displayed row, retired containerized sessions aside, has ended or lost its terminal, so a press never
 /// mixes restarting what ended with replacing what still runs. Specified: with a exited, b interrupted, c running with
-/// no terminal and e a retired session marked, the bar draws "Restart/Replace" between Stop and Delete with "Restart
-/// when possible, Replace when not" as its help; marking d, which is running, takes it away; unmarking d brings it
-/// back; and a bar whose marks are all retired draws none.
+/// no terminal and e a retired session marked, the bar draws "Restart/Replace" between Stop and Delete. Its help
+/// says "Restart when possible, Replace when not" and explains the risk to background jobs and which tabs survive.
+/// Marking d, which is running, takes it away. Unmarking d brings it back. A bar whose marks are all retired draws none.
 #[gpui::test]
 fn restart_replace_is_offered_only_while_every_marked_session_has_ended(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(

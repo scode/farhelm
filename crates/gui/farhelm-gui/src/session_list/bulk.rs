@@ -845,8 +845,20 @@ pub(super) const START_ID: &str = "session-marked-start";
 /// replaces the rest.
 pub(super) const START_LABEL: &str = "Restart/Replace";
 
-/// The marked bar's Restart/Replace's hover help, the maintainer's words for the one rule a user needs before pressing.
+/// Keep the marked menu's visible description short. The bar and menu give the consequences in hover help.
 pub(super) const START_HELP: &str = "Restart when possible, Replace when not";
+
+/// One press can both restart and replace sessions. Only the restarted ones keep their tabs.
+pub(super) fn start_help(unavailable: Option<&'static str>) -> HoverHelp {
+    match unavailable {
+        Some(reason) => HoverHelp::tooltip(reason),
+        None => HoverHelp::paragraphs([
+            HostSentence::new("marked-start-help").text(START_HELP),
+            restart::job_warning()
+                .text(" Replace can also stop background jobs and closes those tabs."),
+        ]),
+    }
+}
 
 /// Why a bulk Restart/Replace left a row out whose Replace would end an agent that may still run there ([`How::of`]):
 /// one whose status is live or unknown beside a missing terminal, or a directly integrated agent's Error whose listing

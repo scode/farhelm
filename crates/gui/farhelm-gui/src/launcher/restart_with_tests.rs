@@ -75,6 +75,14 @@ fn edit_effort(cx: &mut VisualTestContext) {
     edit_draft(cx, |draft| draft.choose_effort(Some(LaunchEffort::Medium)));
 }
 
+const RESTART_HELP: &str = "Relaunch this session with these settings\n\n\
+                            Restart can stop background jobs the agent started, even if the agent is idle or has exited. \
+                            It leaves separate terminal tabs running.";
+
+pub(super) const WORKING_RESTART_HELP: &str = "Stop the working agent, then relaunch this session with these settings\n\n\
+     Restart can stop background jobs the agent started, even if the agent is idle or has exited. \
+     It leaves separate terminal tabs running.";
+
 /// A working session whose Restart with draft is ready to send. Move off the action after checking its ordinary
 /// help so the test hovers afresh once the readiness changes. Answer background requests before the test starts
 /// holding an operation, since the fake helm replies in order.
@@ -85,7 +93,7 @@ fn ready_to_restart(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContex
     assert!(restarts(&mut helm, cx).is_empty());
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("Stop the working agent, then relaunch this session with these settings"),
+        Some(WORKING_RESTART_HELP),
         "the premise: the edited launch is ready"
     );
     cx.simulate_mouse_move(point(px(0.), px(0.)), None, Modifiers::none());
@@ -459,10 +467,7 @@ fn disabling_custom_resumption_updates_restart_with(cx: &mut TestAppContext) {
     edit_draft(cx, |draft| {
         draft.choose_custom_model("fast-v2", None);
     });
-    assert_eq!(
-        launch_help(cx).as_deref(),
-        Some("Relaunch this session with these settings")
-    );
+    assert_eq!(launch_help(cx).as_deref(), Some(RESTART_HELP));
     helm.push(acme_registered(false));
     settle(cx);
     test_support::click(cx, "launcher-launch");
@@ -599,10 +604,7 @@ fn turning_resumption_back_on_from_the_refusal_readies_restart_with(cx: &mut Tes
     assert_eq!(shown_refusal(cx), None, "the fix was noticed");
     assert!(!test_support::drawn(cx, FIX));
     assert_eq!(draft(cx), before);
-    assert_eq!(
-        launch_help(cx).as_deref(),
-        Some("Relaunch this session with these settings")
-    );
+    assert_eq!(launch_help(cx).as_deref(), Some(RESTART_HELP));
     assert!(restarts(&mut helm, cx).is_empty());
 }
 
@@ -795,8 +797,7 @@ fn registering_again_while_restart_with_waits_behind_its_notice(cx: &mut TestApp
         let mut app = cx.new_app();
         let (mut helm, cx) = edited_acme(&mut app, launch);
         retain_acme(&mut helm, cx);
-        let ready = "Relaunch this session with these settings";
-        assert_eq!(launch_help(cx).as_deref(), Some(ready));
+        assert_eq!(launch_help(cx).as_deref(), Some(RESTART_HELP));
         let sent = pressed(&mut helm, cx);
         keys(cx, "x");
         refuse_missing_acme(&mut helm, cx, sent.id);
@@ -828,7 +829,7 @@ fn registering_again_while_restart_with_waits_behind_its_notice(cx: &mut TestApp
             !test_support::drawn(cx, FIX),
             "the ID is already registered"
         );
-        assert_eq!(launch_help(cx).as_deref(), Some(ready));
+        assert_eq!(launch_help(cx).as_deref(), Some(RESTART_HELP));
         let retry = pressed(&mut helm, cx);
         assert_eq!(retry.body, sent.body);
     }
@@ -1333,6 +1334,20 @@ fn restart_with_names_the_local_host_as_the_other_modes_do(cx: &mut TestAppConte
         assert!(restart_with(cx, "a"), "Restart with opened");
         let action = name_of(cx, "launcher-launch").unwrap_or_default();
         assert!(action.contains(on), "{action}");
+    }
+}
+
+/// The working warning goes away as the agent idles or exits. Jobs can outlive both transitions,
+/// so the edited launch must still explain what Restart can stop and which tabs stay open.
+#[gpui::test]
+fn restart_with_keeps_the_job_warning_when_the_agent_idles_or_exits(cx: &mut TestAppContext) {
+    for state in ["idle", "exited"] {
+        // Both states show the same help. Start each from a working agent so a missed push fails the test.
+        let mut app = cx.new_app();
+        let (mut helm, cx) = ready_to_restart(&mut app);
+        a_becomes(&mut helm, cx, state);
+        assert_eq!(name_of(cx, "launcher-source-warning"), None);
+        assert_eq!(launch_help(cx).as_deref(), Some(RESTART_HELP), "{state}");
     }
 }
 

@@ -1137,11 +1137,10 @@ impl SessionList {
             });
             let unavailable = self.marking.start_unavailable;
             let list = cx.weak_entity();
-            let help = unavailable.unwrap_or(bulk::START_HELP);
             Button::new(
                 bulk::START_ID,
                 bulk::START_LABEL,
-                HoverHelp::tooltip(help),
+                bulk::start_help(unavailable),
                 Role::Button,
             )
             .tier(Tier::Neutral)
@@ -1602,7 +1601,7 @@ impl MarkedMenu {
                 MENU_START_ID,
                 Icon::Restart,
                 bulk::START_LABEL,
-                HoverHelp::tooltip(words),
+                bulk::start_help(unavailable),
                 Role::MenuItem,
             )
             .description(words)

@@ -243,20 +243,20 @@ impl Action {
     }
 }
 
-/// The reason Restart is unavailable can run past the short tooltip's eight lines. Keep the verification
-/// requirements and feedback invitation at the end visible on the button and both menu items.
+/// An unavailable Restart needs room for the verification requirements and feedback invitation.
+/// An available one needs room for the warning even when the menu shows just the offer.
 fn restart_help(sentence: HostSentence, unavailable: bool) -> HoverHelp {
     if unavailable {
         HoverHelp::paragraphs([sentence])
     } else {
-        HoverHelp::sentence(sentence)
+        restart::with_job_warning(sentence)
     }
 }
 
 /// The hover help of `action` on `row`, as listed and drawn now, with Skip session confirmations as `skipped`. Delete
 /// names the platform's Delete shortcut, and drops "asks to confirm" only when the question is skipped: some sessions'
-/// Deletes ask even then ([`delete::always_asks`], R-CR7XB). Restart's says whether the conversation can be resumed and
-/// why not ([`restart::hover_help`]).
+/// Deletes ask even then ([`delete::always_asks`], R-CR7XB). Restart explains why it cannot resume the conversation
+/// ([`restart::hover_help`]) or warns which jobs it can stop when it does ([`restart::with_job_warning`]).
 fn hover_help(
     action: Action,
     row: &SessionRow,
@@ -1561,6 +1561,11 @@ impl Render for CaretMenu {
             let (pane, captured, split) = (self.pane.clone(), captured.clone(), self.split);
             let item_id = format!("{id}-{}", if with { "with" } else { "plain" });
             let help = match &description {
+                Line::App(words) if split == Split::Restart && !unavailable => {
+                    restart::with_job_warning(
+                        HostSentence::new(format!("{item_id}-help")).text(words.clone()),
+                    )
+                }
                 Line::App(words) => HoverHelp::tooltip(words.clone()),
                 Line::Sentence(sentence) => restart_help(
                     sentence.clone().with_id(format!("{item_id}-help")),

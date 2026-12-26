@@ -90,8 +90,23 @@ pub(crate) fn offer_label(row: &SessionRow) -> &'static str {
     }
 }
 
-/// Restart's hover help begins with the offer, or with "Restart unavailable" when there is none. The same sentence
-/// supplies the accessible description, with the host's error escaped separately from the words around it.
+/// A conversation can resume even though the build the agent started is gone. Idle and exited agents
+/// get no confirmation, so every enabled Restart needs this warning in its help. The marked action
+/// adds what Replace does to those same tabs.
+pub(super) fn job_warning() -> HostSentence {
+    HostSentence::new("restart-jobs").text(
+        "Restart can stop background jobs the agent started, even if the agent is idle or has exited. \
+         It leaves separate terminal tabs running.",
+    )
+}
+
+/// Keep the warning visible even after a long explanation of the offer (R-VVCRW).
+pub(crate) fn with_job_warning(offer: HostSentence) -> HoverHelp {
+    HoverHelp::paragraphs([offer, job_warning()])
+}
+
+/// The opening paragraph of Restart's help, or the whole explanation when it is unavailable.
+/// The host's error stays escaped separately from the words around it.
 pub(crate) fn hover_help(row: &SessionRow, id: &'static str) -> HostSentence {
     offer_continuation(HostSentence::new(id), row, false)
 }
@@ -613,7 +628,7 @@ mod tests {
         serde_json::from_value(entry).unwrap()
     }
 
-    /// Restart's hover help is the old header tooltip, the only place a sighted user learns why Restart is greyed, so
+    /// The opening paragraph is where a sighted user learns why Restart is greyed, so
     /// its wording per offer is pinned. Specified: a resumable session; an uncaptured running Codex session (the
     /// timing, and the feedback invitation for a report still to come); an uncaptured exited Claude session (never
     /// captured, and the other invitation); an uncaptured running session of no known agent; an agent without

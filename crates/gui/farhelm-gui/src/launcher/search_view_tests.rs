@@ -1766,7 +1766,7 @@ fn restart_with_template(
     assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Guarded));
     assert_eq!(
         super::view_tests::launch_help(cx).as_deref(),
-        Some("Stop the working agent, then relaunch this session with these settings"),
+        Some(super::restart_with_tests::WORKING_RESTART_HELP),
         "the edited draft must be ready to stop a working agent"
     );
     test_support::click(cx, "launcher-search-row");

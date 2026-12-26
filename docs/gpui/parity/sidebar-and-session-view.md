@@ -1042,7 +1042,7 @@ Tests: 12. Covers: native tunnel preview keeps ports and actions inside a 650px 
 partly (the actions, their order, names, hover help, questions and the 650px floor, and the details bar: its status,
 title, host, age, managed-checkout mark and copy fields): crates/gui/farhelm-gui/src/session_pane/header_tests.rs
 `the_row_draws_stop_restart_replace_clone_and_delete_in_the_old_order`,
-`each_actions_hover_help_is_the_old_headers_tooltip`, `the_headers_replace_asks_the_rows_question_and_sends_its_guard`,
+`header_help_explains_each_action_before_the_click`, `the_headers_replace_asks_the_rows_question_and_sends_its_guard`,
 `the_headers_delete_asks_even_with_nothing_alive_and_its_progress_replaces_the_actions` (the header Delete confirms in
 place, and a committed one shows its progress until the reply lands),
 `escape_returns_to_the_terminal_and_cancel_to_the_button`, `every_action_is_whole_and_reachable_in_a_650_pixel_pane`

@@ -90,7 +90,7 @@ use crate::layers::{self, Dialog, DialogPlacement, LayerId, MainAction};
 use crate::operations::OpKey;
 use crate::prompt::{ActionFrame, Answer, ShownAction};
 use crate::session_list::menu::LAUNCH_PENDING;
-use crate::session_list::replace;
+use crate::session_list::{replace, restart};
 use crate::store::HelmStore;
 use crate::templates::checkout_name;
 use crate::templates::save_panel::SavePanel;
@@ -3799,17 +3799,20 @@ impl Render for Launcher {
         };
         let help = match &refusal {
             Some(reason) => HoverHelp::line(reason.words().clone()),
-            None => HoverHelp::tooltip(match self.draft.mode {
-                // The old stop-first wording while the agent works, so the help never contradicts "Stop and restart".
-                Mode::RestartWith(_) if self.source_working(cx) => {
-                    "Stop the working agent, then relaunch this session with these settings"
+            None => match self.draft.mode {
+                Mode::RestartWith(_) => {
+                    let lead = if self.source_working(cx) {
+                        "Stop the working agent, then relaunch this session with these settings"
+                    } else {
+                        "Relaunch this session with these settings"
+                    };
+                    restart::with_job_warning(HostSentence::new("launcher-restart-help").text(lead))
                 }
-                Mode::RestartWith(_) => "Relaunch this session with these settings",
                 Mode::ReplaceWith { .. } => {
-                    "Start this session, then delete the old one and its state"
+                    HoverHelp::tooltip("Start this session, then delete the old one and its state")
                 }
-                Mode::New | Mode::Clone { .. } => "Start the session",
-            }),
+                Mode::New | Mode::Clone { .. } => HoverHelp::tooltip("Start the session"),
+            },
         };
         answers.push(
             Button::new(
