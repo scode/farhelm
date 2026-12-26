@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
 - [complete] `late-action-bell-notifications.md` — Report late failures and unconfirmed outcomes of Stop, Restart, Rename, and session creation in Notifications. (after `delete-trash-and-bell-notices.md`)
 - [pending] `chat-reconnect-and-reload-warnings.md` — Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state. (after `keep-typed-messages.md`, `returned-prompt-missing-file-row.md`)
-- [complete] `close-and-delete-frozen-shell-tabs.md` — Let confirmed ended-session Delete and tab Close end verified frozen shell tabs directly.
+- [landing b9e3a4] `close-and-delete-frozen-shell-tabs.md` — Let confirmed ended-session Delete and tab Close end verified frozen shell tabs directly.
 - [pending] `shell-tab-numbers-guard-and-wording.md` — Stable shell tab numbers, post-exit close prompt, and tab-close/recovery-card/tooltip wording.
 - [pending] `durable-launch-records-and-force-delete.md` — Write launch and tab records durably per host boot and add a warned force-delete override for stuck sessions.
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
