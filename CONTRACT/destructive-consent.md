@@ -454,7 +454,9 @@ configuration.
 
 The warning says in a fixed sentence, whatever the file holds, that the import also replaces folder trust, what agents
 on imported SSH hosts may do without asking, and the commands run in new checkouts. It doesn't list which of these the
-file turns on.
+file turns on. This replacement warning (and any version-mismatch and unsaved-changes warnings) appears at the top of
+the import question ahead of bundle counts and details so it stays wholly visible without scrolling at Farhelm's minimum
+window size before the user confirms.
 
 If the import installs outbound tunnels on ordinary SSH hosts (never one with this machine's identity, R-YQD2C), the
 question counts the tunnels and hosts and explains that those hosts can reach those local services once connected.
