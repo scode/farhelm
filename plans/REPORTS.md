@@ -56,3 +56,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`direct-agent-reply-spacing`](reports/direct-agent-reply-spacing.report.md) landed 2026-12-26 in #6742: Keep each reply’s bullet and age beside its first line in the Farhelm interface.
 - [`direct-agent-usage`](reports/direct-agent-usage.report.md) landed 2026-12-26 in #6749: Show reported context usage beside the prompt in Antigravity (Farhelm).
 - [`form-multiline-defaults`](reports/form-multiline-defaults.report.md) landed 2026-12-26 in #6745: Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms while keeping unsafe characters and formatted-field line breaks rejected.
+- [`provisioning-tests-need-binary`](reports/provisioning-tests-need-binary.report.md) landed 2026-12-26 in #6750: Move the three real host install, update and uninstall tests to the `farhelm` crate so Cargo always builds a fresh binary and they never silently skip.
