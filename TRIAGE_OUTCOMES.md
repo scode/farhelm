@@ -4997,26 +4997,6 @@
   an option name, and extend the existing test. About 30 lines, tests included.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## upload-tests-miss-their-property.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm stops oversized uploads before writing the extra bytes, limits how many run at once, and waits for
-  uploads to end when a session is deleted. All three work today, but the tests named after them would still pass if
-  they broke. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. In
-  crates/farhelm/tests/e2e/attachment_uploads.rs: the test at 507 reads results through next_outcome, which skips
-  acknowledgements (218), so writing before the size check would pass. The test at 1914 never fills the eight slots, and
-  the limit tests (about 1152 and 1996) never commit. The test at 2141 doesn't observe the waiting. The code in
-  crates/farhelm-supervisor/src/service/uploads.rs has all three properties. Not verified: No mutation was run. Bucket:
-  `other`. `other` is right: test only, the product is correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Assert that no acknowledgement exceeds the declared size; fill the other slots before the commit
-  and expect one more upload to be refused; add a unit test that the abort stays pending until every upload has ended.
-  About 65 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
 ## mac-forwarder-test-checks-legacy-hooks-only.md
 
 - Outcome: `fix code`

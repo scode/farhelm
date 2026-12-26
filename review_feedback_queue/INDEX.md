@@ -2189,10 +2189,6 @@ consequences.
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
   with a garbled 'a flag ...' message, against `R-64YSH`.
 
-- [`upload-tests-miss-their-property.md`](upload-tests-miss-their-property.md) — Test gap: three tests in
-  `e2e/attachment_uploads.rs` (`:507`, `:1914`, `:2141`) do not observe that overrun bytes are never written, that a
-  commit keeps its slot, or that Delete waits for every upload.
-
 - [`mac-forwarder-test-checks-legacy-hooks-only.md`](mac-forwarder-test-checks-legacy-hooks-only.md) — Test gap:
   `a_supervisor_in_the_versioned_layout_hands_sessions_the_forwarder` (`service/core.rs:29049`) checks hook commands
   only through a test-only legacy function, so new launches naming a removable version folder would pass (`R-ND8DR`).
