@@ -64,6 +64,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
 - [in-flight a24920] `linux-survivors.md` — Keep sessions running after a command runs out of memory.
 - [in-flight dd2766] `checkout-lifetime.md` — Specify how long managed resources last.
-- [pending] `close-restart-screen.md` — Close only the restart screen report.
+- [in-flight aa8673] `close-restart-screen.md` — Close only the restart screen report.
 - [pending] `resize-history.md` — Keep terminal history when resizing.
 - [pending] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
