@@ -61,6 +61,10 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 - R-D20J7: Choosing None for an agent removes that agent's Farhelm-managed entries from the private state file.
 - R-JGYNP: If Farhelm cannot read Claude's or Codex's selected credential (from a recipe or an ordinary SSH host), the
   host keeps both agents' last delivered launch credentials and warns per affected agent.
+- R-E9X79: A failure to deliver or remove Claude's or Codex's API credentials doesn't stop Farhelm from updating or
+  removing the GitHub token on the same host in the same attempt, or the other way round, unless the whole attempt or
+  its connection ended (cases in detail). Each success is remembered on its own, and the host's warning gives both
+  reasons when both fail.
 - R-865TB: Farhelm atomically replaces one private GitHub token file in the host's supervisor state directory; the
   supervisor reads it afresh at every agent spawn, tab spawn and Restart and injects `GH_TOKEN`.
 - R-AJ5AV: While a GitHub token is chosen for a host, Git in the sessions, terminal tabs and checkouts Farhelm starts
@@ -84,10 +88,11 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 
 - R-42X20: Removing a credential from Farhelm is best effort: clearing it in a connected ordinary SSH host's settings
   pushes the removal within 20 s, while recipe edits and disconnected hosts reconcile Farhelm-managed credential files
-  at their next connection. Removal includes copies an interrupted delivery left; after the update that added this, each
-  sandbox and container is checked once. Containers dropped by **Forget this host** (R-S6JK2) keep theirs, and may never
-  be reconciled (accepted). A sandbox forgotten without a confirmed deletion (R-ZSN74) keeps its files too if it still
-  exists.
+  at their next connection. Delivering or removing a credential also clears copies an interrupted delivery left; a copy
+  that cannot be removed counts as a failure and is tried again at a later connection. After the update that added this,
+  each sandbox and container is checked once. Containers dropped by **Forget this host** (R-S6JK2) keep theirs, and may
+  never be reconciled (accepted). A sandbox forgotten without a confirmed deletion (R-ZSN74) keeps its files too if it
+  still exists.
 - R-QXX9C: Taking over this machine's local host, where Farhelm delivers no credentials, removes the GitHub token and
   API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them. It is
   best effort and tried again at each connection until both removals are confirmed, also after Farhelm restarts. Local
@@ -290,6 +295,26 @@ enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_lookup_failure_leaves_github_available_and_reports_a_setup_notice
 
+### R-E9X79: API credentials and the GitHub token fail separately
+
+This holds on sandboxes, containers and ordinary SSH hosts, whatever failed: a credential Farhelm cannot read, a failed
+cleanup of old settings, a failed write, a temporary copy that cannot be removed, a full disk or a step that stalls. A
+GitHub failure never undoes API credentials already delivered. The attempt ends for both when it fails before either is
+tried, when the host is gone from Farhelm, when its overall time runs out, or when its connection ends or is replaced by
+a newer one (R-0FYHC). Whatever was not delivered is tried again at a later connection or replacement (R-JP9V3).
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_succeeds_despite_a_failed_launch_write,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_launch_copy_left_behind_does_not_prevent_github_removal,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_refused_launch_does_not_prevent_github_removal_on_ssh,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_unanswered_launch_still_allows_github_removal_on_ssh,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_launch_record_write_leaves_no_codex_stamp_after_github,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::host_details_keep_both_file_failures,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_replaced_answer_on_an_older_lease_leaves_the_slot_to_the_newer_one,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_reports_a_pass_stopped_by_replaced,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_launch_upload_leaves_time_for_github,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_github_upload_preserves_the_launch_result
+
 ### R-865TB: The GitHub token file
 
 The matching supervisor reads the file afresh at every host-terminal agent spawn, terminal-tab spawn and Restart
@@ -380,12 +405,13 @@ ordinary SSH host that was disconnected when its credentials were saved. An ordi
 reaches (removed, uninstalled, or the old machine after adopting a new identity) keeps the files Farhelm delivered in
 its supervisor state directory until a helm connects that supervisor again (R-NJ35R, R-D9RM5).
 
-Removing a credential file also removes Farhelm's own temporary copies of that file, and a removal that cannot do so has
-failed. After the update that added this, each sandbox and container is checked once, at its next connection: both files
-are written or removed to match the current choices, and leftover copies of them are cleaned up. A file that cannot be
-written or removed then is tried again at a later connection (R-JP9V3, R-JGYNP). Where a file is written rather than
-removed on a sandbox or container, cleaning up its leftover copies is best effort: a failure is only logged, and the
-next write or removal of that file tries again. The check does not resume or start anything.
+Writing, replacing or removing a credential file also removes Farhelm's own temporary copies of that file. A removal
+that cannot remove them has failed. A write or replacement still puts the new file in place, but counts as a failed
+delivery: the host warns, a save reports it, and a later connection tries again (matching ordinary SSH hosts). On a
+sandbox or container, gh's Git setup (R-2DMB9) waits until that cleanup succeeds. After the update that added this, each
+sandbox and container is checked once, at its next connection: both files are written or removed to match the current
+choices, and leftover copies of them are cleaned up. A file or leftover copy that cannot be reconciled then is tried
+again at a later connection (R-JP9V3, R-JGYNP). The check does not resume or start anything.
 
 Forgetting a container host (R-S6JK2) sends nothing to it. Its containers keep the credentials Farhelm delivered, and
 agents still running there keep using them until the container is deleted on that machine or the credentials are revoked
@@ -396,6 +422,8 @@ exists. Delete it in the Tensorlake account, or revoke them with the vendor (R-7
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_removal_is_not_done_while_a_leftover_copy_stays,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_launch_copy_left_behind_does_not_prevent_github_removal,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_setup_waits_for_copy_cleanup_on_install_and_rotation,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_115_removes_credentials_an_earlier_release_left_behind_once,
 test:crates/farhelm-helm/src/provisioning.rs::removing_temporary_copies_is_narrow_and_reports_failure, review
 

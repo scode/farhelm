@@ -208,6 +208,21 @@ async fn disposable_claude_onboarding_adds_only_the_home_trust_key() {
 #[farhelm_testtrace::test]
 async fn container_connections_resolve_shared_recipe_selections_and_delivery_records() {
     let f = Fixture::new(false).await;
+    let row = container_row(&f).await;
+    assert!(f.delivery.read_bindings(&row).await.unwrap().uses("work"));
+    f.delivery
+        .remember_home(&row, "/home/image-user".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        f.delivery.read_record(&row).await.unwrap().home.as_deref(),
+        Some(Path::new("/home/image-user"))
+    );
+}
+
+/// A real container row exercises the delivery record's environment guard
+/// even when Podman itself is absent.
+async fn container_row(f: &Fixture) -> HostRow {
     let place = f
         .store
         .list_hosts()
@@ -229,6 +244,10 @@ async fn container_connections_resolve_shared_recipe_selections_and_delivery_rec
         })
         .await
         .unwrap();
+    f.store
+        .set_podman_container_id(host, &"a".repeat(64))
+        .await
+        .unwrap();
     let row = f
         .store
         .list_hosts()
@@ -241,15 +260,7 @@ async fn container_connections_resolve_shared_recipe_selections_and_delivery_rec
         row.tensorlake.is_none() && row.podman.is_some(),
         "premise: this is a real decoded container binding"
     );
-    assert!(f.delivery.read_bindings(&row).await.unwrap().uses("work"));
-    f.delivery
-        .remember_home(&row, "/home/image-user".into())
-        .await
-        .unwrap();
-    assert_eq!(
-        f.delivery.read_record(&row).await.unwrap().home.as_deref(),
-        Some(Path::new("/home/image-user"))
-    );
+    row
 }
 
 /// The one stamped Codex cleanup must keep edits saved while it is running. Two competing saves exhaust the retry
@@ -351,6 +362,50 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// Exercise both routes through the same file assertions. The Podman
+    /// probe uses the launch tests' stand-in, and only our fake backend sees
+    /// the admitted paths, both under the fixture directory.
+    async fn environment(container: bool) -> Self {
+        let mut f = Self::new(true).await;
+        if container {
+            let row = container_row(&f).await;
+            let place = row.podman.as_ref().unwrap().place_host;
+            let commands = crate::environment::podman::failure_tests::Commands::new(
+                f.store.clone(),
+                place,
+                "fixture".into(),
+            );
+            f.delivery = CredentialDelivery::with_places(
+                f.store.clone(),
+                f.backend.clone(),
+                crate::environment::podman_probe::PodmanPlaces::with_commands(commands),
+            );
+            let state = f._root.path().join("container-state");
+            assert!(
+                f.store
+                    .admit_podman_install(
+                        crate::store::PodmanInstallGuard::of(&row).unwrap(),
+                        "/fixture/farhelm",
+                        state.to_str().unwrap(),
+                    )
+                    .await
+                    .unwrap()
+            );
+            f.row = f
+                .store
+                .list_hosts()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|candidate| candidate.id == row.id)
+                .unwrap();
+            assert_eq!(f.row.remote_state_dir.as_deref(), state.to_str());
+        }
+        f.github_credential().await;
+        f.select_codex(true, true).await;
+        f
+    }
+
     /// A durable stamp grants cleanup authority over the fixture's prior Codex write.
     async fn stamp_legacy_codex(&self) {
         let entry = self.delivery.entry(&self.row);
@@ -361,7 +416,7 @@ impl Fixture {
             credential: Some(self.stamp("work", 1).await),
         });
         self.delivery
-            .write_record(&self.row, &record, guard)
+            .write_record(&self.row, &record, guard.into())
             .await
             .unwrap();
     }
@@ -374,7 +429,7 @@ impl Fixture {
         record.claude = Some(EndpointStamp::Absent);
         record.claude_environment = None;
         self.delivery
-            .write_record(&self.row, &record, guard)
+            .write_record(&self.row, &record, guard.into())
             .await
             .unwrap();
         let settings = self.home.join(".claude");
@@ -1168,7 +1223,11 @@ async fn schema_109_clears_an_unrecorded_claude_login_once_lookup_recovers() {
     let after = f.operations();
     assert_eq!(
         &after[blocked.len()..],
-        ["create-directories", "wrote-agent-credentials"]
+        [
+            "create-directories",
+            "wrote-agent-credentials",
+            "sweep-agent-credentials-copies"
+        ]
     );
 
     let f = f.reopen().await;
@@ -1206,12 +1265,10 @@ async fn stamped_claude_cleanup_gates_only_its_launch_environment() {
         claude: Some(EndpointStamp::Absent),
         ..Record::default()
     };
-    drop(
-        f.delivery
-            .write_record(&f.row, &stamped, guard)
-            .await
-            .unwrap(),
-    );
+    f.delivery
+        .write_record(&f.row, &stamped, guard.into())
+        .await
+        .unwrap();
     let _lease = f.delivery.enter(&f.row);
     *f.backend.fail.lock().unwrap() = Some("write-legacy-claude-settings".into());
     f.backend.github_setup_fails.store(true, Ordering::SeqCst);
@@ -1340,7 +1397,7 @@ async fn codex_absent_stamp_preserves_later_user_settings() {
     let mut record = f.delivery.read_record(&f.row).await.unwrap();
     record.codex = Some(EndpointStamp::Absent);
     f.delivery
-        .write_record(&f.row, &record, guard)
+        .write_record(&f.row, &record, guard.into())
         .await
         .unwrap();
 
@@ -1602,7 +1659,11 @@ async fn a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot()
         "no completed endpoint delivery repeats: {retried:?}"
     );
     assert!(
-        retried.ends_with(&["write-unit".into(), "configure-github-helper".into()]),
+        retried.ends_with(&[
+            "write-unit".into(),
+            "sweep-github-token-copies".into(),
+            "configure-github-helper".into()
+        ]),
         "the token file is sent again, then the setup runs once: {retried:?}"
     );
     assert!(matches!(
@@ -2220,36 +2281,558 @@ async fn claude_lookup_failure_leaves_github_available_and_reports_a_setup_notic
     assert_eq!(after.codex_environment, before.codex_environment);
 }
 
-/// Why it matters: a GitHub save whose delivery never ran must not be reported
-/// as delivered just because the GitHub slot itself had nothing wrong with it.
-/// Specified: when installing the launch credentials file fails during a
-/// GitHub replacement's pass, the pass stops before the GitHub slot, the save
-/// reports that failure for the host, and the GitHub token file keeps its
-/// previous value.
+/// A broken launch file must not keep a withdrawn GitHub token in use. Its
+/// replacement succeeds and sticks on both kinds of environment, while the
+/// launch failure stays visible on the host alone.
 #[farhelm_testtrace::test]
-async fn a_github_save_reports_the_launch_credentials_failure_that_blocked_it() {
-    let f = Fixture::new(false).await;
-    f.github_credential().await;
-    f.select_github(Some("git-work")).await;
-    let _lease = f.connected().await;
-    let before = tokio::fs::read(f.github_path()).await.unwrap();
+async fn a_github_save_succeeds_despite_a_failed_launch_write() {
+    for container in [false, true] {
+        let f = Fixture::environment(container).await;
+        let _lease = f.connected().await;
+        assert_eq!(
+            std::fs::read_to_string(f.github_path()).unwrap(),
+            "fictional-github-first"
+        );
 
-    // A committed endpoint replacement this host has not received yet makes
-    // the next pass rewrite the launch credentials file before GitHub's turn.
+        // A committed endpoint replacement this host has not received yet makes
+        // the next pass rewrite the launch credentials file before GitHub's turn.
+        f.replace("work", SECOND).await;
+        *f.backend.fail.lock().unwrap() = Some("wrote-agent-credentials".into());
+        f.replace("git-work", "fictional-github-second").await;
+        let failures = f
+            .delivery
+            .push("git-work", past_the_ssh_budget(), &f.events)
+            .await;
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(
+            f.delivery.warning(f.row.id).as_deref(),
+            Some("could not install the managed launch credentials")
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.github_path()).unwrap(),
+            "fictional-github-second"
+        );
+        let record = f.delivery.read_record(&f.row).await.unwrap();
+        assert!(record.claude_environment.is_none());
+        assert!(matches!(
+            record.github,
+            Some(GithubStamp::Token { revision: 2, .. })
+        ));
+        assert!(f.claude().await.contains(FIRST));
+    }
+}
+
+/// Removing one agent replaces the shared file. A failed sweep must neither
+/// undo that removal nor leave a withdrawn GitHub token on the host. The next
+/// connection retries the launch file alone.
+#[farhelm_testtrace::test]
+async fn a_launch_copy_left_behind_does_not_prevent_github_removal() {
+    for container in [false, true] {
+        let f = Fixture::environment(container).await;
+        drop(f.connected().await);
+        assert!(f.snapshot().await.codex_endpoint.is_some() && f.github_path().is_file());
+        let copy = f.claude_path().with_file_name(format!(
+            ".agent-credentials.farhelm-tmp-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::copy(f.claude_path(), &copy).unwrap();
+        f.select_codex(false, false).await;
+        *f.backend.fail.lock().unwrap() = Some("sweep-agent-credentials-copies".into());
+        let lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        let warning = f.delivery.warning(f.row.id).unwrap();
+        assert!(
+            warning.contains("the new agent API credentials are in place, but Farhelm could not confirm that old temporary copies are gone")
+                && warning.contains("sweep-agent-credentials-copies"),
+            "{warning}"
+        );
+        let snapshot = f.snapshot().await;
+        assert_eq!(snapshot.env["ANTHROPIC_AUTH_TOKEN"], FIRST);
+        assert!(snapshot.codex_endpoint.is_none() && copy.is_file());
+        assert!(!f.github_path().exists());
+        let record = f.delivery.read_record(&f.row).await.unwrap();
+        assert_eq!(record.github, Some(GithubStamp::Absent));
+        assert!(record.claude_environment.is_none());
+        drop(lease);
+        *f.backend.fail.lock().unwrap() = None;
+        let before = f.operations().len();
+        drop(f.connected().await);
+        assert!(!copy.exists());
+        assert!(
+            !f.operations()[before..]
+                .iter()
+                .any(|op| op.contains("github"))
+        );
+    }
+}
+
+/// An old copy must not silently survive an install. Neither a first token
+/// nor a rotation should run gh while cleanup keeps failing. Once it works,
+/// the unknown token stamp requires one helper setup, then no more work.
+#[farhelm_testtrace::test]
+async fn github_setup_waits_for_copy_cleanup_on_install_and_rotation() {
+    for (container, rotation) in [(false, false), (false, true), (true, false), (true, true)] {
+        let f = Fixture::environment(container).await;
+        if rotation {
+            drop(f.connected().await);
+            assert_eq!(
+                std::fs::read_to_string(f.github_path()).unwrap(),
+                "fictional-github-first"
+            );
+        }
+        let before = f.operations().len();
+        let copy = f.github_path().with_file_name(format!(
+            ".github-token.farhelm-tmp-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, "fictional-interrupted").unwrap();
+        assert!(copy.is_file());
+        *f.backend.fail.lock().unwrap() = Some("sweep-github-token-copies".into());
+        let lease = f.delivery.enter(&f.row);
+        if !rotation {
+            f.delivery.connect(&f.row, &f.events).await;
+            assert_eq!(
+                std::fs::read_to_string(f.github_path()).unwrap(),
+                "fictional-github-first"
+            );
+            assert!(
+                f.delivery
+                    .warning(f.row.id)
+                    .unwrap()
+                    .contains("the new GitHub token is in place")
+            );
+        } else {
+            // Load the connection's selection before the catalog changes.
+            f.delivery.connect(&f.row, &f.events).await;
+            assert_eq!(f.delivery.warning(f.row.id), None);
+        }
+        f.replace("git-work", "fictional-github-next").await;
+        let failures = f
+            .delivery
+            .push("git-work", past_the_ssh_budget(), &f.events)
+            .await;
+        assert_eq!(failures.len(), 1);
+        let warning = f.delivery.warning(f.row.id).unwrap();
+        assert_eq!(failures[0].reason, warning);
+        assert!(
+            warning.contains("the new GitHub token is in place, but Farhelm could not confirm that old temporary copies are gone")
+                && warning.contains("sweep-github-token-copies"),
+            "{warning}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.github_path()).unwrap(),
+            "fictional-github-next"
+        );
+        drop(lease);
+        let lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        assert_eq!(f.delivery.warning(f.row.id), Some(warning));
+        assert!(copy.is_file());
+        let record = f.delivery.read_record(&f.row).await.unwrap();
+        assert!(record.github.is_none() && record.claude_environment.is_some());
+        let helpers = || {
+            f.operations()[before..]
+                .iter()
+                .filter(|op| *op == "configure-github-helper")
+                .count()
+        };
+        assert_eq!(helpers(), 0);
+        drop(lease);
+        *f.backend.fail.lock().unwrap() = None;
+        drop(f.connected().await);
+        assert!(!copy.exists());
+        assert_eq!(helpers(), 1);
+        let settled = f.operations();
+        drop(f.connected().await);
+        assert_eq!(f.operations(), settled);
+    }
+}
+
+/// A timeout after install must tell the user the new file is in place.
+/// Both providers leave the stamp unknown until reconnect removes the old
+/// copy, and GitHub setup must wait for that confirmation too.
+#[farhelm_testtrace::test]
+async fn a_stalled_copy_check_reports_the_confirmed_install() {
+    for container in [false, true] {
+        for github in [false, true] {
+            let f = Fixture::environment(container).await;
+            let lease = f.connected().await;
+            let (name, replacement, file, step, installed) = if github {
+                (
+                    "git-work",
+                    "fictional-github-next",
+                    f.github_path(),
+                    "sweep-github-token-copies",
+                    "the new GitHub token is in place",
+                )
+            } else {
+                (
+                    "work",
+                    SECOND,
+                    f.claude_path(),
+                    "sweep-agent-credentials-copies",
+                    "the new agent API credentials are in place",
+                )
+            };
+            let copy = file.with_file_name(format!(
+                ".{}.farhelm-tmp-{}",
+                file.file_name().unwrap().to_str().unwrap(),
+                uuid::Uuid::new_v4()
+            ));
+            std::fs::copy(&file, &copy).unwrap();
+            assert!(
+                !std::fs::read_to_string(&copy)
+                    .unwrap()
+                    .contains(replacement)
+            );
+            let before = f.operations().len();
+            f.replace(name, replacement).await;
+            *f.backend.stall.lock().unwrap() = Some(step);
+            // Use the normal save reply bound for launch. GitHub's deadline
+            // comes later, so wait for its own result in that case.
+            tokio::time::pause();
+            let reply_by = if github {
+                past_the_ssh_budget()
+            } else {
+                Instant::now() + crate::sessions::HOST_REPLY_BOUND
+            };
+            let failures = f.delivery.push(name, reply_by, &f.events).await;
+            tokio::time::resume();
+            assert_eq!(failures.len(), 1);
+            let expected = format!(
+                "{installed}, but Farhelm could not confirm that old temporary copies are gone — the cleanup timed out"
+            );
+            assert_eq!(failures[0].reason, expected);
+            assert_eq!(f.delivery.warning(f.row.id), Some(expected));
+            assert!(std::fs::read_to_string(file).unwrap().contains(replacement));
+            assert!(copy.is_file());
+            let record = f.delivery.read_record(&f.row).await.unwrap();
+            assert_eq!(record.github.is_none(), github);
+            assert_eq!(record.claude_environment.is_none(), !github);
+            let helpers = || {
+                f.operations()[before..]
+                    .iter()
+                    .filter(|op| *op == "configure-github-helper")
+                    .count()
+            };
+            assert_eq!(helpers(), 0);
+            drop(lease);
+            *f.backend.stall.lock().unwrap() = None;
+            drop(f.connected_without_warning().await);
+            assert!(!copy.exists());
+            assert_eq!(helpers(), usize::from(github));
+            let record = f.delivery.read_record(&f.row).await.unwrap();
+            assert!(record.github.is_some() && record.claude_environment.is_some());
+        }
+    }
+}
+
+/// Both errors matter to the host operator. Only GitHub's belongs to the
+/// GitHub save, even when the launch upload failed first.
+#[farhelm_testtrace::test]
+async fn host_details_keep_both_file_failures() {
+    for container in [false, true] {
+        let f = Fixture::environment(container).await;
+        let _lease = f.connected().await;
+        f.replace("work", SECOND).await;
+        f.replace("git-work", "fictional-github-next").await;
+        *f.backend.fail.lock().unwrap() = Some("create-directories".into());
+        let failures = f
+            .delivery
+            .push("git-work", past_the_ssh_budget(), &f.events)
+            .await;
+        assert_eq!(failures.len(), 1);
+        assert!(
+            failures[0]
+                .reason
+                .starts_with("could not prepare the folder for the GitHub token")
+        );
+        let warning = f.delivery.warning(f.row.id).unwrap();
+        assert!(
+            warning.starts_with("could not prepare the folder for launch credentials")
+                && warning.ends_with(&failures[0].reason),
+            "{warning}"
+        );
+        assert!(f.claude().await.contains(FIRST));
+        assert_eq!(
+            std::fs::read_to_string(f.github_path()).unwrap(),
+            "fictional-github-first"
+        );
+    }
+}
+
+/// When SQLite refuses both writes, the host warning must distinguish
+/// the two failures. The GitHub save gets only the GitHub reason.
+#[farhelm_testtrace::test]
+async fn storage_failures_name_each_file() {
+    let f = Fixture::environment(false).await;
+    let _lease = f.connected().await;
+    let before = f.operations();
     f.replace("work", SECOND).await;
-    *f.backend.fail.lock().unwrap() = Some("wrote-agent-credentials".into());
-    f.replace("git-work", "fictional-github-second").await;
+    f.replace("git-work", "fictional-github-next").await;
+    f.store.conn().call("refuse delivery stamps", |conn| {
+        conn.execute_batch("CREATE TEMP TRIGGER refuse_delivery BEFORE UPDATE OF tensorlake_credential_delivery ON hosts
+            BEGIN SELECT RAISE(ABORT, 'fixture refusal'); END;")?;
+        Ok(())
+    }).await.unwrap();
     let failures = f
         .delivery
         .push("git-work", past_the_ssh_budget(), &f.events)
         .await;
     assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].reason, GITHUB_STORAGE);
     assert_eq!(
-        failures[0].reason,
-        "could not install the managed launch credentials"
+        f.delivery.warning(f.row.id),
+        Some(format!("{LAUNCH_STORAGE}. {GITHUB_STORAGE}"))
     );
-    assert_eq!(tokio::fs::read(f.github_path()).await.unwrap(), before);
-    assert!(f.claude().await.contains(FIRST));
+    assert_eq!(f.operations(), before, "no send without a durable reset");
+}
+
+/// Waiting for another pass can use up the remote work budget. If we
+/// already know we won't send, keep the stamp that prevents a routine
+/// rotation from overwriting a Git helper the user configured since.
+#[farhelm_testtrace::test]
+async fn an_expired_github_slot_preserves_the_helper_stamp() {
+    let f = Fixture::environment(false).await;
+    let _lease = f.connected().await;
+    let stamp = f.delivery.read_record(&f.row).await.unwrap().github;
+    assert!(matches!(stamp, Some(GithubStamp::Token { .. })));
+    let before = f.operations();
+    f.replace("git-work", "fictional-github-next").await;
+    let entry = f.delivery.entry(&f.row);
+    let guard = entry.serial.clone().lock_owned().await;
+    let report = f
+        .delivery
+        .apply(
+            &f.row,
+            &entry,
+            f.delivery.read_bindings(&f.row).await,
+            None,
+            DeliveryPhase::Connected,
+            Instant::now() + f.delivery.budget / 40,
+            guard,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.message().as_deref(), Some(GITHUB_TIMEOUT));
+    assert_eq!(f.operations(), before);
+    assert_eq!(f.delivery.read_record(&f.row).await.unwrap().github, stamp);
+    f.delivery.connect(&f.row, &f.events).await;
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    assert_eq!(
+        std::fs::read_to_string(f.github_path()).unwrap(),
+        "fictional-github-next"
+    );
+    assert!(
+        !f.operations()[before.len()..]
+            .iter()
+            .any(|op| op == "configure-github-helper")
+    );
+}
+
+/// A stalled upload after a failed cleanup must preserve the reason the
+/// agent was withheld and leave time to replace the GitHub token.
+#[farhelm_testtrace::test]
+async fn a_stalled_launch_upload_leaves_time_for_github() {
+    for container in [false, true] {
+        let f = Fixture::environment(container).await;
+        let _lease = f.connected().await;
+        f.stamp_retired_claude().await;
+        f.replace("git-work", "fictional-github-next").await;
+        *f.backend.stall.lock().unwrap() = Some("wrote-agent-credentials");
+        let before = f.operations().len();
+        tokio::time::pause();
+        f.delivery.connect(&f.row, &f.events).await;
+        tokio::time::resume();
+        assert!(
+            f.operations()[before..]
+                .iter()
+                .any(|op| op == "wrote-agent-credentials")
+        );
+        let warning = f.delivery.warning(f.row.id).unwrap();
+        assert!(
+            warning.starts_with("Claude recipe credential cleanup is pending")
+                && warning.ends_with(LAUNCH_TIMEOUT),
+            "{warning}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.github_path()).unwrap(),
+            "fictional-github-next"
+        );
+        assert!(f.unknown_slots().await.0);
+    }
+}
+
+/// A settings read can use up launch's share before the upload even
+/// starts. Its warning still identifies the agent, and GitHub proceeds.
+#[farhelm_testtrace::test]
+async fn a_stalled_cleanup_keeps_its_agent_warning_and_skips_launch() {
+    for container in [false, true] {
+        let f = Fixture::environment(container).await;
+        let _lease = f.connected().await;
+        f.stamp_legacy_codex().await;
+        f.replace("work", SECOND).await;
+        f.replace("git-work", "fictional-github-next").await;
+        *f.backend.stall.lock().unwrap() = Some("read-agent-settings");
+        let before = f.operations().len();
+        tokio::time::pause();
+        f.delivery.connect(&f.row, &f.events).await;
+        tokio::time::resume();
+        let warning = f.delivery.warning(f.row.id).unwrap();
+        assert!(
+            warning.contains(
+                "Codex recipe credential cleanup is pending (clearing old settings timed out)"
+            ) && warning.ends_with(LAUNCH_TIMEOUT),
+            "{warning}"
+        );
+        assert!(
+            !f.operations()[before..]
+                .iter()
+                .any(|op| op == "wrote-agent-credentials")
+        );
+        assert!(f.claude().await.contains(FIRST));
+        assert_eq!(
+            std::fs::read_to_string(f.github_path()).unwrap(),
+            "fictional-github-next"
+        );
+    }
+}
+
+/// A timeout in the second upload must not erase the first upload's
+/// refusal or turn a delivered Claude replacement into a failed one.
+#[farhelm_testtrace::test]
+async fn a_stalled_github_upload_preserves_the_launch_result() {
+    for container in [false, true] {
+        for refused in [false, true] {
+            let f = Fixture::environment(container).await;
+            f.select_github(Some("git-work")).await;
+            let _lease = f.connected().await;
+            f.replace("work", SECOND).await;
+            f.replace("git-work", "fictional-github-next").await;
+            if refused {
+                *f.backend.fail.lock().unwrap() = Some("wrote-agent-credentials".into());
+            }
+            *f.backend.stall.lock().unwrap() = Some("write-unit");
+            let before = f.operations().len();
+            tokio::time::pause();
+            let failures = f
+                .delivery
+                .push("work", past_the_ssh_budget(), &f.events)
+                .await;
+            tokio::time::resume();
+            assert!(f.operations()[before..].iter().any(|op| op == "write-unit"));
+            let warning = f.delivery.warning(f.row.id).unwrap();
+            if refused {
+                assert_eq!(failures.len(), 1);
+                assert_eq!(
+                    failures[0].reason,
+                    "could not install the managed launch credentials"
+                );
+                assert_eq!(warning, format!("{}. {GITHUB_TIMEOUT}", failures[0].reason));
+            } else {
+                assert!(failures.is_empty(), "{failures:?}");
+                assert_eq!(warning, GITHUB_TIMEOUT);
+                assert!(f.claude().await.contains(SECOND));
+            }
+            let record = f.delivery.read_record(&f.row).await.unwrap();
+            assert_eq!(record.claude_environment.is_none(), refused);
+            assert!(record.github.is_none());
+        }
+    }
+}
+
+/// Codex can have legacy settings even after it was deselected. Its
+/// cleanup warning must not count against Claude's successful save.
+#[farhelm_testtrace::test]
+async fn a_claude_save_does_not_report_a_codex_cleanup_failure() {
+    let f = Fixture::new(false).await;
+    let _lease = f.connected().await;
+    f.stamp_legacy_codex().await;
+    f.replace("work", SECOND).await;
+    *f.backend.fail.lock().unwrap() = Some("read-agent-settings".into());
+    assert!(
+        f.delivery
+            .push("work", past_the_ssh_budget(), &f.events)
+            .await
+            .is_empty()
+    );
+    assert!(
+        f.delivery
+            .warning(f.row.id)
+            .unwrap()
+            .starts_with("Codex recipe credential cleanup is pending")
+    );
+    assert!(f.claude().await.contains(SECOND));
+}
+
+/// Reject every write carrying a Codex stamp. GitHub can then commit
+/// only if the failed launch write left that stamp out of the record.
+async fn refuse_codex_stamps(store: &HelmStore) {
+    store.conn().call("refuse Codex stamps", |conn| {
+        conn.execute_batch("CREATE TEMP TRIGGER refuse_codex BEFORE UPDATE OF tensorlake_credential_delivery ON hosts
+            WHEN json_extract(NEW.tensorlake_credential_delivery, '$.codex_environment') IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, 'fixture refusal'); END;")?;
+        Ok(())
+    }).await.unwrap();
+}
+
+/// The failed record write must keep the lock across the GitHub upload,
+/// but must not stop that upload or make Setup skip a never-sent file.
+#[farhelm_testtrace::test]
+async fn a_failed_launch_record_write_leaves_no_codex_stamp_after_github() {
+    for container in [false, true] {
+        let f = Fixture::environment(container).await;
+        assert_eq!(f.unknown_slots().await, (true, true));
+        refuse_codex_stamps(&f.store).await;
+        let entry = f.delivery.entry(&f.row);
+        *f.backend.on_operation.lock().unwrap() = Some((
+            "write-unit",
+            Box::new(move || {
+                assert!(
+                    entry.serial.try_lock().is_err(),
+                    "GitHub still owns the delivery lock"
+                );
+            }),
+        ));
+        let _lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        assert_eq!(
+            f.delivery.warning(f.row.id).as_deref(),
+            Some(LAUNCH_STORAGE)
+        );
+        assert!(!f.claude_path().exists());
+        assert!(f.backend.on_operation.lock().unwrap().is_none());
+        assert_eq!(
+            std::fs::read_to_string(f.github_path()).unwrap(),
+            "fictional-github-first"
+        );
+        assert_eq!(f.unknown_slots().await, (true, true));
+        assert!(matches!(
+            f.delivery.read_record(&f.row).await.unwrap().github,
+            Some(GithubStamp::Token { .. })
+        ));
+    }
+
+    let f = SshFixture::new().await;
+    f.choose(Some("https://first.example/v1"), true, true).await;
+    refuse_codex_stamps(&f.store).await;
+    let _lease = f.connect().await;
+    assert_eq!(
+        f.delivery.warning(f.row.id).as_deref(),
+        Some(LAUNCH_STORAGE)
+    );
+    assert_eq!(
+        f.supervisor.take(),
+        [(
+            CredentialFileSlot::GithubToken,
+            Some("fictional-github-first".into())
+        )]
+    );
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert!(record.claude_environment.is_none() && record.codex_environment.is_none());
+    assert!(matches!(record.github, Some(GithubStamp::Token { .. })));
 }
 
 /// Distinct URLs and names let the edit-timing test distinguish a binding
@@ -2825,6 +3408,7 @@ async fn codex_cleanup_failure_preserves_the_claude_slot() {
             "read-agent-settings",
             "create-directories",
             "wrote-agent-credentials",
+            "sweep-agent-credentials-copies",
         ]
     );
     assert_eq!(f.delivery.warning(f.row.id), None);
@@ -3051,7 +3635,7 @@ async fn a_cancelled_record_write_keeps_serialization_until_sqlite_finishes() {
         home: Some(f.home.clone()),
         ..Record::default()
     };
-    let mut write = Box::pin(f.delivery.write_record(&f.row, &wanted, guard));
+    let mut write = Box::pin(f.delivery.write_record(&f.row, &wanted, guard.into()));
     assert_pending(write.as_mut());
     drop(write);
     assert!(entry.serial.clone().try_lock_owned().is_err());
@@ -5019,7 +5603,7 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
     assert_eq!(f.push_host().await, Unconfirmed);
 }
 
-/// Why it matters: the helm gives up on a request at the pass deadline, but
+/// Why it matters: the helm gives up on a request at the slot deadline, but
 /// the supervisor may still apply it (R-4FXJF). Had the slot kept the stamp of
 /// what was there before, a save back to that value would compare equal and
 /// send nothing, and the host would keep launching with the abandoned
@@ -5027,8 +5611,8 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
 ///
 /// Specified: a host connected with Claude Code at the first URL has its
 /// launch credentials stamped. A save of a second URL is sent, applied and
-/// never answered; with the clock paused once the request is read, the pass
-/// runs out its command timeout, the host warns that delivery timed out, the
+/// never answered. With the clock paused once the request is read, the launch
+/// slot reaches its deadline, the host warns that delivery timed out, the
 /// launch credentials are unknown (Claude's stamp, which is enough for the
 /// file both agents share) and the other stamps are as they were. Saving the
 /// first URL again sends the launch credentials once more, and the file holds
@@ -5054,9 +5638,9 @@ async fn a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns() 
     f.supervisor.await_read(read_before + 1).await;
     // The request is applied and the pass now only waits for its answer,
     // with nothing on the blocking pool, so the paused clock can run
-    // straight on to the reply bound and then the pass deadline.
+    // straight on to the reply bound and then the launch deadline.
     tokio::time::pause();
-    f.await_warning(Some(TIMED_OUT)).await;
+    f.await_warning(Some(LAUNCH_TIMEOUT)).await;
     assert_eq!(push.await.unwrap(), Failed(still_delivering()));
     tokio::time::resume();
     assert_eq!(
@@ -5373,7 +5957,10 @@ async fn a_pass_with_no_route_leaves_an_earlier_warning_in_place() {
         .await;
     f.supervisor.answer(Answer::Refused);
     let lease = f.connect().await;
-    let failure = "could not install the managed launch credentials: \"fixture refusal\"";
+    let failure = concat!(
+        "could not install the managed launch credentials: \"fixture refusal\". ",
+        "could not remove the managed GitHub token: \"fixture refusal\""
+    );
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
     drop(lease);
     f.supervisor.take();
@@ -5680,6 +6267,199 @@ async fn a_replaced_answer_on_the_newest_lease_is_a_failed_push() {
             CredentialFileSlot::GithubToken
         ]
     );
+}
+
+/// A refusal over an ordinary host's supervisor link still leaves the
+/// connection usable. Verify removal of the old GitHub token on that same
+/// link, while the host settings save reports the failed launch upload.
+#[farhelm_testtrace::test]
+async fn a_refused_launch_does_not_prevent_github_removal_on_ssh() {
+    let f = SshFixture::new().await;
+    f.choose(None, false, true).await;
+    let _lease = f.connect().await;
+    assert!(f.supervisor.file(CredentialFileSlot::GithubToken).is_some());
+    f.supervisor.take();
+    f.save(Some("https://first.example/v1"), false, false).await;
+    f.supervisor.answer(Answer::Refused);
+    f.supervisor.hold(true);
+    let next = *f.supervisor.read.borrow() + 1;
+    let push = f.spawn_push_host().await;
+    f.supervisor.await_read(next).await;
+    f.supervisor.answer(Answer::Synced);
+    f.supervisor.hold(false);
+    assert_eq!(
+        push.await.unwrap(),
+        Failed("could not install the managed launch credentials: \"fixture refusal\"".into())
+    );
+    let sent = f.supervisor.take();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].0, CredentialFileSlot::AgentCredentials);
+    assert_eq!(sent[1], (CredentialFileSlot::GithubToken, None));
+    assert_eq!(f.supervisor.file(CredentialFileSlot::GithubToken), None);
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(record.github, Some(GithubStamp::Absent));
+    assert!(record.claude_environment.is_none());
+}
+
+/// An unanswered request still occupies the supervisor connection.
+/// The GitHub removal must use that same connection before the whole
+/// pass expires, without a reply to the launch request.
+#[farhelm_testtrace::test]
+async fn an_unanswered_launch_still_allows_github_removal_on_ssh() {
+    let f = SshFixture::new().await;
+    f.choose(None, false, true).await;
+    let _lease = f.connect().await;
+    assert!(f.supervisor.file(CredentialFileSlot::GithubToken).is_some());
+    f.supervisor.take();
+    f.save(Some("https://first.example/v1"), false, false).await;
+    f.supervisor.answer(Answer::Silent);
+    let next = *f.supervisor.read.borrow() + 1;
+    let push = f.delivery.push_host(
+        f.row.id,
+        f.delivery.read_bindings(&f.row).await.unwrap(),
+        past_the_ssh_budget(),
+        &f.events,
+    );
+    tokio::pin!(push);
+    tokio::select! {
+        _ = &mut push => panic!("save ended before the launch request"),
+        _ = f.supervisor.await_read(next) => {}
+    }
+    let sent = f.supervisor.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, CredentialFileSlot::AgentCredentials);
+    f.supervisor.answer(Answer::Synced);
+    // Cross launch's half of the budget only. Let SQLite commit the
+    // removal on a running clock before checking the published result.
+    tokio::time::pause();
+    tokio::time::advance(f.delivery.budget / 2).await;
+    tokio::time::resume();
+    assert_eq!(push.await, Failed(LAUNCH_TIMEOUT.into()));
+    assert_eq!(
+        f.delivery.warning(f.row.id).as_deref(),
+        Some(LAUNCH_TIMEOUT)
+    );
+    assert_eq!(
+        f.supervisor.take(),
+        [(CredentialFileSlot::GithubToken, None)]
+    );
+    assert_eq!(f.supervisor.file(CredentialFileSlot::GithubToken), None);
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(record.github, Some(GithubStamp::Absent));
+    assert!(record.claude_environment.is_none());
+}
+
+/// A newer supervisor connection can fence this one out between files.
+/// The host must warn about GitHub, but Claude's replacement already
+/// succeeded. An earlier launch refusal would still belong to that save.
+#[farhelm_testtrace::test]
+async fn a_github_replaced_answer_preserves_the_launch_result_on_ssh() {
+    for launch in [Answer::Synced, Answer::Refused] {
+        let f = SshFixture::new().await;
+        let _lease = f.connect().await;
+        f.supervisor.take();
+        f.save(Some("https://first.example/v1"), false, true).await;
+        f.supervisor.answer(launch);
+        f.supervisor.hold(true);
+        let next = *f.supervisor.read.borrow() + 1;
+        let push = f.delivery.push("work", past_the_ssh_budget(), &f.events);
+        tokio::pin!(push);
+        tokio::select! {
+            _ = &mut push => panic!("save ended before the launch reply"),
+            _ = f.supervisor.await_read(next) => {}
+        }
+        f.supervisor.answer(Answer::Replaced);
+        f.supervisor.hold(false);
+        let failures = push.await;
+        let sent = f.supervisor.take();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].0, CredentialFileSlot::AgentCredentials);
+        assert_eq!(sent[1].0, CredentialFileSlot::GithubToken);
+        let record = f.delivery.read_record(&f.row).await.unwrap();
+        assert!(record.github.is_none());
+        let warning = f.delivery.warning(f.row.id).unwrap();
+        let github = "could not install the GitHub token";
+        if matches!(launch, Answer::Synced) {
+            assert!(record.claude_environment.is_some());
+            assert_eq!(
+                f.supervisor.file(CredentialFileSlot::AgentCredentials),
+                sent[0].1
+            );
+            assert!(failures.is_empty(), "{failures:?}");
+            assert_eq!(warning, github);
+        } else {
+            assert!(record.claude_environment.is_none());
+            assert_eq!(failures.len(), 1);
+            assert_eq!(
+                failures[0].reason,
+                "could not install the managed launch credentials: \"fixture refusal\""
+            );
+            assert_eq!(warning, format!("{}. {github}", failures[0].reason));
+        }
+    }
+}
+
+/// A removed host is no longer a delivery target. Leave its lease live so
+/// only a guarded row check can prevent sending the GitHub token, even if
+/// its stamp was already unknown and the launch upload failed too.
+#[farhelm_testtrace::test]
+async fn a_host_removed_during_launch_gets_no_github_request() {
+    for answer in [Answer::Synced, Answer::Refused] {
+        let f = SshFixture::new().await;
+        f.choose(Some("https://first.example/v1"), false, true)
+            .await;
+        f.supervisor.answer(answer);
+        f.supervisor.hold(true);
+        let connect = f.connect();
+        tokio::pin!(connect);
+        tokio::select! {
+            _ = &mut connect => panic!("connection ended before the launch reply"),
+            _ = f.supervisor.await_read(1) => {}
+        }
+        assert_eq!(
+            f.supervisor.take()[0].0,
+            CredentialFileSlot::AgentCredentials
+        );
+        assert_eq!(f.delivery.read_record(&f.row).await.unwrap().github, None);
+        f.store.remove_ssh_host(f.row.id).await.unwrap();
+        assert!(f.delivery.read_record(&f.row).await.is_err());
+        f.supervisor.hold(false);
+        let _lease = connect.await;
+        assert!(f.supervisor.take().is_empty());
+        let warning = f.delivery.warning(f.row.id).unwrap();
+        match answer {
+            Answer::Synced => assert_eq!(warning, STORAGE),
+            Answer::Refused => assert!(warning.ends_with(GITHUB_STORAGE), "{warning}"),
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// A refusal of this connection ends both slots. A GitHub replacement
+/// must report why it never ran when there's no newer lease to deliver it.
+#[farhelm_testtrace::test]
+async fn a_github_save_reports_a_pass_stopped_by_replaced() {
+    let f = SshFixture::new().await;
+    let _lease = f.connect().await;
+    f.supervisor.take();
+    f.save(Some("https://first.example/v1"), false, true).await;
+    f.supervisor.answer(Answer::Replaced);
+    let failures = f
+        .delivery
+        .push("git-work", past_the_ssh_budget(), &f.events)
+        .await;
+    assert_eq!(failures.len(), 1);
+    assert_eq!(
+        failures[0].reason,
+        "could not install the managed launch credentials"
+    );
+    assert_eq!(
+        f.delivery.warning(f.row.id).as_deref(),
+        Some(failures[0].reason.as_str())
+    );
+    let sent = f.supervisor.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, CredentialFileSlot::AgentCredentials);
 }
 
 /// Why it matters: a Replaced answer can reach a pass while a newer lease of

@@ -423,6 +423,9 @@ mod tests {
         pub(super) entered: tokio::sync::Notify,
         pub(super) release: tokio::sync::Notify,
         pub(super) block_first: std::sync::atomic::AtomicBool,
+        /// Hold one named credential step until its deadline, independently
+        /// of a refusal at another step in the same pass.
+        pub(super) stall: Mutex<Option<&'static str>>,
         /// Pause discovery after the service's initial registry read. Shares
         /// the fixture's notifications with the existing action gate.
         block_probe: std::sync::atomic::AtomicBool,
@@ -529,6 +532,7 @@ mod tests {
                 entered: tokio::sync::Notify::new(),
                 release: tokio::sync::Notify::new(),
                 block_first: std::sync::atomic::AtomicBool::new(false),
+                stall: Mutex::new(None),
                 block_probe: std::sync::atomic::AtomicBool::new(false),
                 stateful: std::sync::atomic::AtomicBool::new(false),
                 github_setup_fails: std::sync::atomic::AtomicBool::new(false),
@@ -645,11 +649,15 @@ mod tests {
             directory: &Path,
             prefix: &str,
         ) -> Result<(), BackendFailure> {
-            self.record(if prefix.starts_with(".agent-credentials") {
+            let event = if prefix.starts_with(".agent-credentials") {
                 "sweep-agent-credentials-copies"
             } else {
                 "sweep-github-token-copies"
-            })?;
+            };
+            self.record(event)?;
+            if *self.stall.lock().unwrap() == Some(event) {
+                std::future::pending::<()>().await;
+            }
             // The fixture's own directory may not exist yet, as on a host
             // nothing was delivered to.
             if self.stateful.load(std::sync::atomic::Ordering::SeqCst)
@@ -724,6 +732,9 @@ mod tests {
                 "read-agent-settings"
             };
             self.record(event)?;
+            if *self.stall.lock().unwrap() == Some(event) {
+                std::future::pending::<()>().await;
+            }
             if !self.stateful.load(std::sync::atomic::Ordering::SeqCst) {
                 return Ok(None);
             }
@@ -886,6 +897,9 @@ mod tests {
                 "write-unit"
             };
             let outcome = self.record(event)?;
+            if *self.stall.lock().unwrap() == Some(event) {
+                std::future::pending::<()>().await;
+            }
             if self.stateful.load(std::sync::atomic::Ordering::SeqCst) {
                 if let Some(expected) = expected {
                     if expected.regular_only
@@ -17455,7 +17469,7 @@ if gate.exists():
                 failed
                     .expect_err("a copy is still there")
                     .rendered()
-                    .contains("removing the file on the host"),
+                    .contains("removing temporary copies on the host"),
                 "{mode:o}"
             );
             assert!(copies.iter().all(|copy| copy.exists()), "{mode:o}");

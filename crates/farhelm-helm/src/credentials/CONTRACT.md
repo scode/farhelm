@@ -90,8 +90,9 @@ R-..." adds only what this module does past that product rule.
   content); create returns the metadata directly.
 - R-Y6F9Q: One absolute timeout bounds all candidates, lock waits and remote operations (SSH commands or supervisor
   requests) of a replacement push, with four hosts processed concurrently.
-- R-T15QW: A save reports only failures affecting its selected slots, including an earlier failure that kept a slot from
-  running; a save for either entry of the combined launch file reports a failed launch lookup.
+- R-T15QW: A save reports only failures affecting its selected slots, plus a failure that ended the pass before a
+  selected slot could run; a launch failure alone is not a GitHub save's to report, or the other way round. A save for
+  either entry of the combined launch file reports a failed launch lookup or a failure to send that file.
 
 **Host credential saves**
 
@@ -147,8 +148,9 @@ R-..." adds only what this module does past that product rule.
 
 - R-NKVFJ: If either agent's launch-credential lookup fails, delivery leaves the combined file, both launch stamps and
   both legacy settings files alone, reports each failure by agent, and continues to GitHub.
-- R-RACCN: Host details report earlier launch-lookup and cleanup warnings alongside a failure that stops the GitHub
-  step.
+- R-RACCN: Host details report every warning and failure of a delivery pass together (first-run setup, launch lookup,
+  legacy cleanup, the launch file and GitHub), including a slot that runs out of time. A pass left to a newer connection
+  reports nothing (R-0FYHC), and one cut off while waiting for Farhelm's own lock or database reports only the timeout.
 - R-6X9Q3: Delivery warnings are ordered by attempt, so an older timeout never replaces a newer result.
 - R-B3HPR: Delivery warning changes invalidate the host feed and show in host details regardless of connection phase;
   they turn rail color amber unless a blocking (red) phase keeps its own, and appear in the attention list unless a row
@@ -160,8 +162,9 @@ R-..." adds only what this module does past that product rule.
 **GitHub**
 
 - R-GEKT5: On an environment host whose GitHub stamp is not a known token stamp when a token is delivered, delivery runs
-  `gh auth setup-git --force --hostname github.com`; a missing gh skips it and completes the slot, and a failure leaves
-  the slot unknown, so the next delivery sends or removes the token file again. Ordinary SSH hosts never run it.
+  `gh auth setup-git --force --hostname github.com` once the token file is in place and its old temporary copies are
+  gone; a missing gh skips it and completes the slot. A failure, including a copy that cannot be removed, leaves the
+  slot unknown, so the next delivery sends or removes the token file again. Ordinary SSH hosts never run it.
 - R-AE7P0: Selecting None for GitHub edits no Git configuration; there is no helper journal or credential cache.
 
 **Legacy settings cleanup**
@@ -170,9 +173,11 @@ R-..." adds only what this module does past that product rule.
   keys: for Claude any stamp other than Cleared counts, while for Codex only an Endpoint stamp counts and an Absent
   stamp leaves settings alone.
 - R-CN0ND: A host with no legacy stamp records Cleared directly, preserving its image settings.
-- R-5QXB1: A failed legacy cleanup keeps its stamp for retry and withholds that agent's entry, rewriting or removing the
-  launch credentials file even when its contents are unknown; the other agent and GitHub still proceed unless that write
-  fails. The warning names the agent even then, except that a pass that times out reports only the timeout.
+- R-5QXB1: A failed legacy cleanup, including one that runs out of time, keeps its stamp for retry and withholds that
+  agent's entry, rewriting or removing the launch credentials file even when its contents are unknown. If the launch
+  slot has no time left, the file waits for the next delivery. The other agent proceeds unless the file cannot be sent,
+  and GitHub proceeds either way unless the pass itself ended (R-0FYHC). The warning names the agent in each case,
+  except when the whole pass is cut off while waiting for Farhelm's own lock or database.
 - R-17FTZ: Before replacing agent settings the uploader compares the destination with what it read; on a mismatch it
   re-reads and merges once, then warns without recording delivery.
 - R-6ATJ8: A save that lands between the final comparison and the replacement can be overwritten (accepted).
@@ -319,12 +324,19 @@ review
 ### R-T15QW: What a save reports
 
 Beyond R-JGYNP (a failed credential lookup keeps the agents' last delivered credentials and warns per agent): a save for
-either entry in the combined file reports the failed launch lookup, because the replacement could not reach the host. A
-save reports only failures affecting its selected slots, including an earlier failure that kept a slot from running.
+either entry in the combined file reports the failed launch lookup, because the replacement could not reach the host.
+The same holds when the file itself could not be sent. A failed legacy cleanup is reported only for the agent it names
+(R-5QXB1). Otherwise a save reports only failures affecting its selected slots. A launch failure does not stop the
+GitHub slot (R-0FYHC), so a GitHub save reports one only when it ended the pass: an error before either slot, or a
+refusal because a newer connection has replaced this one.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_reports_the_launch_credentials_failure_that_blocked_it
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_succeeds_despite_a_failed_launch_write,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_reports_a_pass_stopped_by_replaced,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_replaced_answer_preserves_the_launch_result_on_ssh,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_github_upload_preserves_the_launch_result,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_claude_save_does_not_report_a_codex_cleanup_failure
 
 ### R-M6FBY: Saving a host's credentials
 
@@ -581,6 +593,9 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_
 ### R-RACCN: Host details keep earlier warnings
 
 enforced_by:
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::host_details_keep_both_file_failures,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::storage_failures_name_each_file,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_github_upload_preserves_the_launch_result,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_launch_write_keeps_the_cleanup_warning
@@ -614,15 +629,19 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend
 
 ### R-GEKT5: GitHub token delivery sets up gh
 
-The command is token-free. A missing gh completes the slot without a warning (R-3241S). The slot is unknown from before
-the token file is sent (R-0FYHC) until this step succeeds, so after a failure the next delivery sends the token file
-again, or removes it if no token is chosen by then. Whether the step runs is decided from the stamp as it was before the
-send, so it can run once more on a host that had completed it whenever that stamp was forgotten: after an interrupted
-delivery, a take-over, an adoption or a schema step (R-FZTH7). Endpoint stamps committed earlier stay successful. On an
-ordinary SSH host the GitHub slot installs or removes only the token file (R-2DMB9).
+The command is token-free. While an old temporary copy cannot be removed (R-42X20), the step is not reached, even though
+the new token is already installed, so a failing cleanup does not rerun it at every connection. A missing gh completes
+the slot without a warning (R-3241S). The slot is unknown from before the token file is sent (R-0FYHC) until this step
+succeeds, so after a failure the next delivery sends the token file again, or removes it if no token is chosen by then.
+Whether the step runs is decided from the stamp as it was before the send, so it can run once more on a host that had
+completed it whenever that stamp was forgotten: after an interrupted delivery, a failed cleanup of temporary copies, a
+take-over, an adoption or a schema step (R-FZTH7). Endpoint stamps committed earlier stay successful. On an ordinary SSH
+host the GitHub slot installs or removes only the token file (R-2DMB9).
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_setup_waits_for_copy_cleanup_on_install_and_rotation,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_expired_github_slot_preserves_the_helper_stamp,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::none_removes_a_token_whose_gh_setup_failed,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_delivery_replaces_on_push_and_removes_on_reconnect,
 review
@@ -662,6 +681,7 @@ uses the replaced name.
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_cleanup_failure_preserves_the_claude_slot,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_cleanup_keeps_its_agent_warning_and_skips_launch,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_claude_cleanup_still_removes_a_retired_launch_token,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_cleanups_after_a_take_over_still_remove_the_launch_file,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_launch_write_keeps_the_cleanup_warning

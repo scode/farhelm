@@ -491,6 +491,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   `interrupted-delivery-leaves-token-copy.md`. On the planning page of `removed-credentials-stay-removed` the maintainer
   also adopted "Check once for leftover credentials": after the update each sandbox and container is checked once
   (R-42X20, R-2DMB9), because the fix alone would only help from then on.
+- 2026-12-26 (R-42X20, R-E9X79, R-GS2BM): a problem with either file could leave a withdrawn credential in the other.
+  The maintainer authorized independent delivery and reporting and retry of temporary-copy cleanup on replacement in
+  `credential-delivery-follow-ups`. On a sandbox or container, a warning can mean the new file is in place but an older
+  copy remains. The save says so. Ordinary SSH supervisors give the same failure for both cases.
 - 2026-12-24 (R-QXX9C): the maintainer decided that the cleanup a take-over calls for is recorded before taking over
   ("Record that cleanup is due before taking over"), so that taking over the local host removes the other Farhelm's
   files even when this one restarts in between. This replaces retrying only while the helm keeps running. Source: triage
