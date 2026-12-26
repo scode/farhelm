@@ -229,10 +229,10 @@ fn existing_socket_dir_as(
 /// `socket` must be `<state dir>/agents/<name>`, the only place an agent
 /// host's socket is ever bound; any other path is refused, since no check of
 /// a state directory's `agents` vouches for it. Discovery checks `hosts`
-/// through [`existing_hosts_dir`], as does Delete before settling a terminal
-/// host by name (R-9K9QQ). An agent host is always looked up by name
-/// (a session row's address, a launch record), so each contact checks for
-/// itself.
+/// through [`existing_hosts_dir`], as do Delete and a tab's Close before
+/// settling a terminal host by name (R-9K9QQ). An agent host is always
+/// looked up by name (a session row's address, a launch record), so each
+/// contact checks for itself.
 ///
 /// A missing directory passes because nothing can listen in it: a connection
 /// then finds the socket gone, which is the truth. A refusal is not gone

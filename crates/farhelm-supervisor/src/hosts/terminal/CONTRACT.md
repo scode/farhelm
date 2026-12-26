@@ -2,7 +2,7 @@
 summary = "Each terminal host's supervisor-side runtime: snapshot restore before adoption, replay by delivered_end, checkpoints, input epochs, the unacked-input bound, reconnect limit, kill-root pinning, and how supervisor verbs probe a host."
 depends = ["crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store","crates/farhelm-terminal-emulator","crates/terminal-host"]
 implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","process-cleanup","session-view","sessions-delete","sessions-restart","session-creation","direct-agents"]
-implements_rules = ["R-9BG71","R-B6ZV0","R-H041Z","R-T1YQK"]
+implements_rules = ["R-9BG71","R-B6ZV0","R-H041Z","R-T1YQK","R-MSEN9"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/hosts/terminal.rs"
@@ -92,11 +92,11 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
   reads size, completed resize request and size change count together. Both counters start over on re-adoption. The
   host's size at adoption is available before replay finishes. The shared notifier wakes the reap pass so exits are
   recorded promptly.
-- R-KQHJK: Stop, Restart, Delete and the rollback of a create or a Restart whose host started take their kill root from
-  the host's child (a terminal host's, or a directly integrated agent's agent host's) as pinned at adoption or over a
-  recorded host's verified connection, re-checked against the process table, also when only that child still runs; a
-  host never read to pin it gives no root (R-JTD92). See the detail on an unread child for when a failed create signals
-  a verified agent host and when a failed Restart leaves it running or cannot confirm cleanup.
+- R-KQHJK: Stop, tab Close, Restart, Delete and the rollback of a create or a Restart whose host started take their kill
+  root from the host's child (a terminal host's, or a directly integrated agent's agent host's) as pinned at adoption or
+  over a recorded host's verified connection, re-checked against the process table, also when only that child still
+  runs; a host never read to pin it gives no root (R-JTD92). See the detail on an unread child for when a failed create
+  signals a verified agent host and when a failed Restart leaves it running or cannot confirm cleanup.
 - R-EXVER: The host carries no session marker and is outside the launch's scope, so Stop leaves the host running and
   showing the final screen.
 - R-2SM19: A launch that never started is classified, and quoted from the emulator's screen (a directly integrated
@@ -303,7 +303,8 @@ host becomes unreadable between checking liveness and taking the kill root. A gu
 tabs (for an ended agent or a matched failed run) makes an exception for a verified unreadable tab host. It ends the
 process the handle kept from adoption, whether the tab became unreadable before the first check or between the two. For
 a tab no runtime holds, as after a supervisor restart, it ends the verified process at the socket in the tab's launch
-record (R-9BG71, R-JTD92).
+record (R-9BG71, R-JTD92). A user's Close and Stop's tab close likewise end a verified unreadable tab host (R-KW9AD).
+The automatic reap does so only to retry a close that failed (R-P4JPM).
 
 An unconditional Delete may end an unreadable terminal host, or a recorded agent host that does not answer usefully,
 under R-JTD92. A direct agent host with a foreign or unreadable tag stays untouched. Every Delete refuses before
@@ -334,7 +335,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_ende
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::guarded_delete_refuses_a_tab_lost_before_taking_its_root,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_covered_delete_goes_on_over_a_tab_that_stopped_answering,
-test:crates/farhelm/tests/e2e/host_tabs.rs::an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered,
+test:crates/farhelm/tests/e2e/host_tabs.rs::closing_a_frozen_tab_spares_the_agent_and_its_sibling,
+test:crates/farhelm/tests/e2e/host_tabs.rs::stop_ends_a_frozen_tab,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_ends_verified_frozen_tabs,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
@@ -363,11 +366,18 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::reattaching_during_replay_
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_ticker_records_a_host_agents_exit_on_its_announcement,
 review
 
-### R-KQHJK: Kill roots for Stop, Restart and Delete
+### R-KQHJK: Kill roots for Stop, tab Close, Restart and Delete
 
 Stop, Restart and Delete take the root of their process sweep from the host's child as pinned at adoption (pid plus
 start identity), re-checked against the process table, also when they find no live agent but that pinned child still
 runs: the case of a host killed outright whose child ignored the hangup (`HostTerminal::leftover_child_root`).
+
+A user's Close and Stop's tab close likewise root the sweep at the child pinned at adoption, even when the tab stopped
+answering. A retry of that close takes no root because the first attempt already swept from the child or found the shell
+exited. For a startup placeholder whose host answers with the tab's tag, pin the running child over that checked
+connection. A child that runs but cannot be pinned refuses the close. A placeholder whose host is gone or does not
+answer usefully gives no root unless its handle kept the child an earlier runtime pinned, in which case the close uses
+that child even on a retry.
 
 A directly integrated agent's agent host is held to the same rule. Its runtime pins the host's child at every adoption,
 reading the process between two `Info`s that both say it runs, before it reports itself connected; a child the host says
@@ -414,6 +424,9 @@ foreground tree (`CONTRACT/process-cleanup.md`, R-VWAAM, R-SB991).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_new_host_that_goes_silent_after_naming_a_running_child_leaves_it_unread,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_an_unreadable_tab_sweeps_the_pinned_child_and_spares_a_replacement,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_requires_a_pinned_child,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_placeholder_uses_the_child_and_scope_it_kept,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_reaps_the_agent_its_host_pinned_and_leaves_no_session,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_that_fails_before_its_agent_host_is_adopted_still_finds_the_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_rollback_ends_an_agent_host_whose_child_it_cannot_read,

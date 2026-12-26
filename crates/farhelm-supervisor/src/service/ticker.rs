@@ -2792,16 +2792,21 @@ mod tests {
             .outcome
     }
 
-    /// A tab whose host has already ended (a handle with no adopted
-    /// process), which the reap closes by removing what is left of it: no
-    /// peer whose lifetime could obscure the admission boundary these tests
-    /// are about.
+    /// An adopted tab whose host has ended. The test process with a
+    /// different start token gives the reap a verifiably dead identity.
+    /// Without one, Close would need a launch record and these admission
+    /// tests would depend on settling a real host.
     fn exited_tab(socket: &std::path::Path) -> super::super::core::HostTab {
+        let mut ended =
+            crate::hosts::HostProcess::current(std::process::id()).expect("this process");
+        ended.start ^= 1;
+        let old = crate::hosts::HostTerminal::gone_for_test(ended);
         super::super::core::HostTab {
             tab_id: uuid::Uuid::new_v4().to_string(),
             created_ns: 1,
             scoped: false,
-            host: crate::hosts::HostTerminal::gone(socket, None),
+            host: crate::hosts::HostTerminal::gone(socket, Some(&old)),
+            shell_reaped: false,
             end_failed: false,
             host_ended: false,
             failed_ends: 0,

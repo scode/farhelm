@@ -1940,7 +1940,11 @@ impl HostTerminal {
         let reconnected = Arc::new(AtomicU64::new(0));
         let encodes = Encodes::new();
 
+        let tag = HostTag::decode(&info.tag).ok();
         let mut runtime = Runtime {
+            tab_tag: tag
+                .clone()
+                .filter(|tag| matches!(tag.role, super::HostRole::Tab { .. })),
             socket: socket.to_path_buf(),
             deadlines: options.deadlines,
             clock: options.clock,
@@ -2013,7 +2017,7 @@ impl HostTerminal {
                 adopted: peer,
                 adopted_size: Some(info.size),
                 placeholder: false,
-                tag: HostTag::decode(&info.tag).ok(),
+                tag,
             }),
         })
     }
@@ -2095,7 +2099,19 @@ impl HostTerminal {
     /// from its launch record.
     #[cfg(test)]
     pub(crate) fn unnamed_for_test(reason: Unavailability) -> HostTerminal {
-        let mut host = Self::fixed_for_test(Liveness::Unavailable { reason, peer: None });
+        Self::unnamed_at_for_test(Path::new("/nonexistent/fixed-test-host"), reason)
+    }
+
+    /// Keep the socket reachable after the runtime ends so a test can
+    /// detect an attempt to shut down a replacement there.
+    #[cfg(test)]
+    pub(crate) fn unnamed_at_for_test(socket: &Path, reason: Unavailability) -> HostTerminal {
+        let mut host = Self::ended(
+            socket,
+            Liveness::Unavailable { reason, peer: None },
+            None,
+            None,
+        );
         Arc::get_mut(&mut host.inner)
             .expect("nothing else holds a new handle")
             .placeholder = false;
@@ -3110,6 +3126,9 @@ struct Runtime {
     size_requested: Option<ResizeRequest>,
     /// The host's process, from the latest connection.
     peer: Option<HostProcess>,
+    /// The tab we adopted. Either connection can lack a peer identity,
+    /// so a new connection must still identify this tab (R-W9XEF).
+    tab_tag: Option<HostTag>,
     /// The position processed (also in the status, for readers).
     position: Position,
     /// Whether the emulator holds the host's state yet: false until the
@@ -4407,8 +4426,8 @@ impl Runtime {
                     return None;
                 }
             };
-            match self.adopted_peer(conn.peer()) {
-                Ok(peer) => self.peer = peer,
+            let peer = match self.adopted_peer(conn.peer()) {
+                Ok(peer) => peer,
                 Err(adopted) => {
                     self.set_liveness(Liveness::Unavailable {
                         reason: Unavailability::Replaced,
@@ -4416,8 +4435,30 @@ impl Runtime {
                     });
                     return None;
                 }
+            };
+            let (child, info) = match pin_child(&mut conn).await {
+                Ok(pair) => pair,
+                Err(failure) => {
+                    if self.tab_tag.is_none() {
+                        self.peer = peer;
+                    }
+                    error = failure;
+                    continue;
+                }
+            };
+            if self
+                .tab_tag
+                .as_ref()
+                .is_some_and(|tag| HostTag::decode(&info.tag).as_ref().ok() != Some(tag))
+            {
+                self.set_liveness(Liveness::Unavailable {
+                    reason: Unavailability::Replaced,
+                    peer: self.peer,
+                });
+                return None;
             }
-            match self.resume(&mut conn).await {
+            self.peer = peer;
+            match self.resume(&mut conn, child, info).await {
                 Ok(()) => {
                     self.reconnected.fetch_add(1, Ordering::SeqCst);
                     return Some(conn);
@@ -4433,8 +4474,12 @@ impl Runtime {
     /// `size_wanted`; one sent on the old connection goes again when the
     /// host reports another size, since the old connection may have ended
     /// before the host acted on it.
-    async fn resume(&mut self, conn: &mut HostConnection) -> Result<(), ClientError> {
-        let (child, info) = pin_child(conn).await?;
+    async fn resume(
+        &mut self,
+        conn: &mut HostConnection,
+        child: Child,
+        info: Info,
+    ) -> Result<(), ClientError> {
         match child {
             // Only the root is withdrawn: the exit itself is the stream's
             // exit record's to announce, after the output it follows.
@@ -4597,14 +4642,25 @@ impl Runtime {
                 }
                 (false, wait_for_end(&self.socket, *peer, limit).await)
             }
-            Ok(conn) => {
-                match self.adopted_peer(conn.peer()) {
-                    Ok(found) => *peer = found,
+            Ok(mut conn) => {
+                // A different process proves replacement even when it
+                // won't answer Info. Keep the adopted identity (R-NJAEC).
+                let found = match self.adopted_peer(conn.peer()) {
+                    Ok(found) => found,
                     Err(adopted) => {
                         self.replaced(peer, adopted);
                         return (false, wait_for_end(&self.socket, *peer, limit).await);
                     }
+                };
+                // This connection bypasses normal stream resumption.
+                // Check the tag here too, before trusting a new peer
+                // or sending Shutdown to it (R-W9XEF).
+                if let Some(tag) = &self.tab_tag
+                    && !matches!(conn.info().await, Ok(info) if HostTag::decode(&info.tag).as_ref().ok() == Some(tag))
+                {
+                    return (false, false);
                 }
+                *peer = found;
                 let goodbye = match conn.shutdown().await {
                     Ok(outcome) => outcome.goodbye,
                     Err(error) => {

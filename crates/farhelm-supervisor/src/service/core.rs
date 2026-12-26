@@ -24,6 +24,7 @@ mod vendor;
 
 /// Starting a create's agent in a terminal host (see its own docs).
 mod host_launch;
+pub(super) use host_launch::LaunchHostRecord;
 pub(crate) use host_launch::{AtRecordedSocket, host_child_env, read_launch_record};
 pub use host_launch::{DEFAULT_SESSION_PATH, SESSION_START_PATH_ENV};
 use host_launch::{HostLeft, HostSpawnFailure, SpawnedInHost};
@@ -37,6 +38,7 @@ use host_handover::{GoneHosts, HostDiscovery, RowHost};
 /// Terminal tabs that run in terminal hosts: opening, closing and reaping
 /// them, and finding them again after a restart (see its own docs).
 mod host_tabs;
+pub(super) use host_tabs::names_tab;
 pub(crate) use host_tabs::{
     HostTab, HostTabs, find_host_tab, host_tab_cell, host_tabs_of, listed_host_tabs,
     reap_due_host_tabs,
@@ -1254,11 +1256,10 @@ pub type TabOpenFault = Arc<dyn Fn(TabOpenStage) -> anyhow::Result<()> + Send + 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabCloseSweep {
     /// The sweep before the tab's host is ended, rooted at the shell while
-    /// it runs (or by marker and scope alone when the close finishes an
-    /// earlier one that could not confirm its host ended).
+    /// it runs and a trusted root is available.
     BeforeEnd,
-    /// The sweep after the host is ended, by marker and scope alone, for
-    /// what outlived the hangup.
+    /// The sweep for what outlived the hangup. The only sweep for a
+    /// placeholder whose host was already gone (R-7KBNE).
     AfterEnd,
 }
 
@@ -15453,7 +15454,26 @@ impl Supervisor {
     /// leave any open. Unreadable host tabs count as open; uncertainty
     /// cannot authorize their cleanup.
     pub(crate) fn has_open_tabs_for_stop(&self, entry: &SessionEntry) -> bool {
-        !host_tabs::listed_host_tabs(&entry.session.host_tabs, false).is_empty()
+        // A missing socket can hide a live shell until the reap checks
+        // its record. Stop includes hidden tabs, so an empty strip alone
+        // can't authorize it (R-JGQCF). A verified shell exit does, even
+        // while a failed sweep keeps the hidden tab for the reap; the check
+        // that finds the shell alive after all clears the mark.
+        host_tabs::host_tabs_of(&entry.session.host_tabs)
+            .iter()
+            .any(|tab| {
+                !tab.host_ended
+                    && !tab.shell_reaped
+                    && match tab.host.liveness() {
+                        crate::hosts::Liveness::Exited { .. } => false,
+                        crate::hosts::Liveness::Gone => tab
+                            .host
+                            .adopted_process()
+                            .is_none_or(|host| host.is_running().unwrap_or(true)),
+                        crate::hosts::Liveness::Running { .. }
+                        | crate::hosts::Liveness::Unavailable { .. } => true,
+                    }
+            })
     }
 
     /// [`Self::session_tabs`] with exited tabs INCLUDED — the teardown
@@ -16228,16 +16248,15 @@ impl Supervisor {
     /// retain the portable sweep keyed on that tab's marker.
     ///
     /// Shared by a tab's close and by the failed-open unwind so both reap
-    /// identically. The shell's own process is looked up here rather than
-    /// passed in, and the answers are NOT the same: a live child is the PPID
-    /// closure's root, a dead or ended one means there is no root to walk
-    /// from, and a probe that FAILED propagates — falling back to the marker
-    /// scan there would let a close report success having quietly swept less
-    /// than it claims.
+    /// identically. A failed check propagates. Falling back to a marker
+    /// scan would let a close report success having quietly swept less
+    /// than it claims. A close that already pinned a child over a checked
+    /// connection goes straight to [`Self::reap_tab_processes`].
     ///
-    /// `anchor` says whether to look the process up at all: a caller that
-    /// has already ended the tab's host has no live root left to find
-    /// (`MarkerOnly`).
+    /// An explicit close can outlive the connection to the tab. In that
+    /// case the child's pinned identity still gives us a root even when
+    /// the host has gone away (`PinnedChild`, R-KQHJK). A second pass
+    /// after hanging up the pty only looks for survivors (`MarkerOnly`).
     ///
     /// The scope unit's NAME is derived (see `scope::tab_unit_name`); whether
     /// the tab has one is `scoped`, the answer its host's tag records. A
@@ -16267,6 +16286,7 @@ impl Supervisor {
                 TerminalProbe::Running(pid) => terminal.sweep_root(pid)?,
                 TerminalProbe::Dead | TerminalProbe::Gone => None,
             },
+            TabReapAnchor::PinnedChild => terminal.leftover_child_root()?,
             TabReapAnchor::MarkerOnly => None,
         };
         self.reap_tab_processes(session_id, tab_id, scoped, root_identity)

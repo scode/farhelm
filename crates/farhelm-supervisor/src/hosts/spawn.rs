@@ -471,6 +471,24 @@ pub fn start_host(
     )
 }
 
+/// A real terminal host carrying a tag this build cannot decode. The
+/// caller still needs the usual first stage to write the launch record.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn start_with_unreadable_tag(
+    state_dir: &Path,
+    name: HostName,
+    child: ChildSpec,
+) -> Result<StartingHost, SpawnError> {
+    start_host_within(
+        &super::test_program::unit_test_host_program(),
+        state_dir,
+        name,
+        Flavor::Terminal,
+        encode_child(child, b"FHTG\xff\xff".to_vec()),
+        Deadlines::default(),
+    )
+}
+
 /// The shared first-stage start: [`start_host`] or [`start_agent_host`]
 /// with the kind of host, the encoded child spec and the deadlines given.
 fn start_host_within(

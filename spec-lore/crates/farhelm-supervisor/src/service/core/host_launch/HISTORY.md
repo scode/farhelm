@@ -45,6 +45,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   undelivered list for Restart. Losing the transcript with the host no longer costs the user the text of prompts the
   agent might never have read. Source: the maintainer's recall decision in plan `keep-typed-messages`.
 
+- 2026-12-26 (R-KW9AD, R-W9XEF): the maintainer confirmed that Close and Stop can end a frozen tab by its adopted
+  process or by its launch record and verified socket peer. A readable tag must name the exact tab because the
+  confirmation authorizes no other terminal, even in the same session. See the planning answers for
+  `close-and-delete-frozen-shell-tabs`.
+- 2026-12-26 (R-7KBNE, R-P4JPM, R-7FHN1): the same plan keeps automatic cleanup out of an unreadable tab unless a close
+  marked it for retry. A placeholder never reports a shell exit. Once its host is confirmed gone, a failed sweep must
+  therefore mark it for retry even when the close found it gone in the first place. The retry then sweeps only.
+
 ## Earlier behavior
 
 - undated (R-C1KZ2, R-0QARV, R-DJRXS): until 2026-11 a host's child got `TERM_PROGRAM=tmux`, the private tmux server's

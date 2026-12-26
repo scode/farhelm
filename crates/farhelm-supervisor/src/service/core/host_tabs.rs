@@ -28,7 +28,7 @@
 //! record"), before its first stage is given the spec, under the supervisor's
 //! `host_scan` fence as an agent start holds it; the record is removed only
 //! once its host is confirmed ended. It is not a registry of tabs: it is how
-//! Delete finds a tab host no runtime holds, and how a restarted supervisor
+//! Close and Delete find a tab host no runtime holds, and how a restarted supervisor
 //! knows which socket to ask, cross-checked against the host's tag.
 //!
 //! ## Opening
@@ -50,26 +50,25 @@
 //!
 //! ## Closing and reaping
 //!
-//! [`Supervisor::close_host_tab_under_claim`] closes one: a tab is never the
-//! agent (the cell holds only hosts tagged as
-//! tabs, and the agent's own runtime is checked against it), an automatic
-//! close goes ahead only while the runtime says the child exited, the
-//! scope comes from the tag, the sweep is rooted at the child only while it
-//! still runs (`HostTerminal::sweep_root`), and then the host is ended and its
-//! record removed. A runtime that judged its host gone (from the socket
-//! alone) has the process it adopted confirmed gone before the tab is
-//! forgotten. A close that cannot confirm the end, or whose sweep after the
-//! end cannot confirm what outlived the hangup reaped, keeps the tab and its
-//! record and marks it ([`HostTab::end_failed`]), and the reap closes it
-//! again, since its stopped runtime will announce nothing: a second after
-//! the failure, then doubling to at most a minute between tries, a retry
-//! whose own sweep fails moving the next try on as well. The reap's first
-//! close of a tab whose shell exited is marked the same way when its sweep
-//! before the end fails; a user's close of a live tab is not, so a failed
-//! Close does not hand a tab whose shell still runs to the reap. The mark lives in
-//! memory only: a supervisor restarted before a retry succeeds leaves the
-//! rest to the session's Delete (R-BV9CM). The
-//! automatic reap is driven by the host's exit event:
+//! [`Supervisor::close_host_tab_under_claim`] closes the named tab only.
+//! An adopted tab can be closed even when its host is frozen if the
+//! handle knows which process it adopted. The child it pinned still
+//! gives the sweep a root while that child runs. For a
+//! startup placeholder, Close settles the launch record again. It checks
+//! any readable tag against both ids and uses that connection to pin
+//! the child and shut the host down. Without a readable answer it can
+//! only end a verified process at the recorded socket (R-KW9AD, R-W9XEF).
+//!
+//! Sweep first, then detach the viewer and end the host. A final sweep
+//! catches what outlived the hangup. For a host found gone that's the
+//! only sweep. The tab and record stay until both the host's end and
+//! cleanup are confirmed. An unconfirmed end or a failed final sweep
+//! marks the tab for the reap ([`HostTab::end_failed`]). A failed first
+//! sweep of a live tab doesn't give the reap permission to close it.
+//! A restart loses that retry state. A tab found again can be closed
+//! again, and Delete can still clean up the session (R-BV9CM).
+//!
+//! The automatic reap is driven by the host's exit event:
 //! the runtime announces it on the supervisor's liveness notifier, which
 //! wakes the ticker's reap pass, so an exited tab disappears without a poll
 //! (`ticker::reap_dead_host_tabs`).
@@ -80,8 +79,8 @@
 //! attribution: for every session the store holds, each of its tab records
 //! names a socket, and a live host there whose tag names that session and
 //! tab is adopted as recovered. What cannot be used is kept as a placeholder
-//! that lists the tab and refuses its verbs (the agent hosts' rules,
-//! `host_handover`), and what is gone is dropped, but only once its record
+//! that lists the tab but cannot drive it. Close can still verify it
+//! from the record (R-KW9AD). A gone host is dropped only once its record
 //! is settled by the rules a retried create uses: a start its supervisor
 //! did not finish may still bring its host up, during the scan or after it,
 //! and that host is adopted rather than left running unseen. The settles
@@ -99,9 +98,9 @@
 //! "Adopting again"). The retry looks only at its socket, keeps the tab's
 //! id, and preserves a known creation stamp and scope across outcomes. A
 //! startup placeholder learns those from a readable tag. A host found gone
-//! stays as a finished tab for the ordinary reap, which confirms its adopted
-//! process ended and removes the record; a tab whose close already failed
-//! belongs to that reap alone and is never re-adopted.
+//! stays as a finished tab for the ordinary reap, which checks the adopted
+//! process or settles the record before removing it. A tab marked for
+//! retry by a failed close is never re-adopted.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -122,11 +121,13 @@ use super::{
     KeyedGuard, RequestError, SessionEntry, Supervisor, TabCloseSweep, TabOpenStage, TabReapAnchor,
     error_kind, truncate_for_error,
 };
+use crate::hosts::terminal::{Child, pin_child};
 use crate::hosts::{
     AdoptError, Adoption, ChildSpec, DEFAULT_JOURNAL_CAP, HostEvidence, HostRegistry, HostRole,
     HostTag, HostTerminal, HostTerminalOptions, LiveHost, Liveness, NamedHost, ScanOptions,
     SpawnError, Unavailability,
 };
+use crate::service::session_hosts::{RecordFor, RecordedHost};
 use crate::service::sweep::Reaped;
 use crate::service::terminals::{TAB_LAUNCH_SETTLE, TAB_LAUNCH_SETTLE_STEP};
 use crate::terminal_process::TerminalProbe;
@@ -152,26 +153,17 @@ pub(crate) struct HostTab {
     /// restarted supervisor could not use (`HostTerminal::unavailable`),
     /// or a gone-reading handle waiting for the reap to close the tab.
     pub(crate) host: HostTerminal,
-    /// Whether a close of this tab could not confirm its host ended, or
-    /// ended it but could not confirm the sweep after the end reaped what
-    /// outlived the hangup. Either way the tab and its record are kept. A
-    /// close whose end failed has stopped the runtime (`Supervisor::end_launch_host` aborts
-    /// it so that it cannot take the host back), whose status then stays
-    /// what it last was, possibly "running" for good: nothing would ever
-    /// announce the host's end. So the reap closes such a tab again
-    /// ([`Self::reap_due`]), which ends the host by the process its runtime
-    /// adopted, until a close confirms the end; but no sooner than
-    /// [`Self::retry_at`], since an end that keeps failing (a host that
-    /// survives SIGKILL, a process table that cannot be read) would
-    /// otherwise hold the session's lifecycle claim and a reap permit on
-    /// every pass. A retry whose own sweep fails moves that time on too.
-    /// The reap's first close of a tab whose shell exited marks it as well
-    /// when its sweep before the end fails, for the same reason; its retries
-    /// then sweep by marker and scope only, which loses nothing, since a
-    /// finished tab's runtime offers no live child to root at, so its own
-    /// sweep took no root either. A user's close of a live tab whose first
-    /// sweep fails stays unmarked, so a failed Close does not hand a tab
-    /// whose shell still runs to the reap.
+    /// A checked placeholder reported a reaped shell. Hide it at once,
+    /// but keep checking before cleanup. Its host can still be serving
+    /// the final screen and no runtime processed an exit (R-YDVED).
+    pub(crate) shell_reaped: bool,
+    /// A close the reap may finish even without an exit notification.
+    /// Ending the host can stop the runtime before it reports an exit,
+    /// and a startup placeholder has no runtime to report one. The mark
+    /// covers an unconfirmed end, a failed final sweep, and a failed
+    /// first sweep of a tab the reap already knows finished. Never set
+    /// it for a user's failed first sweep while the shell may still
+    /// run (R-W9PAV).
     pub(crate) end_failed: bool,
     /// Whether a close of this tab confirmed its host ended, whatever the
     /// runtime's status says. A close that ends the host by its `Shutdown`
@@ -186,13 +178,14 @@ pub(crate) struct HostTab {
     /// does not come back. Kept in memory only, like the rest of a failed
     /// close's state (R-BV9CM).
     pub(crate) host_ended: bool,
-    /// How many closes of this tab could not confirm its host ended or a
-    /// sweep reaped, counting retries.
+    /// Failed close attempts, including automatic checks that could
+    /// not confirm a missing socket really meant the host was gone.
     pub(crate) failed_ends: u32,
-    /// When the reap may close this tab again after a failed close: one
+    /// When the reap may check this tab again after a failed close: one
     /// second after the first failure, doubling with each further one, at
     /// most a minute apart ([`retry_delay`]), as re-adoption backs off.
-    /// `None` until a close fails.
+    /// Without `end_failed`, a deadline asks only for a fresh liveness
+    /// check. A placeholder has no runtime to announce its shell's exit.
     pub(crate) retry_at: Option<tokio::time::Instant>,
 }
 
@@ -204,16 +197,16 @@ impl HostTab {
         }
     }
 
-    /// Whether the tab is over: its shell exited (its runtime processed the
-    /// host's exit record, so the final screen is in), or its host ended
+    /// Whether the tab is over: its shell exited (the runtime processed
+    /// the exit record or Close checked a placeholder's shell directly,
+    /// [`Self::shell_reaped`]), or its host ended
     /// under it (killed, say), or a close confirmed its host ended
     /// ([`Self::host_ended`]), each of which leaves nothing to show. The
     /// state in which the tab strip and lookup hide it, and the reap closes
-    /// it, which for a host that is already gone only removes what is left
-    /// (its record, its socket file). A placeholder never says so: its host
-    /// may run.
+    /// it. A missing socket can hide a tab before we know its host
+    /// ended. The reap still has to check the process (R-7FHN1).
     pub(crate) fn finished(&self) -> bool {
-        if self.host_ended {
+        if self.host_ended || self.shell_reaped {
             return true;
         }
         match self.host.evidence() {
@@ -223,25 +216,37 @@ impl HostTab {
         }
     }
 
-    /// Whether the reap is to close this tab now: it is
-    /// [finished](Self::finished) and no close of it has failed, or an
-    /// earlier close could not confirm its host ended or its sweeps
-    /// ([`Self::end_failed`], which covers a failed first sweep of the
-    /// reap's own close of a finished tab) and its retry time has come.
+    /// A failed close owns the next check even when it can only
+    /// recheck an exit. Re-adoption would lose the retry deadline and
+    /// show the shell again until replay reaches the exit (R-NN9S9).
+    pub(super) fn awaiting_cleanup(&self) -> bool {
+        self.end_failed || self.shell_reaped
+    }
+
+    /// The reap needs evidence the shell exited or permission to finish
+    /// a close. Either can have a retry time. A placeholder may read
+    /// gone and yet have a live process at its recorded socket, in which
+    /// case the reap backs off without acquiring permission to end it.
     pub(crate) fn reap_due(&self) -> bool {
-        if self.end_failed {
-            return self
+        (self.end_failed || self.finished())
+            && self
                 .retry_at
-                .is_none_or(|at| at <= tokio::time::Instant::now());
-        }
-        self.finished()
+                .is_none_or(|at| at <= tokio::time::Instant::now())
+    }
+
+    /// A failed check costs the same reap permit and lifecycle claim as
+    /// a close. Both wait between attempts, even when we can't mark the
+    /// tab for unconditional cleanup (R-7FHN1).
+    fn back_off(&mut self) {
+        self.failed_ends = self.failed_ends.saturating_add(1);
+        self.retry_at = Some(tokio::time::Instant::now() + retry_delay(self.failed_ends));
     }
 
     /// A startup tab whose host cannot be used: its creation stamp and
     /// scope are not known, so it lists last. Re-adoption can later learn
     /// them from the tag; a failed retry of a known tab keeps its old
-    /// metadata instead of reverting to these defaults. Its close refuses
-    /// while unavailable, and Delete settles it from its record.
+    /// metadata instead of reverting to these defaults. Close and Delete
+    /// settle its record afresh (R-KW9AD).
     fn placeholder(
         tab_id: &str,
         socket: &Path,
@@ -253,6 +258,7 @@ impl HostTab {
             created_ns: u64::MAX,
             scoped: false,
             host: HostTerminal::unavailable(socket, reason, peer),
+            shell_reaped: false,
             end_failed: false,
             host_ended: false,
             failed_ends: 0,
@@ -304,8 +310,8 @@ pub(crate) fn host_tabs_of(cell: &HostTabs) -> Vec<HostTab> {
 /// The tabs of a session as its tab strip lists them, in creation order:
 /// finished ones ([`HostTab::finished`]) left out unless `include_exited`
 /// (the teardown's spelling).
-/// A placeholder is listed: its host may run, and its tab is the session's
-/// until a close or Delete says otherwise.
+/// An unavailable placeholder stays listed until its host is confirmed
+/// ended. A gone-reading one is hidden while the reap checks its record.
 pub(crate) fn listed_host_tabs(cell: &HostTabs, include_exited: bool) -> Vec<TabInfo> {
     host_tabs_of(cell)
         .into_iter()
@@ -345,6 +351,16 @@ fn retry_delay(failures: u32) -> std::time::Duration {
         .min(RETRY_MAX)
 }
 
+/// Ask the reap to settle this placeholder again without authorizing
+/// it to end a live shell. A new handle supersedes the observation
+/// that prompted the check (R-7FHN1).
+fn defer_exit_check(cell: &HostTabs, host: &HostTerminal) {
+    let mut tabs = cell.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(current) = tabs.iter_mut().find(|current| current.host == *host) {
+        current.back_off();
+    }
+}
+
 /// Mark the tab whose runtime is `host` as one whose close could not
 /// confirm its host ended or its sweeps ([`HostTab::end_failed`]), and set
 /// when the reap may try again ([`HostTab::retry_at`]), one backoff step
@@ -360,7 +376,6 @@ fn retry_delay(failures: u32) -> std::time::Duration {
 /// (R-MQYER), since a tab its runtime already read ended, or one an earlier
 /// close already hid, was not listed before the mark either.
 fn mark_end_failed(cell: &HostTabs, host: &HostTerminal, host_ended: bool) -> bool {
-    let now = tokio::time::Instant::now();
     let mut hidden = false;
     for tab in cell
         .lock()
@@ -371,8 +386,7 @@ fn mark_end_failed(cell: &HostTabs, host: &HostTerminal, host_ended: bool) -> bo
         let was_listed = !tab.finished();
         tab.end_failed = true;
         tab.host_ended |= host_ended;
-        tab.failed_ends = tab.failed_ends.saturating_add(1);
-        tab.retry_at = Some(now + retry_delay(tab.failed_ends));
+        tab.back_off();
         hidden |= was_listed && tab.finished();
     }
     hidden
@@ -500,6 +514,7 @@ impl Supervisor {
             created_ns: tag.created_ns,
             scoped,
             host,
+            shell_reaped: false,
             end_failed: false,
             host_ended: false,
             failed_ends: 0,
@@ -951,35 +966,11 @@ async fn remove_tab_record(record: &Path) {
 
 // ---- Closing ---------------------------------------------------------------------
 
-/// What a refused close adds about getting rid of a tab whose host cannot be
-/// read: which Delete ends it, or nothing when none is known to.
-///
-/// A warning covering all tabs lets Delete end a known host process,
-/// whether the handle kept the one it adopted or Delete can verify the
-/// one at a startup placeholder's recorded socket (R-9BG71, R-JTD92).
-/// The distinction matters for a runtime that never learned the process
-/// it adopted. A peer seen later needn't be that process, and Delete
-/// leaves the socket to the runtime. Only an unconditional Delete can
-/// proceed in that case. Stop puts this advice in its notice after
-/// ending the agent, hence the qualification about restarting it.
-///
-/// Any of these Deletes needs the process to be known and refuses over another
-/// terminal's host, a record it cannot read or a child it cannot pin
-/// (R-EEMBV, R-M9NRD). It would be wrong to send the user there for a reason
-/// that may be one of those, so such a reason gets no advice. The unreadable
-/// record is known for what it is, and the refused close says so in its own
-/// words instead of asking here. The advice goes by this tab alone. Delete
-/// reads every record of the session, so another one that is damaged can
-/// still make it refuse, which is why neither advice promises the end.
-fn unreadable_tab_way_out(
-    host: &HostTerminal,
-    reason: &Unavailability,
-    peer_known: bool,
-) -> &'static str {
-    const ANY_DELETE: &str = ". Deleting the session may end it";
-    if host.adopted_process().is_some() {
-        return ANY_DELETE;
-    }
+/// This advice is for an adopted runtime with no pinned host process
+/// (R-KW9AD). Offer a way out only when the later peer could help
+/// Delete (R-FECXS, R-JTD92, R-FYA95). Mention restarting because Stop
+/// can show this advice after ending the agent.
+fn unreadable_tab_way_out(reason: &Unavailability, peer_known: bool) -> &'static str {
     if !peer_known {
         return "";
     }
@@ -987,60 +978,30 @@ fn unreadable_tab_way_out(
         Unavailability::Unidentified(_)
         | Unavailability::UnreadableTabRecord(_)
         | Unavailability::NotScanned(_)
-        | Unavailability::ChildUnpinned { .. } => "",
-        Unavailability::Snapshot(_) => ANY_DELETE,
-        Unavailability::Connect(_)
+        | Unavailability::ChildUnpinned { .. }
+        | Unavailability::Replaced => "",
+        Unavailability::Snapshot(_)
+        | Unavailability::Connect(_)
         | Unavailability::Busy
         | Unavailability::Request(_)
         | Unavailability::Unstable
-        | Unavailability::Replaced
         | Unavailability::ShutdownUnconfirmed
         | Unavailability::EmulatorLost
         | Unavailability::UnreadableTag(_) => {
-            if host.is_startup_placeholder() {
-                ANY_DELETE
-            } else {
-                ". You can try deleting the session while it's running (restart it first if it has \
-                 ended)"
-            }
+            ". You can try deleting the session while it's running (restart it first if it has ended)"
         }
     }
 }
 
 impl Supervisor {
-    /// Close the host tab `tab_id` of `entry`'s session, whose runtime
-    /// `resolve_terminal_for_close` found as `host`, under the lifecycle
-    /// claim `lifecycle`, borrowed from the supervisor-owned close or Stop
-    /// mutation (`Supervisor::close_tab_under_claim`, whose `only_if_dead`
-    /// marks the ticker's reap).
+    /// Close exactly the tab resolved under the caller's lifecycle
+    /// claim. The user and Stop can close a frozen tab through its
+    /// adopted process or a fresh check of its launch record. Neither
+    /// can take over another terminal (R-KW9AD, R-W9XEF).
     ///
-    /// The close's steps (module docs, "Closing and reaping"):
-    ///
-    /// - **Never the agent.** The cell holds only hosts whose tag names a
-    ///   tab of this session (the open wrote it; a reload checked it), and
-    ///   one that is the agent's own runtime as well is refused.
-    /// - **A host that cannot be read** is refused: whether its shell runs
-    ///   cannot be told (the plan's D-16), and only Delete ends such a host.
-    ///   Over a tab whose record cannot be read Delete refuses too, so that
-    ///   refusal names the record instead.
-    /// - **Only if dead**, for the reap: the runtime must have processed the
-    ///   host's exit record (or seen its host end), checked again here under
-    ///   the claim, unless an earlier close could not confirm the host ended.
-    /// - **The reap** roots at the child only while it runs, with the
-    ///   tab's scope as its tag records it, then the host is ended (its
-    ///   `Shutdown`, else the verified signal to the process its runtime
-    ///   adopted), then a marker-only sweep catches what outlived the
-    ///   hangup.
-    /// - **The record** goes once the host is confirmed ended and the sweep
-    ///   after it succeeded, and so does the tab from the session's cell; a
-    ///   host judged gone from its socket alone is confirmed by its adopted
-    ///   process first. A host not confirmed ended, or a sweep after the end
-    ///   that failed, keeps both, and the tab is marked
-    ///   ([`HostTab::end_failed`]) so that the reap closes it again. The
-    ///   reap's own close of a finished tab is marked the same way when its
-    ///   sweep before the end fails.
-    /// - **The attachment** is detached unconditionally, before the host is
-    ///   ended (see the body).
+    /// The ticker (`only_if_dead`) needs an exit or a failed close to
+    /// finish. Recheck under the claim, since the tab could have been
+    /// adopted again since the ticker picked it (R-7FHN1).
     pub(super) async fn close_host_tab_under_claim(
         self: &Arc<Self>,
         _lifecycle: &KeyedGuard,
@@ -1064,36 +1025,235 @@ impl Supervisor {
             }
             Some(_) | None => {}
         }
-        // A runtime stopped by an earlier close that could not confirm the
-        // end can read as anything; that close is what is being finished. So
-        // can a tab whose shell had already exited when the reap's close of it
-        // failed at its first sweep: what its shell did is known.
         if let Liveness::Unavailable { reason, peer } = tab.host.liveness()
             && !tab.end_failed
+            && !only_if_dead
+            && !tab.host.is_startup_placeholder()
+            && tab.host.adopted_process().is_none()
         {
-            let shown_id = truncate_for_error(tab_id);
-            let refusal = match &reason {
-                // Names the record because Delete refuses over it as well
-                // (R-M9NRD), so nothing in the app ends this tab. Repairing
-                // the record lets Delete work at once, but Close only after
-                // the supervisor's next start, the one time it is read here.
-                Unavailability::UnreadableTabRecord(error) => format!(
-                    "terminal tab {shown_id}'s saved record was damaged or unreadable when \
-                     Farhelm last started on this host ({error}), so Farhelm left it alone. \
-                     Deleting the session won't work either while that record can't be read"
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                format!(
+                    "terminal tab {} can't be read ({reason}), so Farhelm left it alone{}",
+                    truncate_for_error(tab_id),
+                    unreadable_tab_way_out(&reason, peer.is_some())
                 ),
-                _ => format!(
-                    "terminal tab {shown_id} can't be read ({reason}), so Farhelm left it alone{}",
-                    unreadable_tab_way_out(&tab.host, &reason, peer.is_some())
-                ),
-            };
-            return Err(RequestError::new(ErrorKind::Conflict, refusal));
+            ));
         }
-        let closed = self.close_host_tab(entry, &tab, only_if_dead).await;
+        let closed = self.close_host_tab(entry, tab, only_if_dead).await;
         if closed.is_ok() {
             self.hint_sessions_changed();
         }
         closed
+    }
+
+    /// A connection takes the host away from its runtime. Check before
+    /// fencing even the recorded starter, including the tabs a Restart
+    /// has temporarily taken off the map (R-K6QFQ). Compare by basename,
+    /// since the state directory can be spelled relative or absolute.
+    async fn tab_socket_in_use(&self, entry: &SessionEntry, tab: &HostTab, socket: &Path) -> bool {
+        let collides = |host: &HostTerminal| host.socket().file_name() == socket.file_name();
+        let in_tabs = |cell: &HostTabs| {
+            cell.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|other| other.host != tab.host && collides(&other.host))
+        };
+        let sessions = self.sessions.lock().await;
+        std::iter::once(entry)
+            .chain(sessions.values().map(Arc::as_ref))
+            .any(|other| {
+                other.terminal.as_ref().is_some_and(collides) || in_tabs(&other.session.host_tabs)
+            })
+            || self
+                .restarting_tabs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .any(in_tabs)
+    }
+
+    /// A placeholder owns no connection. Re-read its record even if
+    /// startup couldn't read it, and keep any checked connection from the
+    /// tag check through the child pin and shutdown (R-W9XEF).
+    async fn settle_tab_for_close(
+        &self,
+        entry: &SessionEntry,
+        tab: &mut HostTab,
+        only_if_dead: bool,
+    ) -> Result<(RecordedHost, Option<(u32, u64)>), RequestError> {
+        let id = entry.info.id.as_str();
+        let shown = truncate_for_error(&tab.tab_id);
+        let refused = |why: String| {
+            RequestError::new(ErrorKind::Conflict, format!("terminal tab {shown}{why}"))
+        };
+        if !self.owns_state_dir() {
+            return Err(refused(
+                " can't be closed because the supervisor doesn't have exclusive access to Farhelm's state folder".into(),
+            ));
+        }
+        let path = crate::launch::tab_host_record_path(&self.state_dir, id, &tab.tab_id);
+        let record = read_launch_record(&path)
+            .await
+            .map_err(|error| {
+                refused(format!(
+                    "'s saved record is damaged or unreadable ({error:#}). Deleting the \
+                     session won't work either while that record can't be read"
+                ))
+            })?
+            .ok_or_else(|| refused(format!("'s saved record is missing ({})", path.display())))?;
+        let check_failed =
+            |error: anyhow::Error| refused(format!(" couldn't be verified ({error:#})"));
+        let state = std::path::absolute(&self.state_dir).map_err(|e| check_failed(e.into()))?;
+        crate::hosts::existing_hosts_dir(&state).map_err(|e| check_failed(e.into()))?;
+        let socket = self.recorded_socket(&record).map_err(check_failed)?;
+        // A damaged record left its own path in the handle. Only then
+        // can a repaired record supply a socket we didn't have at startup.
+        if !matches!(
+            tab.host.liveness(),
+            Liveness::Unavailable {
+                reason: Unavailability::UnreadableTabRecord(_),
+                ..
+            }
+        ) && socket != tab.host.socket()
+        {
+            return Err(refused(
+                "'s saved record now points to a different terminal address".into(),
+            ));
+        }
+        if self.tab_socket_in_use(entry, tab, &socket).await {
+            return Err(refused(
+                "'s saved record points to another terminal already in use".into(),
+            ));
+        }
+        let mut host = self
+            .settle_recorded_host(RecordFor::Tab(id, &tab.tab_id), &path, &record, &socket)
+            .await
+            .map_err(check_failed)?;
+        let mut root = None;
+        if let RecordedHost::Ours { tag, .. } = &host {
+            let HostRole::Tab { scoped, .. } = tag.role else {
+                unreachable!("the checked tag names this tab")
+            };
+            // Remember even a first close's tag before pinning. A later
+            // attempt may find the host silent or already gone.
+            let learned_stamp = tab.created_ns != tag.created_ns && !tab.finished();
+            tab.scoped = scoped;
+            tab.created_ns = tag.created_ns;
+            {
+                let mut tabs = entry
+                    .session
+                    .host_tabs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if let Some(current) = tabs.iter_mut().find(|current| current.host == tab.host) {
+                    current.scoped = scoped;
+                    current.created_ns = tag.created_ns;
+                }
+            }
+            // Learning when this tab opened can reorder the strip even
+            // when we refuse the close below (R-MQYER).
+            if learned_stamp {
+                self.hint_sessions_changed();
+            }
+        }
+        // Re-adoption can report Gone on a missing socket alone. When
+        // the record proves otherwise, restore the tab to the strip so
+        // the user can authorize a close (R-7FHN1). Retrying a missing
+        // socket would immediately hide it again. An answering host can
+        // instead be adopted once we release the checked connection.
+        if (only_if_dead || tab.shell_reaped) && !tab.end_failed {
+            let live = match &host {
+                RecordedHost::Ours {
+                    info, connection, ..
+                } if info.child_exit.is_none() => Some((Unavailability::Busy, connection.peer())),
+                // Silence cannot undo a verified exit or authorize
+                // ending whatever now serves the socket. Leave the
+                // handle in place for the next check (R-7FHN1).
+                RecordedHost::Unreadable { .. } if tab.shell_reaped => {
+                    return Err(refused(
+                        " couldn't be read again to confirm its shell exited".into(),
+                    ));
+                }
+                RecordedHost::Unreadable { peer, why, .. } => {
+                    Some((Unavailability::Unidentified(why.clone()), Some(*peer)))
+                }
+                RecordedHost::Gone { .. } | RecordedHost::Ours { .. } => None,
+            };
+            if let Some((reason, peer)) = live {
+                let mut tabs = entry
+                    .session
+                    .host_tabs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if let Some(current) = tabs.iter_mut().find(|current| current.host == tab.host) {
+                    // A repaired record can be the first source of a
+                    // socket. Carry that path into the relisted handle.
+                    current.host = if socket == tab.host.socket() {
+                        tab.host.unavailable_again(reason, peer)
+                    } else {
+                        HostTerminal::unavailable(&socket, reason, peer)
+                    };
+                    current.shell_reaped = false;
+                    current.retry_at = None;
+                    current.failed_ends = 0;
+                    let retry = current.host.liveness().may_readopt();
+                    drop(tabs);
+                    self.hint_sessions_changed();
+                    // No runtime exists to announce a passing failure.
+                    // The worker may have parked while the reap owned
+                    // the tab (R-WQRM7).
+                    if retry {
+                        self.readoption_wake.notify_one();
+                    }
+                }
+                return Err(refused("'s shell may still be running".into()));
+            }
+        }
+        if let RecordedHost::Ours {
+            connection, info, ..
+        } = &mut host
+        {
+            // A host runs only one shell. Once Info reports its exit,
+            // another round trip can only lose that evidence.
+            let child =
+                if info.child_exit.is_some() {
+                    Child::Reaped
+                } else {
+                    pin_child(&mut **connection).await.map_err(|e| {
+                refused(format!(
+                    "'s shell process could not be verified ({e}), so Farhelm left it alone"
+                ))
+                })?.0
+                };
+            root = match child {
+                Child::Running(root) => Some((root.pid, root.start)),
+                Child::Reaped => {
+                    let mut tabs = entry
+                        .session
+                        .host_tabs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if let Some(current) = tabs.iter_mut().find(|current| current.host == tab.host)
+                    {
+                        let listed = !current.finished();
+                        current.shell_reaped = true;
+                        tab.shell_reaped = true;
+                        drop(tabs);
+                        if listed {
+                            self.hint_sessions_changed();
+                        }
+                    }
+                    None
+                }
+                Child::Unpinned => {
+                    return Err(refused(
+                        "'s shell process could not be verified, so Farhelm left it alone".into(),
+                    ));
+                }
+            };
+        }
+        Ok((host, root))
     }
 
     /// [`Self::close_host_tab_under_claim`]'s side-effecting half, on the
@@ -1101,90 +1261,130 @@ impl Supervisor {
     async fn close_host_tab(
         &self,
         entry: &SessionEntry,
-        tab: &HostTab,
+        mut tab: HostTab,
         only_if_dead: bool,
     ) -> Result<(), RequestError> {
         let session_id = entry.info.id.as_str();
-        let tab_id = tab.tab_id.as_str();
         if let Some(gate) = self.seams.faults.tab_close_gate() {
             gate().await;
         }
-        if only_if_dead {
-            if !tab.reap_due() {
-                return Err(RequestError::new(
-                    ErrorKind::NotFound,
-                    "the terminal tab is no longer confirmed dead; automatic cleanup was skipped",
-                ));
-            }
-            info!(session = %session_id, tab = %tab_id, socket = %tab.host.socket().display(),
-                exit = ?tab.host.exit_code(),
-                "automatically closing a terminal tab whose shell exited");
-        }
-        info!(session = %session_id, tab = %tab_id, socket = %tab.host.socket().display(),
-            reason = if only_if_dead { "shell_exited" } else { "user_close" },
-            "closing terminal tab");
-        let terminal = tab.host.clone();
-        // A close finishing an earlier one that could not confirm the end
-        // takes no root: that close reaped the tree from the live child
-        // already, and the runtime it stopped says nothing current about it.
-        let anchor = if tab.end_failed {
-            TabReapAnchor::MarkerOnly
-        } else {
-            TabReapAnchor::TerminalIfLive
-        };
-        let reaped = self
-            .sweep_for_close(
-                TabCloseSweep::BeforeEnd,
-                session_id,
-                &terminal,
-                tab_id,
-                tab.scoped,
-                anchor,
-            )
-            .await;
-        self.notify_podman_cleanup(entry, Reaped::from_result(&reaped))
-            .await;
-        if let Err(e) = reaped {
-            // A failed sweep here must not leave the reap free to close the
-            // tab again on the very next tick for as long as the sweep keeps
-            // failing, so two kinds of close mark the tab and its next try
-            // waits for the backoff. One finishes an earlier failed close (the
-            // reap's retry). The other is the reap's first close of a tab
-            // whose shell already exited (`only_if_dead`): its runtime offers no
-            // live child to root at, so this sweep took no root either and the
-            // marker-only retries a mark brings lose nothing. A user's
-            // close of a live tab stays unmarked: a mark would let the reap
-            // close a tab whose shell still runs, and a later close must
-            // still root at the live child.
-            if tab.end_failed || only_if_dead {
-                mark_end_failed(&entry.session.host_tabs, &tab.host, false);
-            }
+        if only_if_dead && !tab.reap_due() {
             return Err(RequestError::new(
-                ErrorKind::Internal,
-                format!("closing terminal tab {}: {e:#}", truncate_for_error(tab_id)),
+                ErrorKind::NotFound,
+                "the terminal tab is no longer confirmed dead; automatic cleanup was skipped",
             ));
         }
-        // The attachment goes before the host: a grid stream watches its host, and would end on its own
-        // with "terminal ended" the moment the host does, racing the
-        // truthful "tab closed". The tab is being closed whatever the end
-        // reports, so its viewer is told so first.
-        self.detach_closed_tab(session_id, tab_id).await;
-        let ended = self.end_tab_host(session_id, tab).await;
-        // The host's end hangs its pty up; this pass reaches what outlived
-        // the hangup by the tab's marker and scope alone, never by a root:
-        // the child is gone, or its pid may be anyone's by now.
-        let survivors = self
-            .sweep_for_close(
-                TabCloseSweep::AfterEnd,
-                session_id,
-                &terminal,
-                tab_id,
-                tab.scoped,
-                TabReapAnchor::MarkerOnly,
-            )
-            .await;
-        self.notify_podman_cleanup(entry, Reaped::from_result(&survivors))
-            .await;
+        info!(session = %session_id, tab = %tab.tab_id, socket = %tab.host.socket().display(),
+            reason = if only_if_dead { "automatic_cleanup" } else { "user_close" },
+            "closing terminal tab");
+        let placeholder = tab.host.is_startup_placeholder();
+        let (recorded, root) = if placeholder && !tab.host_ended {
+            match self
+                .settle_tab_for_close(entry, &mut tab, only_if_dead)
+                .await
+            {
+                Ok((host, root)) => (Some(host), root),
+                Err(error) => {
+                    if tab.end_failed {
+                        mark_end_failed(&entry.session.host_tabs, &tab.host, false);
+                    } else if only_if_dead {
+                        defer_exit_check(&entry.session.host_tabs, &tab.host);
+                    }
+                    return Err(error);
+                }
+            }
+        } else {
+            (None, None)
+        };
+
+        let tab_id = tab.tab_id.as_str();
+        // A placeholder found gone has only the sweep after the end.
+        // A retry after that end must not look at the socket again. In
+        // either case a kept child can have outlived its host (R-KQHJK).
+        let (ended, survivors) = if placeholder
+            && (tab.host_ended || matches!(recorded, Some(RecordedHost::Gone { .. })))
+        {
+            let survivors = self
+                .sweep_for_close(
+                    TabCloseSweep::AfterEnd,
+                    entry,
+                    &tab,
+                    TabReapAnchor::PinnedChild,
+                    None,
+                )
+                .await;
+            if let Some(RecordedHost::Gone { socket }) = recorded {
+                self.detach_closed_tab(session_id, tab_id).await;
+                self.remove_ended_socket(&socket).await;
+            }
+            (Ok(()), survivors)
+        } else {
+            // A retry through a stopped runtime has already swept from
+            // its live child. A placeholder, in contrast, was checked
+            // again for this very attempt, or still has an earlier pin.
+            let anchor = match &recorded {
+                Some(RecordedHost::Ours { .. }) => TabReapAnchor::MarkerOnly,
+                Some(_) => TabReapAnchor::PinnedChild,
+                None if tab.end_failed => TabReapAnchor::MarkerOnly,
+                None if !only_if_dead && tab.host.adopted_process().is_some() => {
+                    TabReapAnchor::PinnedChild
+                }
+                None => TabReapAnchor::TerminalIfLive,
+            };
+            if let Err(error) = self
+                .sweep_for_close(TabCloseSweep::BeforeEnd, entry, &tab, anchor, root)
+                .await
+            {
+                // An observed shell exit warrants a fresh check, never
+                // permission to end a live replacement (R-W9PAV).
+                if !tab.end_failed && tab.shell_reaped {
+                    defer_exit_check(&entry.session.host_tabs, &tab.host);
+                } else if tab.end_failed || only_if_dead {
+                    mark_end_failed(&entry.session.host_tabs, &tab.host, false);
+                }
+                use crate::scope::NoManager;
+                if let Some(why) = error.downcast_ref::<NoManager>() {
+                    // A timeout can clear by itself. Otherwise the host
+                    // needs attention before a retry can help (R-EJ80N).
+                    let next = match why {
+                        NoManager::TimedOut => "Try again in a minute.",
+                        NoManager::Unusable | NoManager::NoScopes => {
+                            "Once `systemctl --user status` works on the host, try again."
+                        }
+                    };
+                    return Err(RequestError::new(
+                        ErrorKind::Conflict,
+                        format!(
+                            "{why}, so Farhelm can't check for processes left by terminal tab {}. {next}",
+                            truncate_for_error(tab_id)
+                        ),
+                    ));
+                }
+                return Err(RequestError::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "closing terminal tab {}: {error:#}",
+                        truncate_for_error(tab_id)
+                    ),
+                ));
+            }
+
+            // Detach before the grid stream sees the host end, so the
+            // viewer learns the tab was closed. Hanging up the pty can
+            // leave survivors even if the end itself failed.
+            self.detach_closed_tab(session_id, tab_id).await;
+            let ended = self.end_tab_host(&tab, recorded).await;
+            let survivors = self
+                .sweep_for_close(
+                    TabCloseSweep::AfterEnd,
+                    entry,
+                    &tab,
+                    TabReapAnchor::MarkerOnly,
+                    None,
+                )
+                .await;
+            (ended, survivors)
+        };
         match (ended, survivors) {
             (Ok(()), Ok(_)) => {
                 remove_tab_record(&crate::launch::tab_host_record_path(
@@ -1197,17 +1397,10 @@ impl Supervisor {
                 info!(session = %session_id, tab = %tab_id, "terminal tab closed");
                 Ok(())
             }
-            // The host ended but what outlived its hangup could not be
-            // confirmed reaped. The tab stays, hidden and marked, with its
-            // record, so that a manual Close or the reap sweeps again; only
-            // a confirmed sweep forgets it. Kept in memory only: a supervisor
-            // restart before then leaves the remainder to the session's
-            // Delete (R-BV9CM). Hidden by the mark itself, not by the
-            // runtime: an end that fell back to the verified signal aborted
-            // the runtime before it could read the host dead. The caller
-            // hints only on success, and the aborted runtime announces
-            // nothing, so when the mark is what hid the tab, the listing's
-            // change is hinted here (R-MQYER).
+            // A placeholder or an aborted runtime won't announce the
+            // end. Hint when this mark hides a listed tab (R-MQYER).
+            // The retry lives only in memory. A restart may find the
+            // tab again, but won't resume this close (R-BV9CM).
             (Ok(()), Err(survivors)) => {
                 if mark_end_failed(&entry.session.host_tabs, &tab.host, true) {
                     self.hint_sessions_changed();
@@ -1215,12 +1408,10 @@ impl Supervisor {
                 Err(super::tab_close_cleanup_error(tab_id, survivors))
             }
             (Err(why), survivors) => {
-                // Its runtime is stopped by now and will announce nothing,
-                // so the tab is marked for the reap to close again.
+                // No runtime can be counted on to report this end.
                 mark_end_failed(&entry.session.host_tabs, &tab.host, false);
-                // The tree was reaped from the live child before the end;
-                // only the sweep after it can fail on its own, and then the
-                // reply says so rather than claim everything was reaped.
+                // A successful first sweep can't speak for processes
+                // left after the hangup. Report both failures.
                 let message = match survivors {
                     Ok(_) => format!(
                         "terminal tab {}'s processes were reaped but its terminal host could not \
@@ -1238,31 +1429,69 @@ impl Supervisor {
         }
     }
 
-    /// One of a tab close's sweeps (`Supervisor::reap_tab_tree`), failed
-    /// instead when a test's [`super::TabCloseSweepFault`] says so.
+    /// Run both kinds of host through the same close sweeps, including
+    /// the fault seams and notices. A child pinned on the checked
+    /// connection supplies its root directly. Otherwise `anchor` says
+    /// what evidence, if any, to take from the handle.
     async fn sweep_for_close(
         &self,
         sweep: TabCloseSweep,
-        session_id: &str,
-        terminal: &HostTerminal,
-        tab_id: &str,
-        scoped: bool,
+        entry: &SessionEntry,
+        tab: &HostTab,
         anchor: TabReapAnchor,
+        root: Option<(u32, u64)>,
     ) -> anyhow::Result<Reaped> {
+        // Unknown and unscoped both read false. Only a tag tells us
+        // which. Without one we require a manager on platforms with
+        // scopes for both passes, and still keep the portable sweep:
+        // a guessed unit name proves no containment (R-V4D35).
+        if tab.host.is_startup_placeholder() && tab.created_ns == u64::MAX {
+            match self.seams.scopes.reprobe().await {
+                Ok(()) if sweep == TabCloseSweep::BeforeEnd => {
+                    // A positive probe stays cached even if the manager
+                    // dies. Ask once before the portable sweep can end
+                    // the shell, even when no unit exists (R-V4D35).
+                    let unit = crate::scope::tab_unit_name(&entry.info.id, &tab.tab_id)
+                        .ok_or(crate::scope::NoManager::Unusable)?;
+                    self.seams.scopes.confirm_answering(&unit).await?;
+                }
+                Ok(()) | Err(crate::scope::NoManager::NoScopes) => {}
+                Err(why) => return Err(why.into()),
+            }
+        }
         if let Some(fault) = self.seams.faults.tab_close_sweep_fault() {
             fault(sweep).map_err(anyhow::Error::msg)?;
         }
-        self.reap_tab_tree(session_id, terminal, tab_id, scoped, anchor)
-            .await
+        let session_id = entry.info.id.as_str();
+        let reaped = if root.is_some() {
+            self.reap_tab_processes(session_id, &tab.tab_id, tab.scoped, root)
+                .await
+        } else {
+            self.reap_tab_tree(session_id, &tab.host, &tab.tab_id, tab.scoped, anchor)
+                .await
+        };
+        self.notify_podman_cleanup(entry, Reaped::from_result(&reaped))
+            .await;
+        reaped
     }
 
-    /// End a tab's host through the shared shutdown and adopted-process checks.
-    async fn end_tab_host(&self, session_id: &str, tab: &HostTab) -> Result<(), String> {
+    /// End only the host checked before the sweep. Reconnecting here
+    /// would let a replacement at the same socket take its place.
+    async fn end_tab_host(
+        &self,
+        tab: &HostTab,
+        recorded: Option<RecordedHost>,
+    ) -> Result<(), String> {
+        if tab.host_ended {
+            return Ok(());
+        }
         if let Some(fault) = self.seams.faults.tab_host_end_fault() {
             fault()?;
         }
-        self.end_launch_host(Some(&tab.host), tab.host.socket(), session_id)
-            .await
+        match recorded {
+            Some(host) => host.end(self).await,
+            None => self.end_runtime_host(&tab.host, tab.host.socket()).await,
+        }
     }
 }
 
@@ -1287,7 +1516,7 @@ impl Supervisor {
                 .filter(|_| !self.hosts_stopping())
                 .and_then(|entry| {
                     find_host_tab(&entry.session.host_tabs, tab_id)
-                        .filter(|tab| tab.host == *old && !tab.end_failed)
+                        .filter(|tab| tab.host == *old && !tab.awaiting_cleanup())
                         .map(|tab| (Arc::clone(&entry.session.host_tabs), tab))
                 })
         };
@@ -1397,7 +1626,7 @@ impl Supervisor {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 let Some(tab) = tabs.iter_mut().find(|tab| {
-                    tab.tab_id == replacement.tab_id && tab.host == *old && !tab.end_failed
+                    tab.tab_id == replacement.tab_id && tab.host == *old && !tab.awaiting_cleanup()
                 }) else {
                     return false;
                 };
@@ -1475,9 +1704,8 @@ struct Pending {
 ///   itself, and a host that comes up there is adopted like any other;
 /// - anything that may run and cannot be used, a tag naming anything else,
 ///   a start that cannot be settled, or a record that cannot be read, is a
-///   placeholder, which lists the tab and refuses its close (its session's
-///   Delete settles it from the record, and so refuses too while the record
-///   cannot be read, R-M9NRD).
+///   placeholder. Close and Delete settle its record afresh, so a repaired
+///   record works at once. Both refuse while it can't be read (R-M9NRD).
 ///
 /// Never fails. Every record whose socket the scan found nothing at is
 /// settled, all at once ([`settle_tab`] says what that costs).
@@ -1674,9 +1902,9 @@ pub(super) async fn adopt_tab_hosts(
     found
 }
 
-/// Whether `tag` names this session and tab, shared by startup discovery
-/// and a retry at the tab's recorded socket.
-fn names_tab(tag: &HostTag, session_id: &str, wanted_tab: &str) -> bool {
+/// Startup, re-adoption and Close all require the same exact match.
+/// A sibling tab of the same session must survive this close.
+pub(in crate::service) fn names_tab(tag: &HostTag, session_id: &str, wanted_tab: &str) -> bool {
     tag.session_id == session_id
         && matches!(&tag.role, HostRole::Tab { tab_id, .. } if tab_id.as_str() == wanted_tab)
 }
@@ -1719,6 +1947,7 @@ async fn adopt_tab(
         created_ns,
         scoped,
         host,
+        shell_reaped: false,
         end_failed: false,
         host_ended: false,
         failed_ends: 0,
@@ -1909,56 +2138,27 @@ mod tests {
         }
     }
 
-    /// A refused close must not send the user to restart an ended agent
-    /// just to delete the session. A Delete covering tabs can now end a
-    /// known process even when only the tab record ties it to this tab
-    /// (R-JTD92). Leave the advice out where Delete lacks that evidence,
-    /// including a damaged record or another terminal's tag (R-EEMBV).
-    /// A runtime that never learned its process still needs unconditional
-    /// consent. Delete leaves its record to the runtime.
+    /// A runtime with no adopted process can only suggest a Delete
+    /// while the session runs. Don't send the user there for a missing
+    /// peer, an unpinnable child or a record that Delete also refuses.
     #[farhelm_testtrace::test]
-    async fn a_refused_close_advises_only_a_delete_that_would_end_the_tab() {
-        let socket = Path::new("/nonexistent/hosts/abcdefgh");
-        let this = crate::hosts::HostProcess::current(std::process::id()).expect("this process");
-        let held = HostTerminal::gone_for_test(this).unavailable_again(Unavailability::Busy, None);
+    fn a_refused_close_advises_only_a_delete_that_would_end_the_tab() {
         assert_eq!(
-            unreadable_tab_way_out(&held, &Unavailability::Busy, false),
-            ". Deleting the session may end it"
-        );
-
-        let never_adopted = HostTerminal::unavailable(socket, Unavailability::Busy, Some(this));
-        let advice =
-            |reason, peer_known| unreadable_tab_way_out(&never_adopted, &reason, peer_known);
-        let any_delete = ". Deleting the session may end it";
-        assert_eq!(advice(Unavailability::Busy, true), any_delete);
-        assert_eq!(advice(Unavailability::Busy, false), "");
-        let unread_tag = || Unavailability::UnreadableTag("a newer release's".into());
-        assert_eq!(advice(unread_tag(), true), any_delete);
-        assert_eq!(advice(unread_tag(), false), "");
-        let unread_screen = || {
-            Unavailability::Snapshot(farhelm_terminal_emulator::SnapshotError::UnknownVersion(9))
-        };
-        assert_eq!(advice(unread_screen(), true), any_delete);
-        assert_eq!(advice(unread_screen(), false), "");
-        let never_named = HostTerminal::unnamed_for_test(Unavailability::Busy);
-        assert!(
-            !never_named.is_startup_placeholder() && never_named.adopted_process().is_none(),
-            "premise: a runtime that adopted its host without learning its process"
-        );
-        assert_eq!(
-            unreadable_tab_way_out(&never_named, &Unavailability::Busy, true),
+            unreadable_tab_way_out(&Unavailability::Busy, true),
             ". You can try deleting the session while it's running (restart it first if it has ended)"
         );
+        assert_eq!(unreadable_tab_way_out(&Unavailability::Busy, false), "");
         for reason in [
             Unavailability::Unidentified("tagged for another terminal".into()),
             Unavailability::UnreadableTabRecord("damaged".into()),
             Unavailability::NotScanned("no scan".into()),
             Unavailability::ChildUnpinned { pid: 2 },
+            Unavailability::Replaced,
         ] {
-            assert_eq!(advice(reason.clone(), true), "", "{reason:?}");
+            assert_eq!(unreadable_tab_way_out(&reason, true), "", "{reason:?}");
         }
-        // The placeholder's address is the record's path, so a retry would
-        // look for a host where there is none (R-NN9S9).
+        // Only the explicit close and Delete read the record again. A
+        // re-adoption would look for a host at the record path (R-NN9S9).
         assert!(!Unavailability::UnreadableTabRecord("damaged".into()).may_pass());
     }
 
@@ -1969,6 +2169,7 @@ mod tests {
             created_ns,
             scoped: false,
             host: host.clone(),
+            shell_reaped: false,
             end_failed: false,
             host_ended: false,
             failed_ends: 0,

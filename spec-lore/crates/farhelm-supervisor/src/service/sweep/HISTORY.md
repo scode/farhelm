@@ -24,6 +24,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   until the supervisor restarted. No launch runs without one now, so a cached "no" would only keep a repaired host
   broken; same source.
 
+- 2026-12-26 (R-V4D35, R-EJ80N, R-YR8KD): a tab whose tag had never been read counted as unscoped. Closing such a tab
+  now has to account for a possible scope as well as run the portable sweep. An absent derived scope says nothing about
+  how the shell started. This extends the 2026-12-23 decision to probe again after a definite negative and wait a minute
+  after a timeout. See the planning answers for `close-and-delete-frozen-shell-tabs`.
+
 ## The supervisor and its own sweep
 
 - 2026-12-24 (R-SRER9): the maintainer decided that a sweep passes over the supervisor running it, and that on Linux

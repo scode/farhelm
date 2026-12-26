@@ -3,6 +3,9 @@
 //! sweep, what Delete's guard must count, and ending every one of them once
 //! the sweep is done.
 //!
+//! A single tab's Close shares the check of one recorded host and its
+//! end. [`RecordFor`] limits that check to the tab (R-W9XEF).
+//!
 //! A host outlives its program (it keeps the final screen until it is shut
 //! down, the plan's D-17) and carries no session marker, so neither the
 //! marker sweep nor the end of the session's processes ends it. Delete is
@@ -198,7 +201,7 @@ use anyhow::Context as _;
 use tracing::{debug, warn};
 
 use super::core::{
-    AgentLaunchRecord, AtAgentRecord, AtRecordedSocket, HostTab, Supervisor,
+    AgentLaunchRecord, AtAgentRecord, AtRecordedSocket, HostTab, LaunchHostRecord, Supervisor,
     agent_host_tag_refusal, fence_agent_record_start, look_up_agent_record,
     read_agent_launch_record, read_launch_record,
 };
@@ -275,10 +278,28 @@ pub(crate) enum Untold {
     Retryable(String),
 }
 
+/// Delete covers the session. Closing a tab covers only that exact tab,
+/// even if a record points at another terminal of the same session (R-W9XEF).
+#[derive(Clone, Copy)]
+pub(super) enum RecordFor<'a> {
+    Session(&'a str),
+    Tab(&'a str, &'a str),
+}
+
+impl RecordFor<'_> {
+    /// A readable tag takes precedence over the record's filename.
+    fn accepts(self, tag: &HostTag) -> bool {
+        match self {
+            Self::Session(id) => tag.session_id == id,
+            Self::Tab(id, tab) => super::core::names_tab(tag, id, tab),
+        }
+    }
+}
+
 /// One recorded host of the session that no runtime holds, as settling its
 /// record found it.
 #[derive(Debug)]
-enum RecordedHost {
+pub(super) enum RecordedHost {
     /// Nothing serves the socket; a file a killed host left may remain.
     Gone { socket: PathBuf },
     /// A host whose tag names this session, with the connection that owns
@@ -303,6 +324,31 @@ enum RecordedHost {
 }
 
 impl RecordedHost {
+    /// Keep the identity checked before the sweep through to the end
+    /// (R-W9XEF, R-JTD92). A new connection could reach a different host.
+    pub(super) async fn end(self, sup: &Supervisor) -> Result<(), String> {
+        let limits = StopLimits::default();
+        let (socket, outcome) = match self {
+            Self::Gone { socket } => {
+                sup.remove_ended_socket(&socket).await;
+                return Ok(());
+            }
+            Self::Ours {
+                socket, connection, ..
+            } => {
+                let outcome = shut_down(*connection, &socket, limits).await;
+                (socket, outcome)
+            }
+            Self::Unreadable {
+                socket, peer, why, ..
+            } => {
+                let outcome = signal(&peer, &socket, &why, limits.client).await;
+                (socket, outcome)
+            }
+        };
+        confirmed(sup, &socket, outcome).await
+    }
+
     /// The socket this host was found at.
     fn socket(&self) -> &std::path::Path {
         match self {
@@ -516,33 +562,12 @@ impl Supervisor {
         let mut settlings: Vec<Settling<'_>> = records
             .iter()
             .map(|(path, record, socket)| {
-                Box::pin(async move {
-                    let settled =
-                        self.settle_launch_record(record, socket)
-                            .await
-                            .map_err(|why| {
-                                anyhow::anyhow!(
-                                    "a start of this session's terminal host recorded in {} \
-                                 (process {}) could not be confirmed ended: {why}",
-                                    path.display(),
-                                    record.starter.pid
-                                )
-                            })?;
-                    let host = classify(session_id, path, socket.clone(), settled)?;
-                    // A socket lookup can find a candidate by basename
-                    // alone. Reject a mismatch before sealing or sweeping,
-                    // while still inside the settling deadline. The signal
-                    // checks again, including when this peer went away.
-                    if let RecordedHost::Unreadable {
-                        tab_id: Some(_),
-                        peer,
-                        ..
-                    } = &host
-                    {
-                        crate::hosts::process::verify_off_worker(peer, socket).await?;
-                    }
-                    Ok(host)
-                }) as Settling<'_>
+                Box::pin(self.settle_recorded_host(
+                    RecordFor::Session(session_id),
+                    path,
+                    record,
+                    socket,
+                )) as Settling<'_>
             })
             .collect();
         if let Some(socket) = &unrecorded {
@@ -792,12 +817,47 @@ impl Supervisor {
         records.sort();
         Ok(records)
     }
+
+    /// Settle a terminal host for Delete or a tab close. The caller
+    /// must have checked the directory and ruled out a socket held by a
+    /// runtime before even fencing the first stage (R-9K9QQ, R-K6QFQ).
+    pub(super) async fn settle_recorded_host(
+        &self,
+        wanted: RecordFor<'_>,
+        path: &std::path::Path,
+        record: &LaunchHostRecord,
+        socket: &std::path::Path,
+    ) -> anyhow::Result<RecordedHost> {
+        let settled = self
+            .settle_launch_record(record, socket)
+            .await
+            .map_err(|why| {
+                anyhow::anyhow!(
+                    "Farhelm couldn't confirm that the startup process {} recorded in {} has ended: {why}",
+                    record.starter.pid,
+                    path.display(),
+                )
+            })?;
+        let host = classify(wanted, path, socket.to_owned(), settled)?;
+        // A socket lookup can find a candidate by basename alone. Reject
+        // a mismatch before sealing or sweeping. The signal checks again,
+        // including when this peer went away.
+        if let RecordedHost::Unreadable {
+            tab_id: Some(_),
+            peer,
+            ..
+        } = &host
+        {
+            crate::hosts::process::verify_off_worker(peer, socket).await?;
+        }
+        Ok(host)
+    }
 }
 
-/// What Delete does with one settled record (module docs): `Err` for every
-/// case that refuses.
+/// A readable tag must match the operation even if the launch record
+/// would have let it end an unreadable host by its verified process.
 fn classify(
-    session_id: &str,
+    wanted: RecordFor<'_>,
     path: &std::path::Path,
     socket: PathBuf,
     settled: AtRecordedSocket,
@@ -807,13 +867,16 @@ fn classify(
             // Only a tab record can authorize ending an unreadable host
             // under the tab warning (R-JTD92). A readable tag below speaks
             // for itself, including when the record names a foreign host.
-            let tab_id = match path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(crate::launch::parse_launch_file_name)
-            {
-                Some((_, crate::launch::LaunchFileOf::Tab(id))) => Some(id.to_owned()),
-                Some((_, crate::launch::LaunchFileOf::Launch(_))) | None => None,
+            let tab_id = match wanted {
+                RecordFor::Tab(_, id) => Some(id.to_owned()),
+                RecordFor::Session(_) => match path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(crate::launch::parse_launch_file_name)
+                {
+                    Some((_, crate::launch::LaunchFileOf::Tab(id))) => Some(id.to_owned()),
+                    Some((_, crate::launch::LaunchFileOf::Launch(_))) | None => None,
+                },
             };
             Ok(RecordedHost::Unreadable {
                 socket,
@@ -823,23 +886,22 @@ fn classify(
             })
         }
         None => Err(anyhow::anyhow!(
-            "this session's terminal host at {} cannot be read ({why}) and its process is not \
-             known, so it cannot be told ended",
+            "the terminal at {} cannot be read ({why}) and its process is not known, \
+             so Farhelm can't tell whether it ended",
             socket.display()
         )),
     };
     match settled {
         AtRecordedSocket::Gone => Ok(RecordedHost::Gone { socket }),
         AtRecordedSocket::Answered { connection, info } => match HostTag::decode(&info.tag) {
-            Ok(tag) if tag.session_id == session_id => Ok(RecordedHost::Ours {
+            Ok(tag) if wanted.accepts(&tag) => Ok(RecordedHost::Ours {
                 socket,
                 connection,
                 tag,
                 info,
             }),
-            Ok(tag) => Err(anyhow::anyhow!(
-                "this session's launch record names the terminal host socket {}, which now \
-                 serves a host for another terminal ({tag:?}); nothing was touched",
+            Ok(_) => Err(anyhow::anyhow!(
+                "the saved record points to {}, which now belongs to another terminal",
                 socket.display()
             )),
             Err(unreadable_tag) => {
@@ -1366,36 +1428,14 @@ impl SessionHosts {
                     .await
             }));
         }
-        let limits = StopLimits::default();
         for host in self.hosts {
-            match host {
-                RecordedHost::Gone { socket } => {
-                    sockets.push(socket.clone());
-                    endings.push(Box::pin(async move {
-                        sup.remove_ended_socket(&socket).await;
-                        Ok(())
-                    }));
+            sockets.push(host.socket().to_owned());
+            endings.push(Box::pin(async move {
+                if !matches!(host, RecordedHost::Gone { .. }) {
+                    gate().await;
                 }
-                RecordedHost::Ours {
-                    socket, connection, ..
-                } => {
-                    sockets.push(socket.clone());
-                    endings.push(Box::pin(async move {
-                        gate().await;
-                        confirmed(sup, &socket, shut_down(*connection, &socket, limits).await).await
-                    }));
-                }
-                RecordedHost::Unreadable {
-                    socket, peer, why, ..
-                } => {
-                    sockets.push(socket.clone());
-                    endings.push(Box::pin(async move {
-                        gate().await;
-                        let outcome = signal(&peer, &socket, &why, limits.client).await;
-                        confirmed(sup, &socket, outcome).await
-                    }));
-                }
-            }
+                host.end(sup).await
+            }));
         }
         let outcomes = join_until(endings, deadline).await;
         let unconfirmed: Vec<String> = sockets
@@ -1538,7 +1578,7 @@ async fn confirmed(
 ) -> Result<(), String> {
     match outcome {
         HostOutcome::Stopped(how) => {
-            debug!(socket = %socket.display(), how = %how, "ended a deleted session's terminal host");
+            debug!(socket = %socket.display(), how = %how, "ended a recorded terminal host");
             sup.remove_ended_socket(socket).await;
             Ok(())
         }
@@ -1600,6 +1640,7 @@ mod tests {
                     created_ns: 0,
                     scoped,
                     host: HostTerminal::gone(std::path::Path::new("unused-host.sock"), None),
+                    shell_reaped: false,
                     end_failed: false,
                     host_ended: false,
                     failed_ends: 0,
@@ -1670,6 +1711,7 @@ mod tests {
                 created_ns: 0,
                 scoped: false,
                 host: running.clone(),
+                shell_reaped: false,
                 end_failed: host_ended,
                 host_ended,
                 failed_ends: u32::from(host_ended),
@@ -1717,6 +1759,7 @@ mod tests {
                 created_ns: 0,
                 scoped: false,
                 host: adopted.unavailable_again(crate::hosts::terminal::Unavailability::Busy, None),
+                shell_reaped: false,
                 end_failed: host_ended,
                 host_ended,
                 failed_ends: u32::from(host_ended),
@@ -1773,6 +1816,7 @@ mod tests {
                     created_ns: 0,
                     scoped: false,
                     host: HostTerminal::gone_for_test(adopted),
+                    shell_reaped: false,
                     end_failed: false,
                     host_ended: false,
                     failed_ends: 0,
@@ -1827,6 +1871,7 @@ mod tests {
                 } else {
                     HostTerminal::unnamed_for_test(busy())
                 },
+                shell_reaped: false,
                 end_failed: false,
                 host_ended: false,
                 failed_ends: 0,
@@ -1880,6 +1925,7 @@ mod tests {
                 created_ns: u64::MAX,
                 scoped: false,
                 host: HostTerminal::unavailable(&socket, crate::hosts::Unavailability::Busy, None),
+                shell_reaped: false,
                 end_failed: false,
                 host_ended: false,
                 failed_ends: 0,
@@ -1947,7 +1993,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn an_unanswered_tab_record_requires_a_process() {
         let error = classify(
-            "session",
+            RecordFor::Session("session"),
             std::path::Path::new("session.tab-t1.host"),
             PathBuf::from("recorded.sock"),
             AtRecordedSocket::NoAnswer(ConnectError::Busy { peer: None }),

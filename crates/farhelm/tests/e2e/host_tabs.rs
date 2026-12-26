@@ -1091,22 +1091,127 @@ async fn close_stop_and_delete_kill_a_hangup_immune_unmarked_job_of_a_tab() {
     );
 }
 
-/// The restarted supervisor lists a frozen tab and can end it on the
-/// strength of its record and the process at its socket (R-9BG71).
-///
-/// A stale confirmation might predate the tab. After Stop ends the agent
-/// and the healthy sibling, Delete must leave the frozen tab alone until
-/// the user confirms the warning that covers it. The offered Delete must
-/// work even though this supervisor has never heard from the host.
+/// Closing a frozen tab has to reach its shell's jobs without taking
+/// the session down. A job that ignores hangup distinguishes cleanup
+/// from just killing the host. After restart the new supervisor has
+/// only the record, the process at the socket and the tab markers.
 #[farhelm_testtrace::test]
-async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
+async fn closing_a_frozen_tab_spares_the_agent_and_its_sibling() {
+    for restart in [false, true] {
+        let stack = Stack::new().await;
+        let home = farhelm_teststate::tempdir().expect("home");
+        let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+        let session = create(&client, stack.work.path()).await;
+        let id = &session.id;
+        let agent_pid = agent_host(&sup, id).await.status().child_pid;
+        let tab = client.open_tab(id).await.expect("open the tab to freeze");
+        let sibling = client.open_tab(id).await.expect("open a sibling");
+        let sibling_pid = tab_host(&sup, id, &sibling.id).await.status().child_pid;
+        let host = tab_host(&sup, id, &tab.id).await;
+        let pid = host_process(host.socket()).expect("the host runs");
+        let shell = host.status().child_pid;
+        let record = tab_record(stack.state.path(), id, &tab.id);
+        type_line(&host, r#"/bin/sh -c 'trap "" HUP; echo $$ > "$HOME/job.tmp"; mv "$HOME/job.tmp" "$HOME/job.pid"; exec /bin/sleep 1000' &"#).await;
+        let job = wait_for_pid_file(&home.path().join("job.pid"), WAIT_SECS).await;
+        let _guard = PidKillGuard::arm(job);
+        let (sup, client, _stopped) = if restart {
+            drop(host);
+            sup.stop_in_order_for_test().await;
+            retire(stack.state.path(), sup, client).await;
+            let stopped = crate::host_restarts::Stopped::stop(pid);
+            let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+            (sup, client, Some(stopped))
+        } else {
+            make_tab_unreadable(&host).await;
+            (sup, client, None)
+        };
+        let frozen = tab_host(&sup, id, &tab.id).await;
+        assert_eq!(frozen.is_startup_placeholder(), restart);
+        assert!(matches!(frozen.liveness(), Liveness::Unavailable { .. }));
+        assert!(listed_tabs(&client, id).await.contains(&tab.id));
+        assert!(record.exists() && ignores_hangup(job));
+        for process in [pid, shell, job, agent_pid, sibling_pid] {
+            assert!(
+                !process_is_gone(process),
+                "premise: {process} runs, restart={restart}"
+            );
+        }
+        client
+            .close_tab(id, &tab.id)
+            .await
+            .expect("close the frozen tab");
+        for process in [pid, shell, job] {
+            assert!(
+                process_is_gone(process),
+                "{process} survived Close, restart={restart}"
+            );
+        }
+        assert!(!record.exists());
+        assert_eq!(listed_tabs(&client, id).await, vec![sibling.id]);
+        assert!(!process_is_gone(agent_pid) && !process_is_gone(sibling_pid));
+        client
+            .delete_session(id)
+            .await
+            .expect("clean up the session");
+        retire(stack.state.path(), sup, client).await;
+    }
+}
+
+/// Stop closes the same tabs a user can close. A silent host must
+/// neither survive Stop nor prevent cleanup of a healthy sibling.
+#[farhelm_testtrace::test]
+async fn stop_ends_a_frozen_tab() {
+    let home = farhelm_teststate::tempdir().expect("home");
+    let h = harness_with_seams(SupervisorTimeouts::default(), tab_seams(home.path())).await;
+    let work = farhelm_teststate::tempdir().expect("workdir");
+    let session = create(&h.client, work.path()).await;
+    let id = &session.id;
+    let tab = h.client.open_tab(id).await.expect("open the tab to freeze");
+    let sibling = h.client.open_tab(id).await.expect("open a sibling");
+    let host = tab_host(&h.sup, id, &tab.id).await;
+    let other = tab_host(&h.sup, id, &sibling.id).await;
+    let pids = [
+        host_process(host.socket()).unwrap(),
+        host.status().child_pid,
+        host_process(other.socket()).unwrap(),
+        other.status().child_pid,
+    ];
+    make_tab_unreadable(&host).await;
+    assert!(pids.iter().all(|pid| !process_is_gone(*pid)));
+    let outcome = h
+        .client
+        .stop_session_guarded(id, false, false, None)
+        .await
+        .expect("stop");
+    assert!(outcome.notice.is_none(), "{:?}", outcome.notice);
+    for pid in pids {
+        assert!(process_is_gone(pid), "{pid} survived Stop");
+    }
+    assert!(listed_tabs(&h.client, id).await.is_empty());
+    assert!(tab_records(h.state.path()).is_empty());
+    h.client
+        .delete_session(id)
+        .await
+        .expect("clean up the session");
+}
+
+/// A stale confirmation must leave a frozen tab alone after restart.
+/// The warning covering tabs must suffice even though this supervisor
+/// has never heard from the host (R-9BG71).
+#[farhelm_testtrace::test]
+async fn a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered() {
     let stack = Stack::new().await;
     let home = farhelm_teststate::tempdir().expect("home");
     let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
     let session = create(&client, stack.work.path()).await;
+    client
+        .stop_session(&session.id)
+        .await
+        .expect("stop before opening a tab");
     let tab = client.open_tab(&session.id).await.expect("open a tab");
     let host = tab_host(&sup, &session.id, &tab.id).await;
     let tab_pid = host_process(host.socket()).expect("the tab's host runs");
+    let shell_pid = host.status().child_pid;
     drop(host);
     sup.stop_in_order_for_test().await;
     retire(stack.state.path(), sup, client).await;
@@ -1118,53 +1223,12 @@ async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
         vec![tab.id.clone()]
     );
     let placeholder = tab_host(&sup, &session.id, &tab.id).await;
-    assert!(placeholder.is_placeholder(), "{:?}", placeholder.liveness());
-    let refused = client
-        .close_tab(&session.id, &tab.id)
-        .await
-        .expect_err("an unreadable tab is not closed");
     assert!(
-        format!("{refused:#}").contains("can't be read")
-            && format!("{refused:#}").contains("Deleting the session may end it"),
-        "{refused:#}"
+        placeholder.is_startup_placeholder(),
+        "{:?}",
+        placeholder.liveness()
     );
-    assert_eq!(
-        refused
-            .downcast_ref::<SupervisorError>()
-            .map(SupervisorError::kind),
-        Some(ErrorKind::Conflict)
-    );
-    // Stop leaves only the unreadable tab, reports it, and still closes a
-    // healthy sibling. One host's refusal must not short-circuit the loop.
-    let healthy = client
-        .open_tab(&session.id)
-        .await
-        .expect("a healthy sibling");
-    let healthy_host = tab_host(&sup, &session.id, &healthy.id).await;
-    let healthy_pid = host_process(healthy_host.socket()).expect("the healthy host runs");
-    let stopped_outcome = client
-        .stop_session_guarded(&session.id, false, false, None)
-        .await
-        .expect("stop the agent and readable tabs");
-    let notice = stopped_outcome
-        .notice
-        .expect("the unreadable tab must be reported");
-    assert!(
-        notice.contains(&tab.id) && notice.contains("can't be read"),
-        "{notice}"
-    );
-    assert!(
-        process_is_gone(healthy_pid),
-        "the healthy sibling closed despite the refusal"
-    );
-    assert!(
-        !process_is_gone(tab_pid),
-        "the unreadable tab is left alone"
-    );
-    assert_eq!(
-        listed_tabs(&client, &session.id).await,
-        vec![tab.id.clone()]
-    );
+    assert!(!process_is_gone(tab_pid) && !process_is_gone(shell_pid));
     let offered = offered_delete(&client, &session.id).await;
     assert_eq!(offered, farhelm_proto::DeleteGuard::AgentEnded, "premise");
     let guarded = client
@@ -1185,6 +1249,7 @@ async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
         process_is_gone(tab_pid),
         "the unreadable tab's host is gone"
     );
+    assert!(process_is_gone(shell_pid));
     assert!(tab_records(stack.state.path()).is_empty());
     drop((stopped, placeholder));
     retire(stack.state.path(), sup, client).await;
@@ -1239,7 +1304,7 @@ async fn a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete() {
     );
     let refused = format!("{refused:#}");
     assert!(
-        refused.contains("saved record was damaged or unreadable")
+        refused.contains("saved record is damaged or unreadable")
             && refused.contains(&record.display().to_string())
             && refused.contains("Deleting the session won't work either"),
         "{refused}"
@@ -1262,27 +1327,12 @@ async fn a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete() {
     retire(stack.state.path(), sup, client).await;
 }
 
-/// A tab host whose tag this build cannot read is refused with the Delete
-/// that ends it, and that Delete does.
-///
-/// Why: a host started by a newer release looks like this after a rollback.
-/// The tab's record and the process at its socket still identify the host
-/// (R-JTD92). The Delete suggested by Close must end that host and remove
-/// the record even after the agent has stopped.
-#[farhelm_testtrace::test]
-async fn a_tab_host_with_an_unreadable_tag_is_ended_by_the_delete_its_close_names() {
-    let stack = Stack::new().await;
-    let home = farhelm_teststate::tempdir().expect("home");
-    let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
-    let session = create(&client, stack.work.path()).await;
-    sup.stop_in_order_for_test().await;
-    retire(stack.state.path(), sup, client).await;
-    let socket =
-        crate::host_reclaim::start_raw_tagged_host(stack.state.path(), b"a newer farhelm's tag")
-            .await;
-    let pid = host_process(&socket).expect("the tab's host runs");
+/// Give the next supervisor a real host at the recorded socket. Vary
+/// only the tag so the test isolates what the live identity check sees.
+async fn plant_tab_host(state: &Path, id: &str, tab_id: &str, tag: &[u8]) -> PathBuf {
+    let socket = crate::host_reclaim::start_raw_tagged_host(state, tag).await;
     // The agent's own record, naming the other socket, is a sound tab record.
-    let launch = stack.state.path().join("launch");
+    let launch = state.join("launch");
     let of_agent = std::fs::read_dir(&launch)
         .expect("the launch directory")
         .map(|entry| entry.expect("an entry").path())
@@ -1292,41 +1342,124 @@ async fn a_tab_host_with_an_unreadable_tag_is_ended_by_the_delete_its_close_name
     let agents_socket = text.lines().nth(1).expect("the record's socket line");
     let name = socket.file_name().and_then(|name| name.to_str());
     let text = text.replace(agents_socket, &format!("socket {}", name.expect("a name")));
-    let tab_id = "7d2e9f40-1c3b-4a5d-8e6f-0a1b2c3d4e5f";
-    std::fs::write(
-        launch.join(format!("{}.tab-{tab_id}.host", session.id)),
-        text,
-    )
-    .expect("write the tab's record");
+    std::fs::write(tab_record(state, id, tab_id), text).expect("write the tab's record");
+    socket
+}
 
+/// A readable tag identifying another terminal takes precedence over
+/// the tab record. Close must spare both that host and the active agent,
+/// even when the other terminal belongs to the same session.
+#[farhelm_testtrace::test]
+async fn close_spares_a_different_terminal_at_the_recorded_socket() {
+    use farhelm_supervisor::hosts::{HostOutcome, HostRole, HostTag, StopLimits, end_host_at};
+    let stack = Stack::new().await;
+    let home = farhelm_teststate::tempdir().expect("home");
     let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
-    assert_eq!(listed_tabs(&client, &session.id).await, vec![tab_id]);
+    let session = create(&client, stack.work.path()).await;
+    let agent = agent_host(&sup, &session.id).await.status().child_pid;
+    sup.stop_in_order_for_test().await;
+    retire(stack.state.path(), sup, client).await;
+    let tab_id = "7d2e9f40-1c3b-4a5d-8e6f-0a1b2c3d4e5f";
+    let tag = HostTag {
+        session_id: session.id.clone(),
+        created_ns: farhelm_supervisor::hosts::tag::creation_stamp(),
+        role: HostRole::Tab {
+            tab_id: "4c9a0197-62cd-451a-ba6a-cecd19dcdd26".into(),
+            scoped: false,
+        },
+    }
+    .encode()
+    .unwrap();
+    let socket = plant_tab_host(stack.state.path(), &session.id, tab_id, &tag).await;
+    let pid = host_process(&socket).expect("the other host runs");
+    let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+    let record = tab_record(stack.state.path(), &session.id, tab_id);
+    assert!(
+        tab_host(&sup, &session.id, tab_id)
+            .await
+            .is_startup_placeholder()
+    );
+    assert!(record.exists() && !process_is_gone(pid) && !process_is_gone(agent));
     let refused = client
         .close_tab(&session.id, tab_id)
         .await
-        .expect_err("a tab whose host's tag cannot be read is not closed");
-    let refused = format!("{refused:#}");
-    assert!(
-        refused.contains("couldn't identify this terminal")
-            && refused.contains("Deleting the session may end it"),
-        "{refused}"
+        .expect_err("the host names another tab");
+    assert_eq!(
+        refused
+            .downcast_ref::<SupervisorError>()
+            .map(SupervisorError::kind),
+        Some(ErrorKind::Conflict),
+        "{refused:#}"
     );
-    assert!(!process_is_gone(pid), "the refused close left the host");
+    assert!(record.exists() && !process_is_gone(pid) && !process_is_gone(agent));
+    assert_eq!(listed_tabs(&client, &session.id).await, vec![tab_id]);
+    assert!(matches!(
+        end_host_at(&socket, StopLimits::default()).await,
+        HostOutcome::Stopped(_)
+    ));
     client
-        .stop_session_guarded(&session.id, false, false, None)
+        .delete_session(&session.id)
         .await
-        .expect("stop the agent");
-    let offered = offered_delete(&client, &session.id).await;
-    assert_eq!(offered, farhelm_proto::DeleteGuard::AgentEnded, "premise");
-    assert!(tab_host(&sup, &session.id, tab_id).await.is_placeholder());
-    assert!(!process_is_gone(pid), "the host survived Stop");
-    client
-        .delete_session_with(&session.id, offered)
-        .await
-        .expect("the confirmation covered the tab");
-    assert!(process_is_gone(pid), "Delete ended the tab's host");
-    assert!(tab_records(stack.state.path()).is_empty());
+        .expect("clean up the session");
     retire(stack.state.path(), sup, client).await;
+}
+
+/// A rollback can leave a tab whose tag this build cannot read. Both
+/// Close and confirmed Delete must end the host and remove the record
+/// (R-JTD92). Test them separately so neither can mask a leak.
+#[farhelm_testtrace::test]
+async fn close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag() {
+    for delete in [false, true] {
+        let stack = Stack::new().await;
+        let home = farhelm_teststate::tempdir().expect("home");
+        let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+        let session = create(&client, stack.work.path()).await;
+        if delete {
+            client
+                .stop_session(&session.id)
+                .await
+                .expect("stop before planting a record");
+        }
+        sup.stop_in_order_for_test().await;
+        retire(stack.state.path(), sup, client).await;
+        let tab_id = "7d2e9f40-1c3b-4a5d-8e6f-0a1b2c3d4e5f";
+        let socket = plant_tab_host(
+            stack.state.path(),
+            &session.id,
+            tab_id,
+            b"a newer farhelm's tag",
+        )
+        .await;
+        let pid = host_process(&socket).expect("the tab's host runs");
+
+        let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+        assert_eq!(listed_tabs(&client, &session.id).await, vec![tab_id]);
+        assert!(tab_host(&sup, &session.id, tab_id).await.is_placeholder());
+        assert!(!process_is_gone(pid), "the host survived reload");
+        if delete {
+            let offered = offered_delete(&client, &session.id).await;
+            assert_eq!(offered, farhelm_proto::DeleteGuard::AgentEnded, "premise");
+            client
+                .delete_session_with(&session.id, offered)
+                .await
+                .expect("the confirmation covered the tab");
+        } else {
+            client
+                .close_tab(&session.id, tab_id)
+                .await
+                .expect("close the verified tab");
+            assert!(listed_tabs(&client, &session.id).await.is_empty());
+        }
+        assert!(process_is_gone(pid), "the host is gone, delete={delete}");
+        assert!(tab_records(stack.state.path()).is_empty());
+        if !delete {
+            client
+                .delete_session(&session.id)
+                .await
+                .expect("clean up the agent");
+        }
+        retire(stack.state.path(), sup, client).await;
+    }
 }
 
 /// The consent a user gives by confirming Delete on the session's row as it
@@ -1367,52 +1500,23 @@ pub(crate) async fn make_tab_unreadable(host: &HostTerminal) {
     .await;
 }
 
-/// A tab whose runtime can no longer read its host is "cannot tell" to a
-/// guarded Delete, refuses its close, and is ended by an unconditional
-/// Delete.
-///
-/// Why: a runtime that becomes unreadable says nothing current about its
-/// shell (the plan's D-16); a guard that counted it as closed would let an
-/// unconfirmed Delete kill a live shell, and a close that went ahead would
-/// act blind. Spec: a host tab's host is taken over from its runtime four
-/// times (each time it takes it back, until its reconnect limit makes it
-/// unavailable); then closing the tab is refused as a conflict, and once
-/// the agent is stopped, a Delete guarded on nothing alive is refused saying
-/// the tab's host cannot be read, and an unconditional Delete succeeds with
-/// the tab's host process gone.
+/// Losing the connection must not turn an open tab into an ended one
+/// for Delete. A stale confirmation leaves the shell alone even after
+/// exhausting reconnects. Unconditional Delete ends it.
 #[farhelm_testtrace::test]
 async fn a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted() {
     let home = farhelm_teststate::tempdir().expect("home");
     let h = harness_with_seams(SupervisorTimeouts::default(), tab_seams(home.path())).await;
     let work = farhelm_teststate::tempdir().expect("workdir");
     let session = create(&h.client, work.path()).await;
+    h.client
+        .stop_session(&session.id)
+        .await
+        .expect("stop before opening the tab");
     let tab = h.client.open_tab(&session.id).await.expect("open a tab");
     let host = tab_host(&h.sup, &session.id, &tab.id).await;
     let tab_pid = host_process(host.socket()).expect("the tab's host runs");
     make_tab_unreadable(&host).await;
-
-    let refused = h
-        .client
-        .close_tab(&session.id, &tab.id)
-        .await
-        .expect_err("an unreadable tab is not closed");
-    assert_eq!(
-        refused
-            .downcast_ref::<SupervisorError>()
-            .map(SupervisorError::kind),
-        Some(ErrorKind::Conflict),
-        "{refused:#}"
-    );
-    let stopped = h
-        .client
-        .stop_session_guarded(&session.id, false, false, None)
-        .await
-        .expect("stop");
-    let notice = stopped.notice.expect("Stop must report the unreadable tab");
-    assert!(
-        notice.contains(&tab.id) && notice.contains("can't be read"),
-        "{notice}"
-    );
     let guarded = h
         .client
         .delete_session_with(&session.id, farhelm_proto::DeleteGuard::NothingAlive)
@@ -1422,6 +1526,7 @@ async fn a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted() {
         format!("{guarded:#}").contains(&format!("terminal tab {} cannot be read", tab.id)),
         "{guarded:#}"
     );
+    assert!(!process_is_gone(tab_pid));
     h.client.delete_session(&session.id).await.expect("delete");
     assert!(
         process_is_gone(tab_pid),
@@ -1429,35 +1534,26 @@ async fn a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted() {
     );
 }
 
-/// A Delete the user confirmed over an ended agent and its open tabs also
-/// ends a tab that has stopped answering, and the session goes.
-///
-/// Why: the close of such a tab is refused with the advice to delete the
-/// session, and that Delete was refused too, over the very tab the user had
-/// just agreed to close. The only way out was to Restart the agent first,
-/// which nothing said and a session that can't restart doesn't have
-/// (R-9BG71). Spec: with a tab's runtime made unreadable and the agent
-/// stopped, the Delete its listed row offers (which warned about the tab)
-/// succeeds; the tab's host and shell are gone, its launch record is removed
-/// and the session is no longer listed.
+/// Confirmed Delete must end a verified frozen tab, including its shell
+/// (R-9BG71). Open it after Stop so only Delete can have ended it.
 #[farhelm_testtrace::test]
 async fn a_confirmed_delete_of_an_ended_session_ends_its_hung_tab() {
     let home = farhelm_teststate::tempdir().expect("home");
     let h = harness_with_seams(SupervisorTimeouts::default(), tab_seams(home.path())).await;
     let work = farhelm_teststate::tempdir().expect("workdir");
     let session = create(&h.client, work.path()).await;
+    h.client
+        .stop_session(&session.id)
+        .await
+        .expect("stop before opening the tab");
     let tab = h.client.open_tab(&session.id).await.expect("open a tab");
     let host = tab_host(&h.sup, &session.id, &tab.id).await;
     let tab_pid = host_process(host.socket()).expect("the tab's host runs");
     let shell_pid = host.status().child_pid;
     make_tab_unreadable(&host).await;
-    h.client
-        .stop_session_guarded(&session.id, false, false, None)
-        .await
-        .expect("stop");
     assert!(
         !process_is_gone(tab_pid) && !process_is_gone(shell_pid),
-        "premise: Stop left the hung tab running"
+        "premise: the hung tab is running"
     );
     let hung = tab_host(&h.sup, &session.id, &tab.id).await;
     assert!(

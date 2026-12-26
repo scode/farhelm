@@ -99,3 +99,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   covered only agent hosts because terminal discovery checked the directory on its scan. Delete reaches terminal hosts
   by name too, without a scan. It must check the directory before fencing a start or contacting the socket. See
   `spec-lore/HISTORY.md`, "Destructive consent", and the planning answers for `close-and-delete-frozen-shell-tabs`.
+- 2026-12-26 (R-KQHJK, R-NNGTQ, R-9K9QQ): Close and Stop's tab close use the same verified host identities and private
+  directory check as Delete. The child pinned at adoption roots even a close that began while the tab still answered,
+  since the host can fall silent during the close. A startup placeholder can keep a child pinned by an earlier runtime
+  even when the platform supplied no host process identity. See the planning answers for
+  `close-and-delete-frozen-shell-tabs`.

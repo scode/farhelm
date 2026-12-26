@@ -113,6 +113,21 @@ impl Drop for TestHost {
     }
 }
 
+/// Model a failed reconnect on a platform that never supplied a socket
+/// peer. The runtime pinned the child at adoption anyway (R-KQHJK).
+#[cfg(target_os = "linux")]
+pub(crate) fn placeholder_without_peer(host: &HostTerminal) -> HostTerminal {
+    HostTerminal::ended(
+        host.socket(),
+        super::Liveness::Unavailable {
+            reason: super::Unavailability::Unidentified("no peer".into()),
+            peer: None,
+        },
+        None,
+        Some(&host.status()),
+    )
+}
+
 impl TestHost {
     /// End this listener before the caller's state directory runs its
     /// blocking cleanup. On a current-thread runtime, that cleanup would

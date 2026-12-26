@@ -856,37 +856,52 @@ impl Supervisor {
         session_id: &str,
     ) -> Result<(), String> {
         if let Some(host) = host {
-            match tokio::time::timeout(RUNTIME_SHUTDOWN_BOUND, host.shutdown()).await {
-                Ok(Ok(report)) if report.ended => {
-                    self.remove_ended_socket(socket).await;
-                    return Ok(());
-                }
-                Ok(Err(Liveness::Gone)) if host.adopted_process().is_none() => {
-                    self.remove_ended_socket(socket).await;
-                    return Ok(());
-                }
-                Ok(Ok(report)) => warn!(
-                    socket = %socket.display(), goodbye = report.goodbye,
-                    "a terminal host was not confirmed ended after Shutdown; ending the \
-                     process its runtime adopted"
-                ),
-                Ok(Err(liveness)) => warn!(
-                    socket = %socket.display(), ?liveness,
-                    "a terminal host can no longer be ended through its runtime; ending the \
-                     process its runtime adopted"
-                ),
-                Err(_) => warn!(
-                    socket = %socket.display(), bound = ?RUNTIME_SHUTDOWN_BOUND,
-                    "a terminal host runtime did not finish its Shutdown in time; ending the \
-                     process it adopted"
-                ),
-            }
-            host.abort();
-            if let Some(adopted) = host.adopted_process() {
-                return self.end_adopted_process(adopted, socket).await;
+            let ended = self.end_runtime_host(host, socket).await;
+            if ended.is_ok() || host.adopted_process().is_some() {
+                return ended;
             }
         }
         self.end_host_tagged_for(socket, session_id).await.ended
+    }
+
+    /// Stop at the limit of the runtime's authority. A failed launch
+    /// can fall back to a host tagged for the session. Closing one tab
+    /// cannot, since that would include its siblings (R-W9XEF).
+    pub(super) async fn end_runtime_host(
+        &self,
+        host: &HostTerminal,
+        socket: &Path,
+    ) -> Result<(), String> {
+        match tokio::time::timeout(RUNTIME_SHUTDOWN_BOUND, host.shutdown()).await {
+            Ok(Ok(report)) if report.ended => {
+                self.remove_ended_socket(socket).await;
+                return Ok(());
+            }
+            Ok(Err(Liveness::Gone)) if host.adopted_process().is_none() => {
+                self.remove_ended_socket(socket).await;
+                return Ok(());
+            }
+            Ok(Ok(report)) => warn!(
+                socket = %socket.display(), goodbye = report.goodbye,
+                "a terminal host was not confirmed ended after Shutdown; ending the \
+                 process its runtime adopted"
+            ),
+            Ok(Err(liveness)) => warn!(
+                socket = %socket.display(), ?liveness,
+                "a terminal host can no longer be ended through its runtime; ending the \
+                 process its runtime adopted"
+            ),
+            Err(_) => warn!(
+                socket = %socket.display(), bound = ?RUNTIME_SHUTDOWN_BOUND,
+                "a terminal host runtime did not finish its Shutdown in time; ending the \
+                 process it adopted"
+            ),
+        }
+        host.abort();
+        if let Some(adopted) = host.adopted_process() {
+            return self.end_adopted_process(adopted, socket).await;
+        }
+        Err("it didn't confirm shutdown and its process is unknown".into())
     }
 
     /// End `adopted`, the process a runtime adopted as the host on `socket`,
@@ -1156,8 +1171,9 @@ impl Supervisor {
 
     /// Settle what a launch record's start left at its socket, for a caller
     /// that holds no runtime for it: a retried create
-    /// ([`Self::host_launch_evidence`]) and Delete (`service::session_hosts`);
-    /// a reload settles a tab host's record the same way, through
+    /// ([`Self::host_launch_evidence`]), Delete and a tab's Close
+    /// (`service::session_hosts`, R-KW9AD).
+    /// A reload settles a tab host's record the same way, through
     /// [`settle_launch_record_with`].
     ///
     /// First the recorded first stage is fenced ([`fence_starter`]:

@@ -2,7 +2,7 @@
 summary = "Putting a terminal in a new host (and the rules an agent host shares with it): terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart never reuses a host and settles earlier records."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["terminal-core","terminal-tabs","session-creation","sessions-lifecycle","sessions-restart","process-cleanup","harness-codex","harness-grok","environments-credentials","direct-agents","durability-and-upgrades"]
-implements_rules = ["R-9BG71","R-SBZ3E","R-K3WPG","R-W1MDY"]
+implements_rules = ["R-MSEN9","R-9BG71","R-SBZ3E","R-K3WPG","R-W1MDY"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/core/host_launch.rs"
@@ -119,9 +119,12 @@ create is unwound, and how the next start converges after a crash are in this mo
   as its last words, and `host_scan` is let go as soon as death is seen.
 - R-QM9QE: Any failure after a tab host started ends the host, sweeps the tab's scope and marker and removes its record,
   so a failed open leaves nothing (sweep root and exception in detail).
-- R-W9XEF: A tab close acts only on hosts whose tag names one of the session's tabs; a close aimed at the agent's own
-  runtime is refused.
-- R-KW9AD: A close of a tab whose host cannot be read is refused, unless an earlier close of that tab failed.
+- R-W9XEF: A tab close acts only on hosts whose tag names that session's tab, or (for an unreadable startup placeholder)
+  on the verified process serving the socket named in that tab's launch record (R-KW9AD); a close aimed at the agent's
+  own runtime or an answering host tagged for another terminal is refused.
+- R-KW9AD: A user or Stop close of an unreadable tab host ends it directly when its process is verified (adopted process
+  or settled tab launch record); automatic dead-tab reap and unverified tabs still refuse unless an earlier close failed
+  (detail).
 - R-7KBNE: A tab close tells the attached viewer before ending the host, ends the host, runs a marker-only sweep, and
   removes the record only after a confirmed end and a successful sweep (order in detail).
 - R-N72GW: A takeover displaces the previous client's attachments to every terminal of the session, tabs included; a
@@ -287,7 +290,7 @@ until the tab is published. The record is removed only once its host is confirme
 host no runtime holds, and how a restarted supervisor knows which socket to ask, cross-checked against the host's tag.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::an_interrupted_tab_start_is_settled_and_adopted_at_restart,
-test:crates/farhelm/tests/e2e/host_tabs.rs::an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted, review
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered, review
 
 ### R-SQ25T: Delete ends a host a create could not
 
@@ -392,17 +395,46 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_open_failed_before_adoption_sw
 
 ### R-W9XEF: What a tab close may act on
 
-The session's cell holds only hosts whose tag names one of its tabs: the open wrote that tag, and a reload checked it.
+An adopted tab's tag was written at open or checked at reload. Its close ends only that host (R-FYA95). For a startup
+placeholder the close must settle this tab's record (`<id>.tab-<tab id>.host`, R-KW9AD). A readable tag must name both
+this session and this tab (R-MSEN9). A tag naming the agent, a sibling tab or another session refuses the close.
 
-enforced_by: review
+When the recorded host does not answer usefully or its tag cannot be read, a socket name alone is insufficient
+(R-BXHPM). Before sweeping, check that the candidate's command line ends in `--socket` and the exact recorded socket
+path, as Delete does (R-JTD92). Only the verified signal may end it, checking its start identity and the full path again
+for each signal (R-BY6RJ).
+
+enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::close_spares_a_different_terminal_at_the_recorded_socket,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_tab_reconnect_checks_the_tag_before_read_or_shutdown,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_an_unreadable_tab_on_retry_spares_a_replacement,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_refuses_agent_and_sibling_tags,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_an_unreadable_tab_sweeps_the_pinned_child_and_spares_a_replacement,
+test:crates/farhelm/tests/e2e/host_tabs.rs::closing_a_frozen_tab_spares_the_agent_and_its_sibling, review
 
 ### R-KW9AD: An unreadable tab host
 
-When an earlier close of that tab failed, the close proceeds as a retry.
+A user's Close and Stop's tab close can end an unreadable tab through its adopted process. Without that identity the
+close refuses unless the tab is a startup placeholder. For a placeholder, the supervisor must own the state directory
+and read the tab's launch record afresh under the lifecycle claim. Before fencing the recorded start or contacting the
+socket, check the socket directory (R-9K9QQ) and rule out a socket held by the agent's terminal or another tab's runtime
+(R-K6QFQ). The socket must match the placeholder's unless the record was unreadable at startup, in which case the
+placeholder has only the record's path.
 
-enforced_by:
-test:crates/farhelm/tests/e2e/host_tabs.rs::an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted,
-test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted
+A missing or damaged record (R-M9NRD), a refused directory, a socket mismatch or collision, a start that cannot be
+settled, a foreign tag or an unknown process refuses the close (R-W9XEF). Even with a verified host the close refuses if
+its running child cannot be pinned (R-KQHJK) or a required scope check fails (R-V4D35, R-EJ80N). R-7KBNE covers a host
+already gone.
+
+The automatic reap skips an unreadable tab unless an earlier close marked it for retry (R-7FHN1). A retry, automatic or
+by hand, must verify a placeholder again unless the host's end is confirmed (R-P4JPM).
+
+enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::closing_a_frozen_tab_spares_the_agent_and_its_sibling,
+test:crates/farhelm/tests/e2e/host_tabs.rs::stop_ends_a_frozen_tab,
+test:crates/farhelm/tests/e2e/host_tabs.rs::close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_an_unreadable_tab_requires_an_adopted_process,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_checks_the_directory_before_contact,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_checks_a_repaired_record,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_requires_a_pinned_child
 
 ### R-7KBNE: The order of a tab close
 
@@ -414,7 +446,26 @@ gone from its socket alone, the process it adopted is confirmed gone first, by t
 sweep to catch what outlived the hangup; and removes the record only once the end is confirmed and that sweep succeeded.
 R-P4JPM says what happens when it fails.
 
+A user's Close or Stop's tab close follows the same order for an unreadable adopted host. It roots the sweep at the
+child pinned at adoption (R-KQHJK) and ends only the adopted process by the verified signal. A replacement at the socket
+is left alone (R-NJAEC, R-FYA95).
+
+For a startup placeholder, settle the record first (R-KW9AD). If the host answers with the tab's tag, keep its scope
+choice for retries, pin its running child and shut the host down after the sweep over that same checked connection.
+Otherwise, a host that may still run can be ended only by the verified signal (R-W9XEF). If the tag was never read, the
+scope is unknown. Both sweeps then require the portable sweep and, on a platform with scopes, a usable scope manager
+(R-TMNM3, R-V4D35, R-EJ80N).
+
+On a user's or Stop's first close while the host may still run, a failed pin, required scope check or sweep before the
+end leaves the tab attached, unmarked and with no attempt to end the host (R-W9PAV). Finding a placeholder's host
+already gone confirms its end. Its one sweep counts as the sweep after the end, with the same scope requirements.
+Failure there or in the scope check is reported, hides the tab, hints a listing change and marks it for retry (R-YDVED,
+R-MQYER). Once the end is confirmed, retries of a placeholder only sweep.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_gone_placeholder_hides_it_and_retries_only_the_sweep,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_placeholder_remembers_its_scope_on_retry,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_retries_only_an_unconfirmed_end,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_tab_whose_runtime_reads_gone_confirms_its_process_first,
 test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_closed_tabs_channel_receives_its_detached_notice,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap, review

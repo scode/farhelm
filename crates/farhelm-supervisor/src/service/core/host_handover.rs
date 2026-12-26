@@ -1793,7 +1793,8 @@ impl Supervisor {
     ///
     /// It wakes when a retry is due, and when [`Self::readoption_wake`] is
     /// notified (`serve`'s reload left placeholders, the ticker saw a
-    /// passing unavailability change, or a stop began). With no active
+    /// passing unavailability change, the reap restored a live tab,
+    /// or a stop began). With no active
     /// episode it waits for a wake, even while it keeps healthy terminals'
     /// retry histories.
     pub(super) fn start_readoption(self: &Arc<Self>) {
@@ -1866,7 +1867,7 @@ impl Supervisor {
                     tab_id: tab.tab_id.clone(),
                 };
                 current.insert(key.clone());
-                if !tab.end_failed && tab.host.liveness().may_readopt() {
+                if !tab.awaiting_cleanup() && tab.host.liveness().may_readopt() {
                     unavailable.push((key, tab.host));
                 }
             }

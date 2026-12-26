@@ -128,17 +128,17 @@ behind these promises are in this module's INTERNALS.
 
 - R-JGQCF: Before recording intent or signalling, Stop checks every requested guard (verified no-tabs, authoritative
   exit for ended-agent including direct Error with `agent_ended`, or same failed run for non-ended direct Error);
-  uncertainty refuses (detail). A matched failed run still requires Delete's guarded host checks under the request's tab
-  coverage (R-FECXS, R-JTD92).
+  uncertainty about even a hidden tab refuses (detail). A matched failed run still requires Delete's guarded host checks
+  under the request's tab coverage (R-FECXS, R-JTD92).
 - R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
   terminal (`terminal_less_launch_may_be_live`).
 - R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags and protocol 104 gates
   `failed_run`.
 - R-R9KTJ: Stop includes dead-but-unreaped tabs, tries the remaining tabs after a close failure, and returns unresolved
   cleanup in `SessionStopped.notice`, shown by the GUI.
-- R-EJ80N: After a timed-out scope probe, Stop and tab close on a recorded scope, and Delete, refuse until a minute
-  after the latest such probe or until another action's check gets an answer; Restart checks again at once; periodic
-  dead-tab reaping warns each tick.
+- R-EJ80N: After a timed-out scope probe, Stop and tab close on a recorded scope, tab close of a startup placeholder
+  whose tag was never read, and Delete, refuse until a minute after the latest such probe or until another action's
+  check gets an answer; Restart checks again at once; periodic dead-tab reaping warns on each failed attempt.
 
 **Environment Delete and the seal**
 
@@ -228,7 +228,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readopt
 test:crates/farhelm-supervisor/src/service/session_hosts.rs::a_gone_tab_is_untold_only_while_its_adopted_host_runs,
 test:crates/farhelm-supervisor/src/service/session_hosts.rs::a_hung_tab_is_let_through_only_when_covered_and_its_process_is_known,
 test:crates/farhelm-supervisor/src/service/session_hosts.rs::an_unreadable_record_needs_tab_consent_and_tab_provenance,
-test:crates/farhelm/tests/e2e/host_tabs.rs::an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_agents,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_confirmed_delete_of_an_ended_session_ends_its_hung_tab,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted
@@ -322,8 +322,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_recor
 test:crates/farhelm-supervisor/src/service/session_hosts.rs::an_unreadable_record_needs_tab_consent_and_tab_provenance,
 test:crates/farhelm-supervisor/src/service/session_hosts.rs::an_unanswered_tab_record_requires_a_process,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_terminal_directory_blocks_every_delete_before_contact,
-test:crates/farhelm/tests/e2e/host_tabs.rs::an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted,
-test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_host_with_an_unreadable_tag_is_ended_by_the_delete_its_close_names,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered,
+test:crates/farhelm/tests/e2e/host_tabs.rs::close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
 test:crates/farhelm/tests/e2e/host_terminals.rs::a_stopped_recorded_host_is_guarded_and_then_signalled,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_stopped_earlier_agent_host_is_guarded_and_then_signalled,
@@ -365,7 +365,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_after_a_failed_one_ends_a_host_that_stopped_answering,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
-test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_host_with_an_unreadable_tag_is_ended_by_the_delete_its_close_names,
+test:crates/farhelm/tests/e2e/host_tabs.rs::close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_stopped_earlier_agent_host_is_guarded_and_then_signalled,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconditional_delete_signals_its_runtimes_stopped_agent_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconditional_delete_signals_a_stopped_host_its_runtime_never_adopted,
@@ -505,9 +505,10 @@ enforced_by: test:/crates/farhelm-supervisor/src/service/sweep.rs::a_sweep_passe
 ### R-JGQCF: Stop's guards
 
 Stop checks each requested guard under the lifecycle claim before recording intent or signalling anything (R-9BG71).
-`StopSession.refuse_if_tabs_open` requires a successful listing with no open tabs. `refuse_if_agent_running` requires
-authoritative evidence that the agent has ended, including for an entry without a terminal. Both default to false and
-are omitted on the wire when false.
+`StopSession.refuse_if_tabs_open` requires a successful listing with no open tabs. A tab hidden because its socket
+disappeared still counts as open until its host is confirmed gone or its shell has exited. `refuse_if_agent_running`
+requires authoritative evidence that the agent has ended, including for an entry without a terminal. Both default to
+false and are omitted on the wire when false.
 
 A direct agent can keep running after its protocol fails. The app sends `failed_run` for a direct-agent Error whose
 listing does not show `agent_ended`; one listed with it takes the ended-agent guard like any ended agent. `failed_run`,
@@ -531,6 +532,8 @@ the ended-agent check.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_gone_placeholder_needs_tab_consent_before_stop,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_rechecks_an_exit_after_a_failed_sweep,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::ended_agent_stop_consent_refuses_a_restarted_host_agent,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone,
@@ -573,17 +576,20 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host
 
 After a scope probe timed out, Stop and tab close on a session or tab whose scope is recorded (a scoped launch row, or a
 tab whose host's tag records a scope) wait out the one-minute re-probe interval (R-YR8KD): they refuse until a minute
-after the latest probe that timed out, and the periodic reaping of dead tabs warns on each tick for the same reason.
-Delete does the same, with or without a recorded scope, since it lists the session's scopes from the manager. They do
-not probe again for each such request. A retry after the minute probes again and succeeds once the manager answers.
-Restart is a launch, so it probes again at once, before it stops anything, and any answer it gets ends the wait for the
-others too.
+after the latest probe that timed out, and the periodic reaping of dead tabs warns on each failed attempt for the same
+reason. Delete does the same, with or without a recorded scope, since it lists the session's scopes from the manager. So
+does a close of a startup placeholder whose tag was never read, on a platform with scopes, since the tab may have one
+(R-V4D35). They do not probe again for each such request. A retry after the minute probes again and succeeds once the
+manager answers. Restart is a launch, so it probes again at once, before it stops anything, and any answer it gets ends
+the wait for the others too.
 
 Why: a scope that cannot be checked is an unconfirmed cleanup; probing again for every teardown would cost up to the
 probe's 15 seconds each while the manager stays slow, which is what the minute exists to avoid, and a timed-out probe is
 rare.
 
 enforced_by: test:crates/farhelm-supervisor/src/scope.rs::a_timed_out_probe_is_retried_after_the_interval_not_cached,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_placeholder_with_an_unread_tag_requires_both_sweeps,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_gone_placeholder_hides_it_and_retries_only_the_sweep,
 test:crates/farhelm-supervisor/src/scope.rs::a_new_timeout_restarts_teardowns_wait_and_a_definite_negative_ends_it,
 test:crates/farhelm-supervisor/src/scope.rs::a_start_reprobes_any_negative_at_once_and_teardown_shares_the_answer,
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_terminal_agents_restart_is_refused_before_the_stop_without_a_user_manager,

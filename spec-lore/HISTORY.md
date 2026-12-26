@@ -1685,6 +1685,12 @@ retired: R-CVE73
   recorded agent host is unreadable. Sources include Q1 of
   `product-council/decisions/2026-12-25-deletes-finish-or-say-why-review.md` and the planning answers for
   `close-and-delete-frozen-shell-tabs`.
+- 2026-12-26 (R-1TMAS, R-BV9CM, R-06A3M): the maintainer chose to let Close end a verified frozen tab even after a
+  supervisor restart, so the user can keep a working agent. A close's retry still ends with the supervisor, but a listed
+  tab can be closed again or ended by Stop. This partly supersedes the 2026-12-24 decision on Close's advice. Close ends
+  tabs for which it used to suggest deleting the session while the agent runs, and the change to Delete above had
+  already removed that condition from the advice for those tabs. The damaged-record refusal stands. See the planning
+  answers for `close-and-delete-frozen-shell-tabs`.
 
 - 2026-12-26 (R-CR7XB, R-0CP42, R-BTHWQ, R-9H18Q, R-3VXG8, R-A2A3P, R-4B1FS, R-HEN3Y, R-4MQ7F): Replace of a session
   whose status Farhelm has lost for good now asks even with session confirmations skipped, alone or as part of
