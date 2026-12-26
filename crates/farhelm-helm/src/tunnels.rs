@@ -1750,7 +1750,7 @@ mod tests {
                 None,
                 None,
                 farhelm_proto::DeleteGuard::Unconditional,
-                false,
+                Default::default(),
                 false,
             )
             .await

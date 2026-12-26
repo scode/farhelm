@@ -3450,6 +3450,14 @@ impl LateOperation {
                 !says_the_replacement_exists(response.headers()),
                 "the bound answers before the operation says how far it got"
             );
+            assert_eq!(
+                response
+                    .headers()
+                    .contains_key(farhelm_proto::http::REPLACE_TIMEOUT_HEADER),
+                path.ends_with("/replace"),
+                "a Replace that goes on says so: {:?}",
+                response.headers()
+            );
             let body = axum::body::to_bytes(response.into_body(), 8 * 1024)
                 .await
                 .unwrap();
@@ -6827,6 +6835,81 @@ async fn replace_of_an_agent_launch_copies_its_stored_launch() {
         ]),
     };
     assert_plain_replace_copies_stored_launch(stored, true).await;
+    // A command launch reaches the listing by its own fields, so its copy in
+    // the YOLO answer needs its own round trip.
+    assert_plain_replace_copies_stored_launch(yolo_command("wrapped-agent {farhelm_args}"), true)
+        .await;
+}
+
+/// A command launch the user marked as running without checks.
+fn yolo_command(command: &str) -> farhelm_proto::SessionLaunch {
+    farhelm_proto::SessionLaunch::Command(farhelm_proto::CommandLaunch {
+        custom_agent: None,
+        command: command.to_string(),
+        yolo: true,
+        agent: None,
+        resume: None,
+    })
+}
+
+/// A YOLO approval covers the launch its question showed (R-WCVME,
+/// R-QT4W7). The app's listing can lag behind the host, so only the helm's
+/// live read can notice that the session's launch is another one by now;
+/// copying it anyway would run something unchecked that the user never saw.
+///
+/// Specified, for an agent launch and for a command launch: the helm has
+/// listed the session, and then its launch changes on the host. A confirmed
+/// Replace naming the listed launch is refused with a 409 that says so. It is
+/// not the YOLO refusal, which would ask the question again. The host gets
+/// neither a create nor a delete, and the original stays listed.
+#[farhelm_testtrace::test]
+async fn a_yolo_answer_for_another_launch_replaces_nothing() {
+    let agent = |model: &str| {
+        crate::launches::compile(
+            serde_json::from_value(serde_json::json!({
+                "harness": "codex", "model": model, "permissions": "yolo",
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    for (shown, now) in [
+        (agent("gpt-6-astra"), agent("gpt-6-sol")),
+        (yolo_command("wrapped-agent"), yolo_command("other-agent")),
+    ] {
+        let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+        let (observe, peer) = silent_supervisor(peer_side);
+        let source = farhelm_proto::SessionInfo {
+            invocation: shown.display_command(),
+            launch: shown,
+            ..rest_harness::session("sess-1", 1_700_000_000)
+        };
+        let (harness, local) = spliced_replace_harness(client_side, vec![source]).await;
+        harness.await_refreshed(local).await;
+        let (_, listing) = get_json(&harness, "/api/sessions").await;
+        harness
+            .fleet
+            .edit(local, |script| script.sessions[0].launch = now.clone());
+        let (status, headers, body) = post_text_headers(
+            &harness,
+            &harness.local_session_uri("/api/sessions/sess-1/replace"),
+            serde_json::json!({
+                "confirm_yolo": true,
+                "expected_launch": listing["sessions"][0]["launch"],
+            }),
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
+        assert!(
+            body.contains("settings changed, so nothing was replaced"),
+            "{body}"
+        );
+        assert!(!headers.contains_key(farhelm_proto::http::YOLO_CONFIRMATION_HEADER));
+        let (_, value) = get_json(&harness, "/api/sessions").await;
+        assert_eq!(row_ids(&value), [harness.local_session_ref("sess-1")]);
+        observe.send(()).unwrap();
+        peer.await.unwrap();
+    }
 }
 
 /// Plain Replace retains true, false and omitted trust without consulting
@@ -6933,8 +7016,11 @@ async fn plain_replace_retains_stored_workspace_trust_and_historical_words() {
 /// fails instead of silently changing this same-folder retention policy.
 ///
 /// `yolo` is whether the stored launch counts as YOLO: such a Replace is first
-/// refused with the confirmation header and then sent with the confirmation,
-/// while any other is sent once without one and must not be refused.
+/// refused with the confirmation header and then sent with the confirmation
+/// and the launch as the helm's own listing gave it, which the app shows and
+/// sends back. That one must equal the launch read live, or no YOLO session
+/// could be replaced at all. Any other Replace is sent once without either and
+/// must not be refused.
 async fn assert_plain_replace_copies_stored_launch(
     stored: farhelm_proto::SessionLaunch,
     yolo: bool,
@@ -7013,6 +7099,7 @@ async fn assert_plain_replace_copies_stored_launch(
     });
 
     harness.await_refreshed(local).await;
+    let (_, listing) = get_json(&harness, "/api/sessions").await;
     if yolo {
         let (refused, headers, _) = post_text_headers(
             &harness,
@@ -7030,7 +7117,10 @@ async fn assert_plain_replace_copies_stored_launch(
         &harness,
         &harness.local_session_uri("/api/sessions/sess-1/replace"),
         if yolo {
-            serde_json::json!({"confirm_yolo":true})
+            serde_json::json!({
+                "confirm_yolo": true,
+                "expected_launch": listing["sessions"][0]["launch"],
+            })
         } else {
             serde_json::json!({})
         },
@@ -7930,6 +8020,10 @@ async fn a_create_that_lost_its_answer_may_still_start() {
                 !headers.contains_key(farhelm_proto::http::CREATE_OUTCOME_HEADER)
                     && !says_the_replacement_exists(&headers),
                 "{case}: neither outcome is known: {headers:?}"
+            );
+            assert!(
+                !headers.contains_key(farhelm_proto::http::REPLACE_TIMEOUT_HEADER),
+                "{case}: the request has ended: {headers:?}"
             );
             let advice = if route == "replace" {
                 "The original session sess-1 was not removed, but its replacement may have \
@@ -16975,6 +17069,7 @@ mod client_bodies {
                 only_if_agent_ended: guard.only_if_agent_ended(),
                 refuse_if_tabs_open: guard.refuse_if_tabs_open(),
                 failed_run: guard.failed_run(),
+                expected_launch: Some(super::yolo_command("wrapped-agent {farhelm_args}")),
             };
             let req: ReplaceReq = decode(&body);
             // Without `..`, so a new client field must be checked here.
@@ -16987,8 +17082,10 @@ mod client_bodies {
                 only_if_agent_ended,
                 refuse_if_tabs_open,
                 failed_run,
+                expected_launch,
             } = &body;
             assert_eq!(&req.bulk, bulk);
+            assert_eq!(&req.expected_launch, expected_launch);
             assert_eq!(&req.confirm_yolo, confirm_yolo);
             assert_eq!(&req.settings_from_source, settings_from_source);
             assert_eq!(&req.only_if_nothing_alive, only_if_nothing_alive);

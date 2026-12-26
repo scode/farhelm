@@ -28,8 +28,8 @@
 //!   ([`Launcher::yolo_question_in_flight`]), because once an edit retired the question its write can no longer launch,
 //!   so a template applied meanwhile cannot race it.
 //!
-//! Plain Replace shares the question and supplies its own actions. Its
-//! guarded button composes a guarded replacement when the saved agent offers it.
+//! Plain Replace shares the question and supplies its own actions ([`ReplaceActions`]), among them its own check that
+//! the question is still current. Its guarded button composes a guarded replacement when the saved agent offers it.
 //!
 //! Restart with asks the launcher's question too, offering the guarded answer only while a guarded restart would still
 //! change something ([`crate::launcher::draft::LaunchDraft::guarded_still_changes`]).
@@ -48,6 +48,7 @@ use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
 use crate::launcher::draft::{Install, Tab};
+use crate::launcher::entry::{ReplaceActions, ReplaceAnswer};
 use crate::launcher::launch::YoloTarget;
 use crate::launcher::request::{Refusal, has_checkout_identity};
 use crate::launcher::yolo::YoloReason;
@@ -510,8 +511,8 @@ type LaunchAgain = Rc<dyn Fn(&YoloAsk, AnswerKind, Mark, &mut Window, &mut gpui:
 /// Whether this permanent answer's question and shown launch ([`ShownYoloLaunch`]) still match the launcher.
 type CurrentQuestion = Rc<dyn Fn(&YoloAsk, &Attempt, &gpui::App) -> bool>;
 
-/// A plain Replace's retry with consent, the caller's own.
-pub(in crate::launcher) type Retry = Rc<dyn Fn(Mark, &mut Window, &mut gpui::App)>;
+/// Say why a permanent answer that is no longer current started nothing, and whether its host setting was saved.
+type TellStale = Rc<dyn Fn(&YoloAsk, bool, &mut gpui::App)>;
 
 /// Start the guarded launch once, carrying any restart consent from the question.
 type RunGuarded = Box<dyn FnOnce(&YoloAsk, &mut Window, &mut gpui::App)>;
@@ -547,9 +548,11 @@ pub(in crate::launcher) struct Owner {
     /// Send the launch again with consent, for the user's answer at the given mark.
     launch: LaunchAgain,
     current: CurrentQuestion,
+    /// Leave the explanation of a stale permanent answer where the owner shows its refusals.
+    stale: TellStale,
     /// Redraw the owner when the host write starts or fails (the launcher draws its controls busy meanwhile).
     redraw: Rc<dyn Fn(&mut gpui::App)>,
-    /// A stale answer can leave an explanation on this launcher even if an edit has retired the old question.
+    /// The launcher to hold still while the host write is out.
     launcher: Option<WeakEntity<Launcher>>,
 }
 
@@ -576,71 +579,86 @@ impl Owner {
             });
         }
     }
-
-    /// The host refused the setting: put `reason` where the user is looking. That is the question that asked for it, or
-    /// the launcher itself once an edit has taken that question away (R-Y0FQK), where the prompt would show it to
-    /// nobody. Plain Replace has no launcher and no draft to edit, so its question is always still there.
-    fn write_refused(&self, attempt: Attempt, reason: HostSentence, cx: &mut App) {
-        if let Some(launcher) = &self.launcher {
-            let _ = launcher.update(cx, |launcher, _| {
-                if !launcher.still_asks(&attempt) {
-                    launcher.yolo_setting_result =
-                        Some(YoloSettingResult::NotSaved(reason.clone()));
-                }
-            });
-        }
-        attempt.failed(reason, cx);
-        (self.redraw)(cx);
-    }
-
-    /// Report what a stale answer accomplished. Once the host write succeeded, its effect matters even if the
-    /// launcher would now refuse for a more specific reason. Leave any newer question or pending launch alone.
-    ///
-    /// When nothing was written, there are two kinds of reason. A changed installation or a changed launch is
-    /// something the answer found out, and stays as a note until the next edit or launch. The launcher's own refusal
-    /// (Save as template open, a template waiting for the model list, a host change, the source session busy) is drawn
-    /// the way a refused press draws it, recomputed every frame, so it goes as soon as its cause does.
-    fn stale_permanent_answer(&self, ask: &YoloAsk, setting_saved: bool, cx: &mut App) {
-        let Some(launcher) = &self.launcher else {
-            return;
-        };
-        let _ = launcher.update(cx, |launcher, cx| {
-            if setting_saved {
-                launcher.yolo_setting_result = Some(YoloSettingResult::Saved(
-                    HostSentence::new("launcher-yolo-setting-saved-words")
-                        .host(&ask.host_name)
-                        .text(
-                            " will now start YOLO sessions without asking. Your session settings changed while \
-                             saving, so review them before launching.",
-                        ),
-                ));
-            } else if !ask
-                .target
-                .as_ref()
-                .is_some_and(|target| launcher.matches_yolo_target(target, cx))
-            {
-                launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Installation));
-            } else if launcher.refusal(cx).is_some() {
-                // The launcher's own refusal (Save as template open, a template waiting, a host change or the source
-                // busy) is often transient. Show it the way a refused press does, recomputed every frame, so it goes as
-                // soon as its cause does; a frozen note would keep telling the user to close a panel they already
-                // closed.
-                launcher.pressed = true;
-                launcher.note = None;
-            } else {
-                launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Launch));
-            }
-            cx.notify();
-        });
-    }
 }
 
-/// A plain Replace as a question's owner: its launch is the caller's `retry`, which sends the Replace again with
-/// consent; its question stays current (there is no draft to edit), and nothing of the launcher redraws.
-pub(in crate::launcher) fn replace_owner(retry: Retry) -> Owner {
+/// The host refused the setting: put `reason` where the user is looking. That is the question that asked for it, or
+/// the launcher itself once an edit has taken that question away (R-Y0FQK), where the prompt would show it to nobody.
+/// Plain Replace has no launcher and no draft to edit, so its question is always still there.
+fn write_refused(owner: &Owner, attempt: Attempt, reason: HostSentence, cx: &mut App) {
+    if let Some(launcher) = &owner.launcher {
+        let _ = launcher.update(cx, |launcher, _| {
+            if !launcher.still_asks(&attempt) {
+                launcher.yolo_setting_result = Some(YoloSettingResult::NotSaved(reason.clone()));
+            }
+        });
+    }
+    attempt.failed(reason, cx);
+    (owner.redraw)(cx);
+}
+
+/// Report on `launcher` what a stale answer accomplished. Once the host write succeeded, its effect matters even if the
+/// launcher would now refuse for a more specific reason. Leave any newer question or pending launch alone. It works
+/// even if an edit has retired the old question.
+///
+/// When nothing was written, there are two kinds of reason. A changed installation or a changed launch is
+/// something the answer found out, and stays as a note until the next edit or launch. The launcher's own refusal
+/// (Save as template open, a template waiting for the model list, a host change, the source session busy) is drawn
+/// the way a refused press draws it, recomputed every frame, so it goes as soon as its cause does.
+fn stale_launcher_answer(
+    launcher: &WeakEntity<Launcher>,
+    ask: &YoloAsk,
+    setting_saved: bool,
+    cx: &mut App,
+) {
+    let _ = launcher.update(cx, |launcher, cx| {
+        if setting_saved {
+            launcher.yolo_setting_result = Some(YoloSettingResult::Saved(
+                HostSentence::new("launcher-yolo-setting-saved-words")
+                    .host(&ask.host_name)
+                    .text(
+                        " will now start YOLO sessions without asking. Your session settings changed while \
+                         saving, so review them before launching.",
+                    ),
+            ));
+        } else if !ask
+            .target
+            .as_ref()
+            .is_some_and(|target| launcher.matches_yolo_target(target, cx))
+        {
+            launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Installation));
+        } else if launcher.refusal(cx).is_some() {
+            // The launcher's own refusal (Save as template open, a template waiting, a host change or the source
+            // busy) is often transient. Show it the way a refused press does, recomputed every frame, so it goes as
+            // soon as its cause does; a frozen note would keep telling the user to close a panel they already
+            // closed.
+            launcher.pressed = true;
+            launcher.note = None;
+        } else {
+            launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Launch));
+        }
+        cx.notify();
+    });
+}
+
+/// A plain Replace as a question's owner. There is no draft to edit, but the session can change under the question, so
+/// whether it is still current and what a stale answer says are the caller's ([`ReplaceActions`]). Nothing of the
+/// launcher redraws or holds still.
+pub(in crate::launcher) fn replace_owner(actions: ReplaceActions) -> Owner {
+    let ReplaceActions {
+        send,
+        current,
+        stale,
+    } = actions;
     Owner {
-        launch: Rc::new(move |_, _, mark, window, cx| retry(mark, window, cx)),
-        current: Rc::new(|_, _, _| true),
+        launch: Rc::new(move |_, kind, mark, window, cx| {
+            let answer = match kind {
+                AnswerKind::Once => ReplaceAnswer::Once,
+                AnswerKind::Permanent => ReplaceAnswer::Permanent,
+            };
+            send(answer, mark, window, cx);
+        }),
+        current: Rc::new(move |_, _, cx| current(cx)),
+        stale: Rc::new(move |_, setting_saved, cx| stale(setting_saved, cx)),
         redraw: Rc::new(|_| {}),
         launcher: None,
     }
@@ -649,6 +667,7 @@ pub(in crate::launcher) fn replace_owner(retry: Retry) -> Owner {
 /// The launcher as a question's owner. Retry the draft only while it still represents the confirmed launch.
 fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
     let (launching, checking, redrawing) = (launcher.clone(), launcher.clone(), launcher.clone());
+    let telling = launcher.clone();
     Owner {
         launch: Rc::new(move |ask, kind, mark, window, cx| {
             let _ = launching.update(cx, |launcher, cx| {
@@ -682,6 +701,9 @@ fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
                     && ask.shown.is_some()
                     && launcher.shown_yolo_launch(source, cx) == ask.shown
             })
+        }),
+        stale: Rc::new(move |ask, setting_saved, cx| {
+            stale_launcher_answer(&telling, ask, setting_saved, cx);
         }),
         redraw: Rc::new(move |cx| {
             let _ = redrawing.update(cx, |_, cx| cx.notify());
@@ -765,7 +787,7 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
 /// The permanent answer: set the host to start YOLO sessions without asking (the host settings' own command, on the
 /// host's key, as its switch sends it), and only when that succeeds launch with consent through `owner`, if its
 /// question is still current. A failed or refused write starts nothing and keeps the question up with the reason, or
-/// gives the reason in the launcher if an edit has taken the question away ([`Owner::write_refused`]).
+/// gives the reason in the launcher if an edit has taken the question away ([`write_refused`]).
 fn stop_asking_then_launch(
     ask: YoloAsk,
     attempt: Attempt,
@@ -776,7 +798,7 @@ fn stop_asking_then_launch(
     if !(owner.current)(&ask, &attempt, cx) {
         // Close a stale answer before it can write the setting or start a launch.
         attempt.succeeded(cx);
-        owner.stale_permanent_answer(&ask, false, cx);
+        (owner.stale)(&ask, false, cx);
         return;
     }
     let (Some(operations), Ok(command)) = (
@@ -810,7 +832,7 @@ fn stop_asking_then_launch(
                         // The old answer trimmed the helm's closing period, which the sentence supplies itself.
                         let words = HostText::from_host(refusal.words.raw().trim_end_matches('.'));
                         let reason = stop_asking_failed(&answered.host_name, &words);
-                        on_reply.write_refused(attempt, reason, cx);
+                        write_refused(&on_reply, attempt, reason, cx);
                     }
                     Outcome::Done(_) | Outcome::Accepted(_) => {
                         // Edits can retire the question. Registry changes can alter the request with the question
@@ -828,7 +850,7 @@ fn stop_asking_then_launch(
                                 )
                             });
                         } else {
-                            on_reply.stale_permanent_answer(&answered, true, cx);
+                            (on_reply.stale)(&answered, true, cx);
                         }
                     }
                 }

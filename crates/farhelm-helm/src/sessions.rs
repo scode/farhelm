@@ -5261,6 +5261,22 @@ pub(crate) struct ReplaceReq {
     /// Keep the displayed failure through both the live source check
     /// and the later Delete. The run can change during creation (R-QT4W7).
     failed_run: Option<farhelm_proto::FailedRun>,
+    /// The launch the user approved for this Replace; see
+    /// [`ReplaceConsent::expected_launch`].
+    expected_launch: Option<SessionLaunch>,
+}
+
+/// What the user approved for a Replace on a host that asks before YOLO
+/// launches.
+#[derive(Default)]
+pub(crate) struct ReplaceConsent {
+    /// Start a YOLO replacement although the host asks first.
+    pub(crate) confirm_yolo: bool,
+    /// The launch that the question showed, if one was asked. The approval
+    /// covers this launch and no other, so a source whose launch on its host
+    /// has changed since is refused before anything is created. The question
+    /// was drawn from the app's listing, which can lag behind the host.
+    pub(crate) expected_launch: Option<SessionLaunch>,
 }
 
 /// The launch that overrides a plain Replace's copy of the source, with where
@@ -5351,13 +5367,12 @@ pub(crate) async fn do_replace_session(
     intent_key: Option<String>,
     with: Option<ReplaceWith>,
     guard: farhelm_proto::DeleteGuard,
-    confirm_yolo: bool,
+    consent: ReplaceConsent,
     bulk: bool,
 ) -> anyhow::Result<Replaced> {
     // Cover the live source read and the gap between create and teardown.
     let _mutation = state.manager.activity().mutation(key.host);
-    let result =
-        replace_session_inner(state, key, intent_key, with, guard, confirm_yolo, bulk).await;
+    let result = replace_session_inner(state, key, intent_key, with, guard, consent, bulk).await;
     match result {
         Err(error) => {
             let row = crate::hosts::registry_row(state, key.host).await.ok();
@@ -5408,7 +5423,10 @@ async fn replace_session_inner(
     intent_key: Option<String>,
     with: Option<ReplaceWith>,
     guard: farhelm_proto::DeleteGuard,
-    confirm_yolo: bool,
+    ReplaceConsent {
+        confirm_yolo,
+        expected_launch,
+    }: ReplaceConsent,
     bulk: bool,
 ) -> anyhow::Result<Replaced> {
     let id = key.session_id.as_str();
@@ -5538,6 +5556,16 @@ async fn replace_session_inner(
     };
     if let Some(reason) = refusal {
         return Err(SupervisorError::helm(ErrorKind::Conflict, reason.to_owned()).into());
+    }
+    // A YOLO approval covers the launch its question showed. This read is
+    // what a plain Replace copies below, so nothing can change in between.
+    if expected_launch.is_some_and(|expected| expected != source.launch) {
+        return Err(SupervisorError::helm(
+            ErrorKind::Conflict,
+            "This session's settings changed, so nothing was replaced. Try Replace again."
+                .to_owned(),
+        )
+        .into());
     }
     // "Replace with" keeps the source's folder as well as its host, so the
     // body's cwd must name the folder this live row says the source is in.
@@ -5922,7 +5950,10 @@ pub(crate) async fn replace_session(
                 settings_from_source: req.settings_from_source,
             }),
             guard,
-            req.confirm_yolo,
+            ReplaceConsent {
+                confirm_yolo: req.confirm_yolo,
+                expected_launch: req.expected_launch,
+            },
             req.bulk,
         )
         .await
@@ -5950,9 +5981,15 @@ pub(crate) async fn replace_session(
             }
         }
     });
-    let (response, expired) =
+    let (mut response, expired) =
         await_reply_or_expiry(work, still_running_text(LateAction::Replace)).await;
     if expired {
+        // A create whose answer was lost is a 504 too, but it ended the
+        // Replace, so a client can tell the two apart only by this marker.
+        let (name, value) = HelmMarker::ReplaceReplyBound.header();
+        response
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
         retain_late_report(state, late_report);
     }
     response

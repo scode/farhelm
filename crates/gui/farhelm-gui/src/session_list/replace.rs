@@ -19,7 +19,8 @@
 //! - **No retry key.** The GUI writes no retry keys (R-B403W), so the request carries no `intent_key`. It sets
 //!   `confirm_yolo` only when it is sent again after the user confirmed the YOLO question ([`super::replace_yolo`]): a
 //!   host that asks before YOLO launches refuses a YOLO launch's Replace without it, and that refusal asks the
-//!   question. Every other refusal shows on the row as described below.
+//!   question. It then also names the launch the question showed, and the helm refuses a source whose launch on its
+//!   host has changed since (R-WCVME). Every other refusal shows on the row as described below.
 //! - **A host change comes first.** Replace waits for one ([`menu::launch_wait`]).
 //! - **A long wait says so.** After two seconds the row shows "Replacing on <host>… <n> s", the host's display name
 //!   and the whole seconds since the request went out, moved on once a second ([`super::outcome`]'s clock and its
@@ -43,7 +44,9 @@
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::session_requests::{CreateSessionBody, ReplaceSessionBody};
 use farhelm_proto::ui_channel::SessionRow;
-use farhelm_proto::{DeleteGuard, LaunchHarness, LaunchKind, SessionReplaceReply, SessionStatus};
+use farhelm_proto::{
+    DeleteGuard, LaunchHarness, LaunchKind, SessionLaunch, SessionReplaceReply, SessionStatus,
+};
 use gpui::{AnyWindowHandle, App, Context, SharedString, Window};
 use serde_json::json;
 
@@ -208,22 +211,45 @@ pub(crate) fn question(
         .keeps_focus_on_empty_click()
 }
 
-/// Send the source's Delete guard and, for a batch, require that it still qualifies for Replace. A Guarded answer
-/// supplies a new launch through `with` instead of YOLO consent. Both answers use the same [`ReplaceSessionBody`].
+/// What the user's answer to the YOLO question adds to the Replace that is then sent again.
+///
+/// Kept beside [`Sent`] rather than in it: a question freezes the `Sent` of the refused Replace, a small `Copy` value,
+/// while these belong to one answer.
+pub(super) enum YoloAnswer {
+    /// Start the source's saved launch in YOLO mode, once or for good.
+    AsShown {
+        /// The launch the question showed, which is all this answer covers. The helm refuses any other.
+        launch: Box<SessionLaunch>,
+        /// The host's name, if the permanent answer has just set it to start YOLO sessions without asking. If the
+        /// Replace then fails, the session says that this setting changed all the same ([`say_yolo_allowed`]).
+        yolo_allowed_on: Option<HostText>,
+    },
+    /// Start this guarded copy of the source instead.
+    Guarded(Box<CreateSessionBody>),
+}
+
+/// Send the source's Delete guard and, for a batch, require that it still qualifies for Replace. An answer to the YOLO
+/// question adds the user's consent and the launch it covers, or a new Guarded launch through `with` instead. All use
+/// the same [`ReplaceSessionBody`].
 ///
 /// `with` is always a copy of the listed row here (the launcher's Replace with builds its own body), so its presence
 /// alone marks the settings as copied. The helm then remembers none of them (R-2ET33): the owning host listed them, and
 /// a wrapper command among them would otherwise become the user's default on every host.
-pub(crate) fn command(
+fn command(
     session: &str,
     guard: DeleteGuard,
     bulk: bool,
-    consent: bool,
-    with: Option<CreateSessionBody>,
+    answer: Option<YoloAnswer>,
 ) -> Result<Command, PathError> {
+    let (expected_launch, with) = match answer {
+        None => (None, None),
+        Some(YoloAnswer::AsShown { launch, .. }) => (Some(*launch), None),
+        Some(YoloAnswer::Guarded(with)) => (None, Some(*with)),
+    };
     let body = ReplaceSessionBody {
         bulk,
-        confirm_yolo: consent,
+        confirm_yolo: expected_launch.is_some(),
+        expected_launch,
         settings_from_source: with.is_some(),
         with,
         only_if_nothing_alive: guard.only_if_nothing_alive(),
@@ -345,7 +371,6 @@ pub(crate) struct Sent {
     pub(super) surface: Surface,
     /// Which press to count focus movement from, including across a host setting write.
     pub(super) mark: Mark,
-    consent: bool,
 }
 
 impl Sent {
@@ -357,7 +382,6 @@ impl Sent {
             bulk: false,
             surface,
             mark,
-            consent: false,
         }
     }
 }
@@ -379,40 +403,64 @@ pub(crate) fn send(
 
 /// Settle the YOLO question by sending a guarded replacement or confirming
 /// the original launch. Both preserve the source's Delete guard and the batch's
-/// eligibility check, and count focus movement from this answer's press.
+/// eligibility check, and count focus movement from this answer's press at `mark`.
 pub(super) fn send_after_yolo_question(
     key: &str,
     original: Sent,
-    answer: Mark,
-    guarded: Option<CreateSessionBody>,
+    mark: Mark,
+    answer: YoloAnswer,
     window: AnyWindowHandle,
     cx: &mut App,
 ) {
-    let sent = Sent {
-        mark: answer,
-        consent: guarded.is_none(),
-        ..original
-    };
-    send_as(key, sent, guarded, window, cx);
+    send_as(key, Sent { mark, ..original }, Some(answer), window, cx);
 }
 
 /// Send `key`'s Replace as `sent` says, unless a host change is in flight ([`menu::refuse_for_host_change`]) or the
 /// session has other work in flight ([`super::bulk::not_sent`]). Both say so on the session. A YOLO question's
 /// permanent answer confirmed then has already written its host's setting, which stays written while the Replace waits
-/// for the user to ask again.
+/// for the user to ask again, so the session's line says that too.
 fn send_as(
     key: &str,
     sent: Sent,
-    with: Option<CreateSessionBody>,
+    answer: Option<YoloAnswer>,
     window: AnyWindowHandle,
     cx: &mut App,
 ) {
+    let allowed_on = yolo_allowed_on(answer.as_ref());
     if menu::refuse_for_host_change(key, Work::Replace, cx) {
+        say_yolo_allowed(key, allowed_on, cx);
         return;
     }
-    if let Err(refused) = start_sent(key, sent, with, window, |_| {}, cx) {
+    if let Err(refused) = start_sent(key, sent, answer, window, |_| {}, cx) {
+        let busy = matches!(refused, NotStarted::Busy(_));
         super::bulk::not_sent(key, Work::Replace, "Replace", refused, cx);
+        // The other reasons leave no line, so one that is there is about something else.
+        if busy {
+            say_yolo_allowed(key, allowed_on, cx);
+        }
     }
+}
+
+/// The host whose setting `answer` changed before its Replace was sent, if it did.
+fn yolo_allowed_on(answer: Option<&YoloAnswer>) -> Option<HostText> {
+    match answer {
+        Some(YoloAnswer::AsShown {
+            yolo_allowed_on, ..
+        }) => yolo_allowed_on.clone(),
+        Some(YoloAnswer::Guarded(_)) | None => None,
+    }
+}
+
+/// End `key`'s line, which has just said why its Replace started nothing or failed, with the news that `host` now
+/// starts YOLO sessions without asking: the permanent answer saved that first, and the user might otherwise take the
+/// whole answer for undone (R-Y0FQK, R-WCVME). Nothing for an answer that changed no setting.
+pub(super) fn say_yolo_allowed(key: &str, host: Option<HostText>, cx: &mut App) {
+    let Some((host, operations)) = host.zip(session::current_operations(cx)) else {
+        return;
+    };
+    operations.update(cx, |operations, cx| {
+        operations.note_yolo_allowed(&OpKey::session(key), host, cx);
+    });
 }
 
 /// The plain Replace a bulk Restart/Replace of the marked sessions (`super::bulk`) sends `key` with `guard`, settling
@@ -439,7 +487,6 @@ pub(super) fn start(
         bulk: true,
         surface: Surface::Row,
         mark,
-        consent: false,
     };
     start_sent(key, sent, None, window, then, cx)
 }
@@ -450,18 +497,25 @@ pub(super) fn start(
 fn start_sent(
     key: &str,
     sent: Sent,
-    with: Option<CreateSessionBody>,
+    answer: Option<YoloAnswer>,
     window: AnyWindowHandle,
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<(), NotStarted> {
     let source = key.to_owned();
+    let allowed_on = yolo_allowed_on(answer.as_ref());
     let started = super::start_request(
         &OpKey::session(key),
-        command(key, sent.guard, sent.bulk, sent.consent, with),
+        command(key, sent.guard, sent.bulk, answer),
         cx,
         move |settled, cx| {
             settle_sent(&source, sent, window, settled, cx);
+            // After the helm's own reply bound the Replace goes on, so its words stay as they are. A 504 without the
+            // marker is a Replace that ended, such as one whose create was never answered.
+            if matches!(&settled.outcome, Outcome::Refused(refusal) if !refusal.has(HelmMarker::ReplaceReplyBound))
+            {
+                say_yolo_allowed(&source, allowed_on, cx);
+            }
             then(cx);
         },
     );
@@ -595,7 +649,7 @@ mod tests {
             DeleteGuard::AgentEnded,
             DeleteGuard::NothingAlive,
         ] {
-            let built = command("a", guard, false, false, None).unwrap();
+            let built = command("a", guard, false, None).unwrap();
             assert_eq!(built.work(), Work::Replace);
             assert_eq!(
                 built.path().as_str(),

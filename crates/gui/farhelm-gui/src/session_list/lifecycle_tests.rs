@@ -110,10 +110,14 @@ pub(crate) fn replace(key: &str, guard: DeleteGuard) -> (String, Value) {
     (format!("/api/sessions/{key}/replace"), body)
 }
 
-/// [`replace`] sent again with the user's YOLO consent: the same body with `confirm_yolo` set and nothing else changed.
-pub(crate) fn consented(key: &str, guard: DeleteGuard) -> (String, Value) {
+/// [`replace`] sent again with the user's YOLO consent: the same body with `confirm_yolo` set and the launch the
+/// question showed, for a session with the fixture's own launch. The launch goes through the listing's type, because
+/// the window sends it as it decoded it.
+pub(crate) fn consented(key: &'static str, guard: DeleteGuard) -> (String, Value) {
     let (path, mut body) = replace(key, guard);
+    let shown: SessionRow = serde_json::from_value(session(key).entry().value).unwrap();
     body["confirm_yolo"] = json!(true);
+    body["expected_launch"] = serde_json::to_value(shown.info.launch).unwrap();
     (path, body)
 }
 
@@ -408,7 +412,8 @@ fn a_skipped_stop_and_a_replace_yolo_retry_keep_the_displayed_failed_runs(cx: &m
     assert!(in_row(cx, "prompt-confirm", "b").is_some());
     test_support::click(cx, "prompt-confirm");
     test_support::settle(cx);
-    body["confirm_yolo"] = json!(true);
+    let (_, mut body) = consented("b", DeleteGuard::NoTabs);
+    body["failed_run"] = json!(b);
     assert_eq!(requests(pending(&mut fake)), [(path, body)]);
 }
 
@@ -1524,37 +1529,334 @@ fn guarded_answer_replaces_with_the_saved_choices_and_delete_guard(cx: &mut Test
     assert!(!drawn(cx, "prompt-alternative-0"));
 }
 
-/// A row can leave the listing before an already-drawn Guarded answer is clicked. The answer should leave an
-/// explanation on that session's operation line instead of silently closing or sending a replacement.
+/// A row can leave the listing before an already-drawn answer is clicked. Every answer that starts a session should
+/// then leave an explanation on that session's operation line instead of silently closing or sending a replacement, and
+/// the permanent one must not change the host's setting for a session the window no longer knows (R-WCVME).
+/// Specified: for the guarded, permanent and one-off answers in turn, a click on the drawn answer after a has left the
+/// listing records the note, closes the question and sends nothing.
 #[gpui::test]
-fn guarded_answer_leaves_a_note_if_the_source_left_the_listing(cx: &mut TestAppContext) {
+fn an_answer_leaves_a_note_if_the_source_left_the_listing(cx: &mut TestAppContext) {
     let source = ended("a").launch(json!({
         "kind": "agent",
         "selection": {"harness": "codex", "permissions": "yolo"},
         "start": ["codex", "{farhelm_args}"],
         "resume": null,
     }));
-    let (mut helm, cx, id) = replacing_open(cx, source);
-    refuse_for_yolo(&mut helm, cx, id);
-    assert_eq!(
-        label_of(cx, "prompt-alternative-0").as_deref(),
-        Some("Replace as guarded instead")
+    let (mut helm, cx) = open_main(
+        cx,
+        snapshot(&[(source.clone(), 0), (session("b"), 0)], false),
     );
-    let guarded = test_support::center(cx, "prompt-alternative-0");
-    test_support::show_next_frame(cx);
-    cx.update(|window, cx| {
-        test_support::withdraw_presented_choice::<SessionRow>("a", cx);
-        test_support::click_before_redraw(guarded, window, cx);
-        let operations = session::current_operations(cx).unwrap();
-        let note = operations.read(cx).failure(&OpKey::session("a")).unwrap();
+    pending(&mut helm);
+    for answer in [
+        "prompt-alternative-0",
+        PERMANENT_REPLACE_ANSWER,
+        "prompt-confirm",
+    ] {
+        push(&mut helm, &["a", "b"], &[(source.clone(), 0)], cx);
+        choose(cx, "session-menu-a", "session-menu-replace");
+        test_support::click(cx, "prompt-confirm");
+        let [(id, _, _)] = pending(&mut helm)[..] else {
+            panic!("one Replace was sent");
+        };
+        refuse_for_yolo(&mut helm, cx, id);
         assert_eq!(
-            note.message.raw(),
-            "This session changed while the dialog was open. Try Replace again."
+            label_of(cx, "prompt-alternative-0").as_deref(),
+            Some("Replace as guarded instead")
         );
-    });
+        let at = test_support::center(cx, answer);
+        test_support::show_next_frame(cx);
+        cx.update(|window, cx| {
+            test_support::withdraw_presented_choice::<SessionRow>("a", cx);
+            test_support::click_before_redraw(at, window, cx);
+            let operations = session::current_operations(cx).unwrap();
+            let note = operations.read(cx).failure(&OpKey::session("a")).unwrap();
+            assert_eq!(
+                note.message.raw(),
+                "This session changed, so nothing was replaced. Try Replace again."
+            );
+            assert_eq!(note.yolo_allowed_on, None, "{answer} saved no setting");
+        });
+        test_support::settle(cx);
+        assert!(answer_requests(&mut helm).is_empty(), "{answer}");
+        assert!(!drawn(cx, "prompt-alternative-0"));
+    }
+}
+
+/// The line of a session whose Replace question was answered after the session had changed.
+const CHANGED: &str = "Replace: This session changed, so nothing was replaced. Try Replace again.";
+
+/// What a line ends with when the permanent answer changed the host's setting and its Replace then started nothing.
+const NOW_ALLOWED: &str = " buildbox will now start YOLO sessions without asking.";
+
+/// The paths of the Replaces and of the writes of a host's YOLO setting sent since the last call: everything an answer
+/// to the YOLO question can send. They stay unanswered, and every other command is answered with success.
+fn answer_requests(fake: &mut FakeHelm) -> Vec<String> {
+    let mut found = Vec::new();
+    for command in fake.commands() {
+        if command.path.ends_with("/replace") || command.path.ends_with("/yolo-without-asking") {
+            found.push(command.path);
+        } else {
+            fake.reply(command.id, 200, None);
+        }
+    }
+    found
+}
+
+/// a's permanent answer given, and its write of the host's setting out: the window, the fake and the write's id. For
+/// tests of what can still happen before the Replace goes.
+fn permanent_answer_out(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, u64) {
+    let (mut fake, cx, id) = replacing_the_open_session(cx);
+    refuse_for_yolo(&mut fake, cx, id);
+    test_support::click(cx, PERMANENT_REPLACE_ANSWER);
+    let [write] = &fake.commands()[..] else {
+        panic!("only the host write is out");
+    };
+    assert_eq!(write.path, "/api/hosts/2/yolo-without-asking");
+    let write = write.id;
+    (fake, cx, write)
+}
+
+/// a with another launch than the fixture's, which the YOLO question showed.
+fn relaunched_a() -> Fixture {
+    session("a").launch(json!({
+        "kind": "command", "command": "other-agent", "yolo": true, "agent": null, "resume": null,
+    }))
+}
+
+/// R-WCVME: the user agreed to run one launch on one host unchecked, and the session can get another launch or host
+/// while the question is open. An answer that went ahead would start something the user never saw, and the permanent
+/// one would first turn off the host's question for good.
+///
+/// Specified: with a's question open, a's launch changes, or a moves to another host. The one-off and the permanent
+/// answer then send nothing, not even the setting; the question goes, and a's row says that the session changed.
+#[gpui::test]
+fn an_approving_answer_sends_nothing_once_the_source_changed(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
+    pending(&mut fake);
+    for (change, now) in [
+        ("the launch", relaunched_a()),
+        ("the host", session("a").host(1)),
+    ] {
+        for answer in ["prompt-confirm", PERMANENT_REPLACE_ANSWER] {
+            push(&mut fake, &["a", "b"], &[(session("a"), 0)], cx);
+            choose(cx, "session-menu-a", "session-menu-replace");
+            test_support::click(cx, "prompt-confirm");
+            let [(id, _, _)] = pending(&mut fake)[..] else {
+                panic!("one Replace was sent");
+            };
+            refuse_for_yolo(&mut fake, cx, id);
+            assert_eq!(label_of(cx, "session-outcome-a"), None, "the premise");
+            push(&mut fake, &["a", "b"], &[(now.clone(), 0)], cx);
+            test_support::click(cx, answer);
+            test_support::settle(cx);
+            assert!(
+                answer_requests(&mut fake).is_empty(),
+                "{answer} sent nothing after {change} changed"
+            );
+            assert!(!drawn(cx, answer), "the question went");
+            assert_eq!(
+                label_of(cx, "session-outcome-a").as_deref(),
+                Some(CHANGED),
+                "{answer} after {change} changed"
+            );
+        }
+    }
+}
+
+/// R-WCVME: Cancel starts nothing whatever became of the session, so a note about the change would only alarm.
+/// Specified: with a's question open, a's launch changes; Cancel closes the question, sends nothing and leaves no line.
+#[gpui::test]
+fn cancel_leaves_no_note_after_the_source_changed(cx: &mut TestAppContext) {
+    let (mut fake, cx, id) = replacing_the_open_session(cx);
+    refuse_for_yolo(&mut fake, cx, id);
+    push(&mut fake, &["a", "b"], &[(relaunched_a(), 0)], cx);
+    test_support::click(cx, "prompt-cancel");
+    assert!(!drawn(cx, "prompt-confirm"), "the question went");
+    assert!(answer_requests(&mut fake).is_empty());
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+}
+
+/// R-WCVME: the permanent answer is two requests, and the session can change between them. The setting is then already
+/// saved, and a user told only that nothing was replaced would believe the host still asks.
+/// Specified: a's launch changes while the setting's write is out. Once the write succeeds no Replace goes, and a's row
+/// says that the session changed and that the host now starts YOLO sessions without asking.
+#[gpui::test]
+fn a_change_after_the_setting_was_saved_says_the_host_no_longer_asks(cx: &mut TestAppContext) {
+    let (mut fake, cx, write) = permanent_answer_out(cx);
+    push(&mut fake, &["a", "b"], &[(relaunched_a(), 0)], cx);
+    fake.reply(write, 200, Some(json!({})));
     test_support::settle(cx);
-    assert!(pending(&mut helm).is_empty());
-    assert!(!drawn(cx, "prompt-alternative-0"));
+    assert!(answer_requests(&mut fake).is_empty(), "no Replace");
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("{CHANGED}{NOW_ALLOWED}"))
+    );
+}
+
+/// R-WCVME: a session can leave the list while the setting is being saved, taking the row that would show the note.
+/// The note is kept for the session, since the saved setting stays true. Specified: a leaves the list while the write
+/// is out; once the write succeeds no Replace goes; when a is listed again, its row shows the longer note.
+#[gpui::test]
+fn the_note_about_a_saved_setting_waits_for_the_row_to_come_back(cx: &mut TestAppContext) {
+    let (mut fake, cx, write) = permanent_answer_out(cx);
+    fake.push(change(listing_meta(&["b"], 1, false), &[], &["a"]));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-row-a"), "the premise: a is gone");
+    fake.reply(write, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(answer_requests(&mut fake).is_empty(), "no Replace");
+    push(&mut fake, &["a", "b"], &[(session("a"), 0)], cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("{CHANGED}{NOW_ALLOWED}"))
+    );
+}
+
+/// R-4J40Y keeps the open session's outcome in its header, which is all that can show it while a filter hides the row.
+/// Specified: a, open, is asked for Replace from its header and answered permanently. While the write is out a filter
+/// hides a's row and a's launch changes. Once the write succeeds no Replace goes, and the header shows the longer note.
+#[gpui::test]
+fn the_header_shows_the_note_while_a_filter_hides_the_row(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
+    pending(&mut fake);
+    test_support::click(cx, "session-header-replace");
+    test_support::click(cx, "prompt-confirm");
+    let [(id, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Replace was sent");
+    };
+    refuse_for_yolo(&mut fake, cx, id);
+    test_support::click(cx, PERMANENT_REPLACE_ANSWER);
+    let [write] = &fake.commands()[..] else {
+        panic!("only the host write is out");
+    };
+    fake.push(change(
+        carrying(listing_meta(&["b"], 2, false), "a"),
+        &[relaunched_a()],
+        &[],
+    ));
+    test_support::settle(cx);
+    assert!(
+        !drawn(cx, "session-row-a"),
+        "the premise: a's row is hidden"
+    );
+    assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
+    fake.reply(write.id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(answer_requests(&mut fake).is_empty(), "no Replace");
+    assert_eq!(
+        label_of(cx, "session-header-outcome-a"),
+        Some(format!("{CHANGED}{NOW_ALLOWED}"))
+    );
+}
+
+/// R-WCVME: the helm can still refuse the permanent answer's Replace, for one because the launch on the host is newer
+/// than the list. Its words say that nothing was replaced, which leaves the saved setting unsaid. Specified: the
+/// setting is saved and the helm refuses the Replace; a's row shows the helm's words, then that the host no longer
+/// asks. Its next Replace takes the line away as usual.
+#[gpui::test]
+fn a_helm_refusal_after_the_setting_was_saved_says_both(cx: &mut TestAppContext) {
+    const REFUSAL: &str =
+        "This session's settings changed, so nothing was replaced. Try Replace again.";
+    let (mut fake, cx, write) = permanent_answer_out(cx);
+    fake.reply(write, 200, Some(json!({})));
+    test_support::settle(cx);
+    let [(again, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Replace was sent again");
+    };
+    fake.reply(again, 409, Some(json!(REFUSAL)));
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Replace: {REFUSAL}{NOW_ALLOWED}"))
+    );
+    choose(cx, "session-menu-a", "session-menu-replace");
+    test_support::click(cx, "prompt-confirm");
+    assert_eq!(pending(&mut fake).len(), 1, "a's next Replace");
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+}
+
+/// R-WCVME: the window itself holds a Replace back while a host change runs, after the permanent answer has saved the
+/// setting. Specified: Add host's probe starts while the write is out. Once the write succeeds no Replace goes, and a's
+/// row says why and that the host no longer asks.
+#[gpui::test]
+fn a_host_change_after_the_setting_was_saved_says_both(cx: &mut TestAppContext) {
+    use crate::launcher::launch_tests::{HostChange, start_host_change};
+    let (mut fake, cx, write) = permanent_answer_out(cx);
+    start_host_change(cx, HostChange::Probe);
+    fake.reply(write, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(answer_requests(&mut fake).is_empty(), "no Replace");
+    let line = label_of(cx, "session-outcome-a").expect("a line");
+    assert!(
+        line.starts_with("Replace: Wait for the host change"),
+        "{line}"
+    );
+    assert!(line.ends_with(NOW_ALLOWED), "{line}");
+}
+
+/// R-WCVME: a session that is busy again when the setting is saved also holds the Replace back, and unlike the other
+/// refusals of the operation store this one leaves a line. The open question does not refuse every action (Pin and Mark
+/// unread use the session's key too), so this can happen. Specified: a is held while the write is out. Once the write
+/// succeeds no Replace goes, and a's row says why and that the host no longer asks.
+#[gpui::test]
+fn a_session_busy_again_after_the_setting_was_saved_says_both(cx: &mut TestAppContext) {
+    let (mut fake, cx, write) = permanent_answer_out(cx);
+    cx.update(|_, cx| super::bulk::hold("a", crate::operations::Work::Rename, cx))
+        .expect("a is free while the host's setting is written");
+    fake.reply(write, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(answer_requests(&mut fake).is_empty(), "no Replace");
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!(
+            "Replace: not started, another operation was in progress. Try again.{NOW_ALLOWED}"
+        ))
+    );
+}
+
+/// R-WCVME: a Replace whose reply the helm gave up waiting for goes on, so nothing has failed and its words stay as
+/// they are. Every other failure has ended the Replace, also one with the same status: the helm answers 504 for a
+/// create whose answer was lost, and the user must then learn that the next Replace won't ask
+/// (`an_unanswered_create_after_the_setting_was_saved_says_both`). Specified: the setting is saved and the Replace is
+/// answered 504 with the helm's marker; a's row shows the helm's words alone.
+#[gpui::test]
+fn a_timed_out_replace_says_nothing_about_the_setting(cx: &mut TestAppContext) {
+    const LATE: &str = "buildbox did not answer in time";
+    let (mut fake, cx, write) = permanent_answer_out(cx);
+    fake.reply(write, 200, Some(json!({})));
+    test_support::settle(cx);
+    let [(again, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Replace was sent again");
+    };
+    fake.reply_marked(
+        again,
+        504,
+        vec![HelmMarker::ReplaceReplyBound],
+        Some(json!(LATE)),
+    );
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Replace: {LATE}"))
+    );
+}
+
+/// The other half of [`a_timed_out_replace_says_nothing_about_the_setting`]: a 504 without the helm's marker.
+#[gpui::test]
+fn an_unanswered_create_after_the_setting_was_saved_says_both(cx: &mut TestAppContext) {
+    const LOST: &str = "The host didn't confirm the launch";
+    let (mut fake, cx, write) = permanent_answer_out(cx);
+    fake.reply(write, 200, Some(json!({})));
+    test_support::settle(cx);
+    let [(again, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Replace was sent again");
+    };
+    fake.reply(again, 504, Some(json!(LOST)));
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Replace: {LOST}.{NOW_ALLOWED}"))
+    );
 }
 
 /// Custom flags may opt out of checks. The confirmation keeps those flags
@@ -1743,7 +2045,7 @@ fn guard_now(cx: &mut VisualTestContext, key: &str) -> Option<DeleteGuard> {
 /// open. `consent` (the permanent answer once its host write succeeds) sends one Replace of a with `confirm_yolo` and
 /// `only_if_nothing_alive` set; the helm's refusal saying both sessions still exist shows as "Replace: …" where the
 /// Replace was asked (a's row line, or the header's); and the refusal moves nothing: the open session stays the same
-/// and a is still listed.
+/// and a is still listed. After the permanent answer the line also says that the host no longer asks (R-WCVME).
 pub(crate) fn nothing_alive_guard_survives(
     cx: &mut TestAppContext,
     from: ReplaceFrom,
@@ -1835,7 +2137,14 @@ pub(crate) fn nothing_alive_guard_survives(
                  sessions still exist";
     fake.reply(again, 500, Some(json!(words)));
     test_support::settle(cx);
-    assert_eq!(label_of(cx, line), Some(format!("Replace: {words}")));
+    let setting = match consent {
+        Consent::Once => String::new(),
+        Consent::StopAsking => format!(".{NOW_ALLOWED}"),
+    };
+    assert_eq!(
+        label_of(cx, line),
+        Some(format!("Replace: {words}{setting}"))
+    );
     assert_eq!(
         selected(cx).as_deref(),
         Some(open),
@@ -2538,9 +2847,9 @@ fn a_question_too_tall_for_the_recovery_card_keeps_its_focused_answer_in_view(
 /// what its answers send or let one go out twice (R-W7PNN, R-JW1F1).
 ///
 /// Specified, with a filtered out and its row's question below the top row: the one-off answer sends one Replace of a
-/// with consent and the Delete guard the Replace question froze; the permanent answer writes the host's setting and
-/// then sends the same; and the guarded answer sends one Replace with a guarded launch, that guard, and a's folder and
-/// title, the title as a rename that arrived while the row was gone left it (R-GR8HA).
+/// with consent, the launch the question showed and the Delete guard the Replace question froze; the permanent answer
+/// writes the host's setting and then sends the same; and the guarded answer sends one Replace with a guarded launch,
+/// that guard, and a's folder and title, the title as a rename that arrived while the row was gone left it (R-GR8HA).
 fn answer_a_moved_question(cx: &mut TestAppContext, answer: &'static str) {
     let source = ended("a").title("Notes").cwd("/work").launch(json!({
         "kind": "agent",
@@ -2548,6 +2857,7 @@ fn answer_a_moved_question(cx: &mut TestAppContext, answer: &'static str) {
         "start": ["codex", "{farhelm_args}"],
         "resume": null,
     }));
+    let shown: SessionRow = serde_json::from_value(source.entry().value).unwrap();
     let renamed = source.clone().title("Final notes");
     let (mut fake, cx, id) = replacing_open(cx, source);
     refuse_for_yolo(&mut fake, cx, id);
@@ -2580,11 +2890,9 @@ fn answer_a_moved_question(cx: &mut TestAppContext, answer: &'static str) {
         assert_eq!(body["with"]["title"], json!("Final notes"));
         assert_eq!(body["with"]["cwd"], json!("/work"));
     } else {
-        assert_eq!(
-            sent,
-            [consented("a", DeleteGuard::NothingAlive)],
-            "{answer}"
-        );
+        let mut expected = consented("a", DeleteGuard::NothingAlive);
+        expected.1["expected_launch"] = serde_json::to_value(shown.info.launch).unwrap();
+        assert_eq!(sent, [expected], "{answer}");
     }
     assert!(!drawn(cx, "prompt-confirm"), "{answer} closed the question");
 }

@@ -161,9 +161,11 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the session's current entry when
   answered, also while a filter leaves the open session's row out (R-4J40Y): a concurrent rename can carry over, and the
   directory stays fixed for that session.
-- R-WCVME: If, before the YOLO answer, the helm no longer lists or carries the source (a filter alone does not remove
-  the open session, R-4J40Y), the source moves to another host or its saved launch changes, the desktop sends no guarded
-  Replace and records the note asking the user to choose Replace again.
+- R-WCVME: If, before a one-time, permanent or guarded answer to Replace's YOLO question, the helm no longer lists or
+  carries the source (a filter alone does not remove the open session, R-4J40Y), the source moves to another host or its
+  saved launch changes, the desktop sends no Replace and records the note asking the user to choose Replace again; a
+  permanent answer checks this before it saves the host setting (accepted gap for a source that is no longer listed in
+  detail).
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-P529B: Desktop environment-session Delete sends `?delete_environment_session=true` (plus `failed_run` for non-ended
   direct Errors), while whole-environment consent covers all sessions; on a 504 carry-on, drop the pending op and follow
@@ -556,8 +558,28 @@ test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_
 
 ### R-WCVME: A source that changed before the answer gets a note, not a Replace
 
-enforced_by: test:lifecycle_tests.rs::guarded_answer_leaves_a_note_if_the_source_left_the_listing,
-test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_replace_once, review
+A permanent answer checks again after the host has saved the setting. Because the listing can lag behind the host, the
+one-time and the permanent answer also send the launch that the question showed, and the helm refuses the Replace, with
+nothing created, if the session's launch on the host differs (`crates/farhelm-helm/src/sessions/INTERNALS.md`, R-QT4W7).
+If a permanent answer saved the setting and the Replace is then refused or fails, in this check, in the app (such as for
+a host change in flight) or at the helm, the session's message also says that the host now starts YOLO sessions without
+asking. A Replace whose reply timed out (`HelmMarker::ReplaceReplyBound`) goes on: its message stays as it is, and a
+later failure in the notices bell does not mention the setting. Accepted gap: while the window neither lists the session
+nor has it open, that message is not shown, and only the host's settings show the saved change.
+
+enforced_by: test:lifecycle_tests.rs::an_answer_leaves_a_note_if_the_source_left_the_listing,
+test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_replace_once,
+test:lifecycle_tests.rs::an_approving_answer_sends_nothing_once_the_source_changed,
+test:lifecycle_tests.rs::cancel_leaves_no_note_after_the_source_changed,
+test:lifecycle_tests.rs::a_change_after_the_setting_was_saved_says_the_host_no_longer_asks,
+test:lifecycle_tests.rs::the_note_about_a_saved_setting_waits_for_the_row_to_come_back,
+test:lifecycle_tests.rs::the_header_shows_the_note_while_a_filter_hides_the_row,
+test:lifecycle_tests.rs::a_helm_refusal_after_the_setting_was_saved_says_both,
+test:lifecycle_tests.rs::a_host_change_after_the_setting_was_saved_says_both,
+test:lifecycle_tests.rs::a_timed_out_replace_says_nothing_about_the_setting,
+test:lifecycle_tests.rs::a_session_busy_again_after_the_setting_was_saved_says_both,
+test:lifecycle_tests.rs::an_unanswered_create_after_the_setting_was_saved_says_both,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_create_that_lost_its_answer_may_still_start, review
 
 ### R-GX1XF: Replace with sends no intent key
 

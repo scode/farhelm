@@ -305,12 +305,16 @@ pub enum HelmMarker {
     /// [`crate::http::REPLACEMENT_HEADER`]: a Replace that failed after its
     /// new session was created, so a client must not say that nothing started.
     ReplacementExists,
+    /// [`crate::http::REPLACE_TIMEOUT_HEADER`]: the helm's wait for a Replace
+    /// elapsed and the Replace goes on. A 504 without it is a Replace that
+    /// ended.
+    ReplaceReplyBound,
 }
 
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 14] = [
+    pub const ALL: [HelmMarker; 15] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
@@ -325,6 +329,7 @@ impl HelmMarker {
         HelmMarker::StopAndSuspendSuspendFailed,
         HelmMarker::StopAndSuspendCleanupIncomplete,
         HelmMarker::ReplacementExists,
+        HelmMarker::ReplaceReplyBound,
     ];
 
     /// The response header that states this marker, and the one value it
@@ -373,6 +378,9 @@ impl HelmMarker {
                 http::STOP_AND_SUSPEND_CLEANUP_INCOMPLETE,
             ),
             HelmMarker::ReplacementExists => (http::REPLACEMENT_HEADER, http::REPLACEMENT_EXISTS),
+            HelmMarker::ReplaceReplyBound => {
+                (http::REPLACE_TIMEOUT_HEADER, http::REPLACE_REPLY_BOUND)
+            }
         }
     }
 }
@@ -2059,6 +2067,12 @@ mod tests {
                 "x-farhelm-replacement",
                 "exists",
                 "replacement_exists",
+            ),
+            (
+                HelmMarker::ReplaceReplyBound,
+                "x-farhelm-replace-timeout",
+                "helm-reply-bound",
+                "replace_reply_bound",
             ),
         ];
         assert_eq!(

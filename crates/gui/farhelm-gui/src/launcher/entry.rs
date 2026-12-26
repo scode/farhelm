@@ -588,8 +588,32 @@ pub use super::view::yolo_question::YoloAsk;
 
 /// The user can keep the saved launch or choose a newly composed Guarded replacement.
 pub(crate) enum ReplaceAnswer {
-    Yolo,
+    /// Start the saved launch this once.
+    Once,
+    /// Start the saved launch. The host has just been set to start YOLO sessions without asking.
+    Permanent,
     Guarded,
+}
+
+/// Sends the replacement that an answer to the YOLO question chose ([`ReplaceActions::send`]).
+pub(crate) type SendReplacement = Rc<dyn Fn(ReplaceAnswer, Mark, &mut Window, &mut App)>;
+
+/// Says that the question no longer fits the source ([`ReplaceActions::stale`]).
+pub(crate) type SayStale = Rc<dyn Fn(bool, &mut App)>;
+
+/// What the plain Replace that a YOLO question belongs to does for it. The launch and host are the caller's to watch,
+/// because an answer that starts a session covers only the ones the question showed (R-WCVME).
+pub(crate) struct ReplaceActions {
+    /// Send the chosen replacement under the caller's own key, for the answer at the given mark. Runs at most once:
+    /// for Guarded, for the one-off answer, or for the permanent one only after its host write (the host settings' own
+    /// "Start YOLO sessions without asking") has succeeded.
+    pub(crate) send: SendReplacement,
+    /// Whether the source still has the launch and host that the question shows. Only the permanent answer is checked
+    /// with this, before its host write and after it. `send` checks the other answers itself.
+    pub(crate) current: Rc<dyn Fn(&App) -> bool>,
+    /// A permanent answer found the source changed and sent nothing: say so. `true` if the host write had already
+    /// succeeded, so that the user learns that the host no longer asks.
+    pub(crate) stale: SayStale,
 }
 
 /// Ask the YOLO question for a plain Replace the helm refused because the source's host asks before YOLO launches (the
@@ -602,39 +626,35 @@ pub(crate) enum ReplaceAnswer {
 /// (R-V6G9Y: "a plain Replace's question, which arrives after its reply, takes focus only if the user has not moved on
 /// since answering Replace"). A saved YOLO launch can offer a guarded replacement when its agent supports Guarded.
 ///
-/// `retry` dispatches the chosen replacement under the caller's own key. It runs at most once: for Guarded, the one-off answer, or for the
-/// permanent answer only after that answer's host write (the host settings' own "Start YOLO sessions without asking")
-/// has succeeded; a failed write runs nothing and keeps the question up with the reason. It is handed the mark of the
-/// answer's press, which the caller combines with its own operation's moved-on flag for what the Replace's reply may
-/// open: the permanent answer's retry runs from the write's reply, after any press the user made meanwhile.
+/// `actions` are the caller's ([`ReplaceActions`]). A failed host write sends nothing and keeps the question up with
+/// the reason. `send` is handed the mark of the answer's press, which the caller combines with its own operation's
+/// moved-on flag for what the Replace's reply may open: the permanent answer's runs from the write's reply, after any
+/// press the user made meanwhile.
 ///
 /// Drawing is the caller's: draw what this returns as a child (`.child(question.clone())`) from the next frame on,
 /// where it is visible, scrolling its row, header or card into view (R-1QBY8: "scrolled into view"); on the page, focus
 /// moves to Cancel at once, and a question not drawn in the next frame loses it. Once answered it draws nothing. While
 /// `question.in_flight(cx)` the permanent answer's write is out: if the caller stops drawing it meanwhile (the row
-/// scrolled away, the selection changed), the write still runs on and its success still calls `retry`, which must cope
-/// with the source having moved on. A reset drops the write's reply, leaving the question in flight for good, so drop
-/// it with the UI session.
+/// scrolled away, the selection changed), the write still runs on and its success still calls `send` or `stale`, which
+/// must cope with the source being gone. A reset drops the write's reply, leaving the question in flight for good, so
+/// drop it with the UI session.
 pub(crate) fn ask_yolo_for_replace(
     host: i64,
     host_name: HostText,
     launch: &SessionLaunch,
     mark: &Mark,
-    retry: impl Fn(ReplaceAnswer, Mark, &mut Window, &mut App) + 'static,
+    actions: ReplaceActions,
     window: &mut Window,
     cx: &mut App,
 ) -> prompt::Inline<YoloAsk> {
     let ask = YoloAsk::for_stored_launch(host, host_name, launch, cx);
-    let retry = Rc::new(retry);
     let guarded = ask.guarded.then(|| {
-        let retry = Rc::clone(&retry);
+        let send = Rc::clone(&actions.send);
         GuardedAction::replace(move |mark, window, cx| {
-            retry(ReplaceAnswer::Guarded, mark, window, cx)
+            send(ReplaceAnswer::Guarded, mark, window, cx)
         })
     });
-    let owner = replace_owner(Rc::new(move |mark, window, cx| {
-        retry(ReplaceAnswer::Yolo, mark, window, cx)
-    }));
+    let owner = replace_owner(actions);
     yolo_question::ask_question(&ask, guarded, owner, mark, window, cx)
 }
 

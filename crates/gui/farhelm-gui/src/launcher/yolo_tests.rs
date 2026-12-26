@@ -794,9 +794,14 @@ fn replace_question(
             crate::host_text::HostText::from_host("host1"),
             &launch,
             &mark,
-            move |_, mark, _, cx| {
-                counted.set(counted.get() + 1);
-                moved.set(crate::focus::has_moved_on(&mark, cx));
+            super::entry::ReplaceActions {
+                send: std::rc::Rc::new(move |_, mark, _, cx| {
+                    counted.set(counted.get() + 1);
+                    moved.set(crate::focus::has_moved_on(&mark, cx));
+                }),
+                // This page has no session behind it that could change; the session list's tests cover that.
+                current: std::rc::Rc::new(|_| true),
+                stale: std::rc::Rc::new(|_, _| panic!("nothing went stale")),
             },
             window,
             cx,

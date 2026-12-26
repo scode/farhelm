@@ -918,6 +918,8 @@ impl LaunchDraft {
             only_if_agent_ended: guard.only_if_agent_ended(),
             refuse_if_tabs_open: guard.refuse_if_tabs_open(),
             failed_run: guard.failed_run(),
+            // The user approves the launch in the form, not the source's.
+            expected_launch: None,
         })
     }
 

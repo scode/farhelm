@@ -961,6 +961,10 @@ pub struct Failure {
     /// The hosts a refused recipe Delete listed, when no editor was left to list them. They stay a list, not words in
     /// [`Failure::message`], so the view can isolate each name and use the one Hosts shows. Empty for all other work.
     pub(crate) recipe_users: Vec<RecipeHost>,
+    /// The host that Replace's permanent YOLO answer had set to start YOLO sessions without asking before its Replace
+    /// was refused or failed. The line then says so at its end, since the setting holds although nothing was replaced
+    /// (R-Y0FQK). `None` for all other work.
+    pub(crate) yolo_allowed_on: Option<HostText>,
 }
 
 /// A refusal or incomplete result needs attention. Stop and suspend notices and recovery offers belong to
@@ -1209,6 +1213,7 @@ impl Operations {
                     tone: Tone::Danger,
                     bulk_skip: None,
                     recipe_users: Vec::new(),
+                    yolo_allowed_on: None,
                 },
             );
         }
@@ -1248,6 +1253,21 @@ impl Operations {
         self.note(key, Work::Save, message, cx);
         if let Some(failure) = self.failures.get_mut(key) {
             failure.recipe_users = users;
+        }
+    }
+
+    /// Add to `key`'s line that `host` now starts YOLO sessions without asking ([`Failure::yolo_allowed_on`]). A key
+    /// without a line stays silent: a Replace that worked, or whose refusal a new question shows, has nothing to add
+    /// to.
+    pub(crate) fn note_yolo_allowed(
+        &mut self,
+        key: &OpKey,
+        host: HostText,
+        cx: &mut Context<Operations>,
+    ) {
+        if let Some(line) = self.failures.get_mut(key) {
+            line.yolo_allowed_on = Some(host);
+            cx.notify();
         }
     }
 
@@ -1355,6 +1375,7 @@ impl Operations {
                 tone,
                 bulk_skip: None,
                 recipe_users: Vec::new(),
+                yolo_allowed_on: None,
             },
         );
         cx.notify();

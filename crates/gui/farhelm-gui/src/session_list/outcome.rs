@@ -291,7 +291,8 @@ fn line_text(id: SharedString, line: &Failure, ink: theme::Token) -> Div {
 }
 
 /// Isolate each host message separately. A session's cleanup notice can accompany the explanation of why
-/// its environment stayed up, and a later bulk Stop can add a skip to that same line.
+/// its environment stayed up, and a later bulk Stop can add a skip to that same line. A Replace whose permanent YOLO
+/// answer changed the host's setting says that last ([`Failure::yolo_allowed_on`]), in the launcher's words for it.
 fn sentence(id: SharedString, line: &Failure) -> HostSentence {
     let mut sentence = HostSentence::new(id);
     if line.tone == Tone::Danger
@@ -305,6 +306,14 @@ fn sentence(id: SharedString, line: &Failure) -> HostSentence {
     }
     if let Some(reason) = &line.bulk_skip {
         sentence = sentence.text(" · ").text(reason.clone());
+    }
+    if let Some(host) = &line.yolo_allowed_on {
+        // Another program's refusal in front of it need not end in a period.
+        let ended = line.message.raw().trim_end().ends_with(['.', '!', '?']);
+        sentence = sentence
+            .text(if ended { " " } else { ". " })
+            .host(host)
+            .text(" will now start YOLO sessions without asking.");
     }
     sentence
 }

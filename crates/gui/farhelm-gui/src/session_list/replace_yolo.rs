@@ -37,7 +37,15 @@
 //!   Replace again with `confirm_yolo` set: the source and the Delete guard the user's Replace question froze, on the
 //!   session's own key, at most once per question. The guarded answer carries the same guard and source key with a
 //!   guarded launch in the Replace-with body. All three answers keep a batch's eligibility check, even after
-//!   the batch has cleared its marks. Success opens the replacement under Replace's own rule, counting
+//!   the batch has cleared its marks.
+//! - **It covers what the question showed, no more** (R-WCVME). If the source has left the listing or has another host
+//!   or launch by the time of the answer ([`as_asked`]), nothing is sent and the session says so. The permanent answer
+//!   checks before it writes the host's setting and again after, and the note then adds that the host no longer asks.
+//!   A host change already in flight does not stop that write. It holds back only the Replace, and the session's line
+//!   says both.
+//!   Because the listing can lag behind the host, the first two answers also name the launch they approve, and the helm
+//!   compares it with the host's own. Cancel starts nothing, so it is not checked.
+//! - **After the answer.** Success opens the replacement under Replace's own rule, counting
 //!   "moved on" from that answer's press rather than from the original Replace (`super::replace`).
 //! - **While it is open** ([`open`]), the session's other lifecycle actions (Stop, Restart, Replace, Delete and Rename)
 //!   and New terminal
@@ -58,26 +66,27 @@
 //! [`HelmMarker::YoloConfirmation`]: crate::operations::HelmMarker::YoloConfirmation
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use farhelm_proto::LaunchPermission;
 use farhelm_proto::session_requests::CreateSessionBody;
 use farhelm_proto::ui_channel::{HostView, SessionRow};
+use farhelm_proto::{LaunchPermission, SessionLaunch};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Entity, Global, InteractiveElement as _,
     IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 
 use crate::components;
-use crate::focus::{self, Mark};
+use crate::focus;
 use crate::host_text::HostText;
 use crate::hosts::identity;
-use crate::launcher::entry::{self, YoloAsk};
+use crate::launcher::entry::{self, ReplaceActions, YoloAsk};
 use crate::local_state;
 use crate::operations::{OpKey, Work};
 use crate::prompt::Inline;
 use crate::session::{self, PerSession};
 
-use super::replace;
+use super::replace::{self, YoloAnswer};
 use crate::theme::{self, metrics};
 
 /// How many frames the list keeps scrolling a row whose question took focus into view: the first frame draws the row
@@ -256,49 +265,55 @@ pub(crate) fn ask(
     let host_view = collections.get::<HostView>(&HostView::key(host));
     let host_name = host_name(row, host_view);
     let expected_incarnation = host_view.map(|host| host.incarnation);
-    // The launcher runs this at most once per question (`entry::ask_yolo_for_replace`'s contract), and the operation
+    let shown = Rc::new(ShownSource {
+        key: source.to_owned(),
+        host,
+        host_name: host_name.clone(),
+        launch,
+    });
+    // The launcher runs this at most once per question (`entry::ReplaceActions`'s contract), and the operation
     // store refuses a second start on the session's key while one is out, so nothing here counts the calls.
-    let key = source.to_owned();
-    let asked_launch = launch.clone();
-    let send_again = move |choice, answer: Mark, window: &mut Window, cx: &mut App| {
-        let with = match choice {
-            entry::ReplaceAnswer::Yolo => None,
-            entry::ReplaceAnswer::Guarded => {
-                let Some(store) = session::current_store(cx) else {
-                    return;
-                };
-                // A concurrent rename can carry over to the replacement. The guarded answer still needs the source's
-                // current entry, with the launch it offered and on the same host. The helm carries the open session's
-                // entry even while a filter leaves its row out (R-4J40Y).
-                let Some(row) = store
-                    .read(cx)
-                    .collections()
-                    .get::<SessionRow>(&key)
-                    .filter(|row| row.host == host && row.info.launch == asked_launch)
-                else {
-                    if let Some(operations) = session::current_operations(cx) {
-                        let op_key = OpKey::session(&key);
-                        operations.update(cx, |operations, cx| {
-                            operations.note(
-                                &op_key,
-                                Work::Replace,
-                                HostText::from_host("This session changed while the dialog was open. Try Replace again."),
-                                cx,
-                            );
-                        });
+    let (sending, checking, telling) = (shown.clone(), shown.clone(), shown.clone());
+    let actions = ReplaceActions {
+        send: Rc::new(move |choice, mark, window: &mut Window, cx: &mut App| {
+            let yolo_allowed_on = matches!(choice, entry::ReplaceAnswer::Permanent)
+                .then(|| sending.host_name.clone());
+            // A concurrent rename does not count as a change. It carries over to the replacement.
+            let Some(row) = as_asked(&sending, cx) else {
+                source_changed(&sending.key, yolo_allowed_on, cx);
+                return;
+            };
+            let answer = match choice {
+                entry::ReplaceAnswer::Once | entry::ReplaceAnswer::Permanent => {
+                    YoloAnswer::AsShown {
+                        launch: Box::new(sending.launch.clone()),
+                        yolo_allowed_on,
                     }
-                    return;
-                };
-                let Some(guarded) = guarded_create(row, expected_incarnation) else {
-                    return;
-                };
-                Some(guarded)
-            }
-        };
-        replace::send_after_yolo_question(&key, sent, answer, with, window.window_handle(), cx);
+                }
+                entry::ReplaceAnswer::Guarded => {
+                    let Some(guarded) = guarded_create(row, expected_incarnation) else {
+                        return;
+                    };
+                    YoloAnswer::Guarded(Box::new(guarded))
+                }
+            };
+            replace::send_after_yolo_question(
+                &sending.key,
+                sent,
+                mark,
+                answer,
+                window.window_handle(),
+                cx,
+            );
+        }),
+        current: Rc::new(move |cx| as_asked(&checking, cx).is_some()),
+        stale: Rc::new(move |setting_saved, cx| {
+            let yolo_allowed_on = setting_saved.then(|| telling.host_name.clone());
+            source_changed(&telling.key, yolo_allowed_on, cx);
+        }),
     };
     let asked = window.update(cx, |_, window, cx| {
-        entry::ask_yolo_for_replace(host, host_name, &launch, &mark, send_again, window, cx)
+        entry::ask_yolo_for_replace(host, host_name, &shown.launch, &mark, actions, window, cx)
     });
     let Ok(question) = asked else {
         return false;
@@ -319,6 +334,45 @@ pub(crate) fn ask(
         );
     });
     true
+}
+
+/// The source as its question shows it, which is what an answer covers.
+struct ShownSource {
+    key: String,
+    host: i64,
+    host_name: HostText,
+    launch: SessionLaunch,
+}
+
+/// The source's row, if the helm still lists the session on the host and with the launch that its question shows. A
+/// filter that leaves the open session's row out does not count as a change, since the helm still carries that
+/// session's entry (R-4J40Y). The one check behind every answer that starts a session (R-WCVME).
+fn as_asked<'a>(shown: &ShownSource, cx: &'a App) -> Option<&'a SessionRow> {
+    session::current_store(cx)?
+        .read(cx)
+        .collections()
+        .get::<SessionRow>(&shown.key)
+        .filter(|row| row.host == shown.host && row.info.launch == shown.launch)
+}
+
+/// Say on the session `key` that an answer sent nothing because the session is not as its question showed it, and, if
+/// the permanent answer had already saved it, that the host `yolo_allowed_on` now starts YOLO sessions without asking.
+/// The line is kept for the session even while the window has no row to show it on, and shows if the row comes back.
+fn source_changed(key: &str, yolo_allowed_on: Option<HostText>, cx: &mut App) {
+    let Some(operations) = session::current_operations(cx) else {
+        return;
+    };
+    operations.update(cx, |operations, cx| {
+        operations.note(
+            &OpKey::session(key),
+            Work::Replace,
+            HostText::from_host(
+                "This session changed, so nothing was replaced. Try Replace again.",
+            ),
+            cx,
+        );
+    });
+    replace::say_yolo_allowed(key, yolo_allowed_on, cx);
 }
 
 /// Carry the source's current title and directory into a guarded replacement. Replace
