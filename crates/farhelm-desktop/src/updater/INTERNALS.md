@@ -12,9 +12,9 @@ failure streak, and the Restart to update helper. The worker's decisions are tes
   during a run joins it and shows that run's outcome.
 - R-SHDSH: The worker wakes about once a minute and re-reads the Installed record, which is how a terminal install shows
   up.
-- R-HYJF9: The automatic check runs only when automatic updates are on and either 24 hours of wall-clock time have
-  passed since the last check or the clock reads earlier than the last check; a check that ended busy does not count as
-  the last check (R-ZM85R).
+- R-HYJF9: With automatic updates on, check shortly after startup, a wall-clock day after the last check or if the clock
+  reads earlier than the last check. Retry a busy automatic check next minute even if the clock changes or a user
+  joined. A busy check the user started leaves the schedule intact, including retries (R-ZM85R).
 - R-MYEV3: The scheduling last-check time is in memory only, separate from the persisted probe-failure streak; the check
   shortly after startup covers restarts.
 
@@ -96,14 +96,20 @@ enforced_by: test:crates/farhelm-desktop/src/updater.rs::a_version_installed_by_
 
 ### R-HYJF9: The daily check follows the wall clock
 
-Beyond R-T6ZEB (a check again once a wall-clock day has passed since the last): a clock that now reads earlier than the
-last check also makes the check due (still only with automatic updates on), so a corrected clock cannot postpone checks.
-A check that ended busy, whoever asked for it, leaves the time of the last check as it was.
+With automatic updates on, check shortly after startup and again 24 hours of wall-clock time after the last check
+started (R-T6ZEB). A clock that now reads earlier than that start also makes a check due.
+
+When an automatic check ends busy, retry on the next minute tick while automatic updates are on (R-ZM85R). This holds
+even if the clock moved back into the previous 24-hour interval or a user joined the check. A busy check the user
+started leaves both the daily deadline and any pending retry alone.
 
 Why: a plain 24-hour timer would not do, because the timers on macOS stop counting while the Mac sleeps.
 
 enforced_by: test:crates/farhelm-desktop/src/updater.rs::automatic_checks_follow_the_wall_clock_daily,
-test:crates/farhelm-desktop/src/updater.rs::a_busy_user_check_keeps_the_automatic_schedule, review
+test:crates/farhelm-desktop/src/updater.rs::a_busy_user_check_keeps_the_automatic_schedule,
+test:crates/farhelm-desktop/src/updater.rs::busy_retries_survive_clock_corrections_until_a_check_completes,
+test:crates/farhelm-desktop/src/updater.rs::joining_a_busy_automatic_check_keeps_its_retry_automatic,
+test:crates/farhelm-desktop/src/updater.rs::a_busy_or_changed_installation_is_retried_quietly, review
 
 ### R-MYEV3: The last-check time is not persisted
 

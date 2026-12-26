@@ -239,16 +239,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   From plans `hosts-reconnect-with-reasons`, `host-settings-keep-edits`. Plan:
   `plans/queue/permanent-refusals-and-missing-hosts.md`.
 
-- **Explain when a released Mac app can no longer update and keep busy installs on the retry schedule.**
-  - On opening a release outside the Applications folder in the user's home folder, warn visibly that updates cannot run
-    there. Explain how to move it back, distinguishing a second copy when Farhelm is already there. Have the installer
-    say to keep it there. Leave development builds quiet (R-PVVC8,
-    `review_feedback_queue/moved-app-stops-updating-silently.md`).
-  - Retry automatic checks every minute while another installation is running, even if the clock moves backwards. A
-    manual check that finds the lock busy must leave the automatic schedule alone. Reconcile R-HYJF9 and R-ZM85R.
-
-  From plan `app-updates-keep-choices`. Plan: `plans/queue/mac-moved-app-and-retry-schedule.md`.
-
 - **Check the evidence for Mac release test results.** A skipped install or a failed relaunch can currently look like a
   pass, and the two ways of testing window zoom can disagree about a miss.
   - Require the full fresh-install completion message for the tested release. Test that a skipped install cannot pass.

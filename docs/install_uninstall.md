@@ -68,6 +68,11 @@ includes the one at startup. This applies only to the app installed at `~/Applic
 never updates itself. If you move the app out of `~/Applications` while it runs, a check you ask for fails and says that
 this copy can't be updated.
 
+If another install or uninstall is running, or the installation changed during an automatic check, Farhelm tries again
+every minute while automatic updates are on, even if the clock moves backwards. If you ask for a check while that check
+is running, you see why it couldn't finish and the retries continue. A check you start yourself that finds the
+installation busy leaves the daily schedule and any pending retry alone.
+
 Keep Farhelm in the Applications folder in your home folder. If you open a release from somewhere else, the sidebar
 explains why that copy can't update. Quit Farhelm and check `~/Applications`. If Farhelm is already installed there,
 open that copy. If the space is empty, move Farhelm.app back and reopen it there. Don't replace anything. If you can't
