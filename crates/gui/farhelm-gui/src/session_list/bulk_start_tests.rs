@@ -3,9 +3,8 @@
 //! and shows each row's wait, and which rows it leaves out and why. In the real main view over the helm client's fake,
 //! as the bulk Stop and Delete tests run ([`super::bulk_tests`], whose fixtures these share).
 //!
-//! Rows are marked by real Ctrl-clicks and the bar's Restart/Replace pressed by a real click. Restart/Replace asks only
-//! when it would replace a session that lists a terminal tab, so in every other test the requests are there straight
-//! after the click. The fake answers commands in the order the window
+//! Rows are marked by real Ctrl-clicks and the bar's Restart/Replace pressed by a real click. Unless R-4B1FS calls
+//! for a question, requests go out on that click. The fake answers commands in the order the window
 //! sent them, so a test answers the list's own session queries ([`settle_queries`]) before the lifecycle requests it
 //! means to answer, and never answers one past a request it is holding.
 
@@ -598,21 +597,84 @@ fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &m
     assert_eq!(field(&last[0], "refuse_if_tabs_open"), json!(true));
 }
 
-/// Why this matters: the marked bar's Restart/Replace shares its check for open tabs with Delete, and Delete also asks
-/// about a status lost for good. That second reason is Delete's alone (R-CR7XB, R-BTHWQ). Specified: with Skip on, a
-/// marked session that lost both its terminal and its status and cannot resume is replaced at once, with a request that
-/// refuses if a tab has opened.
+/// With Skip on, one lost status on a Replace must hold the entire press for one answer.
+/// Confirm still sends the batch marker and the guard against tabs opened since the warning.
 #[gpui::test]
-fn with_confirmations_skipped_a_lost_status_does_not_make_the_press_ask(cx: &mut TestAppContext) {
+fn a_lost_status_on_a_replace_makes_the_whole_press_ask(cx: &mut TestAppContext) {
     let source = unresumable_running("a").status_lost();
-    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(source, 0)], true));
+    let (mut fake, _list, cx) =
+        open_list(cx, snapshot(&[(source, 0), (ended("b").host(3), 0)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_asks(cx, "Restart 1 session and replace 1?");
+    assert_eq!(listed(cx), ["a", "b"]);
+    assert!(consequence(cx, "a").contains("may still be running"));
+    assert!(settle_queries(&mut fake).is_empty());
+    confirm(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(
+        paths(&sent),
+        ["/api/sessions/a/replace", "/api/sessions/b/restart"]
+    );
+    assert_eq!(field(&sent[0], "bulk"), json!(true));
+    assert_eq!(field(&sent[0], "only_if_agent_ended"), json!(false));
+    assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(false));
+    assert_eq!(field(&sent[0], "refuse_if_tabs_open"), json!(true));
+}
+
+/// An ordinary Replace beside a lost-status Restart must not borrow that Restart's status.
+/// Neither row requires a question, and the Restart does not authorize stopping a working agent.
+#[gpui::test]
+fn a_lost_status_on_a_restart_does_not_make_the_press_ask(cx: &mut TestAppContext) {
+    let source = session("a").terminal_missing().status_lost();
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(source, 0), (unresumable("b").host(3), 0)], true),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert!(!drawn(cx, "prompt"));
+    let sent = settle_queries(&mut fake);
+    assert_eq!(
+        paths(&sent),
+        ["/api/sessions/a/restart", "/api/sessions/b/replace"]
+    );
+    assert_eq!(field(&sent[0], "stop_if_running"), json!(false));
+}
+
+/// With normal confirmations the batch cannot take over for a possibly running agent's
+/// own Replace. Leave that session marked with directions, even when another row can start.
+#[gpui::test]
+fn a_lost_status_keeps_replace_out_of_the_batch_with_confirmations_on(cx: &mut TestAppContext) {
+    let source = unresumable_running("a").status_lost();
+    let (mut fake, list, cx) = open_list(cx, snapshot(&[(source, 0), (ended("b"), 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/b/restart"]
+    );
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Replace: {REPLACE_WOULD_END}"))
+    );
+    assert!(stored(&list, "a", cx));
+}
+
+/// A possibly running agent need not have lost its status. A tab alone still requires a
+/// question before Replace closes it, even with Skip on.
+#[gpui::test]
+fn a_tab_beside_a_possibly_running_agent_makes_replace_ask(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(unresumable_running("a"), 1)], true));
     requests(&mut fake);
     mark(cx, &["session-row-a"]);
     press(cx);
-    assert!(!drawn(cx, "prompt"), "nothing asks");
-    let sent = settle_queries(&mut fake);
-    assert_eq!(paths(&sent), ["/api/sessions/a/replace"]);
-    assert_eq!(field(&sent[0], "refuse_if_tabs_open"), json!(true));
+    assert_asks(cx, "Replace 1 session?");
+    assert!(consequence(cx, "a").starts_with(CLOSES_ONE_TAB));
+    assert!(settle_queries(&mut fake).is_empty());
 }
 
 /// A marked direct Error can be replaced without a question only with Skip on. The first request still has

@@ -524,6 +524,34 @@ fn a_lost_status_keeps_the_header_delete_and_its_shortcut_asking_with_questions_
     assert_eq!(sent, ["/api/sessions/a?refuse_if_tabs_open=true"]);
 }
 
+/// The header must ask about a lost status even with no open tabs and confirmations skipped.
+/// Cancel keeps the session intact. Confirm still refuses new tabs, even when a blocked
+/// mark makes the row read as Waiting.
+#[gpui::test]
+fn the_header_asks_before_replacing_a_session_whose_status_is_lost(cx: &mut TestAppContext) {
+    for row in [
+        session("a").status_lost(),
+        session("a").status_lost().blocked(),
+    ] {
+        let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&row, 0)], true));
+        pending(&mut fake);
+        test_support::click(cx, "session-header-replace");
+        assert!(drawn(cx, "prompt-confirm"));
+        assert!(
+            painted(&frame(cx))
+                .iter()
+                .any(|line| line.contains("may still be running"))
+        );
+        assert_eq!(pending(&mut fake), []);
+        test_support::click(cx, "prompt-cancel");
+        assert!(!drawn(cx, "prompt-confirm"));
+        assert_eq!(pending(&mut fake), []);
+        test_support::click(cx, "session-header-replace");
+        test_support::click(cx, "prompt-confirm");
+        assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::NoTabs)]);
+    }
+}
+
 // ---- Restart -------------------------------------------------------------------------------------------------------
 
 /// R-46TP5: Restart is "greyed out when the session cannot resume its conversation; their tooltips and accessible

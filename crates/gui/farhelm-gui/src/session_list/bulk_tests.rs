@@ -20,7 +20,7 @@ use farhelm_proto::ui_channel::{
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use super::bulk::{AFTER_CARRIES_ON, ALL_BEING_DELETED, DELETE_ID, STOP_ID};
+use super::bulk::{AFTER_CARRIES_ON, DELETE_ID, STOP_ID};
 use super::delete::{MANAGED_CHECKOUT, confirmed_gone};
 use super::delete_notice::{BAND_ID, KEPT_ID};
 use super::delete_notice_tests::band_notices;
@@ -2848,9 +2848,8 @@ fn a_connected_environments_marked_sessions_each_get_their_own_delete(cx: &mut T
 /// The old `sandbox_delete_question_coalesces_resources_without_shrinking_stop_consent` and `DialogCopy` tests: the helm
 /// cannot ask a suspended sandbox's Farhelm, so its marked sessions can only go with the whole sandbox, and the first
 /// whole Delete destroys the rest; a second request would only fail. The destructive scope must be in the question's
-/// title and answer, not only in a row. Specified, a running and b ended on a suspended sandbox: Delete asks "Delete
-/// marked sessions and whole environments?", answered "Delete sessions and environments", and the answer's help says
-/// that sandboxes marked for full deletion go with everything inside them. Both have a row, so that the answer covers
+/// title and answer, not only in a row. With a running and b ended on one suspended sandbox, the question and
+/// its answer must name two sessions but just one sandbox. Both have a row, so that the answer covers
 /// no session the question left out: a's states the sandbox's whole-environment warning, and b's its own name and
 /// status and that it goes with the sandbox. Focus starts on Cancel because even unmarked sessions would be destroyed.
 /// Confirming sends a's `?delete_sandbox=true` and holds nothing for b. Once it is answered, nothing more is sent, b's
@@ -2865,18 +2864,15 @@ fn an_unconnected_environments_marked_sessions_share_one_whole_delete(cx: &mut T
     assert!(
         texts(cx)
             .iter()
-            .any(|text| text == "Delete marked sessions and whole environments?")
+            .any(|text| text == "Delete 2 sessions and 1 whole sandbox?")
     );
     assert_eq!(
         label_of(cx, "prompt-confirm").as_deref(),
-        Some("Delete sessions and environments")
+        Some("Delete sessions and sandbox")
     );
     assert_eq!(
         hover_help(cx, "prompt-confirm").as_deref(),
-        Some(
-            "Delete all listed sessions, along with any sandboxes or containers marked for full deletion and \
-             everything inside them"
-        )
+        Some("Delete the listed sessions and everything in the sandbox marked for full deletion.")
     );
     assert_eq!(
         question_rows(cx),
@@ -3372,7 +3368,7 @@ fn bulk_stop_explains_exclusions_and_keeps_their_marks(cx: &mut TestAppContext) 
     toggle(cx, &["session-row-b"]);
     assert_eq!(
         hover_help(cx, STOP_ID).as_deref(),
-        Some(super::bulk::MIXED_STOP_EXCLUSIONS)
+        Some(crate::environment_ui::MIXED_STOP_EXCLUSIONS)
     );
     test_support::click(cx, STOP_ID);
     test_support::settle(cx);
@@ -3621,6 +3617,117 @@ fn queued_stop_checks_the_registry_at_dispatch(cx: &mut TestAppContext) {
     );
 }
 
+/// A right click on two marked sessions opens the same lifecycle actions as the bar.
+/// Both must explain a failure even though neither can offer the retry itself.
+fn assert_deletion_help(cx: &mut VisualTestContext, stop: &str, delete: Option<&str>) {
+    use super::marking::{MENU_DELETE_ID, MENU_STOP_ID};
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    assert_eq!(hover_help(cx, STOP_ID).as_deref(), Some(stop));
+    if let Some(help) = delete {
+        assert_eq!(hover_help(cx, DELETE_ID).as_deref(), Some(help));
+    }
+    let at = test_support::center(cx, "session-row-a");
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    test_support::settle(cx);
+    assert!(drawn(cx, MENU_ID));
+    assert_eq!(hover_help(cx, MENU_STOP_ID).as_deref(), Some(stop));
+    if let Some(help) = delete {
+        assert_eq!(hover_help(cx, MENU_DELETE_ID).as_deref(), Some(help));
+    }
+}
+
+/// Two sessions of a single container are waiting on one deletion. Name it once and
+/// send the user to Hosts only if waiting won't help.
+#[gpui::test]
+fn both_marked_controls_explain_a_shared_containers_deletion(cx: &mut TestAppContext) {
+    for (failure, help) in [
+        (None, "Farhelm is deleting the marked sessions' container."),
+        (
+            Some("offline"),
+            "Deleting the marked sessions' container failed. Open Hosts to retry.",
+        ),
+    ] {
+        let host = environment_host(Provider::Container, deleting(failure));
+        let (_fake, cx) =
+            open_environment(cx, &[(session("a"), 0), (session("b"), 0)], false, &host);
+        assert_deletion_help(cx, help, Some(help));
+    }
+}
+
+/// A failed deletion beside one still in progress must not disappear behind a generic
+/// explanation of a mixed selection. Keep the reason specific to each affected provider.
+#[gpui::test]
+fn both_marked_controls_distinguish_running_and_failed_deletions(cx: &mut TestAppContext) {
+    let failed = Some("offline");
+    for (first, second, help) in [
+        (
+            None,
+            None,
+            "Farhelm is deleting the marked sessions' sandbox and container.",
+        ),
+        (
+            failed,
+            failed,
+            "Deleting the marked sessions' sandbox and container failed. Open Hosts to retry.",
+        ),
+        (
+            failed,
+            None,
+            "Farhelm is deleting 1 container. Deletion failed for 1 sandbox. Open Hosts to retry.",
+        ),
+    ] {
+        let local = crate::hosts::tests::host(1, "local", connected());
+        let sandbox = environment_host(Provider::Sandbox, deleting(first));
+        let mut container = environment_host(Provider::Container, deleting(second));
+        container.id = 3;
+        let mut state = snapshot(
+            &[
+                (session("o").host(1), 0),
+                (session("a"), 0),
+                (session("b").host(3), 0),
+            ],
+            false,
+        );
+        state.push(crate::hosts::tests::hosts(&[local, sandbox, container]));
+        let (_fake, _, cx) = open_list(cx, state);
+        assert_deletion_help(cx, help, Some(help));
+    }
+}
+
+/// A missing host prevents Stop for an independent reason. Calling both hosts deleting
+/// would give the user the wrong advice about what they can retry.
+#[gpui::test]
+fn a_failed_deletion_and_an_unresolved_host_explain_both_stop_exclusions(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, deleting(Some("offline")));
+    let (_fake, cx) = open_environment(
+        cx,
+        &[(session("a"), 0), (session("b").host(3), 0)],
+        false,
+        &host,
+    );
+    assert_deletion_help(cx, crate::environment_ui::MIXED_STOP_EXCLUSIONS, None);
+}
+
+/// Retired sessions count toward the displayed marks but never take part in Stop.
+/// Its help must still make sense when only one of two marked sessions is affected.
+#[gpui::test]
+fn a_retired_mark_leaves_only_the_other_sessions_container_in_stop_help(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, deleting(None));
+    let (_fake, cx) = open_environment(
+        cx,
+        &[(session("a"), 0), (retired("b").host(1), 0)],
+        false,
+        &host,
+    );
+    assert_deletion_help(
+        cx,
+        "Farhelm is deleting a marked session's container.",
+        None,
+    );
+}
+
 /// A deleting sandbox offers neither kind of Stop. Delete stays visible with the
 /// deletion reason, so the missing environment controls do not suggest a retry.
 #[gpui::test]
@@ -3638,7 +3745,7 @@ fn deleting_sandbox_hides_both_stops(cx: &mut TestAppContext) {
     }
     assert_eq!(
         hover_help(cx, DELETE_ID).as_deref(),
-        Some(ALL_BEING_DELETED)
+        Some("Farhelm is deleting a marked session's sandbox.")
     );
 }
 
@@ -3660,14 +3767,10 @@ fn the_bars_stop_and_delete_are_unavailable_while_every_marks_environment_is_bei
     for button in [STOP_ID, DELETE_ID] {
         assert_eq!(
             hover_help(cx, button).as_deref(),
-            Some(ALL_BEING_DELETED),
+            Some("Farhelm is deleting a marked session's container."),
             "{button}"
         );
     }
-    assert_eq!(
-        ALL_BEING_DELETED,
-        "The marked sessions' environments are being deleted, so their actions are unavailable"
-    );
     test_support::click(cx, DELETE_ID);
     test_support::settle(cx);
     assert!(!drawn(cx, "prompt"));
@@ -3695,9 +3798,11 @@ fn a_reword_keeps_the_lane_the_question_was_asked_in(cx: &mut TestAppContext) {
     toggle(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, DELETE_ID);
     test_support::settle(cx);
-    assert!(
-        texts(cx).iter().any(|text| text == "Delete 2 sessions?"),
-        "the premise: asked in the session lane"
+    assert_delete_words(
+        cx,
+        "Delete 2 sessions?",
+        "Delete sessions",
+        crate::environment_ui::BULK_DELETE_HELP,
     );
 
     push_host(
@@ -3944,6 +4049,12 @@ fn bulk_delete_names_both_connected_environments(cx: &mut TestAppContext) {
         Some(hosts),
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_delete_words(
+        cx,
+        "Delete 25 sessions?",
+        "Delete sessions",
+        crate::environment_ui::BULK_DELETE_HELP,
+    );
     assert_warnings(
         cx,
         &[
@@ -3965,6 +4076,12 @@ fn bulk_delete_distinguishes_last_session_from_whole_resource_loss(cx: &mut Test
         Some(hosts),
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_delete_words(
+        cx,
+        "Delete 25 sessions and 1 whole container?",
+        "Delete sessions and container",
+        "Delete the listed sessions and everything in the container marked for full deletion.",
+    );
     assert_warnings(
         cx,
         &[
@@ -3982,5 +4099,180 @@ fn bulk_delete_distinguishes_last_session_from_whole_resource_loss(cx: &mut Test
     fake.push(change(listing_meta(&ORDER[..24], 24, false), &[], &["y"]));
     test_support::settle(cx);
     assert_warnings(cx, &[LAST_SANDBOX, MAY_RUN, CLOSE_TABS]);
+    assert_delete_words(
+        cx,
+        "Delete 24 sessions?",
+        "Delete sessions",
+        crate::environment_ui::BULK_DELETE_HELP,
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert!(sent_deletes(&mut fake).is_empty());
+}
+
+/// The answer, its help and the title must describe the same loss after each listing push.
+fn assert_delete_words(cx: &mut VisualTestContext, title: &str, answer: &str, help: &str) {
+    assert!(
+        texts(cx).iter().any(|text| text == title),
+        "missing {title}"
+    );
+    assert_eq!(label_of(cx, "prompt-confirm").as_deref(), Some(answer));
+    // Ask for the current tooltip even if the pointer was over Confirm during the reword.
+    let away = test_support::center(cx, "prompt-cancel");
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    test_support::settle(cx);
+    assert_eq!(hover_help(cx, "prompt-confirm").as_deref(), Some(help));
+}
+
+/// Four separate hosts give the longest mixed question. Keep the open session on a fifth host
+/// so removing any marked session leaves the selection alone.
+fn whole_question(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let mut hosts = vec![crate::hosts::tests::host(1, "local", connected())];
+    let mut rows = vec![(session("o").host(1), 0)];
+    for (id, key, provider) in [
+        (2, "a", Provider::Sandbox),
+        (3, "b", Provider::Sandbox),
+        (4, "c", Provider::Container),
+        (5, "d", Provider::Container),
+    ] {
+        let mut host = environment_host(provider, suspended_at(0));
+        host.id = id;
+        hosts.push(host);
+        rows.push((ended(key).host(id), 0));
+    }
+    let mut state = snapshot(&rows, false);
+    state.push(crate::hosts::tests::hosts(&hosts));
+    let (mut fake, _, cx) = open_list(cx, state);
+    requests(&mut fake);
+    toggle(
+        cx,
+        &[
+            "session-row-a",
+            "session-row-b",
+            "session-row-c",
+            "session-row-d",
+        ],
+    );
+    assert_eq!(count(cx).as_deref(), Some("4 marked"));
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a", "b", "c", "d"]);
+    (fake, cx)
+}
+
+const BOTH_TITLE: &str = "Delete 4 sessions, 2 whole sandboxes, and 2 whole containers?";
+const BOTH_ANSWER: &str = "Delete sessions, 2 sandboxes, and 2 containers";
+
+/// Dropping the last host of one kind changes both the scope of consent and the fixed warning.
+/// Dropping another changes only the number. Neither push should take focus off Cancel.
+#[gpui::test]
+fn whole_delete_follows_the_remaining_hosts(cx: &mut TestAppContext) {
+    let (mut fake, cx) = whole_question(cx);
+    assert_delete_words(
+        cx,
+        BOTH_TITLE,
+        BOTH_ANSWER,
+        "Delete the listed sessions and everything in the sandboxes and containers marked for full deletion.",
+    );
+    assert_warnings(
+        cx,
+        &[
+            "Farhelm will permanently delete each sandbox or container listed for removal, including all its files and sessions. Its checkouts skip Trash.",
+        ],
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    fake.push(change(
+        listing_meta(&["o", "c", "d"], 3, false),
+        &[],
+        &["a", "b"],
+    ));
+    test_support::settle(cx);
+    assert_delete_words(
+        cx,
+        "Delete 2 sessions and 2 whole containers?",
+        "Delete sessions and containers",
+        "Delete the listed sessions and everything in the containers marked for full deletion.",
+    );
+    let warning = "Farhelm will permanently delete each container listed for removal, including all its files and sessions. Its checkouts skip Trash.";
+    assert_warnings(cx, &[warning]);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    fake.push(change(listing_meta(&["o", "c"], 2, false), &[], &["d"]));
+    test_support::settle(cx);
+    assert_delete_words(
+        cx,
+        "Delete 1 session and 1 whole container?",
+        "Delete session and container",
+        "Delete the listed session and everything in the container marked for full deletion.",
+    );
+    assert_warnings(cx, &[warning]);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(sent_deletes(&mut fake).is_empty());
+}
+
+/// Each provider has its own count. Removing one host can change just one noun even
+/// while both kinds still go. A lone remaining session changes the verb's object too.
+#[gpui::test]
+fn whole_delete_counts_sandboxes_and_containers_independently(cx: &mut TestAppContext) {
+    let (mut fake, cx) = whole_question(cx);
+    fake.push(change(
+        listing_meta(&["o", "a", "b", "c"], 4, false),
+        &[],
+        &["d"],
+    ));
+    test_support::settle(cx);
+    assert_delete_words(
+        cx,
+        "Delete 3 sessions, 2 whole sandboxes, and 1 whole container?",
+        "Delete sessions, 2 sandboxes, and 1 container",
+        "Delete the listed sessions and everything in the sandboxes and container marked for full deletion.",
+    );
+    fake.push(change(
+        listing_meta(&["o", "a", "b"], 3, false),
+        &[],
+        &["c"],
+    ));
+    test_support::settle(cx);
+    assert_delete_words(
+        cx,
+        "Delete 2 sessions and 2 whole sandboxes?",
+        "Delete sessions and sandboxes",
+        "Delete the listed sessions and everything in the sandboxes marked for full deletion.",
+    );
+    fake.push(change(listing_meta(&["o", "a"], 2, false), &[], &["b"]));
+    test_support::settle(cx);
+    assert_delete_words(
+        cx,
+        "Delete 1 session and 1 whole sandbox?",
+        "Delete session and sandbox",
+        "Delete the listed session and everything in the sandbox marked for full deletion.",
+    );
+}
+
+/// The real font can force wrapping where GPUI's test font fits. The destructive nouns at
+/// the ends of both lines have to remain visible at the minimum supported window width.
+#[test]
+fn whole_delete_keeps_the_mixed_title_and_answer_in_view() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (_fake, cx) = whole_question(cx);
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        test_support::settle(cx);
+        let shown = gpui::Bounds::new(
+            gpui::point(gpui::px(0.), gpui::px(0.)),
+            cx.update(|window, _| window.viewport_size()),
+        );
+        for (id, expected) in [
+            ("prompt-frame-title", BOTH_TITLE),
+            ("prompt-confirm", BOTH_ANSWER),
+        ] {
+            let lines = texts_within(&frame(cx), id);
+            let text = lines
+                .iter()
+                .find(|line| crate::host_text::tests::painted_words(&line.text) == expected)
+                .unwrap_or_else(|| panic!("missing {expected}"));
+            assert_eq!(text.visible_bounds, text.bounds, "{id} was clipped");
+            assert!(
+                text.bounds.is_contained_within(&shown),
+                "{id} left the window"
+            );
+        }
+    });
 }

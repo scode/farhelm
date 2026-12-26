@@ -25,13 +25,11 @@
 //!   so a later report of absence can show the recovery card again.
 //! - **The text** says what happened and what the card offers ([`text`]), from the same clauses as Restart's hover help
 //!   (`session_list::restart`), so the two cannot drift apart.
-//! - **Restart** is one click: the card shows only when no agent process is left, so there is nothing to stop and
-//!   nothing is asked, even when the last status the helm kept still reads working (a terminal that went missing leaves
-//!   the last definite status in place). It is drawn only when the conversation can be resumed. **Replace** asks its
-//!   inline question in the card through `replace::begin` and `confirm`, as the row and the header do. With Skip
-//!   session confirmations on it asks only when the session has an open terminal tab, whose shell the Replace would
-//!   end (R-3VXG8). A legacy launch (a session from
-//!   before launch kinds) or a launch naming a retired agent cannot be copied, so its card offers the launcher's
+//! - **Restart** is one click (R-A8JR4), even when the last status the helm kept still reads working. A missing
+//!   terminal alone doesn't prove the agent stopped (R-6EKEX). Restart appears only for a resumable conversation.
+//!   **Replace** shares `replace::begin` and `confirm` with the row and header. When it asks (R-CR7XB), it asks
+//!   inline in the card. A legacy launch (a session from before launch kinds) or a launch naming a retired
+//!   agent cannot be copied, so its card offers the launcher's
 //!   Replace with in Replace's place. Once the launcher opens, the sidebar shows Sessions in place of the Hosts panel,
 //!   a New handoff like the header's Replace with… (`super::header`). Restart and Replace need the supervisor. The
 //!   environment can already be frozen while the row still says reachable. The card shares the header's action snapshot
@@ -680,7 +678,7 @@ fn restart_from_card(snapshot: Option<&ShownAction<menu::Actionable>>, cx: &mut 
 
 impl SessionPane {
     /// The card's Replace at `mark`: ask Replace's question inside the card and keep it ([`keep_question`]), or send it
-    /// at once when confirmations are skipped and no terminal tab is open (`replace::begin` decides). Nothing happens
+    /// at once when `replace::begin` allows skipping the question (R-CR7XB). Nothing happens
     /// while the card's question is open, when the card is no longer shown for this target, or when the session refuses
     /// competing commands.
     fn replace_from_card(

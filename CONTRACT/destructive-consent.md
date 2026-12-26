@@ -55,9 +55,9 @@ bulk bar and marks in the session-list part.
 **Bulk actions**
 
 - R-BTHWQ: Bulk Stop and Delete ask once if any target needs it, unless confirmations are skipped; environment Delete,
-  bulk Delete or Replace of any target with open terminal tabs, and bulk Delete of any target whose status is lost for
-  good (R-CR7XB) always ask. Resume never asks. Suspend and Stop and suspend ask once for skips, activity, uncertainty
-  or unskipped tab warnings.
+  and bulk Delete or Replace of any target with open terminal tabs or whose status is lost for good (R-CR7XB) always
+  ask. Resume never asks. Suspend and Stop and suspend ask once for skips, activity, uncertainty or unskipped tab
+  warnings.
 - R-MVW5B: The bulk question lists one row per target with status, name, full host and what the action will do,
   including Delete's conditional managed-checkout consequence. Bulk Delete and Stop keep sidebar order and pin warnings
   above the scrolling list (whole-frame fallback per R-GN61V). Warn of permanent environment loss (Delete) and count
@@ -246,20 +246,25 @@ render.
 Exceptions: an environment session's Delete (R-KZ5JW); any session Delete (single or bulk) while a target has an open
 terminal tab (R-PAD9D, the sessions-delete part); any session Delete (single or bulk) while a target's status is unknown
 because the supervisor refused its agent's host for good (R-N0Z5E, R-A2A3P) or cannot read a later launch's host
-(R-6EKEX); a Replace, single or bulk, that would close an open terminal tab; the Mac's `Cmd+W` right after a shown
-terminal tab went (R-X3S14); and the questions of R-HXPNJ. For single and bulk Stop and suspend the switch skips only
-the open-tabs trigger.
+(R-6EKEX); a Replace, single or bulk, of a session whose status is lost in either of those ways, or that would close an
+open terminal tab; the Mac's `Cmd+W` right after a shown terminal tab went (R-X3S14); and the questions of R-HXPNJ. For
+single and bulk Stop and suspend the switch skips only the open-tabs trigger.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_skipped_one_session_with_tabs_makes_a_bulk_delete_ask_about_all,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_open_tabs,
-test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_lost_status_does_not_make_replace_or_restart_ask,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_lost_status_makes_replace_ask_but_not_restart,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_provisional_unknown_keeps_replace_unasked_with_confirmations_skipped,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_asks_before_replacing_a_session_whose_status_is_lost,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_card_asks_before_replacing_a_session_whose_status_is_lost,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_delete_on_the_click_with_the_rows_guard,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_still_ask_before_deleting_a_session_whose_status_is_lost,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_skipped_one_lost_status_makes_a_bulk_delete_ask_about_all,
-test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_a_lost_status_does_not_make_the_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_on_a_replace_makes_the_whole_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_on_a_restart_does_not_make_the_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_tab_beside_a_possibly_running_agent_makes_replace_ask,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_lost_status_keeps_the_header_delete_and_its_shortcut_asking_with_questions_skipped,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::skipped_confirmations_replace_from_the_card_at_once,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::with_confirmations_skipped_the_card_still_asks_about_an_open_tab,
@@ -295,9 +300,9 @@ enforced_by: review
 
 Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions section, off by default. Its help names
 Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host, trash and configuration-import
-questions, deleting or replacing a session with open terminal tabs (R-PAD9D, R-CR7XB), deleting a session whose status
-Farhelm has lost for good (R-CR7XB), deleting a sandbox or container session (R-KZ5JW), and, on a Mac, the `Cmd+W`
-pressed right after a shown terminal tab went (R-X3S14).
+questions, deleting or replacing a session with open terminal tabs or whose status Farhelm has lost for good (R-PAD9D,
+R-CR7XB), deleting a sandbox or container session (R-KZ5JW), and, on a Mac, the `Cmd+W` pressed right after a shown
+terminal tab went (R-X3S14).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
@@ -320,8 +325,8 @@ review
 
 Bulk Stop and Delete ask once if any target normally asks and **Skip session confirmations** is off. Any environment
 Delete (R-KZ5JW) or any non-excluded bulk Delete target with an open terminal tab (R-PAD9D) forces a question. So does
-Restart/Replace when it would replace a session with an open terminal tab (R-4B1FS). A non-excluded bulk Delete target
-whose status is lost for good (R-CR7XB) forces one too.
+Restart/Replace when it would replace a session with an open terminal tab or whose status is lost for good (R-4B1FS,
+R-CR7XB). A non-excluded bulk Delete target whose status is lost for good (R-CR7XB) forces one too.
 
 Resume immediately, explaining skips per row. For Suspend and Stop and suspend check eligible hosts in parallel
 (R-0QQ0X). Ask once only for skipped marks, active or uncertain hosts, or tabs Stop would close with the switch off. If
@@ -335,6 +340,8 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_left_out_sessions_
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_skipped_one_lost_status_makes_a_bulk_delete_ask_about_all,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::one_question_covers_a_press_that_would_close_tabs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_restarted_sessions_tabs_do_not_make_the_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_on_a_replace_makes_the_whole_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_on_a_restart_does_not_make_the_press_ask,
 review
 
 ### R-MVW5B: The bulk question's rows

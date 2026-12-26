@@ -584,12 +584,14 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_
 Beyond R-CR7XB (what the switch skips, and what it still asks about): the session view's skipped questions are the top
 row's Stop, Delete, Replace and Restart, the interrupted card's Replace, and tab Close, and each acts with the screen's
 consent and the existing guards. Replace, from the top row or the card, still asks while the session has an open
-terminal tab.
+terminal tab or permanently lost status.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_skipped_restart_question_goes_ahead_with_consent_for_the_working_agent,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::skipped_confirmations_replace_from_the_card_at_once,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::with_confirmations_skipped_the_card_still_asks_about_an_open_tab,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_asks_before_replacing_a_session_whose_status_is_lost,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_card_asks_before_replacing_a_session_whose_status_is_lost,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_open_tabs
 
 ### R-TB8SP: Split menus and the keyboard

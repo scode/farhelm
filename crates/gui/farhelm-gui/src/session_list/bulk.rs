@@ -25,7 +25,7 @@
 //!   anything alive, unless Skip session confirmations is on ([`super::menu::skips_questions`]), and always the Deletes
 //!   that switch never skips (R-CR7XB; "Environment sessions" below has more on theirs).
 //!   [`warnings`] keeps the risks of Stop and Delete visible above the rows in sidebar order. Restart/Replace
-//!   has a policy of its own ("Asks only about tabs" below).
+//!   has a policy of its own ("Runs at once unless a Replace has to ask" below).
 //!   A row left out of the batch never makes the rest ask. Otherwise the batch starts at the press (R-BTHWQ).
 //!   Opening the question counts as a marking choice.
 //! - **The question's answer authorizes only what it drew.** One row per target with its
@@ -35,7 +35,8 @@
 //!   ([`prompt::Open::reword`]), as the old question replaced itself: it stays open, focus stays where it was, and
 //!   until the new words are on screen every answer but Cancel does nothing. A listing that proves a target gone
 //!   removes it, and one that only leaves it out (filtered, cut, failed) does not. A Restart/Replace target can also
-//!   leave while its session is listed ("Asks only about tabs" below). A question with no target left closes. Cancel,
+//!   leave while its session is listed ("Runs at once unless a Replace has to ask" below).
+//!   A question with no target left closes. Cancel,
 //!   Close and Escape keep the marks. Targets that Confirm drops because the list stopped showing them are counted in a
 //!   window notice ([`report_skipped`]).
 //! - **Focus.** Cancel, Close and Escape return focus to where it was before the question opened (R-0Q647, following
@@ -77,16 +78,15 @@
 //!   conversation can be resumed ([`super::restart::offered`]), and its own Replace otherwise ([`How::of`]), so a
 //!   session that can resume is never started over. Each request carries the consent of a click that asked nothing
 //!   (the drawn row's Delete guard for Replace) and asks the host to check that the batch still offers that action.
-//! - **Asks only about tabs.** The press runs at once, as a Restart of an ended session does, unless it would replace a
-//!   session with an open terminal tab. The list shows no sign of those tabs, so one question then covers the whole
-//!   press, whether or not Skip session confirmations is on (R-4B1FS, R-CR7XB). It lists every session the press acts
+//! - **Runs at once unless a Replace has to ask** (R-4B1FS, R-CR7XB). Restart never makes the press ask.
+//!   When a Replace does, one question covers the press. It lists every session the press acts
 //!   on, since an answer covers only what was listed: which ones restart and which are replaced, the tabs that close
 //!   and any agent that stops. A listed session leaves it, with a line, once its row stands for another run or can't be
 //!   started from here ([`Target::refrozen`]). An open bulk Stop or Delete follows a newer failed run instead
 //!   (R-G7ACS).
-//! - **Never ends a running agent unasked.** With confirmations on, a row whose Replace would end an agent that may
+//! - **Possibly running agents.** With confirmations on, a row whose Replace would end an agent that may
 //!   still run (a live one beside a missing terminal, say) is left out with [`REPLACE_WOULD_END`]'s line and stays with
-//!   its own Replace, which asks. With them skipped it is sent, as the row's own Replace would be. A guard cannot stand
+//!   its own Replace, which asks. With them skipped it is included, subject to R-4B1FS. A guard cannot stand
 //!   in for asking: the helm creates the replacement before it removes the source, so a refused removal leaves both
 //!   sessions (R-HEN3Y).
 //! - **Paced as Stop and Delete are**, in the same per-host queues ([`Queued`]): one request at a time per host, hosts
@@ -132,8 +132,7 @@
 //!   with a line of their own ([`consequences`]).
 //! - **Always asked.** A batch holding an environment Delete asks whatever Skip session confirmations says, as the
 //!   single environment Delete does. Each such row states its lane's consequence in the provider's words. With a
-//!   whole-environment row the title and answer become "Delete marked sessions and whole environments?" and "Delete
-//!   sessions and environments", and the help says that whole environments go with everything in them. With only
+//!   whole-environment row the title, answer and help name what goes outright, once per host. With only
 //!   session-lane rows the help says that an environment goes with its last session. A bulk Stop's row for an
 //!   environment session adds what plain Stop leaves running there (the provider's Stop help).
 //! - **Settled as the single Delete settles**, with no way to ask again: a 404 counts as deleted, an "unasked" answer
@@ -143,7 +142,7 @@
 //!   running, and every row still queued for that host is not sent but left [`AFTER_CARRIES_ON`]'s line, so nothing
 //!   goes into an environment whose Farhelm is still busy (decided by the GPUI migration's orchestrator on 2026-11-16;
 //!   the old app waited up to nine minutes for each reply instead). R-V1F7P states this outcome.
-//! - **Being deleted.** A session whose environment is being deleted is left out of the question and the batch, with
+//! - **Being deleted.** A running or failed deletion excludes the session from the question and the batch, with
 //!   the reason on its row ([`not_started`]), and the bar's Stop and Delete are drawn unavailable while every mark each
 //!   would act on is such a session ([`DrawnAction::unavailable`]).
 //! - **Bulk Stop never suspends.** A session that needs Stop and suspend, or whose host can't be checked, stays
@@ -163,12 +162,12 @@ use gpui::{
 };
 
 use super::bulk_environment::AskedEnv;
-use super::environment::{Environment, StopDisposition, Verb, stop_disposition};
+use super::environment::{Deleting, Environment, StopDisposition, Verb, stop_disposition};
 use super::environment_delete::{self, Lane};
 use super::status::{self, EndedWords, Live};
 use super::{SessionList, delete, marking, menu, outcome, replace, restart, retired, stop};
 use crate::components::{HoverHelp, Tier};
-use crate::environment_ui::{self, BULK_STOP_UNRESOLVED, ProviderUi};
+use crate::environment_ui::{self, BULK_STOP_UNRESOLVED, MIXED_STOP_EXCLUSIONS, ProviderUi};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity;
@@ -831,9 +830,8 @@ struct StartTarget {
     key: String,
     /// Rows the batch can't replace keep their marks and show the reason alongside the row.
     target: Result<Target, CannotStart>,
-    /// Whether acting on this row makes the whole press ask: it is replaced, and it lists an open terminal tab. A
-    /// Restart leaves the session's tabs open, so its tabs never do. It belongs to the press rather than to [`Target`],
-    /// as [`DrawnTarget`]'s does: an open question stays open when its last tab goes.
+    /// Only an included Replace can make the press ask (R-4B1FS). Keep this on the press because
+    /// an open question stays open even if its last reason to ask goes away.
     asks: bool,
     /// [`DrawnStart::unavailable`] counts this row as unavailable, but another row can enable the button.
     /// Keep the reason for staying out even if the environment reconnects before the click reaches the bar.
@@ -968,8 +966,7 @@ impl DrawnStart {
                                 super::seen::pending(row, cx),
                             )
                         }),
-                        asks: matches!(how, Ok(How::Replace(_)))
-                            && delete::asks_despite_skipping(row),
+                        asks: matches!(how, Ok(How::Replace(_))) && delete::always_asks(row),
                         environment_refusal: Environment::of(row, collections)
                             .and_then(start_refusal),
                     }
@@ -1135,13 +1132,6 @@ pub(super) const DELETE_HELP: &str = "Delete the marked sessions currently shown
 /// The marked bar's Delete's element id.
 pub(super) const DELETE_ID: &str = "session-marked-delete";
 
-/// Shared help when deletion rules out every target, even across different providers.
-pub(super) const ALL_BEING_DELETED: &str =
-    "The marked sessions' environments are being deleted, so their actions are unavailable";
-
-/// No single remedy covers all marked sessions. A disabled button can't leave advice on each row.
-pub(super) const MIXED_STOP_EXCLUSIONS: &str = "Each marked session needs Stop and suspend, is being deleted, or runs on a host Farhelm can't verify.";
-
 /// The marked bar's authority for one Stop or Delete. A store reset invalidates the whole snapshot even if the same
 /// session keys appear in the next connection.
 #[derive(PartialEq)]
@@ -1165,7 +1155,7 @@ struct DrawnTarget {
 /// to suspend rules out plain Stop alone. Keep enough information for both row and collective advice.
 #[derive(Clone, Copy, PartialEq)]
 enum Exclusion {
-    Deleting(&'static str),
+    Deleting(Deleting),
     RequiresSuspend(ProviderUi),
     Unresolved(&'static str),
 }
@@ -1175,8 +1165,14 @@ impl Exclusion {
     /// that outcome explain the exclusion without suggesting a second Stop.
     fn explain(self, target: &Target, cx: &mut App) {
         let (reason, beside_outcome) = match self {
-            Self::Deleting(why) => {
-                return leave_line(&target.key, target.work(), target.label(), why, cx);
+            Self::Deleting(deleting) => {
+                return leave_line(
+                    &target.key,
+                    target.work(),
+                    target.label(),
+                    deleting.help,
+                    cx,
+                );
             }
             Self::RequiresSuspend(ui) => (
                 ui.bulk_stop_skipped().to_owned(),
@@ -1213,7 +1209,7 @@ impl Target {
             .and_then(Environment::of_host)
             .and_then(Environment::deleting)
         {
-            return Some(Exclusion::Deleting(deleting.help));
+            return Some(Exclusion::Deleting(deleting));
         }
         match stop_disposition(self.host, collections) {
             StopDisposition::Plain => None,
@@ -1245,7 +1241,7 @@ impl DrawnAction {
                         Lifecycle::Stop => target.stop_exclusion(collections),
                         Lifecycle::Delete => Environment::of(row, collections)
                             .and_then(Environment::deleting)
-                            .map(|deleting| Exclusion::Deleting(deleting.help)),
+                            .map(Exclusion::Deleting),
                     };
                     let asks = match action {
                         Lifecycle::Stop => stop::asks(row, skips_questions),
@@ -1269,11 +1265,15 @@ impl DrawnAction {
 
     /// Both controls stay enabled for one eligible target. When no press is possible, the help has to
     /// explain the exclusions without relying on the lines a press would leave.
-    pub(super) fn unavailable(&self) -> Option<&'static str> {
+    pub(super) fn unavailable(&self) -> Option<String> {
         let mut reason = None;
+        let mut deleting = Vec::new();
         for target in &self.targets {
             let why = match target.exclusion? {
-                Exclusion::Deleting(_) => ALL_BEING_DELETED,
+                Exclusion::Deleting(phase) => {
+                    deleting.push((target.target.host, phase.ui, phase.failed));
+                    continue;
+                }
                 Exclusion::RequiresSuspend(ui) => ui.bulk_stop_exclusion(),
                 Exclusion::Unresolved(_) => BULK_STOP_UNRESOLVED,
             };
@@ -1282,7 +1282,14 @@ impl DrawnAction {
                 _ => why,
             });
         }
-        reason
+        match (reason, deleting.is_empty()) {
+            (reason, true) => reason.map(str::to_owned),
+            (Some(_), false) => Some(MIXED_STOP_EXCLUSIONS.to_owned()),
+            (None, false) => Some(environment_ui::bulk_deleting_unavailable(
+                self.targets.len(),
+                deleting.into_iter(),
+            )),
+        }
     }
 }
 
@@ -1347,9 +1354,9 @@ impl SessionList {
             let target = &row.target;
             let refusal = match action {
                 Lifecycle::Stop => target.stop_exclusion(store.read(cx).collections()),
-                Lifecycle::Delete => {
-                    super::environment::deleting_reason(&target.key, cx).map(Exclusion::Deleting)
-                }
+                Lifecycle::Delete => super::environment::of_key(&target.key, cx)
+                    .and_then(Environment::deleting)
+                    .map(Exclusion::Deleting),
             };
             if let Some(reason) = refusal.or(row.exclusion) {
                 reason.explain(target, cx);
@@ -1772,8 +1779,8 @@ impl SessionList {
     // ---- Restart/Replace ---------------------------------------------------------------------------------------------
 
     /// The bar's Restart/Replace was pressed: start the targets the presented bar drew ([`DrawnStart`]) as one batch,
-    /// after one question about all of them if any would be replaced with a terminal tab open (the module docs'
-    /// "Restart/Replace"). A reset invalidates the press, and a bulk question still open leaves it in charge, as for
+    /// after one question about all of them if any target asks ([`StartTarget::asks`], R-4B1FS).
+    /// A reset invalidates the press, and a bulk question still open leaves it in charge, as for
     /// Stop and Delete. A row whose Restart or Replace is already held or in flight (an earlier press, a double click)
     /// is left alone without a line, since it is starting already, and so is a row unmarked or gone from the list since
     /// the bar drew, as for Stop and Delete. A row that cannot start now keeps its mark and gets a line naming its
@@ -1957,16 +1964,23 @@ fn session_noun(count: usize) -> &'static str {
     if count == 1 { "session" } else { "sessions" }
 }
 
-/// The bulk question's [`Words`] for `action` on `targets`. A whole-environment Delete changes the title and the
-/// answer, so the destructive scope is never only in the rows; environment Deletes that ask their Farhelm keep the
-/// ordinary title, since each still deletes just its session unless it is the last, and say so in the help. A
-/// Restart/Replace that does both counts each in the title, since only its Replaces end anything for good.
+/// Recompute all three labels from the remaining targets. Count only whole-environment
+/// Deletes (R-FMMJV), even when the question lists every session we know of on a host.
+/// Restart/Replace counts each action separately because only its Replaces end anything for good.
 fn words(action: Action, targets: &[Target]) -> Words {
     if targets.iter().any(Target::whole) {
+        let whole = environment_ui::bulk_whole_delete_words(
+            targets.len(),
+            targets
+                .iter()
+                .filter(|target| target.whole())
+                .filter_map(|target| target.environment.as_ref())
+                .map(|asked| (asked.host, asked.ui)),
+        );
         return Words {
-            title: "Delete marked sessions and whole environments?".to_owned(),
-            answer: "Delete sessions and environments".to_owned(),
-            help: environment_ui::BULK_DELETE_WHOLE_HELP.to_owned(),
+            title: whole.title,
+            answer: whole.answer,
+            help: whole.help,
         };
     }
     let verb = match action {
@@ -2029,7 +2043,7 @@ fn warnings(targets: &[Target]) -> Vec<String> {
             .iter()
             .filter_map(|target| target.environment.as_ref())
             .filter(|asked| asked.lane == lane)
-            .map(|asked| asked.ui);
+            .map(|asked| (asked.host, asked.ui));
         lines.extend(environment_ui::bulk_delete_warning(
             providers,
             lane == Lane::Whole,

@@ -228,26 +228,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   From plans `deletes-finish-or-say-why` and `tab-closes-ask-and-report`. Plan:
   `plans/queue/close-and-delete-frozen-shell-tabs.md`.
 
-- **Fix dangling colons and incomplete consequence wording in bulk confirmation rows and two titleless prompts.**
-  Rewrite bulk Restart/Replace, Delete, and Stop confirmation rows together so every row is a complete sentence stating
-  what happens to that session—with no dangling colons (such as "Delete anyway:" or "Restarting resumes the
-  conversation:") and no nested questions (such as "Stop this session?")—using one shared way of writing bulk
-  consequence statements so future bulk dialogs do not copy the bug while keeping the underlying running-agent and
-  open-tab checks shared. Fix the same trailing colon on the two single-session prompts that omit a trailing title:
-  Restart in the top bar and Replace on the interrupted session card. Closes
-  `review_feedback_queue/bulk-delete-rows-end-mid-sentence.md` and resolves the dangling-colon part of
-  `review_feedback_queue/restart-question-omits-what-stays.md` (close or narrow that entry depending on whether the
-  extra Restart context is included). From plan `always-ask-before-hidden-loss`. Plan:
-  `plans/queue/bulk-action-prompts-and-marks.md`.
-
-- **Keep selection marks on sessions skipped while waiting their turn in bulk Restart/Replace.** When a session changes
-  while waiting behind earlier sessions in a confirmed bulk Restart/Replace and Farhelm skips it with a "Try again"
-  note, keep its selection mark—matching sessions that change while the confirmation dialog is open and matching bulk
-  Stop's waiting skips—while preserving selection changes made while the batch runs. Align `R-Q4DVY`'s detail text with
-  its summary ("Skipped rows keep their marks"). Leave failed-row mark clearing to
-  `review_feedback_queue/failed-bulk-rows-lose-their-marks.md`. From plan `always-ask-before-hidden-loss`. Plan:
-  `plans/queue/bulk-action-prompts-and-marks.md`.
-
 - **Ask before closing a newly shown shell tab right after the previous shell tab exited on its own.** On both Mac and
   Linux, even when Skip session confirmations is turned on, ask once before closing the newly revealed shell tab when
   the previous shell tab disappeared on its own (for example after typing `exit`) and the close-tab shortcut is the very
@@ -362,16 +342,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   still running from that earlier turn shown as active rather than labeled `unfinished`, and updates those tool rows in
   place as results arrive, including across reconnects. From plan `direct-transcript-reads-right`. Plan:
   `plans/queue/chat-malformed-requests-and-transcript.md`.
-
-- **Make Replace ask on permanently lost status even with confirmations skipped, and name sandboxes/containers in bulk
-  Delete.** Make both single-session Replace everywhere and bulk Restart/Replace (whenever any marked session would be
-  replaced) ask before acting on a session whose status Farhelm has permanently lost, even when **Skip session
-  confirmations** is turned on, and update that setting's help text to match Delete. In the same small follow-up, update
-  the bulk Delete confirmation title, confirm button, and disabled-button hover help on the marked bar while sandboxes
-  or containers are being deleted to name sandboxes, containers, or sandboxes and containers specifically based on what
-  the action will destroy outright (using singular or plural as appropriate, wrapping cleanly in small windows, and
-  updating if a session drops out while the dialog is open). From plan `bulk-actions-cover-what-you-see`. Plan:
-  `plans/queue/bulk-action-prompts-and-marks.md`.
 
 - **Fix unreachable-tab, recovery-card, and failed-close wording across Close, Stop, and tab tooltips.** Combine the
   tab-close wording cleanups into one pass (which can land without waiting for Close's behavioral change):

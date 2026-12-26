@@ -335,42 +335,28 @@ pub(super) fn asks_row(
         }
 }
 
-/// Whether a Delete of `row` asks even while **Skip session confirmations** is on, as far as the row itself decides: it
-/// lists an open terminal tab ([`asks_despite_skipping`]), or its status is lost for good ([`status_lost_for_good`]).
-/// The one place the two meet, so that the header's hover help cannot promise a Delete without a question that
-/// [`asks_row`] then asks.
+/// The exceptions to Skip session confirmations that Delete and Replace share (R-CR7XB).
+/// Keep them together for individual actions, marked sessions and the header's Delete help.
+/// The list doesn't show a session's tabs, and on a Mac a ⌘W intended for a tab can reach
+/// Delete instead. Either action would end every program running in those tabs (R-PAD9D).
+///
+/// A tab can open between the last frame and the press. Even when the question is skipped, [`guard`] uses
+/// the row that supplied this decision, so seeing no tabs still gives the request a tab precondition (R-9BG71).
 pub(crate) fn always_asks(row: &SessionRow) -> bool {
-    asks_despite_skipping(row) || status_lost_for_good(row)
+    !row.info.tabs.is_empty() || status_lost_for_good(row)
 }
 
 /// Whether the supervisor has lost `row`'s status for good: it said that it cannot tell what this session's agent is
 /// doing, so the agent may still be running (R-A2A3P, R-8F034). The row shows no status then, or only the waiting mark
 /// of a blocked session. A skipped question authorizes only what the screen showed (R-MSEN9), and neither says that the
-/// status is lost, so Delete's own question is where the user learns of it.
+/// status is lost, so the Delete or Replace question is where the user learns of it.
 ///
 /// A session merely waiting for its first status after a supervisor restart does not count. It is unknown too, but
 /// only until the next look at its agent, and asking then would bring back the question the user turned off for
-/// ordinary sessions. Delete alone asks about it: Restart, Replace and Stop do not (R-CR7XB, R-ZHVGQ), which is why
-/// this is not part of [`asks_despite_skipping`].
+/// ordinary sessions.
 fn status_lost_for_good(row: &SessionRow) -> bool {
     row.info.status == farhelm_proto::SessionStatus::Unknown
         && !row.info.has_provisional_unknown_status()
-}
-
-/// Whether a Delete or a Replace of `row` asks even while **Skip session confirmations** is on: whenever the row lists
-/// an open terminal tab, whose shell and programs either action would end. One test for both, so that they cannot
-/// drift apart.
-///
-/// The maintainer first asked for it for Delete: macOS's Delete shortcut, ⌘W, is the chord a terminal emulator closes a
-/// tab with, so skipping the question would let one keystroke meant for a tab end the session and every tab with it.
-/// It applies to every way to delete a session (header, its shortcut, row menu, and a bulk Delete of marked sessions)
-/// so that they keep agreeing (R-PAD9D). A Replace follows it ([`super::replace::begin`], R-CR7XB, R-3VXG8), also
-/// because the list shows none of the marked sessions' tabs where a bulk Replace is pressed (`super::bulk`, R-4B1FS).
-///
-/// A tab can open between the last frame and the press. Even when the question is skipped, [`guard`] uses
-/// the row that supplied this decision, so seeing no tabs still gives the request a tab precondition (R-9BG71).
-pub(crate) fn asks_despite_skipping(row: &SessionRow) -> bool {
-    !row.info.tabs.is_empty()
 }
 
 /// Start a Delete from the activated control's snapshot. If it [`asks`], defer the request and return the question

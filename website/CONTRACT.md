@@ -138,7 +138,7 @@ parts = ["feedback-announcements-help"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/session-list.mdx"
-parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents","harness-antigravity","harness-cursor","harness-grok","agent-integration"]
+parts = ["hosts-ui","sessions-lifecycle","sessions-delete","destructive-consent","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents","harness-antigravity","harness-cursor","harness-grok","agent-integration"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"

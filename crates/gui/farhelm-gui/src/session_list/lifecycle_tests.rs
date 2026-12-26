@@ -293,9 +293,8 @@ fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppC
 }
 
 /// R-CR7XB: with **Skip session confirmations** on, row Stop and row Replace each run "on the first click through the
-/// ordinary action path, with consent from the state shown by that render", under the same guards. The maintainer keeps
-/// the questions that still come up with the preference on rare, so a Replace of a session that lists no terminal tab
-/// must not ask from anywhere, even one that stops a running agent. Specified: with the preference on, Stop on a
+/// ordinary action path, with consent from the state shown by that render", under the same guards. A known running
+/// agent on its own is no reason to ask before replacing a tabless session. With the preference on, Stop on a
 /// running row with a tab, Replace from the menu of a running row without one, and Replace from the header of an ended
 /// session without one open no question, and send a Stop authorizing the tab, a Replace refused if a tab has opened,
 /// and a Replace that requires nothing alive.
@@ -322,21 +321,26 @@ fn skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards(
     );
 }
 
-/// Why this matters: only Delete asks about a status lost for good (R-CR7XB). The maintainer accepts new questions with
-/// the preference on only where they are rare and justified, and an unknown status never made a Restart ask (R-ZHVGQ),
-/// so a check meant for Delete must not reach the two actions that keep the session's place. Specified: with **Skip
-/// session confirmations** on, Replace and Restart of tabless sessions whose status is lost ask nothing, and send a
-/// Replace refused if a tab has opened and a Restart without consent to stop a working agent.
+/// A blocked mark hides the raw unknown behind Waiting. With confirmations skipped the menu's
+/// Replace must still warn before discarding that session and guard against a newly opened tab.
+/// Restart of a session with the same lost status still runs without consent to stop a working agent.
 #[gpui::test]
-fn a_lost_status_does_not_make_replace_or_restart_ask(cx: &mut TestAppContext) {
+fn a_lost_status_makes_replace_ask_but_not_restart(cx: &mut TestAppContext) {
     let rows = [
         (session("a").status_lost(), 0),
-        (session("b").status_lost(), 0),
+        (session("b").status_lost().blocked(), 0),
     ];
     let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
     pending(&mut fake);
     choose(cx, "session-menu-b", "session-menu-replace");
-    assert!(!any_layer(cx), "Replace asks nothing");
+    assert!(drawn(cx, "prompt-confirm"));
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|line| line.contains("may still be running"))
+    );
+    assert_eq!(pending(&mut fake), []);
+    test_support::click(cx, "prompt-confirm");
     assert_eq!(answered(&mut fake), [replace("b", DeleteGuard::NoTabs)]);
     test_support::click(cx, "session-header-restart");
     assert!(!any_layer(cx), "Restart asks nothing");
@@ -347,6 +351,18 @@ fn a_lost_status_does_not_make_replace_or_restart_ask(cx: &mut TestAppContext) {
         .expect("the Restart was sent");
     let body = restart.body.as_ref().expect("a Restart has a body");
     assert_eq!(body["stop_if_running"], json!(false));
+}
+
+/// Waiting for the first status after a supervisor restart is routine. The same tabless,
+/// blocked row as above with a provisional unknown should send Replace on the first click.
+#[gpui::test]
+fn a_provisional_unknown_keeps_replace_unasked_with_confirmations_skipped(cx: &mut TestAppContext) {
+    let row = session("b").status(json!({"state": "unknown"})).blocked();
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (row, 0)], true));
+    pending(&mut fake);
+    choose(cx, "session-menu-b", "session-menu-replace");
+    assert!(!any_layer(cx));
+    assert_eq!(answered(&mut fake), [replace("b", DeleteGuard::NoTabs)]);
 }
 
 /// R-CR7XB, R-KJ5VF: with **Skip session confirmations** on, a Replace that would close an open terminal tab still
