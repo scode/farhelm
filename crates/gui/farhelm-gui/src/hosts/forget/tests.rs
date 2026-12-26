@@ -225,7 +225,10 @@ fn the_question_says_only_what_the_check_found(cx: &mut TestAppContext) {
         offer["finding"] = finding;
         offer["containers"] = json!([]);
         open_offer(&mut helm, cx, offer);
-        let text = painted(cx);
+        // Remove underneath also mentions credentials. Only the foreground question
+        // knows whether the machine has any containers to warn about.
+        let screen = painted(cx);
+        let (_, text) = screen.split_once(TITLE).expect("Forget above Remove");
         assert!(text.contains(words), "{words:?} is drawn: {text}");
         assert!(
             text.contains("will no longer clean up its images there"),

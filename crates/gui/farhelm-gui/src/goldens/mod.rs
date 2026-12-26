@@ -2940,7 +2940,7 @@ static SCENES: &[Scene] = &[
     },
     Scene {
         name: "host-remove-confirmation",
-        size: (560., 480.),
+        size: (560., 820.),
         draw: empty,
         setup: host_remove_confirmation_setup,
     },

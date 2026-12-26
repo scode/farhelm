@@ -242,15 +242,10 @@ pub(in crate::hosts) fn push_removed(helm: &mut FakeHelm, cx: &mut VisualTestCon
 
 // ---- The confirmation ----------------------------------------------------------------------------------------------
 
-/// R-NJ35R: removing a host "merely forgets it — the supervisor and its sessions are untouched". The
-/// confirmation is where the user reads that before anything changes, so it must name the host, show its full
-/// destination (the title may shorten the name) and the old explanation, and offer the old three answers in their order,
-/// starting on Remove, the action the user asked for (R-YNKQ8 lists ordinary host removal), since adding
-/// the host again undoes it; a machine's deletion, which cannot be undone, starts on Cancel instead (R-4PAGG,
-/// `hosts/environment_tests.rs`, `a_machines_deletion_starts_on_cancel_and_enter_keeps_it`). Specified:
-/// the menu's Remove opens "Remove host · build-box", summarized "Connected · Farhelm 0.0.0-unreleased", with
-/// `dev@build-box`, which a screen reader can read (R-R6TZG), the explanation and the footer note naming the gear; the
-/// answers read Cancel, "Remove, don't ask again" and Remove in that order; focus is on Remove; nothing was sent.
+/// Reconnecting can sound like an undo. Before the first Enter can remove the host (R-YNKQ8),
+/// show the full destination and distinguish the local losses from the remote work and saved
+/// credentials that survive. A screen reader needs the same warning as a sighted user.
+/// Keep the three answers in order and send nothing until the user chooses one.
 #[gpui::test]
 fn remove_asks_naming_the_host_its_destination_and_what_removal_keeps(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
@@ -263,14 +258,25 @@ fn remove_asks_naming_the_host_its_destination_and_what_removal_keeps(cx: &mut T
     for shown in [
         "Connected · Farhelm 0.0.0-unreleased",
         "dev@build-box",
-        "Farhelm will remove this host from your list. Its supervisor and sessions keep running, and you can add \
-         the host again anytime to reconnect.",
+        "Farhelm will remove this host from your list. You lose its settings",
+        "credential choices",
+        "sessions lose their pins, groups, mutes and read marks",
+        "without restoring those settings or marks",
+        "container templates that use this host",
+        "supervisor and sessions keep running",
+        "including any credentials Farhelm sent",
+        "set each choice to None in Host settings → Credentials",
+        "saved credentials stay in Settings → Credentials",
         "Change \"don't ask again\" anytime in Settings (the gear at the bottom of the navigation rail).",
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
     }
     let address = label(cx, "host-remove-destination");
     assert_eq!(address.as_deref(), Some("dev@build-box"));
+    assert_eq!(
+        label(cx, "host-remove-explanation").as_deref(),
+        Some(super::EXPLANATION)
+    );
     let answers: Vec<String> = frame(cx)
         .into_iter()
         .filter(|node| {
@@ -799,7 +805,13 @@ fn a_permanent_answer_whose_removal_the_helm_refuses_keeps_the_question_up(
 #[gpui::test]
 fn with_the_preference_on_remove_goes_without_asking(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(true)]);
-    press_remove(cx);
+    click(cx, "host-menu-toggle-2");
+    // The menu is the last place to hear about the loss when the question is skipped.
+    assert_eq!(
+        crate::test_support::spoken_description(cx, "Remove").as_deref(),
+        Some(super::REMOVE_HELP)
+    );
+    click(cx, "host-menu-remove");
     assert!(!any_open(cx), "no question, and the menu closed");
     assert_eq!(
         sent(&mut helm),

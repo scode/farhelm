@@ -9,7 +9,7 @@
 //!   ([`asks_first`]); then the removal goes out at once, as the old remembered answer did.
 //! - **The confirmation** ([`ask_shown`]) is a question of the prompt, frozen on the host's id ([`Removal`]): "Remove host ·
 //!   <name>", the host's phase and build, then a body drawn at the old dialog's sizes ([`RemoveBody`]: the destination
-//!   and the old explanation), and the footer note naming the gear as the way to undo the permanent answer. Three
+//!   and what the app forgets), and the footer note naming the gear as the way to undo the permanent answer. Three
 //!   answers in the old order: Cancel, "Remove, don't ask again" and Remove, where focus starts. When the host turned
 //!   busy between the menu and the question, Remove is unavailable and focus starts on Cancel (R-YNKQ8), and the
 //!   permanent answer is left out, with the footer note that names it, since it would be a second way to remove; the
@@ -127,12 +127,18 @@ const BODY_GAP: f32 = 20.;
 
 /// What removing a host does, in the app's words. An agent's Remove card says exactly this too (R-H5QRN), so the
 /// approvals module uses this constant, and a rewording here changes the question and the card together.
-pub(crate) const EXPLANATION: &str = "Farhelm will remove this host from your list. Its supervisor and sessions keep running, \
-                           and you can add the host again anytime to reconnect.";
+pub(crate) const EXPLANATION: &str = "Farhelm will remove this host from your list. You lose its settings (including \
+    name, icon, permissions, credential choices, tunnels and checkout folder), recent folders and recent setups. \
+    Its sessions lose their pins, groups, mutes and read marks. Adding the host again brings back the \
+    sessions without restoring those settings or marks. For container templates that use this host, pick a host again.\n\n\
+    The supervisor and sessions keep running. Files on the host stay there, including any credentials Farhelm sent. \
+    To clear those copies first, set each choice to None in Host settings → Credentials while connected, \
+    save and look for “Credentials saved and sent to this host”. \
+    Your saved credentials stay in Settings → Credentials.";
 
-/// The menu item's and the Remove answer's hover help, the old Remove answer's.
-pub(super) const REMOVE_HELP: &str =
-    "Remove this host from your list. Its supervisor and sessions keep running.";
+/// With confirmation off, the menu or refusal dialog can be the only warning before removal.
+pub(super) const REMOVE_HELP: &str = "Remove this host from your list and permanently forget its settings, session \
+    pins, groups, mutes and read marks. Sessions keep running and saved credentials stay in Settings.";
 
 /// What the confirmation acts on, frozen when it opens: the host by registry id, its name as the question showed it,
 /// which a line about a removal that was not started names it by, its destination, which the body shows (for a machine
@@ -296,12 +302,8 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
             HoverHelp::tooltip("Keep this host"),
             Tier::Neutral,
         ));
-    // R-4PAGG: deleting a disposable sandbox or container host starts on Cancel, so a stray Enter keeps the machine.
-    // Whether the removal deletes one is the host kind's answer (`HostKind::provider`), and every provider's deletion
-    // takes the machine's sessions and files with it. An SSH host's Remove only forgets the entry, which adding it
-    // again undoes, so it keeps the start on the answer the user just asked for (R-YNKQ8's ordinary host removal). The
-    // old dialog started on its confirming answer for both; R-4PAGG overrides it for a machine's deletion (the parity
-    // file's "Remove host" deviations).
+    // Focus follows whether the machine itself goes away (R-4PAGG, R-YNKQ8). Starting on Remove
+    // for an SSH host doesn't mean adding it back undoes the loss of local settings.
     if deletes {
         question = question.starts_on_cancel();
     }

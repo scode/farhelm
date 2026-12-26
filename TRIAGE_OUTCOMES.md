@@ -168,19 +168,6 @@
   throughout.
 - Execution: planned in `plans/queue/preserve-answer.md`
 
-## remove-host-hides-lost-settings.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by code inspection. Remove mentions reconnecting. It deletes local host choices and session
-  organization, while the remote processes and catalog credentials survive. No live reproduction.
-- Decision: On 2026-12-26, “When you import settings or change hosts, what should Farhelm keep?” settled six items. The
-  maintainer chose “Explain what changes — Say what disappears here and what stays on the host, including how to clear
-  keys. Ask before Adopt or Take over, whichever way you start. Warn about import losses. Medium change.” Explain what
-  removing and reconnecting a host loses. Keep R-JM5AR, R-NJ35R.
-- Completion criteria: In the Remove question distinguish lost host choices and session organization from surviving
-  remote work and saved catalog credentials. Reconnecting does not restore the lost choices.
-- Execution: planned in `plans/queue/forget-host.md`
-
 ## uninstall-hides-lost-settings-and-sessions.md
 
 - Outcome: `fix code`
