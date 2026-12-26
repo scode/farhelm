@@ -45,7 +45,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight cccd94] `confirm-adopt.md` — Explain what Adopt removes before proceeding.
 - [in-flight d8de41] `confirm-takeover.md` — Explain credential removal before Take over.
 - [in-flight 003929] `forget-host.md` — Explain what removing a host forgets.
-- [pending] `uninstall-local-loss.md` — Explain which sessions disappear on uninstall.
+- [in-flight 4bc488] `uninstall-local-loss.md` — Explain which sessions disappear on uninstall.
 - [pending] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
 - [pending] `voice-send.md` — Wait for Send when recording times out.
 - [pending] `claude-endpoint.md` — Use the Claude Code connection you chose.
