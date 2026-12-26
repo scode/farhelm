@@ -1395,10 +1395,6 @@ consequences.
   — `permission/words.rs:103,116-119` dropped "always-allow answers" from the Guarded caveat (`R-X68AF`) and states YOLO
   as an unqualified runtime claim rather than Farhelm's classification (`R-PE5YE`).
 
-- [`trailing-feedback-close-tooltip-after-sent.md`](trailing-feedback-close-tooltip-after-sent.md) — `feedback.rs:809`
-  unconditionally sets the header Close (×) tooltip to "Close without sending" even in `Phase::Sent` (unlike the footer
-  button at line 757).
-
 - [`trailing-spec-rules-stale-after-5669-wording.md`](trailing-spec-rules-stale-after-5669-wording.md) — Spec text:
   `R-B54V2`, `R-RGF7Y`, and `R-VCW6N` still cite pre-`#5669` UI labels and idle-readout hover text
   (`welcome/content.rs:126`, `update_readout.rs:272`).
@@ -1805,10 +1801,6 @@ consequences.
 - [`announcement-wait-rules-contradict.md`](announcement-wait-rules-contradict.md) — Spec text: `R-QKS1Y` says a ready
   announcement batch waits for another modal to close, `R-6MZVY` that it stays pending until a later start or reset; the
   code (`welcome.rs:177`) does only the latter.
-
-- [`feedback-failure-claims-nothing-sent.md`](feedback-failure-claims-nothing-sent.md) — Every failed feedback send
-  shows "Nothing was sent" (`feedback.rs:817`), also after a timeout or lost connection, when the message and contact
-  may already have been delivered.
 
 - [`fault-count-forgotten-while-link-down.md`](fault-count-forgotten-while-link-down.md) — `stream_changed`
   (`terminal/attached.rs:1224`) leaves the 15 s fault-forgetting timer running through a link drop, against `R-QN2WF`;

@@ -1270,23 +1270,6 @@
   rules to match the shorter wording. About 25 lines, tests included.
 - Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
-## trailing-feedback-close-tooltip-after-sent.md
-
-- Outcome: `fix code`
-- Assessment: After you send feedback, the dialog thanks you for a moment. If you point at the close button in its
-  corner then, the hint still says "Close without sending", although your feedback has gone. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/feedback.rs:809 always sets the tooltip
-  "Close without sending"; the footer button (around :757-766) does branch on `sent`. The success phase closes itself
-  after 1.5 s (THANKS_SHOWN, :79), so the wrong hint is visible only briefly. Introduced by 6add9ae0f (#5669), the
-  in-app copy rewrite. Not verified: Not run. Bucket: `other`.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Choose the header tooltip by phase, as the footer button does. Do it together with
-  feedback-failure-claims-nothing-sent.md. About 12 lines, tests included.
-- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
-
 ## trailing-spec-rules-stale-after-5669-wording.md
 
 - Outcome: `fix spec`
@@ -3102,25 +3085,6 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Remove
   R-QKS1Y, or reword it to what R-6MZVY says. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
-## feedback-failure-claims-nothing-sent.md
-
-- Outcome: `fix code`
-- Assessment: If sending feedback times out, the dialog says "Nothing was sent". The feedback may in fact have arrived,
-  so trying again can send it twice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/feedback.rs:817 shows "Nothing was sent" for every failed phase.
-  crates/farhelm-helm/src/feedback.rs:41 bounds the whole send, and :100-130 reports a timeout or a lost connection as a
-  failure, although the service may already have accepted the message. The test in
-  crates/gui/farhelm-gui/src/feedback/tests.rs:436 pins the wording. R-37910 accepts a duplicate on retry, not the
-  untrue sentence; R-MQZ1J asks only that the dialog say sending failed. Not verified: Not run. I did not check how the
-  website's feedback service reports a failure after it stored the message. Bucket: `other`.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Drop the note or reword it to "Sending failed", for every failure. Alternative: keep "Nothing was
-  sent" only for failures known to happen before the send. About 15 lines, tests included.
-- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## fault-count-forgotten-while-link-down.md
 

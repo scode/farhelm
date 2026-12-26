@@ -1,7 +1,7 @@
 +++
 summary = "Desktop integration and help surfaces in the GUI: menu bar, quit on main-window close, saved window frame, title band and Linux title bar, Open-Source Notices window, the updater's window side and version readout; the Help menu, Keyboard shortcuts overview, Welcome, What's new, Announcements and Send feedback."
-depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping"]
-wire_depends = ["crates/farhelm-helm/src/ui_channel","website"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping"]
+wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/ui_channel","website"]
 implements = ["desktop-chrome-and-ui","app-updates","feedback-announcements-help","session-view","keyboard-focus","templates-quick-launch","terminal-tabs","attachments","direct-agents","hosts-ui","settings-and-preferences"]
 implements_rules = ["R-AM5N4","R-D30DP"]
 

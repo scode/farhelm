@@ -32,6 +32,7 @@ use crate::layers;
 use crate::operations::{OpKey, Refusal, Work};
 use crate::root;
 use crate::session;
+use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::tests::preferences_state;
 use crate::test_support::{
     self, any_open, click, focused, focused_id, frame, keys, label, one_command, settle, started,
@@ -404,12 +405,12 @@ fn a_successful_send_clears_or_rewrites_the_remembered_contact(cx: &mut TestAppC
 
 /// R-MQZ1J: "On any failure ... it says sending failed, in plain words, and keeps the typed text so the user can retry
 /// or copy it. Nothing is queued or retried later", and R-5X29S: "A failed send changes nothing" about the remembered
-/// contact.
-/// Specified: the helm's refusal shows its sentence followed by the note that the text is still there, the message and
-/// the contact keep what was typed, and no preference is written; a refusal in words not written for people (a 413's
-/// "length limit exceeded") shows the plain sentence naming its status; the footer says "Nothing was sent" after a
-/// failure, and while a retry is out neither that note nor the last failure's line shows, since whether anything was
-/// sent is what the user is waiting to learn; a retry sends the same text, and its success thanks the user.
+/// contact. Specified: the helm's refusal shows its sentence followed by the note that the text is still there, the
+/// message and the contact keep what was typed, and no preference is written; a refusal in words not written for people
+/// (a 413's "length limit exceeded") shows the plain sentence naming its status; after neither failure does the footer
+/// say that nothing was or is sent, since the dialog can't tell which failures came before the message left, and a
+/// retry may duplicate it (R-37910); while a retry is out the last failure's line doesn't show; a retry sends the same
+/// text, and its success thanks the user.
 #[gpui::test]
 fn a_failed_send_says_so_and_keeps_the_text_for_a_retry(cx: &mut TestAppContext) {
     let (mut helm, cx, _toggle) = open_bar(cx, Some("remembered"));
@@ -432,21 +433,21 @@ fn a_failed_send_says_so_and_keeps_the_text_for_a_retry(cx: &mut TestAppContext)
         "nothing else was sent: no preference write"
     );
 
-    assert!(
-        shows(cx, "Nothing was sent"),
-        "the footer says nothing was sent"
-    );
+    let claims_unsent = |cx: &mut VisualTestContext| {
+        shows(cx, "Nothing was sent") || shows(cx, "Nothing is sent until you press Send")
+    };
+    assert!(!claims_unsent(cx), "it may have arrived");
     let (id, _) = send(&mut helm, cx);
     assert_eq!(
         label(cx, "feedback-failure"),
         None,
         "the retry hides the last failure while it is out"
     );
-    assert!(
-        !shows(cx, "Nothing was sent"),
-        "no footer note while a send is out"
-    );
     answer(&mut helm, cx, id, 413, json!("length limit exceeded"));
+    assert!(
+        !claims_unsent(cx),
+        "the dialog can't tell that this failure came before the message left"
+    );
     assert_eq!(
         label(cx, "feedback-failure").as_deref(),
         Some(
@@ -463,6 +464,35 @@ fn a_failed_send_says_so_and_keeps_the_text_for_a_retry(cx: &mut TestAppContext)
     );
     answer(&mut helm, cx, id, 204, Value::Null);
     assert_eq!(label(cx, "feedback-thanks").as_deref(), Some(THANKS));
+}
+
+/// Why this matters: Cancel and the header's Close said "Close without sending" after a send too, when the message may
+/// have arrived (R-37910) or had (`trailing-feedback-close-tooltip-after-sent`).
+///
+/// Specification: while the message is being written, both say "Close without sending", and the footer says that
+/// nothing is sent until Send is pressed. While the first send is out, both say "Close this dialog" and the footer says
+/// nothing, since the message is on its way. Both still say "Close this dialog" after a failed send and after a
+/// successful one.
+#[gpui::test]
+fn both_ways_to_close_say_without_sending_only_while_editing(cx: &mut TestAppContext) {
+    let (mut helm, cx, _toggle) = open_bar(cx, None);
+    let help = |cx: &mut VisualTestContext| {
+        ["feedback-cancel", "feedback-close"]
+            .map(|id| hover_help(cx, id).expect("a closer has help"))
+    };
+    open_dialog(cx);
+    keys(cx, "k e e p");
+    let note = "Nothing is sent until you press Send";
+    assert_eq!(help(cx), ["Close without sending"; 2]);
+    assert!(shows(cx, note));
+    let (id, _) = send(&mut helm, cx);
+    assert_eq!(help(cx), ["Close this dialog"; 2]);
+    assert!(!shows(cx, note), "the message is on its way");
+    answer(&mut helm, cx, id, 502, json!(UNREACHABLE));
+    assert_eq!(help(cx), ["Close this dialog"; 2]);
+    let (id, _) = send(&mut helm, cx);
+    answer(&mut helm, cx, id, 204, Value::Null);
+    assert_eq!(help(cx), ["Close this dialog"; 2]);
 }
 
 /// Under macOS's click rule a click on Send focuses no control, so focus rests on the dialog itself, and after a refusal
