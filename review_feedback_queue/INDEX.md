@@ -1294,10 +1294,6 @@ consequences.
 - [`double-click-opens-link-twice.md`](double-click-opens-link-twice.md) — `pressed` (`direct_agent/links.rs`) takes no
   click count, so a double-click on a web address in a transcript opens it twice, and one on a file can save it twice.
 
-- [`changed-path-click-test-draws-first.md`](changed-path-click-test-draws-first.md) — Test gap:
-  `a_click_right_after_output_changed_the_path_is_judged_on_the_new_text` (`terminal/files/tests.rs:1373`) lets GPUI
-  draw before the click, so the guards it names (`R-M5XPE`) never decide.
-
 - [`reconnect-card-hides-host-refusal-reason.md`](reconnect-card-hides-host-refusal-reason.md) — The reconnect card's
   words (`farhelm-gui/src/terminal/chrome.rs`) promise an automatic reconnect even when the host's refusal is lasting,
   and name no way out. A detach that ends a live attachment, such as one that warns of lost input, still shows no
