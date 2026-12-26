@@ -1682,7 +1682,7 @@ fn a_form_shows_the_agents_words_escaped_and_whole(cx: &mut TestAppContext) {
             .chain(&texts)
             .all(|text| !text.contains('\u{202e}'))
     );
-    let secret = "Don't enter passwords or other secrets.";
+    let secret = "Don't enter passwords or secrets.";
     for said in [secret, "Optional"] {
         assert!(texts.iter().any(|text| text == said), "{said}: {texts:?}");
         assert!(
@@ -2174,6 +2174,132 @@ fn an_input_method_in_the_form_keeps_its_keys(cx: &mut TestAppContext) {
         h.responses().0,
         [submitted("q1", vec![answer("name", wrote("日本"))])]
     );
+}
+
+/// The form takes Up before the user even touches it. Hide the shortcut for both kinds of note,
+/// but leave the missing file in sight even after a validation error. Putting the form away or
+/// settling it must bring back the hint without a new outbox event.
+#[test]
+fn a_form_hides_only_the_recall_hint() {
+    use super::super::view::{MISSING_FILES_ID, MISSING_FILES_ROW_ID, NOTE_ROW_ID, TRANSCRIPT_ID};
+    for (width, height, quoted) in [
+        (720., 480., true),
+        (320., 560., false),
+        (320., 560., true),
+        (320., 420., true),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = Harness::waiting(cx);
+            if !quoted {
+                h.submit("first");
+            }
+            h.attach_file(real_file(), "/srv/up/a");
+            h.submit("second");
+            if quoted {
+                h.type_in("draft");
+            } else {
+                h.refuse("first");
+            }
+            h.refuse("second");
+            assert!(h.editor_focused());
+            keys(h.cx, "ctrl-c");
+            h.cx.update(|_, cx| text_size::step(30, cx));
+            h.size_pane(width, height);
+            advance(h.cx, IDLE_AFTER);
+            assert_eq!(
+                h.read(|view, _| view.text_size()).points(),
+                crate::terminal::TextSize::MAX
+            );
+            let note = |h: &mut Harness| test_support::label(h.cx, NOTE_ID).unwrap();
+            let before = note(&mut h);
+            assert!(
+                before.contains(if quoted { "Up recalls" } else { "(Up)" }),
+                "{before}"
+            );
+            h.sent();
+            let mut asked = batch("q1");
+            asked.message = vec!["A long line of explanation."; 60].join("\n");
+            if height == 420. {
+                h.keep_recording();
+                h.send(Event::SessionMetaUpdated(strip::reported(
+                    ["Neon", "Low", "Auto"].map(Some),
+                )));
+                h.present();
+                asked.fields[1] = text("name", "Which name?");
+            }
+            h.ask_open(asked.clone());
+            assert!(h.editor_focused());
+            assert!(!note(&mut h).contains("Up"));
+            h.type_in("x");
+            h.present();
+            assert!(!h.dock_drawn());
+            assert_eq!(note(&mut h), before);
+            h.click_control(ANSWER_ID);
+            advance(h.cx, ASK_GUARD);
+            keyboard(&mut h, "enter", false);
+            assert!(h.sent().is_empty());
+            assert!(h.whole(&format!("{DOCK_PROBLEM_ID}-0")));
+            assert!(!note(&mut h).contains("Up"));
+            let frame = test_support::frame(h.cx);
+            let dock = node_bounds(&frame, DOCK_ID);
+            for id in [
+                Harness::act("decline"),
+                Harness::act("cancel"),
+                format!("{DOCK_GO_ID}-next"),
+            ] {
+                let button = h.control(&id).unwrap_or_else(|| panic!("no {id}"));
+                assert_eq!(button.visible_bounds, button.bounds, "{id}");
+                assert_eq!(
+                    button.bounds.intersect(&dock),
+                    button.bounds,
+                    "{id} in {dock:?}"
+                );
+            }
+            for id in [STOP_TURN_ID, MINIMIZE_ID] {
+                let button = h.control(id).unwrap();
+                assert_eq!(button.visible_bounds, button.bounds, "{id}");
+            }
+            let transcript = node_bounds(&frame, TRANSCRIPT_ID);
+            assert!(
+                !transcript.is_empty() && transcript.bottom() <= dock.top(),
+                "{transcript:?} before {dock:?}"
+            );
+            let main = node_bounds(&frame, NOTE_ROW_ID);
+            let reminder = check_warning(
+                &frame,
+                MISSING_FILES_ROW_ID,
+                MISSING_FILES_ID,
+                "Re-attach 1 file.",
+                "Re-attach 1 file.",
+            );
+            assert!(dock.bottom() <= main.top() && main.bottom() == reminder.top());
+            assert!(reminder.bottom() <= node_bounds(&frame, VIEW_ID).bottom());
+            if height == 420. {
+                // A text step adds the secrets warning, and Back can wrap the buttons.
+                h.click_control(&format!("{DOCK_TABS_ID}-1"));
+                h.click_control(&format!("{DOCK_GO_ID}-next"));
+                assert!(h.whole(&format!("{DOCK_PROBLEM_ID}-1")));
+                let frame = test_support::frame(h.cx);
+                let dock = node_bounds(&frame, DOCK_ID);
+                let next = h.control(&format!("{DOCK_GO_ID}-next")).unwrap();
+                // The permission bar's compact 31 px strip would hide the cost of
+                // the full-size stacked values a form has to leave room for.
+                let strip = node_bounds(&frame, super::super::view::STATUS_ID);
+                assert_eq!(strip.size.height, px(58.));
+                assert_eq!(next.bounds.intersect(&dock), next.bounds, "{dock:?}");
+                assert!(dock.bottom() <= node_bounds(&frame, NOTE_ROW_ID).top());
+                assert!(!node_bounds(&frame, TRANSCRIPT_ID).is_empty());
+                assert!(h.has_element("voice-kept-status"));
+            }
+            h.click_control(MINIMIZE_ID);
+            assert_eq!(note(&mut h), before);
+            h.click_control(ANSWER_ID);
+            assert!(!note(&mut h).contains("Up"));
+            h.send(settled(&asked, QuestionOutcome::Withdrawn));
+            h.present();
+            assert_eq!(note(&mut h), before);
+        });
+    }
 }
 
 /// Why: a form with no room for its buttons can't be answered at all, and one that takes the whole pane hides what it

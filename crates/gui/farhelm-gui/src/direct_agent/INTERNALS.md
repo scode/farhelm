@@ -1110,8 +1110,8 @@ Removing a chip drops its path from the prompt and leaves the uploaded file alon
 chips by count, leaving it intact. A handed-back prompt's attachments (taken back, refused or cut off) come back as
 chips only into an editor with no text, chips or uploads under way and no history walk under way (the editor then shows
 an entry, not the draft the walk set aside, R-F8PMQ); otherwise none come back, its text goes to the prompt history, and
-the note says how many files to attach again (R-DBDAA, R-A70GF). An attachment count refusal never says the prompt is
-too long.
+a reminder beside the note says how many files to attach again (R-DBDAA, R-A70GF). An attachment count refusal never
+says the prompt is too long.
 
 The terminal set alone routes carried upload notices once a remembered tab's restore settles (R-6YTCT, R-P79B4). Only
 when no shell tab is chosen does it hand them to the direct-agent surface.

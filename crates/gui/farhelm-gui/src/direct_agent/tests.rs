@@ -2228,10 +2228,9 @@ fn a_retraction_with_files_meeting_a_draft_says_to_attach_them_again(cx: &mut Te
     assert!(h.read(|view, _| view.chips().is_empty()));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(
-            "Taken back from the queue (press Up to recall, then re-attach its 3 files): review these"
-        )
+        Some("Taken back from the queue (Up recalls it): review these")
     );
+    h.assert_missing_files("Re-attach 3 files.");
     keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -2301,10 +2300,9 @@ fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppCon
     assert!(h.read(|view, _| view.chips().is_empty()));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(
-            "Taken back from the queue (press Up to recall, then re-attach its 3 files): review these"
-        )
+        Some("Taken back from the queue (Up recalls it): review these")
     );
+    h.assert_missing_files("Re-attach 3 files.");
     app.quit();
 }
 
@@ -2692,7 +2690,7 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
             Some(
-                "Rejected by the host, and 1 other prompt came back (press Up to recall, then re-attach 1 file): a"
+                "Rejected by the host, and 1 other prompt came back (Up recalls them): a"
                     .to_owned()
             )
         );
@@ -3168,6 +3166,7 @@ fn several_refused_prompts_with_files_say_which_files_to_attach_again(cx: &mut T
         false,
     );
     assert!(more.contains("without its 1 file"), "the premise: {more}");
+    h.assert_missing_files("Re-attach 1 file.");
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
         Some(format!("{REFUSED_TEXT}{more}"))
@@ -5557,9 +5556,9 @@ fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut Test
         h.submit("review these");
         h.type_in("draft");
         h.refuse("review these");
-        let open =
-            "Rejected by the host (press Up to recall, then re-attach its 1 file): review these";
+        let open = "Rejected by the host (Up recalls it): review these";
         assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(open));
+        h.assert_missing_files("Re-attach 1 file.");
         h.send(DirectAgentOutput::Exited {
             code: Some(0),
             signal: None,
@@ -5569,6 +5568,7 @@ fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut Test
             test_support::label(h.cx, NOTE_ID).as_deref(),
             Some("Rejected by the host (1 file): review these")
         );
+        assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
         h.fake().drop_proven_link();
         settle(h.cx);
         h.attach(another_run(DirectAgentPhase::Ready));
@@ -5577,6 +5577,7 @@ fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut Test
             "the premise: the editor is back"
         );
         assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(open));
+        h.assert_missing_files("Re-attach 1 file.");
         app.quit();
     }
     let mut h = harness(cx);
@@ -10315,8 +10316,9 @@ fn up_passes_over_messages_that_had_only_files(cx: &mut TestAppContext) {
 }
 
 /// Why: a note that offers Up for a message of files alone sends the user to the prompt history for something it doesn't
-/// have, where they would take some other prompt for it (R-A70GF). The note is then the only word of that message, so it
-/// still has to say how many files to attach again, and still offer Up for the messages it does work for.
+/// have, where they would take some other prompt for it (R-A70GF). The note and its file reminder are then the only word of
+/// that message, so they still have to say how many files to attach again, and still offer Up for the messages it does
+/// work for.
 ///
 /// Spec: each case starts during a turn, with a frame drawn after every step.
 /// - A message of `Cargo.toml` alone, refused beside `draft`: the note names the file and asks for it again, without Up.
@@ -10341,19 +10343,28 @@ fn a_note_offers_up_only_for_the_messages_that_had_text(cx: &mut TestAppContext)
         h.submit("b");
         h.type_in("draft");
         h.refuse("");
-        assert_eq!(
-            note(&mut h),
-            "Rejected by the host (re-attach its 1 file): Cargo.toml"
-        );
+        assert_eq!(note(&mut h), "Rejected by the host: Cargo.toml");
+        h.assert_missing_files("Re-attach 1 file.");
         h.refuse("b");
         assert_eq!(
             note(&mut h),
             "Rejected by the host, and 1 other prompt came back \
-             (press Up to recall the one with text, and re-attach 1 file): Cargo.toml"
+             (Up recalls the one with text): Cargo.toml"
         );
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
         keys(h.cx, "up");
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("b"));
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        h.present();
+        assert!(!h.has_element(COMPOSER_ID));
+        assert_eq!(
+            note(&mut h),
+            "Rejected by the host, and 1 other prompt came back (1 file total): Cargo.toml"
+        );
+        assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
         app.quit();
     }
     let mut h = harness(cx);
@@ -10372,7 +10383,7 @@ fn a_note_offers_up_only_for_the_messages_that_had_text(cx: &mut TestAppContext)
     h.refuse("");
     assert_eq!(
         note(&mut h),
-        format!("{REFUSED_TEXT} 1 more had no text, only 1 file. Re-attach it to send it again.")
+        format!("{REFUSED_TEXT} 1 more had no text, only 1 file.")
     );
     h.refuse("b");
     assert_eq!(
@@ -10401,7 +10412,7 @@ fn a_note_offers_up_only_for_the_messages_that_had_text(cx: &mut TestAppContext)
             },
             false
         ),
-        " 2 more came back with no text, only 2 files. Re-attach them to send them again."
+        " 2 more came back with no text, only 2 files."
     );
     assert_eq!(
         super::view::more_unsent_text(
@@ -10615,8 +10626,12 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some("Taken back from the queue (re-attach its 1 file): f.txt"),
-        "the note names the prompt and says to attach its file again, and nothing of Up"
+        Some("Taken back from the queue: f.txt"),
+        "the note names the prompt without offering Up"
+    );
+    assert_eq!(
+        test_support::label(h.cx, super::view::MISSING_FILES_ID).as_deref(),
+        Some("Re-attach 1 file.")
     );
     keys(h.cx, "down");
     assert_eq!(
@@ -14619,8 +14634,8 @@ fn the_key_hint_names_the_menus_keys_while_the_menu_is_open(cx: &mut TestAppCont
 
 // ---- The attachment bound ------------------------------------------------------------------------------------------
 
-const ONE_REFUSED: &str = "1 file couldn't be attached — only 0 of 32 attachment slots left.";
-const TWO_REFUSED: &str = "2 files couldn't be attached — only 0 of 32 attachment slots left.";
+const ONE_REFUSED: &str = "1 file not attached. 0/32 slots free.";
+const TWO_REFUSED: &str = "2 files not attached. 0/32 slots free.";
 
 impl Harness<'_> {
     /// Keep a draft of `text` with `count` chips for session `s1` and mount a view on it, which opens with them.
@@ -14718,7 +14733,7 @@ fn a_drop_must_fit_beside_chips_and_outstanding_uploads(cx: &mut TestAppContext)
         src.join("actions.rs"),
     ];
     h.drop_files(&refused);
-    h.assert_attachment_note("3 files couldn't be attached — only 2 of 32 attachment slots left.");
+    h.assert_attachment_note("3 files not attached. 2/32 slots free.");
     h.assert_uploads_done();
     assert_eq!(h.read(|view, _| view.chips()), paths);
 
@@ -14769,11 +14784,11 @@ fn a_starting_agent_can_reuse_a_failed_uploads_slot(cx: &mut TestAppContext) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let pair = [src.join("lib.rs"), src.join("actions.rs")];
     h.drop_files(&pair);
-    h.assert_attachment_note("2 files couldn't be attached — only 1 of 32 attachment slots left.");
+    h.assert_attachment_note("2 files not attached. 1/32 slots free.");
     held.answer(Err(TransferError::File("read error".into())));
     settle(h.cx);
     h.assert_uploads_done();
-    h.assert_attachment_note("2 files couldn't be attached — only 1 of 32 attachment slots left.");
+    h.assert_attachment_note("2 files not attached. 1/32 slots free.");
     assert!(
         test_support::label(h.cx, STRIP_ID)
             .unwrap()
@@ -14818,7 +14833,7 @@ fn a_queued_directory_holds_its_slot_until_it_fails(cx: &mut TestAppContext) {
         Some(failure)
     );
     h.drop_files(&[refused.clone(), refused]);
-    h.assert_attachment_note("2 files couldn't be attached — only 1 of 32 attachment slots left.");
+    h.assert_attachment_note("2 files not attached. 1/32 slots free.");
     assert_eq!(
         test_support::label(h.cx, STRIP_ID).as_deref(),
         Some(failure)
@@ -14866,7 +14881,7 @@ fn paste_shares_the_attachment_limit_and_removing_a_chip_frees_a_slot(cx: &mut T
     h.cx.write_to_clipboard(files(vec![real_file(), real_file()]));
     h.cx.dispatch_action(crate::actions::Paste);
     settle(h.cx);
-    h.assert_attachment_note("2 files couldn't be attached — only 1 of 32 attachment slots left.");
+    h.assert_attachment_note("2 files not attached. 1/32 slots free.");
     h.assert_uploads_done();
 
     h.cx.write_to_clipboard(files(vec![real_file()]));
@@ -15716,9 +15731,7 @@ fn submitting_leaves_outstanding_uploads_for_the_next_draft(cx: &mut TestAppCont
     h.send_chips("first", paths.clone());
     // The pending upload is the only thing that keeps this entire batch from fitting the empty editor.
     h.drop_files(&vec![real_file(); 32]);
-    h.assert_attachment_note(
-        "32 files couldn't be attached — only 31 of 32 attachment slots left.",
-    );
+    h.assert_attachment_note("32 files not attached. 31/32 slots free.");
     h.type_in("second");
     held.answer(Ok("/srv/up/Cargo.toml".into()));
     settle(h.cx);
@@ -20598,12 +20611,8 @@ fn an_uncertain_send_of_attachments_alone_is_named_by_its_file(cx: &mut TestAppC
     settle(h.cx);
     h.attach_after_eviction(snapshot(Vec::new(), None, Vec::new()));
     let note = test_support::label(h.cx, NOTE_ID).unwrap();
-    assert!(
-        note.starts_with(POSSIBLE_TEXT)
-            && note.ends_with(": Cargo.toml")
-            && note.contains("1 file"),
-        "{note:?}"
-    );
+    assert_eq!(note, format!("{POSSIBLE_TEXT}: Cargo.toml"));
+    h.assert_missing_files("Re-attach 1 file.");
 
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
     assert!(h.read(|view, _| view.chips().is_empty()));
@@ -29326,6 +29335,7 @@ fn a_failed_setup_names_an_unconfirmed_prompt_by_its_file(cx: &mut TestAppContex
         test_support::label(h.cx, NOTE_ID),
         Some(format!("{POSSIBLE_TEXT} (1 file): Cargo.toml"))
     );
+    assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
 }
 
 /// A leading blank line must not hide an unconfirmed prompt's name when setup fails.
@@ -30733,6 +30743,16 @@ fn a_value_command_waits_for_a_ready_agent_rather_than_being_refused(cx: &mut Te
 
 // ---- Simultaneous prompt and attachment warnings --------------------------------------------------------------------
 
+impl Harness<'_> {
+    /// Check the reminder separately so the count can't slip back into a clipped quote.
+    fn assert_missing_files(&mut self, words: &str) {
+        assert_eq!(
+            self.exposed(super::view::MISSING_FILES_ID),
+            Some((Some(gpui::Role::Label), Some(words.into())))
+        );
+    }
+}
+
 /// A clipped row still has a label in the driver's record. Check the painted sentence under its own id as well,
 /// allowing the long prompt's tail to be abbreviated. Only the painted spelling has direction isolates, and the
 /// line clamp can cut the closing isolate off with the rest of the prompt.
@@ -30770,6 +30790,87 @@ fn check_warning(
         "{row} at {bounds:?} clips {line:?}"
     );
     bounds
+}
+
+/// The file reminder must stay readable when a recording and an upload compete for the
+/// last few pixels. Check the menu, permission controls and editor in the same frame.
+#[test]
+fn a_missing_file_fits_with_a_request_menu_and_recording() {
+    use super::view::{
+        ATTACHMENT_NOTE_ROW_ID, CHIPS_ID, MISSING_FILES_ID, MISSING_FILES_ROW_ID, NOTE_ROW_ID,
+    };
+    for mode in [Recording::HandsFree, Recording::Held] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(advertising(
+                snapshot(Vec::new(), turn_one(), Vec::new()),
+                settings(),
+            ));
+            h.choose();
+            h.attach_file(real_file(), "/srv/up/a");
+            let prompt = "review this change.".repeat(10);
+            h.submit(&prompt);
+            h.type_in("/m");
+            keys(h.cx, "escape");
+            h.refuse(&prompt);
+            h.minimum_pane();
+            h.cx.update(|_, cx| text_size::step(30, cx));
+            h.present();
+            assert_eq!(
+                h.read(|view, _| view.text_size()).points(),
+                crate::terminal::TextSize::MAX
+            );
+            let file = real_file();
+            h.attach_file(file.clone(), "/srv/up/b");
+            let at = test_support::center(h.cx, CHIPS_ID);
+            h.drop_files_at(std::slice::from_ref(&file), at);
+            h.drop_files_at(&vec![file; 31], at);
+            h.assert_attachment_note("31 files not attached. 30/32 slots free.");
+            assert!(h.editor_focused());
+            keys(h.cx, "backspace");
+            h.show_recording(mode);
+            h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+                "r1",
+                Some("t1"),
+            )));
+            h.present();
+            let nodes = test_support::frame(h.cx);
+            h.assert_recording_fits(&nodes, true);
+            assert!(test_support::drawn(h.cx, STRIP_ID));
+            let pane = node_bounds(&nodes, VIEW_ID);
+            let menu = node_bounds(&nodes, super::slash::MENU_ID);
+            assert!(!menu.is_empty());
+            let mut edge = menu.bottom();
+            for id in [
+                ACTIVITY_LINE_ID,
+                "voice-status",
+                ASK_DETAILS_ID,
+                ASK_OPTIONS_ID,
+                ASK_KEYS_ID,
+                NOTE_ROW_ID,
+                MISSING_FILES_ROW_ID,
+                ATTACHMENT_NOTE_ROW_ID,
+                CHIPS_ID,
+                COMPOSER_ID,
+            ] {
+                let row = node_bounds(&nodes, id);
+                assert!(
+                    !row.is_empty() && row.top() >= edge && row.bottom() <= pane.bottom(),
+                    "{id} {row:?} after {edge:?} in {pane:?}"
+                );
+                edge = row.bottom();
+            }
+            let first = option_node(&nodes, 0);
+            assert_eq!(first.bounds, first.visible_bounds);
+            check_warning(
+                &nodes,
+                MISSING_FILES_ROW_ID,
+                MISSING_FILES_ID,
+                "Re-attach 1 file.",
+                "Re-attach 1 file.",
+            );
+        });
+    }
 }
 
 /// A reattach can leave a prompt named beside the user's new draft. That note used to hide a file refusal.
@@ -30865,7 +30966,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         assert!(at.y > test_support::bounds(h.cx, super::slash::MENU_ID).bottom());
         h.drop_files_at(&[real_file(), real_file(), real_file()], at);
 
-        let refusal = "3 files couldn't be attached — only 0 of 32 attachment slots left.";
+        let refusal = "3 files not attached. 0/32 slots free.";
         // The title scrolls with the details. Even if only its first line fits, all three answers
         // and the hint must stay in the bar.
         let check_pane = |nodes: &[gpui::DriverNode]| {
@@ -31174,7 +31275,7 @@ impl Unsettled {
 /// Spec: in each case a prompt far longer than two lines, sent with a file, and two short ones come back.
 /// In a pane 320 px wide, at the default and the largest terminal text size, the two lines show the note's words up to
 /// and including the number, unclipped, and end before the quote does. The accessible name is the whole note, quote
-/// included.
+/// included. The reminder stays visible in full below it until the agent closes.
 #[test]
 fn every_note_shows_its_count_however_long_the_quoted_prompt_is() {
     use super::view::NOTE_ROW_ID;
@@ -31182,7 +31283,7 @@ fn every_note_shows_its_count_however_long_the_quoted_prompt_is() {
     // Every key typed is a step with a frame of its own, so this is no longer than it has to be.
     let long = format!("check{}", " review this change".repeat(8));
 
-    let prompts = "other prompts came back (press Up to recall, then re-attach 1 file): ";
+    let prompts = "other prompts came back (Up recalls them): ";
     let closed = "other prompts may have too (1 file total): ";
     // Each case: how the prompts are settled, the words that must show, and the rest of the words before the quote. The
     // first end after the number and its space: the longest lead leaves no room for all of "more" at the largest size.
@@ -31228,7 +31329,21 @@ fn every_note_shows_its_count_however_long_the_quoted_prompt_is() {
                 });
                 settle(h.cx);
                 let nodes = test_support::frame(h.cx);
-                check_warning(&nodes, NOTE_ROW_ID, NOTE_ID, &label, shown);
+                let main = check_warning(&nodes, NOTE_ROW_ID, NOTE_ID, &label, shown);
+                use super::view::{MISSING_FILES_ID, MISSING_FILES_ROW_ID};
+                if matches!(how, Unsettled::Ended | Unsettled::Failed) {
+                    assert!(!h.has_element(MISSING_FILES_ROW_ID));
+                } else {
+                    let reminder = check_warning(
+                        &nodes,
+                        MISSING_FILES_ROW_ID,
+                        MISSING_FILES_ID,
+                        "Re-attach 1 file.",
+                        "Re-attach 1 file.",
+                    );
+                    assert_eq!(main.bottom(), reminder.top());
+                    assert!(reminder.bottom() <= node_bounds(&nodes, COMPOSER_ID).top());
+                }
                 let drawn = crate::session_list::tests::texts_within(&nodes, NOTE_ID);
                 assert!(
                     drawn[0].text.chars().count() < label.chars().count(),

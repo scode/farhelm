@@ -48,12 +48,14 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   prompts for the new conversation. Send only when live and able to send to that conversation, otherwise give them back
   as detailed below. On reattach, settle by ID from the whole prompt record and undelivered list (table in detail). A
   prompt that never arrived goes back into an empty editor of an open surface, otherwise to history. One that may have
-  arrived goes to history as possibly delivered. One note names the first and counts the others and the files to add
-  again. A put-back note retires when the editor empties (no text or chips), when the closed status line replaces the
-  editor, on `/clear`, or when an edit or paste ends a walk without chips (keep the count of the others). Refused
-  setting changes and ones leaving chips keep it. Setting changes leave every other note intact. Give any count of
-  others before the quote. While closed offer neither Up nor re-attaching. No note says a prompt with only files is in
-  history or Up recalls it. Unsaved copies go with the UI session (replay and editing gaps in detail).
+  arrived goes to history as possibly delivered. One note names the first and counts the others. Give missing files
+  their own unclamped reminder directly below it, even under an open form. While closed, count them in the note instead.
+  Hide the Up hint while a form replaces the editor and restore it when the editor returns. A put-back note retires when
+  the editor empties (no text or chips), when the closed status line replaces the editor, on `/clear`, or when an edit
+  or paste ends a walk without chips (keep the count of the others). Refused setting changes and ones leaving chips keep
+  it. Setting changes leave every other note intact. Give any count of others before the quote. While closed offer
+  neither Up nor re-attaching. No note says a prompt with only files is in history or Up recalls it. Unsaved copies go
+  with the UI session (replay and editing gaps in detail).
 - R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
   then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
@@ -206,11 +208,14 @@ showed and its recordings (R-Q6JN1). A take-back from a queue listing has only t
 join a draft, even chips alone, an upload or a history walk. Whatever cannot go into the editor goes into the session's
 prompt history as text alone (R-F8PMQ). A returned `/command` stays a prompt (R-51AQN).
 
-Work out one note from the entries, naming the first and counting the others and the files to add again, even when the
-prompts come back one at a time. A message with only files still counts, along with its files, but has no text for Up to
-recall. Give the count of others before the quote so a long prompt cannot hide it in the two lines shown. In a narrow
-pane the quote itself may then fit only in the accessible name. While closed, offer neither Up nor re-attaching. A later
-refusal and the note stay independently readable beside the editor even with the transcript scrolled away.
+Work out one note from the entries, naming the first and counting the others, even when the prompts come back one at a
+time. A message with only files still counts, along with its files, but has no text for Up to recall. Give the count of
+others before the quote so a long prompt cannot hide it in the two lines shown. In a narrow pane the quote itself may
+then fit only in the accessible name. Whenever files are missing, give the reminder to attach them again its own
+unclamped row directly below the note, even when there is no quote. Keep both below an open form (R-P2FZ3). Hide the Up
+hint while the form replaces the editor (R-YC4WY) and restore it when the editor returns. While closed, count the
+missing files in the note instead, with no reminder row or Up hint. A later refusal and the note stay independently
+readable beside the editor even with the transcript scrolled away.
 
 The note saying a prompt is back in the editor (cut off, refused, or retracted alongside other returned prompts) retires
 once the editor holds neither text nor attachment chips (by editing, Ctrl+C, removing the last chip, or dispatching
@@ -257,6 +262,7 @@ test:tests.rs::a_later_queue_listing_does_not_refuse_an_earlier_prompt,
 test:tests.rs::a_prompt_still_on_its_way_holds_no_second_stop_back, test:tests.rs::a_refused_prompt_comes_back_at_once,
 test:tests.rs::refusals_arriving_one_by_one_are_all_accounted_for,
 test:tests.rs::a_note_offers_up_only_for_the_messages_that_had_text,
+test:tests/questions.rs::a_form_hides_only_the_recall_hint,
 test:tests.rs::a_later_prompts_refusal_leaves_an_earlier_one_sending,
 test:tests.rs::a_refusal_names_the_right_one_of_two_identical_prompts,
 test:tests.rs::another_windows_identical_prompt_settles_nothing,
@@ -747,6 +753,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_narrow_line_ke
 test:tests/questions.rs::a_settled_form_leaves_one_row_that_says_what_came_of_it,
 test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
 test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
+test:tests/questions.rs::a_form_hides_only_the_recall_hint,
+test:tests.rs::a_missing_file_fits_with_a_request_menu_and_recording,
 test:tests/questions.rs::only_the_empty_call_that_asked_is_left_out,
 test:tests/strip.rs::the_strip_names_the_pick_even_when_the_pill_is_cut,
 test:tests/strip.rs::everything_on_the_strip_fits_at_any_width,

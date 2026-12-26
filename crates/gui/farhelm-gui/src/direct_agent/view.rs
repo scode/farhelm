@@ -78,8 +78,9 @@
 //! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when the editor is empty:
 //! no text, no chips, no upload under way, and no history walk, since the editor then shows an entry, not the draft the
 //! walk set aside. Otherwise its text goes to the prompt history and a note names it. The history keeps text alone, so
-//! its attachments do not come back, and the note says how many to attach again ([`DirectAgentView::put_back`]). A
-//! prompt that had only files leaves the history nothing to recall ([`recallable`]), so its note offers no Up.
+//! its attachments do not come back, and a reminder row below the note says how many to attach again
+//! ([`DirectAgentView::put_back`]). A prompt that had only files leaves the history nothing to recall ([`recallable`]),
+//! so its note offers no Up.
 //! The note counts the returned entries at draw time. Counts and warnings about possible
 //! delivery come before the quote since the note is cut to two lines ([`before_quote`]).
 //!
@@ -1013,9 +1014,9 @@ pub(crate) const RETRACTED_TEXT: &str = "Removed from the queue and restored to 
 /// running the same prompt twice.
 ///
 /// A note that quotes a prompt counts the others before the quote instead ([`before_quote`]).
-pub(crate) fn more_unsent_text(lead: HandedBack, more: Counts, closed: bool) -> String {
+pub(crate) fn more_unsent_text(lead: HandedBack, more: Counts, hide_up: bool) -> String {
     let reason = more.why.filter(|why| *why != lead);
-    let words = came_back_text(&format!("{} more", more.count), reason, more, closed);
+    let words = came_back_text(&format!("{} more", more.count), reason, more, hide_up);
     format!(" {words}")
 }
 
@@ -1028,13 +1029,13 @@ pub(crate) fn slots_full() -> String {
 
 /// Count the other prompts that came back once the lead prompt or the editor itself is gone.
 /// Without the original notice, the count itself has to say why they came back and how many files to attach again.
-/// The count can outlive a closed run, so check at draw time whether the closed line still takes the editor's place.
-fn others_unsent_text(more: Counts, closed: bool) -> String {
+/// A form may open or a run may restart while the count stays, so decide whether to offer Up at draw time.
+fn others_unsent_text(more: Counts, hide_up: bool) -> String {
     let prompts = match more.count {
         1 => "1 prompt".to_owned(),
         count => format!("{count} prompts"),
     };
-    came_back_text(&prompts, more.why, more, closed)
+    came_back_text(&prompts, more.why, more, hide_up)
 }
 
 /// The sentence on where `more`'s prompts are now, `subject` being how the note counts them and `reason` why they came
@@ -1042,15 +1043,20 @@ fn others_unsent_text(more: Counts, closed: bool) -> String {
 /// prompts carried, for the user to attach again.
 ///
 /// Up has only the prompts with text ([`recallable`]). One that had only files must never be counted as in the history,
-/// or the user would press Up for it and be shown some other prompt (R-A70GF, R-F8PMQ). While `closed`, a calm line has
-/// taken the editor's place, so the words offer neither Up nor attaching again.
-fn came_back_text(subject: &str, reason: Option<HandedBack>, more: Counts, closed: bool) -> String {
+/// or the user would press Up for it and be shown some other prompt (R-A70GF, R-F8PMQ). A form or the closed
+/// status line can also take the editor's place. Neither has the history shortcut.
+fn came_back_text(
+    subject: &str,
+    reason: Option<HandedBack>,
+    more: Counts,
+    hide_up: bool,
+) -> String {
     let reason = match reason {
         Some(why) => format!(", {},", handed_back_text(why)),
         None if more.possible > 0 => format!(" ({} possibly delivered)", more.possible),
         None => String::new(),
     };
-    let up = if closed { "" } else { " (Up)" };
+    let up = if hide_up { "" } else { " (Up)" };
     let is = |count| if count == 1 { "is" } else { "are" };
     let files = files_text(more.files);
     match (more.with_text, more.count - more.with_text) {
@@ -1067,18 +1073,13 @@ fn came_back_text(subject: &str, reason: Option<HandedBack>, more: Counts, close
             format!("{subject}{reason} {place} the prompt history{up}{lost}.")
         }
         (0, _) => {
-            let again = match (closed, more.files) {
-                (true, _) => "",
-                (false, 1) => " Re-attach it to send it again.",
-                (false, _) => " Re-attach them to send them again.",
-            };
             // For mixed reasons nothing else in the note says that these came back.
             let came = if more.why.is_some() {
                 "had"
             } else {
                 "came back with"
             };
-            format!("{subject}{reason} {came} no text, only {files}.{again}")
+            format!("{subject}{reason} {came} no text, only {files}.")
         }
         (text, bare) => {
             // One file is a file-only prompt's own, since each of those has at least one.
@@ -1141,8 +1142,7 @@ pub(crate) const UNSENT_NAMED_TEXT: &str = "This prompt wasn't sent";
 pub(crate) const POSSIBLE_TEXT: &str = "This prompt may have reached the agent";
 
 /// Everything a note says before it quotes `prompt`, which came back: the `lead`, how many others (`more`) came back,
-/// and what the user can do about them. The prompt history keeps text alone, so it gives the files that all of them
-/// carried, for the user to attach again.
+/// and which ones Up can recall. Only the closed surface needs the file count here, since it has no reminder row.
 ///
 /// The note is cut to two lines, so a count after the quote would be lost behind a long prompt, and with it that other
 /// prompts came back at all (R-A70GF). If only the other prompts carry a risk of duplicate delivery, put that warning
@@ -1152,7 +1152,13 @@ pub(crate) const POSSIBLE_TEXT: &str = "This prompt may have reached the agent";
 /// how many it works, since it would show the user a different prompt in place of the others (R-A70GF).
 ///
 /// While `closed`, keep the file count but omit both actions until the editor returns.
-fn before_quote(lead: HandedBack, prompt: &Handed, more: Counts, closed: bool) -> String {
+fn before_quote(
+    lead: HandedBack,
+    prompt: &Handed,
+    more: Counts,
+    closed: bool,
+    dock_open: bool,
+) -> String {
     let (words, hints_up) = match lead {
         HandedBack::Retracted => (RETRACTED_NAMED_TEXT, true),
         HandedBack::Refused => (REFUSED_NAMED_TEXT, true),
@@ -1186,35 +1192,23 @@ fn before_quote(lead: HandedBack, prompt: &Handed, more: Counts, closed: bool) -
             _ if others == 0 => format!(" ({})", files_text(files)),
             _ => format!(" ({} total)", files_text(files)),
         }
-    } else if !hints_up {
-        match files {
-            0 => String::new(),
-            _ => format!(" ({})", reattach_text(others, files)),
-        }
-    } else if files == 0 {
+    } else if dock_open || !hints_up {
+        String::new()
+    } else if with_text == others + 1 {
         format!(" (Up recalls {})", if others == 0 { "it" } else { "them" })
+    } else if with_text == 1 {
+        " (Up recalls the one with text)".to_owned()
     } else {
-        // Up works for only some of them. This is the one place that has to say so: a prompt can't be sent with neither
-        // text nor files, so where one has no text there are files to attach.
-        // "Then" would say that the files go with the recalled text, so it's only for when they do.
-        let (which, then) = match with_text {
-            all if all == others + 1 => (String::new(), "then"),
-            1 => (" the one with text".to_owned(), "and"),
-            some => (format!(" the {some} with text"), "and"),
-        };
-        format!(
-            " (press Up to recall{which}, {then} {})",
-            reattach_text(others, files)
-        )
+        format!(" (Up recalls the {with_text} with text)")
     };
     format!("{opening}{hint}: ")
 }
 
-/// "re-attach its 1 file", or "re-attach 3 files" when the `files` are not the named prompt's alone but shared with
-/// `others`.
-fn reattach_text(others: usize, files: usize) -> String {
-    let whose = if others == 0 { "its " } else { "" };
-    format!("re-attach {whose}{}", files_text(files))
+/// Only the quote can be cut short. Keep the action on a line of its own even when there is no quote.
+struct RecoveryNote {
+    sentence: HostSentence,
+    quoted: bool,
+    reminder: Option<HostSentence>,
 }
 
 /// The missing command or setting can come back after a reconnect. Enter will check again.
@@ -1316,6 +1310,8 @@ pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
 pub(crate) const NOTE_ID: &str = "direct-agent-note";
 pub(crate) const CLEAR_REFUSAL_ID: &str = "direct-agent-clear-refusal";
 pub(crate) const NOTE_ROW_ID: &str = "direct-agent-note-row";
+pub(crate) const MISSING_FILES_ROW_ID: &str = "direct-agent-missing-files-row";
+pub(crate) const MISSING_FILES_ID: &str = "direct-agent-missing-files";
 pub(crate) const REFUSAL_ID: &str = "direct-agent-refusal";
 pub(crate) const REFUSAL_ROW_ID: &str = "direct-agent-refusal-row";
 pub(crate) const ATTACHMENT_NOTE_ID: &str = "direct-agent-attachment-note";
@@ -1397,9 +1393,9 @@ const DRAG_SLOP: f32 = 4.;
 /// At most this many lines of a call fit above the permission buttons. Short panes can show fewer.
 const ASK_DETAIL_LINES: f32 = 12.;
 
-/// Rough height in pixels to leave for fixed-size controls with a request up. The three warnings (the unsent
-/// prompt's note and the editor's refusal at two lines each, the attachment count's full row) can take eight 17 px
-/// lines, the chip row 27 px and the slot the upload strip and the slash menu share 44 px ([`STRIP_ROOM`]). That
+/// Rough height in pixels to leave for fixed-size controls with a request up. Allow eight 17 px
+/// lines for the note and refusal previews, the file reminder and the attachment refusal,
+/// 27 px for chips and 44 px for the upload strip and slash menu together ([`STRIP_ROOM`]). That
 /// leaves about 145 px for the permission buttons, their key hint and the bar's spacing at the narrowest width. The note
 /// about a late paste is not counted: it stands beside an open editor only when the text came after a restart, and goes
 /// with the next edit, so counting it would cost every short pane rows for a rare moment.
@@ -1506,7 +1502,7 @@ pub(crate) struct Counts {
     /// How many might have reached the agent. Mixed reasons leave `why` empty but still need a warning.
     pub(crate) possible: usize,
     /// How many attachments they carried. The prompt history keeps text alone, so none of them comes back, and the
-    /// note says how many to attach again.
+    /// reminder row says how many to attach again.
     pub(crate) files: usize,
 }
 
@@ -5359,8 +5355,8 @@ impl DirectAgentView {
     /// landing beside files added meanwhile would go out with them on the next Enter, as one prompt the user never
     /// wrote, and anything the user started is theirs (R-RBT5F). Otherwise the editor is left as the user
     /// has it, the prompt's text goes to the prompt history, and a note names it. The prompt history keeps text alone,
-    /// so none of its attachments comes back: a prompt sent with only some would silently lose the rest. The note says
-    /// how many there were, counting directly from the entries.
+    /// so none of its attachments comes back: a prompt sent with only some would silently lose the rest.
+    /// The reminder counts the missing files directly from the entries.
     ///
     /// A prompt comes back as a message, even one that reads as a command.
     /// Put its text into the editor without raising a change that would open the menu.
@@ -5690,8 +5686,10 @@ impl DirectAgentView {
         let count = offered.len();
         if count > available {
             let files = if count == 1 { "file" } else { "files" };
+            // At 320 px this shares the space above the editor with the missing-file
+            // reminder. Another line can push the permission shortcuts into the note.
             let mut words = format!(
-                "{count} {files} couldn't be attached — only {available} of {DIRECT_AGENT_MAX_ATTACHMENTS} attachment slots left."
+                "{count} {files} not attached. {available}/{DIRECT_AGENT_MAX_ATTACHMENTS} slots free."
             );
             if self.chips.len() > DIRECT_AGENT_MAX_ATTACHMENTS {
                 words.push_str(" Remove extra files.");
@@ -8931,6 +8929,9 @@ impl DirectAgentView {
                 .px(px(PANE_PADDING))
                 // The three pane rules share the ask bar's old padding budget at the minimum window.
                 .py(px(2.))
+                // At maximum zoom a recording and the returned prompt's file reminder
+                // can leave just one row for answers. Give up spacing before that row.
+                .when(!self.use_padding(), |bar| bar.gap(px(1.)).py(px(0.)))
                 .when(self.clear_refusal.is_some(), |bar| bar.py(px(0.)))
                 .border_t_1()
                 .border_color(warning)
@@ -9110,9 +9111,15 @@ impl DirectAgentView {
         )
     }
 
+    /// Only a permission request can shrink the stacked values (R-Q52B9). A form
+    /// gives up the spacing around the strip but keeps its normal type and height.
+    fn pad_strip(&self) -> bool {
+        self.transcript.ask().is_none() || self.use_padding()
+    }
+
     /// Keep the draft and transcript in place during approvals whenever the fixed controls fit.
     fn use_padding(&self) -> bool {
-        self.transcript.ask().is_none()
+        (self.transcript.ask().is_none() && !self.dock_open())
             || self.composer.as_ref().is_some_and(|c| c.room_for_padding)
     }
 
@@ -9190,7 +9197,7 @@ impl DirectAgentView {
     ) {
         if self.pane_width != width {
             self.pane_width = width;
-            let padded = self.use_padding();
+            let padded = self.pad_strip();
             let fit = self
                 .prompt_strip(window, cx)
                 .fit(width, self.metrics, padded, window);
@@ -9493,7 +9500,7 @@ impl DirectAgentView {
 
     /// One note for the submissions still to account for. Count afresh so a
     /// Restart can resolve any subset of them without leaving a stale count.
-    fn recovery_note(&self, closed: bool) -> Option<(HostSentence, bool)> {
+    fn recovery_note(&self, closed: bool) -> Option<RecoveryNote> {
         let outbox = self.outbox.borrow();
         let entries = outbox
             .entries
@@ -9514,9 +9521,26 @@ impl DirectAgentView {
             }
         }
         let sentence = HostSentence::new(NOTE_ID);
+        let dock_open = self.dock_open();
+        // The lead's chips came back with it only if it went into the editor. All other
+        // files are missing, even those on messages with no text for the history.
+        let files = counts.files
+            + lead.map_or(0, |(_, message, place)| {
+                if place == Place::Editor {
+                    0
+                } else {
+                    message.attachments.len()
+                }
+            });
+        let reminder = (!closed && files > 0).then(|| {
+            HostSentence::new(MISSING_FILES_ID).text(format!("Re-attach {}.", files_text(files)))
+        });
         let Some((why, message, place)) = lead else {
-            return (counts.count > 0)
-                .then(|| (sentence.text(others_unsent_text(counts, closed)), false));
+            return (counts.count > 0).then(|| RecoveryNote {
+                sentence: sentence.text(others_unsent_text(counts, closed || dock_open)),
+                quoted: false,
+                reminder,
+            });
         };
         if place == Place::Editor {
             let text = match why {
@@ -9527,24 +9551,30 @@ impl DirectAgentView {
                 HandedBack::Possible => unreachable!("possible delivery stays in history"),
             };
             let sentence = sentence.text(text);
-            return Some((
-                if counts.count == 0 {
+            return Some(RecoveryNote {
+                sentence: if counts.count == 0 {
                     sentence
                 } else {
-                    sentence.text(more_unsent_text(why, counts, closed))
+                    sentence.text(more_unsent_text(why, counts, closed || dock_open))
                 },
-                false,
-            ));
+                quoted: false,
+                reminder,
+            });
         }
         let prompt = message.handed();
-        let words = before_quote(why, &prompt, counts, closed);
-        Some((named_prompt(sentence.text(words), &prompt), true))
+        let words = before_quote(why, &prompt, counts, closed, dock_open);
+        Some(RecoveryNote {
+            sentence: named_prompt(sentence.text(words), &prompt),
+            quoted: true,
+            reminder,
+        })
     }
 
     /// No warning can replace another or scroll away with the transcript (R-1S9PD, R-A70GF): the note about a prompt
-    /// that may not have gone, the editor's refusal of a submission or command, an attachment refusal and a paste that
-    /// came too late each get a row of their own, in that order above the editor. A quoted prompt or typed value can fill
-    /// the pane, so limit those previews to two wrapped lines while keeping the whole line that names the prompt
+    /// that may not have gone, its file reminder, the editor's refusal of a submission or command, an attachment
+    /// refusal and a paste that came too late each get a row of their own, in that order above the editor.
+    /// A quoted prompt or typed value can fill the pane, so limit those previews to two wrapped lines
+    /// while keeping the whole line that names the prompt
     /// ([`with_prompt`]) in the sentence's escaped accessible name. What a note says beside the quote comes before it, so
     /// a long quote can't push it past the cut ([`before_quote`]). The attachment count always gets its full row.
     fn prompt_warnings(&self) -> Vec<AnyElement> {
@@ -9567,12 +9597,15 @@ impl DirectAgentView {
         };
         let mut rows = Vec::new();
         let closed = self.closed().is_some();
-        if let Some((sentence, quote)) = self.recovery_note(closed) {
+        if let Some(note) = self.recovery_note(closed) {
             rows.push(
-                warning(NOTE_ROW_ID, sentence)
-                    .when(quote, |row| row.line_clamp(2).text_ellipsis())
+                warning(NOTE_ROW_ID, note.sentence)
+                    .when(note.quoted, |row| row.line_clamp(2).text_ellipsis())
                     .into_any_element(),
             );
+            if let Some(reminder) = note.reminder {
+                rows.push(warning(MISSING_FILES_ROW_ID, reminder).into_any_element());
+            }
         }
         if let Some(refusal) = &self.refusal {
             rows.push(
@@ -10334,7 +10367,7 @@ impl Render for DirectAgentView {
             && (self.transcript.ask().is_some() || self.question_waits()))
         .then(Rc::default);
         let settings = self.prompt_strip(window, cx);
-        let padded = self.use_padding();
+        let padded = self.pad_strip();
         let fit = settings.fit(self.pane_width, self.metrics, padded, window);
         self.strip_fit.replace(fit, window, cx);
         let has_settings = settings.has_leading_item();
@@ -10348,7 +10381,7 @@ impl Render for DirectAgentView {
         let (attached, standalone) = if composer.is_some() && !self.dock_open() {
             (Some((settings, has_settings)), None)
         } else {
-            let gap = px(if padded {
+            let gap = px(if self.use_padding() {
                 prompt_strip::STANDALONE_PADDING
             } else {
                 0.
@@ -10376,6 +10409,8 @@ impl Render for DirectAgentView {
                 .composer
                 .as_ref()
                 .is_some_and(|editor| editor.room_for_menu);
+        // A kept recording can share the pane with either kind of question.
+        let compact_kept = asking || self.dock_open();
         let kept = (voice.is_none() && !self.inert)
             .then(|| crate::voice::recordings::kept(&self.target.session, cx))
             .flatten();
@@ -10384,7 +10419,7 @@ impl Render for DirectAgentView {
         // A tap can replace the hint with buttons without changing the recording phase.
         let voice_room = match (&voice, &kept) {
             (Some(status), _) => crate::voice::overlay::composer_room(status, asking),
-            (None, Some(_)) => crate::voice::overlay::kept_room(asking),
+            (None, Some(_)) => crate::voice::overlay::kept_room(compact_kept),
             (None, None) => 0.,
         };
         let prompt_area = div()
@@ -10421,7 +10456,7 @@ impl Render for DirectAgentView {
                     self.voice_accepts_kept(cx),
                     &crate::voice::overlay::Placement::AboveComposer {
                         clock: None,
-                        asking,
+                        asking: compact_kept,
                     },
                     cx,
                 )
@@ -10558,6 +10593,12 @@ impl Render for DirectAgentView {
                     .flex_1()
                     .min_h_0()
                     .when(reserve, |area| area.min_h(px(slash::MENU_MIN_ROOM)))
+                    // The form's share alone can't guarantee a visible transcript after
+                    // the activity buttons wrap and warnings take their rows. Reserve
+                    // one compact line here so only the scrollable form body yields.
+                    .when(self.dock_open(), |area| {
+                        area.min_h(px(17. + if strip.is_some() { STRIP_ROOM } else { 0. }))
+                    })
                     .child(
                         div()
                             .relative()
