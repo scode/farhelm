@@ -107,8 +107,9 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 
 - R-T8NVH: Trash cleanup notices report trashed checkouts whose background cleanup failed, naming host and checkout,
   space when known, a reason, and retry on restart.
-- R-8P5AM: **Retry now** asks for one cleanup attempt through existing checks; unavailable without a current connected
-  listing showing that checkout stuck, or while a guarded operation blocks it.
+- R-8P5AM: **Retry now** asks the same question as a Trash row's Retry (R-HVZFM), then makes one cleanup attempt through
+  existing checks; unavailable without a current connected listing showing that checkout stuck, or while a guarded
+  operation blocks it.
 - R-J7ZH8: **Open Trash** opens the existing Trash dialog, even while host management is visible or sessions are marked;
   closing it returns focus as R-DK175 says (the rail bell if it held focus).
 - R-B0B63: A trash cleanup notice keeps its identity and read state while the failure recurs; it never re-alerts just

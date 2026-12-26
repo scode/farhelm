@@ -1,5 +1,5 @@
 //! Tests of the Trash dialog over the helm client's fake: opening and its measured reads, focus and Tab order, what
-//! each host's card shows, an entry's immediate Delete and Retry and their answers, the settle pause after rows move,
+//! each host's card shows, an entry's Delete and Retry questions and their answers, the settle pause after rows move,
 //! the refusals the dialog keeps (and when it lets them go), and the face an archive time is drawn in.
 //!
 //! Two tests need the real text system with the bundled fonts, since the test context's gives every character the same
@@ -259,23 +259,42 @@ fn an_empty_trash_says_so(cx: &mut TestAppContext) {
     assert!(node(&nodes, "trash-host-1").is_none());
 }
 
-/// Why this matters: an entry's own Delete removes one checkout at once and keeps the dialog open; the trash allows one
-/// delete of its own at a time but must not block the host's other actions; and a capable host's accepted row stays,
-/// marked removing, until a later listing confirms it gone, with the listing read again once the delete settles
-/// (R-1BFZ9, R-548ED). Specified: pressing `a`'s Delete sends one delete naming `a` on its host's connection and keeps
-/// the dialog open; while it is out (past the settle pause, so only the delete holds them) every entry's Delete is
-/// unavailable, both Close controls are not, the host's trash key is busy and its own key is not, and the can is over.
-/// The helm pushes the host's advanced trash epoch before it replies, as it does for an accepted delete, and that push
-/// reads the host once; the reply itself reads nothing more, and `a`'s row reads "Removing…", unavailable; a listing
-/// without it removes the row, and the count follows. The click gave `a`'s button focus (the default click rule), and
-/// it stays there, through the delete and as "Removing…", until the row goes; then it is on a control of the dialog that
-/// deletes nothing without asking.
+/// Start one deletion through the row's question. Tests of the reply need the request in flight, which takes a
+/// separate press now that a row's action starts on Cancel.
+fn delete_entry(cx: &mut VisualTestContext, entry: &'static str) {
+    test_support::click(cx, entry);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    test_support::click(cx, "prompt-confirm");
+}
+
+/// Permanent deletion needs consent for the named checkout. Delete names `a` and its host, warns of lost work and
+/// starts on Cancel. Confirming sends one delete naming `a` on its host's connection and keeps the dialog open.
+/// Trash allows one delete at a time without blocking the host's other actions (R-1BFZ9). Even past the settle
+/// pause, every entry's Delete is unavailable, both Close controls work and only the host's trash key is busy.
+///
+/// Acceptance alone doesn't mean the folder is gone (R-548ED). The helm pushes the advanced trash epoch before
+/// replying. That push reads the host once, the reply reads nothing more, and `a`'s row reads "Removing…" until
+/// a listing without it removes the row and updates the count. Focus returns to `a`'s button (the default click
+/// rule) until the row goes, then moves to a control outside the rows.
 #[gpui::test]
-fn an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone(
+fn an_entrys_delete_asks_and_keeps_its_row_until_a_listing_confirms_it_gone(
     cx: &mut TestAppContext,
 ) {
     let (mut helm, button, cx) = opened(cx);
     test_support::click(cx, "trash-entry-delete-1-a");
+    assert!(take(&mut helm).is_empty(), "nothing until confirmation");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    let nodes = frame(cx);
+    assert_eq!(
+        label(&nodes, "trash-confirm-entry"),
+        "Permanently delete a-20261113T174055Z on this machine?"
+    );
+    assert_eq!(
+        label(&nodes, "trash-confirm-warning"),
+        "Uncommitted or unpushed work in this checkout will be permanently lost."
+    );
+    test_support::click(cx, "prompt-confirm");
+    assert!(!test_support::drawn(cx, "prompt-confirm"));
     let (id, body) = one_delete(&mut helm);
     assert_eq!(
         body,
@@ -291,7 +310,7 @@ fn an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_g
     assert_eq!(
         focused_id(cx).as_deref(),
         Some("trash-entry-delete-1-a"),
-        "the pressed button keeps focus"
+        "the pressed button gets focus back"
     );
     assert!(enabled(&nodes, "trash-close") && enabled(&nodes, "checkout-trash-dialog-close"));
     let (trash_key, host_key) = cx.update(|_, cx| {
@@ -340,7 +359,7 @@ fn an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_g
         moved
             .as_deref()
             .is_some_and(|id| !id.starts_with("trash-entry-delete-")),
-        "focus left with the row, for a control in the dialog that asks before it deletes: {moved:?}"
+        "focus moved to a control outside the rows: {moved:?}"
     );
     test_support::advance(cx, SETTLE);
     let nodes = frame(cx);
@@ -352,6 +371,170 @@ fn an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_g
     assert_eq!(snapshot(&button, cx).count(), (2, false));
 }
 
+/// A second Enter on a row must keep the checkout, including when the user already authorized a failed attempt.
+/// Escape likewise closes only the question. Either way the keyboard stays in Trash on the original row.
+#[gpui::test]
+fn an_entrys_delete_and_retry_cancel_on_enter_or_escape(cx: &mut TestAppContext) {
+    let entry = "trash-entry-delete-1-a";
+    for listings in [archives as fn(i64) -> Value, one_stuck] {
+        let (mut helm, cx) = opened_on(cx, listings, entry);
+        for key in ["enter", "escape"] {
+            assert_eq!(focused_id(cx).as_deref(), Some(entry));
+            assert!(pressable(&frame(cx), entry));
+            test_support::keys(cx, "enter");
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+            test_support::keys(cx, key);
+            assert!(!test_support::drawn(cx, "prompt-confirm"));
+            assert_eq!(focused_id(cx).as_deref(), Some(entry));
+            test_support::advance(cx, SETTLE);
+            assert!(take(&mut helm).is_empty(), "{key} sends nothing");
+        }
+    }
+}
+
+/// Revealing just Cancel can leave the name and warning above the view if the question
+/// opens at the top of a long host card. Both ways to ask must reveal the words as well.
+#[gpui::test]
+fn a_scrolled_rows_question_shows_what_will_be_lost(cx: &mut TestAppContext) {
+    let entry = "trash-entry-delete-1-8";
+    for keyboard in [false, true] {
+        let (mut helm, cx) = opened_on(
+            cx,
+            |_| {
+                let rows = (0..9)
+                    .map(|n| checkout(&n.to_string(), None))
+                    .collect::<Vec<_>>();
+                listing(&rows, false)
+            },
+            "trash-close",
+        );
+        cx.simulate_resize(size(px(800.), px(560.)));
+        test_support::settle(cx);
+        tab_to(cx, entry);
+        let nodes = frame(cx);
+        assert!(
+            node(&nodes, "trash-entry-delete-1-0")
+                .unwrap()
+                .visible_bounds
+                .is_empty()
+        );
+        if keyboard {
+            test_support::keys(cx, "enter");
+        } else {
+            test_support::click(cx, entry);
+        }
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        let nodes = frame(cx);
+        for id in [
+            "trash-confirm-entry",
+            "trash-confirm-warning",
+            "prompt-cancel",
+        ] {
+            let drawn = node(&nodes, id).unwrap();
+            assert!(!drawn.bounds.is_empty());
+            assert_eq!(drawn.visible_bounds, drawn.bounds, "{id} must be visible");
+        }
+        assert!(take(&mut helm).is_empty());
+    }
+}
+
+/// A routine recheck of another removal must not interrupt consent. A completed
+/// recheck that marks this checkout as removing must prevent a second attempt.
+#[gpui::test]
+fn a_rows_answer_uses_the_latest_completed_listing(cx: &mut TestAppContext) {
+    for removing in [false, true] {
+        let (mut helm, cx) = opened_on(cx, one_going, "trash-entry-delete-1-a");
+        test_support::keys(cx, "enter");
+        let out = recheck_out(&mut helm, cx);
+        if removing {
+            answer(
+                &mut helm,
+                &out,
+                |_| (200, listing(&[being_removed("a", None)], true)),
+                |command| panic!("unexpected command {command:?}"),
+            );
+            test_support::settle(cx);
+            confirm_refused(&mut helm, cx, Refused::Entry);
+        } else {
+            test_support::click(cx, "prompt-confirm");
+            let (_, body) = one_delete(&mut helm);
+            assert_eq!(body["ids"], json!(["a"]));
+        }
+    }
+}
+
+/// A listing can change while the user reads the warning. Even a new checkout with the old name and position
+/// cannot inherit consent. Confirming still sends the original ID if present. Otherwise the question goes away.
+#[gpui::test]
+fn an_entrys_question_follows_only_its_checkout(cx: &mut TestAppContext) {
+    for keep_original in [true, false] {
+        let (mut helm, _, cx) = opened(cx);
+        test_support::click(cx, "trash-entry-delete-2-c");
+        let asked = "Permanently delete c-20261113T174055Z on build-box?";
+        assert_eq!(label(&frame(cx), "trash-confirm-entry"), asked);
+        assert!(take(&mut helm).is_empty());
+        push_hosts(&mut helm, &[local(), epoch(remote(), 1), down()]);
+        test_support::settle(cx);
+        let mut replacement = checkout("c", None);
+        replacement["id"] = json!("new");
+        let mut entries = vec![replacement];
+        if keep_original {
+            let mut original = checkout("renamed", None);
+            original["id"] = json!("c");
+            entries.push(original);
+        }
+        answer_reads(&mut helm, |_| listing(&entries, false));
+        test_support::settle(cx);
+        let nodes = frame(cx);
+        assert!(node(&nodes, "trash-entry-delete-2-new").is_some());
+        assert_eq!(
+            node(&nodes, "trash-entry-delete-2-c").is_some(),
+            keep_original
+        );
+        if keep_original {
+            assert_eq!(label(&nodes, "trash-confirm-entry"), asked);
+            test_support::click(cx, "prompt-confirm");
+            let (_, body) = one_delete(&mut helm);
+            assert_eq!(
+                body,
+                json!({ "host": 2, "expected_incarnation": 1, "ids": ["c"] })
+            );
+        } else {
+            assert!(!test_support::drawn(cx, "prompt-confirm"));
+            test_support::advance(cx, SETTLE);
+            assert!(pressable(&frame(cx), "trash-entry-delete-2-new"));
+            assert!(take(&mut helm).is_empty());
+        }
+    }
+}
+
+/// The same checkout ID on a fresh connection is outside the user's consent. The original question must refuse
+/// the press visibly even after a successful read on the new connection.
+#[gpui::test]
+fn an_entrys_confirmation_refuses_a_new_connection(cx: &mut TestAppContext) {
+    let (mut helm, _, cx) = opened(cx);
+    test_support::click(cx, "trash-entry-delete-2-c");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    let mut reconnected = remote();
+    reconnected.incarnation = 2;
+    push_hosts(&mut helm, &[local(), reconnected, down()]);
+    test_support::settle(cx);
+    let reread = take(&mut helm);
+    assert_eq!(reread.len(), 1);
+    let request = reread[0].body.as_ref().unwrap();
+    assert_eq!(request["host"], json!(2));
+    assert_eq!(request["expected_incarnation"], json!(2));
+    answer(
+        &mut helm,
+        &reread,
+        |host| (200, archives(host)),
+        |command| panic!("unexpected command {command:?}"),
+    );
+    test_support::settle(cx);
+    assert!(node(&frame(cx), "trash-confirm-entry").is_some());
+    confirm_refused(&mut helm, cx, Refused::Connection);
+}
+
 /// A refresh triggered by the delete's epoch can report that cleanup has already finished before the delete replies.
 /// That reply must leave the fresh listing and the host's idle removal state intact.
 #[gpui::test]
@@ -361,7 +544,7 @@ fn a_late_delete_reply_keeps_the_newer_trash_listing(cx: &mut TestAppContext) {
         enabled(&frame(cx), "trash-entry-delete-1-a"),
         "the checkout can be deleted"
     );
-    test_support::click(cx, "trash-entry-delete-1-a");
+    delete_entry(cx, "trash-entry-delete-1-a");
     let (id, body) = one_delete(&mut helm);
     assert_eq!(body["ids"], json!(["a"]));
     assert!(snapshot(&button, cx).emptying(), "the delete is held");
@@ -417,7 +600,7 @@ fn a_late_delete_reply_keeps_the_newer_trash_listing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn closing_the_dialog_leaves_a_running_delete_to_finish(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
-    test_support::click(cx, "trash-entry-delete-1-a");
+    delete_entry(cx, "trash-entry-delete-1-a");
     let (id, _) = one_delete(&mut helm);
     test_support::keys(cx, "escape");
     assert!(
@@ -457,7 +640,7 @@ fn closing_the_dialog_leaves_a_running_delete_to_finish(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_timed_out_delete_reads_nothing_until_the_trash_epoch_moves(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
-    test_support::click(cx, "trash-entry-delete-1-a");
+    delete_entry(cx, "trash-entry-delete-1-a");
     let (id, _) = one_delete(&mut helm);
     helm.reply(
         id,
@@ -505,7 +688,7 @@ fn a_timed_out_delete_reads_nothing_until_the_trash_epoch_moves(cx: &mut TestApp
     assert!(!warned(cx), "the listing without the checkout settles it");
     assert!(node(&frame(cx), "trash-notice-1-0").is_none());
 
-    test_support::click(cx, "trash-entry-delete-1-b");
+    delete_entry(cx, "trash-entry-delete-1-b");
     let (id, _) = one_delete(&mut helm);
     helm.reply(id, 504, Some(json!("the host did not answer in time")));
     test_support::settle(cx);
@@ -548,7 +731,7 @@ fn a_lost_answer_after_a_newer_listing_leaves_no_warning(cx: &mut TestAppContext
     };
 
     // A read the delete's own trash epoch sent.
-    test_support::click(cx, "trash-entry-delete-1-a");
+    delete_entry(cx, "trash-entry-delete-1-a");
     let (id, _) = one_delete(&mut helm);
     push_hosts(&mut helm, &[epoch(local(), 1), remote(), down()]);
     test_support::settle(cx);
@@ -582,7 +765,7 @@ fn a_lost_answer_after_a_newer_listing_leaves_no_warning(cx: &mut TestAppContext
         _ => archives(host),
     });
     test_support::advance(cx, SETTLE);
-    test_support::click(cx, "trash-entry-delete-1-e");
+    delete_entry(cx, "trash-entry-delete-1-e");
     let (id, _) = one_delete(&mut helm);
     let mut reconnected = epoch(local(), 2);
     reconnected.incarnation = 2;
@@ -642,7 +825,7 @@ fn a_listing_from_before_the_delete_settles_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_delete_the_helm_refuses_settles_from_the_read_that_follows(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
-    test_support::click(cx, "trash-entry-delete-1-a");
+    delete_entry(cx, "trash-entry-delete-1-a");
     let (id, _) = one_delete(&mut helm);
     helm.reply(id, 503, Some(json!("host unavailable")));
     test_support::settle(cx);
@@ -664,7 +847,7 @@ fn a_delete_the_helm_refuses_settles_from_the_read_that_follows(cx: &mut TestApp
 #[gpui::test]
 fn a_refused_delete_stays_visible_on_the_next_opening(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
-    test_support::click(cx, "trash-entry-delete-1-a");
+    delete_entry(cx, "trash-entry-delete-1-a");
     let (id, _) = one_delete(&mut helm);
     helm.reply(
         id,
@@ -692,7 +875,7 @@ fn a_refused_delete_stays_visible_on_the_next_opening(cx: &mut TestAppContext) {
     test_support::advance(cx, SETTLE);
     assert_eq!(label(&frame(cx), "trash-notice-1-0-message"), notice);
 
-    test_support::click(cx, "trash-entry-delete-1-b");
+    delete_entry(cx, "trash-entry-delete-1-b");
     let (id, _) = one_delete(&mut helm);
     helm.reply(id, 200, Some(json!({ "removed": ["b"], "issues": [] })));
     test_support::settle(cx);
@@ -708,7 +891,7 @@ fn a_refused_delete_stays_visible_on_the_next_opening(cx: &mut TestAppContext) {
 /// Why this matters: R-M3446 lists a failed removal with its reason and time and a Retry, which "asks for one more
 /// attempt through the same cleanup checks". Specified: a stuck row says "Could not free space" with its failure time
 /// (the viewer's local time, the app's zone pinned ten hours east of UTC here, which moves it into the next day) and the
-/// host's reason, its button reads Retry and is named for its checkout, and pressing it sends the same
+/// host's reason, its button reads Retry and is named for its checkout, and confirming it sends the same
 /// one-checkout delete.
 #[gpui::test]
 fn a_failed_removal_offers_retry_through_the_same_delete(cx: &mut TestAppContext) {
@@ -736,11 +919,18 @@ fn a_failed_removal_offers_retry_through_the_same_delete(cx: &mut TestAppContext
         "Retry cleanup of a-20261113T174055Z"
     );
     test_support::click(cx, "trash-entry-delete-1-a");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(take(&mut helm).is_empty(), "Retry must ask too");
+    assert_eq!(
+        label(&frame(cx), "trash-confirm-entry"),
+        "Permanently delete a-20261113T174055Z on this machine?"
+    );
+    test_support::click(cx, "prompt-confirm");
     let (_, body) = one_delete(&mut helm);
     assert_eq!(body["ids"], json!(["a"]));
 }
 
-/// Why this matters: an entry's Delete has no question, so a click aimed at one row must not delete a row a re-read
+/// Why this matters: a click aimed at one row must not open a question about a row a re-read
 /// moved under the pointer (the old "trash entry deletes pause after rows move under the pointer"). Specified: when a
 /// re-read inserts a row, every entry's Delete is unavailable until the pause ends, still just before it, and
 /// available once it has.
@@ -808,7 +998,7 @@ fn recheck_out(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<FakeComma
 /// pause). Specified, with the local host removing `b`: while its recheck is out, build-box's Delete can be pressed;
 /// the local host's own `a` and Delete all wait for the answer (R-HVZFM, R-61PDF), and its sizes stay on screen; an
 /// answer that lists the same rows makes `a` and Delete all available at once, without a settle pause; pressing
-/// build-box's Delete during the next recheck deletes there.
+/// build-box's Delete and confirming during the next recheck deletes there.
 #[gpui::test]
 fn a_recheck_leaves_other_hosts_deletes_usable(cx: &mut TestAppContext) {
     let (mut helm, cx) = opened_on(cx, one_going, "trash-close");
@@ -843,25 +1033,25 @@ fn a_recheck_leaves_other_hosts_deletes_usable(cx: &mut TestAppContext) {
     }
 
     recheck_out(&mut helm, cx);
-    test_support::click(cx, "trash-entry-delete-2-c");
+    delete_entry(cx, "trash-entry-delete-2-c");
     let (_, body) = one_delete(&mut helm);
     assert_eq!(body["ids"], json!(["c"]));
 }
 
 /// Why this matters: the button a keyboard user has reached must not lose focus because its host is read again
 /// (R-1AA63), and a press must still not act on a button that is unavailable. An unchanged answer starts no pause, so
-/// an entry's Delete, which asks nothing, must also ignore an Enter pressed before the user was shown the button
+/// an entry's Delete must also ignore an Enter pressed before the user was shown the button
 /// available again (R-G9KB0).
 ///
 /// Specified, with the local host removing `b` and focus on `a`'s Delete, then on that host's "Delete all on": during
 /// the recheck focus stays on the button, which cannot be pressed, and Enter does nothing. Once the same rows come back
-/// focus is still there. An Enter on `a`'s Delete before the frame showing it available was presented deletes nothing,
-/// then or later. The next Enter acts: it deletes `a`, and opens the host's question.
+/// focus is still there. An Enter on `a`'s Delete before the frame showing it available was presented opens nothing,
+/// then or later. The next Enter opens the right question with the right default.
 #[gpui::test]
 fn a_focused_button_keeps_focus_through_its_hosts_recheck(cx: &mut TestAppContext) {
-    for (control, asks) in [
-        ("trash-entry-delete-1-a", false),
-        ("trash-host-delete-1", true),
+    for (control, default) in [
+        ("trash-entry-delete-1-a", "prompt-cancel"),
+        ("trash-host-delete-1", "prompt-confirm"),
     ] {
         let (mut helm, cx) = opened_on(cx, one_going, control);
         let out = recheck_out(&mut helm, cx);
@@ -880,23 +1070,20 @@ fn a_focused_button_keeps_focus_through_its_hosts_recheck(cx: &mut TestAppContex
         test_support::settle(cx);
         assert_eq!(focused_id(cx).as_deref(), Some(control), "after the read");
         assert!(pressable(&frame(cx), control), "{control} is back");
-        if !asks {
+        if control == "trash-entry-delete-1-a" {
             // Raw input: the shared helper would present the frame first.
             cx.simulate_keystrokes("enter");
             test_support::show_next_frame(cx);
             assert!(take(&mut helm).is_empty(), "not presented yet");
+            assert!(!test_support::drawn(cx, "prompt-confirm"));
         }
         test_support::keys(cx, "enter");
-        if asks {
-            assert!(test_support::drawn(cx, "prompt-confirm"));
-        } else {
-            let (_, body) = one_delete(&mut helm);
-            assert_eq!(body["ids"], json!(["a"]));
-        }
+        assert_eq!(focused_id(cx).as_deref(), Some(default));
+        assert!(take(&mut helm).is_empty());
     }
 }
 
-/// Why this matters: an entry's Delete asks nothing, so a re-read that moves rows must pause the deletes on every host,
+/// Why this matters: a re-read that moves rows must pause the deletes on every host,
 /// also when the rows themselves are the same and only words between them changed (R-3N7MJ). The read itself no longer
 /// does that, so each kind of change has to. Specified, for build-box's listing changing under the local host's `a`:
 /// `a`'s Delete is available while the read is out, and unavailable from the answer until the settle pause ends, when
@@ -1227,7 +1414,7 @@ fn deletes_wait_for_a_readable_registry_and_say_why(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_readable_registry_that_drops_a_host_drops_its_notices(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
-    test_support::click(cx, "trash-entry-delete-2-c");
+    delete_entry(cx, "trash-entry-delete-2-c");
     let (id, _) = one_delete(&mut helm);
     helm.reply(id, 503, Some(json!("host unavailable")));
     test_support::settle(cx);
@@ -1264,7 +1451,7 @@ fn a_readable_registry_that_drops_a_host_drops_its_notices(cx: &mut TestAppConte
     );
 
     test_support::advance(cx, SETTLE);
-    test_support::click(cx, "trash-entry-delete-1-a");
+    delete_entry(cx, "trash-entry-delete-1-a");
     let (id, _) = one_delete(&mut helm);
     drop_host(&mut helm, &[down()], 1);
     test_support::settle(cx);
@@ -1286,7 +1473,7 @@ fn a_readable_registry_that_drops_a_host_drops_its_notices(cx: &mut TestAppConte
 /// stop named "Trashed checkouts" for keyboard scrolling.
 ///
 /// Once the reads make Delete available again, someone scrolling from the stop keeps focus there. Focus must not land
-/// on an entry's Delete by itself: that asks nothing, so the next Space would delete a checkout for good (R-1AA63). Tab
+/// on an entry's Delete by itself, where Space would open a question instead of scrolling (R-1AA63). Tab
 /// goes on to the list's first control, and then the stop is gone.
 #[gpui::test]
 fn the_archive_list_has_its_own_stop_while_every_action_is_unavailable(cx: &mut TestAppContext) {
@@ -1631,8 +1818,8 @@ fn a_hosts_question_goes_once_only_checkouts_it_left_out_remain(cx: &mut TestApp
 }
 
 /// Why this matters: a host's question can go away by itself, when another client empties that host's trash or removes
-/// the host. Focus then moves to another control without the user asking, and an entry's Delete asks nothing, so an
-/// Enter meant for the question must not find focus there (R-1AA63). Specified, under the macOS click rule with focus
+/// the host. An Enter meant for that question must not open a new one on a nearby row (R-1AA63).
+/// Specified, under the macOS click rule with focus
 /// on the Delete of the entry just above build-box's card: when build-box's question vanishes either way, focus stays
 /// in the dialog but is not on that Delete, neither at once nor after the settle pause.
 #[gpui::test]
@@ -2117,7 +2304,7 @@ fn confirm_refused(helm: &mut FakeHelm, cx: &mut VisualTestContext, reason: Refu
     assert!(test_support::any_open(cx), "the dialog stays open");
     let nodes = frame(cx);
     assert!(
-        node(&nodes, "trash-confirm-checkouts").is_none(),
+        node(&nodes, "prompt-confirm").is_none(),
         "the question is gone"
     );
     assert_eq!(label(&nodes, "trash-refusal"), reason);
@@ -2187,8 +2374,7 @@ fn a_confirmation_while_another_trash_delete_runs_sends_nothing_and_says_why(
 /// Why this matters: R-D4W55 puts bulk cleanup under the hosts' operation guards, so a confirmation must not clean a
 /// host whose own key other work holds (its removal, say), and the press must say why. Specified: with build-box's
 /// question open, other work starts on build-box's own key; Delete permanently sends nothing, keeps the dialog open,
-/// and shows the busy reason. An entry's own Delete on another host then goes out and takes the reason away, so the
-/// line never sits beside a delete that did start.
+/// and shows the busy reason. Asking about a row on another host clears that reason before confirmation.
 #[gpui::test]
 fn a_confirmation_while_its_host_is_busy_sends_nothing_and_says_why(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = opened(cx);
@@ -2210,14 +2396,15 @@ fn a_confirmation_while_its_host_is_busy_sends_nothing_and_says_why(cx: &mut Tes
         "the premise: the reason outlived the pause"
     );
     test_support::click(cx, "trash-entry-delete-1-a");
+    assert!(
+        node(&frame(cx), "trash-refusal").is_none(),
+        "asking cleared the refusal"
+    );
+    test_support::click(cx, "prompt-confirm");
     assert_eq!(
         deletes(&take(&mut helm)).len(),
         1,
         "the entry's delete went out"
-    );
-    assert!(
-        node(&frame(cx), "trash-refusal").is_none(),
-        "a delete that started took the reason away"
     );
 }
 
@@ -2304,7 +2491,7 @@ fn opened_on<'a>(
     (helm, cx)
 }
 
-/// Press Tab until `control` has focus; fails when a full round of the dialog does not reach it.
+/// Allow up to twelve Tabs from the footer, enough to reach the ninth row in the scrolling fixture.
 fn tab_to(cx: &mut VisualTestContext, control: &str) {
     for _ in 0..12 {
         if focused_id(cx).as_deref() == Some(control) {
@@ -2312,7 +2499,7 @@ fn tab_to(cx: &mut VisualTestContext, control: &str) {
         }
         test_support::keys(cx, "tab");
     }
-    panic!("Tab did not reach {control}");
+    assert_eq!(focused_id(cx).as_deref(), Some(control), "after 12 Tabs");
 }
 
 /// Why this matters: an entry's Delete is unavailable while a question is open and for the settle pause after it
@@ -2356,6 +2543,10 @@ fn closing_a_question_returns_focus_at_once_to_an_entrys_paused_button(cx: &mut 
                 assert!(!pressable(&frame(cx), entry), "{case}: paused");
                 test_support::keys(cx, "enter");
                 test_support::advance(cx, SETTLE);
+                assert!(
+                    !test_support::drawn(cx, "prompt-confirm"),
+                    "{case}: paused Enter"
+                );
                 assert_eq!(focused_id(cx).as_deref(), Some(entry), "{case}");
                 assert!(pressable(&frame(cx), entry), "{case}: the pause ended");
             }
@@ -2364,11 +2555,11 @@ fn closing_a_question_returns_focus_at_once_to_an_entrys_paused_button(cx: &mut 
     }
 }
 
-/// Why this matters: the settle pause ends by itself, possibly just as the user presses a key, and an entry's Delete
-/// asks nothing. A press may act only on a button its user was shown (R-G9KB0), also now that the button can hold focus
+/// Why this matters: the settle pause ends by itself, possibly just as the user presses a key.
+/// A press may act only on a button its user was shown (R-G9KB0), also now that the button can hold focus
 /// through the pause. Specified, for Delete and for Retry: with focus back on the entry's button after a cancelled
 /// question, Enter and a click sent after the pause ended but before a frame showing the button available was presented
-/// delete nothing, then or once it is presented; a click after that sends the one delete.
+/// open no question, then or once it is presented. A new click and confirmation send one delete.
 #[gpui::test]
 fn an_entrys_button_ignores_presses_until_it_was_presented_available(cx: &mut TestAppContext) {
     let entry = "trash-entry-delete-1-a";
@@ -2391,7 +2582,8 @@ fn an_entrys_button_ignores_presses_until_it_was_presented_available(cx: &mut Te
         );
         test_support::show_next_frame(cx);
         assert!(take(&mut helm).is_empty(), "the early presses are dropped");
-        test_support::click(cx, entry);
+        assert!(!test_support::drawn(cx, "prompt-confirm"));
+        delete_entry(cx, entry);
         let (_, body) = one_delete(&mut helm);
         assert_eq!(body["ids"], json!(["a"]));
     }

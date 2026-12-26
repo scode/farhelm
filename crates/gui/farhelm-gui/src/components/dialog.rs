@@ -366,7 +366,7 @@ impl DialogFrame {
     /// module docs have the full account. The stop follows the body one frame behind ([`focus::ScrollRegion::report`]).
     /// While it has focus it also stays once the body holds a tab stop again, until focus leaves it: only the user moves
     /// focus (R-1AA63), and the closest control left could be a button that acts on the next Space of someone scrolling
-    /// with it, such as a Delete in Trash that asks nothing. It has no hover help: a tooltip over the whole body would
+    /// with it, such as a Delete in Trash, which would open a question. It has no hover help: a tooltip over the whole body would
     /// cover what the user reads. Without this the body is drawn exactly as before.
     pub fn scroll_stop(mut self, label: impl Into<SharedString>) -> Self {
         self.scroll_stop = Some(label.into());

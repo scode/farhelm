@@ -842,11 +842,9 @@ pub struct Dialog {
     /// "Enter on a focused dialog container presses its enabled main action"). `None` does nothing.
     pub main_action: Option<MainAction>,
     /// Whether a primary click on empty space, including selectable label text, keeps focus on the
-    /// control in use. R-K8WN2 lists the dialogs
-    /// that do: the session launcher, Restart with, the dialogs that share the host and Settings installer, and the
-    /// session row and header Stop, Restart, Replace and Delete questions. Every other dialog passes `false`, and such
-    /// a click focuses the dialog itself, as a click on a web dialog's background did; Enter then presses its main
-    /// action. Per dialog, never a global rule: R-K8WN2 says which dialogs "do not have this rule yet".
+    /// control in use. R-K8WN2 lists the dialogs that do. Every other dialog passes `false`, and such a click focuses
+    /// the dialog itself, as a click on a web dialog's background did; Enter then presses its main action. Per dialog,
+    /// never a global rule: R-K8WN2 says which dialogs "do not have this rule yet".
     pub keeps_focus_on_empty_click: bool,
     /// Where focus goes when the dialog closes with focus inside it: [`focus::ReturnTo::Opener`] (what held focus when
     /// it opened) for every dialog R-DK175 does not send elsewhere, and [`focus::ReturnTo::Control`] with the button's

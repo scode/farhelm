@@ -106,8 +106,8 @@ fn folders_are_each_parent_once() {
     assert_eq!(folders(&listing), ["/work/.farhelm-trash"]);
 }
 
-/// Why this matters: an entry's Delete removes a checkout permanently with no question, so it must select only the row
-/// pressed and only while the host's guards hold (R-HVZFM: "unavailable under the same host-listing and operation
+/// Why this matters: an entry's Delete removes a checkout permanently once its question is confirmed, so that question
+/// must be about only the row pressed, and only while the host's guards hold (R-HVZFM: "unavailable under the same host-listing and operation
 /// guards as bulk cleanup"), with the connection frozen so a reconnected host refuses it. Specified: a settled listing
 /// selects the one checkout on its connection; a diagnostic-only record, an absent ID and a removing row select
 /// nothing; a host being read, disconnected, busy with its own work or over the batch limit selects nothing.

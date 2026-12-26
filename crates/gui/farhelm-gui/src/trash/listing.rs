@@ -504,7 +504,17 @@ impl HostSnapshot {
     /// already removing, or the host's own key busy. Diagnostic-only records are never selected here; the bulk deletes
     /// clean them (the old `entry_target`).
     pub(crate) fn entry_target(&self, id: &str) -> Option<Target> {
-        if !self.connected || self.pending || self.busy {
+        if self.pending {
+            return None;
+        }
+        self.listed_target(id)
+    }
+
+    /// A read that starts after the question opens doesn't invalidate consent. Like Delete all,
+    /// confirmation can proceed during a routine recheck, but a row must still be deletable
+    /// in the latest answer on this connection.
+    pub(super) fn listed_target(&self, id: &str) -> Option<Target> {
+        if !self.connected || self.busy {
             return None;
         }
         let listing = self.listed()?;

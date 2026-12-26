@@ -90,7 +90,7 @@ the test in R-8E0C9.
 
 **Opening and closing**
 
-- R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, ordinary host removal and
+- R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, ordinary host removal and bulk
   permanent trash deletion start on the confirming button, or on Cancel when it is disabled. Bulk Delete with any
   sandbox or container session starts on Cancel even when connected (R-4PAGG). Host setup, uninstalling Farhelm from a
   host and creating a sandbox in Add host start on Cancel (R-DJG9G), as does deleting a disposable sandbox or container
@@ -100,7 +100,8 @@ the test in R-8E0C9.
   container host or a saved credential, replace the active configuration through an import, forget a container host with
   everything Farhelm tracks on it (**Forget this host**, R-S6JK2), or forget what no saved Tensorlake key can confirm
   (R-ZSN74, R-G6YCY), start on Cancel. So does bulk Delete with any sandbox or container session, whether deleting
-  individual sessions or whole environments.
+  individual sessions or whole environments. Deleting one checkout from its Trash row, including Retry, and the bell's
+  Retry now start on Cancel.
 - R-VHSJ2: The Restart with launcher starts on Cancel.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
@@ -572,8 +573,8 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_region_that_scrolls
 
 For an ordinary session, from a row's menu, Delete then Enter deletes. A fresh Enter confirms a single session's Delete
 on a connected sandbox or container. It also confirms bulk Stop, bulk Delete without sandbox or container sessions (even
-with running sessions or open tabs), and permanent trash deletion. For bulk Delete with a sandbox or container session
-see R-4PAGG.
+with running sessions or open tabs), and Delete all in Trash, even with only one checkout left. For a Trash row's Delete
+or Retry and for bulk Delete with a sandbox or container session see R-4PAGG.
 
 Why: the user has already made their intent clear.
 
@@ -590,6 +591,8 @@ bar even with one mark, and to the combined marked menu when offered (R-3VDST). 
 Trash can be buried in a batch. That is why this exception to R-KJ5VF applies only to bulk Delete. Deleting a whole
 sandbox or container still starts on Cancel.
 
+A Trash row's Delete and Retry both put focus on Cancel (R-HVZFM), so a fresh Enter there keeps the checkout.
+
 An example is a warning before a YOLO launch on a host set to ask for confirmation. A confirmation that irreversibly
 deletes a disposable sandbox or container host also starts on Cancel, and so does the configuration import question,
 whose answer irreversibly replaces this Farhelm's active configuration (R-D49ES). Deleting a saved credential starts on
@@ -598,6 +601,7 @@ a Tensorlake key is saved is a warning of an unexpected risk (R-QAZZH).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_starts_on_cancel_for_one_buried_connected_container,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_and_retry_cancel_on_enter_or_escape,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_machines_deletion_starts_on_cancel_and_enter_keeps_it,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_same_version_import_starts_on_cancel_and_sends_the_inspected_digest,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::enter_on_the_import_question_keeps_the_configuration,
@@ -814,7 +818,9 @@ test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_failed_deletion_cl
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::the_delete_all_question_goes_once_every_host_has_lost_its_targets,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_question_goes_once_only_checkouts_it_left_out_remain,
 test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::targets_are_gone_only_on_proof,
-test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::another_app_and_back_leaves_the_field_as_it_was, review
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::another_app_and_back_leaves_the_field_as_it_was,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::retry_nows_question_closes_once_its_checkout_is_unlisted,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::retry_nows_question_closes_once_its_host_is_gone, review
 
 ### R-ZQ9X6: Focus follows the thing
 

@@ -56,8 +56,8 @@ consent for permanent deletion is in the destructive-consent part.
   the question leaves out checkouts already being removed when it opens, and neither is available when nothing else is
   listed; global skips unreachable hosts and waits for every reachable one.
 - R-XFFVE: Trash has no restore action and no automatic cleanup.
-- R-HVZFM: Each archived checkout has a delete button that removes it immediately without confirmation or a lost-work
-  warning, under the same guards as bulk cleanup.
+- R-HVZFM: A Trash row's Delete or Retry asks first in the host's section, names the checkout and host, warns that
+  uncommitted or unpushed work will be permanently lost and starts on Cancel. The same guards apply as for bulk cleanup.
 - R-WWGDW: The Trash dialog pins a header (title, total, close) and a footer (Close, then Delete all); phone widths
   stack footer actions as full-width rows.
 - R-SD38R: The global confirmation sits in a bounded keyboard-scrollable region above the footer, focused on open;
@@ -122,7 +122,7 @@ consent for permanent deletion is in the destructive-consent part.
 **Cleanup failures**
 
 - R-20W3N: A trash cleanup failure appears in the rail bell with host, checkout, last size, reason and time; Retry now
-  and Open Trash use the same checks and dialog.
+  and Open Trash use the same confirmation, checks and dialog.
 - R-C5M3Z: Retry acceptance alone never resolves a cleanup notice; a later successful listing must confirm the checkout
   is gone (which listings can: R-W86AT).
 
@@ -281,10 +281,12 @@ enforced_by: review
 
 ### R-HVZFM: An entry's own delete
 
-The button is unavailable under the same host-listing and operation guards as bulk cleanup.
+The button is unavailable under the same host-listing and operation guards as bulk cleanup. The answer covers only the
+checkout named in the question (R-MSEN9). Cancelling leaves Trash open and sends nothing.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_asks_and_keeps_its_row_until_a_listing_confirms_it_gone,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_and_retry_cancel_on_enter_or_escape,
 test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::an_entry_delete_selects_one_listed_checkout_only_under_the_hosts_guards
 
 ### R-WWGDW: The dialog's pinned header and footer
@@ -326,7 +328,7 @@ The hosts progress independently.
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::delete_all_sends_one_frozen_delete_per_reachable_host,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_question_covers_only_what_is_not_already_being_removed,
-test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_asks_and_keeps_its_row_until_a_listing_confirms_it_gone
 
 ### R-548ED: Rows stay removing until a listing confirms
 
@@ -409,11 +411,10 @@ test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::reduced_motion_or_a_hidden_b
 
 ### R-3GKXF: The permanent-cleanup exception
 
-A trash delete, immediate for one checkout or confirmed in bulk, permanently removes checkout content. So does a user's
-Delete of a session in its own sandbox or container: its checkout, unless another session uses it, skips the trash
-(R-NZZMZ), as the confirmation says (R-CGF1W). Deleting a whole sandbox or container destroys every checkout in it
-(R-0KDNY, R-TCVAF). A Delete on an ordinary host, or by an agent in its own sandbox or container (R-G6MD5), uses the
-trash.
+A confirmed trash delete permanently removes checkout content, for one checkout or a batch. So does a user's Delete of a
+session in its own sandbox or container: its checkout, unless another session uses it, skips the trash (R-NZZMZ), as the
+confirmation says (R-CGF1W). Deleting a whole sandbox or container destroys every checkout in it (R-0KDNY, R-TCVAF). A
+Delete on an ordinary host, or by an agent in its own sandbox or container (R-G6MD5), uses the trash.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/checkout_trash.rs::listing_retains_a_replaced_archive_until_confirmed_deletion,
@@ -482,7 +483,7 @@ test:crates/farhelm-proto/src/lib.rs::checkout_trash_old_entries_default_and_stu
 
 Beyond R-T8NVH (the trash cleanup notice in the notifications-notices part): the notice in the navigation rail's bell
 carries the host, checkout, last known size, reason and failure time, and its **Retry now** and **Open Trash** actions
-use the same cleanup checks and the same Trash dialog.
+use the same confirmation, cleanup checks and Trash dialog.
 
 enforced_by:
 test:crates/farhelm-helm/src/notices.rs::repeated_failures_preserve_identity_read_state_and_known_size_across_reopen,

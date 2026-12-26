@@ -116,8 +116,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   included, only that host and never while a read is out.
 - R-61PDF: Unknown host counts stay unknown; the global cleanup needs settled listings from every reachable host and
   refuses a host above the 10,000-ID batch limit.
-- R-TJJMT: An immediate single-entry delete freezes only that ID and host incarnation, needs an eligible full host
-  listing, and has no confirmation.
+- R-TJJMT: A row's Delete or Retry freezes only that ID and host incarnation at the press and requires an eligible full
+  host listing then. The question names the checkout and host, warns that uncommitted or unpushed work will be lost
+  permanently and starts on Cancel.
 - R-ERKQK: Each host gets one frozen batch run independently in the operation store; a confirmed bulk delete closes the
   dialog at once and the work outlives it, while an entry Delete keeps the dialog open.
 - R-BTF02: On a capable host, accepted IDs stay listed and counted as removing, old failures cleared, until a later
@@ -346,11 +347,14 @@ test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::delete_all_waits_for_ever
 
 ### R-TJJMT: An entry's own delete
 
-Beyond R-HVZFM: An immediate single-entry delete freezes only that checkout's ID and its host incarnation at click time,
-requires the full host listing to be eligible, and uses the same dispatch and completion path, without a confirmation.
+If the checkout named in the question (R-HVZFM) disappears or the host reconnects, the answer sends nothing, even if
+another checkout now occupies the same row. A read in progress does not invalidate the last listing. The confirmed
+request uses the same dispatch and completion path as bulk cleanup.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::an_entry_delete_selects_one_listed_checkout_only_under_the_hosts_guards
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::an_entry_delete_selects_one_listed_checkout_only_under_the_hosts_guards,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_question_follows_only_its_checkout,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_confirmation_refuses_a_new_connection
 
 ### R-ERKQK: One frozen batch per host, outliving the dialog
 
@@ -376,10 +380,10 @@ test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::an_accepted_delete_keeps
 
 ### R-3N7MJ: Retry is Delete for one row
 
-The row's Retry uses the same single-ID selection and guards as Delete; queued or running rows offer no second action.
-An entry's Delete asks nothing, so any change that can move the rows, such as a row's failure text or time, a kept
-notice or a host's card appearing, starts the dialog's settle pause on every entry's Delete. A read in progress is not
-such a change.
+The row's Retry uses the same single-ID selection, confirmation and guards as Delete. Queued or running rows offer no
+second action. Before the question opens, any change that can move the rows, such as a row's failure text or time, a
+kept notice or a host's card appearing, starts the dialog's settle pause on every entry's Delete. A read in progress is
+not such a change.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_failed_removal_offers_retry_through_the_same_delete,

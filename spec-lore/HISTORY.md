@@ -32,6 +32,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   connected hosts and gives the 30-day expiry for unused copies. This is the layout and help agreed in the
   `ready-checkout-and-cache-follow-ups` plan, “Decisions from the maintainer”.
 
+- 2026-12-26 (R-HVZFM, R-3GKXF, R-YNKQ8, R-4PAGG) A single press on a Trash row could permanently delete the only copy
+  of uncommitted or unpushed work. In the triage outcome for `trash-row-delete-asks-nothing.md`, the maintainer chose to
+  name the checkout, warn of the loss and start on Cancel for Delete and Retry. Delete all keeps its default. The bell's
+  Retry now deletes the same checkout, so it asks the same question (R-8P5AM, R-20W3N).
+
 - 2026-12-25 (R-2P4J5, R-3J7J9, R-D30DP, R-27FD6, R-MC1DX) The maintainer adopted the council's reserved recommendation
   in `product-council/decisions/2026-12-25-keep-dictated-speech-review.md`. This narrows the 2026-12-24 decision “Only
   Escape, Cancel or Discard throws speech away.” After Continue or a microphone choice that resumes recording, Escape
