@@ -1366,7 +1366,9 @@ pub fn apply_template(
     {
         return Err(refuse(
             "folder",
-            "a new environment starts in its home directory".into(),
+            // "Literal" because a shell turns an unquoted `~` into a full path, which would be refused again.
+            "must be the literal '~', since a new sandbox or container starts in its home folder"
+                .into(),
         ));
     }
     if let Some(name) = &fields.name {

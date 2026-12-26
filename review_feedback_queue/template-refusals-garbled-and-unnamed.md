@@ -4,10 +4,9 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 ## TLDR
 
-The sentence that explains why a template was refused is put together from pieces that do not fit. Users who combine a
-folder template with a new sandbox read: Template "proj" was not applied: its folder a new environment starts in its
-home directory. Others are "its agent type Bash and Zsh are shell session types. Choose one on the Agent tab." and "its
-YOLO answer custom agents always run in YOLO mode".
+The sentence that explains why a template was refused is put together from pieces that do not fit. Users read, for
+example: Template "proj" was not applied: its agent type Bash and Zsh are shell session types. Choose one on the Agent
+tab. Another is "its YOLO answer custom agents always run in YOLO mode".
 
 When the template's host was removed or set up again, the message says that "its host names an install no host here
 has". It does not say which host, or that the user should open the template and choose the host again, although a host
@@ -25,9 +24,8 @@ unchanged (`crates/gui/farhelm-gui/src/templates/apply.rs:312-319`,
 
 Reasons in `crates/farhelm-proto/src/launcher.rs` that are sentences of their own: the retired container setting
 (`:958`), the permission flags check (`:964-968`), `command_agent_refusal` (`:863`), `require_offered`, "select the
-custom agent type first" (`:1045`), the first message's own check, the model and effort shape checks,
-`CUSTOM_COMMAND_YOLO_REQUIRED` (`:850`) and the folder of a new environment (`:1356`). Only the wrapper prefix removes
-its repeated name.
+custom agent type first" (`:1045`), the first message's own check, the model and effort shape checks and
+`CUSTOM_COMMAND_YOLO_REQUIRED` (`:850`). Only the wrapper prefix removes its repeated name.
 
 Reasons that leave out what the user needs: the host (`:1302`), the recipe (`:1330`, although its name is in scope) and
 the container host (`:1336`). Reasons with internal words: the launch kind (`:1113`, `:1260`), and `harness_word`
@@ -43,8 +41,7 @@ Naming the lost host would need its name stored with the template. `apply_tests.
 
 Confidence: confirmed from source, not run. Suggested bucket: other; the refusals are correct and visible, and nothing
 is lost. Possible cover: R-94924 requires that the refusal names the field, R-N5PTQ and R-43XN2 require the refusals
-themselves, and none fixes these words. `agent-create-recipe-refusal-names-no-flag.md` is the same splice in
-`farhelm agent create`. The old Grok refusal no longer names a command-line option in the app.
+themselves, and none fixes these words. The old Grok refusal no longer names a command-line option in the app.
 
 When an effort, permission or wrapper is refused for want of an agent, the refusal itself is the problem; see
 `effort-only-template-refused-without-agent.md`.
