@@ -93,3 +93,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`recipe-reconnect`](reports/recipe-reconnect.report.md) landed 2026-12-26 in #6872: Correct the advice after editing a recipe.
 - [`close-chat-speech`](reports/close-chat-speech.report.md) landed 2026-12-26 in #6869: Close the screen reader announcement report.
 - [`close-dialog-scroll`](reports/close-dialog-scroll.report.md) landed 2026-12-26 in #6870: Close the dialog scrolling report.
+- [`close-request-length`](reports/close-request-length.report.md) landed 2026-12-26 in #6873: Close the long permission request report.
