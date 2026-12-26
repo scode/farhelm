@@ -31,7 +31,7 @@ reason = "report files, the hook command lines every running session holds, the 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "24 rule summaries come to 4.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "the report-file, hook command line and offer-gate rule summaries exceed the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -41,7 +41,7 @@ reason = "about 62 rules for reconciliation, attribution, admission, provenance 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "63 rule summaries come to 10.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "the reconciliation, attribution, admission and report-drain rule summaries exceed the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Conversation capture
@@ -65,6 +65,8 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
   or ancestor correction deal with it (accepted gap in detail).
 - R-D1NGW: Report pickup can lag, reports wait on disk while no supervisor runs, and a supervisor older than the hook
   may briefly miss reports mid-update (accepted).
+- R-RJK57: A report made before in-memory publication waits on disk and is taken up by the first pass after publication,
+  under the ordinary admission rules.
 - R-EKKH5: `--vendor` is the report envelope's discriminator, taken from the installed entry point, never inferred from
   the payload.
 - R-1Q22S: Reports carry a required closed-enum discriminator the doorway gates on; senders predating a required variant
@@ -168,6 +170,18 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/report_watch.rs::the_pause_grows_while_reports_are_put_back_and_then_starts_over,
 test:crates/farhelm/tests/e2e/hook_identity.rs::a_report_made_while_no_supervisor_runs_is_applied_when_one_starts,
 review
+
+### R-RJK57: Reports before publication wait
+
+The first pass after publication is the first one that finds the session's published entry for the report's launch. An
+entry published without a terminal counts too: the report is then anchored through the socket its launch recorded
+(R-T2GB1). Which reports still wait after that is R-ARERC's. This holds for every integration's reports, not only
+Codex's.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::the_capture_pass_mirrors_a_claude_locator_stored_before_publication,
+test:crates/farhelm-supervisor/src/service/core.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
+test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
 
 ### R-EKKH5: The vendor flag
 

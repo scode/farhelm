@@ -113,8 +113,6 @@ a product promise holds are in the harness parts; the facts below are how this m
 
 - R-VCBN1: The supervisor applies waiting reports on file-watch events and at the start of every reconciliation pass,
   and does nothing while it is not recording.
-- R-RJK57: A report made before in-memory publication waits on disk and is taken up by the first pass after publication,
-  under the ordinary admission rules.
 - R-BD3SZ: A drain takes a slot by renaming it to a private name, checks the report's basics, anchors its chain at the
   launch's terminal root (when the session holds no terminal, found through the recorded socket, R-T2GB1), then runs the
   five-step admission.
@@ -532,18 +530,6 @@ Restart.
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::watch_applies_first_report_before_a_long_ticker_interval,
 review
-
-### R-RJK57: Reports before publication wait
-
-The first pass after publication is the first one that finds the session's published entry for the report's launch. An
-entry published without a terminal counts too: the report is then anchored through the socket its launch recorded
-(R-T2GB1). Which reports still wait after that is R-ARERC's. This holds for every integration's reports, not only
-Codex's.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::the_capture_pass_mirrors_a_claude_locator_stored_before_publication,
-test:crates/farhelm-supervisor/src/service/core.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
-test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
 
 ### R-BD3SZ: Taking and checking a report
 
