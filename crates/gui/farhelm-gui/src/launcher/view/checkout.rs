@@ -136,6 +136,16 @@ impl PreviewKey {
     }
 }
 
+/// What the next preview may release. A setting check can itself lead to a second
+/// preview if the host configuration changes while saving.
+enum Continuation {
+    Submit {
+        answer: Option<super::YoloAnswer>,
+        source: SourceConsent,
+    },
+    CheckSetting(Box<super::yolo_question::Permanent>),
+}
+
 /// A launch waiting for its managed checkout's preview ([`Launcher::submit_or_wait_for_preview`]): the mark it counts
 /// from, the preview it waits for now, the window it starts in, and whether it is a quick launch never shown (which
 /// stays out of sight while it waits, and is shown if it does not start). It waits for one preview at a time: the one
@@ -145,12 +155,7 @@ struct Armed {
     /// The draft as it was armed. A choice button reports a press on the choice already shown too, which is no edit and
     /// must not end the wait ([`Launcher::cancel_changed_checkout_launch`]).
     draft: Box<LaunchDraft>,
-    /// The source consent the press was answered with, carried to the submit the preview releases. Only New and Clone
-    /// wait for a preview now (Replace with holds its folder and never has a checkout), so it is the empty consent in
-    /// practice; it is kept so that the waiting launch submits exactly what its press would have.
-    source: SourceConsent,
-    /// A wake can refresh the preview on another connection to this same installation.
-    yolo_answer: Option<super::YoloAnswer>,
+    next: Continuation,
     mark: Mark,
     key: PreviewKey,
     window: AnyWindowHandle,
@@ -442,25 +447,65 @@ impl Launcher {
         if self.waits_only_for_preview(cx)
             && let Some(key) = self.preview_key(cx)
         {
-            self.launch_canceled = false;
-            self.checkout.armed = Some(Armed {
-                draft: Box::new(self.draft.clone()),
-                source,
-                yolo_answer,
-                mark,
+            self.arm_preview(
                 key,
-                window: window.window_handle(),
-                held_out_of_sight: self.quick_launch_unseen || super::super::launch::waking(cx),
-            });
-            cx.notify();
+                Continuation::Submit {
+                    answer: yolo_answer,
+                    source,
+                },
+                mark,
+                window,
+                cx,
+            );
             return true;
         }
         self.submit(yolo_answer, None, source, mark, window, cx);
         false
     }
 
+    /// The setting and the launch share the one pending slot. Neither can outlive an
+    /// edit or a preview superseded by another connection.
+    pub(super) fn wait_for_setting_preview(
+        &mut self,
+        setting: Box<super::yolo_question::Permanent>,
+        mark: Mark,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.follow_preview(cx);
+        let Some(key) = self.preview_key(cx) else {
+            setting.cancel(cx);
+            self.wake_refused(super::PREVIEW_OVERTAKEN, cx);
+            return;
+        };
+        self.arm_preview(key, Continuation::CheckSetting(setting), mark, window, cx);
+    }
+
+    /// One place binds the continuation to its draft, window and original press.
+    fn arm_preview(
+        &mut self,
+        key: PreviewKey,
+        next: Continuation,
+        mark: Mark,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let held_out_of_sight = matches!(next, Continuation::Submit { .. })
+            && (self.quick_launch_unseen || super::super::launch::waking(cx));
+        self.launch_canceled = false;
+        self.checkout.armed = Some(Armed {
+            draft: Box::new(self.draft.clone()),
+            next,
+            mark,
+            key,
+            window: window.window_handle(),
+            held_out_of_sight,
+        });
+        cx.notify();
+    }
+
     /// Whether the checkout folder being looked up is all that keeps this launch from going out.
-    fn waits_only_for_preview(&self, cx: &App) -> bool {
+    pub(super) fn waits_only_for_preview(&self, cx: &App) -> bool {
         // Compared with the launcher's own constant, never with helm words: a reworded reason must reword the constant.
         self.refusal(cx)
             .is_some_and(|reason| *reason.words() == Line::from(WAIT_FOR_PREVIEW))
@@ -475,7 +520,7 @@ impl Launcher {
     /// itself would read as the user having moved on (R-C6E1B). If anything besides the folder now stops the launch,
     /// model text not yet applied above all, the wait ends here and the press goes on to say why. Left waiting, the
     /// launch could still go out later, after the user was told that it was refused.
-    pub(super) fn press_waiting_checkout_launch(&mut self, mark: Mark, cx: &App) -> bool {
+    pub(super) fn press_waiting_checkout_launch(&mut self, mark: Mark, cx: &mut App) -> bool {
         let takes_it = self.waits_only_for_preview(cx);
         match self.checkout.armed.as_mut() {
             Some(armed) if takes_it => {
@@ -483,7 +528,7 @@ impl Launcher {
                 true
             }
             _ => {
-                self.disarm_checkout_launch();
+                self.disarm_checkout_launch(cx);
                 false
             }
         }
@@ -554,18 +599,14 @@ impl Launcher {
             return;
         };
         if start {
-            let _ = cx.update_window(armed.window, |_, window, cx| {
-                entity.update(cx, |launcher, cx| {
-                    launcher.submit(
-                        armed.yolo_answer,
-                        None,
-                        armed.source,
-                        armed.mark,
-                        window,
-                        cx,
-                    )
-                });
+            let _ = cx.update_window(armed.window, |_, window, cx| match armed.next {
+                Continuation::CheckSetting(setting) => setting.resume(armed.mark, window, cx),
+                Continuation::Submit { answer, source } => entity.update(cx, |launcher, cx| {
+                    launcher.submit(answer, None, source, armed.mark, window, cx)
+                }),
             });
+        } else if let Continuation::CheckSetting(setting) = armed.next {
+            setting.cancel(cx);
         }
         // A launch that went out moved the quick launch's launcher to waiting for its reply; one that did not comes
         // back to be seen.
@@ -575,8 +616,22 @@ impl Launcher {
     }
 
     /// End a launch waiting for its checkout folder for a reason the caller shows itself.
-    pub(super) fn disarm_checkout_launch(&mut self) {
-        self.checkout.armed = None;
+    pub(super) fn disarm_checkout_launch(&mut self, cx: &mut App) {
+        if let Some(Armed {
+            next: Continuation::CheckSetting(setting),
+            ..
+        }) = self.checkout.armed.take()
+        {
+            setting.cancel(cx);
+        }
+    }
+
+    /// A preview has no side effects. Closing can still retire the answer until the host write starts.
+    pub(super) fn checking_setting(&self) -> bool {
+        matches!(
+            self.checkout.armed.as_ref().map(|armed| &armed.next),
+            Some(Continuation::CheckSetting(_))
+        )
     }
 
     /// The user's own edit ends a launch waiting for its checkout folder, since it would launch something else than was
@@ -584,22 +639,23 @@ impl Launcher {
     /// asked for is gone (R-QHP63). An edit that is itself a press of Launch takes the line away again, unread, as
     /// `submit` shows that press's own result, unless it also dropped a waiting template, when nothing is submitted
     /// (R-4VP47).
-    pub(super) fn cancel_checkout_launch(&mut self) {
-        if self.checkout.armed.take().is_some() {
+    pub(super) fn cancel_checkout_launch(&mut self, cx: &mut App) {
+        if self.checkout.armed.is_some() {
+            self.disarm_checkout_launch(cx);
             self.launch_canceled = true;
         }
     }
 
     /// [`Launcher::cancel_checkout_launch`], for a press that may have changed nothing: only if the draft differs from
     /// the one the launch was armed with.
-    pub(super) fn cancel_changed_checkout_launch(&mut self) {
+    pub(super) fn cancel_changed_checkout_launch(&mut self, cx: &mut App) {
         if self
             .checkout
             .armed
             .as_ref()
             .is_some_and(|armed| *armed.draft != self.draft)
         {
-            self.cancel_checkout_launch();
+            self.cancel_checkout_launch(cx);
         }
     }
 
@@ -722,6 +778,11 @@ impl Launcher {
                             && launcher.draft.advance_checkout_name(&key.title)
                         {
                             launcher.checkout.advanced_from = Some(key.clone());
+                            // Automatic numbering is not a user edit. Keep the notice current
+                            // without moving the approval to the next folder (R-Y0FQK).
+                            if let Some((shown, _)) = &mut launcher.yolo_setting_result {
+                                shown.advance_checkout_name(&key.title);
+                            }
                         }
                         cx.notify();
                     }
@@ -767,7 +828,7 @@ impl Launcher {
     }
 
     /// Both the destination display and launch use the answer for the current draft and host connection.
-    fn preview_answer(&self, cx: &App) -> Option<&PreviewAnswer> {
+    pub(super) fn preview_answer(&self, cx: &App) -> Option<&PreviewAnswer> {
         self.checkout.preview.answer_for(&self.preview_key(cx)?)
     }
 }

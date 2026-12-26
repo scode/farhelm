@@ -1,0 +1,8 @@
+# History: crates/gui/farhelm-gui/src/launcher/launch
+
+## Decisions
+
+- 2026-12-26 (R-JKVMN): The maintainer confirmed that the permanent YOLO answer keeps the same checkout as either
+  one-time answer. The same repository and name can yield a different folder, so the launcher checks the path before
+  saving and again before dispatch. Only a wake started by the answer can allocate a new folder, and only if the form
+  said it would. Source: Q1 of the launch-answers-tell-the-truth review, adopted in the `hold-yolo-to-checkout` plan.

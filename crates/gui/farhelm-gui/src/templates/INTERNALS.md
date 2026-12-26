@@ -92,9 +92,6 @@ in the root parts `templates` and `templates-quick-launch`.
   own edit drops the waiting batches and says so, and a press that makes such an edit launches nothing. A launch press
   counts only from a frame that showed the last applied batch.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
-- R-MC5FK: While the launcher's open YOLO question's host write is out, a template press changes nothing; once an edit
-  retires the question, presses apply again, since a retired question's write launches nothing (the launcher itself
-  stays held until the write settles, R-JGR7C, R-Y0FQK).
 - R-B589R: While Save as template is open, shortcuts and template picks change nothing and the prefix arms nothing; the
   panel does not open while a press waits for the catalog (R-TZDNA); during a launch the launcher sent, a press on the
   page is taken without effect (details in detail).
@@ -502,14 +499,6 @@ Beyond R-GV6GH: A `tl:` row taken in the composer search is one such batch (`tem
 built from the one row search (R-ZXYFC), and it keeps the launch kind unless the template sets one.
 
 enforced_by: review
-
-### R-MC5FK: No template press during the YOLO host write
-
-The hold on template presses follows the open question, not the write: an edit that retires the question also retires
-the only launch the write could send, so a template applied afterwards cannot race it.
-
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_launcher_holds_still_while_stop_asking_is_out,
-review
 
 ### R-B589R: Shortcuts are inert while Save as template is open
 

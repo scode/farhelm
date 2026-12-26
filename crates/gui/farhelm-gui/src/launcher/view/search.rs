@@ -372,7 +372,7 @@ impl Launcher {
                 if let Some(lost) = self.search_box.withdrawn_start_choice.clone() {
                     self.refuse_stale_choice(None, window, cx);
                     if lost.enter_launches() {
-                        self.drop_waiting_launch();
+                        self.drop_waiting_launch(cx);
                     }
                 }
                 return;
@@ -381,7 +381,7 @@ impl Launcher {
                 let refused = self.take_start_choice(&row, true, window, cx);
                 // That Enter was the user's last press of Launch, and it was just refused.
                 if refused && row.enter_launches() {
-                    self.drop_waiting_launch();
+                    self.drop_waiting_launch(cx);
                 }
                 return;
             }

@@ -7,6 +7,57 @@
 //! In the dialog tests the launcher opens on New on host1 (connected on connection 4, installation `identity1`) in
 //! `/tmp/retained-folder`, a Command tab draft so that a press can launch; the fake answers only when told.
 
+/// Choosing the already selected mode is activity, but leaves the launch intact.
+/// The same folder should still release the approved write and exactly one create.
+#[gpui::test]
+fn choosing_yolo_again_keeps_the_pending_approval(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview, same) = stop_asking_waiting(cx);
+    let before = draft(cx);
+    click_in_body(cx, "launcher-permissions-YOLO");
+    assert_eq!(draft(cx), before);
+    helm.reply(preview, 200, Some(same));
+    settle(cx);
+    let write = take_only_setting_write(&mut helm, cx);
+    helm.reply(write, 200, Some(json!({})));
+    settle(cx);
+    let commands = sent(&mut helm, cx);
+    let [create] = &commands[..] else {
+        panic!("expected one create, got {commands:?}")
+    };
+    assert_eq!(create.path, "/api/sessions");
+    assert_eq!(create.body.as_ref().unwrap()["cwd"], "/work/bar-1");
+}
+
+/// A repeated choice cannot dismiss the saved preference. A failed preview
+/// must leave both outcomes visible until an actual edit or launch.
+#[gpui::test]
+fn choosing_yolo_again_keeps_the_saved_notice(cx: &mut TestAppContext) {
+    let (mut helm, cx, _, preview) = saved_with_preview_pending(cx);
+    click_in_body(cx, "launcher-permissions-YOLO");
+    assert_saved_setting(cx);
+    helm.reply(preview, 409, Some(json!("Checkout root unavailable.")));
+    settle(cx);
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Checkout root unavailable.")
+    );
+    assert_saved_setting(cx);
+    // The preview no longer owns the answer. The notice still belongs to this draft.
+    let before = draft(cx);
+    click_in_body(cx, "launcher-permissions-YOLO");
+    assert_eq!(draft(cx), before);
+    assert_saved_setting(cx);
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Checkout root unavailable.")
+    );
+    assert!(sent(&mut helm, cx).is_empty());
+    focus_checkout_prompt(cx);
+    test_support::keys(cx, "h");
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+    assert_eq!(shown_refusal(cx), None);
+}
 use std::time::Duration;
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
@@ -1120,13 +1171,7 @@ fn what_a_preview_answers_for_asks_again_and_late_answers_never_apply(cx: &mut T
     settle(cx);
     assert_eq!(checkout_folder(cx), "/work/bar-fix");
 
-    cx.update(|_, cx| {
-        let launcher = layers::last_opened::<super::view::Launcher>(cx).unwrap();
-        launcher.update(cx, |launcher, cx| {
-            launcher.observe_checkout_config_revision(5, cx)
-        });
-    });
-    settle(cx);
+    observe_new_checkout_revision(cx);
     let fourth = to(&sent(&mut helm, cx), PREVIEW);
     assert_eq!(fourth.len(), 1, "a newer revision asks again");
     helm.reply(
@@ -3861,8 +3906,8 @@ pub(crate) fn connect_checkout_host(
     super::wake_tests::push(helm, cx, host, connection);
 }
 
-/// A revealed form asks for its own preview. Answer every command in wire order, checking that the lost or
-/// expired press sent neither a create nor a second Resume.
+/// A revealed form asks for its own preview. Answer in wire order, checking that no press sent a create,
+/// settings write or second Resume before the preview was ready.
 fn answer_reopened_checkout_preview(
     helm: &mut FakeHelm,
     cx: &mut VisualTestContext,
@@ -3875,8 +3920,8 @@ fn answer_reopened_checkout_preview(
         let body = match command.path.as_str() {
             PREVIEW => Some(woken_checkout_reply(host, basename)),
             "/api/checkout-trash/list" => Some(crate::trash::tests::listing(&[], false)),
-            "/api/sessions" | WAKE_RESUME => panic!("the spent press sent {command:?}"),
-            _ => None,
+            _ if command.method == farhelm_proto::ui_channel::Method::Get => None,
+            _ => panic!("unexpected command before the preview settled: {command:?}"),
         };
         helm.reply(command.id, 200, body);
     }
@@ -3906,24 +3951,43 @@ fn a_woken_checkout_can_preview_after_the_connection_deadline(cx: &mut TestAppCo
 const FOLDER_CHANGED: &str =
     "Not launched. The checkout folder changed. Launch again to confirm the folder shown here.";
 
-/// The YOLO question's one-time answer and its guarded one.
+/// The guarded answer comes first among the alternatives when the launch offers it.
 const YOLO_ONCE: &str = "prompt-confirm";
 const GUARDED: &str = "prompt-alternative-0";
+const STOP_ASKING: &str = "prompt-alternative-1";
+const STOP_ASKING_WRITE: &str = "/api/hosts/12/yolo-without-asking";
 
-/// Bring back the original YOLO question, which offers both answers, after a verified checkout dispatch.
+/// Bring back the original YOLO question, with all three approving answers, after a verified checkout dispatch.
 fn checkout_yolo_question(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, HostView) {
+    checkout_yolo_question_named(cx, "")
+}
+
+/// A template base lets the preview move to a numbered candidate without a user edit.
+fn checkout_yolo_question_named<'a>(
+    cx: &'a mut TestAppContext,
+    title: &str,
+) -> (FakeHelm, &'a mut VisualTestContext, HostView) {
     let (mut helm, cx, mut host) = suspended_checkout(cx, None);
     edit(cx, |draft| {
         draft.choose_tab(Tab::Agent);
         let _ = draft.choose_harness(farhelm_proto::LaunchHarness::Codex, None, None);
         draft.choose_permissions(Some(farhelm_proto::LaunchPermission::Yolo));
+        if !title.is_empty() {
+            draft.edit_name(title.into());
+            draft.set_template_name_kind(TemplateNameKind::Base);
+        }
     });
     let resume = press_checkout_wake(&mut helm, cx);
     helm.reply(resume.id, 200, None);
     settle(cx);
     connect_checkout_host(&mut helm, cx, &mut host);
-    let preview = hold_woken_preview(&mut helm, cx, &host, "");
-    let first = create_woken_checkout(&mut helm, cx, &host, preview, "bar-1");
+    let preview = hold_woken_preview(&mut helm, cx, &host, title);
+    let basename = if title.is_empty() {
+        "bar-1".to_owned()
+    } else {
+        format!("bar-{title}")
+    };
+    let first = create_woken_checkout(&mut helm, cx, &host, preview, &basename);
     let body = first.body.as_ref().unwrap();
     assert_eq!(body["launch"]["permissions"], "yolo");
     assert!(
@@ -3931,12 +3995,26 @@ fn checkout_yolo_question(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTest
             .is_none_or(|value| value == &json!(false))
     );
     super::yolo_tests::refuse_for_yolo(&mut helm, cx, first.id);
+    // Reopening the launcher reads this host's history. It shares the ordered channel with the answer.
+    let mut reads = sent(&mut helm, cx);
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    let history = reads.pop().unwrap();
+    assert_eq!(history.method, farhelm_helm_client::Method::Get);
+    assert_eq!(history.path, "/api/launch-history?host=12");
+    // No new revision here. These cases explicitly introduce a fresh revision when needed.
+    helm.reply(history.id, 200, None);
+    settle(cx);
     assert!(name_of(cx, YOLO_ONCE).is_some());
     assert_eq!(
         name_of(cx, GUARDED).as_deref(),
         Some("Start guarded session instead"),
         "the premise: that place holds the guarded answer"
     );
+    assert_eq!(
+        name_of(cx, STOP_ASKING).as_deref(),
+        Some("Start, and don't ask again on this host")
+    );
+    assert_eq!(checkout_folder(cx), format!("/work/{basename}"));
     (helm, cx, host)
 }
 
@@ -3953,6 +4031,36 @@ fn a_guarded_checkout_answer_may_change_folder_through_its_own_wake(cx: &mut Tes
     answer_that_wakes_may_change_folder(cx, GUARDED);
 }
 
+/// The one exception to the folder check applies after saving, too. The launcher disclosed allocation on wake
+/// and the answer actually started that wake, so it may use the newly allocated directory.
+#[gpui::test]
+fn stop_asking_may_change_folder_through_its_own_wake(cx: &mut TestAppContext) {
+    answer_that_wakes_may_change_folder(cx, STOP_ASKING);
+}
+
+/// The answer's wake can work and its new preview still fail. By then the host no longer asks before YOLO launches,
+/// so the form that comes back has to say so beside the refusal (R-Y0FQK).
+#[gpui::test]
+fn stop_asking_says_what_it_saved_when_the_preview_after_its_wake_fails(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = yolo_question_beside_a_wake_notice(cx);
+    test_support::click(cx, STOP_ASKING);
+    let write = take_only_setting_write(&mut helm, cx);
+    helm.reply(write, 200, Some(json!({})));
+    settle(cx);
+    let resume = one_checkout_wake(&mut helm, cx);
+    helm.reply(resume.id, 200, None);
+    settle(cx);
+    connect_checkout_host(&mut helm, cx, &mut host);
+    let preview = hold_woken_preview(&mut helm, cx, &host, "");
+    preview.reply(&mut helm, 409, json!("Checkout root unavailable."));
+    settle(cx);
+    let commands = sent(&mut helm, cx);
+    assert!(to(&commands, "/api/sessions").is_empty(), "{commands:?}");
+    let refusal = shown_refusal(cx).expect("the form came back with the reason");
+    assert!(refusal.contains("Checkout root unavailable"), "{refusal}");
+    assert_saved_setting(cx);
+}
+
 /// R-JKVMN: with the host already connected the same answer wakes nothing, so it is held to the folder shown.
 #[gpui::test]
 fn a_guarded_checkout_answer_keeps_its_folder_once_the_host_connected(cx: &mut TestAppContext) {
@@ -3964,6 +4072,39 @@ fn a_guarded_checkout_answer_keeps_its_folder_once_the_host_connected(cx: &mut T
     answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
     assert!(sent(&mut helm, cx).is_empty());
     assert_eq!(shown_refusal(cx).as_deref(), Some(FOLDER_CHANGED));
+}
+
+/// Seeing a wake notice grants no permission to change folders on a later connected frame. The new folder
+/// is already visible when the user answers, so a mismatch must stop even the settings write.
+#[gpui::test]
+fn stop_asking_keeps_its_folder_once_the_host_connected(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = yolo_question_beside_a_wake_notice(cx);
+    connect_checkout_host(&mut helm, cx, &mut host);
+    super::wake_tests::assert_published_host(cx, &host);
+    answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
+    assert_eq!(checkout_folder(cx), "/work/bar-2");
+    test_support::click(cx, STOP_ASKING);
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(shown_refusal(cx).as_deref(), Some(FOLDER_CHANGED));
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+}
+
+/// A reconnect during the write makes the wake stale before the new preview arrives. The setting still
+/// takes effect, and the preview cannot restart the launch.
+#[gpui::test]
+fn stop_asking_cannot_wake_a_host_that_reconnected_during_the_write(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = yolo_question_beside_a_wake_notice(cx);
+    test_support::click(cx, STOP_ASKING);
+    let write = take_only_setting_write(&mut helm, cx);
+    connect_checkout_host(&mut helm, cx, &mut host);
+    super::wake_tests::assert_published_host(cx, &host);
+    helm.reply(write, 200, Some(json!({})));
+    settle(cx);
+    assert_saved_setting(cx);
+    answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(checkout_folder(cx), "/work/bar-2");
+    assert_saved_setting(cx);
 }
 
 /// The YOLO question on a frame that offers to wake the host, which was suspended while the question was open.
@@ -3999,11 +4140,16 @@ fn yolo_question_beside_a_wake_notice(
     (helm, cx, host)
 }
 
-/// Give `answer` beside the wake notice, and a new preview that names another folder: one create goes there, in the
-/// answer's mode and with consent to YOLO only from the YOLO answer.
+/// Give `answer` beside the wake notice and a new preview that names another folder. Exactly one create goes
+/// there, with consent for either YOLO answer and none when the user chose Guarded.
 fn answer_that_wakes_may_change_folder(cx: &mut TestAppContext, answer: &'static str) {
     let (mut helm, cx, mut host) = yolo_question_beside_a_wake_notice(cx);
     test_support::click(cx, answer);
+    if answer == STOP_ASKING {
+        let write = take_only_setting_write(&mut helm, cx);
+        helm.reply(write, 200, Some(json!({})));
+        settle(cx);
+    }
     let confirmed_resume = one_checkout_wake(&mut helm, cx);
     helm.reply(confirmed_resume.id, 200, None);
     settle(cx);
@@ -4015,7 +4161,7 @@ fn answer_that_wakes_may_change_folder(cx: &mut TestAppContext, answer: &'static
     );
     let create = create_woken_checkout(&mut helm, cx, &host, preview, "bar-2");
     let body = create.body.as_ref().unwrap();
-    let yolo = answer == YOLO_ONCE;
+    let yolo = answer != GUARDED;
     assert_eq!(body["confirm_yolo"] == true, yolo);
     let mode = if yolo { "yolo" } else { "guarded" };
     assert_eq!(body["launch"]["permissions"], mode);
@@ -4027,6 +4173,18 @@ fn answer_that_wakes_may_change_folder(cx: &mut TestAppContext, answer: &'static
 fn checkout_yolo_consent_waits_for_the_preview_after_an_independent_reconnect(
     cx: &mut TestAppContext,
 ) {
+    same_checkout_after_reconnect(cx, YOLO_ONCE);
+}
+
+/// Approval survives a reconnect to the same installation. Once the folder matches, only the reply to the
+/// settings write may release the launch, and the new request must use the fresh connection.
+#[gpui::test]
+fn stop_asking_waits_for_the_same_folder_after_reconnect(cx: &mut TestAppContext) {
+    same_checkout_after_reconnect(cx, STOP_ASKING);
+}
+
+/// Hold the answer at the new preview so an early settings write or a create would be visible to the test.
+fn same_checkout_after_reconnect(cx: &mut TestAppContext, answer: &'static str) {
     let (mut helm, cx, mut host) = checkout_yolo_question(cx);
     let original_incarnation = host.incarnation;
     connect_checkout_host(&mut helm, cx, &mut host);
@@ -4038,8 +4196,13 @@ fn checkout_yolo_consent_waits_for_the_preview_after_an_independent_reconnect(
         "launcher-preview-message",
         "Resolving checkout folder…",
     );
-    test_support::click(cx, "prompt-confirm");
+    test_support::click(cx, answer);
     answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-1");
+    if answer == STOP_ASKING {
+        let write = take_only_setting_write(&mut helm, cx);
+        helm.reply(write, 200, Some(json!({})));
+        settle(cx);
+    }
     let commands = sent(&mut helm, cx);
     let [create] = &commands[..] else {
         panic!("one confirmed create after its preview expected, got {commands:?}");
@@ -4057,7 +4220,11 @@ fn checkout_yolo_consent_waits_for_the_preview_after_an_independent_reconnect(
 
 /// An independent reconnect can keep the installation and change the numbered checkout directory. The old answer
 /// cannot authorize the new path, whether the preview settles before or after the answer.
-fn changed_checkout_requires_a_fresh_press(cx: &mut TestAppContext, preview_before_answer: bool) {
+fn changed_checkout_requires_a_fresh_press(
+    cx: &mut TestAppContext,
+    preview_before_answer: bool,
+    answer: &'static str,
+) {
     let (mut helm, cx, mut host) = checkout_yolo_question(cx);
     let original_incarnation = host.incarnation;
     connect_checkout_host(&mut helm, cx, &mut host);
@@ -4074,13 +4241,15 @@ fn changed_checkout_requires_a_fresh_press(cx: &mut TestAppContext, preview_befo
         answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
         assert_eq!(checkout_folder(cx), "/work/bar-2");
     }
-    test_support::click(cx, "prompt-confirm");
+    test_support::click(cx, answer);
     if !preview_before_answer {
         answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
     }
     assert!(sent(&mut helm, cx).is_empty());
     assert_eq!(checkout_folder(cx), "/work/bar-2");
     assert!(name_of(cx, "prompt-confirm").is_none());
+    assert_eq!(shown_refusal(cx).as_deref(), Some(FOLDER_CHANGED));
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
 
     test_support::click(cx, "launcher-launch");
     let commands = sent(&mut helm, cx);
@@ -4101,13 +4270,346 @@ fn changed_checkout_requires_a_fresh_press(cx: &mut TestAppContext, preview_befo
 fn checkout_yolo_consent_expires_when_the_awaited_preview_changes_the_path(
     cx: &mut TestAppContext,
 ) {
-    changed_checkout_requires_a_fresh_press(cx, false);
+    changed_checkout_requires_a_fresh_press(cx, false, YOLO_ONCE);
 }
 
 /// A refreshed preview already on screen does not change which directory the original one-time question approved.
 #[gpui::test]
 fn checkout_yolo_consent_expires_when_a_ready_preview_changes_the_path(cx: &mut TestAppContext) {
-    changed_checkout_requires_a_fresh_press(cx, true);
+    changed_checkout_requires_a_fresh_press(cx, true, YOLO_ONCE);
+}
+
+/// Stop asking changes future launches on this host. A reconnect that allocates a different folder must stop
+/// even that write when the new preview arrives after the answer.
+#[gpui::test]
+fn stop_asking_checks_the_folder_before_saving(cx: &mut TestAppContext) {
+    changed_checkout_requires_a_fresh_press(cx, false, STOP_ASKING);
+}
+
+/// A redraw alongside the question must not replace the path from the refused launch.
+#[gpui::test]
+fn stop_asking_rejects_a_different_folder_already_on_screen(cx: &mut TestAppContext) {
+    changed_checkout_requires_a_fresh_press(cx, true, STOP_ASKING);
+}
+
+/// Keep the write pending at the precise boundary between the two folder checks.
+fn take_only_setting_write(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    let commands = sent(helm, cx);
+    let [write] = &commands[..] else {
+        panic!("only the setting write expected, got {commands:?}");
+    };
+    assert_eq!(write.path, STOP_ASKING_WRITE);
+    assert_eq!(write.body, Some(json!({ "yolo_without_asking": true })));
+    write.id
+}
+
+/// The host setting is permanent even if the answer couldn't start this session. The user needs both outcomes.
+fn assert_saved_setting(cx: &mut VisualTestContext) {
+    let nodes = test_support::frame(cx);
+    let saved = nodes
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some("launcher-yolo-setting-saved"))
+        .expect("the saved setting is reported independently of the launch");
+    assert_eq!(saved.role, Some(gpui::Role::Alert));
+    let words = saved.label.as_deref().unwrap();
+    assert!(
+        words.contains("host12") && words.contains("without asking"),
+        "{words}"
+    );
+}
+
+/// Supply the same revision a launch history reply would deliver. This invalidates the folder without a draft
+/// edit, which would retire the question, or a reconnect, which would change the host connection as well.
+fn observe_new_checkout_revision(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        let launcher = layers::last_opened::<super::view::Launcher>(cx).unwrap();
+        launcher.update(cx, |launcher, cx| {
+            launcher.observe_checkout_config_revision(5, cx)
+        });
+    });
+    settle(cx);
+}
+
+/// Hold the one preview that can authorize a write or launch. Any other command here would be premature.
+fn hold_new_checkout_preview(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    observe_new_checkout_revision(cx);
+    let commands = sent(helm, cx);
+    let [preview] = &commands[..] else {
+        panic!("expected only the fresh preview, got {commands:?}");
+    };
+    assert_eq!(preview.path, PREVIEW);
+    assert_folder_status(
+        cx,
+        "launcher-preview-pending",
+        "launcher-preview-message",
+        "Resolving checkout folder…",
+    );
+    preview.id
+}
+
+/// Hold the replacement preview through the save reply. The setting now applies to future sessions
+/// while this launch still depends on the folder.
+fn saved_with_preview_pending(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext, HostView, u64) {
+    let (mut helm, cx, host) = checkout_yolo_question(cx);
+    test_support::click(cx, STOP_ASKING);
+    let write = take_only_setting_write(&mut helm, cx);
+    let preview = hold_new_checkout_preview(&mut helm, cx);
+    helm.reply(write, 200, Some(json!({})));
+    settle(cx);
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_saved_setting(cx);
+    (helm, cx, host, preview)
+}
+
+/// A taken template name changes the candidate, never the approval. Choosing
+/// the same permission afterwards must leave both outcomes visible.
+#[gpui::test]
+fn automatic_numbering_preserves_the_saved_notice(cx: &mut TestAppContext) {
+    let (mut helm, cx, host) = checkout_yolo_question_named(cx, "review");
+    test_support::click(cx, STOP_ASKING);
+    let write = take_only_setting_write(&mut helm, cx);
+    let preview = hold_new_checkout_preview(&mut helm, cx);
+    helm.reply(write, 200, Some(json!({})));
+    settle(cx);
+    assert_saved_setting(cx);
+    helm.reply(preview, 409, Some(json!(TAKEN)));
+    settle(cx);
+    let commands = sent(&mut helm, cx);
+    let [next] = &commands[..] else {
+        panic!("expected only the next candidate, got {commands:?}");
+    };
+    assert_eq!(next.path, PREVIEW);
+    assert_eq!(next.body.as_ref().unwrap()["title"], "review-2");
+    let mut ready = woken_checkout_reply(&host, "bar-review-2");
+    ready["config_revision"] = json!(5);
+    helm.reply(next.id, 200, Some(ready));
+    settle(cx);
+    assert_eq!(checkout_folder(cx), "/work/bar-review-2");
+    assert_eq!(shown_refusal(cx), overtaken());
+    let before = draft(cx);
+    click_in_body(cx, "launcher-permissions-YOLO");
+    assert_eq!(draft(cx), before);
+    assert_saved_setting(cx);
+    assert_eq!(shown_refusal(cx), overtaken());
+    assert!(sent(&mut helm, cx).is_empty());
+}
+
+/// The folder can change without a single edit. Check it again after saving so the launch cannot
+/// silently move to another directory.
+#[gpui::test]
+fn stop_asking_rechecks_the_folder_after_saving(cx: &mut TestAppContext) {
+    let (mut helm, cx, host, preview) = saved_with_preview_pending(cx);
+    let mut changed = woken_checkout_reply(&host, "bar-2");
+    changed["config_revision"] = json!(5);
+    helm.reply(preview, 200, Some(changed));
+    settle(cx);
+    assert_eq!(checkout_folder(cx), "/work/bar-2");
+    assert!(
+        sent(&mut helm, cx).is_empty(),
+        "neither a retry nor a rollback"
+    );
+    assert_eq!(shown_refusal(cx).as_deref(), Some(FOLDER_CHANGED));
+    assert_saved_setting(cx);
+    focus_checkout_prompt(cx);
+    assert_saved_setting(cx);
+    test_support::keys(cx, "h");
+    assert_eq!(draft(cx).prompt, "h");
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+    assert_eq!(shown_refusal(cx), None);
+}
+
+/// The saved setting is already visible while the launch waits. An edit retires that
+/// notice and cancels the launch. A late preview must not bring either one back.
+#[gpui::test]
+fn editing_after_saving_clears_the_notice_and_cancels_the_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx, host, preview) = saved_with_preview_pending(cx);
+    focus_checkout_prompt(cx);
+    test_support::keys(cx, "h");
+    assert_eq!(draft(cx).prompt, "h");
+    assert_eq!(
+        canceled_line(cx).as_deref(),
+        Some(super::view::LAUNCH_CANCELED)
+    );
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+    let mut same = woken_checkout_reply(&host, "bar-1");
+    same["config_revision"] = json!(5);
+    helm.reply(preview, 200, Some(same));
+    settle(cx);
+    assert_eq!(checkout_folder(cx), "/work/bar-1");
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+}
+
+/// A click alone should leave any pending launch or refusal intact. Type only after the input owns focus.
+fn focus_checkout_prompt(cx: &mut VisualTestContext) {
+    click_in_body(cx, "launcher-prompt");
+    assert!(read(cx, |launcher, window, cx| launcher
+        .prompt
+        .focus_handle(cx)
+        .is_focused(window)));
+}
+
+/// Leave the permanent answer waiting for the original folder. Returning a valid reply for that folder lets
+/// cancellation tests distinguish an obsolete callback from a preview the launcher would have rejected anyway.
+fn stop_asking_waiting(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, u64, Value) {
+    let (mut helm, cx, host) = checkout_yolo_question(cx);
+    let preview = hold_new_checkout_preview(&mut helm, cx);
+    test_support::click(cx, STOP_ASKING);
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(shown_refusal(cx), None);
+    let mut same = woken_checkout_reply(&host, "bar-1");
+    same["config_revision"] = json!(5);
+    (helm, cx, preview, same)
+}
+
+/// The write that settles this question starts only after the fresh preview. Exercise its reply in the YOLO
+/// tests just as for a write that started on the original press.
+pub(super) fn stop_asking_after_preview(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext, u64) {
+    let (mut helm, cx, preview, same) = stop_asking_waiting(cx);
+    helm.reply(preview, 200, Some(same));
+    settle(cx);
+    let write = take_only_setting_write(&mut helm, cx);
+    (helm, cx, write)
+}
+
+/// The user can move on during the first wait. If the settings write took a new activity mark, the
+/// launch would take focus back despite that click.
+#[gpui::test]
+fn a_click_before_the_setting_write_keeps_the_new_checkout_in_the_background(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, preview, same) = stop_asking_waiting(cx);
+    focus_checkout_prompt(cx);
+    helm.reply(preview, 200, Some(same));
+    settle(cx);
+    let write = take_only_setting_write(&mut helm, cx);
+    helm.reply(write, 200, Some(json!({})));
+    settle(cx);
+    let commands = sent(&mut helm, cx);
+    let [create] = &commands[..] else {
+        panic!("one create after the host setting was saved, got {commands:?}");
+    };
+    assert_eq!(create.path, "/api/sessions");
+    assert_eq!(create.body.as_ref().unwrap()["cwd"], "/work/bar-1");
+    super::launch_tests::created(&mut helm, cx, create.id, "b");
+    assert_ne!(super::launch_tests::selected(cx).as_deref(), Some("b"));
+}
+
+/// A prompt edit leaves the folder current, but the answer no longer applies to that launch. The ordinary
+/// cancellation line must survive the late reply, and the host must keep asking.
+#[gpui::test]
+fn editing_before_the_preview_cancels_stop_asking(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview, same) = stop_asking_waiting(cx);
+    focus_checkout_prompt(cx);
+    test_support::keys(cx, "h");
+    assert_eq!(draft(cx).prompt, "h");
+    assert_eq!(
+        canceled_line(cx).as_deref(),
+        Some(super::view::LAUNCH_CANCELED)
+    );
+    helm.reply(preview, 200, Some(same));
+    settle(cx);
+    assert_eq!(checkout_folder(cx), "/work/bar-1");
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(
+        canceled_line(cx).as_deref(),
+        Some(super::view::LAUNCH_CANCELED)
+    );
+    assert_eq!(shown_refusal(cx), None);
+}
+
+/// Templates are held only during the write. While the answer waits to check the folder, applying a
+/// template must cancel it and leave the host setting alone even if the folder matches.
+#[gpui::test]
+fn a_template_before_the_preview_cancels_stop_asking(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview, same) = stop_asking_waiting(cx);
+    pick_template(cx, Some("Choose a folder"));
+    assert_eq!(draft(cx).prompt, "from the template");
+    assert_eq!(
+        name_of(cx, "launcher-banner").as_deref(),
+        Some("Choose a folder")
+    );
+    assert_eq!(
+        canceled_line(cx).as_deref(),
+        Some(super::view::LAUNCH_CANCELED)
+    );
+    helm.reply(preview, 200, Some(same));
+    settle(cx);
+    assert_eq!(checkout_folder(cx), "/work/bar-1");
+    assert!(sent(&mut helm, cx).is_empty());
+}
+
+/// The launcher can still close before the settings write starts. A late matching preview has no authority
+/// to change future launches or bring the form back.
+#[gpui::test]
+fn closing_before_the_preview_cancels_stop_asking_silently(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview, same) = stop_asking_waiting(cx);
+    test_support::click(cx, "launcher-cancel");
+    assert!(!test_support::any_open(cx));
+    helm.reply(preview, 200, Some(same));
+    settle(cx);
+    assert!(sent(&mut helm, cx).is_empty());
+    assert!(!test_support::any_open(cx));
+    cx.update(|_, cx| assert!(crate::notices::posted(cx).is_empty()));
+}
+
+/// The user has asked for a launch. If the folder can't be checked, explain why it stopped before saving.
+#[gpui::test]
+fn a_failed_preview_stops_the_permanent_answer_before_saving(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview, _) = stop_asking_waiting(cx);
+    helm.reply(preview, 409, Some(json!("Checkout root unavailable.")));
+    settle(cx);
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Checkout root unavailable.")
+    );
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+    assert_eq!(name_of(cx, STOP_ASKING), None);
+}
+
+/// A failure already on screen has the same cause as one that arrives during the wait. Give the host's
+/// reason on the answer and leave future launches unchanged.
+#[gpui::test]
+fn a_preview_failure_already_on_screen_stops_the_permanent_answer(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = checkout_yolo_question(cx);
+    let preview = hold_new_checkout_preview(&mut helm, cx);
+    helm.reply(preview, 409, Some(json!("Checkout root unavailable.")));
+    settle(cx);
+    assert_eq!(
+        name_of(cx, "launcher-preview-error").as_deref(),
+        Some("Checkout root unavailable.")
+    );
+    test_support::click(cx, STOP_ASKING);
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Checkout root unavailable.")
+    );
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+}
+
+/// The write and preview share an ordered channel. Let the UI process both replies together so that
+/// reporting the saved setting cannot hide the host's reason for refusing the launch.
+#[gpui::test]
+fn a_preview_failure_alongside_the_save_reply_reports_both_outcomes(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = checkout_yolo_question(cx);
+    test_support::click(cx, STOP_ASKING);
+    let write = take_only_setting_write(&mut helm, cx);
+    let preview = hold_new_checkout_preview(&mut helm, cx);
+    helm.reply(write, 200, Some(json!({})));
+    helm.reply(preview, 409, Some(json!("Checkout root unavailable.")));
+    settle(cx);
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Checkout root unavailable.")
+    );
+    assert_saved_setting(cx);
 }
 
 /// A press on the connected frame approves its exact directory. A suspension delivered before the next frame does
@@ -4121,6 +4623,12 @@ fn a_checkout_yolo_answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppC
 #[gpui::test]
 fn a_guarded_checkout_answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppContext) {
     answer_before_the_wake_notice_cannot_resume(cx, GUARDED);
+}
+
+/// Without a displayed wake notice, the permanent answer cannot save a setting for the changed launch.
+#[gpui::test]
+fn stop_asking_before_the_wake_notice_cannot_save(cx: &mut TestAppContext) {
+    answer_before_the_wake_notice_cannot_resume(cx, STOP_ASKING);
 }
 
 /// Click `answer` on the frame drawn before the store holds `host` in `state`.
@@ -4171,24 +4679,36 @@ fn answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppContext, answer: 
     assert_eq!(checkout_folder(cx), "/work/bar-1");
     let suspended = crate::session_list::environment_tests::suspended_at(100);
     answer_before_redraw(cx, &mut host, suspended, answer);
-    assert_eq!(
-        shown_refusal(cx).as_deref(),
-        Some(
-            "Not launched. The host now needs to wake before it can prepare a checkout. Launch again to review the current setup."
-        ),
-        "the answer reached the launcher against the connected frame"
-    );
+    if answer == STOP_ASKING {
+        // The permanent answer can catch the changed launch before it even checks the folder.
+        assert_eq!(
+            shown_refusal(cx).as_deref(),
+            Some(
+                "Not launched. Your session settings changed. Review them and press Launch again."
+            )
+        );
+        assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+    } else {
+        assert_eq!(
+            shown_refusal(cx).as_deref(),
+            Some(
+                "Not launched. The host now needs to wake before it can prepare a checkout. Launch again to review the current setup."
+            ),
+            "the answer reached the launcher against the connected frame"
+        );
+    }
     assert_folder_status(
         cx,
         "launcher-preview-wake",
         "launcher-preview-message",
         "The folder is picked automatically when the host is ready",
     );
-    assert!(
-        sent(&mut helm, cx)
-            .iter()
-            .all(|command| { !matches!(command.path.as_str(), WAKE_RESUME | "/api/sessions") })
-    );
+    assert!(sent(&mut helm, cx).iter().all(|command| {
+        !matches!(
+            command.path.as_str(),
+            WAKE_RESUME | "/api/sessions" | STOP_ASKING_WRITE
+        )
+    }));
 }
 
 /// A late connection belongs to the host, not the expired press. The reopened form may preview for a new

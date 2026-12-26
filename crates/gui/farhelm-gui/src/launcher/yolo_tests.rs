@@ -344,6 +344,25 @@ fn a_failed_stop_asking_starts_nothing_and_keeps_the_question(cx: &mut gpui::Tes
     assert_eq!(name_of(cx, "yolo-stop-asking-failed"), None);
 }
 
+/// A deferred write still belongs to the original question. A refusal must leave its reason there and release
+/// the launcher, even though the preview already approved the folder.
+#[gpui::test]
+fn stop_asking_refused_after_preview_keeps_the_question(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx, write) = super::checkout_tests::stop_asking_after_preview(cx);
+    test_support::click(cx, "launcher-close");
+    assert!(any_open(cx), "the write now holds the launcher open");
+    helm.reply(write, 500, Some(json!("disk full.")));
+    settle(cx);
+    assert!(helm.commands().is_empty());
+    assert!(name_of(cx, "prompt-confirm").is_some());
+    assert!(
+        name_of(cx, "yolo-stop-asking-failed").is_some_and(|reason| reason.contains("disk full"))
+    );
+    assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
+    test_support::click(cx, "launcher-close");
+    assert!(!any_open(cx));
+}
+
 /// R-F8ZQN: the guarded answer "starts the same launch guarded, without YOLO confirmation", and R-V6G9Y: it comes
 /// before the YOLO answers. Specified: for Codex with YOLO chosen, the first extra answer is "Start guarded session
 /// instead", and it sends exactly one create with Guarded permissions and no consent, and no host write. Why: the

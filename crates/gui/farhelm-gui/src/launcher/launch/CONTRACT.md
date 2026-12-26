@@ -3,7 +3,7 @@ summary = "Launcher submission, wake, YOLO/sandbox/hook questions, escalation no
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher/model","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/launcher/search","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
 implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","destructive-consent","keyboard-focus","desktop-chrome-and-ui","harness-custom","harness-grok","tensorlake-hosts","templates-quick-launch","agent-integration","direct-agents","session-view","helm-connection","session-identity"]
-implements_rules = ["R-07RYQ","R-R541Y","R-3PHWN","R-1Q83D","R-9BKQW","R-HPYP7","R-WQSFF","R-4VP47","R-7H7DZ","R-TNNA4","R-SD8RV"]
+implements_rules = ["R-07RYQ","R-R541Y","R-3PHWN","R-1Q83D","R-9BKQW","R-ZAXXN","R-9VCZC","R-HPYP7","R-WQSFF","R-4VP47","R-7H7DZ","R-TNNA4","R-SD8RV"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/launcher/launch.rs"
@@ -103,8 +103,9 @@ launch: YOLO answer binding and what every create carries.
   Restart with pins each dispatch, as Create and Replace with do.
 - R-WEMXD: After a wake, reconnect or installation change outside the answer's binding, a fresh launch needs its own
   confirmation.
-- R-JKVMN: A connected checkout retry uses the first request's directory; only an answer that starts a wake from a frame
-  offering allocation after wake may use another.
+- R-JKVMN: All three YOLO approvals keep the original checkout path even across reconnects. Stop asking checks it before
+  saving and before launch, waiting for a current preview. Only an answer that starts a wake from a frame offering
+  allocation after wake may use another path.
 - R-397JH: Replace with and Restart with keep the same source warning and folder guards, and the one-time permission
   leaves with the launch that carries it.
 
@@ -161,7 +162,18 @@ review
 
 ### R-JKVMN: A checkout retry keeps its directory
 
-enforced_by:
+All three approving answers to a launcher's YOLO question keep the first request's checkout directory. Stop asking
+checks it before saving the host setting and again before dispatch, waiting for a pending preview. Only an answer that
+itself starts a wake from a frame offering allocation after wake may use another directory. A reconnect to the same
+installation keeps the original directory binding, even if the launcher has since shown a different preview. An
+independent reconnect does not count as a wake started by the answer. Compare the effective directory, since the same
+repository and naming choices can yield another directory.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_checks_the_folder_before_saving,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_rechecks_the_folder_after_saving,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_waits_for_the_same_folder_after_reconnect,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_may_change_folder_through_its_own_wake,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_keeps_its_folder_once_the_host_connected,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::checkout_yolo_consent_expires_when_the_awaited_preview_changes_the_path,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::checkout_yolo_consent_expires_when_a_ready_preview_changes_the_path,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::the_guarded_answer_does_not_launch_in_another_folder,

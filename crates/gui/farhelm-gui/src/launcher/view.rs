@@ -269,6 +269,7 @@ pub(super) fn show(
                     focus::note_closing(true, window, cx);
                     return layers::Dismissal::Stay;
                 }
+                launcher.update(cx, |launcher, cx| launcher.disarm_checkout_launch(cx));
                 layers::Dismissal::Close
             })),
             placement: DialogPlacement::Centered,
@@ -703,7 +704,7 @@ struct SourceAction {
 type DefaultFolderTarget = (Install, String, FolderDefault, bool);
 
 /// An answer to the YOLO question. Consent, which the guarded answer does not give, follows its original target. For a
-/// checkout answered once, the first dispatch also establishes the exact connected destination either answer can use.
+/// checkout, the first dispatch establishes the exact connected destination all three answers can use.
 struct YoloAnswer {
     consent: Option<YoloTarget>,
     checkout: Option<YoloCheckout>,
@@ -851,8 +852,9 @@ pub(crate) struct Launcher {
     pub(in crate::launcher) yolo_writes_in_flight: usize,
     /// What became of a permanent YOLO answer's host setting when the answer no longer had its question or its launch:
     /// that the setting was saved, or why it was not (R-Y0FQK). It remains visible alongside newer questions or
-    /// refusals until the next edit or submit.
-    yolo_setting_result: Option<yolo_question::YoloSettingResult>,
+    /// refusals until the next edit or launch. The submit that continues after the answer's own wake keeps it if the
+    /// launcher refuses.
+    yolo_setting_result: Option<(Box<LaunchDraft>, yolo_question::YoloSettingResult)>,
     /// A settings read or question for the agent picked in this launcher. Templates have their own launch path.
     hook_question: Option<hook_question::HookQuestion>,
     /// A successful setup save with no continuation. The flag distinguishes a changed launch from one that
@@ -1261,10 +1263,20 @@ impl Launcher {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.pressed = false;
         self.forget_draft_refusal();
-        // A YOLO question asks about the launch that was sent; once the draft changes, it would answer for another.
-        self.yolo = None;
-        self.yolo_setting_result = None;
-        // So does the sandbox question, about the draft at its press.
+        // A choice press can leave the draft unchanged. The preview owns the pending
+        // question, but the saved setting can outlive that preview.
+        self.cancel_changed_checkout_launch(cx);
+        if !self.checking_setting() {
+            self.yolo = None;
+        }
+        if self
+            .yolo_setting_result
+            .as_ref()
+            .is_some_and(|(draft, _)| **draft != self.draft)
+        {
+            self.yolo_setting_result = None;
+        }
+        // A sandbox question also belongs to the draft at its press.
         self.sandbox = None;
         // Before the question goes: with a new agent it takes the waiting press with it, and the user must hear of that.
         self.cancel_changed_press();
@@ -1275,12 +1287,13 @@ impl Launcher {
         }
         // A quick launch's banner or refusal speaks of the draft as it opened, a shortcut's refusal of the press before.
         // That a template was dropped is news of this edit or a recent one, and has to be read.
-        if self.note != Some(Note::TemplateDropped) {
+        if self.note != Some(Note::TemplateDropped)
+            && !(self.yolo_setting_result.is_some()
+                && matches!(self.note, Some(Note::WakeRefusal(_))))
+        {
             self.note = None;
         }
         self.save_refusal = None;
-        // A launch waiting for its checkout folder would launch something else than was answered.
-        self.cancel_changed_checkout_launch();
         cx.notify();
     }
 
@@ -1298,7 +1311,7 @@ impl Launcher {
         self.save_wait_over();
         // Typed model text comes here without `changed`. A launch still waiting, for its checkout folder or for the setup
         // setting, would go out when that arrives, or be refused, and either would take the line away.
-        self.cancel_checkout_launch();
+        self.cancel_checkout_launch(cx);
         self.cancel_press_during_read();
         self.note = Some(Note::TemplateDropped);
         // An earlier drop's line may have been read. This one has not.
@@ -1461,7 +1474,11 @@ impl Launcher {
                 let unchanged = asked.is_some() && asked == self.request(false, source, cx);
                 let kept = if unchanged { self.yolo.take() } else { None };
                 self.changed(cx);
-                self.yolo = kept;
+                // During a preview there is no request to compare. In that case
+                // changed already kept the question if the draft stayed the same.
+                if kept.is_some() {
+                    self.yolo = kept;
+                }
                 self.follow_escalation(switched_agent, escalation, notice_before, cx);
                 if let Some(name) = template {
                     self.search_box.source = Some(search::SetupSource::Template(name));
@@ -1957,10 +1974,11 @@ impl Launcher {
             return;
         }
         self.refresh_custom_capabilities(cx);
+        // A pending folder check holds Launch alone. Closing or editing can still cancel the answer.
         // While the YOLO question's host write is out, its answer owns the launch: a press now would send a create
         // without consent beside the one the answer sends with it. The open setup question owns it the same way. Before
         // that question opens, while its setting is read, a press is kept below.
-        if self.yolo_in_flight(cx) || self.hook_inline(cx).is_some() {
+        if self.checking_setting() || self.yolo_in_flight(cx) || self.hook_inline(cx).is_some() {
             return;
         }
         // Launch normally submits anew beside a YOLO or sandbox question. While another launch is out,
@@ -2099,7 +2117,13 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         self.refresh_custom_capabilities(cx);
+        // A launch that continues after its own wake is no new press. If it is refused here, the form still has to say
+        // that the host setting was saved (R-Y0FQK).
+        let saved = launch::wake_holds_launcher(self.id, cx)
+            .then(|| self.yolo_setting_result.take())
+            .flatten();
         self.clear_press_result();
+        self.yolo_setting_result = saved;
         let answer = yolo_answer.as_ref();
         let yolo_consent = answer.and_then(|answer| answer.consent.as_ref());
         if yolo_consent.is_some_and(|target| !self.matches_yolo_target(target, cx)) {
@@ -2150,19 +2174,25 @@ impl Launcher {
         };
         if checkout.is_some_and(|checkout| request.checkout_path() != Some(checkout.path.as_str()))
         {
-            self.wake_refused(
-                HostSentence::new("launcher-yolo-checkout-path-changed").text(
-                    "The checkout folder changed. Launch again to confirm the folder shown here.",
-                ),
-                cx,
-            );
+            self.checkout_changed(cx);
             return;
         }
         // Taken only here, where the launch goes out: a press that wakes the host launches on a later connection.
         self.launched_folder = self.check_key(cx);
         if launch::start(cx.entity(), request, host, target, mark, window, cx) {
+            self.yolo_setting_result = None;
             self.hide(window, cx);
         }
+    }
+
+    /// Both the preference write and final dispatch require the folder the user approved.
+    fn checkout_changed(&mut self, cx: &mut Context<Self>) {
+        self.wake_refused(
+            HostSentence::new("launcher-yolo-checkout-path-changed").text(
+                "The checkout folder changed. Launch again to confirm the folder shown here.",
+            ),
+            cx,
+        );
     }
 
     /// Close the dialog for a launch or wake that has gone out. Unlike [`Self::cancel`], this keeps the launcher itself
@@ -2238,6 +2268,7 @@ impl Launcher {
         if self.answer_saving(cx) || self.template_saving(cx) {
             return;
         }
+        self.disarm_checkout_launch(cx);
         if let Some(layer) = self.layer.take() {
             layers::close(layer, window, cx);
         }
@@ -3164,7 +3195,7 @@ impl Render for Launcher {
         }
         // The setup question holds Launch only once it is open. A press while its setting is read is kept, by click as by
         // key, so the button must not look or act busy then.
-        let launch_busy = holding || self.hook_inline(cx).is_some();
+        let launch_busy = holding || self.checking_setting() || self.hook_inline(cx).is_some();
         let launch_action = self.launch_frame.capture(self.launch_revision, (), window);
         let wake_action = self.wake_frame.capture(self.press_wakes(cx), (), window);
         let source_action = if self.ends_a_run() {
@@ -3652,7 +3683,7 @@ impl Render for Launcher {
             _ => None,
         };
         let alert = alert.map(|sentence| refusal_alert("launcher-refusal", sentence, fix, palette));
-        let yolo_setting_result = self.yolo_setting_result.as_ref().map(|result| {
+        let yolo_setting_result = self.yolo_setting_result.as_ref().map(|(_, result)| {
             refusal_alert(
                 "launcher-yolo-setting-saved",
                 result.words(lead),
@@ -4089,7 +4120,7 @@ impl Launcher {
 
     /// End the launch under way with `why` beside the action.
     fn launch_dropped(&mut self, why: Note, cx: &mut Context<Self>) {
-        self.drop_waiting_launch();
+        self.drop_waiting_launch(cx);
         self.note = Some(why);
         cx.notify();
     }
@@ -4099,9 +4130,9 @@ impl Launcher {
     /// says nothing itself: the caller shows the reason, where that press was made. An edit goes through
     /// [`Launcher::cancel_checkout_launch`] and [`Launcher::cancel_press_during_read`] instead, which say that the launch
     /// was canceled.
-    fn drop_waiting_launch(&mut self) {
+    fn drop_waiting_launch(&mut self, cx: &mut App) {
         self.folder_wait = None;
-        self.disarm_checkout_launch();
+        self.disarm_checkout_launch(cx);
         self.drop_press_during_read();
     }
 
