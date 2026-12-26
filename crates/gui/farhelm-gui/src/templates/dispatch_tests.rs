@@ -2035,6 +2035,36 @@ fn an_edit_drops_a_waiting_template_and_says_so(cx: &mut TestAppContext) {
     assert_eq!(note(cx), None);
 }
 
+/// Comparing drafts misses a second paste of the same character over its code. The later paste
+/// must still drop the waiting template and keep its folder out of the draft when the catalog arrives.
+#[gpui::test]
+fn an_identical_paste_drops_a_waiting_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    open_complete_draft(cx);
+    launcher::view_tests::click_in_body(cx, "launcher-name");
+    assert!(launcher::view_tests::shown_name_focus_and_selection(cx).0);
+    launcher::view_tests::paste(cx, "\u{200b}");
+    assert_eq!(launcher::view_tests::draft(cx).name.value(), "\u{200b}");
+    chord(cx);
+    assert_eq!(note(cx), None);
+    assert!(!text(cx).contains("/srv/partial"));
+    cx.update(|window, cx| {
+        window.dispatch_action(crate::components::EditCommand::SelectAll.action(), cx)
+    });
+    settle(cx);
+    assert_eq!(note(cx), None, "selection alone keeps the template");
+    assert_eq!(
+        launcher::view_tests::shown_name_focus_and_selection(cx),
+        (true, true)
+    );
+    launcher::view_tests::paste(cx, "\u{200b}");
+    assert_eq!(note(cx).as_deref(), Some(DROPPED));
+    assert!(creates(&mut helm, cx).is_empty());
+    let draft = launcher::view_tests::draft(cx);
+    assert_eq!(draft.name.value(), "\u{200b}");
+    assert_eq!(draft.folder.value(), "~");
+}
+
 /// Templates build on each other, so a second pick is no reason to drop the first (R-TZDNA). Specified, in New on Codex
 /// with the catalog read out: `partial` and then `model-only` picked, and once the read answers the draft has the first
 /// one's folder and the second one's model, with nothing said about a dropped template.
@@ -2113,6 +2143,35 @@ fn enter_on_the_choice_already_made_keeps_a_waiting_template(cx: &mut TestAppCon
     keys(cx, "enter");
     assert_eq!(note(cx), None, "nothing was dropped");
     assert_eq!(refusal(cx).as_deref(), Some(WAIT_TO_LAUNCH));
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert!(text(cx).contains("/srv/partial"), "the template applied");
+}
+
+/// Accepting a typed name again marks its text as loaded, so a literal code in it stays text until the next edit
+/// (R-YQCPT). The name itself is the same, so that is no edit and must not cost the user the template (R-4VP47).
+/// Specified, in New with the catalog read out: a name typed, `partial` picked, then `name:` with the same name taken
+/// in search. Nothing is dropped, and the template applies once the read answers.
+#[gpui::test]
+fn taking_the_typed_name_again_keeps_a_waiting_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    open_with_the_catalog_out(&mut helm, cx, codex_draft(), &json!({}));
+    launcher::view_tests::click_in_body(cx, "launcher-name");
+    cx.simulate_input("same");
+    settle(cx);
+    chord(cx);
+    assert_eq!(note(cx), None, "the premise: the template waits");
+    let typed = launcher::view_tests::draft(cx);
+    test_support::click(cx, "launcher-search-row");
+    cx.simulate_input("name:same");
+    settle(cx);
+    keys(cx, "enter");
+    let taken = launcher::view_tests::draft(cx);
+    assert_eq!(taken.name.value(), "same");
+    assert_ne!(
+        taken.origins, typed.origins,
+        "the premise: taking the name reloaded the field"
+    );
+    assert_eq!(note(cx), None, "nothing was dropped");
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
     assert!(text(cx).contains("/srv/partial"), "the template applied");
 }

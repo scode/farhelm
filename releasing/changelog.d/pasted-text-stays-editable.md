@@ -2,9 +2,11 @@
 kind: fixed
 ---
 
-A first message in the session launcher, or a field in the template editor, stays editable when you paste text with
-Windows line endings or invisible characters into it, such as the one inside many combined emoji. Windows line endings
-become ordinary line breaks, and each invisible character shows as a code such as `<U+200D>` as soon as you paste it.
+In the session launcher and template editor, pasting an invisible character shows its code, such as `<U+200B>`, and
+leaves the field editable, including the wrapper prefix. Undo restores the text you replaced and lets you keep undoing
+earlier edits.
+
+Windows line endings in a pasted first message become ordinary line breaks.
 
 The post-clone command in Settings takes pasted Windows line endings as ordinary line breaks too. Before, they were
 saved and could make the command fail in every new checkout.

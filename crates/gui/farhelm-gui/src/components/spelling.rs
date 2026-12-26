@@ -29,15 +29,7 @@ pub(crate) fn needs_escaping(text: &str, multiline: bool) -> bool {
 /// The editable spelling of `raw`. It leaves ordinary punctuation alone, so the field can still be edited as written,
 /// and with `multiline` newlines and tabs too.
 pub(crate) fn spelled(raw: &str, multiline: bool) -> String {
-    shown_chars(raw)
-        .map(|(ch, spelled_out)| {
-            if spelled_out && hidden(ch, multiline) {
-                notation(ch)
-            } else {
-                ch.to_string()
-            }
-        })
-        .collect()
+    render(raw, raw, multiline, &mut [])
 }
 
 /// Decode the app's exact spelling of any character it can spell out ([`can_be_spelled_out`]), whatever now stands
@@ -66,6 +58,45 @@ pub(crate) fn unspell(mut visible: &str) -> String {
     raw
 }
 
+/// Spell a paste in context. Spelling a prefix alone to find the caret misses the keycap after a
+/// selector (R-07RYQ). Map all carets in document order through the resulting text.
+pub(super) fn spell_paste(visible: &str, multiline: bool, carets: &mut [usize]) -> String {
+    render(&unspell(visible), visible, multiline, carets)
+}
+
+/// Use the same contextual spelling on load and after a paste, even if the paste moved several cursors.
+fn render(raw: &str, visible: &str, multiline: bool, mut carets: &mut [usize]) -> String {
+    let mut shown = String::with_capacity(raw.len());
+    let mut offset = 0;
+    for (ch, escape) in shown_chars(raw) {
+        let start = shown.len();
+        if escape && hidden(ch, multiline) {
+            shown.push_str(&notation(ch));
+        } else {
+            shown.push(ch);
+        }
+        if !carets.is_empty() {
+            // The only possible mismatch is a complete code decoded by unspell. Keep a caret
+            // inside a code if the code survives. If it became a single character, follow it.
+            let len = if visible[offset..].starts_with(ch) {
+                ch.len_utf8()
+            } else {
+                notation(ch).len()
+            };
+            while let Some(at) = carets.first_mut().filter(|at| **at <= offset + len) {
+                *at = if *at == offset || len == shown.len() - start {
+                    start + (*at - offset)
+                } else {
+                    shown.len()
+                };
+                carets = &mut carets[1..];
+            }
+            offset += len;
+        }
+    }
+    shown
+}
+
 /// What a field shows for the text `visible` an edit left in it: every hidden character that is still raw spelled out,
 /// and the spellings already there kept.
 pub(crate) fn respelled(visible: &str, multiline: bool) -> String {
@@ -74,7 +105,19 @@ pub(crate) fn respelled(visible: &str, multiline: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{needs_escaping, respelled, spelled, unspell};
+    use super::{needs_escaping, respelled, spell_paste, spelled, unspell};
+
+    /// A paste can finish a code, supply a selector before a keycap or expose a hidden selector.
+    /// Carets follow the pasted text even when spelling changes on both sides of them.
+    #[test]
+    fn paste_carets_use_the_context_on_both_sides() {
+        let mut carets = [0, 3, 7, 11, 15, 18];
+        assert_eq!(
+            spell_paste("\u{200b}<U+200B>1\u{fe0f}\u{20e3}", false, &mut carets),
+            "<U+200B><U+200B>1\u{fe0f}\u{20e3}"
+        );
+        assert_eq!(carets, [0, 8, 12, 16, 20, 23]);
+    }
 
     /// Nearby edits must keep the bytes the renderer spelled out, including controls and supplementary characters.
     #[test]

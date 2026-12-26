@@ -592,7 +592,14 @@ impl Rows<'_> {
                         .on_click(super::on_editor(self.drawn, move |editor, window, cx| {
                             let id = id.clone();
                             editor.edit(window, cx, |editor| {
-                                editor.draft.fields.model = Some(Some(id))
+                                editor.draft.fields.model = Some(Some(id));
+                                // The catalog owns this value even when it exactly matches what was typed.
+                                // Reuse the input so the pick doesn't disturb its focus handle.
+                                if let Some(input) =
+                                    editor.inputs.get_mut(&Text::Field(Field::Model))
+                                {
+                                    input.loaded = None;
+                                }
                             })
                         }))
                         .into_any_element()

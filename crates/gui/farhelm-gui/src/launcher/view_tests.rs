@@ -3736,7 +3736,7 @@ pub(super) fn escaped_until_cleared(
 /// without letting the escape text become new launch words (restart-with.spec's "restart with shows an unsafe stored
 /// wrapper prefix without editing its escape text"). Specified: Restart with of a Codex launch whose prefix is
 /// `wrapper<U+202E> --` shows it so, read-only, until Clear wrapper prefix empties it, in the field and the draft; an
-/// invisible character typed afterwards is shown escaped at once.
+/// invisible character typed afterwards is shown escaped at once and remains editable.
 #[gpui::test]
 fn restart_with_shows_an_unsafe_stored_wrapper_prefix_escaped(cx: &mut TestAppContext) {
     let mut launch = codex(None, None, None);
@@ -3766,7 +3766,6 @@ fn restart_with_shows_an_unsafe_stored_wrapper_prefix_escaped(cx: &mut TestAppCo
         |launcher| &launcher.wrapper,
     );
     assert_eq!(draft(cx).agent.wrapper, "x");
-    // Typed or pasted text is judged the same way, at once.
     cx.simulate_input("\u{202e}");
     settle(cx);
     assert_eq!(
@@ -3778,20 +3777,19 @@ fn restart_with_shows_an_unsafe_stored_wrapper_prefix_escaped(cx: &mut TestAppCo
     keys(cx, "y");
     assert_eq!(
         read(cx, |launcher, _, cx| launcher.wrapper.text(cx).to_string()),
-        "x<U+202E>",
-        "and the field is read-only again"
+        "x<U+202E>y",
+        "the caret follows the code and typing continues"
     );
-    assert!(
-        cx.debug_bounds("launcher-clear-wrapper").is_some(),
-        "with its Clear"
-    );
+    assert_eq!(draft(cx).agent.wrapper, "x\u{202e}y");
+    assert!(!has_node(cx, "launcher-clear-wrapper"));
+    test_support::click(cx, "launcher-reset");
+    assert_eq!(draft(cx).agent.wrapper, "wrapper\u{202e} --");
+    assert!(has_node(cx, "launcher-clear-wrapper"));
 }
 
-/// A remembered prefix loaded by an agent switch is shown the same way, since the old launcher judged the prefix the
-/// field holds, whatever put it there (launcher-tabs.spec's "agent switch loads that agent's remembered wrapper
-/// prefix": "unsafe stored bytes are visible but cannot be edited as escaped text"). Specified: with Codex's and
-/// Claude's prefixes remembered, choosing Codex loads its prefix as written; choosing Claude shows
-/// `env CLAUDE_PROFILE=work<U+202E>` read-only until cleared; choosing Codex again loads Codex's.
+/// A remembered prefix is a loaded value on every agent switch (launcher-tabs.spec's "agent switch loads that
+/// agent's remembered wrapper prefix"). Codex's plain words stay editable. Claude's direction override shows
+/// as `env CLAUDE_PROFILE=work<U+202E>` read-only until cleared. Switching back restores Codex's words.
 #[gpui::test]
 fn an_agent_switch_shows_an_unsafe_remembered_prefix_escaped(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -3981,7 +3979,7 @@ fn agent_launch_text_holding_invisible_characters_shows_escaped(cx: &mut TestApp
 }
 
 /// Paste `text` into the focused field, as this app's own copy.
-pub(super) fn paste(cx: &mut VisualTestContext, text: &str) {
+pub(crate) fn paste(cx: &mut VisualTestContext, text: &str) {
     cx.update(|window, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
         window.dispatch_action(EditCommand::Paste.action(), cx);
@@ -4121,6 +4119,173 @@ fn a_templates_message_with_a_hidden_character_is_locked_also_over_an_edited_one
     keys(cx, "x");
     assert_eq!(prompt_text(cx), "go<U+200B>on");
     assert_eq!(draft(cx).prompt, "go\u{200B}on", "typing changed nothing");
+}
+
+/// Give the prompt and prefix exactly the same bytes by hand, with More options already open. Check the
+/// controls as well as the draft so an immediate lock can't pass for an edit that stayed editable.
+pub(super) fn paste_hidden_pair(cx: &mut VisualTestContext) {
+    focus_prompt(cx);
+    paste(cx, "go\u{200b}");
+    click_in_body(cx, "launcher-wrapper");
+    assert!(focused(cx, Field::Wrapper));
+    paste(cx, "go\u{200b}");
+    assert_hidden_pair(cx, false, false);
+}
+
+/// With the same raw values on both sides of an action, only the visible locks distinguish which field it
+/// replaced. Check each field independently so an omitted value can't accidentally follow the other one.
+pub(super) fn assert_hidden_pair(
+    cx: &mut VisualTestContext,
+    prompt_locked: bool,
+    wrapper_locked: bool,
+) {
+    assert_eq!(draft(cx).prompt, "go\u{200b}");
+    assert_eq!(draft(cx).agent.wrapper, "go\u{200b}");
+    assert_eq!(prompt_text(cx), "go<U+200B>");
+    assert_eq!(
+        read(cx, |launcher, _, cx| launcher.wrapper.text(cx).to_string()),
+        "go<U+200B>"
+    );
+    assert_eq!(has_node(cx, PROMPT_LOCKED), prompt_locked);
+    assert_eq!(has_node(cx, "launcher-clear-wrapper"), wrapper_locked);
+}
+
+/// R-C4JRZ and R-YQCPT distinguish a supplied field from an omitted one even when the template leaves
+/// every byte the same. Reselecting the agent keeps the prefix. A switch loads the other agent's remembered
+/// prefix even when the template omits it. Neither the earlier hand edits nor Clear unlock a later load.
+#[gpui::test]
+fn identical_template_text_locks_only_the_values_the_template_replaces(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let templates = CollectionState {
+        collection: Collection::Templates,
+        meta: meta(&["same", "switch", "message", "both"]),
+        entries: [
+            ("same", json!({"agent":"codex", "name":"same"})),
+            ("switch", json!({"agent":"claude"})),
+            ("message", json!({"prompt":"go\u{200b}"})),
+            (
+                "both",
+                json!({"prompt":"go\u{200b}", "wrapper_prefix":["go\u{200b}"]}),
+            ),
+        ]
+        .into_iter()
+        .map(|(key, fields)| KeyedEntry {
+            key: key.into(),
+            value: json!({"name":key, "fields":fields}),
+        })
+        .collect(),
+    };
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    start.choose_harness(LaunchHarness::Codex, None, None);
+    let (mut helm, cx) =
+        super::search_view_tests::launcher_with_these_templates(cx, templates, start);
+    answer_catalog(&mut helm, cx, Some(json!([])));
+    let remembered =
+        crate::session_list::tests::preferences_state(farhelm_proto::ui_channel::Preferences {
+            welcome_seen: Some(true),
+            remembered_wrapper_prefixes: [(LaunchHarness::Claude, vec!["go\u{200b}".into()])]
+                .into(),
+            ..Default::default()
+        });
+    helm.push(CollectionChanges {
+        collection: remembered.collection,
+        meta: remembered.meta,
+        upsert: remembered.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+    click_in_body(cx, "launcher-more-options");
+    paste_hidden_pair(cx);
+    test_support::click(cx, "launcher-template-same");
+    settle(cx);
+    assert_eq!(draft(cx).name.value(), "same");
+    assert_hidden_pair(cx, false, false);
+    test_support::click(cx, "launcher-template-switch");
+    settle(cx);
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
+    assert_hidden_pair(cx, false, true);
+    click_in_body(cx, "launcher-clear-wrapper");
+    click_in_body(cx, "launcher-wrapper");
+    assert!(focused(cx, Field::Wrapper));
+    paste(cx, "go\u{200b}");
+    assert_hidden_pair(cx, false, false);
+    test_support::click(cx, "launcher-template-message");
+    settle(cx);
+    assert_hidden_pair(cx, true, false);
+    test_support::click(cx, "launcher-template-both");
+    settle(cx);
+    assert_hidden_pair(cx, true, true);
+    click_in_body(cx, "launcher-clear-prompt");
+    click_in_body(cx, "launcher-clear-wrapper");
+    assert_eq!(draft(cx).prompt, "");
+    assert_eq!(draft(cx).agent.wrapper, "");
+    test_support::click(cx, "launcher-template-both");
+    settle(cx);
+    assert_hidden_pair(cx, true, true);
+}
+
+/// Undo back to a literal code leaves an untouched value with a Redo. An unrelated template must leave that
+/// Redo usable. A template supplying the same code starts a fresh editing history (R-YQCPT).
+#[gpui::test]
+fn only_an_actual_reload_retires_redo_at_the_loaded_prompt(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let templates = CollectionState {
+        collection: Collection::Templates,
+        meta: meta(&["omit", "reload"]),
+        entries: vec![
+            KeyedEntry {
+                key: "omit".into(),
+                value: json!({"name":"omit", "fields":{"name":"first"}}),
+            },
+            KeyedEntry {
+                key: "reload".into(),
+                value: json!({"name":"reload", "fields":{"name":"second", "prompt":"<U+200B>"}}),
+            },
+        ],
+    };
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    start.choose_harness(LaunchHarness::Codex, None, None);
+    start.edit_prompt("<U+200B>".into());
+    let (mut helm, cx) =
+        super::search_view_tests::launcher_with_these_templates(cx, templates, start);
+    answer_catalog(&mut helm, cx, Some(json!([])));
+    focus_prompt(cx);
+    keys(cx, "end");
+    assert_eq!(draft(cx).prompt, "<U+200B>");
+    paste(cx, "!");
+    assert_eq!(draft(cx).prompt, "\u{200b}!");
+    for (row, name, expected) in [
+        ("launcher-template-omit", "first", "\u{200b}!"),
+        ("launcher-template-reload", "second", "<U+200B>"),
+    ] {
+        assert!(focused(cx, Field::Prompt));
+        cx.update(|window, cx| window.dispatch_action(EditCommand::Undo.action(), cx));
+        settle(cx);
+        assert_eq!(draft(cx).prompt, "<U+200B>");
+        test_support::click(cx, row);
+        settle(cx);
+        assert_eq!(draft(cx).name.value(), name);
+        focus_prompt(cx);
+        cx.update(|window, cx| window.dispatch_action(EditCommand::Redo.action(), cx));
+        settle(cx);
+        assert_eq!(draft(cx).prompt, expected);
+    }
+}
+
+/// A recent setup supplies its own wrapper even on the same agent. Prompts never come from history
+/// (R-WZ9QD), so a prompt pasted before the pick remains editable.
+#[gpui::test]
+fn a_recent_setup_reloads_only_the_prefix(cx: &mut TestAppContext) {
+    use super::recents_view_tests::{chosen, history, launched, new_in_tmp};
+    let mut selection = chosen(LaunchHarness::Codex, None, None, None);
+    selection.wrapper_prefix = Some(vec!["go\u{200b}".into()]);
+    let (_helm, cx) = new_in_tmp(cx, &history(vec![launched("/tmp", &selection)]));
+    click_in_body(cx, "launcher-harness-Codex");
+    click_in_body(cx, "launcher-more-options");
+    paste_hidden_pair(cx);
+    assert!(recent_name(cx, 0).is_some());
+    click_recent(cx, 0);
+    assert_hidden_pair(cx, false, true);
 }
 
 /// Commands and resume commands use editable spellings. Keep the characters across edits because the spelling's
@@ -6037,4 +6202,128 @@ fn a_long_launch_failure_can_be_read_from_the_keyboard(cx: &mut TestAppContext) 
     assert_eq!(shown(cx), (false, true), "End shows the end");
     keys(cx, "home");
     assert_eq!(shown(cx), (true, false), "Home shows the beginning");
+}
+
+/// Every one of these fields used to risk losing its edit history when the launcher wrote the escaped
+/// spelling back into the input. Replace a selection after typing, undo both edits, then redo them and
+/// check what would actually reach the host. Only the conversation selector rejects the hidden character.
+#[gpui::test]
+fn a_spelled_paste_is_one_edit_in_each_launcher_field(cx: &mut TestAppContext) {
+    struct Case {
+        id: &'static str,
+        field: fn(&Launcher) -> &TextInputState,
+        sent: &'static str,
+    }
+    for Case { id, field, sent } in [
+        Case {
+            id: "launcher-command",
+            field: |l| &l.command,
+            sent: "/command/command",
+        },
+        Case {
+            id: "launcher-resume-command",
+            field: |l| &l.resume,
+            sent: "/command/resume",
+        },
+        Case {
+            id: "launcher-flags",
+            field: |l| &l.flags,
+            sent: "/launch/permission_flags/0",
+        },
+        Case {
+            id: "launcher-folder",
+            field: |l| &l.folder,
+            sent: "/cwd",
+        },
+        Case {
+            id: "launcher-name",
+            field: |l| &l.name,
+            sent: "/title",
+        },
+        Case {
+            id: "launcher-conversation",
+            field: |l| &l.conversation,
+            sent: "",
+        },
+        Case {
+            id: "launcher-prompt",
+            field: |l| &l.prompt,
+            sent: "/prompt",
+        },
+        Case {
+            id: "launcher-wrapper",
+            field: |l| &l.wrapper,
+            sent: "/launch/wrapper_prefix/0",
+        },
+    ] {
+        let mut app = cx.new_app();
+        let mut start = LaunchDraft::new(Some(1), "/src".into(), None);
+        if sent.starts_with("/command/") {
+            start.choose_tab(Tab::Command);
+            start.choose_command_agent(Some(LaunchHarness::Codex));
+            start.choose_command_yolo(false);
+            start.edit_command("run {farhelm_args} a".into());
+            start.choose_command_resume(true);
+            start.edit_command_resume("run {conversation} {farhelm_args} a".into());
+        } else {
+            start.choose_harness(LaunchHarness::Codex, None, None);
+            if id == "launcher-flags" {
+                start.agent.permissions = Some(LaunchPermission::Custom);
+                start.agent.permission_flags = "--flag".into();
+            }
+        }
+        let (mut helm, cx) = launcher_on(&mut app, start);
+        if matches!(id, "launcher-wrapper" | "launcher-conversation") {
+            click_in_body(cx, "launcher-more-options");
+        }
+        click_in_body(cx, id);
+        let shown = |cx: &mut VisualTestContext| {
+            read(cx, |l, window, cx| {
+                let input = field(l);
+                assert!(input.focus_handle(cx).is_focused(window), "{id}");
+                input.text(cx).to_string()
+            })
+        };
+        let before = shown(cx);
+        keys(cx, "end");
+        cx.simulate_input("ax");
+        settle(cx);
+        keys(cx, "shift-left");
+        let typed = format!("{before}ax");
+        assert_eq!(shown(cx), typed, "{id}");
+        assert_eq!(
+            read(cx, |l, _, cx| field(l).selected_range(cx)),
+            typed.len() - 1..typed.len(),
+            "{id}"
+        );
+
+        paste(cx, "\u{200b}");
+        let after = format!("{before}a<U+200B>");
+        assert_eq!(shown(cx), after, "{id}");
+        for (action, expected) in [
+            (EditCommand::Undo, &typed),
+            (EditCommand::Undo, &before),
+            (EditCommand::Redo, &typed),
+            (EditCommand::Redo, &after),
+        ] {
+            cx.update(|window, cx| window.dispatch_action(action.action(), cx));
+            settle(cx);
+            assert_eq!(shown(cx), *expected, "{id}");
+        }
+        let raw = format!("{before}a\u{200b}");
+        if id == "launcher-conversation" {
+            assert_eq!(draft(cx).conversation, raw);
+            keys(cx, "enter");
+            assert!(shown_refusal(cx).unwrap().contains("printable ASCII"));
+            assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        } else {
+            let request = super::launch_tests::press(&mut helm, cx, "/api/sessions");
+            let body = request.body.unwrap();
+            assert_eq!(
+                body.pointer(sent).and_then(|v| v.as_str()),
+                Some(raw.as_str()),
+                "{id}: {body}"
+            );
+        }
+    }
 }

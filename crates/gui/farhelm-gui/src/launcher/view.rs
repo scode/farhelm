@@ -72,7 +72,7 @@ use gpui::{
 use super::custom_registration::{CustomRegistration, deleted_outcome, deleted_refusal};
 use super::draft::{
     Catalog, FOLDER_INSTALLATION_MOVED, Field, FolderDefault, Install, LaunchDraft, Mode, Tab,
-    harness_label, remembered_permission,
+    TextOrigin, harness_label, remembered_permission,
 };
 use super::launch::{self, RegistrationFailure, Request, YoloTarget};
 use super::read_model_catalog;
@@ -807,8 +807,7 @@ pub(crate) struct Launcher {
     /// The model and effort of a registered integration are literal flags with no model catalog.
     custom_model: TextInputState,
     custom_effort: TextInputState,
-    /// Restart with's stored command fields and the prompt as last edited, which decide whether those fields' unsafe
-    /// spellings are read-only.
+    /// Restart with's stored commands, locked until cleared independently of the draft's text edits.
     opened: shown_text::Opened,
     /// The model field's list and what the user is doing in it.
     model_field: model_field::ModelField,
@@ -942,10 +941,9 @@ impl Launcher {
             state
         };
         let opened = shown_text::Opened::of(&draft);
-        let present = |which: Input| which.present(&draft, &opened);
-        let folder = field(&present(Input::Folder).text, window, cx);
-        let name = field(&present(Input::Name).text, window, cx);
-        let conversation = field(&present(Input::Conversation).text, window, cx);
+        let folder = TextInputState::new(window, cx);
+        let name = TextInputState::new(window, cx);
+        let conversation = TextInputState::new(window, cx);
         // The mode never changes while the launcher is open, so neither does this placeholder.
         conversation.set_placeholder(
             if draft.requires_conversation() {
@@ -956,8 +954,6 @@ impl Launcher {
             window,
             cx,
         );
-        // A value holding invisible characters starts spelled out, and read-only where the old field was (`shown_text`);
-        // `sync_fields` keeps it so as the draft changes.
         let wrapper = TextInputState::new(window, cx);
         wrapper.set_placeholder("with-endpoint --profile work --", window, cx);
         let prompt = TextInputState::new_growing(PROMPT_ROWS, window, cx);
@@ -965,16 +961,6 @@ impl Launcher {
         let flags = TextInputState::new(window, cx);
         let command = TextInputState::new(window, cx);
         let resume = TextInputState::new(window, cx);
-        for (state, shown) in [
-            (&wrapper, present(Input::Wrapper)),
-            (&prompt, present(Input::Prompt)),
-            (&flags, present(Input::Flags)),
-            (&command, present(Input::Command)),
-            (&resume, present(Input::Resume)),
-        ] {
-            state.set_text(shown.text, window, cx);
-            state.set_read_only(shown.read_only, cx);
-        }
         // The model field is not a plain text edit: what is typed filters its list, and Enter, focus and blur drive it
         // (`model_field`), so it has its own subscriptions.
         let model_input = field(&model_field::model_display(&draft), window, cx);
@@ -1070,6 +1056,8 @@ impl Launcher {
         ]
         .into_iter()
         .map(|(state, which)| {
+            // Install the raw baseline even for an empty field, before the first paste can arrive.
+            which.present(&draft, &opened).sync(state, window, cx);
             let input = state.clone();
             state.subscribe(window, cx, move |launcher: &mut Self, event, window, cx| {
                 match event {
@@ -1077,10 +1065,8 @@ impl Launcher {
                         if matches!(which, Input::Folder) {
                             launcher.folder_typed(window, cx);
                         }
-                        launcher.edited(which, input.text(cx).to_string(), cx);
-                        // Respell before syncing the draft back to the fields. Replacing the whole field to show
-                        // a hidden character would lose the caret just as the user is typing beside it.
-                        which.respell(&input, &launcher.draft, &launcher.opened, window, cx);
+                        let (raw, edited) = input.spelled_edit(window, cx);
+                        launcher.edited(which, raw, edited, cx);
                         launcher.sync_fields(window, cx);
                     }
                     // R-9RDJC: "A held Enter never launches". A single-line field reports Submitted on every
@@ -1240,22 +1226,51 @@ impl Launcher {
         }
     }
 
-    /// The user changed field `which` to `text`. Keep the draft in step with the value the editor shows.
-    fn edited(&mut self, which: Input, text: String, cx: &mut Context<Self>) {
-        let text = which.edited_text(text, &self.draft, &self.opened);
+    /// Draft setters also serve picks, Clear and template replay, so they treat the value as loaded. Only
+    /// the input owns a continuing edit, including Undo back to the untouched value with Redo still available.
+    fn edited(&mut self, which: Input, text: String, edited: bool, cx: &mut Context<Self>) {
+        let origin = if edited {
+            TextOrigin::Edited
+        } else {
+            TextOrigin::Undone
+        };
         match which {
-            Input::Folder => self.draft.edit_folder(text),
-            Input::Name => self.draft.edit_name(text),
-            Input::Conversation => self.draft.edit_conversation(text),
-            Input::Wrapper => self.draft.edit_wrapper(text),
-            Input::Prompt => {
-                self.opened.prompt = Some(text.clone());
-                self.draft.edit_prompt(text);
+            Input::Folder => {
+                self.draft.edit_folder(text);
+                self.draft.origins.folder = origin;
             }
-            Input::Flags => self.draft.edit_permission_flags(text),
-            Input::Command => self.draft.edit_command(text),
-            Input::Resume => self.draft.edit_command_resume(text),
+            Input::Name => {
+                self.draft.edit_name(text);
+                self.draft.origins.name = origin;
+            }
+            Input::Conversation => {
+                self.draft.edit_conversation(text);
+                self.draft.origins.conversation = origin;
+            }
+            Input::Wrapper => {
+                self.draft.edit_wrapper(text);
+                self.draft.origins.wrapper = origin;
+            }
+            Input::Prompt => {
+                self.draft.edit_prompt(text);
+                self.draft.origins.prompt = origin;
+            }
+            Input::Flags => {
+                self.draft.edit_permission_flags(text);
+                self.draft.origins.flags = origin;
+            }
+            Input::Command => {
+                self.draft.edit_command(text);
+                self.draft.origins.command = origin;
+            }
+            Input::Resume => {
+                self.draft.edit_command_resume(text);
+                self.draft.origins.resume = origin;
+            }
         }
+        // Replacing a selection with the same text is still an edit (R-4VP47). Only a repeated
+        // choice can use the snapshot in changed to keep a waiting template.
+        self.draft_at_pick = None;
         self.changed(cx);
     }
 
@@ -1272,7 +1287,7 @@ impl Launcher {
         if self
             .yolo_setting_result
             .as_ref()
-            .is_some_and(|(draft, _)| **draft != self.draft)
+            .is_some_and(|(draft, _)| !draft.same_choices(&self.draft))
         {
             self.yolo_setting_result = None;
         }
@@ -1282,7 +1297,11 @@ impl Launcher {
         self.cancel_changed_press();
         self.retire_hook_answer(cx);
         self.hook_setup_saved = None;
-        if self.draft_at_pick.as_deref() != Some(&self.draft) {
+        let repeated = self
+            .draft_at_pick
+            .as_deref()
+            .is_some_and(|draft| draft.same_choices(&self.draft));
+        if !repeated {
             self.drop_waiting_templates(cx);
         }
         // A quick launch's banner or refusal speaks of the draft as it opened, a shortcut's refusal of the press before.
@@ -1544,10 +1563,8 @@ impl Launcher {
     }
 
     /// Put the text fields the draft can change on its own back in step with it (after Reset choices, or a template
-    /// batch, which can set the name, the command and its resume command too). A field already showing the draft's
-    /// value is left alone, so its caret and selection stay where they were. Edits also resync fields whose spelling
-    /// can change, for example when a paste locks the wrapper prefix. The edited field itself was respelled first, with
-    /// its caret kept (`shown_text`'s `respell`), so it is already in step here.
+    /// batch, which can set the name, the command and its resume command too). A pasted prefix and a loaded
+    /// one can look identical while only the latter is locked. Compare the raw text and edit state too.
     ///
     /// Model text that is not applied yet is the user's, not the draft's, so it stays unless the draft's agent type no
     /// longer has that field.
@@ -1555,30 +1572,26 @@ impl Launcher {
         self.drop_hidden_model(window, cx);
         self.prompt
             .set_placeholder(prompt_placeholder(self.draft.agent.harness), window, cx);
-        let present = |which: Input| which.present(&self.draft, &self.opened);
-        for (state, shown) in [
-            (&self.wrapper, present(Input::Wrapper)),
-            (&self.prompt, present(Input::Prompt)),
-            (&self.flags, present(Input::Flags)),
-            (&self.command, present(Input::Command)),
-            (&self.resume, present(Input::Resume)),
+        for (state, which) in [
+            (&self.folder, Input::Folder),
+            (&self.name, Input::Name),
+            (&self.conversation, Input::Conversation),
+            (&self.wrapper, Input::Wrapper),
+            (&self.prompt, Input::Prompt),
+            (&self.flags, Input::Flags),
+            (&self.command, Input::Command),
+            (&self.resume, Input::Resume),
         ] {
-            state.set_read_only(shown.read_only, cx);
-            if state.text(cx).as_ref() != shown.text {
-                state.set_text(shown.text, window, cx);
-            }
+            which
+                .present(&self.draft, &self.opened)
+                .sync(state, window, cx);
         }
         let pairs = [
-            (&self.conversation, present(Input::Conversation).text),
-            (&self.folder, present(Input::Folder).text),
             (
                 &self.custom_model,
                 self.draft.agent.model.clone().unwrap_or_default(),
             ),
             (&self.custom_effort, self.draft.agent.custom_effort.clone()),
-            // While a managed checkout is chosen the field shows the name the checkout gets, which ignores an untouched
-            // copied title.
-            (&self.name, present(Input::Name).text),
             (
                 &self.checkout.repository,
                 self.draft
@@ -2251,7 +2264,7 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Clear initial prompt: the prompt emptied, as the user could by selecting it all and deleting.
+    /// Clear initial prompt starts a fresh input. A later template load gets its own lock check (R-C4JRZ).
     fn clear_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft.edit_prompt(String::new());
         self.sync_fields(window, cx);

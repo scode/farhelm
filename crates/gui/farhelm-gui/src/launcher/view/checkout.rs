@@ -198,8 +198,9 @@ pub(super) struct CheckoutState {
     focus_after_setup: Option<(HostKey, Mark)>,
     /// The inline setup field, made the first time it shows and kept while the launcher lives, with its subscription.
     setup: Option<(Entity<CheckoutField>, Subscription)>,
-    /// The guarded answer's launch, waiting for the preview: the mark of that answer, or of the last press of Launch
-    /// since, which the launch's moved-on check counts from ([`Launcher::submit_or_wait_for_preview`]).
+    /// What waits for the preview, a launch or the YOLO question's "don't ask again" check ([`Continuation`]): the mark
+    /// of the answer that started it, or of the last press of Launch since, which the launch's moved-on check counts from
+    /// ([`Launcher::submit_or_wait_for_preview`]).
     armed: Option<Armed>,
     /// The preview whose "taken" answer last moved a numbered name on to its next candidate (the taken-name rule, and
     /// nothing else), so a hidden quick launch waiting for that preview can follow its own name's numbering rather than
@@ -407,10 +408,9 @@ impl Launcher {
         // The name field follows a name the draft changed on its own: a numbered default moving on, or the copied title
         // ignored or shown again as the destination changes. Typing changes the draft to the field's text, so this
         // never fights the user.
-        let shown = super::Input::Name.present(&self.draft, &self.opened).text;
-        if self.name.text(cx).as_ref() != shown {
-            self.name.set_text(shown, window, cx);
-        }
+        super::Input::Name
+            .present(&self.draft, &self.opened)
+            .sync(&self.name, window, cx);
     }
 
     /// Ask for the preview as soon as what it answers for changes (one at a time; the module docs). Part of following
@@ -653,7 +653,7 @@ impl Launcher {
             .checkout
             .armed
             .as_ref()
-            .is_some_and(|armed| *armed.draft != self.draft)
+            .is_some_and(|armed| !armed.draft.same_choices(&self.draft))
         {
             self.cancel_checkout_launch(cx);
         }

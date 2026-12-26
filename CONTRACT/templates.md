@@ -14,9 +14,10 @@ template commands are in the agent CLI parts.
 
 **What a template is**
 
-- R-VBXRE: Applying a template is the same as making its edits by hand, except for how YOLO answers combine (R-GGHZ4)
-  and the exclusion of remembered choices in direct launches (R-CM2KA). It sets only its own fields, the result stays
-  editable, and templates can be applied in sequence.
+- R-VBXRE: Applying a template has the effects of the corresponding hand edits except that YOLO answers combine under
+  R-GGHZ4, direct launches ignore remembered choices (R-CM2KA) and supplied text counts as loaded (R-YQCPT, R-C4JRZ). It
+  sets only its own fields, the result stays editable subject to the loaded-value protections, and templates can be
+  applied in sequence.
 - R-BHA7C: A session records the launch that resulted, never which templates produced it, so editing or deleting a
   template cannot affect any session.
 - R-CYBYP: Launch templates belong to the helm in one catalog for every managed host; a command a template carries must
@@ -31,9 +32,9 @@ template commands are in the agent CLI parts.
 **Applying a template**
 
 - R-5D77E: `tl:name` in launcher search offers templates by name; accepting one applies it.
-- R-DSP39: Applying a template sets the launch kind first, the agent type second, then every other field. Each edit
-  works as it would by hand, with the YOLO rule in R-GGHZ4 and no loading of remembered choices during direct launches
-  (R-CM2KA).
+- R-DSP39: Applying a template sets the launch kind first, the agent type second, then every other field. Each edit has
+  the effects of a hand edit except for YOLO answers (R-GGHZ4), loaded text (R-YQCPT, R-C4JRZ) and the exclusion of
+  remembered choices during direct launches (R-CM2KA).
 - R-RP52A: A template may set any launcher field (list in detail).
 - R-YT3JS: A template session name is a base name by default: in a managed checkout it is numbered -2..-50 when taken;
   fixed names never number (detail).
@@ -81,9 +82,10 @@ template commands are in the agent CLI parts.
   destination and session name.
 - R-2AMC4: In the editor, choices follow the agent type when set. Other fields need no agent type. The model takes any
   ID without whitespace, except a current catalog model only other agents offer (custom agents follow R-HBESS).
-- R-FFS9P: The editor's initial prompt is a growing multiline box when supported or unset; invisible formatting in
-  editor text fields renders escaped, read-only in a value the user has not edited and editable in one they have, while
-  keeping its raw value across saves unless a save check trims or refuses it (exceptions in detail).
+- R-FFS9P: The editor's initial prompt is a growing multiline box when supported or unset. Invisible formatting in
+  editor text fields other than a custom agent's effort renders escaped, read-only in a value the user has not edited
+  and editable in one they have, while keeping its raw value across saves unless a save check trims or refuses it
+  (exceptions in detail).
 - R-BKGDB: Incompatible template fields stay visible and prevent saving until corrected or removed.
 - R-1RSBF: Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus after saving.
 - R-ZMCGP: A save the helm refuses is reported and the editor keeps the draft, never treating it as saved and never
@@ -134,8 +136,9 @@ template commands are in the agent CLI parts.
 ### R-VBXRE: A template is hand edits
 
 A launch template is a named, partial set of launcher edits. Applying one is the same as making its edits by hand in the
-launcher, with two exceptions. Its YOLO answer combines with the current one as R-GGHZ4 says. A direct template launch
-ignores remembered choices throughout application (R-CM2KA).
+launcher, with three exceptions. Its YOLO answer combines with the current one as R-GGHZ4 says. A direct template launch
+ignores remembered choices throughout application (R-CM2KA). Text the template supplies counts as newly loaded, so it
+keeps literal codes as text and can be read-only until cleared (R-YQCPT, R-C4JRZ).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::templates_stack_with_the_later_winning_where_they_overlap,
@@ -191,9 +194,11 @@ enforced_by: test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::a_leading_
 
 A template can switch the launch kind, and choosing an agent type clears choices incompatible with it exactly as picking
 that agent type by hand does. Its agent-launch fields and command-launch fields apply to the launch kind that is active
-once the template's own launch kind, if any, has been applied.
+once the template's own launch kind, if any, has been applied. A supplied prompt or wrapper prefix is a newly loaded
+value even when it matches the draft.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::the_launch_kind_applies_before_the_agent_type,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::identical_template_text_locks_only_the_values_the_template_replaces,
 test:crates/farhelm-proto/src/launcher.rs::a_template_applies_kind_then_agent_type_then_the_rest,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::command_templates_combine_yolo_in_a_batch_across_picks_and_over_hand_edits
 
@@ -267,6 +272,7 @@ test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_waiting_template_
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_model_typed_before_a_waiting_pick_keeps_the_template,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_second_pick_that_settles_the_model_keeps_the_first,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::enter_on_the_choice_already_made_keeps_a_waiting_template,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::taking_the_typed_name_again_keeps_a_waiting_template,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_folder_filled_in_during_the_wait_keeps_a_waiting_template,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::launch_without_says_that_a_template_still_waits,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::save_as_template_waits_for_a_picked_template,
@@ -481,6 +487,10 @@ test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::single_line_fields_sh
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_hidden_selector_is_shown_escaped_and_saved_raw,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_emoji_with_its_own_selector_stays_editable,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::model_folder_and_session_name_save_the_redone_paste,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::both_commands_save_the_redone_paste,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::repository_still_refuses_a_redone_hidden_character,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::undo_keeps_a_stored_empty_model_and_wrapper_word_boundaries,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_open_quote_shows_its_hidden_character_and_saves_raw_once_closed,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_refused_hidden_character_in_a_session_name_can_be_deleted,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_picked_suggestion_with_a_hidden_character_is_locked_after_typing,

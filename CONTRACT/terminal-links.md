@@ -34,10 +34,12 @@ remote-localhost tunnel hint and Cmd-click tunnels are the open-url-and-tunnels 
 - R-4YZ96: Farhelm stays responsive during clipboard operations other than a paste the user starts on macOS.
 - R-5W6NH: On Wayland, keys typed during a paste fetch—Enter to submit included—may arrive before the pasted text, and a
   text-field paste is dropped if the field is edited, its cursor moved, submitted into read-only or closed state, or
-  left first; of two text-field pastes still on their way only one lands, and it may be the earlier (accepted). A form's
-  growing text box takes pasted Windows line endings as plain line breaks, except in a form that an agent asks the user
-  to fill in (detail). Text pasted into a directly integrated agent's message box that has not arrived when its session
-  closes is dropped too, and the app says so.
+  left first. Of two text-field pastes still on their way only one lands, and it may be the earlier (accepted). A
+  one-line field drops a copied value's trailing line ending, except that an external Wayland paste leaves a space.
+  Fields whose validation needs the line break keep it (detail). A form's growing text box takes pasted Windows line
+  endings and lone carriage returns as plain line breaks, except in agent-requested forms and for external Wayland
+  pastes into a box already containing a carriage return. Text pasted into a directly integrated agent's message box
+  that has not arrived when its session closes is dropped too, and the app says so.
 
 **The drag-copy notice**
 
@@ -221,6 +223,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_read_still_waiting_in_t
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_note_about_a_late_paste_stands_beside_an_attachment_refusal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_note_about_a_late_paste_goes_when_the_editor_is_back,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_growing_box_takes_pasted_carriage_returns_as_line_breaks,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_one_line_field_leaves_out_the_line_end_a_value_was_copied_with,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::carriage_returns_from_another_programs_clipboard_become_line_breaks_too,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::undo_brings_a_stored_carriage_return_back,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::the_field_that_keeps_line_breaks_keeps_carriage_returns,
