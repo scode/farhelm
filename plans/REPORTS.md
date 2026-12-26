@@ -101,3 +101,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`uninstall-local-loss`](reports/uninstall-local-loss.report.md) landed 2026-12-26 in #6904: Explain which sessions disappear on uninstall.
 - [`voice-send`](reports/voice-send.report.md) landed 2026-12-26 in #6905: Wait for Send when recording times out.
 - [`claude-endpoint`](reports/claude-endpoint.report.md) landed 2026-12-26 in #6907: Use the Claude Code connection you chose.
+- [`expired-signin`](reports/expired-signin.report.md) landed 2026-12-26 in #6916: Keep password typing away from the terminal.
