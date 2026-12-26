@@ -1,4 +1,4 @@
-// Modified for Farhelm: counts the lines scrolled into history and the times
+// Modified for Farhelm: budgets logical history, counts scrolls and the times
 // history was erased (`Grid::lines_scrolled_into_history`,
 // `Grid::history_clears`). See vendor/README.md in the Farhelm repository.
 
@@ -22,6 +22,65 @@ mod tests;
 
 pub use self::row::Row;
 use self::storage::Storage;
+
+/// Farhelm patch: price a logical line once even when it wraps across thousands of rows.
+/// Only the two ends change on a scroll. Reflow already visits the whole grid, so rebuild
+/// the lengths there instead of keeping a second, unwrapped copy of the cells.
+#[derive(Clone, Debug, Default)]
+struct HistoryBudget {
+    limit: usize,
+    minimum: usize,
+    used: usize,
+    /// (cells, rows). A blank final row contributes no cells but still ends a wrap.
+    lengths: std::collections::VecDeque<(usize, usize)>,
+    continuing: bool,
+    evicted: bool,
+}
+
+impl HistoryBudget {
+    /// A wrapped row contributes its spaces too, except the unused cell before a wide glyph.
+    /// Hard lines pay for their content, not the blank cells used to draw them at this width.
+    fn measure<T: GridCell>(row: &Row<T>) -> (usize, bool) {
+        let flags = row.last().map(|cell| *cell.flags()).unwrap_or_else(Flags::empty);
+        if flags.contains(Flags::WRAPLINE) {
+            let padding = usize::from(row.len() > 1 && flags.contains(Flags::LEADING_WIDE_CHAR_SPACER));
+            (row.len() - padding, true)
+        } else {
+            (row[..].iter().rposition(|cell| !cell.is_empty()).map_or(0, |i| i + 1), false)
+        }
+    }
+
+    /// The minimum charges blank lines and bounds the number of independent allocations.
+    fn push<T: GridCell>(&mut self, row: &Row<T>) {
+        let (width, wraps) = Self::measure(row);
+        let (previous, rows) = if self.continuing {
+            let entry = self.lengths.pop_back().unwrap();
+            self.used -= entry.0.max(self.minimum);
+            entry
+        } else {
+            (0, 0)
+        };
+        let cells = previous + width;
+        self.lengths.push_back((cells, rows + 1));
+        self.used += cells.max(self.minimum);
+        self.continuing = wraps;
+    }
+
+    /// Remove only as much of a long, possibly still growing line as necessary. Dropping
+    /// the whole line could empty a terminal whose program never prints a newline.
+    fn remove<T: GridCell>(&mut self, row: &Row<T>) {
+        let (width, _) = Self::measure(row);
+        let (cells, rows) = self.lengths.pop_front().unwrap();
+        self.used -= cells.max(self.minimum);
+        if rows > 1 {
+            self.lengths.push_front((cells - width, rows - 1));
+            self.used += (cells - width).max(self.minimum);
+        } else if self.lengths.is_empty() {
+            self.continuing = false;
+        }
+        self.evicted = true;
+    }
+}
 
 pub trait GridCell: Sized {
     /// Check if the cell contains any content.
@@ -153,6 +212,16 @@ pub struct Grid<T> {
     /// out of `PartialEq` for the same reasons as the field above.
     #[cfg_attr(feature = "serde", serde(skip))]
     history_clears: u64,
+
+    /// Farhelm patch: an opt-in retention policy. Neither this cache nor the embedding
+    /// application's chosen limit is part of the upstream serialized grid.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    budget: Option<HistoryBudget>,
+
+    /// Farhelm patch: save space while painting a checkpoint under its literal row
+    /// cap. Pricing the rows has to wait until cell fixups restore their wrap flags.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    compact_replay: bool,
 }
 
 impl<T: GridCell + Default + PartialEq> Grid<T> {
@@ -168,6 +237,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             // Farhelm patch: the history counters start at zero.
             lines_scrolled_into_history: 0,
             history_clears: 0,
+            budget: None,
+            compact_replay: false,
         }
     }
 
@@ -182,7 +253,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     ///
     /// Every line `scroll_up` moves into history counts, whatever moved it:
     /// output scrolling a region that starts at the top of the screen, `CSI S`,
-    /// clearing a screen with content, and the scrolling a resize does. A grid
+    /// clearing a screen with content, and, only in row-limited mode, a resize. A grid
     /// without history (the alternate screen) never counts. The count does NOT
     /// reflect lines dropped from the far end once history is full, history
     /// erased by `CSI 3 J` or `clear_history`, lines a taller resize pulls back
@@ -201,6 +272,59 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     /// earlier are gone.
     pub fn history_clears(&self) -> u64 {
         self.history_clears
+    }
+
+    /// Farhelm patch: compact rows during checkpoint replay. Callers must grow a
+    /// short row before applying a cell fixup, then install the content budget.
+    pub fn begin_compact_replay(&mut self) {
+        self.compact_replay = true;
+    }
+
+    /// Farhelm patch: opt into a content limit instead of a fixed number of display rows.
+    /// A restored old grid needs an immediate cut. A new checkpoint can contain extra rows
+    /// moved out of the viewport by resizing, which stay until output next scrolls.
+    pub fn set_history_budget(&mut self, limit: usize, minimum: usize, surplus: usize, evicted: bool) {
+        assert!(minimum > 0 && limit >= minimum);
+        self.compact_replay = false;
+        self.max_scroll_limit = i32::MAX as usize;
+        let budget = HistoryBudget { limit, minimum, evicted, ..Default::default() };
+        self.account_history(budget, self.history_size(), limit.saturating_add(surplus));
+    }
+
+    /// Farhelm patch: history may be compact and already sent to the viewer.
+    /// Editing the first screen row can't change its predecessor's padding.
+    pub(crate) fn can_edit_above(&self, line: Line) -> bool {
+        // During legacy paint a short row ends in default blanks, so there is no
+        // leading wide-character spacer to remove at the right margin.
+        line > Line(0)
+            || (self.budget.is_none()
+                && line != self.topmost_line()
+                && self.raw[line - 1i32].len() == self.columns)
+    }
+
+    /// Farhelm patch: whether the content limit has displaced output since the last erase.
+    pub fn history_evicted(&self) -> bool {
+        self.budget.as_ref().is_some_and(|budget| budget.evicted)
+    }
+
+    /// Bill the newest rows after rotation, so the same path handles a restored grid and
+    /// partial scroll regions. Shrink once even when one scroll discards many narrow rows.
+    fn account_history(&mut self, mut budget: HistoryBudget, added: usize, ceiling: usize) {
+        for i in (1..=added).rev() {
+            let row = &mut self.raw[Line(-(i as i32))];
+            budget.push(row);
+            row.compact();
+        }
+        if budget.used > ceiling {
+            let held = self.history_size();
+            let mut keep = held;
+            while budget.used > ceiling {
+                budget.remove(&self.raw[Line(-(keep as i32))]);
+                keep -= 1;
+            }
+            self.decrease_scroll_limit(held - keep);
+        }
+        self.budget = Some(budget);
     }
 
     /// Update the size of the scrollback history.
@@ -351,6 +475,15 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             for i in (region.end.0..screen_lines).rev().map(Line::from) {
                 self.raw.swap(i, i - positions);
             }
+            // Farhelm patch: account for actual output only. Resize takes the budget out.
+            if let Some(budget) = self.budget.take() {
+                let limit = budget.limit;
+                self.account_history(budget, positions, limit);
+            } else if self.compact_replay {
+                for i in 1..=positions.min(self.history_size()) {
+                    self.raw[Line(-(i as i32))].compact();
+                }
+            }
         } else {
             // Rotate lines without moving anything into history.
             for i in (region.start.0..region.end.0 - positions as i32).map(Line::from) {
@@ -360,6 +493,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Ensure all new lines are fully cleared.
         for i in (region.end.0 - positions as i32..region.end.0).map(Line::from) {
+            // Farhelm patch: a recycled slot may still hold compact history.
+            self.raw[i].grow(self.columns);
             self.raw[i].reset(&self.cursor.template);
         }
     }
@@ -441,6 +576,12 @@ impl<T> Grid<T> {
     pub fn clear_history(&mut self) {
         // Farhelm patch: see `history_clears`.
         self.history_clears += 1;
+        if let Some(budget) = &mut self.budget {
+            budget.lengths.clear();
+            budget.used = 0;
+            budget.continuing = false;
+            budget.evicted = false;
+        }
 
         // Explicitly purge all lines from history.
         self.raw.shrink_lines(self.history_size());

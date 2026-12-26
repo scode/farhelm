@@ -124,11 +124,15 @@ fn exercise(emulator: &mut Emulator, r: &mut Rng) {
     }
 }
 
-/// The golden blobs, as bytes.
+/// Include both policies. A mutation can leave valid stream bytes with
+/// a different history length, which the two policies handle differently.
 fn goldens() -> Vec<Vec<u8>> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/snapshots/v1");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/snapshots");
     let mut blobs = Vec::new();
-    for entry in std::fs::read_dir(dir).expect("the fixture directory") {
+    for entry in ["v1", "v2"]
+        .into_iter()
+        .flat_map(|version| std::fs::read_dir(dir.join(version)).expect("the fixture directory"))
+    {
         let path = entry.expect("an entry").path();
         if path.extension().is_some_and(|extension| extension == "hex") {
             let text = std::fs::read_to_string(&path).expect("a hex fixture");

@@ -1,1 +1,1 @@
-{ "t": "hello", "cols": 1000, "rows": 1, "history_cap": 100000 }
+{ "t": "hello", "cols": 1000, "rows": 1, "history_cap": 4000000 }

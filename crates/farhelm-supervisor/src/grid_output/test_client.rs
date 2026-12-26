@@ -104,18 +104,25 @@ impl TestClient {
                 self.cursor = Some(*cursor);
             }
             GridOutput::History {
+                oldest,
                 first,
                 cols,
                 rows,
                 links,
             } => {
                 self.history_next = Some(first + rows.len() as u64);
+                while self.history.front().is_some_and(|line| line.0 < *oldest) {
+                    self.history.pop_front();
+                }
+                let limit = self
+                    .history_cap
+                    .min(farhelm_proto::grid::history_row_limit(*cols));
                 for (at, row) in rows.iter().enumerate() {
                     self.history
                         .push_back((first + at as u64, *cols, resolve(row, links)));
-                    if self.history.len() > self.history_cap {
-                        self.history.pop_front();
-                    }
+                }
+                while self.history.len() > limit {
+                    self.history.pop_front();
                 }
             }
             GridOutput::HistoryReset => {

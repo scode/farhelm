@@ -6,5 +6,6 @@
   "default_fg": 33554431,
   "default_bg": 19409972,
   "history_trimmed": true,
+  "history_limited": true,
   "exit": { "code": 1 }
 }

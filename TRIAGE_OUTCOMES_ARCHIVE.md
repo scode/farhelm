@@ -84492,3 +84492,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   nor the terminating key may reach the previous session.
 - Execution: `unrvypppylyxwmpstvkouxuosyonppux`, `plan/busy-template-keys/01-outcome`,
   [#6924](https://github.com/scode/farhelm/pull/6924/changes).
+
+## narrowing-window-deletes-old-history.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed in code. Wrapping the same text into more rows can exceed the 12,000-row terminal history limit.
+  Older output then disappears permanently even without new output. Hidden tabs can also be affected. No live
+  reproduction.
+- Decision: On 2026-12-26, “What should Farhelm keep when you resize a terminal?” settled two items. The maintainer
+  chose “Fix both resize problems — Limit stored content by size and preserve the final screen after a crash. Indicate
+  when new output exceeds the budget. Larger change.” Limit the size of stored content independently of how many display
+  rows it takes. Update R-KXZG3 and R-1Q9ZE.
+- Completion criteria: Narrowing, widening or changing font size alone must not evict history, including in hidden tabs.
+  Bound stored content by size. Indicate when new output displaces older content. Keep Restart behavior unchanged.
+- Execution: Resize preserves terminal history. Output and upgrades that exceed the content budget show a loss notice.
+  Change `xqmsnsvruuvuzkwmmusqouzpmpnrztvt`, bookmark `plan/resize-history/01-outcome`, [#6926](https://github.com/scode/farhelm/pull/6926/changes).

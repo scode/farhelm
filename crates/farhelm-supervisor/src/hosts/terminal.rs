@@ -330,15 +330,15 @@ use crate::terminal_process::TerminalProbe;
 
 // ---- Limits --------------------------------------------------------------------
 
-/// Lines of history each host terminal keeps by default.
+/// History allowance in ordinary 200-column lines, independent of the viewer's width.
 ///
 /// R-KXZG3 promises that a terminal keeps, and a viewer's replay covers, at
-/// least the screen plus 10,000 lines of scrollback; this keeps a margin
+/// least the screen plus 10,000 ordinary lines. This keeps a margin
 /// above that floor. The emulator's memory budget is measured at this size
 /// (the `farhelm-terminal-emulator` crate docs, "Memory budget"), so raising
 /// it raises every terminal's worst case. A Restart carries a terminal's
-/// history into its new host (`core::host_restart`), which keeps the same
-/// number of lines, so a restarted session loses none of it beyond what the
+/// history into its new host (`core::host_restart`), which has the same
+/// budget, so a restarted session loses none of it beyond what the
 /// seed's size bound leaves out (its oldest history, marked trimmed).
 pub const DEFAULT_SCROLLBACK_LINES: usize = 12_000;
 
@@ -727,7 +727,8 @@ pub struct HostStatus {
     /// Whether the terminal's history is missing lines: after a gap in the
     /// host's journal (for as long as this runtime runs; a snapshot cannot
     /// carry the mark, so a later runtime that restores one taken after the
-    /// gap no longer knows), or because a snapshot it was restored from had
+    /// gap no longer knows), because the content limit displaced older output,
+    /// or because a snapshot it was restored from had
     /// to leave out its oldest history (`Emulator::history_trimmed`, which
     /// ends once the loss no longer shows). For the viewer, which says so.
     pub history_trimmed: bool,
@@ -994,7 +995,7 @@ pub enum Adoption {
 /// What a runtime is made with.
 #[derive(Debug, Clone)]
 pub struct HostTerminalOptions {
-    /// Lines of history the emulator keeps.
+    /// Content budget in ordinary lines. Zero disables scrollback.
     pub scrollback_lines: usize,
     /// The connection's deadlines.
     pub deadlines: ClientDeadlines,
@@ -1310,7 +1311,7 @@ struct Inner {
     /// runtime connected again and resumed its stream on the new connection
     /// ([`HostTerminal::reconnects`]).
     reconnected: Arc<AtomicU64>,
-    /// Lines of history the emulator keeps, as made.
+    /// The emulator's history budget in ordinary lines, as made.
     scrollback_lines: usize,
     /// The terminal's budget for pastes waiting for the task, in bytes
     /// ([`MAX_PASTE`]): taken before a paste enters the task's channel,
@@ -1467,6 +1468,12 @@ impl EmulatorRef<'_> {
     /// which knows only the second.
     pub fn history_trimmed(&self) -> bool {
         self.held.history_trimmed()
+    }
+
+    /// Keep the recovery warning after a journal gap even when subsequent output
+    /// has filled the scrollback again.
+    pub fn history_limited(&self) -> bool {
+        !self.held.history_gap && Emulator::history_limited(self)
     }
 }
 
@@ -1908,7 +1915,7 @@ impl HostTerminal {
             Adoption::Recovered => Replay::until(info.delivered_end, adopted_end),
         };
         let checkpoints = Checkpoints::new(options.checkpoints, info.snapshot);
-        let emulator = Arc::new(StdMutex::new(Held::new(Emulator::new(
+        let emulator = Arc::new(StdMutex::new(Held::new(Emulator::with_content_budget(
             emulator_size(info.initial_size),
             options.scrollback_lines,
         ))));
@@ -2359,9 +2366,7 @@ impl HostTerminal {
         }
     }
 
-    /// Lines of history the emulator keeps at most, as the runtime was
-    /// made (`HostTerminalOptions::scrollback_lines`): what a viewer's
-    /// history is capped at.
+    /// The configured allowance in ordinary lines. Reflow can produce many more display rows.
     pub fn scrollback_lines(&self) -> usize {
         self.inner.scrollback_lines
     }
@@ -3634,9 +3639,11 @@ impl Runtime {
         }
         self.checkpoints.restored(blob.len());
         let scrollback = self.scrollback_lines;
-        let restored = tokio::task::spawn_blocking(move || Emulator::restore(&blob, scrollback))
-            .await
-            .map_err(|error| SnapshotError::Malformed(format!("the restore failed: {error}")))??;
+        let restored = tokio::task::spawn_blocking(move || {
+            Emulator::restore_with_content_budget(&blob, scrollback)
+        })
+        .await
+        .map_err(|error| SnapshotError::Malformed(format!("the restore failed: {error}")))??;
         if restored.screens_dropped || restored.width_table_changed.is_some() {
             // What the snapshot could not carry, the program draws again.
             self.redraw_wanted = true;

@@ -97,8 +97,10 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-RSRBF: Reconnecting replays the terminal so the session looks as if the client had stayed attached, apart from
   redraws caused by dimension changes; a directly integrated agent's surface instead replays its bounded transcript
   (R-VVYHG).
-- R-KXZG3: A host-side PTY terminal retains, and replay covers, at least the current screen plus 10,000 lines of
-  scrollback.
+- R-KXZG3: A host-side PTY terminal retains and replays its screen and a size-bounded history with room for at least
+  10,000 ordinary 200-column lines. Larger lines can leave room for fewer. Resizing or changing text size alone never
+  evicts history, even in hidden tabs. Indicate when new output displaces older content. Shell tabs keep the same
+  guarantee. Direct-agent transcripts retain their own bound (R-VVYHG).
 
 **The top row**
 
@@ -459,10 +461,12 @@ enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::reattach_replay
 
 ### R-KXZG3: The scrollback floor
 
-This is a floor: the host-side terminal may keep more. A directly integrated agent's transcript is not a terminal and
-has its own bound (R-VVYHG); its shell tabs are PTY terminals and keep this floor.
+Count a line across its soft wraps. Blank lines count too. Padding before a wide character that wraps to the next row
+does not. If shrinking the screen pushes more into history than fits, keep it until output scrolls again.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-terminal-emulator/tests/history.rs::reflow_keeps_the_ordinary_line_floor,
+test:crates/farhelm-terminal-emulator/tests/history.rs::hidden_primary_keeps_blank_lines_until_output_scrolls,
+test:crates/farhelm-terminal-emulator/tests/history.rs::a_single_long_line_retains_a_bounded_suffix, review
 
 ### R-81NFE: The top row
 

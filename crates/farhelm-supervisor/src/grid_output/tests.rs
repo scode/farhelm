@@ -74,6 +74,7 @@ fn started_client(cols: u16, rows: u16) -> TestClient {
                 default_fg: None,
                 default_bg: None,
                 history_trimmed: false,
+                history_limited: false,
                 exit: None,
             }),
         ],
@@ -723,7 +724,7 @@ fn hostile_text_packs_into_messages_a_client_accepts() {
     let history = HistoryCursor::new().read(&emulator, 0, usize::MAX);
     deliver(
         &mut client,
-        &history_messages(history.first, history.cols, &history.lines),
+        &history_messages(history.oldest, history.first, history.cols, &history.lines),
     );
     let update = SentScreen::after_hello(screen.cols, screen.rows)
         .update(&screen, 0)
@@ -791,7 +792,7 @@ fn scrolling_output_is_a_shift() {
     assert_eq!(pushed.lines.len(), 2, "premise: two lines scrolled");
     deliver(
         &mut client,
-        &history_messages(pushed.first, pushed.cols, &pushed.lines),
+        &history_messages(pushed.oldest, pushed.first, pushed.cols, &pushed.lines),
     );
     let update = sent.update(&screen(&emulator), 2).unwrap();
     let Some(GridOutput::Frame { shift, .. }) = update.last() else {
@@ -1034,11 +1035,18 @@ fn a_read_bounded_by_bytes_counts_links() {
             .map(|message| message.encode().expect("a message").len())
             .sum()
     };
-    let messages = history_messages(batch.first, batch.cols, &batch.lines);
+    let messages = history_messages(batch.oldest, batch.first, batch.cols, &batch.lines);
     let largest_row = batch
         .lines
         .iter()
-        .map(|row| encoded_len(&history_messages(0, batch.cols, std::slice::from_ref(row))))
+        .map(|row| {
+            encoded_len(&history_messages(
+                0,
+                0,
+                batch.cols,
+                std::slice::from_ref(row),
+            ))
+        })
         .max()
         .unwrap();
     let encoded = encoded_len(&messages);
@@ -1047,6 +1055,33 @@ fn a_read_bounded_by_bytes_counts_links() {
         "{encoded} bytes for a bound of {bound} ({} lines, largest row {largest_row})",
         batch.lines.len()
     );
+}
+
+/// Evicting lines a viewer already has shouldn't trigger a resend. Even
+/// the first partial batch must tell it exactly which lines to discard,
+/// independent of its much larger advertised capacity.
+#[test]
+fn a_partial_append_drops_only_the_evicted_prefix() {
+    let mut emulator = emulator(20, 5, 10, &numbered(0, 14));
+    let mut cursor = HistoryCursor::new();
+    let mut client = started_client(20, 5);
+    deliver(
+        &mut client,
+        &batch_messages(&cursor.read(&emulator, 0, usize::MAX), true),
+    );
+    assert_eq!(client.history.len(), 10);
+    feed(&mut emulator, &numbered(14, 4));
+    let partial = cursor.read(&emulator, 0, 1);
+    assert_eq!((partial.oldest, partial.first, partial.owed()), (4, 10, 3));
+    deliver(&mut client, &batch_messages(&partial, false));
+    assert_eq!(client.history.front().unwrap().0, 4);
+    assert_eq!(client.history.len(), 7);
+    deliver(
+        &mut client,
+        &batch_messages(&cursor.read(&emulator, 0, usize::MAX), false),
+    );
+    assert_eq!(client.resets, 0);
+    assert_eq!(client.history_rows(), held_history(&emulator));
 }
 
 /// Lines owed that scrolled off the far end before they were read make
@@ -1138,7 +1173,7 @@ fn history_packs_into_bounded_contiguous_messages() {
             }],
         })
         .collect();
-    let messages = history_messages(7, 100, &lines);
+    let messages = history_messages(0, 7, 100, &lines);
     assert!(messages.len() > 1);
     let mut check = GridStreamCheck::new();
     check
@@ -1188,7 +1223,10 @@ fn binary_packing_counts_exact_envelopes_rows_and_shared_links() {
         .enumerate()
         .map(|(y, row)| (y as u16, row))
         .collect();
-    for messages in [rows_messages(&screen), history_messages(17, 1000, &lines)] {
+    for messages in [
+        rows_messages(&screen),
+        history_messages(0, 17, 1000, &lines),
+    ] {
         assert!(messages.len() > 1, "premise: several full packs");
         for (at, message) in messages.iter().enumerate() {
             let bytes = message.encode().unwrap();
@@ -1201,7 +1239,7 @@ fn binary_packing_counts_exact_envelopes_rows_and_shared_links() {
                     links,
                 ),
                 GridOutput::History { rows, links, .. } => (
-                    18,
+                    26,
                     4,
                     rows.iter().map(Row::binary_len).sum::<usize>(),
                     links,
@@ -1302,7 +1340,7 @@ fn a_shift_only_update_is_sent() {
     let pushed = cursor.read(&emulator, 0, usize::MAX);
     deliver(
         &mut client,
-        &history_messages(pushed.first, pushed.cols, &pushed.lines),
+        &history_messages(pushed.oldest, pushed.first, pushed.cols, &pushed.lines),
     );
     let update = sent
         .update(&screen(&emulator), 1)
@@ -1363,4 +1401,51 @@ fn a_palette_rewrite_resets_delivered_history() {
             b: 0
         })
     );
+}
+
+/// A fresh attachment and one recovering from a resize must see the same reflowed rows,
+/// even when there are more rows than the nominal allowance. Only the next output can
+/// move the oldest retained line and enable the loss notice.
+#[test]
+fn a_resize_preserves_history_across_reattachment() {
+    let mut em = Emulator::with_content_budget(
+        Size {
+            columns: 9,
+            lines: 1,
+        },
+        2,
+    );
+    feed(&mut em, &numbered(0, 2));
+    let mut cursor = HistoryCursor::new();
+    let mut live = started_client(9, 1);
+    deliver(
+        &mut live,
+        &batch_messages(&cursor.read(&em, 0, usize::MAX), true),
+    );
+    em.resize(
+        Size {
+            columns: 3,
+            lines: 1,
+        },
+        FeedMode::Live,
+        &mut Collected::default(),
+    );
+    let reset = cursor.read(&em, 1, usize::MAX);
+    assert!(reset.reset.is_some());
+    assert_eq!(reset.lines.len(), 6);
+    deliver(&mut live, &batch_messages(&reset, false));
+    let mut attached = started_client(3, 1);
+    let first = HistoryCursor::new().read(&em, 1, usize::MAX);
+    deliver(&mut attached, &batch_messages(&first, true));
+    assert_eq!(live.history_rows(), attached.history_rows());
+    assert_eq!(live.history_rows(), held_history(&em));
+    assert!(!terminal_state(&em).history_trimmed);
+    feed(&mut em, &numbered(2, 1));
+    let append = cursor.read(&em, 1, usize::MAX);
+    deliver(&mut live, &batch_messages(&append, false));
+    assert_eq!(live.history_rows(), held_history(&em));
+    assert_eq!(live.history.len(), 6);
+    let state = terminal_state(&em);
+    assert!(state.history_trimmed && state.history_limited);
+    deliver(&mut live, &[GridOutput::State(state)]);
 }

@@ -72,8 +72,8 @@ in this crate.
 - R-AHE63: A snapshot never fails for size: over the host's `MAX_SNAPSHOT` (16 MiB) it drops only as much as it must,
   the oldest titles first, the oldest history (marked trimmed) only once no titles remain, and the screens' contents
   only once no history remains.
-- R-H5R7V: The history-trimmed mark survives later snapshots and restores until the program clears its history or as
-  many new lines as the history held have entered it.
+- R-H5R7V: The history-trimmed mark survives later snapshots and restores until the program clears its history or new
+  output has turned the history over (what counts as turned over is in detail).
 - R-N0G1M: Restart seeds the new host with a snapshot of the old host's history above a blank screen in default modes,
   read from the old host's emulator.
 
@@ -228,7 +228,8 @@ test:tests/snapshot.rs::streams_that_would_take_too_much_work_are_refused
 
 ### R-GW0RR: The restore's cell bound
 
-The bound is `MAX_RESTORE_CELLS`. History beyond it is dropped the way a smaller scrollback drops it.
+The two screens and history together must fit `MAX_RESTORE_CELLS`. History also has a `MAX_RESTORE_ROWS` limit of
+4,000,000 rows. This bounds the cost of row storage even at one column. The encoder uses the same limits.
 
 enforced_by: test:tests/snapshot.rs::oversized_blobs_are_refused_before_allocating,
 test:tests/snapshot.rs::history_past_the_restore_bound_is_dropped_and_marked_trimmed
@@ -260,10 +261,15 @@ test:tests/snapshot.rs::the_last_resorts_still_fit
 ### R-H5R7V: The trimmed mark persists
 
 The blob carries how many more lines must enter history before the mark ends, so the viewer can say history was trimmed
-until the program clears its history or the history has turned over.
+until the program clears its history or the history has turned over. In a terminal with a content budget, count new rows
+against the larger of the configured allowance in ordinary lines and the row count at the cut. A narrow window can fill
+that count before anything leaves history. Keep the mark until output has also displaced older content since the cut.
+Resizing alone never advances the count.
 
 enforced_by: test:tests/snapshot.rs::the_trimmed_mark_survives_restores_with_its_progress,
-test:tests/snapshot.rs::the_trimmed_mark_ends_when_the_history_has_turned_over
+test:tests/snapshot.rs::the_trimmed_mark_ends_when_the_history_has_turned_over,
+test:tests/snapshot.rs::partly_full_snapshots_count_down_a_full_allowance,
+test:tests/snapshot.rs::a_wrapped_line_cannot_expire_a_checkpoint_gap_by_itself
 
 ### R-N0G1M: The Restart seed
 
@@ -283,6 +289,8 @@ once. Each terminal host process is bounded on its own by its journal cap and `M
 budget") have the measurements and the arithmetic.
 
 enforced_by: test:tests/memory.rs::typical_output_at_full_scrollback,
+test:tests/memory.rs::ordinary_reflow_uses_the_ordinary_memory_budget,
+test:tests/memory.rs::ordinary_wraps_use_the_ordinary_memory_budget,
 test:tests/memory.rs::combining_marks_and_underline_colors_on_every_cell,
 test:tests/memory.rs::a_full_title_stack_and_an_open_osc
 

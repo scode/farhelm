@@ -54,6 +54,7 @@ pub fn describe(emulator: &Emulator) -> String {
     writeln!(out, "REP character {:?}", emulator.preceding_char()).unwrap();
     writeln!(out, "clean {}", emulator.is_clean()).unwrap();
     match emulator.trim_remaining() {
+        None if emulator.history_limited() => writeln!(out, "history limited").unwrap(),
         None => writeln!(out, "history trimmed no").unwrap(),
         Some(lines) => writeln!(out, "history trimmed for {lines} more lines").unwrap(),
     }

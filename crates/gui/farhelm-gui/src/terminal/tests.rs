@@ -206,21 +206,7 @@ fn the_cache_keeps_wire_columns_and_the_placeholder_hides_the_replay() {
 #[test]
 fn a_cursor_covers_a_wide_characters_whole_box() {
     let view = fed(MATRIX, true);
-    let element = TerminalElement {
-        rows: view.shown.clone(),
-        cursor_row: None,
-        selected: Vec::new(),
-        underlined: Vec::new(),
-        painted_grid: Rc::default(),
-        cols: view.cols,
-        cursor: view.cursor,
-        visible: view.visible,
-        state: view.state,
-        metrics: view.metrics,
-        phase: view.phase,
-        cell: Size::default(),
-        notice: None,
-    };
+    let element = view.element();
     let mut cursor = view.cursor.unwrap();
     (cursor.x, cursor.y) = (1, 11);
     assert_eq!(element.cursor_cell(cursor, 11), (0, 2));
@@ -674,6 +660,37 @@ fn trimmed_history_shows_its_notice_above_the_oldest_line(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     assert_eq!(&shown_lines(&terminal, cx)[..2], [TRIMMED_TEXT, ""]);
+    // Direct painting has no label child. The element must expose the same
+    // explanation to a screen reader, and only while the tab shows the row.
+    let check_notice = |cx: &mut TestAppContext, expected: &str| {
+        let mut element = terminal.read_with(cx, |view, _| view.element());
+        assert!(element.id().is_some());
+        assert_eq!(element.a11y_role(), Some(gpui::Role::Status));
+        let mut node = gpui::accesskit::Node::new(gpui::Role::Status);
+        element.write_a11y_info(&mut node);
+        assert_eq!(node.label(), Some(expected));
+        element.visible = false;
+        assert_eq!(element.a11y_role(), None);
+        let mut hidden = gpui::accesskit::Node::new(gpui::Role::Status);
+        element.write_a11y_info(&mut hidden);
+        assert_eq!(hidden.label(), None);
+    };
+    check_notice(cx, TRIMMED_TEXT);
+
+    // Ordinary turnover should not imply that a recovery failed.
+    terminal.update(cx, |view, cx| {
+        let GridOutput::State(mut state) = trimmed(false) else {
+            unreachable!()
+        };
+        state.history_limited = true;
+        view.apply([GridOutput::State(state)], cx).1.unwrap();
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        shown_lines(&terminal, cx)[0],
+        "Earlier output was dropped to fit the scrollback limit"
+    );
+    check_notice(cx, "Earlier output was dropped to fit the scrollback limit");
 
     terminal.update(cx, |view, cx| {
         let (_, applied) = view.apply([trimmed(true)], cx);

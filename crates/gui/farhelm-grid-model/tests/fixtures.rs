@@ -141,6 +141,7 @@ fn replay_output(message: &GridOutput, bytes: &[u8], name: &str) {
             cols,
             rows,
             links,
+            ..
         } => {
             assert_eq!(model.history().len(), rows.len(), "{name}");
             assert_eq!(model.screen_base(), first + rows.len() as u64, "{name}");
@@ -257,6 +258,7 @@ fn recorded_attach_and_scroll_streams() {
                     default_fg: None,
                     default_bg: None,
                     history_trimmed: false,
+                    history_limited: false,
                     exit: None,
                 })
             );
@@ -290,6 +292,7 @@ fn recorded_attach_and_scroll_streams() {
                     default_fg: Color::from_wire(17834032),
                     default_bg: None,
                     history_trimmed: true,
+                    history_limited: false,
                     exit: Some(ExitState::Code(3)),
                 })
             );

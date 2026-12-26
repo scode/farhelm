@@ -1,5 +1,5 @@
-// Modified for Farhelm: growing a row keeps its old cells within `occ`. See
-// vendor/README.md in the Farhelm repository.
+// Modified for Farhelm: keep old cells within `occ` on growth and release spare
+// capacity on shrink. See vendor/README.md in the Farhelm repository.
 
 //! Defines the Row type which makes up lines in the grid.
 
@@ -20,7 +20,9 @@ use crate::term::cell::ResetDiscriminant;
 pub struct Row<T> {
     inner: Vec<T>,
 
-    /// Maximum number of occupied entries.
+    /// Maximum number of occupied entries. Farhelm uses the original width here when
+    /// it exceeds the stored length on a compact history row. Such rows are read by
+    /// column. Slices and iteration cover the stored prefix only. Grow before editing.
     ///
     /// This is the upper bound on the number of elements in the row, which have been modified
     /// since the last reset. All cells after this point are guaranteed to be equal.
@@ -58,6 +60,33 @@ impl<T: Default> Row<T> {
         Row { inner, occ: 0 }
     }
 
+    /// Farhelm patch: keep just one copy of a run of default cells at the end.
+    /// Even a linked space or tab must survive, so GridCell::is_empty is too broad.
+    /// Reuse occ to preserve the four-word representation required by Storage::swap.
+    pub(super) fn compact(&mut self)
+    where
+        T: PartialEq,
+    {
+        let width = self.inner.len();
+        let blank = T::default();
+        let keep = self.inner.iter().rposition(|c| *c != blank).map_or(1, |i| i + 2);
+        if keep < width {
+            // Shrinking in place leaves holes just too small to reuse for full rows.
+            // Move the prefix so the next scroll can reuse the entire allocation.
+            self.inner.truncate(keep);
+            let mut prefix = Vec::with_capacity(keep);
+            prefix.append(&mut self.inner);
+            self.inner = prefix;
+            self.occ = width;
+        }
+    }
+
+    /// Farhelm patch: joining many fragments can leave a vector nearly twice as large
+    /// as the finished row. Release this space once, after all appends are done.
+    pub(super) fn finish_reflow(&mut self) {
+        self.inner.shrink_to_fit();
+    }
+
     /// Increase the number of columns in the row.
     #[inline]
     pub fn grow(&mut self, columns: usize) {
@@ -72,7 +101,8 @@ impl<T: Default> Row<T> {
         // with another background, say), which would let a later reset skip
         // them and leave their old background showing; so count the old cells
         // as occupied.
-        self.occ = max(self.occ, self.inner.len());
+        self.occ = self.inner.len();
+        self.inner.reserve_exact(columns - self.inner.len());
         self.inner.resize_with(columns, T::default);
     }
 
@@ -89,6 +119,9 @@ impl<T: Default> Row<T> {
 
         // Split off cells for a new row.
         let mut new_row = self.inner.split_off(columns);
+        // Farhelm patch: a content-limited grid keeps every fragment. Without releasing
+        // the suffix here, splitting a long row into narrow rows retains quadratic capacity.
+        self.inner.shrink_to_fit();
         let index = new_row.iter().rposition(|c| !c.is_empty()).map_or(0, |i| i + 1);
         new_row.truncate(index);
 
@@ -150,6 +183,8 @@ impl<T> Row<T> {
         T: GridCell,
     {
         self.occ += vec.len();
+        // Rejoining a nearly full row with one cell must not double its allocation.
+        self.inner.reserve_exact(vec.len());
         self.inner.append(vec);
     }
 
@@ -206,6 +241,10 @@ impl<T> Index<Column> for Row<T> {
 
     #[inline]
     fn index(&self, index: Column) -> &T {
+        // Farhelm patch: omitted cells all equal the final stored blank.
+        if index.0 >= self.inner.len() && index.0 < self.occ {
+            return self.inner.last().unwrap();
+        }
         &self.inner[index.0]
     }
 }

@@ -88,6 +88,7 @@ fn opened(cols: u16, rows: u16, history_cap: u32) -> GridModel {
             default_fg: None,
             default_bg: None,
             history_trimmed: false,
+            history_limited: false,
             exit: None,
         }),
     );
@@ -352,6 +353,7 @@ fn rows(entries: Vec<(u16, Row)>) -> GridOutput {
 /// Append history at its own width, independently of the current screen.
 fn history(first: u64, cols: u16, rows: Vec<Row>) -> GridOutput {
     GridOutput::History {
+        oldest: 0,
         first,
         cols,
         rows,
@@ -537,6 +539,67 @@ fn history_anchors_caps_empty_appends_and_reset() {
     assert_eq!(zero.screen_base(), 103);
 }
 
+/// A single new row can displace several retained rows. Keep selections
+/// on the surviving suffix and change the screen base only by the append.
+#[test]
+fn the_sender_can_evict_multiple_rows_without_resetting_selection() {
+    let mut model = opened(4, 2, farhelm_proto::grid::GRID_MAX_HISTORY_CAP);
+    send(
+        &mut model,
+        history(
+            40,
+            4,
+            vec![
+                row(false, &[(0, 4, "old1")]),
+                row(false, &[(0, 4, "old2")]),
+                row(false, &[(0, 4, "kept")]),
+            ],
+        ),
+    );
+    assert_eq!(model.history().len(), 3);
+    model.take_damage();
+    send(
+        &mut model,
+        GridOutput::History {
+            first: 43,
+            oldest: 42,
+            cols: 4,
+            rows: vec![row(false, &[(0, 3, "new")])],
+            links: Vec::new(),
+        },
+    );
+    assert!(model.line(41).is_none());
+    assert_eq!(model.screen_base(), 44);
+    assert_eq!(model.history().len(), 2);
+    assert_eq!(
+        model.selection_text(
+            Position { line: 42, col: 0 },
+            Position { line: 42, col: 4 },
+            SelectionMode::Linear
+        ),
+        "kept"
+    );
+    let damage = model.take_damage();
+    assert!(damage.history && !damage.history_reset);
+}
+
+/// A peer announcing the largest cap can send over 100,000 narrow rows
+/// after a reflow. That allowance must shrink again for wide history.
+#[test]
+fn the_viewer_bounds_retained_rows_at_the_history_width() {
+    let mut model = opened(2, 2, farhelm_proto::grid::GRID_MAX_HISTORY_CAP);
+    send(&mut model, history(0, 2, vec![row(false, &[]); 100_001]));
+    assert_eq!(model.history().len(), 100_001);
+    send(&mut model, GridOutput::HistoryReset);
+    send(&mut model, history(0, 1000, vec![row(false, &[]); 100_001]));
+    assert_eq!(
+        model.history().len(),
+        farhelm_proto::grid::history_row_limit(1000)
+    );
+    assert!(model.history().len() < 25_000);
+    assert_eq!(model.screen_base(), 100_001);
+}
+
 /// History row counts are bounded by encoded bytes, not by an invented cap
 /// per message. A valid append larger than the retention cap is accepted and
 /// retains precisely its newest lines, including every line number.
@@ -600,6 +663,7 @@ fn osc8_targets_are_shared_across_runs_and_rows() {
     send(
         &mut model,
         GridOutput::History {
+            oldest: 0,
             first: 40,
             cols: 10,
             rows: vec![linked; 3],

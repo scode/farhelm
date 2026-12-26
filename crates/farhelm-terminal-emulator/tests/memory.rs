@@ -98,7 +98,7 @@ fn measure_with_snapshot_premise(
     );
     let total_lines = SCROLLBACK + usize::from(LINES);
     let before = resident();
-    let mut emulator = Emulator::new(
+    let mut emulator = Emulator::with_content_budget(
         Size {
             columns: COLUMNS,
             lines: LINES,
@@ -140,7 +140,7 @@ fn measure_with_snapshot_premise(
             let encoded = started.elapsed();
             let peak = peak_resident().saturating_sub(peak_before);
             snapshot_peak = Some(peak);
-            // The stream's length is the version 1 header's last field.
+            // Both versions end the header with the stream length.
             let stream = u32::from_be_bytes(snapshot.blob[30..34].try_into().unwrap()) as usize;
             shape = Some(Shape {
                 blob: snapshot.blob.len(),
@@ -469,4 +469,72 @@ fn restoring_a_stream_of_titles_queues_little() {
         peak as f64 / MIB as f64
     );
     assert!(peak <= 8 * MIB, "{} MiB", peak / MIB);
+}
+
+/// One extra cell on a second row must not reserve another full row's worth of
+/// blank cells for every line in history. Measure resident memory after the
+/// resize has settled, when only retained allocations should matter.
+#[test]
+#[ignore = "measures the process; run alone, in release"]
+fn ordinary_reflow_uses_the_ordinary_memory_budget() {
+    measure_wrapped_history(200, 199);
+}
+
+/// Output can produce the same short final rows without a resize. This also
+/// covers newly scrolled rows after the content budget starts evicting.
+#[test]
+#[ignore = "measures the process; run alone, in release"]
+fn ordinary_wraps_use_the_ordinary_memory_budget() {
+    measure_wrapped_history(201, 200);
+}
+
+/// Exercise both paths to a nearly empty continuation row at the reference
+/// workload. The retained row count guards against meeting the bound by eviction.
+fn measure_wrapped_history(width: usize, columns: u16) {
+    assert_eq!(
+        std::env::var("NEXTEST_EXECUTION_MODE").as_deref(),
+        Ok("process-per-test")
+    );
+    let before = resident();
+    let mut em = Emulator::with_content_budget(
+        Size {
+            columns: COLUMNS,
+            lines: LINES,
+        },
+        SCROLLBACK,
+    );
+    let line = format!("{}\r\n", "x".repeat(width));
+    for _ in 0..SCROLLBACK + usize::from(LINES) - 1 {
+        common::feed(&mut em, line.as_bytes());
+    }
+    if columns != COLUMNS {
+        common::resize(&mut em, columns, LINES);
+        assert!(!em.history_trimmed());
+    }
+    assert!(em.term().grid().history_size() > 23_000);
+    let growth = resident().saturating_sub(before);
+    println!(
+        "{width} cells at {columns} columns: {} MiB resident",
+        growth / MIB
+    );
+    assert!(growth < TYPICAL_BUDGET_MIB * MIB, "{} MiB", growth / MIB);
+    if columns != COLUMNS {
+        common::resize(&mut em, COLUMNS, LINES);
+        assert_eq!(em.term().grid().history_size(), SCROLLBACK);
+        let peak = peak_resident().saturating_sub(before);
+        println!("return to {COLUMNS} columns: {} MiB peak", peak / MIB);
+        assert!(peak < TYPICAL_BUDGET_MIB * MIB, "{} MiB", peak / MIB);
+        common::resize(&mut em, columns, LINES);
+    }
+    // A supervisor restoring a terminal holds only the blob, not a live
+    // copy of the old grid. Expanding every tail even briefly doubles RSS.
+    let rows = em.term().grid().history_size();
+    let snapshot = em.snapshot(16 * MIB).unwrap();
+    assert_eq!(snapshot.dropped_history_lines, 0);
+    drop(em);
+    let restored = Emulator::restore_with_content_budget(&snapshot.blob, SCROLLBACK).unwrap();
+    assert_eq!(restored.emulator.term().grid().history_size(), rows);
+    let peak = peak_resident().saturating_sub(before);
+    println!("including restore: {} MiB peak", peak / MIB);
+    assert!(peak < TYPICAL_BUDGET_MIB * MIB, "{} MiB", peak / MIB);
 }

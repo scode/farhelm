@@ -258,7 +258,7 @@ const INVALID_REASONS: &[(&str, &str)] = &[
     ),
     (
         "output/invalid/hello-history-cap-past-largest.json",
-        "history_cap 100001",
+        "history_cap 4000001",
     ),
     (
         "output/invalid/hello-missing-history-cap.json",
@@ -482,6 +482,7 @@ fn binary_fixture_cases() -> Vec<BinaryFixture> {
         }
         let message = if case % 2 == 0 {
             GridOutput::History {
+                oldest: 123,
                 first: 123 + case,
                 cols,
                 rows,
@@ -531,6 +532,7 @@ fn binary_fixture_cases() -> Vec<BinaryFixture> {
     add_valid(
         "wide-wrap-padding".into(),
         GridOutput::History {
+            oldest: 0,
             first: 0,
             cols: 4,
             rows: vec![
@@ -570,6 +572,7 @@ fn binary_fixture_cases() -> Vec<BinaryFixture> {
     add_valid(
         "field-leading-bom".into(),
         GridOutput::History {
+            oldest: 0,
             first: 0,
             cols: 1,
             rows: vec![Row {
@@ -898,7 +901,7 @@ fn binary_fixture_cases() -> Vec<BinaryFixture> {
         ),
         (
             "huge-history-count",
-            14,
+            22,
             2u32.to_le_bytes().to_vec(),
             u32::MAX.to_le_bytes().to_vec(),
             "count",
@@ -914,6 +917,7 @@ fn binary_fixture_cases() -> Vec<BinaryFixture> {
         unreachable!()
     };
     let narrow = GridOutput::History {
+        oldest: 0,
         first: 0,
         cols: 3,
         rows: rows.into_iter().map(|row| row.row).collect(),
@@ -994,6 +998,7 @@ fn write_binary_grid_fixtures() {
 fn padding_without_a_soft_wrap_cannot_be_encoded() {
     let mut row: Row = serde_json::from_str(r#"{"w":true,"p":true,"r":[]}"#).unwrap();
     let history = |row| GridOutput::History {
+        oldest: 0,
         first: 0,
         cols: 4,
         rows: vec![row],
@@ -1035,16 +1040,16 @@ fn json_rows_frame_and_history_are_refused_on_the_wire() {
     }
 }
 
-/// Message bytes, not an arbitrary row-count cap, bound blank history.
-/// At seven bytes per blank row this reaches the exact 1 MiB payload edge,
-/// and also exercises a count larger than the maximum retained scrollback.
+/// Reach the exact 1 MiB payload edge with mostly blank rows. A single
+/// five-byte run fills the gap left by the header and seven-byte rows.
 #[farhelm_testtrace::test]
 fn binary_history_accepts_the_exact_message_limit_without_a_row_count_cap() {
-    let count = (GRID_MAX_MESSAGE - 18) / 7;
-    assert_eq!(18 + 7 * count, GRID_MAX_MESSAGE, "premise: exact boundary");
-    let Either::Out(message) = history(0, count) else {
+    let count = (GRID_MAX_MESSAGE - GRID_HISTORY_HEADER_BYTES - 13) / 7;
+    let mut message = out(history(0, count));
+    let GridOutput::History { rows, .. } = &mut message else {
         unreachable!()
     };
+    rows[0].runs.push(run(0, 5, "abcde"));
     let mut bytes = message.encode().unwrap();
     assert_eq!(bytes.len(), GRID_MAX_MESSAGE);
     assert_eq!(GridOutput::decode(&bytes).unwrap(), message);
@@ -1197,6 +1202,7 @@ fn history(first: u64, count: usize) -> Either {
 
 fn history_at(first: u64, cols: u16, count: usize) -> Either {
     Either::Out(GridOutput::History {
+        oldest: 0,
         first,
         cols,
         rows: vec![
@@ -1213,6 +1219,7 @@ fn history_at(first: u64, cols: u16, count: usize) -> Either {
 
 fn history_row(cols: u16, runs: Vec<Run>) -> Either {
     Either::Out(GridOutput::History {
+        oldest: 0,
         first: 0,
         cols,
         rows: vec![Row {
@@ -1603,6 +1610,7 @@ fn message_size_limits_are_inclusive_and_enforced_on_both_sides() {
             .collect(),
     };
     let oversized = GridOutput::History {
+        oldest: 0,
         first: 0,
         cols: GRID_MAX_DIMENSION,
         rows: vec![wide; 120],
@@ -1655,14 +1663,14 @@ fn unknown_types_are_refused_and_unknown_fields_ignored() {
     );
 }
 
-/// The state message refuses a missing field, `null` ones included.
+/// The state message refuses a missing required field, `null` ones included.
 ///
 /// Why: serde reads a missing `Option` as `None`, which here would read a
 /// sender that forgot `exit` as "the program is running"; [`TerminalState`]
-/// opts out of that on purpose and this keeps it so. Spec: every field of
-/// `state` is required; `null` is accepted where the type allows it.
+/// opts out of that on purpose. Only the optional explanation of the loss
+/// notice defaults to false in older recordings.
 #[farhelm_testtrace::test]
-fn every_state_field_is_required() {
+fn only_the_history_loss_reason_can_be_omitted() {
     let full = serde_json::json!({
         "t": "state", "mouse": "off", "focus": false, "alt_screen": false,
         "default_fg": null, "default_bg": null, "history_trimmed": false, "exit": null,
@@ -1725,6 +1733,7 @@ fn state() -> GridOutput {
         default_fg: None,
         default_bg: None,
         history_trimmed: false,
+        history_limited: false,
         exit: None,
     })
 }
@@ -1734,6 +1743,35 @@ fn state() -> GridOutput {
 fn first_refusal(messages: &[GridOutput]) -> Option<usize> {
     let mut check = GridStreamCheck::new();
     messages.iter().position(|m| check.accept(m).is_err())
+}
+
+/// An append can only discard already delivered rows. Reaching beyond
+/// its first row or bringing back an evicted row requires a reset.
+#[farhelm_testtrace::test]
+fn history_retention_is_ordered_within_each_layout() {
+    let append = |first, oldest| GridOutput::History {
+        first,
+        oldest,
+        cols: 80,
+        rows: Vec::new(),
+        links: Vec::new(),
+    };
+    assert!(append(3, 4).encode().is_err());
+    let valid = append(3, 3).encode().unwrap();
+    let forged = replace_field(&valid, 12, &3u64.to_le_bytes(), &4u64.to_le_bytes());
+    assert!(
+        GridOutput::decode(&forged)
+            .unwrap_err()
+            .to_string()
+            .contains("oldest")
+    );
+    let mut check = GridStreamCheck::new();
+    for message in [out(hello(80, 24, 1000)), state(), append(3, 3)] {
+        check.accept(&message).unwrap();
+    }
+    assert!(check.accept(&append(3, 2)).is_err());
+    check.accept(&GridOutput::HistoryReset).unwrap();
+    check.accept(&append(2, 2)).unwrap();
 }
 
 /// The documented attach sequence, then live updates, passes the stream
@@ -1774,6 +1812,7 @@ fn the_documented_attach_sequence_and_live_updates_pass_the_stream_check() {
         // History keeps the width it was written at: a 1000-column line is
         // fine on a 100-column screen.
         GridOutput::History {
+            oldest: 0,
             first: 3,
             cols: GRID_MAX_DIMENSION,
             rows: vec![Row {

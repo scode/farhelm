@@ -367,6 +367,7 @@ impl GridModel {
                 self.damage.cursor = true;
             }
             GridOutput::History {
+                oldest,
                 first,
                 cols,
                 rows,
@@ -376,11 +377,22 @@ impl GridModel {
                 self.history_next = Some(first + rows.len() as u64);
                 // Even at cap zero the append settles screen numbering.
                 // Avoid resolving rows that cannot survive this append.
-                let skip = rows.len().saturating_sub(self.history_cap);
+                let limit = self
+                    .history_cap
+                    .min(farhelm_proto::grid::history_row_limit(cols));
+                // Keep surviving line numbers intact. A reset here would
+                // also discard selections anchored to those numbers.
+                let keep = limit.saturating_sub(rows.len());
+                while self.history.len() > keep
+                    || self
+                        .history
+                        .front()
+                        .is_some_and(|line| line.number < oldest)
+                {
+                    self.history.pop_front();
+                }
+                let skip = rows.len().saturating_sub(limit);
                 for (offset, row) in rows.into_iter().enumerate().skip(skip) {
-                    if self.history.len() == self.history_cap {
-                        self.history.pop_front();
-                    }
                     self.history.push_back(HistoryLine {
                         number: first + offset as u64,
                         cols,
@@ -461,7 +473,7 @@ impl GridModel {
         (self.cols, self.rows)
     }
 
-    /// The advertised retention cap, applied after every history append.
+    /// The advertised row cap. Each append also obeys its width limit and the sender's oldest line.
     pub fn history_cap(&self) -> usize {
         self.history_cap
     }
