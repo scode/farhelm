@@ -827,6 +827,8 @@ impl Actionable {
             unsaved_conversation,
             annotation,
             tabs,
+            // It only silences the restart's turn-finished sound (R-5SAXR).
+            restart_settling: _,
             // Ages, ordering, notices and sampled screen hints supply no consent. In particular,
             // launch permissions come from the stored launch even if the screen says otherwise.
             created_at: _,

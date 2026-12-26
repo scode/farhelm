@@ -14,8 +14,9 @@ agent-integration part; the notice bell is in the notifications-notices part.
 
 **Sounds**
 
-- R-5SAXR: Farhelm can play distinct sounds for waiting, new approval requests, turn finished and SSH sign-in; all
-  default on except turn finished.
+- R-5SAXR: Farhelm can play distinct sounds for waiting, new approval requests, turn finished and SSH sign-in. All
+  default on except turn finished. Finishing a Restart's startup is silent, even after a directly integrated agent's
+  startup question (gaps in detail).
 - R-EPBN2: **Sounds** has four switches saving separate helm preferences, each row with its own play button.
 - R-XJ4F9: The sound switches are helm preferences shared by every client, not per-device settings.
 - R-E7RV8: Only Claude, Codex, Muse and Antigravity (Farhelm) report Waiting generally (Muse layout limits in R-WY0MX).
@@ -107,10 +108,20 @@ agent-integration part; the notice bell is in the notifications-notices part.
 ### R-5SAXR: The four sounds
 
 The sounds play when a session starts waiting, when a new agent approval request arrives, when an agent goes from
-running to idle (turn finished), and as an SSH sign-in chime. Settings has the sound controls under **Notifications**.
-SSH sign-in, waiting and approval default on; Turn finished defaults off.
+running to idle (turn finished), and as an SSH sign-in chime. A restarted terminal session going idle before keyboard
+input, a completed non-empty paste, new work or a question plays nothing. A restarted directly integrated agent goes
+idle silently if startup finishes without a turn. This also holds if it asks a question and resumes startup after the
+answer. The usual waiting sound still applies to the question (R-54KKX). Settings has the sound controls under
+**Notifications**. SSH sign-in, waiting and approval default on. Turn finished defaults off.
+
+A restart can still play the sound once if the app never saw it starting up (a running session restarted and went idle
+between refreshes, or its host runs an older Farhelm), if the host's Farhelm service restarted during a terminal
+session's startup, or if a terminal agent paused long enough during startup to read idle and then drew more. New work
+that shows only as a changing screen (R-H041Z) can't be told from startup, so a restarted session's first stretch of it
+can end without the sound. These gaps are accepted.
 
 enforced_by: test:crates/gui/farhelm-gui/src/sounds/rules.rs::turn_finished_is_off_by_default,
+test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::restart_startup_is_silent_but_work_and_waiting_still_ring,
 test:crates/gui/farhelm-gui/src/sounds/rules.rs::the_preference_row_reads_unset_fields_as_the_defaults, review
 
 ### R-EPBN2: The Sounds switches

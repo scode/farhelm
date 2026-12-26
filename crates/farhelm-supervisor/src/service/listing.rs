@@ -162,6 +162,7 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             unsaved_conversation: None,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: id.to_string(),
             title: "x".to_string(),

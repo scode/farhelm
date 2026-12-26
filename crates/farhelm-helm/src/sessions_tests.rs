@@ -1130,6 +1130,7 @@ async fn create_session_request_with_omitted_dimensions_uses_80x24_defaults() {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    restart_settling: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
                     id: "sess-1".into(),
                     title: "some-agent".into(),
@@ -1248,6 +1249,7 @@ async fn a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed() {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        restart_settling: false,
                         agent_kind: farhelm_proto::AgentKind::Codex,
                         id: id.into(),
                         title: "codex".into(),
@@ -1467,6 +1469,7 @@ async fn structured_tilde_create_replay_keeps_all_three_path_facts_distinct() {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        restart_settling: false,
                         agent_kind: farhelm_proto::AgentKind::Generic,
                         id: "structured-tilde".into(),
                         title: "structured tilde".into(),
@@ -1607,6 +1610,7 @@ async fn a_custom_agent_create_remembers_its_wrapper_for_that_registration() {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        restart_settling: false,
                         agent_kind: farhelm_proto::AgentKind::Generic,
                         id: id.into(),
                         title: id.into(),
@@ -1788,6 +1792,7 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        restart_settling: false,
                         agent_kind: farhelm_proto::AgentKind::Generic,
                         id: id.into(),
                         title: id.into(),
@@ -2048,6 +2053,7 @@ async fn create_session_forwards_the_bodys_extras_to_the_supervisor() {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    restart_settling: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
                     id: "sess-1".into(),
                     title: "t".into(),
@@ -6257,6 +6263,7 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: "sess-2".into(),
             title: "sess-1".into(),
@@ -6545,6 +6552,7 @@ async fn a_create_reply_that_replays_the_source_id_is_refused_before_any_delete(
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    restart_settling: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
                     id: "sess-1".into(),
                     title: "sess-1".into(),
@@ -7302,6 +7310,7 @@ async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: "sess-2".into(),
             title: "sess-1".into(),
@@ -7826,6 +7835,7 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: "sess-2".into(),
             title: "sess-1".into(),
@@ -8263,6 +8273,7 @@ async fn a_replace_retried_with_the_same_intent_key_after_a_delete_failure_creat
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: "sess-2".into(),
             title: "sess-1".into(),
@@ -8494,6 +8505,7 @@ async fn a_replace_with_override_keeps_the_source_folder_and_removes_the_source(
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: "sess-2".into(),
             title: "replaced-with-title".into(),
@@ -8627,6 +8639,7 @@ async fn a_replace_with_body_forwards_its_initial_prompt_to_the_create() {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: "sess-2".into(),
             title: "replaced-with-title".into(),
@@ -8989,6 +9002,7 @@ async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_re
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: "sess-2".into(),
             title: "sess-1".into(),
@@ -9229,6 +9243,7 @@ async fn a_replace_with_create_reply_that_replays_the_source_id_is_refused_befor
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    restart_settling: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
                     id: "sess-1".into(),
                     title: "sess-1".into(),
@@ -9425,6 +9440,7 @@ async fn get_session_passes_a_non_empty_tabs_list_through() {
         claude_trust_prompt: false,
         unknown_authoritative: false,
         workspace_trust_prompt: false,
+        restart_settling: false,
         tabs: vec![
             farhelm_proto::TabInfo { id: "tab-1".into() },
             farhelm_proto::TabInfo { id: "tab-2".into() },
@@ -9768,6 +9784,7 @@ async fn restart_session_passes_consent_through_and_returns_the_session() {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    restart_settling: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
                     id: "sess-1".into(),
                     title: "t".into(),
@@ -10646,6 +10663,7 @@ async fn rename_session_forwards_the_title_verbatim() {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            restart_settling: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: "sess-1".into(),
             title: expected_title.clone(),
@@ -10830,6 +10848,7 @@ async fn rename_session_missing_title_is_422_but_an_explicit_empty_title_is_acce
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        restart_settling: false,
                         agent_kind: farhelm_proto::AgentKind::Generic,
                         id: "sess-1".into(),
                         title: String::new(),
@@ -11264,6 +11283,7 @@ async fn a_create_prepared_against_a_replaced_connection_reaches_no_supervisor()
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    restart_settling: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
                     id: "sess-new".into(),
                     title: "sess-new".into(),
@@ -13611,7 +13631,8 @@ async fn stop_and_tab_changes_are_listed_before_their_replies() {
 /// Spec (R-86HKJ): a Stop changes only what its reply proves. A cleanup notice
 /// means that some tabs remain, and it names them only in words for the user,
 /// so the recorded tabs stay. A status that didn't claim a running agent stays as well: a failed
-/// direct agent's `Error`, and `Unknown`.
+/// direct agent's `Error`, and `Unknown`. A settling restart loses its flag
+/// with its live status (R-36NEP).
 ///
 /// Why: both statuses make Delete ask a stronger question than an ended
 /// session does (R-CF6Z6, R-PR742). Recording an exit here would weaken that
@@ -13636,6 +13657,7 @@ async fn a_stop_records_only_what_its_reply_proves() {
     .map(|(id, status)| {
         let mut session = rest_harness::session(id, 900);
         session.status = status;
+        session.restart_settling = id == "running";
         if id == "failed" {
             // Only a directly integrated agent can fail and still run.
             session.agent_kind = farhelm_proto::AgentKind::AntigravityAcp;
@@ -13665,6 +13687,14 @@ async fn a_stop_records_only_what_its_reply_proves() {
     harness.await_refreshed(host).await;
 
     let _held = harness.fleet.hold_next_list(host);
+    let running = harness
+        .store
+        .cached_session(host, "running")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(running.status, SessionStatus::Running);
+    assert!(running.restart_settling, "premise: still starting up");
     for (title, expected) in [
         ("running", SessionStatus::Exited { exit_code: None }),
         ("failed", failed),
@@ -13674,6 +13704,13 @@ async fn a_stop_records_only_what_its_reply_proves() {
         let (status, body) = post_text(&harness, &stop, serde_json::json!({})).await;
         assert_eq!(status, axum::http::StatusCode::OK, "{body}");
         assert!(body.contains("one tab is still open"), "{body}");
+        let cached = harness
+            .store
+            .cached_session(host, title)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!cached.restart_settling, "{title}");
         assert_eq!(
             listed(&harness, title).await,
             (expected, vec!["kept".to_string()]),
@@ -14145,6 +14182,7 @@ async fn a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale() {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    restart_settling: false,
                     title: "the work in progress".to_string(),
                     cwd: "/home/user/project".to_string(),
                     canonical_cwd: None,

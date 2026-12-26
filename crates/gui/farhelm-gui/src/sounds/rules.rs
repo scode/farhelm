@@ -47,7 +47,8 @@ pub enum Status {
     Running,
     Waiting,
     Idle,
-    /// Any status that is not live-and-classified: unknown, exited, failed or interrupted.
+    /// Unknown, exited, failed, interrupted, or still starting up after Restart. Going idle from any
+    /// of these finishes no turn, but a new wait still rings (R-5SAXR).
     Other,
 }
 

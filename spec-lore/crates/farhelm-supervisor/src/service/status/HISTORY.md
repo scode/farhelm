@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Last activity
 
+- 2026-12-26 (R-R1Z4Y, R-54KKX) Terminal redraws and conversation replay could date old sessions to the time of a
+  Restart. A run now distinguishes startup from work so the app can silence that first transition to idle while the
+  session still reads Running during startup. This follows the restart TODO (pf-108) and
+  `restart-startup-marks-session-unread.md` in the `session-activity-and-status-follow-ups` plan.
 - 2026-12-26 (R-R1Z4Y) The supervisor records a resize on request so keyboard or paste input can end the redraw window
   even before a sample sees the new size. Otherwise that sample could hide the command's entire output. This is the
   post-resize activity TODO (pf-107) in the `session-activity-and-status-follow-ups` plan, following

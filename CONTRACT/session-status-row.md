@@ -183,8 +183,10 @@ part; each harness's own status reading is in its harness part.
 
 - R-ECEWD: Beside the status, a session shows a short relative last-active age (`2m`, `3h`), with the full timestamp
   available on the row.
-- R-4WQD3: Last active is the last time the agent was seen working or the moment it started waiting; an idle agent's own
-  redraws do not count (accepted gaps for a directly integrated agent after its supervisor was away, in detail).
+- R-4WQD3: Last active is the last time the agent was seen working or the moment it started waiting. An idle agent's own
+  redraws and a restarted session's startup do not count. A question during startup still counts under the usual
+  sampling rules (R-MENA7). See the accepted gaps after Restart and after a directly integrated agent's supervisor was
+  away in the detail.
 - R-8V78A: The same last-active time decides unseen, so an idle redraw does not make a seen session unseen.
 - R-Y8AEH: The age is not list position: the recently-active order groups by status first, so a row can sit above one
   with a newer age.
@@ -858,15 +860,26 @@ test:crates/gui/farhelm-gui/src/session_list/age.rs::each_relative_bucket_starts
 ### R-4WQD3: What last active means
 
 A question left unanswered for three hours shows three hours. What an agent redraws on its own while idle (a hint, a
-summary, a usage counter) does not count.
+summary, a usage counter) does not count, nor does the startup or conversation reload of a restarted session. For a
+terminal, normal sampling resumes on keyboard input, a completed non-empty paste, a question, work Farhelm recognizes on
+screen or the first idle reading. A question already on the first informative sample sets the baseline without advancing
+the time (R-MENA7). For a directly integrated agent, a turn or question counts even during a Restart. If startup
+continues after the user answers, it leaves the question's time in place.
 
-Accepted gaps: Farhelm does not know when a directly integrated agent finished work or asked something while its
-supervisor was not reading it (a supervisor restart, a lost connection to its host). Finished work counts from when
-Farhelm read it, so the session becomes unseen. A question keeps the time saved before, so its age can be too old, and a
-session already marked seen can stay so. Work still going on when the supervisor returns keeps the time saved before
-too, until the agent next writes something, or for good if its process ends first.
+After a Restart, Farhelm cannot distinguish work an agent starts on its own from startup if it reads the screen only by
+counting changes (R-R1Z4Y). Until the user types or the session first reads idle, such work can leave the session read,
+with its old age. If the terminal stays quiet long enough to read idle during startup, or the supervisor restarts
+meanwhile, the rest of startup counts. Both gaps are accepted.
 
-enforced_by:
+Farhelm does not know when a directly integrated agent finished work or asked something while its supervisor was not
+reading it (a supervisor restart, a lost connection to its host). Finished work counts from when Farhelm read it, so the
+session becomes unseen. A question keeps the time saved before, so its age can be too old, and a session already marked
+seen can stay so. Work still going on when the supervisor returns keeps the time saved before too, until the agent next
+writes something, or for good if its process ends first.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/ticker.rs::startup_redraws_do_not_date_a_restarted_terminal,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_dates_the_queued_turn_but_not_the_load,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_startup_question_and_a_launch_prompt_both_count,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_what_the_agent_does_dates_its_activity, review
 
 ### R-8V78A: One time for age and unseen

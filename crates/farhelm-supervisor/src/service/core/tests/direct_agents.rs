@@ -1247,6 +1247,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         conversation: None,
         yolo_latched: false,
         ended_before_opening: false,
+        restart_settling: false,
     };
     let status = |link: Link, core: Option<CoreStatus>| DirectStatus {
         link,
@@ -1348,6 +1349,7 @@ fn a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker() {
         conversation: None,
         yolo_latched,
         ended_before_opening: false,
+        restart_settling: false,
     };
     let status = |core| DirectStatus {
         link: Link::Connected,
@@ -1450,6 +1452,7 @@ async fn the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime() {
         conversation: None,
         yolo_latched: false,
         ended_before_opening: false,
+        restart_settling: false,
     };
     let exit = ExitV1 {
         code: Some(0),
@@ -1749,6 +1752,7 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
             conversation: Some("pi:{".to_string()),
             yolo_latched: false,
             ended_before_opening: false,
+            restart_settling: false,
         }),
         refused_before: false,
     });
@@ -3181,6 +3185,7 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
         conversation: None,
         yolo_latched: false,
         ended_before_opening: false,
+        restart_settling: false,
     };
     let status = |link: Link| DirectStatus {
         link,
@@ -5516,6 +5521,7 @@ fn idle_core_status() -> crate::direct_agent::runtime::CoreStatus {
         conversation: Some("s1".to_string()),
         yolo_latched: false,
         ended_before_opening: false,
+        restart_settling: false,
     }
 }
 

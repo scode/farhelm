@@ -4470,6 +4470,87 @@ fn a_prompt_dispatched_by_history_starts_now() {
     assert_eq!(core.last_activity_ms, 100);
 }
 
+/// Loading history must leave the old conversation read, even if another
+/// supervisor takes over mid-load. A prompt held through that load counts
+/// only once it opens a turn. Without a prompt, Ready ends the silence too.
+#[test]
+fn a_restart_dates_the_queued_turn_but_not_the_load() {
+    let [earlier, _, separator, _] = interrupted_history();
+    let mut core = loading_core(&[earlier, separator]);
+    assert!(core.status().restart_settling);
+    assert_eq!(core.last_activity_ms, 0, "handshake");
+    let replay = String::from_utf8(agent_says("replayed"))
+        .unwrap()
+        .replace("\"s1\"", "\"c-1\"")
+        + "\n";
+    stdout(&mut core, replay.as_bytes(), 3);
+    assert!(format!("{:?}", core.transcript_events()).contains("replayed"));
+    assert_eq!(core.last_activity_ms, 0, "conversation replay");
+    all_written(&mut core);
+    let checkpoint = core.checkpoint_body();
+    let mut quiet = from_checkpoint(checkpoint, core.offset());
+    assert!(quiet.status().restart_settling);
+    let loaded = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
+    stdout(&mut quiet, loaded, 4);
+    assert_eq!(quiet.status().phase, DriverPhase::Ready);
+    assert!(!quiet.status().restart_settling);
+    assert_eq!(quiet.last_activity_ms, 0);
+
+    core.on_input(identified("next"), 5).unwrap();
+    assert_eq!(snapshot_queue(&core), ["go"]);
+    assert!(core.status().restart_settling);
+    assert_eq!(core.last_activity_ms, 0);
+    stdout(&mut core, loaded, 6);
+    assert!(core.status().turn.is_some());
+    assert!(!core.status().restart_settling);
+    assert_eq!(core.last_activity_ms, 6);
+}
+
+/// A question can arrive before the session opens. It needs attention
+/// even then, just as a create's launch prompt is real work from the start.
+/// Answering the question lets startup continue without a turn, so the
+/// session should settle silently and keep the question's time.
+#[test]
+fn a_startup_question_and_a_launch_prompt_both_count() {
+    let mut core = core_with_initial_prompt(None);
+    core.plan.restart = true;
+    core.begin(1);
+    assert!(core.status().restart_settling);
+    stdout(&mut core, PERMISSION_REQUEST, 3);
+    assert!(core.status().waiting);
+    assert!(!core.status().restart_settling);
+    assert_eq!(core.last_activity_ms, 3);
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        unreachable!()
+    };
+    let [request] = snapshot.pending_permissions.as_slice() else {
+        panic!("expected one pending permission request");
+    };
+    core.on_input(
+        DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: request.options[0].id.clone(),
+        },
+        4,
+    )
+    .expect("answer the startup question");
+    assert!(!core.status().waiting);
+    assert!(core.status().restart_settling);
+    assert_eq!(core.last_activity_ms, 3);
+    stdout(&mut core, OPENED, 5);
+    assert_eq!(core.status().phase, DriverPhase::Ready);
+    assert!(core.status().turn.is_none());
+    assert!(!core.status().restart_settling);
+    assert_eq!(core.last_activity_ms, 3);
+
+    let mut created = core_with_initial_prompt(Some("go".into()));
+    created.begin(1);
+    assert!(!created.status().restart_settling);
+    stdout(&mut created, OPENED, 2);
+    assert!(created.status().turn.is_some());
+    assert_eq!(created.last_activity_ms, 2);
+}
+
 /// Which lines date an agent's activity, live and replayed (R-R1Z4Y). Each
 /// case starts from the state its name gives, reads one stretch of output at
 /// 50, once live and once as history found by an adoption, and says which of

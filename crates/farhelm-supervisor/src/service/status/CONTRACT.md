@@ -71,6 +71,10 @@ maps them onto replies.
   renames, hints on change, and is an additive wire bool omitted when false.
 - R-A8HRH: `workspace_trust_prompt` is separate from the Claude-only flag: read through the harness seam independently
   of status, false by default in old cached snapshots, reset with the run, shared across renames.
+- R-54KKX: `restart_settling` is true only for a restarted run reading Running. For a terminal it lasts until keyboard
+  input or a completed non-empty paste reaches the input queue, or Farhelm first sees recognized work, a question or
+  idle. For a direct agent it applies while starting with no open turn or pending question. Rename keeps it. Supervisor
+  restart resets it for terminals and restores it for direct agents. Clearing it hints helms (R-MQYER).
 
 **Unsaved conversation**
 
@@ -83,9 +87,9 @@ maps them onto replies.
 - R-8XQ6X: The ticker dates the work it sees (or a directly integrated agent's runtime reports) into a persisted
   `last_activity_at` (session row and wire), which drives the displayed age and the helm's seen/unseen comparison.
 - R-K16QN: `last_activity_at` starts at the session's creation time and is restored verbatim on supervisor restart.
-- R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change, ignoring a
-  resize's redraw until keyboard or paste input arrives) or when waiting begins. A question that stays on screen and an
-  idle reading never do. A directly integrated agent's protocol lines follow the same idea (detail).
+- R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change, outside a
+  resize's redraw and a Restart's startup) or when waiting begins. A question that stays on screen and an idle reading
+  never do. A directly integrated agent's protocol lines follow the same idea and exclude restart startup (detail).
 - R-MENA7: As with work starts, the first sample that establishes a run's baseline never dates activity.
 - R-RRR6Z: `last_activity_at` advances only when the dated sample is at least a minute newer than the stored value.
 - R-QRGDS: A published activity value is always the time of the sample that observed it, never the time it was
@@ -353,6 +357,35 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_c
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_conversation_appears_only_once_the_host_is_gone,
 review
 
+### R-54KKX: When a restart is still settling
+
+A terminal session's flag starts true when a Restart publishes its new run. A failed Restart putting back the old run
+doesn't set it. It ends at the first real keyboard input or completed paste (R-R1Z4Y), waiting reading, working reading
+from recognized content, or idle reading. It belongs to the run, so Rename keeps it and a reloaded supervisor starts
+without it.
+
+A directly integrated agent's flag follows from its saved launch plan and its state. It must be a restarted run that is
+still starting, with no open turn and no waiting question. Once the user answers the last question, an agent still
+starting without a turn is settling again. A prompt sent meanwhile waits in its queue (R-ACCKR) and does not end
+startup. The turn that prompt opens does. The flag therefore survives a supervisor restart.
+
+A listing carries the flag only beside the final status Running. A run that exits, fails or becomes unknown during
+startup never carries it, nor does a terminal Restart's Unknown reply. Clearing it while the session still reads Running
+changes a listed value, so input, sampling and the direct agent's status watch each owe a hint (R-MQYER). R-5SAXR and
+R-4WQD3 cover the accepted gaps for sound and age when the flag is missing or reset, or when startup and work look
+alike.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_report_waiting_across_a_reload_is_what_restart_resumes,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_terminal_less_host_row_restarts_in_a_new_host,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_grid_client_attaches_a_host_agent_and_types_into_it,
+test:crates/farhelm-supervisor/src/service/ticker.rs::only_running_rows_can_report_restart_startup,
+test:crates/farhelm-supervisor/src/service/ticker.rs::startup_redraws_do_not_date_a_restarted_terminal,
+test:crates/farhelm-supervisor/src/service/ticker.rs::recognizing_work_ends_restart_startup_and_publishes,
+test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::ending_restart_startup_alone_changes_the_listing,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_dates_the_queued_turn_but_not_the_load,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_startup_question_and_a_launch_prompt_both_count
+
 ### R-8XQ6X: `last_activity_at` is dated by the ticker
 
 Beyond R-8V78A (last active drives the age and the unseen comparison): the same ticker that samples for status dates the
@@ -384,13 +417,15 @@ another size) are a new starting point for change counting. What differs in them
 dates activity nor starts a working reading, and work that starts within them without user input is noticed about two
 samples later, or not at all when its output also ends within them. Real keyboard input or a completed non-empty paste
 sent to the agent terminal ends that window at once, even before a sample has seen the new size. Mouse and focus events
-do not. The sample where waiting begins dates activity. A question that stays on screen does not refresh it, and idle
-never does.
+do not. After a Restart, change counting's working samples date nothing until such input, a waiting reading, a working
+reading from recognized content, or the first idle reading (R-54KKX). The sample where waiting begins dates activity. A
+question that stays on screen does not refresh it, and idle never does.
 
-A line from a directly integrated agent dates its activity while the agent starts or has a turn open and is not waiting
-for the user, when it ends the turn, and when it asks something. A line while a question stays unanswered, or while the
-agent is at rest (the reply to a changed model, a usage update), does not. The ticker holds and publishes this time by
-the same quantum rule as a sampled screen's.
+A line from a directly integrated agent dates its activity while the agent has a turn open and is not waiting for the
+user, when it ends the turn, and when it asks something. Lines while it starts count too, except in a restarted run,
+whose startup and conversation reload date nothing. A line while a question stays unanswered, or while the agent is at
+rest (the reply to a changed model, a usage update), does not. The ticker holds and publishes this time by the same
+quantum rule as a sampled screen's.
 
 A line that was already in the agent host's journal when the supervisor connected (after a supervisor restart, a lost
 connection, or output it had left waiting, `crates/farhelm-supervisor/src/direct_agent`, R-PS4ZX) carries no time of its
@@ -403,6 +438,10 @@ live, before one.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
+test:crates/farhelm-supervisor/src/service/ticker.rs::startup_redraws_do_not_date_a_restarted_terminal,
+test:crates/farhelm-supervisor/src/service/ticker.rs::recognizing_work_ends_restart_startup_and_publishes,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_dates_the_queued_turn_but_not_the_load,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_startup_question_and_a_launch_prompt_both_count,
 test:crates/farhelm-supervisor/src/service/ticker.rs::codex_idle_redraws_neither_date_nor_start_work_but_a_running_title_does,
 test:crates/farhelm-supervisor/src/service/ticker.rs::codex_composer_redraws_do_not_date_a_real_terminal_but_output_does,
 test:crates/farhelm-supervisor/src/service/ticker.rs::input_ends_the_resize_window_even_before_the_size_changes,

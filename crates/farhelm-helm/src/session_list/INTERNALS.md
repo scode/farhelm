@@ -41,8 +41,9 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
   never moves backward.
 - R-FPCJ7: Old helm cache JSON without the work-start field is not migrated: its decode default and the creation-time
   fallback apply until an authoritative refresh.
-- R-DGZFS: A mutation reply's provisional `unknown` status never overwrites a definite one in the cache, including the
-  failed run's identity on a direct Error; an authoritative `unknown` replaces the prior status (R-PR742).
+- R-DGZFS: A mutation reply's provisional `unknown` status never overwrites a definite status or its `restart_settling`
+  flag in the cache, including the failed run's identity on a direct Error. An authoritative `unknown` replaces both
+  (R-PR742).
 - R-2WM17: A write that keeps a definite status over `unknown` wakes that host's refresh, after the write's epoch bump.
 
 **Building the list**
@@ -282,9 +283,9 @@ This applies when recording a mutation reply. Create replies and a terminal's Re
 `unknown`: it means "not yet known" (the terminal exists but the agent's exec inside it has not been observed), not "not
 running". List and rename replies, and a direct agent's Restart reply, compute a fresh status, which can be a
 provisional `unknown` too, as while a direct agent's new runtime is still connecting (R-N0Z5E). No provisional `unknown`
-overwrites a definite status or a direct Error's failed run; only an authoritative `unknown` does (its causes: R-PR742).
-Keeping a direct Error also keeps the failed run that produced it. Substituting the identity of a Restart's new run
-could authorize stopping that run from the previous one's Error.
+overwrites a definite status, its `restart_settling` flag or a direct Error's failed run. Only an authoritative
+`unknown` does (R-PR742). Keeping a direct Error also keeps the failed run that produced it. Substituting the identity
+of a Restart's new run could authorize stopping that run from the previous one's Error.
 
 enforced_by: test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_unknown_keeps_the_previous_status,
 test:crates/farhelm-helm/src/store.rs::an_authoritative_unknown_replaces_a_cached_exit_through_both_writers,

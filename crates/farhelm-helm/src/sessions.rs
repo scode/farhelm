@@ -3342,6 +3342,7 @@ pub(crate) async fn do_stop_session(
         // ended status would weaken Delete's question (R-CF6Z6, R-PR742).
         if session.status.is_live() {
             session.status = farhelm_proto::SessionStatus::Exited { exit_code: None };
+            session.restart_settling = false;
         }
         // With a notice some tabs remain (R-R9KTJ). It names them only in
         // words for the user, so the listing has to tell which.

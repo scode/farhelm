@@ -63,6 +63,7 @@ fn session_list_body() -> SessionListBody {
         claude_trust_prompt: false,
         unknown_authoritative: false,
         workspace_trust_prompt: false,
+        restart_settling: false,
         agent_kind: farhelm_proto::AgentKind::Codex,
         id: "11111111-1111-4111-8111-111111111111:fh-0123abcd".to_string(),
         title: "Fix the widget".to_string(),

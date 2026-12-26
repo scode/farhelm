@@ -89,3 +89,6 @@ nothing here is a current rule.
   R-KAMR0 and R-8XZ82 change (root history). The path doesn't read the target. Source: plan `stop-first-then-clear`.
 - 2026-12-24 (R-QFDQ8): the decision to let Escape take back a prompt still on its way folded take-backs into `stop`.
   Both already counted as user input, so reading the tag alone still suffices. Source is the `keep-typed-messages` plan.
+- 2026-12-26 (R-PR742, R-DGZFS): a provisional unknown keeps the restart flag with the cached status. Keeping Running
+  alone would make the app play the turn-finished sound when startup ends. Source is the restart age and read state TODO
+  (pf-108), queue item `restart-startup-marks-session-unread.md` and plan `session-activity-and-status-follow-ups`.

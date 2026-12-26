@@ -8149,6 +8149,7 @@ impl Supervisor {
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         unsaved_conversation: None,
+                        restart_settling: false,
                         id: row.id,
                         title: row.title,
                         created_at: row.created_at,
@@ -11551,6 +11552,7 @@ impl Supervisor {
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     unsaved_conversation: None,
+                    restart_settling: false,
                     restart_offer: snapshot.restart_offer(
                         row.captured_conversation.as_deref(),
                         row.capture_ownership_version,
@@ -12573,6 +12575,7 @@ impl Supervisor {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             unsaved_conversation: None,
+            restart_settling: false,
             id: id.clone(),
             title,
             // The same value just persisted: a fresh mint for a first-time
@@ -14918,6 +14921,7 @@ impl Supervisor {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             unsaved_conversation: None,
+            restart_settling: false,
             id: entry.info.id.clone(),
             title: entry.info.title.clone(),
             // A restart is a new LAUNCH GENERATION of the same session, not
@@ -14997,6 +15001,15 @@ impl Supervisor {
                     .hooked
                     .store(true, std::sync::atomic::Ordering::Relaxed);
             }
+            // Only a successful terminal Restart gets this window. The
+            // shared constructor also serves recovery from a failed Restart
+            // and direct agents, whose startup is known from their protocol.
+            published
+                .run
+                .activity
+                .lock()
+                .expect("activity mutex poisoned")
+                .restart_settling = true;
             sessions.insert(entry.info.id.clone(), published);
             self.restarting_rows
                 .lock()
@@ -17331,6 +17344,7 @@ impl Supervisor {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             unsaved_conversation: None,
+            restart_settling: false,
             id: row.id.clone(),
             title: row.title.clone(),
             created_at: row.created_at,
@@ -22386,6 +22400,7 @@ pub(crate) mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 unsaved_conversation: None,
+                restart_settling: false,
                 agent_kind: farhelm_proto::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "t".to_string(),

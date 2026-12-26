@@ -127,9 +127,9 @@ to a supervisor.
   disqualified outright (accepted gap).
 - R-2VW0Z: The helm carries `terminal_missing` through its session cache into the app's session row; older cached rows
   decode it as false until refreshed.
-- R-PR742: For a provisional `unknown` reply the helm keeps the prior status it has for that row and replaces the rest
-  of the row (an authoritative `unknown`, from a permanently refused host or a later launch's host that cannot be read
-  (R-6EKEX), replaces any prior status); after a disconnect an identity-less host has none to keep.
+- R-PR742: For a provisional `unknown` reply the helm keeps the prior status and `restart_settling` flag it has for that
+  row and replaces the rest of the row. An authoritative `unknown`, from a permanently refused host or a later launch's
+  host that cannot be read (R-6EKEX), replaces both. After a disconnect an identity-less host has none to keep.
 - R-BW23J: A cached row offering Resume that its stored launch's restart-compatibility check refuses (old Grok) is
   served as `not_captured`; the stored row is unchanged.
 - R-66338: Listing and detail rows carry `blocked: bool`, read with the other viewer state; the mark never changes
@@ -377,15 +377,16 @@ test:crates/farhelm-helm/src/store.rs::mutation_cache_takes_current_terminal_ava
 ### R-PR742: The helm keeps the prior status for a provisional `unknown`
 
 Beyond R-GPJJR (a reloaded live terminal reports provisional `unknown` until fresh status evidence): the helm retains
-the prior status from its per-host cache for a provisional `unknown` reply, if it has one, and replaces the rest of the
-row as usual. Its identity-less in-memory list follows the same rule within a connection. Disconnect clears those rows
-by the identity-less host rule (R-61YQM), so there is no previous status to retain after that supervisor restarts.
+the prior status and `restart_settling` flag from its per-host cache for a provisional `unknown` reply, if it has one,
+and replaces the rest of the row as usual. Its identity-less in-memory list follows the same rule within a connection.
+Disconnect clears those rows by the identity-less host rule (R-61YQM), so there is no previous status to retain after
+that supervisor restarts.
 
 An `unknown` marked authoritative (`crates/farhelm-proto`, R-8F034) is the supervisor's answer for an agent whose host
 it refused for good (`crates/farhelm-supervisor/src/direct_agent`, R-N0Z5E), or whose later launch has a host it cannot
 read (R-6EKEX). No later refresh betters it until the supervisor looks at that host again, as its next start does. It
-replaces a cached `exited` like any definite status would, so the row's Delete asks before ending an agent that may
-still run. (Uninstall reads the live listing, never this cache: R-K8PV2.)
+replaces a cached `exited` like any definite status would, and the flag with it, so the row's Delete asks before ending
+an agent that may still run. (Uninstall reads the live listing, never this cache: R-K8PV2.)
 
 enforced_by: test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_unknown_keeps_the_previous_status,
 test:crates/farhelm-helm/src/store.rs::an_authoritative_unknown_replaces_a_cached_exit_through_both_writers,

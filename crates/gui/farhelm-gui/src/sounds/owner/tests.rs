@@ -388,6 +388,48 @@ fn after_a_reset_an_absent_hosts_next_list_is_a_first_one_again(cx: &mut TestApp
     assert_eq!(recorder.heard(), [Sound::Waiting], "its next change");
 }
 
+/// Push a one-session list during Restart. The row still says Running, so the flag alone lets
+/// the sound owner distinguish startup from work on a turn (R-36NEP).
+fn push_settling(helm: &mut FakeHelm, running: Fixture, cx: &mut VisualTestContext) {
+    let mut listing = change(listing_meta(&[running.key], 1, false), &[running], &[]);
+    listing.upsert[0].value["restart_settling"] = json!(true);
+    helm.push(listing);
+    settle(cx);
+}
+
+/// A Restart can interrupt a running session. Its startup must replace that earlier turn in the
+/// sound history, or going idle will ring for it. Work after Restart still rings on going idle,
+/// and a question or blocked report during startup still rings at once (R-5SAXR, R-12H9H).
+#[gpui::test]
+fn restart_startup_is_silent_but_work_and_waiting_still_ring(cx: &mut TestAppContext) {
+    let running = || in_state("a", "running");
+    let idle = || in_state("a", "idle");
+    let (mut helm, cx, recorder) = open(cx, &[running()], &[], row(None, None, Some(true)), false);
+
+    push_listing(&mut helm, &[idle()], &[], cx);
+    assert_eq!(recorder.heard(), [Sound::TurnFinished], "the chime is on");
+    push_listing(&mut helm, &[running()], &[], cx);
+    push_settling(&mut helm, running(), cx);
+    push_listing(&mut helm, &[idle()], &[], cx);
+    assert_eq!(recorder.heard(), NOTHING, "startup alone");
+
+    push_settling(&mut helm, running(), cx);
+    push_listing(&mut helm, &[running()], &[], cx);
+    assert_eq!(recorder.heard(), NOTHING, "work has only started");
+    push_listing(&mut helm, &[idle()], &[], cx);
+    assert_eq!(recorder.heard(), [Sound::TurnFinished]);
+
+    push_settling(&mut helm, running(), cx);
+    assert_eq!(recorder.heard(), NOTHING);
+    push_listing(&mut helm, &[in_state("a", "waiting")], &[], cx);
+    assert_eq!(recorder.heard(), [Sound::Waiting], "a question");
+
+    push_settling(&mut helm, running(), cx);
+    assert_eq!(recorder.heard(), NOTHING);
+    push_settling(&mut helm, running().blocked(), cx);
+    assert_eq!(recorder.heard(), [Sound::Waiting], "blocked during startup");
+}
+
 // ---- The quiet session -----------------------------------------------------------------------------------------------
 
 /// R-KTGQA: "The open session stays quiet while its window is active". The user is looking at it, so a sound would only

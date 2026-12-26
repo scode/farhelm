@@ -517,11 +517,20 @@ where
                                     // A tab's input says nothing about the
                                     // agent, even when they share a lease.
                                     if route.key.terminal == TerminalId::Agent {
-                                        super::ticker::ActivitySample::queue_user_input(
+                                        let settled = super::ticker::ActivitySample::queue_user_input(
                                             &entry.run.activity,
                                             entry.terminal.as_ref().expect("attached agent terminal"),
                                             || grid.queue_for_pump(bytes),
-                                        )
+                                        )?;
+                                        // Input can end restart startup before
+                                        // the next sample. Check after queueing
+                                        // since live_status takes the same lock.
+                                        if settled
+                                            && super::status::live_status(entry) == farhelm_proto::SessionStatus::Running
+                                        {
+                                            sup.hint_sessions_changed();
+                                        }
+                                        Ok(())
                                     } else {
                                         grid.queue_for_pump(bytes)
                                     }
@@ -1654,6 +1663,7 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 unsaved_conversation: None,
+                restart_settling: false,
                 agent_kind: farhelm_proto::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "x".repeat(farhelm_proto::MAX_FRAME_LEN as usize),
@@ -1725,6 +1735,7 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 unsaved_conversation: None,
+                restart_settling: false,
                 agent_kind: farhelm_proto::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "demo".to_string(),
@@ -1769,6 +1780,7 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 unsaved_conversation: None,
+                restart_settling: false,
                 agent_kind: farhelm_proto::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "demo".to_string(),
