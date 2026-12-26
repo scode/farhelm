@@ -10076,7 +10076,7 @@ impl Render for DirectAgentView {
             font_family: Some(TERMINAL_FONT),
             line_height: Some(self.metrics.line_height()),
         };
-        let link_message = self.links.message(look, window, cx);
+        let link_message = self.links.message(look, pressing, window, cx);
         let tunnel_notice = tunnels::notice_line(&self.tunnels, window, cx);
         let link_message = (!self.inert && (link_message.is_some() || tunnel_notice.is_some()))
             .then(|| {
@@ -10685,6 +10685,7 @@ impl Render for DirectAgentView {
                                 cx.weak_entity(),
                             ))
                             .children(disclosure_anchor)
+                            .children(self.links.message_guard())
                             .children(link_message)
                             .children(pill),
                     )

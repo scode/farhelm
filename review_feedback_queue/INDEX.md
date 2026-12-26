@@ -1939,10 +1939,6 @@ consequences.
   `a_click_right_after_output_changed_the_path_is_judged_on_the_new_text` (`terminal/files/tests.rs:1373`) lets GPUI
   draw before the click, so the guards it names (`R-M5XPE`) never decide.
 
-- [`top-message-click-acts-underneath.md`](top-message-click-acts-underneath.md) — `message_line`
-  (`terminal/disclosure.rs:289`) does not occlude, so the click that dismisses a failed download or refused link also
-  opens a printed address, or toggles a transcript heading, hidden under it (`R-G9KB0`).
-
 - [`reset-upload-report-rules-conflict.md`](reset-upload-report-rules-conflict.md) — `hand_over()`
   (`terminal/attachments.rs:1073`) carries cut-off uploads across a reset and reports each, as `R-6YTCT` requires, while
   `R-2N7QS` and `R-EYM56` allow only the generic notice.

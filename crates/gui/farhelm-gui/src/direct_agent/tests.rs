@@ -16787,6 +16787,399 @@ fn a_failure_in_view_moves_to_a_notice_when_the_chat_is_dimmed(cx: &mut TestAppC
     fails_around_the_card(cx, false);
 }
 
+/// The file links' status line over the transcript. A refused click's explanation in its place is
+/// [`super::links::REFUSAL_ID`].
+const STATUS_LINE: &str = "terminal-file-message-line";
+
+/// How far below the top of the pane the middle of a message one line tall is.
+const MESSAGE_Y: f32 = 14.;
+
+impl Harness<'_> {
+    /// Attach a chat of one long reply, scrolled so that the first of its addresses is where a one-line message goes and the
+    /// next ones follow it, with `notes/plan.md` further down. Returns the point on the file.
+    fn addresses_under_the_line(&mut self) -> gpui::Point<gpui::Pixels> {
+        let addresses: String = (1..=6)
+            .map(|n| {
+                format!(
+                    "https://example.com/{n}/{}\n",
+                    "under-the-message/".repeat(5)
+                )
+            })
+            .collect();
+        let more: String = (1..=60).map(|line| format!("\nline {line}")).collect();
+        self.attach(snapshot(
+            vec![DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: format!("{addresses}\n\nnotes/plan.md\n{more}"),
+            }],
+            None,
+            Vec::new(),
+        ));
+        self.wheel(100_000.);
+        self.present();
+        self.scroll_link_to(MESSAGE_Y);
+        let links = self.link_points();
+        assert_eq!(links.len(), 7, "the premise: six addresses and the file");
+        links[6]
+    }
+
+    /// The points on every link near the top of the transcript, in reading order.
+    fn link_points(&mut self) -> Vec<gpui::Point<gpui::Pixels>> {
+        self.read(|view, _| {
+            (0..20)
+                .flat_map(|row| (0..10).filter_map(move |link| view.links.link_point(row, link)))
+                .collect()
+        })
+    }
+
+    /// Scroll the transcript until its first link is `y` below the pane's top.
+    fn scroll_link_to(&mut self, y: f32) {
+        let first = self.link_points()[0];
+        self.wheel(y - f32::from(first.y));
+        self.present();
+        assert_eq!(
+            self.link_points()[0].y,
+            px(y),
+            "the premise: the link lies where the test needs it"
+        );
+    }
+
+    /// Check and click the file at `on`: one save, whose answer this returns.
+    fn save_file_at(&mut self, on: gpui::Point<gpui::Pixels>) -> FakeAnswer<SavedDownload> {
+        self.rest_on(on);
+        self.disclose_file("/work/notes/plan.md");
+        self.click_at(on);
+        self.save_asked()
+    }
+
+    /// The one save asked for since the transfers were last taken.
+    fn save_asked(&mut self) -> FakeAnswer<SavedDownload> {
+        let mut saves: Vec<_> = self
+            .transfers
+            .take()
+            .into_iter()
+            .filter_map(|transfer| match transfer {
+                FakeTransfer::Download { answer, .. } => Some(answer),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(saves.len(), 1, "the click started one save");
+        saves.remove(0)
+    }
+
+    /// Fail `save` for `reason` and draw the failure.
+    fn fail(&mut self, save: FakeAnswer<SavedDownload>, reason: &str) {
+        save.answer(Err(TransferError::Lost(reason.into())));
+        settle(self.cx);
+        test_support::redraw(self.cx);
+    }
+
+    /// The file links' status line, as it reads.
+    fn file_status(&mut self) -> Option<String> {
+        test_support::label(self.cx, STATUS_LINE)
+    }
+
+    /// Click `count` times at `at` in quick succession, as a double-click does, with a frame drawn after each.
+    fn click_times(&mut self, at: gpui::Point<gpui::Pixels>, count: usize) {
+        for click_count in 1..=count {
+            self.cx.simulate_event(gpui::MouseDownEvent {
+                position: at,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            self.cx
+                .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            settle(self.cx);
+            test_support::redraw(self.cx);
+        }
+    }
+}
+
+/// Why this matters: the message is a solid box over the top of the transcript, and a click on it used to go through to
+/// text the user couldn't see, so it could open an address or fold a heading (R-GJ3JZ).
+///
+/// Specified: over lines of addresses, a single and a double click on a failed download's line, and on a refused click's
+/// explanation, open nothing and leave focus where it was, and the message is gone. The first press of a double-click
+/// already takes the message away, so the second one lands where the text is in view again. Afterwards a click at the
+/// same place opens the address that was under it.
+#[gpui::test]
+fn a_click_on_the_message_line_only_puts_it_away(cx: &mut TestAppContext) {
+    for line in [STATUS_LINE, super::links::REFUSAL_ID] {
+        for count in [1, 2] {
+            let case = format!("{line}, click {count}");
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            let file = h.addresses_under_the_line();
+            if line == STATUS_LINE {
+                let save = h.save_file_at(file);
+                h.fail(save, "connection reset");
+            } else {
+                h.rest_on(file);
+                h.disclose_file("/work/notes/plan.md");
+                let view = h.view.clone();
+                h.cx.update(|_, cx| view.read(cx).links.push_display_off_screen());
+                h.click_at(file);
+            }
+            // Off the file: a refusal is raised above the approval cards until then and takes no press (R-FV5SS).
+            let blank = gpui::point(px(PANE.0 - 40.), file.y);
+            h.rest_on(blank);
+            assert!(
+                test_support::label(h.cx, line).is_some(),
+                "{case}: the premise: the message shows"
+            );
+            // Tab from the editor goes to the window's button after the surface.
+            h.choose();
+            keys(h.cx, "tab");
+            let after = h.cx.update(|_, cx| h.pane.read(cx).after.clone());
+            assert!(test_support::focused(h.cx, &after), "the premise");
+
+            let over = test_support::center(h.cx, line);
+            h.rest_on(over);
+            h.click_times(over, count);
+            assert_eq!(test_support::label(h.cx, line), None, "{case}: gone");
+            assert_eq!(h.cx.opened_url(), None, "{case}: nothing opens");
+            assert!(test_support::focused(h.cx, &after), "{case}: focus stays");
+
+            h.rest_on(blank);
+            h.rest_on(over);
+            h.present();
+            h.click_at(over);
+            let opened = h.cx.opened_url();
+            assert!(
+                opened.is_some_and(|url| url.starts_with("https://example.com/")),
+                "{case}: the address under it opens now"
+            );
+            app.quit();
+        }
+    }
+}
+
+/// Why this matters: a click on the message used to fold or unfold work whose heading it hid, which also stops the
+/// transcript from following its newest rows (R-GJ3JZ).
+///
+/// Specified: with "Downloading…" over a heading, a double-click on the line leaves the work folded; a click at the same
+/// place afterwards opens it.
+#[gpui::test]
+fn a_double_click_on_the_message_line_folds_no_heading_under_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![
+            DirectAgentOutput::ToolCallStarted {
+                started_at_ms: None,
+                id: "t1".into(),
+                kind: ToolKind::Read,
+                title: "src/main.rs".into(),
+                locations: Vec::new(),
+                body: Vec::new(),
+            },
+            DirectAgentOutput::ToolCallFinished {
+                finished_at_ms: None,
+                id: "t1".into(),
+                outcome: ToolOutcome::Completed,
+                body: None,
+            },
+            DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: format!(
+                    "{}notes/plan.md\n{}",
+                    "a line\n".repeat(8),
+                    "a line\n".repeat(60)
+                ),
+            },
+        ],
+        None,
+        Vec::new(),
+    ));
+    h.wheel(100_000.);
+    h.present();
+    let heading = test_support::center(h.cx, "direct-agent-select-0");
+    h.wheel(MESSAGE_Y - f32::from(heading.y));
+    h.present();
+    let heading = test_support::center(h.cx, "direct-agent-select-0");
+    let file = h.link_points()[0];
+    let _save = h.save_file_at(file);
+    assert_eq!(h.file_status().as_deref(), Some("Downloading…"));
+    assert!(
+        test_support::bounds(h.cx, STATUS_LINE).contains(&heading),
+        "the premise: the line hides the heading"
+    );
+    let folded = h.rows().len();
+
+    h.rest_on(heading);
+    h.click_times(heading, 2);
+    assert_eq!(h.file_status(), None, "the line is gone");
+    assert_eq!(h.rows().len(), folded, "the work stays folded");
+    h.click_times(heading, 1);
+    assert_eq!(h.rows().len(), folded + 1, "and opens now");
+}
+
+/// Why this matters: a selection in the transcript grows by the rows the pointer passes over, and "Downloading…" can lie
+/// over the top ones for minutes. Someone who drags up to them must get them in the copy (R-D132T, R-GJ3JZ).
+///
+/// Specified: with "Downloading…" over a reply's first line, a drag from its sixth line up to its first copies all six.
+#[gpui::test]
+fn a_drag_selects_the_rows_under_the_message_line(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let lines = ["first", "second", "third", "fourth", "fifth", "sixth"].join("\n");
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: format!("{lines}\nnotes/plan.md\n{}", "a line\n".repeat(60)),
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.wheel(100_000.);
+    h.present();
+    let first = h.row_bounds("first").center();
+    h.wheel(MESSAGE_Y - f32::from(first.y));
+    h.present();
+    let file = h.link_points()[0];
+    let _save = h.save_file_at(file);
+    assert_eq!(h.file_status().as_deref(), Some("Downloading…"));
+    let (first, sixth) = (
+        h.row_bounds("first").center(),
+        h.row_bounds("sixth").center(),
+    );
+    let line = test_support::bounds(h.cx, STATUS_LINE);
+    assert!(
+        line.contains(&first) && !line.contains(&sixth),
+        "the premise: the line hides the first row, not the sixth"
+    );
+    h.cx.simulate_mouse_down(sixth, MouseButton::Left, Modifiers::none());
+    test_support::redraw(h.cx);
+    h.cx.simulate_mouse_move(first, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.clipboard_text(), Some(lines));
+}
+
+/// Why this matters: a progress line stays for as long as the save runs, so putting it away is only useful if it stays
+/// away, while the outcome is news and must still come. And someone reading shouldn't have to move the pointer off the
+/// line to scroll (R-GJ3JZ, R-9XT34).
+///
+/// Specified: a wheel turn over "Downloading…" scrolls the transcript and leaves the line. A click removes the line, and
+/// the save's outcome still shows when it comes; a click removes that too.
+#[gpui::test]
+fn a_progress_line_scrolls_and_clicked_away_still_gives_the_outcome(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let file = h.addresses_under_the_line();
+    let save = h.save_file_at(file);
+    assert_eq!(h.file_status().as_deref(), Some("Downloading…"));
+    let over = test_support::center(h.cx, STATUS_LINE);
+    h.cx.simulate_event(wheel_at(over, -200.));
+    assert!(h.scroll().0 < px(0.), "it scrolled down");
+    assert_eq!(h.file_status().as_deref(), Some("Downloading…"));
+
+    h.click_at(over);
+    assert_eq!(h.file_status(), None);
+    save.answer(Ok(SavedDownload {
+        path: "/home/u/Downloads/plan.md".into(),
+        open: farhelm_helm_client::OpenOutcome::NotAsked,
+    }));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert_eq!(
+        h.file_status().as_deref(),
+        Some("Saved to /home/u/Downloads/plan.md")
+    );
+    let over = test_support::center(h.cx, STATUS_LINE);
+    h.click_at(over);
+    assert_eq!(h.file_status(), None);
+}
+
+/// Why this matters: a click on a link at the top of the transcript brings the message up under the pointer itself. The
+/// transcript must not take the pointer's leaving for a link display that covered its own pointer: that holds the
+/// display back until the pointer moves off, so the link would seem dead once the message was gone (R-8CCXS, R-GJ3JZ).
+///
+/// Specified: a click on a file on the top line saves it, and "Downloading…" lies under the pointer. After a click on
+/// that, resting at the same point checks the file and shows its display again, and a click saves it again.
+#[gpui::test]
+fn a_message_that_comes_up_under_the_pointer_holds_nothing_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.reply_at_the_top("notes/plan.md");
+    h.scroll_link_to(MESSAGE_Y);
+    let on = h.link_points()[0];
+    let _save = h.save_file_at(on);
+    assert_eq!(h.file_status().as_deref(), Some("Downloading…"));
+    assert!(
+        test_support::bounds(h.cx, STATUS_LINE).contains(&on),
+        "the premise: the line lies under the pointer"
+    );
+    h.click_at(on);
+    assert_eq!(h.file_status(), None, "the click put the line away");
+    assert!(!h.read(|view, _| view.links.held_back()));
+
+    h.rest_on(on);
+    let check = h
+        .transfers
+        .take()
+        .into_iter()
+        .filter_map(|transfer| match transfer {
+            FakeTransfer::Stat { answer, .. } => Some(answer),
+            _ => None,
+        })
+        .next_back()
+        .expect("the file is checked again");
+    check.answer(Ok(ready_file("/work/notes/plan.md")));
+    settle(h.cx);
+    h.present();
+    assert!(
+        test_support::drawn(h.cx, FILE_DISCLOSURE),
+        "the display is back"
+    );
+    h.click_at(on);
+    let _save = h.save_asked();
+}
+
+/// Why this matters: a link's display near the top of the transcript lies partly over the message line, and a click on a
+/// link counts only while nothing covers its display (R-7RPY1, R-2B4KQ). The line takes the pointer now, so if it were
+/// taken for a cover, a file near the top couldn't be downloaded while a failure is up.
+///
+/// Specified: in a window with room for the display only above the link, a file link's display overlaps a long failure's
+/// line, and a click on the link still saves the file.
+#[gpui::test]
+fn a_display_over_the_message_line_still_lets_its_link_be_clicked(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: format!(
+                "{}notes/plan.md\n{}",
+                "a line\n".repeat(8),
+                "a line\n".repeat(60)
+            ),
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.wheel(100_000.);
+    h.present();
+    // Just below the message at its tallest, three lines, so that the display above the link reaches into it.
+    h.scroll_link_to(90.);
+    let file = h.link_points()[0];
+    let save = h.save_file_at(file);
+    let long = "the host said that the connection was reset by the other side. ".repeat(8);
+    h.fail(save, &long);
+    let blank = gpui::point(px(PANE.0 - 40.), file.y);
+    h.rest_on(blank);
+    h.cx.simulate_resize(gpui::size(px(PANE.0), file.y + px(24.)));
+    settle(h.cx);
+    h.rest_on(file);
+    h.disclose_file("/work/notes/plan.md");
+    let line = test_support::bounds(h.cx, STATUS_LINE);
+    let display = test_support::bounds(h.cx, FILE_DISCLOSURE);
+    assert!(
+        line.intersects(&display),
+        "the premise: they overlap, {line:?} and {display:?}"
+    );
+    h.click_at(file);
+    let _save = h.save_asked();
+    assert_eq!(h.refusal(), None);
+}
+
 /// Why: R-8CCXS and R-5V0FF, which the transcript shares by R-Z6HX9 and R-KJ5VF: a display taller than the room above
 /// and below the pointer is pushed back over the pointer by the layer manager's clamp, so it hides the link it
 /// describes. The transcript used to keep such a display open, and a click on the link landed on the display and did

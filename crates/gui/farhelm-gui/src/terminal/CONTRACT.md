@@ -28,12 +28,12 @@ reason = "renderer fixtures (grid recordings through the real encoder) used by s
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "the file status line precedence (R-GJ3JZ) needs a summary that names its shared line and what a refused click does to be followed alone; with the rule on attachment messages (R-QGTVP), the summary is past the 2.5 KB cap; left for summary maintenance"
+reason = "the file status line precedence (R-GJ3JZ) needs a summary that names its shared line, what a refused click does and what a click on the line does to be followed alone; with the rule on attachment messages (R-QGTVP), the summary is past the 2.5 KB cap, at about 3.4 KB; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "the rule on attachment messages (R-QGTVP), whose detail says why no message is hidden and which input the strip takes, brings the file past 15.0 KB; splitting the attachment rules out needs a submodule, left for spec maintenance"
+reason = "the rule on attachment messages (R-QGTVP), whose detail says why no message is hidden and which input the strip takes, and what a click on the message line does (R-GJ3JZ) bring the file past 15.0 KB, to about 19.4 KB; splitting the attachment rules out needs a submodule, left for spec maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -73,8 +73,8 @@ hovers and clicks) is in `INTERNALS.md`.
 - R-FS5ZT: A copy-contents click asks the download route for neither `save_to_downloads` nor `open`.
 - R-9JKZT: On Linux a file copy puts only text on the clipboard.
 - R-5Q508: Accepted gap: "Copy failed" covers only Farhelm's side; a write the system drops still shows as copied.
-- R-GJ3JZ: Saves and the copy share one status line: a success never replaces a showing failure; progress returns when a
-  line leaves mid-run; a refused click clears it.
+- R-GJ3JZ: Saves and the copy share one status line: a success never replaces a showing failure; progress returns when
+  an outcome leaves mid-run; a refused click clears it; a click on it only puts it away.
 - R-2K6VH: No GUI code touches a downloaded file: saving and opening happen in the helm.
 - R-QYD9H: The file display's stripe and size color use decimal sizes (1000 bytes per KB) and exact byte thresholds.
 - R-8D3PZ: Admitted downloads ask the helm to save into Downloads, adding `open` only on modifier-click when stat
@@ -187,6 +187,14 @@ while a failure shows is not shown: the failure stays until the next press, down
 failure is pressed away, while the copy or a save still runs, the line says "Copying…" (the copy is named when both run)
 or "Downloading…" again rather than going blank. A refused click still clears the line outright.
 
+A click on this line, or on a refused click's explanation in its place, puts it away and reaches nothing under it: no
+link opens, nothing is selected, the program gets no press and focus stays. As an exception to R-6V6DF, that holds for a
+whole double-click, though its first press already puts the line away. A double-click on a link doesn't put away the
+line that its first press brought up. A progress line put away this way stays away until a save or copy starts or ends.
+The wheel still scrolls the surface beneath, and a selection being dragged still reaches the text under a status line.
+The line otherwise keeps the pointer from the text under it, so a link there can be hovered again only once the line is
+gone (accepted). While an explanation is raised above the approval cards it takes no input (R-FV5SS).
+
 Why: a failure is the user's only explanation for a transfer that did nothing, and a later success fading it away left
 none; a blank line while a save runs reads as nothing in progress. A hidden success's work is still done: the file is in
 Downloads, or the contents are on the clipboard; a hidden skipped notice loses only the news that the copy stood down
@@ -194,7 +202,20 @@ for a newer one (R-1JGRX).
 
 enforced_by: test:files/tests.rs::a_save_finishing_behind_a_copy_failure_leaves_the_failure,
 test:files/tests.rs::a_copy_outcome_leaving_while_a_save_runs_goes_back_to_downloading,
-test:files/tests.rs::with_a_copy_and_a_save_running_the_line_names_the_copy_and_a_refusal_still_clears_it
+test:files/tests.rs::with_a_copy_and_a_save_running_the_line_names_the_copy_and_a_refusal_still_clears_it,
+test:files/tests.rs::a_click_on_the_message_line_only_puts_it_away,
+test:files/tests.rs::a_double_click_on_a_file_under_the_message_line_keeps_its_progress,
+test:files/tests.rs::a_progress_line_clicked_away_stays_away_and_the_outcome_still_shows,
+test:files/tests.rs::the_wheel_over_the_message_line_scrolls_the_terminal,
+test:files/tests.rs::a_display_over_the_message_line_still_lets_its_link_be_clicked,
+test:files/tests.rs::a_click_on_the_message_line_ends_the_drag_hint,
+test:files/tests.rs::a_message_that_comes_up_under_the_pointer_holds_nothing_back,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_on_the_message_line_only_puts_it_away,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_double_click_on_the_message_line_folds_no_heading_under_it,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drag_selects_the_rows_under_the_message_line,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_display_over_the_message_line_still_lets_its_link_be_clicked,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_progress_line_scrolls_and_clicked_away_still_gives_the_outcome,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_message_that_comes_up_under_the_pointer_holds_nothing_back
 
 ### R-2K6VH: The helm saves and opens downloads
 
