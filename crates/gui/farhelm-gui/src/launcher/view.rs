@@ -88,7 +88,7 @@ use crate::host_text::{self, HostSentence, HostText, Line};
 use crate::hosts::identity::{display_name, phase, row_host_name};
 use crate::layers::{self, Dialog, DialogPlacement, LayerId, MainAction};
 use crate::operations::OpKey;
-use crate::prompt::{ActionFrame, ShownAction};
+use crate::prompt::{ActionFrame, Answer, ShownAction};
 use crate::session_list::menu::LAUNCH_PENDING;
 use crate::session_list::replace;
 use crate::store::HelmStore;
@@ -162,6 +162,17 @@ const PROMPT_SPELLED_OUT: &str =
 /// held, and this sentence is worded as the host change's (`launch::HOST_CHANGE_IN_FLIGHT`), since it is the same kind
 /// of wait.
 const SOURCE_BUSY: &str = "Wait for the current action on this session to finish";
+
+/// A launcher answer can start a session without going through Launch. Check the same slot before the prompt
+/// accepts the answer, including before a permanent YOLO answer writes a setting. Plain Replace has no launcher.
+fn launch_answer(button: Answer, launcher: Option<EntityId>) -> Answer {
+    match launcher {
+        Some(id) => {
+            button.disabled_while(move |cx| launch::another_busy(id, cx).then_some(LAUNCH_PENDING))
+        }
+        None => button,
+    }
+}
 
 /// Why Launch waits while the Save as template panel is open, the old launcher's words: the panel saves a template, and
 /// a launch beside it would start a session the user had not finished choosing to keep.
@@ -763,10 +774,13 @@ pub(crate) struct Launcher {
     drawn_revision: u64,
     /// What the last agent-choice edit cleared or refused, said under the agent choices until the next one.
     notice: Option<String>,
-    /// Whether the main action was pressed since the draft last changed, which shows the launcher's live refusal
-    /// beside it. A stale permanent YOLO answer sets it too, since it stands for a press that could not go ahead
-    /// (`yolo_question`).
+    /// Show the live refusal beside the main action after a press, including a stale permanent YOLO answer.
+    /// An edit clears it. When a press left a confirmation waiting for another launch, that launch ending
+    /// clears it too, so the alert doesn't pick up an unrelated refusal.
     pressed: bool,
+    /// Previous observation for detecting when answers become available again. A press checks the live slot.
+    another_was_busy: bool,
+    _launch_slot: Subscription,
     /// The helm's last refusal. Editing or retrying clears it unless the registration is still missing.
     /// The draft can't change which custom agent a restart needs.
     refused: Option<launch::RefusedLaunch>,
@@ -799,6 +813,9 @@ pub(crate) struct Launcher {
     /// go on taking this much room, so that the main action above them does not move from under the pointer
     /// ([`model_field::ModelField::press_held`]).
     footer_lines_height: Rc<Cell<gpui::Pixels>>,
+    /// Each refused press beside a waiting question reveals its reason once. Further draws must let
+    /// the user scroll back to Cancel even while the alert stays up.
+    reveal_wait: bool,
     /// The composer search box's text: what the user is searching for, emptied when they take a row.
     pub(super) search: TextInputState,
     /// The search box's open results, highlight and last refusal (`search`).
@@ -1132,6 +1149,8 @@ impl Launcher {
             catalog_error: None,
             notice: None,
             pressed: false,
+            another_was_busy: launch::another_busy(cx.entity_id(), cx),
+            _launch_slot: launch::observe_slot(cx),
             source_frame: ActionFrame::default(),
             template_revision: 0,
             template_frame: ActionFrame::default(),
@@ -1155,6 +1174,7 @@ impl Launcher {
             opened,
             model_field: model_field::ModelField::default(),
             footer_lines_height: Rc::default(),
+            reveal_wait: false,
             search,
             search_box: search::SearchBox::default(),
             host_picker: host_picker::HostPicker::default(),
@@ -1591,6 +1611,32 @@ impl Launcher {
             .map(|row| row.info.launch.clone())
     }
 
+    /// The slot and store can both report a launch ending. Hold the answers once, until the user sees them
+    /// enabled. Otherwise a press aimed at a disabled button could authorize a launch or a host setting (R-45WFZ).
+    pub(super) fn follow_launch(&mut self, cx: &mut Context<Self>) {
+        let busy = launch::another_busy(self.id, cx);
+        if busy == self.another_was_busy {
+            return;
+        }
+        self.another_was_busy = busy;
+        if !busy {
+            if let Some(inline) = self.yolo_inline(cx) {
+                inline.wait_for_frame(cx);
+                self.pressed = false;
+            } else if let Some(inline) = self.sandbox_inline(cx) {
+                inline.wait_for_frame(cx);
+                self.pressed = false;
+            }
+        }
+        cx.notify();
+    }
+
+    /// A refused Launch press must explain the wait without retiring the question the notice brought back.
+    fn confirmation_waiting(&self, cx: &App) -> bool {
+        launch::another_busy(self.id, cx)
+            && (self.yolo_inline(cx).is_some() || self.sandbox_inline(cx).is_some())
+    }
+
     /// Why the draft cannot launch now, if it cannot. A host change in flight comes before every other reason, in every
     /// mode: the draft may be complete, and it is the window, not the draft, that is not ready. Another launch that is
     /// still pending comes next for the same reason. Only a form opened from its notice can meet that one, since
@@ -1721,11 +1767,10 @@ impl Launcher {
         }
     }
 
-    /// What the main action stops of its source, as a line for the notices region, first in it as the old launcher's
-    /// footer notices had it: Replace with's warning (`.launch-composer-replace-warning`), since the launch button is
-    /// the confirmation of the source's delete, or Restart with's while its agent works. Either follows the source while
-    /// the launcher stays open. A polite status, so a change is announced without interrupting. `None` when there is
-    /// nothing to say.
+    /// What the main action stops of its source. Only the alert about a pending launch can come before it.
+    /// Replace with warns because the launch button confirms deletion of the source. Restart with warns
+    /// while the agent works. Both follow the source while the launcher stays open and announce changes
+    /// without interrupting. `None` when there is nothing to say.
     fn source_warning_line(&self, palette: &theme::Palette, cx: &App) -> Option<Stateful<Div>> {
         // Restart with's warning while its source works, in the same place and look: the old launcher's
         // `.launch-composer-restart-warning`, worded as it was.
@@ -1882,6 +1927,16 @@ impl Launcher {
         // without consent beside the one the answer sends with it. The open setup question owns it the same way. Before
         // that question opens, while its setting is read, a press is kept below.
         if self.yolo_in_flight(cx) || self.hook_inline(cx).is_some() {
+            return;
+        }
+        // Launch normally submits anew beside a YOLO or sandbox question. While another launch is out,
+        // stop here, before a submit clears the question or a pending read can remember the press.
+        if self.confirmation_waiting(cx) {
+            // As on submit, this press supersedes any refused shortcut (R-QR5S8).
+            self.note = None;
+            self.pressed = true;
+            self.reveal_wait = true;
+            cx.notify();
             return;
         }
         if self.press_waiting_checkout_launch(mark, cx) {
@@ -3597,14 +3652,9 @@ impl Render for Launcher {
                     .into_any_element(),
             )
         });
-        // What a press of Launch has to say, in the old footer's order: the warning about what it stops of its source
-        // first (Replace with's, or Restart with's while the agent works), then the YOLO question or the sandbox
-        // question while one is up (a submit retires both before it can raise either), else the refusal. The warning
-        // comes first so that a tall question, which scrolls in the notices region, cannot push it out of sight: the
-        // question's answers launch with the warning's guard, so the warning must be on screen at that click. This
-        // launcher's banner (a quick launch's needs-more-choices or number-key banner) comes right after the warning,
-        // as its own element: it answers what the user did last, and the question or alert below it still shows. A
-        // Template and command-field refusals are shown below that field (`view::search`).
+        // The answers carry the source warning's guard, so keep the warning above the question. A question
+        // usually takes the refusal's place. When Launch has to explain why the answers are disabled, put
+        // its alert first and scroll back to it from the answers at the bottom (R-Q8HQG).
         let warning = self.source_warning_line(palette, cx);
         let note = self.note_element(palette);
         let save_refusal = self.save_refusal_line(palette);
@@ -3622,7 +3672,15 @@ impl Render for Launcher {
                     .cloned()
                     .map(IntoElement::into_any_element)
             });
-        let shows_fix = has_fix && question.is_none();
+        let waiting = self.confirmation_waiting(cx);
+        let reveal_wait = std::mem::take(&mut self.reveal_wait) && waiting;
+        let show_alert = question.is_none() || waiting;
+        let (wait_alert, alert) = if waiting {
+            (alert, None)
+        } else {
+            (None, alert)
+        };
+        let shows_fix = has_fix && show_alert;
         self.drawn_fix = shows_fix || (covered && self.drawn_fix);
         let held_height = if self.model_field.press_held() {
             self.footer_lines_height.get()
@@ -3639,7 +3697,6 @@ impl Render for Launcher {
             || alert.is_some()
             || registration_status.is_some())
         .then(|| {
-            let last = question.or(alert);
             let height = self.footer_lines_height.clone();
             let measure = gpui::canvas(
                 move |bounds, _, _| height.set(bounds.size.height),
@@ -3652,13 +3709,15 @@ impl Render for Launcher {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
+                .children(wait_alert)
                 .children(warning)
                 .children(note)
                 .children(hook_saved)
                 .children(yolo_setting_result)
                 .children(save_refusal)
                 .children(registration_status)
-                .children(last)
+                .children(alert.filter(|_| show_alert))
+                .children(question)
         });
         if notices.is_none() {
             self.footer_lines_height.set(px(0.));
@@ -3789,6 +3848,9 @@ impl Render for Launcher {
         if let Some(notices) = notices {
             // Under the actions row: the refusal, the Replace and Restart warnings and the YOLO question follow it.
             frame = frame.notices(notices).notices_below();
+            if reveal_wait {
+                frame = frame.notices_from_start();
+            }
             // The region is bounded, so a tall question or a long failure runs out of view. From an answer inside, the
             // stop lets the user page back through what they are asked without answering it: focus reveals Cancel at
             // the bottom of the sandbox question. A message without a control is a stop itself, or its end could not be

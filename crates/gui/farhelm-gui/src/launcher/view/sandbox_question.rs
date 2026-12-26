@@ -168,7 +168,7 @@ impl Launcher {
         }
         let launcher = cx.weak_entity();
         state.inline = Some(prompt::ask_inline(
-            question(&state.ask),
+            question(&state.ask, self.id),
             mark,
             move |scope: CreationScope, window, cx| {
                 // The answer is the press the launch's moved-on check counts from.
@@ -197,14 +197,17 @@ impl Launcher {
 /// The launcher keeps its own answers and starts on Cancel. Only the
 /// typed scope travels back with Create and launch. The pricing link and
 /// everything it describes come from the same summary as Add host.
-fn question(words: &CreationQuestion) -> Question<CreationScope> {
+fn question(words: &CreationQuestion, launcher: gpui::EntityId) -> Question<CreationScope> {
     let summary = &words.summary;
     Question::new(
         words.title,
-        Answer::new(
-            words.confirm_label,
-            HoverHelp::tooltip(words.confirm_help),
-            Tier::Primary,
+        super::launch_answer(
+            Answer::new(
+                words.confirm_label,
+                HoverHelp::tooltip(words.confirm_help),
+                Tier::Primary,
+            ),
+            Some(launcher),
         ),
         words.scope.clone(),
     )

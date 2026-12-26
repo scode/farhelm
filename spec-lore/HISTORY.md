@@ -44,6 +44,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   badge for waiting failures. The maintainer declined both replacing notices and keeping only running downloads while
   pausing the fade in an inactive window.
 
+- 2026-12-26 (R-G2CDR, R-2PHC8) The maintainer approved keeping a reopened launcher's confirmation while another launch
+  is busy. Previously an answer could dismiss the question without launching. Launch itself submits anew only once the
+  other launch ends. Source: plan `menu-escape-focus-and-waiting-forms`, TODO `pf-020`.
+
+- 2026-12-26 (R-Q8HQG) The maintainer chose to show the wait message beside the confirmation on a refused Launch press.
+  Otherwise the question would hide why the press did nothing. Source: plan `menu-escape-focus-and-waiting-forms`, TODO
+  `pf-020`.
+
 - 2026-12-26 (R-39HEM, R-NQMYN, R-NEN0F, R-QPEP8) The maintainer authorized these changes with the
   `host-setup-update-and-uninstall-follow-ups` plan. Adopt ends the automatic-update pause from a failed uninstall of
   the old installation. When the user's Update finds a changed identity, or Setup or Update finds another owner, Farhelm

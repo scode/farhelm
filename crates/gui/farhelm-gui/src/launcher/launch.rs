@@ -204,7 +204,7 @@ enum Waiting {
     Reply,
 }
 
-/// The slot's entity, made the first time a launcher is held: a submit, or a quick launch's preparation.
+/// The slot's entity, shared by launchers from the time they start watching for other launches.
 struct Slot(Entity<LaunchSlot>);
 
 impl Global for Slot {}
@@ -228,6 +228,13 @@ fn slot(cx: &mut App) -> Entity<LaunchSlot> {
     });
     cx.set_global(Slot(slot.clone()));
     slot
+}
+
+/// Tell a waiting form when it can launch again. Neither the end of a hidden preparation nor the end of a run
+/// accepted with a 202 has to settle an operation in the store.
+pub(super) fn observe_slot(cx: &mut gpui::Context<Launcher>) -> gpui::Subscription {
+    let slot = slot(cx);
+    cx.observe(&slot, |launcher, _, cx| launcher.follow_launch(cx))
 }
 
 /// What `launcher` waits for as the current UI session's busy launcher, or `None` if it is not that; without making the

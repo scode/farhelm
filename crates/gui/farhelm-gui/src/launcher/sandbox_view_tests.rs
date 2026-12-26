@@ -1393,6 +1393,133 @@ fn prepare_sandbox_unseen(cx: &mut VisualTestContext) {
     });
 }
 
+/// Leave a quick launch waiting for permission to create a sandbox. A waiting New holds back another New,
+/// so start a Clone and bring New back through its notice after the helm accepts the Clone's create.
+/// At that point the operation key is free but its sandbox is still being prepared.
+fn waiting_beside_accepted_create(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext, Value) {
+    let (mut helm, cx) = opened(cx, &usable());
+    prepare_sandbox_unseen(cx);
+    test_support::keys(cx, "x");
+    assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+    assert!(!any_open(cx));
+    assert!(name_of(cx, "notice-open-launcher-LaunchNotStarted").is_some());
+
+    let mut cloned = command_draft();
+    cloned.mode = super::draft::Mode::Clone { source: "a".into() };
+    cx.update(|window, cx| {
+        assert!(super::view::open(cloned, &Mark::take(cx), window, cx).is_some());
+    });
+    answer_with(&mut helm, cx, Some(&usable()), |_| false);
+    assert!(press_in_new_sandbox(&mut helm, cx, &usable()).is_empty());
+    test_support::click(cx, "prompt-confirm");
+    let sent = environment_creates(&mut helm, cx, &usable());
+    let (create, _) = the_create(&sent);
+    let run = sandbox_run(
+        "prepare-snapshot",
+        "Preparing ready for sessions…",
+        None,
+        None,
+    );
+    push_run(&mut helm, cx, run.clone());
+    helm.reply(
+        create.id,
+        202,
+        Some(json!({"host_id": NEW_HOST, "run_id": RUN})),
+    );
+    settle(cx);
+    assert!(cx.update(|_, cx| super::launch::environment_create_running(cx)));
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    settle(cx);
+    assert_eq!(draft(cx).mode, super::draft::Mode::New);
+    assert_eq!(
+        name_of(cx, "prompt").as_deref(),
+        Some("Create a sandbox for this session?")
+    );
+    (helm, cx, run)
+}
+
+/// While the Clone's sandbox starts, neither Create and launch nor Launch can dismiss New's confirmation.
+/// Launch must bring its reason into view even from the bottom of a tall question. The user can scroll
+/// back and cancel without sending another billed request.
+#[test]
+fn the_waiting_sandbox_question_stays_cancellable() {
+    use super::view_tests::{paints_words_whole, with_real_text_system};
+
+    with_real_text_system(|cx| {
+        let (mut helm, cx, _) = waiting_beside_accepted_create(cx);
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        // Click focus varies by platform, so scroll with the pointer over the notices themselves.
+        let to_answers = |cx: &mut VisualTestContext| {
+            let position = test_support::center(cx, "launcher-notices");
+            cx.simulate_mouse_move(position, None, gpui::Modifiers::none());
+            cx.simulate_event(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+                ..Default::default()
+            });
+            settle(cx);
+            assert!(paints_words_whole(cx, "prompt-cancel", "Cancel"));
+            assert!(!paints_words_whole(cx, "sandbox-question-recipe", "ready"));
+        };
+        to_answers(cx);
+        super::pending_tests::check_waiting_answer(cx, "prompt-confirm", "Create and launch");
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(
+            shown_refusal(cx).as_deref(),
+            Some("Not launched. Wait for the pending launch to finish")
+        );
+        assert!(paints_words_whole(
+            cx,
+            "launcher-refusal",
+            "Wait for the pending launch to finish"
+        ));
+        assert!(name_of(cx, "prompt-confirm").is_some());
+        to_answers(cx);
+        test_support::click(cx, "prompt-cancel");
+        assert!(name_of(cx, "prompt-confirm").is_none());
+        assert_eq!(draft(cx).target, Some(sandbox("ready")));
+        assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+    });
+}
+
+/// A run ending changes no words in the sandbox question. A click aimed at the disabled answer must still
+/// be ignored, even when released after the new frame appears. Only a fresh click may start the billed work.
+#[gpui::test]
+fn the_waiting_sandbox_answer_needs_a_frame_after_a_run_ends(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut run) = waiting_beside_accepted_create(cx);
+    super::pending_tests::check_waiting_answer(cx, "prompt-confirm", "Create and launch");
+    test_support::show_next_frame(cx);
+    run["status"] = json!("failed");
+    run["steps"][0]["status"] = json!("failed");
+    run["message"] = json!("Preparation failed");
+    push_run(&mut helm, cx, run);
+    assert!(!cx.update(|_, cx| super::launch::busy(cx)));
+    assert_eq!(
+        name_of(cx, "prompt-confirm").as_deref(),
+        Some("Create and launch")
+    );
+    assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+
+    // The answer is drawn enabled. Keep the presentation callback pending for one whole click and the
+    // start of another. The click helper would present a frame before pressing.
+    let at = test_support::center(cx, "prompt-confirm");
+    cx.simulate_click(at, gpui::Modifiers::none());
+    assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    test_support::show_next_frame(cx);
+    assert!(test_support::bounds(cx, "prompt-confirm").contains(&at));
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+    test_support::click(cx, "prompt-confirm");
+    let sent = environment_creates(&mut helm, cx, &usable());
+    let (_, body) = the_create(&sent);
+    assert_eq!(body["confirmed"], true);
+    assert_eq!(body["confirmed_scope"]["recipe"], "ready");
+}
+
 /// The old app's rule for a quick launch that would create a sandbox without the launcher on screen: reveal the
 /// launcher with the question instead of creating (`create_form.rs` at the reference commit). A quick launch decides
 /// out of sight whether to launch or show New, and a sandbox template's draft is decided against the account, so it

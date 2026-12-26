@@ -823,11 +823,17 @@ prefix is left out where it would be untrue:
   removed or its removal could not be confirmed (R-WBB7X);
 - how a new environment's launch ended is unknown.
 
+While a reopened waiting form shows an open YOLO or sandbox confirmation and another launch is busy, a refused press
+shows the alert together with the confirmation, which stays (R-G2CDR).
+
 A failed environment launch shows the helm's words whole, which already start with "Not launched." (R-0NTQR). A Restart
 with whose answer was lost for another reason than the host's timeout keeps "Restart error.". The notice shown to a user
 who has moved on makes the same distinctions.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_refusal_beside_launch_is_an_alert,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::enter_keeps_the_waiting_yolo_question_until_an_edit,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hidden_preparation_ending_releases_the_yolo_question,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sandbox_question_stays_cancellable,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::restart_with_starts_on_cancel_and_says_restart_error,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_timed_out_create_comes_back_without_not_launched,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_timed_out_create_the_user_moved_on_from_has_its_own_notice,

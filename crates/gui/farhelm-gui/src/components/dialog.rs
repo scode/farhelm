@@ -115,6 +115,7 @@ pub struct DialogFrame {
     top_band: Option<AnyElement>,
     notices_rule: bool,
     notices_below: bool,
+    notices_from_start: bool,
     compact: bool,
     scroll_stop: Option<SharedString>,
     notices_stop: Option<SharedString>,
@@ -166,6 +167,7 @@ impl DialogFrame {
             top_band: None,
             notices_rule: false,
             notices_below: false,
+            notices_from_start: false,
             compact: false,
             scroll_stop: None,
             notices_stop: None,
@@ -331,6 +333,13 @@ impl DialogFrame {
     /// ([`Self::notices_rule`]), whose rule separates them from a row below.
     pub fn notices_below(mut self) -> Self {
         self.notices_below = true;
+        self
+    }
+
+    /// Reveal a new message at the top of an already scrolled notices region without moving focus.
+    /// Request this only for the first draw after the press so the user can scroll back to the answers.
+    pub(crate) fn notices_from_start(mut self) -> Self {
+        self.notices_from_start = true;
         self
     }
 
@@ -640,6 +649,9 @@ impl RenderOnce for DialogFrame {
         let notices_stop = self.notices_stop;
         let notices = self.notices.map(|notices| {
             let scroll = scroll_handle(format!("{}-notices-scroll", self.id), window, cx);
+            if self.notices_from_start {
+                scroll.set_offset(Default::default());
+            }
             let region = div()
                 .id(ElementId::Name(format!("{}-notices", self.id).into()))
                 .debug_selector(|| format!("{}-notices", self.id))

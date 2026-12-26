@@ -2019,34 +2019,151 @@ fn the_template_chord_changes_a_waiting_form_while_a_launch_is_out(cx: &mut Test
     );
 }
 
-/// The YOLO question's answer launches without going through the Launch button, so it needs the same check
-/// (R-S5F31). Specified: with a's form waiting on the question and e's Replace out, answering the question asked in a's
-/// form sends nothing and names the pending launch, and e's refusal still comes back.
-#[gpui::test]
-fn a_waiting_forms_yolo_answer_does_not_launch_over_a_busy_one(cx: &mut TestAppContext) {
+/// Leave a's YOLO question behind its notice. Only a launch for a different action or session can start now.
+fn waiting_yolo(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     assert!(replace_with(cx, "a"));
     let asked = pressed(&mut helm, cx);
     keys(cx, "x");
     super::yolo_tests::refuse_for_yolo(&mut helm, cx, asked.id);
     assert!(notice_posted(cx), "the premise: a's question waits");
+    (helm, cx)
+}
+
+/// Open a's waiting question while e's Replace is out. Leave e's reply to the test so it can check that
+/// a's confirmation is still there and that e's refusal has somewhere to go.
+fn yolo_beside_replace(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, u64) {
+    let (mut helm, cx) = waiting_yolo(cx);
     assert!(replace_with(cx, "e"));
     edit_draft(cx, |draft| draft.edit_name("e kept".into()));
     let busy = pressed(&mut helm, cx);
 
     test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     settle(cx);
-    test_support::click(cx, "prompt-confirm");
-    assert!(replaces(&mut helm, cx).is_empty(), "nothing was sent");
     assert_eq!(
-        shown_refusal(cx).as_deref(),
-        Some("Not launched. Wait for the pending launch to finish")
+        name_of(cx, "prompt").as_deref(),
+        Some("Confirm YOLO launch")
     );
-    helm.reply(busy.id, 409, Some(json!("e was refused")));
+    assert!(cx.update(|_, cx| super::launch::busy(cx)));
+    (helm, cx, busy.id)
+}
+
+/// The permanent answer changes a host setting even before it launches. All three answers must wait, while
+/// Cancel still dismisses just the question and leaves both drafts reachable (R-G2CDR).
+#[gpui::test]
+fn a_waiting_forms_yolo_answer_does_not_launch_over_a_busy_one(cx: &mut TestAppContext) {
+    let (mut helm, cx, busy) = yolo_beside_replace(cx);
+    for (id, label) in [
+        ("prompt-confirm", "Start YOLO session anyway"),
+        ("prompt-alternative-0", "Start guarded session instead"),
+        (
+            "prompt-alternative-1",
+            "Start, and don't ask again on this host",
+        ),
+    ] {
+        super::pending_tests::check_waiting_answer(cx, id, label);
+    }
+    assert!(shown_refusal(cx).is_none());
+    test_support::click(cx, "prompt-cancel");
+    assert!(name_of(cx, "prompt").is_none());
+    assert!(any_open(cx));
+    let queued = helm.commands();
+    assert!(
+        queued
+            .iter()
+            .all(|command| !command.path.ends_with("/replace")
+                && !command.path.ends_with("/yolo-without-asking")),
+        "{queued:?}"
+    );
+    helm.reply(busy, 409, Some(json!("e was refused")));
+    for read in &queued {
+        answer_read(&mut helm, read);
+    }
     settle(cx);
     keys(cx, "escape");
     test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     assert_waiting_form(cx, "e");
+}
+
+/// Replace normally submits anew beside YOLO. Until the other launch ends it must instead explain the
+/// refusal above the open question. Enter in a field supersedes a shortcut refusal just like Launch,
+/// and an edit invalidates consent.
+#[gpui::test]
+fn enter_keeps_the_waiting_yolo_question_until_an_edit(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = yolo_beside_replace(cx);
+    keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
+    assert_eq!(
+        name_of(cx, "launcher-note").as_deref(),
+        Some("No template is marked ⚡ for quick launch")
+    );
+    click_in_body(cx, "launcher-name");
+    assert!(super::view_tests::shown_name_focus_and_selection(cx).0);
+    keys(cx, "enter");
+    assert!(name_of(cx, "launcher-note").is_none());
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Wait for the pending launch to finish")
+    );
+    assert!(name_of(cx, "prompt-confirm").is_some());
+    assert!(super::view_tests::shown_name_focus_and_selection(cx).0);
+    cx.simulate_input("x");
+    settle(cx);
+    assert!(draft(cx).name.value().contains('x'));
+    assert!(name_of(cx, "prompt-confirm").is_none());
+    assert!(shown_refusal(cx).is_none());
+    assert!(
+        helm.commands()
+            .iter()
+            .all(|command| !command.path.ends_with("/replace"))
+    );
+}
+
+/// A hidden quick launch can give up without a single create or operation-store change. The waiting form
+/// must release its answers and clear its alert even then, without sending the refused press as a retry
+/// or taking a new answer before the user can see that it is enabled.
+#[gpui::test]
+fn a_hidden_preparation_ending_releases_the_yolo_question(cx: &mut TestAppContext) {
+    let (mut helm, cx) = waiting_yolo(cx);
+    cx.update(|window, cx| {
+        assert!(super::view::prepare_unseen(
+            super::launch_tests::command_draft(),
+            crate::focus::Mark::take(cx),
+            |_, _, _| super::view::Prepared::Show {
+                note: super::view::Note::Banner(
+                    crate::host_text::HostSentence::new("incomplete").text("Choose a host")
+                ),
+                notice: None,
+            },
+            window,
+            cx,
+        ));
+    });
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert!(name_of(cx, "prompt-confirm").is_some());
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Wait for the pending launch to finish")
+    );
+    assert!(
+        test_support::frame(cx)
+            .iter()
+            .any(|node| { node.element_id.as_deref() == Some("prompt-confirm") && node.disabled })
+    );
+    test_support::show_next_frame(cx);
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert!(!cx.update(|_, cx| super::launch::busy(cx)));
+    assert!(shown_refusal(cx).is_none());
+    assert_eq!(
+        name_of(cx, "prompt-confirm").as_deref(),
+        Some("Start YOLO session anyway")
+    );
+    // The new frame has been drawn but not presented. The click helper would present it first.
+    let at = test_support::center(cx, "prompt-confirm");
+    cx.simulate_click(at, gpui::Modifiers::none());
+    assert!(replaces(&mut helm, cx).is_empty());
+    test_support::click(cx, "prompt-confirm");
+    assert_eq!(only_replace(&mut helm, cx)["confirm_yolo"], true);
 }
 
 /// Drafts end at a reset of the connection (R-J76YW), however many wait. A form that outlived one would launch from what
