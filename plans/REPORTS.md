@@ -68,3 +68,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`host-setup-update-and-uninstall-follow-ups`](reports/host-setup-update-and-uninstall-follow-ups.report.md) landed 2026-12-26 in #6778, #6779, #6789, #6790, #6791, #6792: Host setup, update, uninstall, and logout-warning follow-ups.
 - [`credential-delivery-follow-ups`](reports/credential-delivery-follow-ups.report.md) landed 2026-12-26 in #6775, #6781, #6786, #6787: Credential delivery isolation, cleanup retries, SSH sweep, and error wording.
 - [`tailscale-short-name-scoping`](reports/tailscale-short-name-scoping.report.md) landed 2026-12-26 in #6782: Scope short Tailscale host names to your own tailnet and guide unmatched-name fixes.
+- [`ignore-remote-shell-startup-banners`](reports/ignore-remote-shell-startup-banners.report.md) landed 2026-12-26 in #6776, #6784, #6797, #6800: Ignore ordinary remote shell startup banners and explain remaining startup noise cleanly.
