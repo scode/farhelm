@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`direct-transcript-reads-right`](reports/direct-transcript-reads-right.report.md) landed 2026-12-25 in #6246, #6248, #6252, #6269, #6271, #6275, #6278, #6279: Show replies, tables, links and long edits in the Farhelm interface as the agent wrote them, with no false line about a turn.
 - [`approval-cards-tell-everything`](reports/approval-cards-tell-everything.report.md) landed 2026-12-25 in #6280, #6291, #6300, #6306, #6319, #6321: Make approval cards name the checkout, the fresh start and any refusal, and keep the keyboard on a request you open.
 - [`bulk-actions-cover-what-you-see`](reports/bulk-actions-cover-what-you-see.report.md) landed 2026-12-25 in #6308, #6309, #6310, #6311, #6312, #6313, #6314, #6315, #6317, #6318: Make actions on several sessions cover every session you confirmed, and say so when one is skipped or refused.
 - [`tab-closes-ask-and-report`](reports/tab-closes-ask-and-report.report.md) landed 2026-12-25 in #6337, #6338, #6339, #6340, #6341, #6342, #6343, #6344: Keep terminal tabs usable beside the recovery card, ask once before closing one, and always show why a close failed.
