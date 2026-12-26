@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`tests-agent-requests`](reports/tests-agent-requests.report.md) landed 2026-12-25 in #6483, #6484, #6485, #6486, #6487, #6488: Add tests that notice when agents' farhelm commands reach, show or approve the wrong thing.
 - [`voice-stops-and-sends`](reports/voice-stops-and-sends.report.md) landed 2026-12-25 in #6477, #6478, #6479, #6480, #6481, #6482: Make dictation do what the screen says when a key joins, the agent ends, you clear a chat, or the mic won't close.
 - [`keyboards-type-their-letters`](reports/keyboards-type-their-letters.report.md) landed 2026-12-25 in #6497, #6498, #6499, #6500, #6501: Make accent keys, Compose, Alt and Ctrl shortcuts, dictation keys and input methods work on every keyboard layout.
 - [`terminal-scrolls-and-draws`](reports/terminal-scrolls-and-draws.report.md) landed 2026-12-25 in #6512, #6513, #6514, #6515, #6516, #6517, #6518, #6519, #6520: Make terminal scrolling, redrawing and deleting correct, and let wrapped Hebrew and Arabic text read from top to bottom.
