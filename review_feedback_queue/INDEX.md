@@ -1370,10 +1370,6 @@ consequences.
   Since the rename to "Antigravity (Farhelm)", launcher searches such as `helm` or `farhelm` preselect that agent ahead
   of matching folders and hide the session-name row (`launcher/search.rs:510`).
 
-- [`trailing-restart-resends-custom-operands.md`](trailing-restart-resends-custom-operands.md) — Resume commands now
-  carry the user's words after `--` (`launches.rs:707`), so each Restart likely submits them again, and Muse's resume
-  may refuse them (vendor handling unverified).
-
 - [`long-prompt-file-refused-as-not-utf-eight.md`](long-prompt-file-refused-as-not-utf-eight.md) — `read_initial_prompt`
   (`farhelm/src/main.rs:1264`) cuts a prompt file at 64 KiB before decoding it, so a too-long file with non-ASCII text
   can be refused as not UTF-8 and the limit is never named.
