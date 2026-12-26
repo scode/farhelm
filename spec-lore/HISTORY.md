@@ -3102,6 +3102,9 @@ retired: R-EPPK8
 - 2026-12-21 (R-Z6HX9): in `direct-agent-turn-layout` the maintainer chose one exception to copying only what the
   surface shows. A folded row cut at the edge copies its whole escaped line. None of its links work until the row opens
   or the line fits.
+- 2026-12-26 (R-Z6HX9): the 2026-12-21 exception for copying a cut folded row, and the rule that its links do nothing,
+  also cover a row that leaves out some of its counts or status in a narrow pane. Both follow from the earlier choice.
+  Source is the `chat-shortened-file-edits` plan.
 - 2026-12-21 (R-Z6HX9): in `direct-agent-readable-replies` the maintainer confirmed that clicking a shortened path or a
   Markdown label that differs from its target only reveals the full line. The user can then click the displayed address
   or path under the same rules as before. This keeps the destination visible before a click can open it or download a

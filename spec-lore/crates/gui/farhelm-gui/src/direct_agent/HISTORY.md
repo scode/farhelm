@@ -753,4 +753,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   entry under Up. See plan `keep-typed-messages` and triage outcome
   `trailing-closed-run-discards-later-in-flight-prompts.md`.
 
+- 2026-12-26 (R-F20D9, R-NZ6AQ, R-NFHM0): a shortened tool call shows its totals from before the cut and says that it is
+  shortened. The counts used to cover only the lines that were left. In a narrow row the counts go before the number of
+  missing parts, since a missing part is what the user can't otherwise notice. The app doesn't interpret the older
+  `… [N parts not shown]` text itself, because an agent's output could contain it. Sources are the TODO entry "Improve
+  shortened file edits in the chat view" and the `chat-shortened-file-edits` plan.
+
 retired: R-89Q4W

@@ -2542,8 +2542,8 @@ fn done(id: &str, outcome: ToolOutcome, output: Option<&str>) -> Event {
 /// by its look could hide a real call, and one that failed or said something is worth reading (R-K9N6P).
 ///
 /// Spec: a call the supervisor names as the one that asked, completed without output, has no row, live or replayed, and
-/// whichever of the two ends first. With output, a failure or a cancellation it keeps one, and so does a call with the
-/// same title that the supervisor didn't name.
+/// whichever of the two ends first. With output (even if all of it was cut), a failure or a cancellation it keeps one,
+/// and so does a call with the same title that the supervisor didn't name.
 #[test]
 fn only_the_empty_call_that_asked_is_left_out() {
     let asked = |finish: Event| {
@@ -2572,6 +2572,14 @@ fn only_the_empty_call_that_asked_is_left_out() {
         }
     };
     kept(asked(done("t1", ToolOutcome::Completed, Some("said so"))));
+    kept(asked(Event::ToolCallFinished {
+        id: "t1".into(),
+        outcome: ToolOutcome::Completed,
+        finished_at_ms: None,
+        body: Some(Vec::new()),
+        omitted_parts: 1,
+        diff_totals: None,
+    }));
     kept(asked(done("t1", ToolOutcome::Failed, None)));
     kept(asked(done("t1", ToolOutcome::Cancelled, None)));
     let mut other = vec![call("t2", ToolKind::Other, "ask_question")];
