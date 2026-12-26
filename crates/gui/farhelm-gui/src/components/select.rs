@@ -31,8 +31,8 @@
 //!   `enter_choice` with nothing to apply, since each pick had already reached the owner on its own, and R-YPHS5
 //!   has Enter on "the closed host picker, agent-type or effort dropdown" launch "with the values shown".
 //! - **Focus** follows the pop-up rule ([`focus::OnPress::Focus`]): a press on it focuses it on every platform, and Tab
-//!   reaches it even on macOS with Keyboard navigation off, where Tab reaches text fields and pop-ups only and skips
-//!   buttons. With the button rule it would drop out of Tab's order there.
+//!   reaches it even on macOS with Keyboard navigation off, where Tab skips ordinary buttons (R-HHRNV).
+//!   With the button rule it would drop out of Tab's order there.
 //! - **No state of its own** but whether its list is open: its owner says which value is chosen and hears each choice
 //!   ([`Select::on_choose`]), as with the checkbox, so a refused change can put the old value back by drawing it. A
 //!   choice of the option already chosen closes the list and tells the owner nothing, as a native select fired no

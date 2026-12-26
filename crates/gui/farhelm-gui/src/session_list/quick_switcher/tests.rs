@@ -1134,9 +1134,8 @@ fn a_press_outside_closes_it_and_returns_focus(cx: &mut TestAppContext) {
 /// The old `modal-trap.spec.ts` case "the ${mode} switcher wraps search and close, excluding result options", for the
 /// switcher and the template list, which are one card in two modes. Its rows are chosen with the arrows while focus
 /// stays in the search field, so a row that Tab also reached would take the keyboard away from the field, and Tab must
-/// not leave the card. On macOS, Tab skips buttons unless the system's Keyboard navigation setting is on (R-HHRNV:
-/// "Keyboard-only users reach buttons with the system's Keyboard navigation setting or Option-Tab"), so the test runs
-/// under both answers of that setting. Specified, for the switcher (its read answered with a, b and c) and then the
+/// not leave the card. On macOS, Tab skips this card's Close button unless the system's Keyboard navigation setting
+/// is on (R-HHRNV), so the test runs under both answers of that setting. Specified, for the switcher (its read answered with a, b and c) and then the
 /// template list, each opened from a's focused terminal with its result rows drawn and focus in its search field: where
 /// Tab reaches every control, Tab moves to Close and Tab again back to the field, as Shift+Tab does; where Tab skips
 /// buttons, Tab and Shift+Tab each leave focus in the field; Escape then closes the card with focus back on the

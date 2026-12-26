@@ -134,20 +134,6 @@
   files and retain current Stop and restart behavior. No code changes.
 - Execution: planned in `plans/queue/attachment-lifetime.md`
 
-## mac-tab-keeps-delete-chosen.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. With Mac keyboard navigation off, Tab can skip both
-  buttons and leave Delete selected. Escape and Option-Tab work. Frequency is unknown. No live reproduction during
-  triage.
-- Decision: On 2026-12-26, “On Mac, should bringing Farhelm forward ever press a button?” settled 2 items. The
-  maintainer chose “Change both — Make the first click only bring Farhelm forward and let Tab move between buttons in
-  destructive questions. Medium change.” Tab must let a Mac user move away from a destructive choice. Update R-YNKQ8,
-  R-HHRNV, R-MC09V.
-- Completion criteria: Allow Tab and Shift-Tab to move between buttons in destructive questions even when Mac keyboard
-  navigation skips buttons. Preserve deliberate Enter and Escape.
-- Execution: planned in `plans/queue/mac-tab-away.md`
-
 ## window-raising-click-presses-stop.md
 
 - Outcome: `fix spec+code`

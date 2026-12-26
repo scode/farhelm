@@ -1,11 +1,8 @@
 //! Which controls a plain Tab reaches, read from the platform for the GUI's focus coordinator.
 //!
-//! On macOS, Tab follows the system's Keyboard navigation setting exactly as the old app did, because WebKit followed
-//! it: with the setting off (the system default), Tab reaches text fields and pop-ups only and Option-Tab reaches
-//! buttons too; with it on, Tab reaches every control. Linux has no such setting, and Tab reaches every control there,
-//! the GTK and Qt convention. The migration's orchestrator decided this on 2026-11-13: the Mac keeps the old app's
-//! behavior (the GPUI app ports the old one rather than redesigning it), and Linux, where the old app never shipped,
-//! follows its platform.
+//! On macOS, Tab follows the system's Keyboard navigation setting as it did in WebKit, with one exception for
+//! destructive questions (R-HHRNV). The GUI handles that exception because only it knows what each button does.
+//! With Keyboard navigation on or Option held, Tab reaches every control. Linux always follows that order.
 //!
 //! The read lives in this binary rather than the GUI crate because it needs platform code, and the GUI crates carry no
 //! platform crates of their own. The coordinator asks on every Tab and Shift+Tab press, so a change made while the app

@@ -94,11 +94,12 @@ the test in R-8E0C9.
 **Opening and closing**
 
 - R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, ordinary host removal and bulk
-  permanent trash deletion start on the confirming button, or on Cancel when it is disabled. Bulk Delete with any
-  sandbox or container session starts on Cancel even when connected (R-4PAGG). Host setup, uninstalling Farhelm from a
-  host and creating a sandbox in Add host start on Cancel (R-DJG9G), as does deleting a disposable sandbox or container
-  host or a saved credential, replacing the configuration through an import, **Forget this host**, or forgetting what no
-  saved Tensorlake key can confirm (R-4PAGG). So does permanent template deletion (R-NNAQK).
+  permanent trash deletion start on the confirming button, or on Cancel when it is disabled. On macOS Tab and Shift+Tab
+  reach the buttons in destructive questions regardless of Keyboard navigation (R-HHRNV). Bulk Delete with any sandbox
+  or container session starts on Cancel even when connected (R-4PAGG). Host setup, uninstalling Farhelm from a host and
+  creating a sandbox in Add host start on Cancel (R-DJG9G), as does deleting a disposable sandbox or container host or a
+  saved credential, replacing the configuration through an import, **Forget this host**, or forgetting what no saved
+  Tensorlake key can confirm (R-4PAGG). So does permanent template deletion (R-NNAQK).
 - R-4PAGG: Prompts that warn of an unexpected risk, and confirmations that irreversibly delete a disposable sandbox or
   container host or a saved credential, replace the active configuration through an import, forget a container host with
   everything Farhelm tracks on it (**Forget this host**, R-S6JK2), or forget what no saved Tensorlake key can confirm
@@ -178,7 +179,8 @@ the test in R-8E0C9.
 - R-W4PPP: Every scrollable region can be reached and scrolled by keyboard alone on every platform the desktop app ships
   on (exceptions in detail).
 - R-A06TZ: A scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name.
-- R-HHRNV: On macOS, regions holding only buttons need no extra tab stop.
+- R-HHRNV: On macOS, regions holding only buttons need no extra tab stop. Tab and Shift+Tab reach a destructive
+  question's enabled answer buttons even with Keyboard navigation off.
 
 ## Rules
 
@@ -591,7 +593,10 @@ on a connected sandbox or container. It also confirms bulk Stop, bulk Delete wit
 with running sessions or open tabs), and Delete all in Trash, even with only one checkout left. For a Trash row's Delete
 or Retry and for bulk Delete with a sandbox or container session see R-4PAGG.
 
-Why: the user has already made their intent clear.
+The confirming button starts focused because the user has already made their intent clear. They can still change their
+mind. On a Mac with Keyboard navigation off, Tab then Enter cancels a single ordinary session's Delete question
+(R-HHRNV). In bulk Delete, Tab from Delete reaches the list of sessions first, where Enter does nothing, and then
+Cancel.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_tracks_hidden_programs_and_tabs,
@@ -946,8 +951,10 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_i
 
 ### R-HHRNV: Button-only regions on macOS
 
-Keyboard-only users reach buttons with the system's Keyboard navigation setting or Option-Tab (the default Tab order
-includes only text fields and pop-ups).
+A question is destructive if it offers a danger-tier answer. The default Tab order includes text fields, pop-ups and all
+enabled answers to a destructive question, including Cancel. Keyboard-only users reach other buttons with the system's
+Keyboard navigation setting or Option-Tab.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_control_is_reached_and_option_tab_reaches_them
+test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_control_is_reached_and_option_tab_reaches_them,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::tab_can_leave_delete_even_when_buttons_are_skipped

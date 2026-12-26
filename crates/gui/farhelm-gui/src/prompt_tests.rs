@@ -479,6 +479,95 @@ fn a_question_starts_on_the_answer_the_rules_pick(cx: &mut TestAppContext) {
     }
 }
 
+/// With Mac Keyboard navigation off, Tab then Enter must cancel a Delete that started
+/// on Delete. Check the actual answer as well as the ring, in both kinds of focus trap.
+#[gpui::test]
+fn tab_can_leave_delete_even_when_buttons_are_skipped(cx: &mut TestAppContext) {
+    let (cx, row) = open_row(cx);
+    crate::test_support::follow(
+        cx,
+        &Rc::new(Cell::new(focus::TabReach::TextFieldsAndPopups)),
+    );
+    for (kind, presentation) in row.presentations() {
+        for (movement, target, key, deletes) in [
+            ("tab", "prompt-cancel", "enter", false),
+            ("shift-tab", "prompt-cancel", "enter", false),
+            ("tab shift-tab", "prompt-confirm", "enter", true),
+            ("shift-tab tab", "prompt-confirm", "escape", false),
+        ] {
+            let sent = Rc::new(Cell::new(false));
+            let record = sent.clone();
+            let asked = cx
+                .update(|window, cx| {
+                    let mark = Mark::take(cx);
+                    prompt::ask_for_test(
+                        presentation.clone(),
+                        question("alpha"),
+                        None,
+                        &mark,
+                        move |_, _, _| record.set(true),
+                        window,
+                        cx,
+                    )
+                })
+                .expect("the question opened");
+            show_next_frame(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"), "{kind}");
+            keys(cx, movement);
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some(target),
+                "{kind}: {movement}"
+            );
+            keys(cx, key);
+            assert!(!is_open(cx, asked.layer));
+            assert_eq!(sent.get(), deletes, "{kind}: {movement} {key}");
+        }
+    }
+}
+
+/// The exception belongs to the whole question, even when only the middle answer
+/// is destructive. With three answers the two directions have distinct targets.
+#[gpui::test]
+fn a_dangerous_alternative_changes_the_tab_order_for_all_answers(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| div().into_any_element());
+    crate::test_support::follow(
+        cx,
+        &Rc::new(Cell::new(focus::TabReach::TextFieldsAndPopups)),
+    );
+    for (tier, movement, target) in [
+        (Tier::Neutral, "tab", "prompt-confirm"),
+        (Tier::Danger, "tab", "prompt-cancel"),
+        (Tier::Danger, "shift-tab", "prompt-alternative-0"),
+        (Tier::Danger, "tab tab tab", "prompt-confirm"),
+    ] {
+        let asked = cx
+            .update(|window, cx| {
+                let mark = Mark::take(cx);
+                let confirm = Answer::new("Save", HoverHelp::tooltip("Save it"), Tier::Primary);
+                let extra = Answer::new("Other", HoverHelp::tooltip("Other action"), tier);
+                let question =
+                    Question::new("Save it?", confirm, ()).alternative(extra, |_, _, _| {});
+                prompt::ask_for_test(
+                    Presentation::Centered,
+                    question,
+                    None,
+                    &mark,
+                    |_, _, _| {},
+                    window,
+                    cx,
+                )
+            })
+            .expect("the question opened");
+        show_next_frame(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        keys(cx, movement);
+        assert_eq!(focused_id(cx).as_deref(), Some(target), "{movement}");
+        keys(cx, "escape");
+        assert!(!is_open(cx, asked.layer));
+    }
+}
+
 /// An extra answer for the test questions: "Keep it", a neutral answer that runs its own action.
 fn keep_it_answer() -> Answer {
     Answer::new(

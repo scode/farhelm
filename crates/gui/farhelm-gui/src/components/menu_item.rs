@@ -596,7 +596,7 @@ impl RenderOnce for MenuItem {
         // The help is already in the description composed above, so here it is the tooltip alone.
         let item =
             super::with_hover_help(item, &self.id, &self.help, false, Some(&focus), window, cx);
-        let item = focus::track_button(item, &focus, on_press, self.danger);
+        let item = focus::track_button(item, &focus, on_press, self.danger, false);
         let item = super::activate_on_click(
             super::activate_on_enter_or_space(item, key_handler),
             handler,

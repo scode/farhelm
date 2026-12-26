@@ -27,6 +27,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   alone. This calls for no extra warning, label or Save control. Undelivered recordings keep their separate recovery
   guarantee. Source: triage outcome `local-file-drop-gives-copy.md`.
 
+- 2026-12-26 (R-YNKQ8, R-HHRNV) With Mac Keyboard navigation off, Tab could leave Delete selected when the user meant to
+  cancel. The maintainer chose to let Tab move between answers to destructive questions and keep the existing initial
+  focus in the triage outcome for `mac-tab-keeps-delete-chosen.md`.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.

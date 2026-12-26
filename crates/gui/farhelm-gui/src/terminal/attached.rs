@@ -76,9 +76,8 @@
 //!   stays home. Reconnect now is an ordinary button, tracked by the focus coordinator, drawn after the grid's area, so
 //!   Tab's order runs through the terminal, then Reconnect now, then whatever follows the terminal. From a focused
 //!   terminal, Tab is the program's (R-Y35VV), so the keyboard reaches the button from the controls around the
-//!   terminal: Shift+Tab from the one after it. On a Mac with Keyboard navigation off, plain Tab skips buttons, as
-//!   everywhere (R-HHRNV: "Keyboard-only users reach buttons with the system's Keyboard navigation setting or
-//!   Option-Tab").
+//!   terminal: Shift+Tab from the one after it. On a Mac with Keyboard navigation off, plain Tab skips Reconnect now
+//!   (R-HHRNV).
 //! - **Under the veil, and held.** An inert terminal draws no card: the status card standing over it (the unreachable
 //!   host's) explains the pane, and a button there could still be reached with Tab. The owner's hold
 //!   ([`AttachedTerminal::hold_notices`]) can hold back the card alone (the session pane does while its Restart of the
