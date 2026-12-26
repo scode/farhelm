@@ -45,6 +45,7 @@ use crate::launcher::launch_tests::{HostChange, creates_answering, start_host_ch
 use crate::launcher::view_tests::fixture_hosts;
 use crate::layers;
 use crate::local_state;
+use crate::session_list::environment::host_name;
 use crate::session_list::host_rail::tests::{
     filtered, hosts, hover_help, local, node, pressed, remote, texts_within,
 };
@@ -395,6 +396,33 @@ fn fleet() -> Vec<CollectionState> {
         ),
         preferences(&["a"], None),
     ]
+}
+
+/// The host registry holding the helm's own host, as host 1, and one session-owned environment for each provider and
+/// alias of `owned`, as hosts 2, 3 and so on. All run the recipe `dev`.
+fn environments<const N: usize>(
+    owned: [(
+        crate::session_list::environment_tests::Provider,
+        Option<&str>,
+    ); N],
+) -> CollectionState {
+    use crate::session_list::environment_tests::{connected, environment_host, registry};
+    let mut hosts = owned.into_iter().zip(2..).map(|((provider, alias), id)| {
+        let mut host = environment_host(provider, connected());
+        host.id = id;
+        host.alias = alias.map(str::to_owned);
+        host
+    });
+    let mut state = registry(&hosts.next().expect("at least one environment"));
+    for host in hosts {
+        let key = farhelm_proto::ui_channel::HostView::key(host.id);
+        state.meta.order.push(key.clone());
+        state.entries.push(KeyedEntry {
+            key,
+            value: serde_json::to_value(host).unwrap(),
+        });
+    }
+    state
 }
 
 impl Main<'_> {
@@ -2759,6 +2787,179 @@ fn an_environment_sessions_host_mark_names_its_provider(cx: &mut TestAppContext)
         (image.role, image.label.as_deref()),
         (Some(gpui::Role::Image), Some("Container"))
     );
+}
+
+/// R-9V9W1 and R-G5AX6 name a sandbox or container session's host by its label, and the switcher drew and searched the
+/// generated resource name instead: a user who typed the "dev sandbox" they saw in the sidebar found nothing
+/// (R-6HPXC, R-GKGJR). The name that the label replaces stays searchable, since a user may have copied it from the
+/// provider's console or given it as an alias. The row does not show it, so nothing there can be marked (R-5Z8ZW).
+///
+/// Specified, over a sandbox, a sandbox with the alias `scratchpad`, a container and sessions on ordinary hosts: each
+/// environment's row draws its label, and an ordinary row the helm's host name. `dev sandbox` finds both sandboxes.
+/// The generated name finds its own session and the alias the aliased one, and the drawn label then has no marks, while
+/// `dev sandbox` marks all of it. A match by the replaced name ranks as any host match: after a title match, and level
+/// with equally good directory matches, so activity alone orders it among them, a more recent one before it and an
+/// older one after.
+#[gpui::test]
+fn an_environment_session_is_found_by_its_label_and_by_the_name_it_replaces(
+    cx: &mut TestAppContext,
+) {
+    use crate::session_list::environment_tests::Provider;
+    let mut fleet = fleet();
+    fleet.push(environments([
+        (Provider::Sandbox, None),
+        (Provider::Sandbox, Some("scratchpad")),
+        (Provider::Container, None),
+    ]));
+    let mut main = open_main(cx, fleet);
+    let read = main.open_switcher();
+    main.answer(
+        read,
+        &[
+            session("own").host(2).host_name("fh-7c2e").cwd("/work"),
+            session("recent").host(1).cwd("/work/scratchpad"),
+            session("aliased")
+                .host(3)
+                .host_name("scratchpad")
+                .cwd("/work"),
+            session("box").host(4).host_name("fh-9d41").cwd("/work"),
+            session("folder").host(1).cwd("/work/scratchpad"),
+            session("titled")
+                .host(1)
+                .title("scratchpad notes")
+                .cwd("/work"),
+        ],
+        false,
+    );
+    let nodes = frame(main.cx);
+    for (row, name) in [
+        ("quick-switcher-row-own", "dev sandbox"),
+        ("quick-switcher-row-aliased", "dev sandbox"),
+        ("quick-switcher-row-box", "dev container on Build machine"),
+        ("quick-switcher-row-titled", "buildbox"),
+    ] {
+        let drawn = texts_within(&nodes, row);
+        assert!(
+            // A long name ends in an ellipsis where the row has no room for more.
+            drawn.iter().any(|text| {
+                text.text.as_ref() == name
+                    || text.text.strip_suffix('…').is_some_and(|start| {
+                        start.len() > "dev container".len() && name.starts_with(start)
+                    })
+            }),
+            "{row} draws {name}: {drawn:?}"
+        );
+    }
+    let mut found = |query: &str| {
+        keys(main.cx, query);
+        let rows = drawn_rows(&frame(main.cx));
+        let clear = vec!["backspace"; query.split(' ').count()].join(" ");
+        keys(main.cx, &clear);
+        rows
+    };
+    assert_eq!(found("d e v space s a n d b o x"), ["own", "aliased"]);
+    assert_eq!(found("7 c 2 e"), ["own"]);
+    assert_eq!(found("9 d 4 1"), ["box"]);
+    assert_eq!(
+        found("s c r a t c h p a d"),
+        ["titled", "recent", "aliased", "folder"]
+    );
+    let switcher = switcher(main.cx);
+    main.cx.update(|_, cx| {
+        let Read::Loaded(list) = &switcher.read(cx).read else {
+            unreachable!("the premise: the read was answered")
+        };
+        let store = crate::session::current_store(cx).expect("the premise: a store");
+        let collections = store.read(cx).collections();
+        let whole: Vec<usize> = (0.."dev sandbox".len()).collect();
+        for (key, query, expected) in [
+            ("own", "dev sandbox", whole.clone()),
+            ("own", "7c2e", vec![]),
+            ("aliased", "dev sandbox", whole),
+            ("aliased", "scratchpad", vec![]),
+        ] {
+            let row = list.sessions.iter().find(|row| row.info.id == key);
+            let name = host_name(row.expect("listed"), Some(collections)).expect("a name");
+            assert_eq!(name.raw(), "dev sandbox", "{key}");
+            let marks = mark_positions(name.raw(), name.raw(), query);
+            assert_eq!(marks, expected, "{key} for {query}");
+        }
+    });
+}
+
+/// A pushed host registry changes which sessions match a sandbox's label (R-GKGJR), and rows are drawn by position, so
+/// without holding the selected row (R-4F4BY) a sandbox deleted elsewhere would move the highlight to the next session
+/// between the user's look and their Enter, and open the wrong one. Specified, for `dev sandbox` over sessions a, b
+/// and c, each in a sandbox of its own: with b chosen by Down, b stays selected when a's host leaves the registry and a
+/// no longer matches, and when that host returns above it; with b's own host gone, c, which takes its place, is
+/// selected; and with c's gone too while it is selected and last, the match above it is, not New, which Enter would
+/// start. The New row stays selected through the same kind of change, and Enter on b opens b.
+#[gpui::test]
+fn a_pushed_registry_never_moves_the_selection_to_another_session(cx: &mut TestAppContext) {
+    use crate::session_list::environment_tests::Provider;
+    let hosts = environments([
+        (Provider::Sandbox, None),
+        (Provider::Sandbox, None),
+        (Provider::Sandbox, None),
+    ]);
+    let mut fleet = fleet();
+    fleet.push(hosts.clone());
+    let mut main = open_main(cx, fleet);
+    let read = main.open_switcher();
+    main.answer(
+        read,
+        &[
+            session("a").host(2).host_name("fh-1"),
+            session("b").host(3).host_name("fh-2"),
+            session("c").host(4).host_name("fh-3"),
+        ],
+        false,
+    );
+    // The registry without host `gone`, or whole again.
+    let push = |main: &mut Main<'_>, gone: Option<i64>| {
+        let gone = gone.map(farhelm_proto::ui_channel::HostView::key);
+        let mut state = hosts.clone();
+        state.meta.order.retain(|key| Some(key) != gone.as_ref());
+        state
+            .entries
+            .retain(|entry| Some(&entry.key) != gone.as_ref());
+        main.helm.push(CollectionChanges {
+            collection: state.collection,
+            meta: state.meta,
+            upsert: state.entries,
+            remove: gone.into_iter().collect(),
+        });
+        settle(main.cx);
+    };
+    let expect = |main: &mut Main<'_>, rows: &[&str], selected: &str| {
+        let (keys, now) = listed(main.cx);
+        assert_eq!(keys, rows);
+        assert_eq!(now.as_deref(), Some(selected));
+    };
+
+    keys(main.cx, "d e v space s a n d b o x down");
+    expect(&mut main, &["a", "b", "c"], "b");
+    push(&mut main, Some(2));
+    expect(&mut main, &["b", "c"], "b");
+    push(&mut main, None);
+    expect(&mut main, &["a", "b", "c"], "b");
+    push(&mut main, Some(3));
+    expect(&mut main, &["a", "c"], "c");
+    push(&mut main, None);
+    push(&mut main, Some(4));
+    expect(&mut main, &["a", "b"], "b");
+    push(&mut main, None);
+
+    keys(main.cx, "down down");
+    expect(&mut main, &["a", "b", "c"], NEW_ROW_ID);
+    push(&mut main, Some(2));
+    expect(&mut main, &["b", "c"], NEW_ROW_ID);
+
+    keys(main.cx, "up up");
+    expect(&mut main, &["b", "c"], "b");
+    push(&mut main, None);
+    keys(main.cx, "enter");
+    assert_eq!(selected(main.cx).as_deref(), Some("b"));
 }
 
 /// The unplaced case drawn: the row keeps the host's name without a mark, as the sidebar keeps its, so a session is

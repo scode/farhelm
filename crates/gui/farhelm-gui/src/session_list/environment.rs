@@ -92,7 +92,8 @@ use super::status::HostLookup;
 use super::{bulk, menu, outcome};
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{ProviderUi, StopTarget, target_label};
-use crate::hosts::identity::phase;
+use crate::host_text::HostText;
+use crate::hosts::identity::{phase, row_host_name};
 use crate::hosts::offers::{HostKind, lifecycle_change, lifecycle_changing};
 use crate::launcher::launch::host_lifecycle_refusal;
 use crate::operations::{self, Command, NotStarted, OpKey, Outcome, Settled, Work};
@@ -314,6 +315,20 @@ pub(super) fn needs_confirmation(status: &SessionStatus, stale: bool) -> bool {
             | SessionStatus::Error { .. }
             | SessionStatus::Interrupted => false,
         }
+}
+
+/// What the quick switcher, a waiting line and Rename call the host of `row`: the label of the session's own
+/// environment ([`Environment::label`]), so they name it as its sidebar row does (R-9V9W1, R-G5AX6), otherwise the
+/// host's display name ([`row_host_name`]). For an environment that name would be the user's alias for it, or without
+/// one the resource name Farhelm generated, which the user has no reason to know.
+///
+/// `None` when the helm sent no name. `collections` is where the environment is looked up, so without the host registry
+/// every row has the helm's name.
+pub(super) fn host_name(row: &SessionRow, collections: Option<&Collections>) -> Option<HostText> {
+    match collections.and_then(|collections| Environment::of(row, collections)) {
+        Some(environment) => Some(HostText::from_host(environment.label())),
+        None => row_host_name(row, collections),
+    }
 }
 
 // ---- What the controls show ------------------------------------------------------------------------------------------

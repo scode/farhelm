@@ -12,21 +12,27 @@
 //! - **One read per opening.** Opening sends one `GET /api/sessions?sort=activity` with no filter, because the
 //!   switcher searches every host whatever the sidebar shows, and matches locally over that snapshot as the user
 //!   types. The snapshot does not follow pushed changes while the switcher is open, as the old one did not, except that
-//!   a pick of a session found gone takes its row out ("Picking a session that is gone", below). Each opening is a
+//!   a pick of a session found gone takes its row out ("Picking a session that is gone", below). The host registry does:
+//!   the host marks and the names of the sessions' hosts are read from the store, so a push can change which sessions
+//!   match, and the selected row is held through it ([`QuickSwitcher::held`]). Each opening is a
 //!   switcher of its own, and its read's reply holds it only weakly, so a reply that arrives after its switcher closed
 //!   reaches nobody, and never a switcher opened since. The read is a plain command, not an operation: nothing waits
 //!   on it but this dialog. Until it answers the switcher says "Loading sessions…" and Enter picks nothing; a refusal
 //!   says "Couldn't load sessions:" and the helm's words.
 //! - **Matching.** Which sessions match is the old matcher's rule ([`matching_positions`]): the trimmed query as a
-//!   case-insensitive subsequence (lowercase mapping, not full case folding) of the title, the host's display name
-//!   ([`row_host_name`]) or the working directory, in full or as the row shows it, with the home folder as `~`. The
-//!   order ([`ranked`]) puts title matches first, then matches only in the host or the directory, and within each group
-//!   ranks a row by how well it matched ([`Tier`]): the query at a word start, then the query as an unbroken substring,
-//!   then scattered. In the second group the best of the host and the directory's two spellings counts. The helm's
-//!   activity order breaks ties. The tiers exist because activity order alone lists a scattered title match from a
-//!   recently active session above a title holding exactly what the user typed, which is usually the one they are
-//!   looking for. Matching reads the values before display escaping, so how a value is escaped on screen never changes
-//!   which sessions match or how they rank.
+//!   case-insensitive subsequence (lowercase mapping, not full case folding) of the title, the host's name or the
+//!   working directory, in full or as the row shows it, with the home folder as `~`. The host's name is the one the row
+//!   draws ([`environment::host_name`]). A session in its own sandbox or container has a second one that counts: beside
+//!   the label its row draws ("dev sandbox"), the `host_name` the helm sent, which is the environment's alias, or
+//!   without one the resource name Farhelm generated. A user who chose that alias, or copied that name from the
+//!   provider's console or the host's details in Hosts, can still search for it.
+//!   The order ([`ranked`]) puts title matches first, then matches only in the host or the directory, and within each
+//!   group ranks a row by how well it matched ([`Tier`]): the query at a word start, then the query as an unbroken
+//!   substring, then scattered. In the second group the best of the host's names and the directory's two spellings
+//!   counts. The helm's activity order breaks ties. The tiers exist because activity order alone lists a scattered
+//!   title match from a recently active session above a title holding exactly what the user typed, which is usually
+//!   the one they are looking for. Matching reads the values before display escaping, so how a value is escaped on
+//!   screen never changes which sessions match or how they rank.
 //! - **Marks.** A value whose raw form matched has its matched characters drawn in the accent at weight 600 (the old
 //!   `mark`; the fill's ink on the selected row): the occurrence that earned the value its tier, found again on the
 //!   escaped spelling the user sees ([`mark_positions`], [`host_text::marked`]). Each drawn value (title, host,
@@ -36,7 +42,8 @@
 //!   character shown as an escape marks less or nothing, since no escape is drawn partly marked.
 //! - **Session rows.** The harness mark leads two lines, the title and the mono `host:path`. The right-hand slots hold
 //!   the host mark, status and age, keeping long paths away from the marks. The host mark comes from the registry as
-//!   drawn because the session read carries only the host's id and name. An unplaced host keeps its name and leaves the
+//!   drawn because the session read carries only the host's id and name. The label of a session's own sandbox or
+//!   container comes from there too. An unplaced host keeps its name and leaves the
 //!   mark slot empty. Hover help carries the agent's name, ended details and full activity stamp, keeping the rows a
 //!   uniform height.
 //! - **Choosing.** The first match is selected after every edit; Up and Down move the selection, stopping at both
@@ -83,8 +90,8 @@
 //!   the session read is loading or after it failed (R-08XQZ: "After a failed session read, the switcher's New row and
 //!   template search remain usable"). For the same reason the rows can change while the user looks at them, so the
 //!   choice is a template's name rather than a row's place, by the rule both template lists share
-//!   ([`QuickSwitcher::chosen`]; R-WN9TW). A session's place is safe, since only a pick changes that listing, and it
-//!   moves the highlight along ([`QuickSwitcher::drop_gone`]). A pick closes the switcher, then hands the name to
+//!   ([`QuickSwitcher::chosen`]; R-WN9TW). A chosen session is held by its id for the same reason
+//!   ([`QuickSwitcher::held`]). A pick closes the switcher, then hands the name to
 //!   [`template_rows::pick_from_switcher`], which opens New with the template applied and never launches; it does
 //!   nothing while a dialog holds the keyboard, hence the order. A pick that opened New returns the list from the Hosts
 //!   panel, as the New row's does, since both are New handoffs.
@@ -142,6 +149,7 @@ use gpui::{
     div, px,
 };
 
+use super::environment;
 use super::menu::{self, AgentName};
 use super::row_marks::{self, HelpPlace, HostMark};
 use super::selection;
@@ -154,7 +162,6 @@ use crate::components::{
 };
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
-use crate::hosts::identity::row_host_name;
 use crate::launcher::entry;
 use crate::layers::{self, Dialog, DialogPlacement, LayerId};
 use crate::session;
@@ -358,12 +365,13 @@ fn abbreviated_path_marks(raw: &str, shown: &str, query: &str) -> Vec<usize> {
 /// The sessions of `sessions` (the helm's activity order) that `query` finds, as indices into it, in the order the
 /// switcher lists them. Every title match comes first, then every session that matches only in its host's name or its
 /// working directory. Within each group rows are ordered by [`Tier`], the title's tier in the first group and the
-/// best of the host's and the directory's in the second, and rows of the same tier keep the helm's order, so among
-/// equally good matches the most recently active comes first. A scattered title match still comes before an exact
-/// match in a folder: the group outranks the tier.
+/// best of the host's names and the directory's two spellings in the second, and rows of the same tier keep the helm's
+/// order, so among equally good matches the most recently active comes first. A scattered title match still comes
+/// before an exact match in a folder: the group outranks the tier.
 ///
-/// The host's name is the one the rows draw ([`row_host_name`]), so what the user reads there is what they can type;
-/// `collections` holds the registry it needs.
+/// The host's name is the one the rows draw ([`environment::host_name`]), so what the user reads there is what they can
+/// type; `collections` holds the registry it needs. For a session's own sandbox or container the name that label
+/// replaces is matched too (R-6HPXC).
 ///
 /// The directory is matched in both spellings the user may know it by: the full path, and the one the row shows, with
 /// the home folder as `~` ([`super::abbreviate_home`]). Matching only the full path would leave `~/src` finding
@@ -393,9 +401,10 @@ pub(crate) fn ranked(
         .filter_map(|(index, row)| match tier(&row.info.title) {
             Some(title) => Some((Group::Title, title, index)),
             None => {
-                let host = row_host_name(row, collections);
+                let host = environment::host_name(row, collections);
                 [
                     tier(host.as_ref().map_or("", HostText::raw)),
+                    tier(&row.host_name),
                     tier(&row.info.cwd),
                     tier(&super::abbreviate_home(&row.info.cwd)),
                 ]
@@ -594,9 +603,15 @@ pub(crate) struct QuickSwitcher {
     input: TextInputState,
     read: Read,
     /// The selected row's position among the rows (the matches, then the New row), kept within them wherever it is
-    /// used ([`Rows::selected`]), since the rows change with every edit and when the read arrives. Not used while
-    /// templates are listed, whose rows change on their own: they keep a name instead ([`QuickSwitcher::chosen`]).
+    /// used ([`Rows::selected`]), since the rows change with every edit and when the read arrives. Used only while
+    /// [`Self::held`] names no listed row, and never while templates are listed, whose rows change on their own: they
+    /// keep a name instead ([`QuickSwitcher::chosen`]).
     selected: usize,
+    /// The session, New or Quick launch row the arrows moved to or a frame last drew selected, cleared by an edit. A
+    /// pushed host registry can change which sessions match, and a pick of a session that is gone takes its row out;
+    /// both shift positions. Holding the row itself keeps the highlight on it, so Enter never opens a session that slid
+    /// into its place ([`QuickSwitcher::position`]).
+    held: Option<Held>,
     /// The choice among templates, by name, in the template list and for a `tl:` query alike: the template an edit left
     /// selected (in the template list the one named exactly the query, or else the first listed), the one the arrows
     /// moved to, or the one last drawn selected (latched on each frame that lists templates). `None` while nothing has
@@ -659,6 +674,7 @@ impl QuickSwitcher {
             input,
             read: Read::Loading,
             selected: 0,
+            held: None,
             choice,
             arrowed: false,
             quick_name: None,
@@ -746,11 +762,42 @@ impl QuickSwitcher {
         }
     }
 
-    /// The row drawn selected, if any: among sessions the one at the selected position; among templates the row of the
+    /// Where the selected row is among `rows` now, which list no templates: where the row it holds is listed, or the
+    /// last position when nothing is held. A held session that is no longer listed (it stopped matching, or a pick
+    /// found it gone) passes the selection to the match that took its place, or to the match above when it was the
+    /// last. The New row comes next only when no match is left, since a user about to press Enter on a session never
+    /// chose to start one.
+    fn position(&self, rows: &Rows) -> usize {
+        match (&self.held, &self.read) {
+            (Some(Held::Session(key)), Read::Loaded(listing)) => rows
+                .matches
+                .iter()
+                .position(|&index| listing.sessions[index].info.id == *key)
+                .unwrap_or_else(|| self.selected.min(rows.matches.len().saturating_sub(1))),
+            (Some(Held::New), _) if rows.new => rows.matches.len(),
+            (Some(Held::QuickLaunch), _) if rows.quick => rows.matches.len(),
+            _ => self.selected,
+        }
+    }
+
+    /// Select the row at `position` of `rows`, which list no templates, and hold it ([`Self::held`]).
+    fn hold(&mut self, position: usize, rows: &Rows) {
+        self.selected = position;
+        self.held = match (rows.selected(position), &self.read) {
+            (Some(Selected::Session(index)), Read::Loaded(listing)) => {
+                Some(Held::Session(listing.sessions[index].info.id.clone()))
+            }
+            (Some(Selected::New), _) => Some(Held::New),
+            (Some(Selected::QuickLaunch), _) => Some(Held::QuickLaunch),
+            _ => None,
+        };
+    }
+
+    /// The row drawn selected, if any: among sessions the one [`Self::position`] finds; among templates the row of the
     /// chosen one, so none while that template is gone.
     fn selection(&self, rows: &Rows) -> Option<Selected> {
         match &rows.templates {
-            None => rows.selected(self.selected),
+            None => rows.selected(self.position(rows)),
             Some(Err(_)) => None,
             Some(Ok(listed)) => {
                 let name = self.chosen(rows)?;
@@ -767,6 +814,7 @@ impl QuickSwitcher {
     /// cannot be read now, so that none from an earlier query comes back with them.
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.refused = None;
+        self.held = None;
         let rows = self.rows(cx);
         if rows.templates.is_some() {
             self.arrowed = false;
@@ -814,11 +862,12 @@ impl QuickSwitcher {
                 self.scroll.scroll_to_item(next);
             }
             None => {
-                let current = self.selected.min(count - 1);
-                self.selected = match direction {
+                let current = self.position(&rows).min(count - 1);
+                let next = match direction {
                     Vertical::Up => current.saturating_sub(1),
                     Vertical::Down => (current + 1).min(count - 1),
                 };
+                self.hold(next, &rows);
                 // The matches scroll; the New and Quick launch rows are pinned below them.
                 if self.selected < rows.matches.len() {
                     self.scroll.scroll_to_item(self.selected);
@@ -921,20 +970,10 @@ impl QuickSwitcher {
 
     /// Take the session at `index` of the listing out of it, because a pick found it gone, and say so.
     ///
-    /// The highlight among sessions is a place, so it moves along with the rows: a click on a gone row above it must
-    /// not hand the next Enter to the row below the one the user had chosen. When the gone session was the last match
-    /// and highlighted, the match above it is highlighted, if there is one. The row that would otherwise move up is New
-    /// or Quick launch, and a second Enter would then start something the user never chose.
+    /// The highlight stays on the row the user had chosen: a click on a gone row above it must not hand the next Enter
+    /// to the row below. When the gone session was itself highlighted, [`QuickSwitcher::position`] says which row takes
+    /// over.
     fn drop_gone(&mut self, index: usize, cx: &mut Context<Self>) {
-        // The matches are ranked, so a row's place among them is not its index in the listing.
-        let matches = self.matches(cx);
-        let place = matches.iter().position(|&listed| listed == index);
-        if let Some(place) = place {
-            let last = place + 1 == matches.len();
-            if place < self.selected || (place == self.selected && last) {
-                self.selected = self.selected.saturating_sub(1);
-            }
-        }
         if let Read::Loaded(listing) = &mut self.read {
             listing.sessions.remove(index);
             listing.total = listing.total.saturating_sub(1);
@@ -1024,9 +1063,11 @@ impl Render for QuickSwitcher {
         // name a push brought, or the first row after an edit that listed nothing) stays chosen when a later push takes
         // it away or puts a row ahead of it, rather than passing to whatever is then exact or first. While the
         // templates cannot be listed nothing is chosen, and storing that would hand Enter to the first template once
-        // they return.
-        if matches!(listed.templates, Some(Ok(_))) {
-            self.choice = self.chosen(&listed);
+        // they return. The other rows latch theirs for the same reason: the user acts on the row they saw highlighted.
+        match listed.templates {
+            Some(Ok(_)) => self.choice = self.chosen(&listed),
+            Some(Err(_)) => {}
+            None => self.hold(self.position(&listed), &listed),
         }
         let selected = self.selection(&listed);
         let matches = &listed.matches;
@@ -1302,6 +1343,14 @@ struct Rows {
 /// in template mode).
 fn shows_new_row(query: &str) -> bool {
     !query.trim().is_empty() && template_rows::template_query(query).is_none()
+}
+
+/// A row that the switcher keeps selected while the rows around it change ([`QuickSwitcher::held`]). A session goes by
+/// its served id and not by its index in the listing, which moves when a session found gone is taken out.
+enum Held {
+    Session(String),
+    New,
+    QuickLaunch,
 }
 
 /// A row the selection can rest on.
@@ -1762,7 +1811,10 @@ fn result_row(
             style,
         )
     };
-    let host_name = row_host_name(row, collections).unwrap_or_else(|| HostText::from_host(""));
+    // Marked in the name as drawn, never in the listing's `host_name`: a session found only by the name its
+    // environment's label replaces has no marks (R-5Z8ZW).
+    let host_name =
+        environment::host_name(row, collections).unwrap_or_else(|| HostText::from_host(""));
     let cwd = row.info.cwd.as_str();
     let destination = div()
         .flex()

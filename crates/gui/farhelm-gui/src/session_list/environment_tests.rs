@@ -316,6 +316,76 @@ fn an_environment_rows_mark_and_host_name_are_its_providers(cx: &mut TestAppCont
     );
 }
 
+/// R-9V9W1 and R-G5AX6 name a sandbox or container session's host by its label, and the waiting line (R-4WWSV) and
+/// Rename (R-HT9A2, R-Q7T27) have to use the same name: they used the sandbox's generated resource name, so a user
+/// waiting on "dev sandbox" read that Farhelm was replacing a session on a host they had never heard of. A host without
+/// any name must not leave a gap in the words. Specified: with a's Replace unanswered for two seconds, a's row says
+/// "Replacing in dev sandbox…", and for a container "Replacing in dev container on Build machine…"; Rename's context
+/// line names the host the same way, before a's directory. Once the host is an ordinary one, both show the name that
+/// the helm sent, the wait with "on", and for b, whose host has no name, Rename shows the directory alone and a wait
+/// says "on this host".
+#[gpui::test]
+fn a_wait_and_rename_name_an_environment_as_its_row_does(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let rows = [
+        (session("a").host_name("owned-environment"), 0),
+        (session("b").host(1).host_name(""), 0),
+    ];
+    let (mut fake, cx) = open(cx, &rows, false, &host);
+    // Rename from `menu` shows `place`, all of it or, where the line has no room, at least the whole of the host's name.
+    let assert_context = |cx: &mut VisualTestContext, menu, name: &str, place: &str| {
+        choose(cx, menu, "session-menu-rename");
+        let drawn = texts_within(&frame(cx), "rename-session-context");
+        assert!(
+            drawn.iter().any(|text| {
+                let start = text.text.trim_end_matches('…');
+                !start.is_empty() && start.starts_with(name) && place.starts_with(start)
+            }),
+            "{place}: {drawn:?}"
+        );
+        test_support::keys(cx, "escape");
+    };
+    let mut ordinary = crate::hosts::tests::host(2, "ssh", connected());
+    ordinary.name = "owned-environment".into();
+    let cases = [
+        (host, "in", "dev sandbox"),
+        (
+            environment_host(Provider::Container, connected()),
+            "in",
+            "dev container on Build machine",
+        ),
+        (ordinary, "on", "owned-environment"),
+    ];
+    for (host, _, name) in &cases {
+        push_host(&mut fake, host, cx);
+        assert_context(cx, "session-menu-a", name, &format!("{name}:~/src/a"));
+    }
+    assert_context(cx, "session-menu-b", "", "~/src/b");
+
+    pending(&mut fake);
+    for (menu, key) in [("session-menu-a", "a"), ("session-menu-b", "b")] {
+        choose(cx, menu, "session-menu-replace");
+        test_support::click(cx, "prompt-confirm");
+        assert_eq!(
+            pending(&mut fake).len(),
+            1,
+            "the premise: {key}'s Replace waits"
+        );
+    }
+    test_support::advance(cx, super::outcome::PROGRESS_SHOWS_AFTER);
+    for (host, place, name) in &cases {
+        push_host(&mut fake, host, cx);
+        assert_eq!(
+            label_of(cx, "session-replace-progress-label-a"),
+            Some(format!("Replacing {place} {name}…"))
+        );
+    }
+    assert_eq!(
+        label_of(cx, "session-replace-progress-label-b").as_deref(),
+        Some("Replacing on this host…")
+    );
+}
+
 /// R-14BD4: "Suspended sandbox rows have grey titles and a pause-marked Suspended badge", but (R-0H0EZ) a stopped
 /// container "is a container state of its own and is never labelled Suspended". A badge on a stopped container would
 /// promise that Resume continues its processes, which a start does not. Specified: a session on a suspended sandbox
