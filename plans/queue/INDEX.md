@@ -17,5 +17,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `rules-reach-their-code.md` — Show everyone who changes Farhelm all the written rules for the code they touch, with no change to the app.
 - [in-flight 296c5b] `stop-first-then-clear.md` — Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages. (after `chat-answers-match-the-screen.md`)
 - [pending] `slash-menu-keeps-the-pick.md` — Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked. (after `keep-typed-messages.md`, `menus-act-on-what-you-chose.md`, `approvals-show-hidden-text.md`)
-- [in-flight b615bc] `replies-match-session-changes.md` — Make automatic selection, Replace, New group, Stop and tunnels follow what happened to a session in the meantime.
+- [complete] `replies-match-session-changes.md` — Make automatic selection, Replace, New group, Stop and tunnels follow what happened to a session in the meantime.
 - [complete] `agent-commands-answer-cleanly.md` — Make agents' `farhelm` commands return their answer, name the real reason for a refusal and show hidden characters in JSON.
