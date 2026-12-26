@@ -611,7 +611,7 @@ impl Supervisor {
     ) -> Result<SpawnedInHost, HostSpawnFailure> {
         // A corrupt file refuses before the launch spec is published.
         // Only the terminal child receives these values.
-        let credentials = crate::recipe_credentials::RecipeCredentials::read(
+        let mut credentials = crate::recipe_credentials::RecipeCredentials::read(
             &crate::recipe_credentials::host_file(&self.state_dir),
         )
         .await
@@ -638,7 +638,7 @@ impl Supervisor {
                 preparation,
                 initial_prompt,
                 setup_persistent_hooks,
-                credentials.codex_endpoint.as_ref(),
+                snapshot.stage_endpoint(&mut credentials),
                 extra_instructions,
             )
             .await

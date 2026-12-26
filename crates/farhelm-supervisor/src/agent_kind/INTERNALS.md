@@ -18,8 +18,9 @@ until the harness crate exists.
   agent wrapper, R-ESR6G). None infers YOLO, agent type or resume.
 - R-89EZQ: Codex's `--no-daemon` precedes the hook flags in its `{farhelm_args}` and is absent from `hook_argv` and the
   frozen legacy injection (known gap in detail).
-- R-Z5CJW: Only the Codex endpoint descriptor reaches launch composition; Codex Start and Resume select the `farhelm`
-  provider even with hooks off, using `env_key` only when a bearer is present.
+- R-Z5CJW: Launch composition sees only the Codex endpoint descriptor or an instruction to restore Claude Code's
+  endpoint. Codex Start and Resume select the `farhelm` provider even with hooks off, using `env_key` only when a bearer
+  is present.
 - R-3E2NR: A structured Codex launch's profile comes with a home probe of the launch's own program and wrapper prefix
   running only `app-server --listen stdio://`, never the agent's flags, prompt or `{farhelm_args}`; a command launch
   declared as Codex carries no probe and uses login-shell home resolution (R-T7RS3).

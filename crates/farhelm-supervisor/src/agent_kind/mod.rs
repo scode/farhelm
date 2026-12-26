@@ -167,6 +167,7 @@
 //! - **Pure per-agent decisions in the supervisor.** This module: one
 //!   [`prompt_delivery`] strategy for supported running-agent prompts (today
 //!   bracketed paste plus a kind-specific submit key),
+//!   [`IntegrationSnapshot::stage_endpoint`] for the selected API endpoint at spawn,
 //!   [`direct_driver`] for the protocol driver and adapter a directly
 //!   integrated agent runs with (`crate::direct_agent`, whose
 //!   `antigravity.rs` holds Antigravity (Farhelm)'s adapter),
@@ -2445,6 +2446,13 @@ pub(crate) fn edits_config_for_workspace_trust(harness: LaunchHarness) -> bool {
     }
 }
 
+/// Only nonsecret launch instructions cross into command composition. Claude
+/// needs the shim to restore two environment variables. Codex needs a profile.
+pub(crate) enum LaunchEndpoint<'a> {
+    Claude,
+    Codex(&'a crate::recipe_credentials::CodexEndpoint),
+}
+
 /// What capture and restart need from a session's launch: its integration
 /// kind and the resume command a Restart fills, still holding its
 /// placeholders.
@@ -2478,6 +2486,34 @@ pub struct IntegrationSnapshot {
 }
 
 impl IntegrationSnapshot {
+    /// Prepare the endpoint for this spawn, even with hooks off. A declared
+    /// command gets its agent's behavior. A shell or an undeclared command
+    /// keeps whatever its startup files did with the ordinary environment.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub(crate) fn stage_endpoint<'a>(
+        &self,
+        credentials: &'a mut crate::recipe_credentials::RecipeCredentials,
+    ) -> Option<LaunchEndpoint<'a>> {
+        match self.kind {
+            AgentKind::Claude => {
+                crate::launch::stage_claude_endpoint(credentials).then_some(LaunchEndpoint::Claude)
+            }
+            AgentKind::Codex => credentials
+                .codex_endpoint
+                .as_ref()
+                .map(LaunchEndpoint::Codex),
+            AgentKind::Antigravity
+            | AgentKind::AntigravityAcp
+            | AgentKind::Goose
+            | AgentKind::Grok
+            | AgentKind::Muse
+            | AgentKind::Omp
+            | AgentKind::Pi
+            | AgentKind::Custom
+            | AgentKind::Generic => None,
+        }
+    }
+
     /// The snapshot of one launch. A command launch's resume command was
     /// shell-split once at create ([`SessionLaunch::validate_new`]); one
     /// that no longer splits (a hand-edited row) has no resume, so Restart

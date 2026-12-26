@@ -1850,7 +1850,7 @@ impl Supervisor {
         preparation: Option<crate::launch::CheckoutPreparation>,
         start: DirectStart,
     ) -> Result<SpawnedDirect, HostSpawnFailure> {
-        let credentials = crate::recipe_credentials::RecipeCredentials::read(
+        let mut credentials = crate::recipe_credentials::RecipeCredentials::read(
             &crate::recipe_credentials::host_file(&self.state_dir),
         )
         .await
@@ -1881,7 +1881,7 @@ impl Supervisor {
                 // argument (R-A6JEC).
                 None,
                 false,
-                credentials.codex_endpoint.as_ref(),
+                snapshot.stage_endpoint(&mut credentials),
                 // Instructions travel in the protocol too (`plan` below).
                 None,
             )

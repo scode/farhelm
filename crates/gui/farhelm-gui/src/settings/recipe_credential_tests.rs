@@ -354,6 +354,24 @@ fn a_failed_read_on_return_keeps_the_offered_credentials(cx: &mut TestAppContext
     assert!(!drawn(cx, "recipe-credentials-error"));
 }
 
+/// A saved recipe can put the same token on many hosts. Its Claude Code endpoint must show and read out the
+/// conflict warning even before an edit. Leaving only Codex on API endpoint should hide it (R-8SJ0X).
+#[gpui::test]
+fn the_recipe_warns_about_conflicting_claude_settings(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, vec![with_credentials("rust-dev")]);
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", catalog());
+    assert!(drawn(cx, "recipe-claude-endpoint"));
+    let warning = label_of(cx, "claude-endpoint-warning").expect("spoken endpoint warning");
+    assert!(warning.contains("Claude Code's own settings"));
+    assert!(warning.contains("send your token to the wrong server"));
+    assert!(painted(cx).contains(&warning));
+
+    reach(cx, "recipe-claude-mode-API endpoint");
+    keys(cx, "left");
+    assert!(drawn(cx, "recipe-codex-endpoint"));
+    assert!(!drawn(cx, "claude-endpoint-warning"));
+}
+
 /// A session started before the host reconnects still gets the old endpoint, even after a removal.
 /// Both agents' hints must put reconnecting before starting or restarting the session.
 #[gpui::test]

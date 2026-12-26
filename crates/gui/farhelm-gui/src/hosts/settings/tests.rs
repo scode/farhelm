@@ -2026,6 +2026,22 @@ fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
     );
 }
 
+/// A successful save can still leave Claude Code using another server. Choosing an endpoint should show and read
+/// out that risk before Save, including the different behavior in a terminal tab (R-8SJ0X).
+#[gpui::test]
+fn the_claude_endpoint_warns_about_conflicting_settings(cx: &mut TestAppContext) {
+    let (_helm, cx) = open_build_box_with_catalog(cx);
+    assert!(drafted(cx).claude.is_none());
+    assert!(label(cx, "claude-endpoint-warning").is_none());
+    choose_endpoint(cx, "host-credentials-claude-mode-None");
+    assert!(drafted(cx).claude.is_some());
+    let warning = label(cx, "claude-endpoint-warning").expect("spoken endpoint warning");
+    assert!(warning.contains("Claude Code's own settings"));
+    assert!(warning.contains("send your token to the wrong server"));
+    assert!(warning.contains("In terminal tabs, shell startup files"));
+    assert!(painted(cx).contains(&warning));
+}
+
 /// Why this matters: the Credentials page's Save sends the host's whole selection as one save on the host's key, like
 /// every save in this dialog, and while it is out the dialog must not close as though it had finished (R-DBKX9,
 /// R-KB711: the Close controls go through the same hook as Escape; R-0GZCQ). Specified: after choosing a GitHub token

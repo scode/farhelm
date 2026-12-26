@@ -65,6 +65,31 @@ pub const SESSION_ID_ENV_VAR: &str = "FARHELM_SESSION_ID";
 /// The bearer value proving which session requested a restricted spawn.
 pub const SESSION_TOKEN_ENV_VAR: &str = "FARHELM_SESSION_TOKEN";
 
+// A shell can replace just the URL, leaving the selected token pointed
+// at a different server. Carry both values under private names until exec.
+// This handoff relies on R-H0FBP. Startup must leave the private names alone.
+const CLAUDE_URL: &str = "ANTHROPIC_BASE_URL";
+const CLAUDE_TOKEN: &str = "ANTHROPIC_AUTH_TOKEN";
+const SHIM_CLAUDE_URL: &str = "FARHELM_LAUNCH_CLAUDE_BASE_URL";
+const SHIM_CLAUDE_TOKEN: &str = "FARHELM_LAUNCH_CLAUDE_AUTH_TOKEN";
+
+/// Stage only a complete pair from this spawn's snapshot, never a value
+/// from the supervisor's environment. Keep the ordinary entries for shell
+/// startup. Older helms delivered an empty token for tokenless endpoints.
+pub(crate) fn stage_claude_endpoint(
+    credentials: &mut crate::recipe_credentials::RecipeCredentials,
+) -> bool {
+    let env = &mut credentials.env;
+    let (Some(url), Some(token)) = (env.get(CLAUDE_URL), env.get(CLAUDE_TOKEN)) else {
+        return false;
+    };
+    env.extend([
+        (SHIM_CLAUDE_URL.into(), url.clone()),
+        (SHIM_CLAUDE_TOKEN.into(), token.clone()),
+    ]);
+    true
+}
+
 /// The exact local supervisor socket this launch belongs to.
 ///
 /// This is an implementation detail for the bundled spawn CLI, not part of
@@ -225,6 +250,11 @@ pub struct LaunchSpec {
     /// exec. Older specs keep the ordinary launch path by default.
     #[serde(default)]
     pub claude_workspace_trust: bool,
+    /// Require the private pair staged for this launch. Without a separate
+    /// instruction, a shell that cleared both names would look like a host
+    /// with no endpoint selected. Older specs never staged a pair.
+    #[serde(default)]
+    pub restore_claude_endpoint: bool,
     /// Only an unwrapped, structured Grok Build launch can be checked by
     /// running its program with `--version`. A wrapper or declared command
     /// controls which executable runs and must never run as a probe.
@@ -1651,6 +1681,25 @@ pub fn exec_launch_spec_with_seam(
     // environment. The exec scrubs it so the agent's descendants carry
     // only this launch's ownership markers.
     let mut command = agent_command(&spec);
+    if spec.restore_claude_endpoint {
+        // A second read of the file could pick up a different selection.
+        // If startup cleared our handoff, the ordinary token could now be
+        // pointing at an unrelated server. Don't pass it on (R-8SJ0X).
+        match (
+            std::env::var_os(SHIM_CLAUDE_URL),
+            std::env::var_os(SHIM_CLAUDE_TOKEN),
+        ) {
+            (Some(url), Some(token)) if !url.is_empty() => {
+                command.env(CLAUDE_URL, url).env(CLAUDE_TOKEN, token);
+            }
+            _ => {
+                command.env_remove(CLAUDE_TOKEN);
+                eprintln!(
+                    "Farhelm couldn't apply the selected Claude Code endpoint because your shell startup files cleared it. Starting Claude Code without ANTHROPIC_AUTH_TOKEN."
+                );
+            }
+        }
+    }
     // A directly integrated agent's protocol pipes go back to it only now,
     // after everything else the launch ran (`LaunchSpec::protocol_stdio`).
     if let Some((stdout, stdin)) = protocol_stdio {
@@ -1964,7 +2013,7 @@ fn stopped_check(status: Option<std::process::ExitStatus>) -> String {
 /// the old Claude variable for snapshots written before its removal.
 const PROBE_TOKEN_NAMES: [&str; 4] = [
     "GH_TOKEN",
-    "ANTHROPIC_AUTH_TOKEN",
+    CLAUDE_TOKEN,
     "CLAUDE_CODE_OAUTH_TOKEN",
     crate::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV,
 ];
@@ -2604,6 +2653,10 @@ fn preparation_child_command(
 /// gives the child a session of its own sets that afterwards.
 pub fn scrub_session_identity(command: &mut std::process::Command) {
     command
+        // Only the shim consumes these copies. Neither preparation nor
+        // the agent should pass them on to its children.
+        .env_remove(SHIM_CLAUDE_URL)
+        .env_remove(SHIM_CLAUDE_TOKEN)
         .env_remove(SESSION_ID_ENV_VAR)
         .env_remove(AGENT_ID_ENV_VAR)
         // A nested supervisor can inherit another session's credential.
@@ -4187,6 +4240,7 @@ mod tests {
     fn browser_forwarding_preserves_agent_environment_and_excludes_preparation() {
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
@@ -4260,6 +4314,7 @@ mod tests {
         let directory = std::fs::canonicalize(work.path()).unwrap();
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             argv: vec!["/usr/bin/printenv".into(), "PWD".into()],
             scope_waypoint_expected: false,
@@ -4297,6 +4352,7 @@ mod tests {
         let missing_binary = tmp.path().join("no-such-farhelm-test-binary");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
@@ -4414,6 +4470,7 @@ mod tests {
         let missing_binary = tmp.path().join("no-such-farhelm-test-binary");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: Some(tmp.path().to_path_buf()),
@@ -4479,6 +4536,7 @@ mod tests {
         let directory = tmp.path().join("missing-directory");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: Some(directory.clone()),
@@ -4525,6 +4583,7 @@ mod tests {
     fn git_preparation_prompts_only_when_the_launch_has_a_terminal() {
         let spec = |protocol_stdio| LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
@@ -4582,6 +4641,7 @@ mod tests {
         std::fs::set_permissions(&non_executable, std::fs::Permissions::from_mode(0o600)).unwrap();
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
@@ -4668,6 +4728,7 @@ mod tests {
         let preparation_state = root.path().join("preparation.json");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: Some(root.path().join("missing-directory")),
@@ -4746,6 +4807,7 @@ mod tests {
         let spec_path = tmp.path().join("spec.json");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
@@ -4788,6 +4850,7 @@ mod tests {
         let missing_binary = tmp.path().join("no-such-farhelm-test-binary");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
@@ -4922,6 +4985,7 @@ mod tests {
     fn a_launchs_own_environment_reaches_only_the_agent_and_wins() {
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
@@ -4965,6 +5029,7 @@ mod tests {
     fn agent_command_injects_the_spawn_contract() {
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
             working_directory: None,
@@ -5488,6 +5553,7 @@ exec sleep 60
         fn write_spec(&self) -> PathBuf {
             let spec = LaunchSpec {
                 claude_workspace_trust: false,
+                restore_claude_endpoint: false,
                 require_grok_build: false,
                 scope_waypoint_expected: false,
                 working_directory: Some(PathBuf::from(&self.preparation.cwd)),
@@ -10192,6 +10258,7 @@ esac
             browser_command: None,
             preparation: None,
             claude_workspace_trust: false,
+            restore_claude_endpoint: false,
             require_grok_build: false,
             container: None,
             env: spec_env,

@@ -37,10 +37,6 @@ consequences.
   arrives while the user types an answer into its question form, the form goes away, the next letters go to the prompt
   or answer the request, and the form does not come back afterwards.
 
-- [`agent-endpoint-loses-to-host-settings.md`](agent-endpoint-loses-to-host-settings.md) — A Claude endpoint or token
-  chosen for an SSH host loses to exports in the host's shell startup files, and probably to Claude's own settings,
-  while Farhelm reports it saved and sent.
-
 - [`local-file-drop-gives-copy.md`](local-file-drop-gives-copy.md) — In a session on the user's own computer, dropping a
   project file types the path of a private copy, so an agent told to fix "this file" edits the copy; nothing says it is
   a copy, and it goes away with the session.

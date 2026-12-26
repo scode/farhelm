@@ -85,7 +85,8 @@ conversations are captured and resumed is the sessions-restart part.
 **What a launch-attached hook may show**
 
 - R-EM332: Anything Farhelm attaches to a launch is invisible inside the session whether it works or fails: no terminal
-  output, no non-zero exit, no agent-visible error (exceptions in detail).
+  output, no non-zero exit, no agent-visible error (exceptions in detail, including the Claude Code endpoint warning in
+  R-8SJ0X).
 - R-Z9T8Q: A hook that cannot do its job gives up silently within a bounded time (the bound covers payload read and
   report) and leaves diagnostics only in Farhelm's state directory.
 - R-T520N: Accepted exception to hook invisibility: a line the vendor prints because of a flag Farhelm passes (Codex's
@@ -435,6 +436,9 @@ the flag.
 The OpenCode model guard is also an exception. It exits with a terminal diagnostic if OPENCODE_CONFIG_CONTENT is already
 set or it cannot run OpenCode.
 
+If login shell startup clears the private handoff for a selected Claude Code endpoint, Farhelm prints a warning in the
+session terminal and continues the launch (R-8SJ0X).
+
 Codex's per-session profile (R-T7RS3) can also fail a launch visibly: an unwritable Codex home (or, for an unprobed
 launch such as a command launch declared as Codex, a non-UTF-8 `$CODEX_HOME` or an unset/empty `$CODEX_HOME` with `HOME`
 unset, empty, relative, or not valid UTF-8), a duplicate `-p`/`--profile` on a command launch carrying `{farhelm_args}`
@@ -447,6 +451,7 @@ enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_with_no_supe
 test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_outside_a_farhelm_session_does_nothing_silently,
 test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_leaves_existing_configuration_to_an_omitted_model,
 test:crates/farhelm/tests/e2e/structured_launches.rs::missing_opencode_only_exits_once_the_model_guard_runs,
+test:crates/farhelm/tests/e2e/host_creates.rs::claude_endpoint_survives_shell_startup_and_refreshes_on_restart,
 test:crates/farhelm-supervisor/src/service/core.rs::a_stored_codex_custom_profile_still_gets_farhelms_profile, review
 
 ### R-Z9T8Q: A failing hook gives up silently

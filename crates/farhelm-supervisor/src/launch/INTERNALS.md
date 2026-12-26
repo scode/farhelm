@@ -46,6 +46,8 @@ error classification, how command text is filled and turned into one Bash line, 
 
 - R-1N0VC: Keep the launch spec private. It holds the session token. At spawn, pass managed provider credentials only on
   stdin in `ChildSpec.env` or `AgentChildSpec.env`, never in launch specs or records, logs or host argv or environment.
+  Strip the private copies of Claude Code's URL and token from preparation and agent commands. Neither value enters the
+  launch spec.
 - R-N26NZ: Host agent, agent-host and tab spawns inject the GitHub token and its Git settings (R-AJ5AV) into the child
   spec's env after `host_child_env` and before the login shell, managed clone and launch shim; Restart reuses the agent
   seam.
@@ -191,6 +193,9 @@ enforced_by: review
 Beyond R-4Z3DG, the terminal host receives managed provider credentials only on stdin in `ChildSpec.env`, and an agent
 host likewise in `AgentChildSpec.env`. Keep those credentials out of launch records, logs and the host's own argv and
 environment.
+
+For Claude Code the launch spec tells the shim whether to restore the endpoint (R-8SJ0X). The shim strips the private
+copies from preparation and agent commands. Neither value enters the spec.
 
 The only provider settings in `LaunchSpec` are nonsecret: arguments, and for Codex its endpoint's base URL and the name
 of the environment variable holding the token, in the spec's `profile` payload (R-46AQ9). Keep the file private. The
