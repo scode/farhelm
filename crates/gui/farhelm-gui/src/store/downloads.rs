@@ -1,14 +1,79 @@
 //! Saves into Downloads outlive the terminal or chat that started them (R-9XT34). Each save owns a transfer
 //! independently, even when several clicks asked for the same file. The helm stages and publishes it (R-ESSR9).
+//! A reset ends the running saves. Only finished results the user may have missed survive it (R-TQH4R).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use farhelm_helm_client::{DownloadProgressUpdates, SavedDownload, Transfer, TransferError};
-use gpui::{App, Context, Entity, Task};
+use gpui::{App, Context, Entity, Global, Task};
 
+use crate::bootstrap::installed;
 use crate::host_text::HostText;
+use crate::notices::{DownloadEnd, EndedDownload};
 use crate::ticker;
+
+/// The panel and the rail share this entity across connections to the helm. Only the bootstrap installs it.
+struct WaitingGlobal(Entity<Waiting>);
+
+impl Global for WaitingGlobal {}
+
+/// Create the list once per app launch. Creating it with the UI session would lose results on reconnect.
+pub(crate) fn install(cx: &mut App) {
+    use gpui::AppContext as _;
+
+    let waiting = cx.new(|_| Waiting::default());
+    cx.set_global(WaitingGlobal(waiting));
+}
+
+/// The same waiting results before and after a reset, even while the window is inert.
+pub(crate) fn waiting(cx: &App) -> Option<Entity<Waiting>> {
+    installed::<WaitingGlobal>(cx).map(|global| global.0.clone())
+}
+
+/// Only finished data lives here. The result's key identifies the same occurrence on the status line,
+/// in this list and in a possible later notice. Two clicks on the same file have distinct results.
+#[derive(Default)]
+pub(crate) struct Waiting {
+    results: BTreeMap<u64, Rc<EndedDownload>>,
+}
+
+impl Waiting {
+    /// Order by completion, even when one result only joins the list after another replaces it on the line.
+    pub(crate) fn rows(&self) -> Vec<Rc<EndedDownload>> {
+        self.results.values().cloned().collect()
+    }
+
+    /// Saved and failed, respectively. A file that couldn't be opened is still in Downloads.
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        let failed = self
+            .results
+            .values()
+            .filter(|result| matches!(result.end(), DownloadEnd::Failed(_)))
+            .count();
+        (self.results.len() - failed, failed)
+    }
+
+    /// File links offer a result at most once. Otherwise a later replacement of its status line could
+    /// put it back here after the user had read it.
+    pub(crate) fn keep(&mut self, result: Rc<EndedDownload>, cx: &mut Context<Self>) {
+        self.results.insert(result.key(), result);
+        cx.notify();
+    }
+
+    /// Remove only the results that came into view or moved to notices. A row seen by the panel
+    /// can already have left for a notice by the time the panel closes.
+    pub(crate) fn seen(&mut self, ids: &HashSet<u64>, cx: &mut Context<Self>) {
+        let before = self.results.len();
+        for id in ids {
+            self.results.remove(id);
+        }
+        if before != self.results.len() {
+            cx.notify();
+        }
+    }
+}
 
 /// A press names one save, even if a reset changed the store or another row has taken its place.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]

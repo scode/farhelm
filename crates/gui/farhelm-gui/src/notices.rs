@@ -425,8 +425,8 @@ impl InterruptedCopy {
 }
 
 /// One ended save into Downloads, with what the user needs to recognize it once its terminal is out of view. The status
-/// line keeps one for a failure it shows, in case it has to become a notice after all. Each has its own identity, so
-/// two saves of one file give two notices that are dismissed separately.
+/// line keeps a failure in case it has to become a notice, and can keep a success in case another result replaces
+/// it (R-9XT34). Each save has its own identity so two saves of one file can be dismissed separately.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct EndedDownload {
     occurrence: u64,
@@ -464,8 +464,7 @@ impl EndedDownload {
     }
 }
 
-/// How a save into Downloads ended, for the two places that can report it: the status line of the terminal or chat it
-/// was started in, and a notice when that isn't shown or is dimmed (R-9XT34).
+/// One outcome supplies the words for the status line, a notice or a waiting row in Downloads (R-9XT34).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum DownloadEnd {
     /// The file is in Downloads, at `path`. `opening` is set when the click asked to open it too.

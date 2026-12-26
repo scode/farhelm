@@ -17468,6 +17468,17 @@ impl Harness<'_> {
             .map(|notice| notice.text().to_string())
             .collect()
     }
+
+    /// The chat and the terminal share one list, including failures waiting under the same
+    /// identity as the banner the unreachable-host card may later post.
+    fn waiting_downloads(&mut self) -> Vec<Rc<crate::notices::EndedDownload>> {
+        self.cx.update(|_, cx| {
+            crate::store::downloads::waiting(cx)
+                .unwrap()
+                .read(cx)
+                .rows()
+        })
+    }
 }
 
 /// A hidden chat still owns a pending copy, but its line isn't visible. Report the reason once, in a banner.
@@ -17543,6 +17554,7 @@ fn a_save_that_ends_in_a_parked_chat_reports_in_a_notice(cx: &mut TestAppContext
         h.posted(),
         ["Saved plan.md from Fix the widget to /home/u/Downloads/plan.md"]
     );
+    assert!(h.waiting_downloads().is_empty());
 
     h.cx.update(|_, cx| crate::local_state::select("s1", cx));
     h.show(true);
@@ -17574,6 +17586,7 @@ fn cancelling_a_chats_save_clears_its_line_without_a_notice(cx: &mut TestAppCont
     assert!(answer.abandoned());
     assert_eq!(h.file_status(), None);
     assert!(h.posted().is_empty());
+    assert!(h.waiting_downloads().is_empty());
 }
 
 /// Why: a dimmed chat is still the one shown, but it draws no file status line, so a failure written there would be
@@ -17582,7 +17595,8 @@ fn cancelling_a_chats_save_clears_its_line_without_a_notice(cx: &mut TestAppCont
 ///
 /// Spec (R-9XT34, R-WHJ9X): a save that fails while the chat is dimmed under the unreachable card, or whose failure is
 /// on the status line when the card goes up, posts one notice with the file, the session and the reason, and the chat
-/// has no file status line once the card goes.
+/// has no file status line once the card goes. Even a failure that waited because the window was
+/// inactive moves to the banner under the same identity, leaving no duplicate in the list.
 fn fails_around_the_card(cx: &mut TestAppContext, dimmed_first: bool) {
     let mut h = harness(cx);
     let answer = h.start_a_save();
@@ -17595,6 +17609,11 @@ fn fails_around_the_card(cx: &mut TestAppContext, dimmed_first: bool) {
     if dimmed_first {
         dim(h.cx, true);
     }
+    h.cx.deactivate_window();
+    assert!(
+        !h.cx
+            .update(|window, cx| crate::ticker::is_active(window, cx))
+    );
     answer.answer(Err(TransferError::Refused {
         status: 502,
         message: "the host went away".into(),
@@ -17608,8 +17627,16 @@ fn fails_around_the_card(cx: &mut TestAppContext, dimmed_first: bool) {
             Some("Download failed: the host went away, File: plan.md"),
             "the premise: the line reports it"
         );
+        let waiting = h.waiting_downloads();
+        assert_eq!(waiting.len(), 1, "the inactive window's failure waits");
         dim(h.cx, true);
+        let posted = h.cx.update(|_, cx| crate::notices::posted(cx));
+        let [crate::notices::Notice::DownloadEnded(result)] = posted.as_slice() else {
+            panic!("expected one download notice");
+        };
+        assert!(Rc::ptr_eq(&waiting[0], result));
     }
+    assert!(h.waiting_downloads().is_empty());
     assert_eq!(
         h.posted(),
         ["Downloading plan.md from Fix the widget failed: the host went away"]

@@ -1508,7 +1508,14 @@ impl TranscriptLinks {
                     };
                     let released = disclosure::visibility(&shown.drawn, window, cx);
                     self.files.update(cx, |files, cx| {
-                        files.clicked(&link, press.visibility, released, modifiers, cx)
+                        files.clicked(
+                            &link,
+                            press.visibility,
+                            released,
+                            modifiers,
+                            window.window_handle(),
+                            cx,
+                        )
                     })
                 };
                 let action = ClickAction::of(modifiers, self.platform);

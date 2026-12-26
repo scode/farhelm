@@ -629,12 +629,11 @@
   check fails, pointing at or clicking the path does nothing and says nothing, so the user cannot tell a connection
   problem from a missing file.
 
-- [`download-result-fades-unseen.md`](download-result-fades-unseen.md) — "Saved to …" shows for five seconds even if the
-  user is in another app, then leaves no trace; while shown, it cannot be clicked to open or reveal the file, and its
-  path cannot be copied.
+- [`download-result-fades-unseen.md`](download-result-fades-unseen.md) — "Saved to …" offers no way to open the file,
+  show it in its folder or copy its path.
 
-- [`download-failure-names-no-file.md`](download-failure-names-no-file.md) — With several downloads running, "Download
-  failed: …" names no file and hides the later successes, so the user cannot tell which file is missing.
+- [`download-failure-names-no-file.md`](download-failure-names-no-file.md) — "Copy failed: …" gives the reason but
+  doesn't say which file's contents the user tried to copy.
 
 - [`dragged-file-shows-no-target.md`](dragged-file-shows-no-target.md) — Nothing marks the terminal while a file is
   dragged over it, and a file dropped elsewhere in the window, such as on a session's row, is ignored without a word.

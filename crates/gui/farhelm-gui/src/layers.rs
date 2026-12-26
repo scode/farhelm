@@ -290,6 +290,9 @@ pub struct LayerStack {
 /// An open dialog or popover.
 struct Layer {
     id: LayerId,
+    /// Runs only on the layer the user closed. A reset or a vanished anchor tells us nothing about
+    /// whether the user saw the contents (R-XWERQ).
+    user_close: Option<UserClose>,
     kind: Kind,
     view: AnyView,
     /// The layer's own focus handle, tracked by the element that wraps its content: Tab stays inside it (dialogs), and
@@ -362,6 +365,8 @@ enum Kind {
     Popover {
         /// Where the anchor was last drawn, whole: what the popover is placed against.
         anchor: AnchorBounds,
+        /// An anchored question counts as a dialog for `dialog_open`. Menus and lists don't.
+        dialog: bool,
         /// The part of the anchor its clip left in view in that frame, `None` when it was scrolled out whole: where a
         /// press is the anchor's own rather than one outside the popover ([`close_on_outside_press`]).
         anchor_visible: AnchorBounds,
@@ -1184,11 +1189,18 @@ fn drawn(anchor: &Anchor) -> Option<Subject> {
     })))
 }
 
+/// An anchored question uses the same placement and clipping as a popover. Keep the distinction
+/// for callers that need to know whether a dialog was open when an answer arrived.
+enum Anchored {
+    Dialog,
+    Popover { passes_pointer: bool },
+}
+
 impl Anchor {
-    /// The kind of an anchored layer opened on this anchor: placed and sized as the anchor asks, and letting the
-    /// pointer through when `passes_pointer` says so (only ever for a popover that never takes focus).
-    fn kind(&self, passes_pointer: bool) -> Kind {
+    /// Share geometry between the two anchored presentations.
+    fn kind(&self, presentation: Anchored) -> Kind {
         Kind::Popover {
+            dialog: matches!(presentation, Anchored::Dialog),
             anchor: self.bounds.clone(),
             anchor_visible: self.visible.clone(),
             surface: Rc::new(Cell::new(None)),
@@ -1197,7 +1209,12 @@ impl Anchor {
             cap_above: self
                 .cap_above
                 .filter(|_| matches!(self.placement, Placement::Above)),
-            passes_pointer,
+            passes_pointer: matches!(
+                presentation,
+                Anchored::Popover {
+                    passes_pointer: true
+                }
+            ),
         }
     }
 }
@@ -1222,7 +1239,7 @@ pub fn open_anchored(
     } = dialog;
     let drawn = drawn(&anchor)?;
     open(
-        anchor.kind(false),
+        anchor.kind(Anchored::Dialog),
         view,
         container,
         Some(start),
@@ -1270,7 +1287,7 @@ pub fn open_popover(
     let passes_pointer = passes_pointer && start.is_none();
     let drawn = drawn(&anchor)?;
     open(
-        anchor.kind(passes_pointer),
+        anchor.kind(Anchored::Popover { passes_pointer }),
         view,
         container,
         start,
@@ -1429,6 +1446,7 @@ fn open(
         }
         stack.layers.push(Layer {
             id,
+            user_close: None,
             kind,
             view,
             container,
@@ -1730,9 +1748,15 @@ fn close_taking(
         cx.notify();
         Some(closed)
     });
-    let Some(closed) = closed else {
+    let Some(mut closed) = closed else {
         return;
     };
+    // The bottom layer is the one the user closed. Its children go with it incidentally.
+    if matches!(why, CloseCause::Dismissed | CloseCause::Left)
+        && let Some(then) = closed.first_mut().and_then(|layer| layer.user_close.take())
+    {
+        then(cx);
+    }
     // A layer that takes no focus has none to return, so nothing below remembers the Escape that closed it. Note it
     // here, or its held repeats go on to dismiss the layer underneath (R-X7RG1). Only the repeats: a fresh Escape may
     // close that one at once (R-RPNXY). [`dismiss`] adds the rest for a menu. A submenu that hover opened counts only
@@ -2009,6 +2033,39 @@ pub(crate) fn pointer_covers(
         blocked
             || stack(window, cx).is_some_and(|stack| stack.read(cx).display_only.overlaps(bounds)),
     )
+}
+
+type UserClose = Box<dyn FnOnce(&mut App)>;
+
+/// For a list that lets Tab through, report Escape, leaving the list or a press outside it.
+/// An opener closing its own list knows whether that was a user action. Automatic teardown
+/// (including a reset) drops the callback without acknowledging anything.
+pub(crate) fn on_user_close(
+    id: LayerId,
+    window: &Window,
+    cx: &mut App,
+    then: impl FnOnce(&mut App) + 'static,
+) {
+    if let Some(stack) = stack(window, cx) {
+        stack.update(cx, |stack, _| {
+            if let Some(layer) = stack.layers.iter_mut().find(|layer| layer.id == id) {
+                layer.user_close = Some(Box::new(then));
+            }
+        });
+    }
+}
+
+/// A dialog can hide a transient result (R-9XT34) even with a menu above it. A menu on its own
+/// takes keyboard focus too, so the focus trap can't answer this question.
+pub(crate) fn dialog_open(window: &Window, cx: &App) -> bool {
+    stack(window, cx).is_some_and(|stack| {
+        stack.read(cx).layers.iter().any(|layer| {
+            matches!(
+                layer.kind,
+                Kind::Dialog(_) | Kind::Popover { dialog: true, .. }
+            )
+        })
+    })
 }
 
 /// Whether any dialog or popover is open in `window`. The display-only slots never count as open layers.

@@ -18,7 +18,7 @@ reason = "(from operations) editor drafts save through the operation store; belo
 [[owns]]
 path = "crates/gui/farhelm-gui/src/local_state.rs"
 tag = "move"
-reason = "(from session) the reset's one survivor (selected session id); belongs in store/session/local_state.rs"
+reason = "(from session) the selected session's id, which survives a reset. Belongs in store/session/local_state.rs"
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/operations_tests.rs"
@@ -83,7 +83,8 @@ helm-connection part.
 
 - R-PFA82: A reset drops the UI's async owners, not just data: transient stores and their tasks, subscriptions and
   callbacks live under one UI-session owner, which is dropped, its queued callbacks rejected, before the new snapshot,
-  except the wait for Settings → Export & import's Save or Open panel (R-YBFYG).
+  except the wait for Settings → Export & import's Save or Open panel (R-YBFYG) and waiting download results, which are
+  finished data with no task (R-TQH4R).
 - R-XC6EG: Any break of the UI channel resets the whole UI through the same code: the window goes inert behind
   "Reconnecting to the helm…", drops everything that came from the helm, and rebuilds from the new snapshot.
 - R-TA0MY: A view that acts on pushed state as it changes follows each new UI session's store through
@@ -127,7 +128,8 @@ helm-connection part.
 - R-TS3PM: "Latest wins" applies only to work explicitly supersedable for the same resource; independent actions each
   keep their completion handling until they settle or the UI resets.
 - R-BN1BE: Running saves into Downloads belong to the UI session's download store, not to the terminal or chat that
-  started them. Cancel or a reset ends them, and neither removes a saved file.
+  started them. Cancel or a reset ends them, and neither removes a saved file. Each save has its own entry and outcome.
+  Waiting results (R-9XT34) live outside the UI session as finished data without tasks, subscriptions or callbacks.
 - R-1ZM6T: Dropping a waiter never cancels work the helm accepted, except a file-contents copy, whose read ends with its
   terminal or chat. Saves into Downloads live in the UI session's download store, where Cancel or a reset drops the
   transfer (detail).
@@ -177,6 +179,7 @@ helm-connection part.
 The UI-session owner is `crates/gui/farhelm-gui/src/session.rs`; the UI channel's watchdog in
 `crates/farhelm-helm-client` detects the break. The wait for the Save or Open panel of Settings → Export & import
 survives a reset, because the system can leave that panel usable. After a reset it can only post a notice (R-YBFYG).
+Waiting download results also stay outside this owner. A transfer still running ends with the reset (R-1ZM6T).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_tests.rs::a_completion_queued_across_a_reset_never_reaches_the_new_session,
@@ -314,7 +317,8 @@ no GPUI patch.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/store_tests.rs::a_snapshot_fills_the_store_and_a_pushed_change_redraws_the_views_that_read_it,
-test:crates/gui/farhelm-gui/src/store_tests.rs::a_change_pushed_after_a_reset_redraws_a_view_that_reads_the_store
+test:crates/gui/farhelm-gui/src/store_tests.rs::a_change_pushed_after_a_reset_redraws_a_view_that_reads_the_store,
+test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::waiting_results_redraw_the_button_and_open_list
 
 ### R-KDK16: One cache wrapper
 
@@ -380,9 +384,12 @@ test:crates/gui/farhelm-gui/src/operations_tests.rs::independent_work_on_two_ses
 ### R-BN1BE: Each download has its own entry
 
 The store is `crates/gui/farhelm-gui/src/store/downloads.rs`. Each save is its own entry, so two saves of one name are
-two entries. Ending one drops its transfer, and the helm removes what it staged (R-KE4A4). Cancel is withdrawn once the
-helm reports the whole file received, because the helm finishes putting a file in place even when its request is
-dropped.
+two entries with two results. Ending one drops its transfer, and the helm removes what it staged (R-KE4A4). Cancel is
+withdrawn once the helm reports the whole file received, because the helm finishes putting a file in place even when its
+request is dropped.
+
+Results that wait for the user (R-9XT34) are finished data kept outside the UI session, with no task, subscription or
+callback.
 
 Accepted gap (R-ESSR9): once the helm starts publishing, dropping the request cannot stop the save. A Cancel pressed
 before the window hears of that can leave a saved file that nothing reports. A reset at any time after it can leave one

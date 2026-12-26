@@ -26,6 +26,7 @@ use gpui::{
 use super::*;
 use crate::notices::{self, Notice};
 use crate::session;
+use crate::store::downloads::waiting;
 use crate::terminal::attached;
 use crate::terminal::attached::tests::{
     FITTED, Harness, frame, mouse_mode, output_before_redraw, resizes,
@@ -2928,8 +2929,8 @@ fn a_copy_refused_for_a_held_back_display_says_it_could_not_copy(cx: &mut TestAp
 /// failed. If the save's success replaced the failure, the failure would fade with it, and the user would be left with
 /// no explanation for a copy that put nothing on the clipboard (R-NY7J3: "Copy failed:" with a reason "stays until next
 /// click"). Specified: on a Mac, with a save of notes.txt still running, a copy of data.txt that fails says "Copy
-/// failed:" and its reason; the save then succeeding leaves that failure on the line, still there ten seconds later;
-/// and a press in the terminal, with nothing left running, takes the line away.
+/// failed:" and its reason. The save succeeding leaves that failure on the line, still there ten seconds later,
+/// and waits in the downloads list. A press in the terminal, with nothing left running, takes the line away.
 #[gpui::test]
 fn a_save_finishing_behind_a_copy_failure_leaves_the_failure(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -2959,6 +2960,10 @@ fn a_save_finishing_behind_a_copy_failure_leaves_the_failure(cx: &mut TestAppCon
         h.status().as_deref(),
         Some(failed),
         "the success did not replace it"
+    );
+    assert_eq!(
+        h.waiting_results(),
+        ["Saved notes.txt to /home/u/Downloads/notes.txt"]
     );
     advance(h.cx, Duration::from_secs(10));
     assert_eq!(h.status().as_deref(), Some(failed), "and it stays");
@@ -3803,6 +3808,20 @@ impl Files<'_> {
             .collect()
     }
 
+    /// Read the waiting results in the same words as the list. This also works when the terminal
+    /// isn't drawn, or when a dialog obscures the status line.
+    fn waiting_results(&mut self) -> Vec<String> {
+        self.cx.update(|_, cx| {
+            waiting(cx)
+                .unwrap()
+                .read(cx)
+                .rows()
+                .iter()
+                .map(|result| result.sentence().accessible_name().to_string())
+                .collect()
+        })
+    }
+
     /// The session's host becomes unreachable, or answers again: its card dims the terminal, or goes.
     fn set_inert(&mut self, inert: bool) {
         let owner = self.owner.clone();
@@ -4018,11 +4037,12 @@ fn a_save_that_fails_after_switching_sessions_says_why(cx: &mut TestAppContext) 
 /// everything twice and leave a banner to dismiss after every download.
 ///
 /// Specified (R-9XT34): a save that ends in the terminal shown reports on its status line, whether it succeeds or fails,
-/// and posts no notice.
+/// and posts no notice. In an active window neither waits in the list when a click starts the next save.
 #[gpui::test]
 fn a_save_that_ends_in_the_terminal_shown_posts_no_notice(cx: &mut TestAppContext) {
     let mut h = titled(cx, "Build artifacts");
     h.start_a_save();
+    assert!(h.cx.update(|window, cx| crate::ticker::is_active(window, cx)));
     h.save(Ok(saved(
         "/home/u/Downloads/notes.txt",
         OpenOutcome::NotAsked,
@@ -4031,11 +4051,136 @@ fn a_save_that_ends_in_the_terminal_shown_posts_no_notice(cx: &mut TestAppContex
         h.status().as_deref(),
         Some("Saved to /home/u/Downloads/notes.txt")
     );
+    assert!(h.waiting_results().is_empty());
     let on = h.at_cell(2, 6);
     h.click(on);
     h.save(Err(TransferError::Lost("connection reset".into())));
     assert_eq!(h.status().as_deref(), Some(LOST_DOWNLOAD));
     assert_eq!(h.posted(), [""; 0]);
+    assert!(h.waiting_results().is_empty());
+}
+
+/// A success can fade while another app is in front. The result must still be there when the
+/// user returns, under the numbered name the helm chose, with no duplicate banner (R-9XT34).
+#[gpui::test]
+fn a_save_in_an_inactive_window_waits_past_the_fade(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_save();
+    h.cx.deactivate_window();
+    assert!(
+        !h.cx
+            .update(|window, cx| crate::ticker::is_active(window, cx))
+    );
+    h.end(0, Ok(saved("notes (1).txt", OpenOutcome::NotAsked)));
+    assert_eq!(h.hidden_line().as_deref(), Some("Saved to notes (1).txt"));
+    advance(h.cx, Duration::from_secs(5));
+    assert_eq!(h.hidden_line(), None);
+    assert_eq!(
+        h.waiting_results(),
+        ["Saved notes.txt from Build artifacts to notes (1).txt"]
+    );
+    assert!(h.posted().is_empty());
+}
+
+/// An active window alone doesn't mean a line can be read. Settings can cover it for the whole fade.
+#[gpui::test]
+fn a_save_behind_settings_waits(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_save();
+    let opener = test_support::handle(h.cx);
+    let settings =
+        h.cx.update(|window, cx| {
+            crate::settings::open(&opener, &crate::focus::Mark::take(cx), window, cx)
+        })
+        .expect("Settings opened");
+    settle(h.cx);
+    h.cx.update(|window, cx| {
+        assert!(crate::ticker::is_active(window, cx));
+        assert!(crate::layers::is_open(settings, window, cx));
+    });
+    h.end(0, Ok(saved("notes.txt", OpenOutcome::NotAsked)));
+    assert_eq!(
+        h.waiting_results(),
+        ["Saved notes.txt from Build artifacts to notes.txt"]
+    );
+    assert!(h.posted().is_empty());
+}
+
+/// Both saves can finish before the terminal draws a single frame. The second gets the line
+/// and only the one it replaced waits, even after the line fades (R-9XT34).
+#[gpui::test]
+fn only_the_replaced_success_waits_past_the_fade(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    assert!(h.cx.update(|window, cx| crate::ticker::is_active(window, cx)));
+    h.end(0, Ok(saved("notes.txt", OpenOutcome::NotAsked)));
+    assert_eq!(h.hidden_line().as_deref(), Some("Saved to notes.txt"));
+    assert!(h.waiting_results().is_empty());
+    h.end(1, Ok(saved("notes (1).txt", OpenOutcome::NotAsked)));
+    assert_eq!(h.hidden_line().as_deref(), Some("Saved to notes (1).txt"));
+    advance(h.cx, Duration::from_secs(5));
+    assert_eq!(h.hidden_line(), None);
+    assert_eq!(
+        h.waiting_results(),
+        ["Saved notes.txt from Build artifacts to notes.txt"]
+    );
+    assert!(h.posted().is_empty());
+}
+
+/// One line can explain only the last result. Keep a success replaced before its fade and one
+/// suppressed by a failure, even if the two saves are of the same file.
+#[gpui::test]
+fn a_replaced_save_and_one_behind_a_failure_both_wait(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    let on = h.at_cell(2, 6);
+    h.click(on);
+    assert_eq!(h.admitted().len(), 3);
+    h.end(0, Ok(saved("notes.txt", OpenOutcome::NotAsked)));
+    assert_eq!(h.hidden_line().as_deref(), Some("Saved to notes.txt"));
+    assert!(h.waiting_results().is_empty());
+    h.end(1, Err(TransferError::Lost("interrupted".into())));
+    let failure = h.hidden_line().expect("the failure took the line");
+    assert!(failure.contains("interrupted"));
+    let first = "Saved notes.txt from Build artifacts to notes.txt";
+    assert_eq!(h.waiting_results(), [first]);
+    h.end(2, Ok(saved("notes (1).txt", OpenOutcome::NotAsked)));
+    assert_eq!(h.hidden_line(), Some(failure));
+    assert_eq!(
+        h.waiting_results(),
+        [
+            first,
+            "Saved notes.txt from Build artifacts to notes (1).txt"
+        ]
+    );
+    assert!(h.posted().is_empty());
+}
+
+/// A result can be read in the list while its line still shows. Replacing the line then must not
+/// put that same result back, even though its status hadn't faded or been pressed away.
+#[gpui::test]
+fn a_result_seen_before_replacement_stays_seen(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    h.cx.deactivate_window();
+    assert!(
+        !h.cx
+            .update(|window, cx| crate::ticker::is_active(window, cx))
+    );
+    h.end(0, Ok(saved("notes.txt", OpenOutcome::NotAsked)));
+    assert_eq!(h.waiting_results().len(), 1);
+    h.cx.update(|_, cx| {
+        let waiting = waiting(cx).unwrap();
+        let id = waiting.read(cx).rows()[0].key();
+        waiting.update(cx, |results, cx| results.seen(&HashSet::from([id]), cx));
+    });
+    assert!(h.waiting_results().is_empty());
+    assert_eq!(h.hidden_line().as_deref(), Some("Saved to notes.txt"));
+    h.end(1, Ok(saved("notes (1).txt", OpenOutcome::NotAsked)));
+    assert_eq!(
+        h.waiting_results(),
+        ["Saved notes.txt from Build artifacts to notes (1).txt"]
+    );
 }
 
 /// Why: a tab behind another one still exists, so asking only whether the terminal is there would put the report on a
@@ -4058,6 +4203,7 @@ fn a_save_that_ends_behind_another_tab_posts_a_notice(cx: &mut TestAppContext) {
         ["Saved notes.txt from Build artifacts to /home/u/Downloads/notes.txt"]
     );
     assert_eq!(h.hidden_line(), None, "it no longer says Downloading");
+    assert!(h.waiting_results().is_empty());
 }
 
 /// Why: a host that drops away is an ordinary reason for a download to fail, and it also brings up the card that dims
@@ -4118,7 +4264,7 @@ fn a_failure_in_view_moves_to_a_notice_when_the_terminal_is_dimmed(cx: &mut Test
 /// The ones it replaced were never on screen long enough to read.
 ///
 /// Specified (R-9XT34, R-GJ3JZ): two saves fail in view, then the terminal is dimmed. Each save gets a notice, the
-/// older one first, and nothing is left on the line.
+/// older one first, and nothing is left on the line or in the list where the older failure waited.
 #[gpui::test]
 fn every_failure_in_view_moves_to_a_notice_when_the_terminal_is_dimmed(cx: &mut TestAppContext) {
     let mut h = titled(cx, "Build artifacts");
@@ -4129,8 +4275,12 @@ fn every_failure_in_view_moves_to_a_notice_when_the_terminal_is_dimmed(cx: &mut 
     assert_eq!(h.posted(), [""; 0], "the premise: no notice yet");
     let line = h.status().expect("the premise: the line shows a failure");
     assert!(line.contains("reason 1"), "the premise: the newest: {line}");
+    let waiting = h.waiting_results();
+    assert_eq!(waiting.len(), 1);
+    assert!(waiting[0].contains("reason 0"), "the one replaced waits");
     h.set_inert(true);
     assert_each_save_reported(&h.posted());
+    assert!(h.waiting_results().is_empty(), "both now have banners");
     h.set_inert(false);
     assert_eq!(h.status(), None);
 }

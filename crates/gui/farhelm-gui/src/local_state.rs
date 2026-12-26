@@ -1,4 +1,4 @@
-//! The selected session's survivor: the one piece of window state that outlives a reset of the connection to the helm.
+//! The selected session's id survives a reset of the connection to the helm. R-TQH4R lists what else stays.
 //!
 //! R-KD04V and R-TQH4R: a reset throws away everything the window got from the helm, but the
 //! selected session stays selected, by id, if the new snapshot still has it. The id lives here, outside every UI

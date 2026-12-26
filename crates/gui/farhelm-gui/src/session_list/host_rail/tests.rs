@@ -1729,7 +1729,10 @@ fn downloads_fit_above_metered_hosts_in_both_rail_widths(cx: &mut TestAppContext
             words.iter().any(|word| word.text.as_ref() == "Downloads"),
             expanded
         );
-        assert_eq!(label(&nodes, BUTTON), "Downloads (1 running)");
+        assert_eq!(
+            label(&nodes, BUTTON),
+            "Downloads (1 running, 0 saved, 0 failed)"
+        );
         assert!(hover_help(cx, BUTTON).unwrap().contains("1 running"));
     }
 }

@@ -1,5 +1,5 @@
-//! Golden scenes for the other dialogs and the sidebar controls that open them: rail notices and the notices bell, a
-//! row's notification list, the Help menu, announcements, Welcome, Send feedback, Keyboard shortcuts and Trash. The
+//! Golden scenes for the other dialogs and the sidebar controls that open them: rail notices, Downloads,
+//! a row's notification list, the Help menu, announcements, Welcome, Send feedback, Keyboard shortcuts and Trash. The
 //! scene list itself, `SCENES` with each scene's name and size, stays in `mod.rs`.
 
 use crate::focus::{self, Mark};
@@ -133,7 +133,8 @@ fn rail_notices_scene(state: &SceneState, held: &[serde_json::Value], open: bool
     }));
 }
 
-/// The rail and panel with a known size, an unknown one and a save that's past the point of cancellation.
+/// Known size, unknown size and a save that's past the point of cancellation alongside both kinds
+/// of waiting result. Only the failed save gets a red edge and it takes the collapsed rail's badge.
 /// Start under the scene's UI session and wait for the newly visible rail button to draw its anchor.
 pub(super) fn downloads_setup(state: &SceneState, _: &mut Window, cx: &mut App) {
     session_list_then(
@@ -149,6 +150,7 @@ pub(super) fn downloads_setup(state: &SceneState, _: &mut Window, cx: &mut App) 
                 );
                 state.keep.borrow_mut().push(Box::new(request));
             }
+            crate::layers::downloads::tests::saved_and_failed(cx);
             state.after.set(Some(|list, _, window, cx| {
                 let button = list.read(cx).downloads_button().clone();
                 button.update(cx, |button, cx| button.toggle(window, cx));

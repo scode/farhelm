@@ -18,7 +18,7 @@
 //! - [`host_text`]: host-supplied text, escaped and direction-isolated wherever the GUI shows it.
 //! - [`session`]: the connection to the helm and the resettable UI-session owner (R-XC6EG,
 //!   R-PFA82); [`store`]: the one copy of what the helm pushed, which views read when they draw;
-//!   [`local_state`]: the selected session's id, the one piece of window state that survives a reset.
+//!   [`local_state`]: the selected session's id survives a reset. R-TQH4R lists what else stays.
 //! - [`session_list`]: the sidebar's session list and the selection rules; [`session_pane`]: the pane beside it.
 //! - [`approvals`]: agent approval cards, the requests an agent's `farhelm` command waits on until the user answers.
 //! - [`environment_ui`]: the GUI's words for each disposable-environment provider, one exhaustive answer per provider.
