@@ -5,7 +5,7 @@
 //! terminals, the agent terminal and one per shell tab (the terminal area's [`TerminalSet`], which draws whichever the
 //! user chose), and draws the session's top row above them ([`header`]: the lifecycle actions, and the left region
 //! holding the set's tab strip and the open-tunnels pill), with the lines a long Restart or Replace, a refusal and a
-//! header Replace's YOLO question add between the two, and the details bar below it ([`details`]: the session's status,
+//! Replace's YOLO question add between the two, and the details bar below it ([`details`]: the session's status,
 //! title, host, age, managed checkout, directory and command line). Neither row keeps anything that belongs to a
 //! session's state: both read the store and the operation store while they draw. The bar's copy fields' brief
 //! confirmations are the one thing kept, with the mounted terminals, so they go when the selection does.
@@ -200,6 +200,7 @@ use crate::focus::{self, Mark};
 use crate::local_state::{self, LocalState};
 use crate::local_time;
 use crate::session::{self, PerSession, UiSession};
+use crate::session_list::replace_yolo::{self, Surface};
 use crate::session_list::{age, delete, environment, outcome, restart};
 use std::rc::Rc;
 
@@ -340,7 +341,7 @@ pub struct SessionPane {
 
 /// What the pane keeps for the open session: the session's key, the terminals it shows (the session's agent terminal
 /// and its tabs) unless its recovery card stands alone or it opened on an unreachable host, the cards' focus handle,
-/// the unavailable card's scroll state, and the details bar's copy confirmations. All of it is made and dropped with
+/// the cards' scroll state, and the details bar's copy confirmations. All of it is made and dropped with
 /// the selection (the old view's keyed remount reset it the same way); the terminals also go when the session goes into
 /// its recovery card with no shell tab listed. The Replace question the recovery card asked is kept by the card
 /// ([`card::keep_question`]), since the row menu reads it too, and the pane drops it when the selection changes and
@@ -358,7 +359,8 @@ struct Mounted {
     /// stop: home while one shows. One handle for all three, since a session never shows two, and a card that turns
     /// into another (its host dropping away) keeps focus on the card that replaces it.
     card_focus: FocusHandle,
-    /// The unavailable card's scroll state, so its region stays where the user scrolled it from frame to frame.
+    /// The scroll state of the unavailable card or the recovery card, whichever shows (a session never shows both), so
+    /// it stays where the user scrolled it from frame to frame.
     scroll: ScrollHandle,
     /// The row the interrupted card was last drawn from, kept only to go on drawing the card while the store holds no
     /// row for the session at all: between the helm removing a confirmed Replace's source and its reply, the selection
@@ -1227,7 +1229,9 @@ impl Render for SessionPane {
             && terminals
                 .as_ref()
                 .is_none_or(|set| set.read(cx).shows_main());
-        let lines = self.header_lines(&key, step, draws_card, window, cx);
+        // Read once for the header's lines and the card, which are one place for the YOLO question between them.
+        let row_listed = session_list::draws_row(&key, window, cx);
+        let lines = self.header_lines(&key, step, draws_card, row_listed, window, cx);
         let bar = self.details_bar(
             &key,
             &copies,
@@ -1264,6 +1268,18 @@ impl Render for SessionPane {
         let area: Option<AnyElement> = match row.as_ref() {
             Some(row) if draws_card => {
                 let recovery = outcome::recovery(&key, "session-card", window, cx);
+                let yolo = replace_yolo::shown(&key, Surface::Card, row_listed, cx);
+                // The question just moved into the card with one of its answers focused: the card, as last drawn, does
+                // not hold that answer yet. Moving is no focus move, so nothing else would scroll to it. Deferred,
+                // because where the answer is drawn is known only once this frame is.
+                if let Some(focused) = window.focused(cx)
+                    && yolo.as_ref().is_some_and(|yolo| yolo.owns(&focused, cx))
+                    && !card_focus.contains(&focused, window)
+                {
+                    window.defer(cx, move |window, cx| {
+                        focus::reveal_control(&focused, window, cx);
+                    });
+                }
                 let card = card::draw(
                     card::Drawn {
                         key: &key,
@@ -1271,8 +1287,10 @@ impl Render for SessionPane {
                         action: self.header.action(),
                         focus: &card_focus,
                         question: card::question(&key, cx),
+                        yolo,
                         launcher_wait: session_list::menu::launcher_wait(cx),
                         recovery,
+                        scroll: &scroll,
                         step,
                     },
                     cx.weak_entity(),

@@ -50,11 +50,16 @@
 //!   shows again starts with no question, as the old card's did. A reset makes a new UI session, under which nothing
 //!   kept earlier is read.
 //! - **The lines move in.** While the card is drawn, a long Restart's or Replace's wait, the session's refusal or
-//!   notice, and the YOLO question its Replace met are drawn in the card and not below the top row, so nothing shows
-//!   twice; the wait line is the one copy announced, as the header's is otherwise. A notice that offers Suspend (a Stop
-//!   and suspend that stopped the session but suspended nothing) brings its button along (R-CCZG5), or the message would
-//!   name a problem with nothing beside it to press. While a shell tab is shown instead, they are below the top row, as
-//!   without a card.
+//!   notice, and the YOLO question its Replace met (or one asked on the session's row while the sidebar does not draw
+//!   that row) are drawn in the card and not below the top row, so nothing shows twice; the wait line is the one copy
+//!   announced, as the header's is otherwise. A notice that offers Suspend (a Stop and suspend that stopped the session
+//!   but suspended nothing) brings its button along (R-CCZG5), or the message would name a problem with nothing beside
+//!   it to press. While a shell tab is shown instead, they are below the top row, as without a card.
+//! - **Too little room.** The card fills the area and centers its contents. When they are taller than the area (a YOLO
+//!   question in a small window), the area scrolls, by the wheel, by Page Up and Page Down, and to whatever takes focus.
+//!   A question that moves here from the row brings its focus along without a focus move, so the pane scrolls to the
+//!   focused answer itself (R-1QBY8). Being in a scroll region is also what makes Enter on an answer that is out of
+//!   view bring it back rather than run it (R-G9KB0).
 //! - **Focus.** The card is home while it is drawn (R-KE5VJ: "When the selected session has stopped, focus rests on its
 //!   card while the main tab is shown"; the migration's orchestrator decided on 2026-11-14 that the stopped session's
 //!   card is this one), and a shown shell tab is home instead. The card is a tab stop with nothing bound to Enter, so
@@ -70,18 +75,20 @@ use farhelm_proto::SessionStatus;
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
     AnyElement, App, BorrowAppContext as _, Context, FocusHandle, Global, InteractiveElement as _,
-    IntoElement, ParentElement, Role, Styled, Subscription, WeakEntity, Window, div, px, relative,
+    IntoElement, ParentElement, Role, ScrollHandle, StatefulInteractiveElement as _, Styled,
+    Subscription, WeakEntity, Window, div, px, relative,
 };
 
 use super::SessionPane;
 use crate::components::{self, Button, HoverHelp, Ring, Tier};
-use crate::focus::Mark;
+use crate::focus::{self, Mark};
 use crate::host_text::HostSentence;
+use crate::launcher::entry::YoloAsk;
 use crate::operations::Work;
 use crate::prompt::{self, Inline, ShownAction};
 use crate::session::{self, ObservingCurrent, PerSession};
 use crate::session_list::availability::{SessionAction, SessionAvailability, offers_replace_with};
-use crate::session_list::replace_yolo::{self, Surface};
+use crate::session_list::replace_yolo::Surface;
 use crate::session_list::{self, menu, outcome, replace, restart};
 use crate::theme::{self, metrics};
 use crate::{launcher, local_state};
@@ -436,12 +443,18 @@ pub(crate) struct Drawn<'a> {
     pub(crate) action: Option<ShownAction<menu::Actionable>>,
     pub(crate) focus: &'a FocusHandle,
     pub(crate) question: Option<Inline<replace::Frozen>>,
+    /// The YOLO question a Replace of the session met, when its place is the pane
+    /// ([`crate::session_list::replace_yolo::shown`]). The pane asks, since it can tell whether the sidebar draws the
+    /// session's row.
+    pub(crate) yolo: Option<Inline<YoloAsk>>,
     /// [`menu::launcher_wait`], read by the caller, which has the `&mut App` it needs (the pane's render, as for the
     /// header's `Shown::launcher_wait`), so that drawing keeps to `&App`.
     pub(crate) launcher_wait: Option<&'static str>,
     /// [`outcome::recovery`]'s Suspend for the session's notice, built by the caller for the same reason. Drawn only
     /// beside that notice.
     pub(crate) recovery: Option<Button>,
+    /// Where the card is scrolled to when its contents are taller than the area, kept by the pane across frames.
+    pub(crate) scroll: &'a ScrollHandle,
     pub(crate) step: u8,
 }
 
@@ -449,7 +462,8 @@ pub(crate) struct Drawn<'a> {
 /// the crate for the screenshot goldens.
 ///
 /// The old `.interrupted-card`: a box on `--bg-1` with the ordinary border, as tall as the area between the top row
-/// and the details bar so the bar stays in the window, at most 42rem wide, its contents centered and wrapped. While its
+/// and the details bar so the bar stays in the window, at most 42rem wide, its contents centered and wrapped. Contents
+/// that need more height make the box taller, and the area scrolls (the module docs, "Too little room"). While its
 /// Replace question is open, Replace reads as pressed and does nothing, and Restart is unavailable, as the old card's
 /// claim held them; while the session has a request in flight (or its YOLO question is open), both are unavailable.
 pub(crate) fn draw(
@@ -464,8 +478,10 @@ pub(crate) fn draw(
         action,
         focus,
         question,
+        yolo,
         launcher_wait,
         recovery,
+        scroll,
         step,
     } = drawn;
     let palette = theme::palette(cx);
@@ -582,7 +598,6 @@ pub(crate) fn draw(
         })
     };
     buttons.push(replace_button.tier(Tier::Primary).into_any_element());
-    let yolo = replace_yolo::shown(key, Surface::Card, cx);
     let card = div()
         .id("session-interrupted-card")
         .debug_selector(|| "session-interrupted-card".into())
@@ -595,7 +610,8 @@ pub(crate) fn draw(
         .gap(px(GAP))
         .w_full()
         .max_w(px(MAX_WIDTH))
-        .h_full()
+        // At least the area's height, not exactly that, so contents that need more are inside the box to scroll to.
+        .min_h_full()
         .p(px(PAD))
         .bg(theme::color(palette.bg_1))
         .border_1()
@@ -633,12 +649,16 @@ pub(crate) fn draw(
         window,
         cx,
     );
-    div()
+    let area = div()
+        .id("session-interrupted-scroller")
+        .debug_selector(|| "session-interrupted-scroller".into())
         .size_full()
+        .overflow_y_scroll()
         .flex()
+        .items_start()
         .justify_center()
-        .child(card)
-        .into_any_element()
+        .child(card);
+    focus::scroll_region(components::scroll_from_controls(area, scroll), scroll).into_any_element()
 }
 
 // ---- Acting ----------------------------------------------------------------------------------------------------------

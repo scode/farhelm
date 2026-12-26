@@ -593,9 +593,8 @@ pub(crate) enum ReplaceAnswer {
 }
 
 /// Ask the YOLO question for a plain Replace the helm refused because the source's host asks before YOLO launches (the
-/// refusal's `HelmMarker::YoloConfirmation`), for the sidebar to draw inline where the user answered Replace: at the
-/// row, in the session header, or on the interrupted card (R-1QBY8: the confirmation is "shown with the control or
-/// surface that started the launch").
+/// refusal's `HelmMarker::YoloConfirmation`), for its caller to draw inline at the row, in the session header, or on
+/// the interrupted card (R-1QBY8 says which).
 ///
 /// `host` is the source's host and `host_name` its name as the rest of the app shows it
 /// (`hosts::identity::display_name`), `launch` its stored launch (which says why it is YOLO), and `mark` the mark taken

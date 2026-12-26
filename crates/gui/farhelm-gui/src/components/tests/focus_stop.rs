@@ -105,9 +105,9 @@ fn plain_tab_reaches_the_stop_which_shows_its_ring_role_and_name(cx: &mut TestAp
     );
 }
 
-/// Why this matters: the interrupted card does not scroll, and the keys a scroll stop takes (Space, the arrows, Home,
-/// End, the page keys) belong to whatever holds the card, as for any element that takes no keys. A focus stop that
-/// stopped them would swallow them for nothing.
+/// Why this matters: the interrupted card scrolls nothing itself, and the keys a scroll stop takes (Space, the arrows,
+/// Home, End, the page keys) belong to whatever holds the card, as for any element that takes no keys. The area around
+/// the card scrolls with some of them (R-Q56DY), and a focus stop that stopped them would swallow them.
 ///
 /// Specified: with the stop focused, each of the scroll stop's keys goes on to a key listener around it.
 #[gpui::test]

@@ -415,6 +415,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   interrupted session, or of one without a terminal, offers Suspend beside a message that Stop and suspend suspended
   nothing, as the row and the banner do. Source: triage outcome `trailing-recovery-card-omits-suspend-button.md`, plan
   `session-pane-cards-offer-help`.
+- 2026-12-24 (R-1QBY8, R-E517W): the maintainer decided that whatever is dropped or refused is reported where the user
+  is looking, so the YOLO question of a Replace asked on a session's row shows at the open session while the sidebar
+  does not draw that row. Source: triage outcome `hidden-row-yolo-question-disables-header.md`, plan
+  `session-pane-cards-offer-help`.
 - 2026-12-23 (R-VZRF9): the maintainer chose to keep refusing `farhelm agent create --recipe` when the recipe runs only
   in a container and no container host is named, and to have the refusal say how to fix it. Starting it on the host New
   container would pick was the alternative; that host can be the user's own machine, though the agent never named it.

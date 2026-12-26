@@ -123,7 +123,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-XJ5AA: The `farhelm` command line has no YOLO override; a request from inside a session is an agent's and follows
   the agent rule.
 - R-1QBY8: The GUI answers a YOLO refusal with a prominent confirmation at the starting control, naming the host and
-  explaining the classification.
+  explaining the classification. A plain Replace's question can move between the session's row and the open session
+  (cases in detail).
 - R-V6G9Y: The YOLO question is inline with no Close; answers read Cancel, guarded, permanent, one-time; Cancel has
   initial focus (exception in detail).
 - R-M95NG: On an identity-less host a YOLO answer applies only to the refusing connection; on a verified installation,
@@ -581,8 +582,28 @@ explains the launch's classification. A saved YOLO permission, an agent whose su
 unverified custom flags, and a command asserted to be YOLO each get an explanation. Farhelm retries with the override
 only when the user confirms.
 
+A plain Replace's question has one place at a time. While the session is not open, that place is the session's row,
+whichever control asked, so the question is in view only while the sidebar lists that row. While the session is open, a
+question asked from its top or its recovery card stays there, and one asked on the row shows on the row while the
+sidebar lists it, and otherwise at the top of the open session or on its recovery card (for example, a filter leaves the
+row out, its group is collapsed, or Hosts is open). A row that is only scrolled away keeps its question. When the
+question moves, it takes focus from no other control. An answer that holds focus keeps it and stays in view (R-ZQ9X6),
+unless what the user did to move it puts focus elsewhere, as opening another session does (R-CAC7H).
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::each_yolo_launch_gets_its_own_reason,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_that_takes_focus_scrolls_its_row_into_view,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_rows_yolo_question_shows_at_the_open_session_while_its_row_is_not_drawn,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_hidden_rows_yolo_question_shows_in_the_recovery_card,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_question_too_tall_for_the_recovery_card_keeps_its_focused_answer_in_view,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_keeps_focus_when_its_row_goes,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_focused_yolo_question_returning_to_a_far_row_is_scrolled_into_view,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_too_tall_for_the_list_shows_its_answers_when_it_returns,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::tab_shows_every_control_of_a_row_whose_question_is_too_tall,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::tab_shows_every_control_of_a_row_with_a_tall_question_asked_at_the_top,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_row_that_is_only_scrolled_away_keeps_its_yolo_question,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_for_a_hidden_row_leaves_focus_with_a_user_who_moved_on,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_unfocused_yolo_question_returning_to_a_far_row_moves_nothing,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::opening_another_session_leaves_a_moved_yolo_question_behind,
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::cancel_starts_nothing_and_keeps_the_launcher
 
 ### R-V6G9Y: The question's answers

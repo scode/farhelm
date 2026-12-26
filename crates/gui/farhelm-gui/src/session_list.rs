@@ -86,7 +86,8 @@
 //! ([`delete`]), and the open session's header (`session_pane/header.rs`) asks the same Stop, Replace and Delete
 //! through the same functions, plus Restart ([`restart`]), which the old row menu never had; the Rename shortcut
 //! reaches Rename for the open session ([`rename::open_for_selected`]), and the Delete shortcut the header's Delete. A
-//! Replace that the source's host refuses for YOLO asks the launcher's question where it was asked ([`replace_yolo`]).
+//! Replace that the source's host refuses for YOLO asks the launcher's question where it was asked, or at the open
+//! session while its row is not drawn ([`replace_yolo`]).
 //! What a row says about its operations beyond "in flight" (a refusal, a success's notice, how long a Replace has
 //! waited) is [`outcome`]'s. While any Delete is in flight, the selection rules hold back their automatic choice, so a
 //! list that loses its open session to that Delete opens the next one only once every Delete has settled; a Stop or a
@@ -739,6 +740,12 @@ impl SessionList {
     /// Shift+Tab finds a painted neighbor to move to (GPUI's Tab order holds only what was painted). Rows already fully
     /// in view never move: GPUI's reveal would scroll even those.
     ///
+    /// A row with its YOLO question under it may not fit in the view beside a neighbor, and then a neighbor's reveal could
+    /// scroll the focused control away. So such a row reveals only the neighbor the next key can reach: the row below
+    /// from the question's answers, and the row above from the row's own controls, which come before the question in
+    /// Tab's order. If the row is itself taller than the view, it can't be shown whole, and the focused control is
+    /// revealed in its place.
+    ///
     /// Only for the keyboard ([`focus::last_input_was_keyboard`]): a click that focuses a row's control must not scroll
     /// the list before the click's release, which would then land on another element and be lost. The once-per-move
     /// check also keeps a wheel scroll after a Tab from being fought, since a wheel does not change the flag. Accepted
@@ -761,17 +768,44 @@ impl SessionList {
             return;
         };
         // Judged from the last layout, before any reveal in this pass moves the scroll position.
-        let below = ix + 1 < self.entries.len() && !self.row_fully_in_view(ix + 1);
-        let above = ix > 0 && !self.row_fully_in_view(ix - 1);
+        let key = &self.entries[ix].0;
+        let answering = replace_yolo::question_holds_focus(key, window, cx);
+        // The list is drawing this row, since it holds focus. The question may stand in the open session's pane instead.
+        let above_question =
+            !answering && replace_yolo::shown(key, replace_yolo::Surface::Row, true, cx).is_some();
+        let below =
+            !above_question && ix + 1 < self.entries.len() && !self.row_fully_in_view(ix + 1);
+        let above = !answering && ix > 0 && !self.row_fully_in_view(ix - 1);
         let itself = !self.row_fully_in_view(ix);
+        let too_tall = self
+            .rows
+            .bounds_for_item(ix)
+            .is_some_and(|row| row.size.height > self.rows.viewport_bounds().size.height);
         if below {
             self.rows.scroll_to_reveal_item(ix + 1);
         } else if above {
             self.rows.scroll_to_reveal_item(ix - 1);
+        } else if too_tall
+            && let Some(control) =
+                focused.and_then(|focused| focus::control_bounds(&focused, window, cx))
+        {
+            self.scroll_to_control(control);
         } else if itself {
             // Only when no neighbor moved: revealing the row after its neighbor can scroll back and undo the neighbor's
             // reveal when the rows differ in height.
             self.rows.scroll_to_reveal_item(ix);
+        }
+    }
+
+    /// Scroll by what `control`, the drawn bounds of a control in a row, and its focus ring lack in the list's view.
+    /// Nothing moves when they are in it.
+    fn scroll_to_control(&self, control: Bounds<Pixels>) {
+        let view = self.rows.viewport_bounds();
+        let control = control.dilate(focus::REVEAL_MARGIN);
+        if control.top() < view.top() {
+            self.rows.scroll_by(control.top() - view.top());
+        } else if control.bottom() > view.bottom() {
+            self.rows.scroll_by(control.bottom() - view.bottom());
         }
     }
 
@@ -789,14 +823,54 @@ impl SessionList {
     /// view", and its focus is lost if the row is not drawn in the next frame. Run before the rows are laid out, so the
     /// frame that runs it draws the row already. The first frame judges the row by its height without the question;
     /// the next measures it with the question and scrolls again if its foot is out of view.
-    fn reveal_yolo_question(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// The open session's question can also come back to its row from the pane, where it stood while the row was not
+    /// listed ([`replace_yolo::shown`]). If an answer holds focus then, the row is scrolled into view the same way. It
+    /// came back when the focused answer was not inside the row in the last frame. A row that already holds it is left
+    /// alone, so a wheel scroll away from it is not fought.
+    ///
+    /// A changed listing makes the list forget its rows' heights ([`ROW_HEIGHT_HINT`]), and a returning row comes with
+    /// one. A scroll that relies on the estimates can stop short of a far row, which is then not drawn, so a row
+    /// without a measured height goes to the top of the view, where no height above it matters. That can move a row
+    /// that would have been in view anyway, which is accepted: the estimates cannot tell, and losing focus is worse.
+    /// A measured row takes the shorter scroll, though rows between it and the view can still be estimates then.
+    ///
+    /// A row that is taller than the view with its question under it shows its foot, where the answers are. The list's
+    /// own reveal does not see to that: it leaves the topmost row at its top, which is where the first frame may have
+    /// put this one.
+    fn reveal_yolo_question(
+        &mut self,
+        open: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(open) = open
+            && self.draws_row(open, cx)
+            && replace_yolo::row_question_holds_focus(open, window, cx)
+            && self
+                .entries
+                .iter()
+                .any(|(key, row)| key == open && !row.contains_focused(window, cx))
+        {
+            replace_yolo::reveal_again(open, cx);
+        }
         let Some(key) = replace_yolo::take_reveal(cx) else {
             return;
         };
         if let Some(ix) = self.entries.iter().position(|(listed, _)| *listed == key)
             && !self.row_fully_in_view(ix)
         {
-            self.rows.scroll_to_reveal_item(ix);
+            let view = self.rows.viewport_bounds();
+            match self.rows.bounds_for_item(ix) {
+                Some(row) if row.size.height > view.size.height => {
+                    self.rows.scroll_by(row.bottom() - view.bottom());
+                }
+                Some(_) => self.rows.scroll_to_reveal_item(ix),
+                None => self.rows.scroll_to(ListOffset {
+                    item_ix: ix,
+                    offset_in_item: px(0.),
+                }),
+            }
         }
         cx.notify();
     }
@@ -829,12 +903,7 @@ impl SessionList {
             return false;
         }
         if self.row_in_view(key) {
-            let answer = answer.dilate(focus::REVEAL_MARGIN);
-            self.rows.scroll_by(if answer.top() < view.top() {
-                answer.top() - view.top()
-            } else {
-                answer.bottom() - view.bottom()
-            });
+            self.scroll_to_control(answer);
         } else if let Some(ix) = self.entries.iter().position(|(listed, _)| listed == key) {
             self.rows.scroll_to(ListOffset {
                 item_ix: ix,
@@ -843,6 +912,16 @@ impl SessionList {
         }
         cx.notify();
         true
+    }
+
+    /// Whether the sidebar draws `key`'s row, wherever the list is scrolled: not while a filter leaves it out, its group
+    /// is collapsed, or the Hosts panel stands in the list's place.
+    fn draws_row(&self, key: &str, cx: &App) -> bool {
+        let hosts_shown = self
+            .current
+            .read(cx)
+            .is_some_and(|current| current.hosts_shown);
+        !hosts_shown && self.entries.iter().any(|(listed, _)| listed == key)
     }
 
     /// Whether `key`'s row is at least partly inside the list's view as last drawn. A row past the view's edges, or one
@@ -1062,7 +1141,7 @@ impl Render for SessionList {
         if self.sync_rows(keys, window, cx) {
             cx.notify();
         }
-        self.reveal_yolo_question(cx);
+        self.reveal_yolo_question(selected.as_deref(), window, cx);
         let shared = self.current.current(cx).rows.clone();
         shared.borrow_mut().start_frame();
         let choice = self.current.current(cx).filters.clone();
@@ -1521,6 +1600,15 @@ fn window_list(window: &Window, cx: &App) -> Option<Entity<SessionList>> {
     let root = window.root::<gpui_component::Root>()??;
     let main = root.read(cx).view().clone().downcast::<MainView>().ok()?;
     Some(main.read(cx).session_list().clone())
+}
+
+/// Whether `window`'s sidebar draws `key`'s row, scrolled away or not. The session pane asks it while it draws, to know
+/// whether a question asked on the open session's row has its place there ([`replace_yolo::shown`]).
+///
+/// The store cannot answer this: it also holds the open session while the list leaves it out (R-3WZXD). The sidebar is
+/// drawn before the pane and no view is cached, so the pane reads the rows of the frame it is part of.
+pub(crate) fn draws_row(key: &str, window: &Window, cx: &App) -> bool {
+    window_list(window, cx).is_some_and(|list| list.read(cx).draws_row(key, cx))
 }
 
 /// The count's element id, for the count beside the title and the cut listing's warning alike (only one is drawn).

@@ -79489,3 +79489,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included.
 - Execution: Fixed as decided. Change `prsvzzrxvwzu`, bookmark `plan/session-pane-cards-offer-help/05-stop-is-sent`,
   [#6604](https://github.com/scode/farhelm/pull/6604/changes).
+
+## hidden-row-yolo-question-disables-header.md
+
+- Outcome: `fix code`
+- Assessment: You choose Replace from a session's menu in the sidebar, and because the host asks before launching
+  without approvals, a question appears in that row. If you then filter the list or collapse the group, the question is
+  no longer visible anywhere, but Stop, Restart, Replace, Clone and Delete at the top of the open session stay greyed
+  out. They only say to wait for the current action, so nothing tells you a question is waiting. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. session_list/replace_yolo.rs:141-151 (shown) draws a question
+  asked from the row only on the row, also when that session is open; open() at 156-158 ignores visibility, and
+  menu::refused (menu.rs, 'refused') includes it, so every lifecycle action is refused. A question asked from the header
+  is deliberately moved to the row when the session is not open ('must never be shown nowhere'), but there is no
+  opposite case. Addition to the finding: a bulk Restart/Replace also asks on the row (replace.rs, start, doc 'asked on
+  the row'), so it takes the same route. Not verified: Read from source, not run. Bucket: `other`. 'other' is right:
+  confusing, but clearing the filter or expanding the group ends it and nothing is lost.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Draw a row question in the open session's header (or its card) while its row is not listed. A
+  smaller alternative is to give the disabled buttons a reason that says a Replace question is waiting on the session's
+  row. About 60 lines, tests included.
+- Execution: Fixed as decided. The finding's later notes, which this decision doesn't cover, stay in its narrowed file.
+  Change `yztknvkrtrvz`, bookmark `plan/session-pane-cards-offer-help/06-hidden-row-question`,
+  [#6605](https://github.com/scode/farhelm/pull/6605/changes).

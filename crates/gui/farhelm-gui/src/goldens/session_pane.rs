@@ -614,8 +614,10 @@ fn session_recovery_cards(
             action: None,
             focus: &state.ring,
             question: None,
+            yolo: None,
             launcher_wait: None,
             recovery: None,
+            scroll: &gpui::ScrollHandle::new(),
             step: 0,
         };
         let card = div()

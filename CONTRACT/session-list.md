@@ -100,8 +100,9 @@ sessions-lifecycle, and the main pane in session-view.
 - R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
   change. A row reached while the host change is in flight is not sent, and a row that by then shows another run or
   would get a different action is skipped with a line saying why.
-- R-E517W: Restart/Replace rows show the ordinary progress and refusals, a Replace's YOLO question asks on its row, and
-  a keyboard press that asks nothing moves focus to the marked count (focus after a question: R-0Q647, R-WDCMN).
+- R-E517W: Restart/Replace rows show the ordinary progress and refusals, a Replace's YOLO question asks on its row (the
+  open session's moves as R-1QBY8 says while that row is not listed), and a keyboard press that asks nothing moves focus
+  to the marked count (focus after a question: R-0Q647, R-WDCMN).
 
 **Row and group menus**
 
@@ -656,6 +657,7 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_waiting_rest
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_batch_restarts_one_session_per_host_at_a_time_and_each_row_shows_its_wait,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_yolo_refusal_asks_on_its_row_and_the_queue_moves_on,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_rows_yolo_question_shows_at_the_open_session_while_its_row_is_not_drawn,
 review
 
 ### R-0R196: Right press opens the menu at the pointer
