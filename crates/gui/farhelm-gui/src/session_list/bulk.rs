@@ -25,7 +25,7 @@
 //!   anything alive, unless Skip session confirmations is on ([`super::menu::skips_questions`]), and always the Deletes
 //!   that switch never skips (R-CR7XB; "Environment sessions" below has more on theirs).
 //!   [`warnings`] keeps the risks of Stop and Delete visible above the rows in sidebar order. Restart/Replace
-//!   has a policy of its own ("Runs at once unless a Replace has to ask" below).
+//!   has a policy of its own ("Ask once before any replacement" below).
 //!   A row left out of the batch never makes the rest ask. Otherwise the batch starts at the press (R-BTHWQ).
 //!   Opening the question counts as a marking choice.
 //! - **The question's answer authorizes only what it drew.** One row per target with its
@@ -35,7 +35,7 @@
 //!   ([`prompt::Open::reword`]), as the old question replaced itself: it stays open, focus stays where it was, and
 //!   until the new words are on screen every answer but Cancel does nothing. A listing that proves a target gone
 //!   removes it, and one that only leaves it out (filtered, cut, failed) does not. A Restart/Replace target can also
-//!   leave while its session is listed ("Runs at once unless a Replace has to ask" below).
+//!   leave while its session is listed ("Ask once before any replacement" below).
 //!   A question with no target left closes. Cancel,
 //!   Close and Escape keep the marks. Targets that Confirm drops because the list stopped showing them are counted in a
 //!   window notice ([`report_skipped`]).
@@ -78,8 +78,9 @@
 //!   conversation can be resumed ([`super::restart::offered`]), and its own Replace otherwise ([`How::of`]), so a
 //!   session that can resume is never started over. Each request carries the consent of a click that asked nothing
 //!   (the drawn row's Delete guard for Replace) and asks the host to check that the batch still offers that action.
-//! - **Runs at once unless a Replace has to ask** (R-4B1FS, R-CR7XB). Restart never makes the press ask.
-//!   When a Replace does, one question covers the press. It lists every session the press acts
+//! - **Ask once before any replacement** (R-4B1FS, R-CR7XB). Restart alone never makes the press ask.
+//!   Skip waives the question unless a replacement would close tabs or has permanently lost status.
+//!   One answer covers the whole batch, so the question lists every session the press acts
 //!   on, since an answer covers only what was listed: which ones restart and which are replaced, the tabs that close
 //!   and any agent that stops. A listed session leaves it, with a line, once its row stands for another run or can't be
 //!   started from here ([`Target::refrozen`]). An open bulk Stop or Delete follows a newer failed run instead
@@ -515,7 +516,11 @@ impl Target {
     ) -> Target {
         let consequence = match how {
             How::Restart { stop_if_running } => restart::bulk_consequence(row, stop_if_running),
-            How::Replace(_) => replace::bulk_consequence(row),
+            // Even a session with no conversation to resume can have output worth keeping.
+            How::Replace(_) => BulkStatement::new(format!(
+                "{} You lose the old session and its output.",
+                replace::bulk_consequence(row).text()
+            )),
         };
         let start = Start {
             how,
@@ -855,7 +860,7 @@ pub(super) fn start_help(unavailable: Option<&'static str>) -> HoverHelp {
         None => HoverHelp::paragraphs([
             HostSentence::new("marked-start-help").text(START_HELP),
             restart::job_warning()
-                .text(" Replace can also stop background jobs and closes those tabs."),
+                .text(" Replace can also stop background jobs and closes those tabs. It discards the old session and its output."),
         ]),
     }
 }
@@ -978,7 +983,8 @@ impl DrawnStart {
                                 super::seen::pending(row, cx),
                             )
                         }),
-                        asks: matches!(how, Ok(How::Replace(_))) && delete::always_asks(row),
+                        asks: matches!(how, Ok(How::Replace(_)))
+                            && (!skipped || delete::always_asks(row)),
                         environment_refusal: Environment::of(row, collections)
                             .and_then(start_refusal),
                     }

@@ -43,7 +43,7 @@ bulk bar and marks in the session-list part.
 **Skip session confirmations**
 
 - R-CR7XB: The off-by-default Skip session confirmations switch skips exactly the listed Stop, Delete, Replace, Restart
-  and tab Close prompts (list and exceptions in detail).
+  and tab Close prompts, including the marked bar's replacement question, subject to the exceptions below.
 - R-KZ5JW: Skip session confirmations never skips an environment session's Delete, in either form, including bulk
   Delete.
 - R-HXPNJ: Skip session confirmations never skips YOLO, host, trash or configuration-import questions, the Restart with
@@ -56,15 +56,16 @@ bulk bar and marks in the session-list part.
 
 **Bulk actions**
 
-- R-BTHWQ: Bulk Stop and Delete ask once if any target needs it, unless confirmations are skipped; environment Delete,
-  and bulk Delete or Replace of any target with open terminal tabs or whose status is lost for good (R-CR7XB) always
-  ask. Resume never asks. Suspend and Stop and suspend ask once for skips, activity, uncertainty or unskipped tab
-  warnings.
+- R-BTHWQ: Unless confirmations are skipped, bulk Stop and Delete ask once if any target needs it and Restart/Replace
+  asks once before any replacement. Environment Delete and bulk Delete or Replace of any target with open terminal tabs
+  or whose status is lost for good (R-CR7XB) always ask. Resume never asks. Suspend and Stop and suspend ask once for
+  skips, activity, uncertainty or unskipped tab warnings.
 - R-MVW5B: The bulk question lists one row per target with status, name, full host and what the action will do,
-  including Delete's conditional managed-checkout consequence. Bulk Delete and Stop keep sidebar order and pin warnings
-  above the scrolling list (whole-frame fallback per R-GN61V). Warn of permanent environment loss (Delete) and count
-  sessions that may still be running separately from those whose open tabs will close. Warnings update or clear on
-  reword. Environment lifecycle questions group by host, distinguishing what stops, what freezes and what is skipped.
+  including Delete's conditional managed-checkout consequence and loss of the old session and output on Replace. Bulk
+  Delete and Stop keep sidebar order and pin warnings above the scrolling list (whole-frame fallback per R-GN61V). Warn
+  of permanent environment loss (Delete) and count sessions that may still be running separately from those whose open
+  tabs will close. Warnings update or clear on reword. Environment lifecycle questions group by host, distinguishing
+  what stops, what freezes and what is skipped.
 - R-FMMJV: Environment rows in bulk Delete say which Delete they get and its consequences; a whole-resource Delete runs
   once per resource (details). For either Delete, the fixed warning names the affected kinds of environment, says
   checkouts skip Trash and explains when all files go with the sandbox or container.
@@ -254,9 +255,9 @@ enforced_by: review
 
 The off-by-default **Skip session confirmations** switch in Settings skips: session row, header and bulk Stop; session
 row and bulk Delete; row Replace; header Restart, Replace and Delete; interrupted-card Replace; terminal-tab Close; and
-the marked bar's check for an agent that may still be running, for sessions it would Replace (the session-list part).
-Each skipped action runs on the first click through the ordinary action path, with consent from the state shown by that
-render.
+the marked bar's question before any replacement and its exclusion of sessions whose agent may still be running
+(R-HEN3Y), subject to the exceptions below. Each skipped action runs on the first click through the ordinary action
+path, with consent from the state shown by that render.
 
 Exceptions: an environment session's Delete (R-KZ5JW); any session Delete (single or bulk) while a target has an open
 terminal tab (R-PAD9D, the sessions-delete part); any session Delete (single or bulk) while a target's status is unknown
@@ -338,10 +339,11 @@ review
 
 ### R-BTHWQ: When bulk actions ask
 
-Bulk Stop and Delete ask once if any target normally asks and **Skip session confirmations** is off. Any environment
-Delete (R-KZ5JW) or any non-excluded bulk Delete target with an open terminal tab (R-PAD9D) forces a question. So does
-Restart/Replace when it would replace a session with an open terminal tab or whose status is lost for good (R-4B1FS,
-R-CR7XB). A non-excluded bulk Delete target whose status is lost for good (R-CR7XB) forces one too.
+With **Skip session confirmations** off, bulk Stop and Delete ask once if any target normally asks and Restart/Replace
+asks once before any replacement. Even with Skip on, any environment Delete (R-KZ5JW) or any non-excluded bulk Delete
+target with an open terminal tab (R-PAD9D) forces a question. So does Restart/Replace when it would replace a session
+with an open terminal tab or whose status is lost for good (R-4B1FS, R-CR7XB). A non-excluded bulk Delete target whose
+status is lost for good (R-CR7XB) forces one too.
 
 Resume immediately, explaining skips per row. For Suspend and Stop and suspend check eligible hosts in parallel
 (R-0QQ0X). Ask once only for skipped marks, active or uncertain hosts, or tabs Stop would close with the switch off. If
@@ -353,6 +355,7 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirm
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_skipped_one_session_with_tabs_makes_a_bulk_delete_ask_about_all,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_left_out_sessions_tabs_do_not_make_a_bulk_delete_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_skipped_one_lost_status_makes_a_bulk_delete_ask_about_all,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::one_question_covers_a_press_that_would_close_tabs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_restarted_sessions_tabs_do_not_make_the_press_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_on_a_replace_makes_the_whole_press_ask,
@@ -369,12 +372,14 @@ applies. In a very short window the whole frame scrolls (R-GN61V).
 
 Repeat single Delete's conditional managed-checkout warning. A Restart/Replace question says for each row whether it
 restarts or is replaced, which open tabs a Replace closes, and whether an agent that may still be running is stopped.
+Explain that each replacement starts fresh and loses the prior session and output.
 
 For Suspend and Stop and suspend use one centered 620 px dialog. Per host list programs and tabs to stop, sessions
 freezing until Resume (including known unmarked sessions on quiet hosts), activity or uncertainty and billing or memory
 caveats. List skips separately with reasons and retained marks.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_tracks_hidden_programs_and_tabs,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_pins_tab_loss_even_when_every_session_has_ended,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::one_question_includes_quiet_hosts_and_skips,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks,

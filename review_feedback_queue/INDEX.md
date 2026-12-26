@@ -53,10 +53,6 @@ consequences.
   cannot start (not installed, failed clone, broken shell startup), the initial prompt the user typed is gone: no agent
   got it, the failed session does not show it, and Replace and Clone come up without it.
 
-- [`restart-replace-discards-sessions-unasked.md`](restart-replace-discards-sessions-unasked.md) — One click on
-  Restart/Replace deletes every marked session that can't resume and starts an empty one in its place. Unless one of
-  them has an open terminal tab, nothing asks or says which ones, though a single session's Replace asks first.
-
 - [`bulk-delete-keeps-stale-sandbox-delete.md`](bulk-delete-keeps-stale-sandbox-delete.md) — A Delete question, for one
   session or several, that was opened while a sandbox was reconnecting still says Farhelm can't reach it once it is
   back. Confirming destroys the whole sandbox, though the marked session alone could now be deleted.

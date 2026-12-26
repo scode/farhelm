@@ -77,8 +77,8 @@ use crate::session::{self, PerSession};
 
 // ---- What a Delete of a row asks and sends ---------------------------------------------------------------------------
 
-/// An ended agent with no terminal tabs needs no warning about stopping a program. A batch can Replace it
-/// unasked even when confirmations are on.
+/// An ended agent with no terminal tabs needs no warning about stopping a program. Replacing it in a batch still
+/// asks, since the old session and its output go, unless confirmations are skipped (R-4B1FS).
 pub(super) fn shows_nothing_alive(row: &SessionRow) -> bool {
     guard(row) == DeleteGuard::NothingAlive
 }

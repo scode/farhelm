@@ -17,6 +17,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   tmux server can cost work from another login. Keep cleanup and confirmation behavior unchanged. Source was the
   decision on `tab-end-kills-users-tmux-server.md` in #6855.
 
+- 2026-12-26 (R-4B1FS, R-CH7N8, R-9H18Q, R-CR7XB, R-BTHWQ, R-MVW5B) The maintainer chose one question before replacing
+  any marked sessions, including ended sessions with no tabs. This extends the 2026-12-24 decision on tabs. Skip session
+  confirmations still cannot waive the question for open tabs or permanently lost status. Source was the decision on
+  `restart-replace-discards-sessions-unasked.md` in #6855.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.
