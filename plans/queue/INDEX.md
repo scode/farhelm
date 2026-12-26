@@ -24,7 +24,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `guarded-advice.md` — Suggest safer options after a YOLO refusal.
 - [complete] `preserve-isolation.md` — Refuse conflicting host and sandbox choices.
 - [pending] `sandbox-advice.md` — Keep the sandbox in launch advice. (after `preserve-isolation.md`)
-- [in-flight 088e63] `edit-hidden-command.md` — Keep templates with hidden commands intact.
+- [complete] `edit-hidden-command.md` — Keep templates with hidden commands intact.
 - [complete] `mac-uninstall-list.md` — Explain which processes block uninstall.
 - [complete] `fresh-template-base.md` — Start direct template launches from built-in defaults.
 - [pending] `visible-yolo.md` — Show a switch to YOLO before launching. (after `fresh-template-base.md`)
