@@ -5,8 +5,9 @@
 //! create retains its row/name; a retry never removes possible session work.
 
 use super::podman_probe::{
-    Check, Observation, PodmanPlaces, ProbeAudience, ReadyPlace, command_failure,
-    failed_absence_check, is_place_unverified, manager_read_failure, shown, shown_failure,
+    Check, Observation, PlaceStartupFailure, PodmanPlaces, ProbeAudience, ReadyPlace,
+    command_failure, failed_absence_check, is_place_unverified, manager_read_failure, shown,
+    shown_failure,
 };
 use super::recipes::{BuiltImage, PreparedImage, Recipe};
 use super::*;
@@ -570,10 +571,11 @@ impl Podman {
             )
             .await
             .map_err(|error| {
-                // A place that no longer proves itself keeps its own reason: it says
-                // what to do (enter or restore a working address) and carries nothing
-                // private.
+                // Keep the typed SSH failures intact. In particular,
+                // proxy_directory needs to recover the startup advice
+                // without ever quoting the manager's environment.
                 if error.is::<crate::transport::SessionLimitRefusal>()
+                    || error.is::<PlaceStartupFailure>()
                     || is_place_unverified(&error)
                 {
                     error

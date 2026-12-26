@@ -51,7 +51,7 @@ pub use backend::{LocalSupervisorDiscovery, discover_local_supervisor};
 // Place commands and the Tensorlake snapshot builder share these bounds.
 pub(crate) use backend::{
     CommandLauncher, CommandResult, ProvisioningBackend, SystemLauncher, capture_child,
-    isolate_process_group,
+    capture_child_with_marker, isolate_process_group,
 };
 // Container hosts turn lingering on with setup's own command and words, but
 // only when the user asks (`environment::podman_probe`).

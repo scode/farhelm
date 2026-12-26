@@ -21,7 +21,8 @@ use super::*;
 use crate::access::BaseRoute;
 use crate::environment::build::DeleteGuard;
 use crate::environment::podman_probe::{
-    PlaceCommands, TEST_PLACE_IDENTITY, simulate_verified_place,
+    PlaceCommands, TEST_PLACE_IDENTITY, hanging_login, interrupted_login,
+    login_failing_after_greeting, simulate_verified_place,
 };
 use crate::environment::recipes::Recipe;
 use crate::environment::{
@@ -52,6 +53,12 @@ enum Answer {
     SshFails(&'static str),
     /// SSH signs in, but the machine opens no session for the command.
     SessionLimit,
+    /// The login shell prints a greeting and exits without running the check.
+    Greeting,
+    /// The greeting arrives, then the login ends with SSH's own failure status.
+    GreetingThenSshFailure,
+    /// The greeting arrives but the startup file never finishes.
+    HangingGreeting,
     /// Never answers.
     Silence,
 }
@@ -82,8 +89,8 @@ impl PlaceCommands for Machine {
         &self,
         route: &BaseRoute,
         argv: &[String],
-        _timeout: Duration,
-        _proof: Option<&str>,
+        timeout: Duration,
+        proof: Option<&str>,
     ) -> anyhow::Result<CommandResult> {
         // The check runs a command that does nothing. Anything else is a Podman command.
         anyhow::ensure!(
@@ -113,6 +120,17 @@ impl PlaceCommands for Machine {
                 )
                 .into());
             }
+            Answer::Greeting => {
+                return interrupted_login()
+                    .run_bounded(route, argv, timeout, proof)
+                    .await;
+            }
+            Answer::GreetingThenSshFailure => {
+                return login_failing_after_greeting()
+                    .run_bounded(route, argv, timeout, proof)
+                    .await;
+            }
+            Answer::HangingGreeting => return hanging_login(route, argv, timeout, proof).await,
             Answer::Silence => std::future::pending().await,
         };
         let hook = self.before_reply.lock().unwrap().take();
@@ -120,6 +138,23 @@ impl PlaceCommands for Machine {
             hook.await;
         }
         Ok(result)
+    }
+
+    /// Only the address-change test asks about an unsaved destination.
+    async fn run_on_setup_connection(
+        &self,
+        route: &BaseRoute,
+        argv: &[String],
+        timeout: Duration,
+        proof: Option<&str>,
+    ) -> anyhow::Result<CommandResult> {
+        assert!(
+            matches!(route, BaseRoute::Ssh { destination, .. } if destination == "new.example")
+        );
+        assert!(matches!(*self.answer.lock().unwrap(), Answer::Greeting));
+        interrupted_login()
+            .run_on_setup_connection(route, argv, timeout, proof)
+            .await
     }
 }
 
@@ -480,6 +515,111 @@ async fn an_offer_follows_only_from_a_machine_that_cannot_prove_itself() {
         );
         assert_eq!(offer.recipes, ["dev"]);
     }
+    fixture.assert_kept().await;
+}
+
+/// A startup file that prevents the identity check still proves the host answered. Without a recorded machine
+/// that rules out both an offer and a pending confirmation. With one, the machine is unconfirmed and the reason
+/// for refusing a new address must explain how to get the check working.
+#[farhelm_testtrace::test]
+async fn a_greeting_is_an_answer_but_does_not_confirm_a_machine() {
+    let fixture = Fixture::without_claim(Answer::SshFails("No route to host")).await;
+    let shown = fixture.check().await.unwrap().request();
+    fixture.answers(Answer::Greeting);
+    assert_eq!(fixture.check().await, None);
+    let (status, body) = fixture.forget(&shown).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("this host answered, so nothing was forgotten"),
+        "{body}"
+    );
+    assert!(fixture.row(fixture.container).await.is_some());
+
+    fixture.claim(TEST_PLACE_IDENTITY).await;
+    let offer = fixture.check().await.unwrap();
+    assert!(matches!(offer.finding, GoneHostFinding::Unconfirmed));
+    let (status, body) = send(
+        &fixture.harness,
+        "POST",
+        &format!("/api/hosts/{}/destination", fixture.host),
+        Some(json!({ "ssh": "new.example" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("shell startup") && !body.contains("private-greeting"),
+        "{body}"
+    );
+    assert_eq!(
+        fixture
+            .row(fixture.host)
+            .await
+            .unwrap()
+            .destination
+            .as_deref(),
+        Some(DESTINATION)
+    );
+    fixture.assert_kept().await;
+}
+
+/// SSH's own failure status usually means nothing answered, but a greeting
+/// before it came from the host's login shell. Offering Forget then would
+/// drop the records of containers on a host that is still there.
+///
+/// Specified: without a recorded machine there is no offer, and a question
+/// asked while the host was silent can no longer be confirmed. With one,
+/// the machine is unconfirmed, whatever SSH's error says.
+#[farhelm_testtrace::test]
+async fn a_greeting_before_an_ssh_failure_also_counts_as_an_answer() {
+    let fixture = Fixture::without_claim(Answer::SshFails("No route to host")).await;
+    let shown = fixture.check().await.unwrap().request();
+    fixture.answers(Answer::GreetingThenSshFailure);
+    assert_eq!(fixture.check().await, None);
+    let (status, body) = fixture.forget(&shown).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("this host answered, so nothing was forgotten"),
+        "{body}"
+    );
+    assert!(fixture.row(fixture.container).await.is_some());
+
+    fixture.claim(TEST_PLACE_IDENTITY).await;
+    let offer = fixture.check().await.unwrap();
+    assert!(matches!(offer.finding, GoneHostFinding::Unconfirmed));
+    fixture.assert_kept().await;
+}
+
+/// The identity deadline can cancel a login after a greeting. The
+/// answer still rules out Forget without a recorded machine, even
+/// when the host was silent at the time of the original question.
+#[farhelm_testtrace::test]
+async fn a_greeting_before_a_stall_also_counts_as_an_answer() {
+    let fixture = Fixture::without_claim(Answer::Silence).await;
+    tokio::time::pause();
+    let offer = fixture.check().await.unwrap();
+    assert!(
+        matches!(&offer.finding, GoneHostFinding::NoAnswer { reason } if reason == "timed out")
+    );
+    tokio::time::resume();
+
+    // Each login pauses the clock at the greeting. Resume before
+    // starting the next one so its shell can run in real time.
+    fixture.answers(Answer::HangingGreeting);
+    assert_eq!(fixture.check().await, None);
+    tokio::time::resume();
+    let (status, body) = fixture.forget(&offer.request()).await;
+    tokio::time::resume();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("this host answered, so nothing was forgotten"),
+        "{body}"
+    );
+    assert!(fixture.row(fixture.container).await.is_some());
+
+    fixture.claim(TEST_PLACE_IDENTITY).await;
+    let offer = fixture.check().await.unwrap();
+    tokio::time::resume();
+    assert!(matches!(offer.finding, GoneHostFinding::Unconfirmed));
     fixture.assert_kept().await;
 }
 

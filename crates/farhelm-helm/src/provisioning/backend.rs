@@ -1404,9 +1404,8 @@ impl SystemBackend {
             status_tag
                 .as_ref()
                 .and_then(|(_, markers)| markers.stdout.as_ref()),
-        )
-        .await;
-        let output = output?;
+        );
+        let output = output.await?;
         match status_tag {
             Some((route, markers)) => output.resolve_remote_status(route, &markers.tag, &startup),
             None => Ok(output),
@@ -2726,36 +2725,46 @@ pub(crate) async fn capture_child(
     context: &str,
 ) -> Result<CommandResult, BackendFailure> {
     capture_child_with_marker(child, timeout, context, None)
-        .await
         .0
+        .await
 }
 
 /// Like [`capture_child`], with the SSH login shell's output separated
 /// from the command's. The caller must check the startup state even on
 /// success. We return the transport result on overflow too, so callers can
 /// recognize SSH's own exit 255 before diagnosing startup output.
-pub(crate) async fn capture_child_with_marker(
+///
+/// Return the reader's state before waiting. A caller with an outer
+/// deadline needs to know whether the host answered even when that
+/// deadline cancels the wait.
+pub(crate) fn capture_child_with_marker(
     child: tokio::process::Child,
     timeout: Duration,
     context: &str,
     marker: Option<&StdoutStartMarker>,
-) -> (Result<CommandResult, BackendFailure>, StartupState) {
-    capture_child_with_status(child, timeout, context, None, marker).await
+) -> (
+    impl Future<Output = Result<CommandResult, BackendFailure>>,
+    StartupState,
+) {
+    capture_child_with_status(child, timeout, context, None, marker)
 }
 
 /// Capture the same bounded diagnostics for provisioning. Its tag allows
 /// the pipe reader to account for the record separately before resolving it.
-async fn capture_child_with_status(
+fn capture_child_with_status(
     mut child: tokio::process::Child,
     timeout: Duration,
     context: &str,
     tag: Option<&Tag>,
     marker: Option<&StdoutStartMarker>,
-) -> (Result<CommandResult, BackendFailure>, StartupState) {
+) -> (
+    impl Future<Output = Result<CommandResult, BackendFailure>>,
+    StartupState,
+) {
     let stdout = child.stdout.take().expect("captured child stdout");
     let (stdout, startup) = StartupStdoutReader::new(stdout, marker);
-    let result = wait_for_capture(child, stdout, timeout, context, tag, &startup).await;
-    (result, startup)
+    let capture = wait_for_capture(child, stdout, timeout, context, tag, startup.clone());
+    (capture, startup)
 }
 
 /// A stream failure ends the process group immediately. Only startup
@@ -2766,7 +2775,7 @@ async fn wait_for_capture(
     timeout: Duration,
     context: &str,
     tag: Option<&Tag>,
-    startup: &StartupState,
+    startup: StartupState,
 ) -> Result<CommandResult, BackendFailure> {
     let stderr = child.stderr.take().expect("captured child stderr");
     let (signal_tx, mut signal_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -2793,7 +2802,7 @@ async fn wait_for_capture(
             let failure = failure.expect("stream drain signal sender disappeared");
             let status = terminate_child(&mut child).await;
             if matches!(startup.failure(false), Some(StartupBannerError::Overflow)) {
-                return finish_child_output(status, stdout_task, stderr_task, &mut signal_rx, context, startup).await;
+                return finish_child_output(status, stdout_task, stderr_task, &mut signal_rx, context, &startup).await;
             }
             let _ = join_orphaned_readers([stdout_task, stderr_task]).await;
             return Err(BackendFailure::failed_drain(context, failure));
@@ -2810,7 +2819,7 @@ async fn wait_for_capture(
         stderr_task,
         &mut signal_rx,
         context,
-        startup,
+        &startup,
     )
     .await
 }

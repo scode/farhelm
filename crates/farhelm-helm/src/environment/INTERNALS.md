@@ -101,6 +101,11 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 **Podman places and claims**
 
 - R-B0FVE: Podman checks run only on local and ordinary SSH hosts, through their base route.
+- R-F96FM: SSH Podman checks and place commands skip up to 64 KiB before the stdout start marker and strip the marker
+  before parsing output or R-M94MJ proofs. A failed scan never proves absence. See detail for local routes, SSH failure
+  precedence and when a greeting rules out Forget even on a timeout or SSH failure (R-S6JK2). Explain noisy SSH
+  `uname -s` and `uname -m` replies without calling the OS or CPU unsupported. Keep startup stdout out of logs and agent
+  replies (R-Q0BDK, R-H3RQE).
 - R-7TNT4: The check caches a timestamped record of Linux, architecture, the absolute Podman path, `podman info`, a
   working transient user scope, and whether the account lingers (on, off or unknown). An unknown answer never fails the
   check.
@@ -171,8 +176,11 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-Q0BDK: Raw user-manager environment output (`busctl` / `systemctl --user show-environment`) stays private; Podman
   probe, place, and build failures surface bounded, control-escaped command stderr, exit status, and OS/timeout errors
   with proxy URL userinfo/passwords (and any Farhelm-supplied secrets) masked, leaving `no_proxy` and unauthenticated
-  proxy hosts readable. Verified place errors omit machine IDs, UIDs and check/proof digests. See detail for short
-  passwords, transformed credentials and an `@` in a proxy URL's path.
+  proxy hosts readable. Verified place errors omit machine IDs, UIDs and check/proof digests. When remote shell startup
+  noise hides a non-manager-environment command's start marker or corrupts `uname -s`, GUI-only check failures may also
+  quote a control-escaped excerpt of that stdout, stopping at the first NUL and applying the same masking and challenge
+  scrubbing before the 128-byte cut. See detail for short passwords, transformed credentials and an `@` in a proxy URL's
+  path.
 - R-QXJ36: Image helpers never write the boot `environment.d` file, and every capture removes it first, refusing the
   capture if removal fails.
 - R-G3FTE: A prepared image built on an older release's software image still carries that image's proxy file,
@@ -479,6 +487,25 @@ Beyond R-KKFCJ (an environment host cannot itself host containers): environment 
 
 enforced_by: review
 
+### R-F96FM: Remote shell output on container hosts
+
+Local places stay unmarked. SSH places skip up to 64 KiB before the command's marker. A session-limit refusal (R-3WMEJ)
+and other SSH failures at exit 255 take precedence over startup output. A failed scan fails before the proof check, so
+it never proves absence (R-PZCF1). A host whose startup output prevented the identity check answered but did not confirm
+its identity, even if the check timed out or SSH reported a failure after the greeting. Without a recorded machine and
+account, that rules out Forget (R-S6JK2). Unexpected text mixed into an SSH `uname -m` reply gets the same explanation
+as for `uname -s`, without adding an excerpt to Settings or the launcher.
+
+enforced_by: test:podman_probe.rs::greetings_precede_both_the_place_check_and_its_proof,
+test:podman_probe.rs::an_unmatched_greeting_never_answers_a_place_command,
+test:podman_probe.rs::ssh_failures_take_precedence_over_an_unmatched_greeting,
+test:podman_probe.rs::a_noisy_or_missing_os_reply_is_not_a_non_linux_host,
+test:podman_probe.rs::a_noisy_architecture_reply_is_not_an_unsupported_cpu,
+test:podman_probe.rs::a_refused_launch_keeps_the_remedy_and_only_the_desktop_gets_the_greeting,
+test:forget_host/tests.rs::a_greeting_is_an_answer_but_does_not_confirm_a_machine,
+test:forget_host/tests.rs::a_greeting_before_a_stall_also_counts_as_an_answer,
+test:forget_host/tests.rs::a_greeting_before_an_ssh_failure_also_counts_as_an_answer
+
 ### R-7TNT4: What the check caches
 
 Beyond R-CNTV1 (the background check records Linux, architecture, version, machine and account, and each requirement,
@@ -703,7 +730,17 @@ Accepted gap: exact-string masking cannot catch a tool that prints a transformed
 percent-decoded). Verified place commands keep `R-M94MJ`'s and `R-PZCF1`'s proof rules and never include raw
 machine-ID/UID values or check/proof digests in errors.
 
+Keep unexpected command output in Hosts and Copy under R-H3RQE. Outside that detail, ordinary failures quote only status
+and stderr. Manager-environment reads omit both streams everywhere. Other commands without a check keep the status and
+masked stderr and never quote startup stdout.
+
 enforced_by: test:podman_probe.rs::failed_probe_and_place_command_quote_only_status_and_stderr,
+test:podman_probe.rs::even_a_noisy_manager_read_keeps_both_streams_private,
+test:podman/tests.rs::a_noisy_proxy_directory_read_keeps_only_the_startup_advice,
+test:podman_probe.rs::a_greeting_is_scrubbed_before_it_is_cut,
+test:podman_probe.rs::ssh_failures_take_precedence_over_an_unmatched_greeting,
+test:podman_probe.rs::an_unmatched_greeting_never_answers_a_place_command,
+test:podman_probe.rs::a_refused_launch_keeps_the_remedy_and_only_the_desktop_gets_the_greeting,
 test:podman_probe.rs::manager_read_errors_never_quote_either_environment_command,
 test:podman/tests.rs::a_failed_setup_script_shows_its_error_with_proxy_values_masked,
 test:podman/tests.rs::proxy_passwords_with_url_delimiters_are_masked,
