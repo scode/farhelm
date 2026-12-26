@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## What agents were taught
 
+- 2026-12-26 (R-ZZXEG): the maintainer chose to refuse a host incompatible with the templates' final destination in
+  `host-option-silently-drops-template-sandbox.md`. Earlier instructions recommended a retry key and a host. Following
+  them could start an ordinary session outside the requested sandbox or container.
+
 - 2026-12-24 (R-ZZXEG): the maintainer approved one more refusal of something agents were taught: a template edit with
   `--resume-command` and no YOLO answer. Asked whether that may also refuse agents already running that learned the old
   form, the maintainer answered: "Yes, refuse it from them too". The refusal names the flags, so the agent can repeat

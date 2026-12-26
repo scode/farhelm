@@ -1217,6 +1217,9 @@ retired: R-KCWCF
   types can leave any of the four unusable, and an agent cannot recreate a template whose command text the listing
   withholds. The maintainer also approved refusing writes that fail the save checks even from agents taught by an
   earlier release that the writes worked.
+- 2026-12-26 (R-V8Z4G, R-RWJSJ, R-6W088, R-ZZXEG, R-D3FC0, R-8AECG): the maintainer chose "Refuse and explain" in
+  `host-option-silently-drops-template-sandbox.md`. An agent following the retry advice could supply a host and silently
+  bypass the sandbox or container. A later template may still deliberately replace an earlier destination.
 - 2026-12-26 (R-GGHZ4, R-VBXRE, R-DSP39, R-XR5J9, R-RWJSJ): the maintainer approved an exception to "later wins" in the
   `template-validation-and-stacking` plan. Stacking a start command and a resume command could lose a YOLO warning in
   either order. A template's "not YOLO" cannot speak for a command it leaves in place, and a command supplied without an

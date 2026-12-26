@@ -209,7 +209,8 @@ fn render(agent: &Command) -> String {
          --template NAME applies a launch template by its exact name (templates lists them);\n\
          repeat it to apply several in order. Templates apply first and the other flags then\n\
          change their result; a template may supply the destination, host and title, including\n\
-         a fresh managed checkout. A choice nothing\n\
+         a fresh managed checkout. The last template that sets a host, sandbox or container\n\
+         decides where to run. --host can override only a local or remote host. A choice nothing\n\
          set is the agent type's default, never the user's remembered GUI choice; pass default\n\
          to reset one a template set.\n\
          A template's \"not YOLO\" applies only if no earlier start or resume command\n\
@@ -300,10 +301,12 @@ fn render(agent: &Command) -> String {
          host edit HOST changes only alias, icon and color; host remove HOST forgets it while\n\
          its supervisor and sessions keep running. You cannot remove this machine or your own host.\n\
          Listings and instructions never wait. Run acting verbs with a tool timeout of at least\n\
-         10 minutes, and give create, clone and spawn an --idempotency-key, so a retry after your tool\n\
-         gave up returns the session the user approved instead of starting another. A create\n\
-         with a key also needs --host, because the key is kept on the host it reached. The\n\
-         refusals mean: the user declined (do not retry unless the user asks you to), nobody\n\
+         10 minutes. For a new sandbox or container, including one selected by templates,\n\
+         omit both --host and --idempotency-key. Otherwise give create, clone and spawn an\n\
+         --idempotency-key so a retry returns the approved session instead of starting another.\n\
+         A create with a key on a local or remote host also needs --host because that host\n\
+         keeps the key. The refusals mean:\n\
+         the user declined (do not retry unless the user asks you to), nobody\n\
          answered in time (retry when the user is back), and no Farhelm window is open (ask the\n\
          user to open Farhelm, then retry). A change requested while an earlier one from this\n\
          session still waits is refused within about half a minute; wait for the first. Nothing\n\
@@ -365,7 +368,7 @@ fn render(agent: &Command) -> String {
            farhelm agent rename --session='caller-id' --expected-title='my old title' -- 'my new title'\n\
          \n\
          A lost or malformed mutation reply means the outcome may be unknown. List again before\n\
-         retrying. For create, clone or spawn, retry with the SAME --idempotency-key and exactly\n\
+         retrying. For a keyed create, clone or spawn, retry with the SAME --idempotency-key and exactly\n\
          the same other flags and template names. Do not mint a new key. The request must\n\
          still resolve. For example, a retired agent type can now prevent that.\n\
          Ordinary valid actions need no extra confirmation. A retry of an approved managed\n\
@@ -818,7 +821,8 @@ mod tests {
             "up to 9 minutes",
             "delete, open-url and the template writes each wait",
             "--idempotency-key",
-            "A create with a key also needs --host",
+            "including one selected by templates, omit both --host and --idempotency-key. Otherwise",
+            "A create with a key on a local or remote host also needs --host",
             "the user declined",
             "no Farhelm window is open",
             "there is no override",

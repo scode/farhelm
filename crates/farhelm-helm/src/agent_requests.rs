@@ -2133,8 +2133,8 @@ fn asker_scoped_intent_key(
 /// key is marked to live only as long as the child, as every spawn's is. An
 /// inheriting spawn takes its launch from its supervisor
 /// ([`inherited_spawn_resolution`]) rather than from templates and flags.
-/// Otherwise an explicit `--host` name
-/// wins; failing that, the install a template named; failing both, the
+/// A final recipe and an explicit host conflict (R-D3FC0). For an ordinary
+/// host, the flag wins, then the install a template named. Failing both, the
 /// create is refused, since R-7K4D5's creation contract has no default host.
 ///
 /// ## What a keyed retry is matched by
@@ -2198,9 +2198,9 @@ async fn create_for_agent(
     }
     let spawned = edits.spawn.is_some();
     // A template whose target is a recipe asks for a new environment, which
-    // is its own path with its own card. `--host` replaces a template's
-    // placement, and a spawn stays on its own host (its recipe templates are
-    // refused as unavailable there), so only a hostless ordinary create goes.
+    // is its own path with its own card. A request with --host goes through
+    // resolve_agent_create, which checks for a conflict against the very
+    // templates it applies. A separate lookup here could miss an edit.
     // Only the final placement decides: a later template may replace a
     // recipe target with an installed host, which leaves an ordinary create
     // that can still reopen a conversation.
@@ -2228,7 +2228,7 @@ async fn create_for_agent(
     // taken from a template could change between the attempt and its retry
     // (the template edited to name another machine), and the retry would then
     // start a second session there, so a keyed create must name its host
-    // explicitly; `--host` also makes the templates' host fields irrelevant.
+    // explicitly. A template edited to select a recipe now refuses the retry.
     // A host NAME reassigned to another machine between the two attempts is
     // the remaining gap, accepted (R-NZY6Z): the
     // retry is then an ordinary create on that machine, with every check a
@@ -2693,9 +2693,8 @@ async fn resolve_agent_create(
     } else {
         // An ordinary create may stack a recipe template under an
         // installed-host one, which replaces it; the recipes must be known for
-        // that earlier template to apply at all. A final recipe target never
-        // reaches here: `create_for_agent` sends it to the environment path,
-        // and `--host` drops template placements.
+        // that earlier template to apply at all. A final recipe belongs on
+        // the environment path or conflicts with --host (R-D3FC0).
         let rows = state.store.list_hosts().await?;
         let recipes = state.store.tensorlake_recipe_names().await?;
         let places = existing_places(&rows);
@@ -4782,10 +4781,10 @@ async fn require_recipe_without_host(
 /// final placement is an installed host instead (a hostless create naming a
 /// recipe template that a later template overrides).
 ///
-/// An explicit recipe replaces whatever placement the named templates carry,
-/// as any flag wins over a template. The container host is named by display
-/// name and must be a host that can hold containers, and a recipe that needs
-/// one is refused without it. Everything else about the recipe and the place
+/// An explicit recipe replaces whatever placement the named templates carry.
+/// (A host flag never does that to a template's recipe.) The container host
+/// is named by display name and must be a host that can hold containers, and
+/// a recipe that needs one is refused without it. Everything else about the recipe and the place
 /// is checked by template application, which knows the installed hosts, the
 /// recipes and every existing place, and then again before the card and by
 /// the launch task.
@@ -9809,6 +9808,78 @@ mod tests {
             "the create reached the later template's host"
         );
         assert_eq!(seen[0].cwd, "/srv/t");
+    }
+
+    /// A retry key is no reason to run outside the requested isolation.
+    /// Even on a trusted host where no approval would catch the mistake,
+    /// refuse both stored forms of recipe placement before dispatch. A
+    /// later title alone must not hide the last destination assignment.
+    #[farhelm_testtrace::test]
+    async fn a_host_flag_cannot_bypass_a_recipe_template() {
+        use farhelm_proto::launcher::TemplateFields;
+
+        let (client_side, peer) = tokio::io::duplex(64 * 1024);
+        let seen = spawn_create_responder(peer, None);
+        let (h, local, _) = creating_fleet(client_side, vec![session("asker", 1)]).await;
+        let handler = HelmAgentRequests::for_state(&h.state);
+        put_recipe(&h, "dev").await;
+        put_template(
+            &h,
+            "builder",
+            TemplateFields {
+                host: Some("identity-builder".into()),
+                ..command_template("sh")
+            },
+        )
+        .await;
+        put_template(
+            &h,
+            "title",
+            TemplateFields {
+                name: Some("build".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        let before = owned_rows(&h).await;
+        for placement in [
+            TemplateFields {
+                recipe: Some("dev".into()),
+                ..Default::default()
+            },
+            TemplateFields {
+                target: Some(farhelm_proto::LaunchTarget::Environment {
+                    recipe: "dev".into(),
+                    place: farhelm_proto::Place::PodmanHost(local),
+                }),
+                ..Default::default()
+            },
+        ] {
+            put_template(&h, "isolated", placement).await;
+            for key in [None, Some("retry")] {
+                let mut request = template_create(&["builder", "isolated", "title"], key);
+                if let AgentVerb::Create { host, .. } = &mut request {
+                    *host = Some("user@builder".into());
+                }
+                let outcome = handler.handle(origin_of(&h, local), "asker", request).await;
+                let AgentOutcome::Err {
+                    kind: ErrorKind::InvalidRequest,
+                    message,
+                } = outcome
+                else {
+                    panic!("expected a placement conflict: {outcome:?}");
+                };
+                assert!(message.contains("sandbox or container"), "{message}");
+                assert!(message.contains("farhelm agent sessions"), "{message}");
+                assert!(
+                    message.contains("omit both --host and --idempotency-key"),
+                    "{message}"
+                );
+            }
+        }
+        assert!(seen.lock().expect("seen mutex").is_empty());
+        assert!(h.state.approvals.list().is_empty());
+        assert_eq!(owned_rows(&h).await, before);
     }
 
     /// Spec: a keyed create sends its host a digest of the request as the

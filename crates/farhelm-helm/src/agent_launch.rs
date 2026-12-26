@@ -124,12 +124,8 @@ fn flag_refusal(refusal: TemplateRefusal) -> anyhow::Error {
 /// template's host may name, and `spawn` whether the create is a spawn,
 /// which keeps its own host and so refuses a template that sets one.
 ///
-/// `host_given` says the request named a host with `--host`. The flag wins
-/// over a template's host (R-RWJSJ: "an explicit flag wins over a
-/// template"), so the templates' host fields are dropped before they are
-/// applied: a template pinned to a host that was since reinstalled or
-/// removed stays usable with an explicit `--host`, rather than being
-/// refused for a field the flag would have replaced anyway.
+/// `host_given` says the request named a host with `--host`. See
+/// [`resolve_placed`] for the override and R-1Z1R5 for spawn's fixed host.
 pub(crate) fn resolve(
     stored: &[LaunchTemplate],
     templates: &[String],
@@ -172,7 +168,7 @@ pub(crate) struct Placement<'a> {
     pub(crate) custom_agents: &'a [CustomAgent],
 }
 
-/// Resolve a hostless, non-spawn create whose templates or flags may place
+/// Resolve a non-spawn create whose templates or flags may place
 /// it in a NEW disposable environment (R-VZRF9, R-V8Z4G),
 /// returning the recipe target beside the launch when the final placement is
 /// one.
@@ -184,8 +180,8 @@ pub(crate) struct Placement<'a> {
 /// is. With a recipe target the destination is the new environment's home or a
 /// managed checkout, as template application enforces for any recipe target.
 ///
-/// `host_given` is [`resolve`]'s: an explicit `--host` drops every
-/// template's placement, recipe targets included, so it never yields one.
+/// With `host_given`, the caller supplies the installed host. Refuse a
+/// final recipe here, before any flag can erase the choice (R-D3FC0).
 pub(crate) fn resolve_placed(
     stored: &[LaunchTemplate],
     templates: &[String],
@@ -205,23 +201,12 @@ fn resolve_with(
     spawn: bool,
     host_given: bool,
 ) -> anyhow::Result<(Resolution, Option<farhelm_proto::LaunchTarget>)> {
-    let named: Vec<LaunchTemplate> = templates
+    let named: Vec<_> = templates
         .iter()
         .map(|name| {
             stored
                 .iter()
                 .find(|template| &template.name == name)
-                .map(|template| {
-                    let mut template = template.clone();
-                    // `--host` is a placement, so it replaces a template's
-                    // recipe target exactly as it replaces its host.
-                    if host_given && !spawn {
-                        template.fields.host = None;
-                        template.fields.recipe = None;
-                        template.fields.target = None;
-                    }
-                    template
-                })
                 .ok_or_else(|| {
                     anyhow::Error::new(crate::SupervisorError::helm(
                         ErrorKind::NotFound,
@@ -232,16 +217,27 @@ fn resolve_with(
                 })
         })
         .collect::<anyhow::Result<_>>()?;
+    // A host assignment can cancel an earlier recipe. Keep it in the fold
+    // even when --host supersedes it. In that case its installation need
+    // no longer exist, and none of these identities may route the request.
+    let override_host = host_given && !spawn;
+    let overridden: Vec<_>;
+    let known_hosts = if override_host {
+        overridden = named.iter().filter_map(|t| t.fields.host.clone()).collect();
+        &overridden[..]
+    } else {
+        placement.known_hosts
+    };
     let catalog = crate::launches::launcher_catalog();
     let context = TemplateContext {
         catalog: &catalog,
-        known_hosts: placement.known_hosts,
+        known_hosts,
         known_recipes: placement.known_recipes,
         known_places: placement.known_places,
         host_fixed: spawn,
     };
-    let state =
-        apply_templates(&LauncherState::default(), &named, &context).map_err(|refusal| {
+    let mut state =
+        apply_templates(&LauncherState::default(), named, &context).map_err(|refusal| {
             if spawn && refusal.field == "host" {
                 invalid(format!(
                     "template {:?} sets a host, and farhelm spawn always creates on its own host; \
@@ -252,6 +248,17 @@ fn resolve_with(
                 invalid(refusal.to_string())
             }
         })?;
+    if override_host {
+        if state.target.is_some() {
+            return Err(invalid(
+                "--host would bypass the new sandbox or container selected by --template. \
+                 If an earlier attempt might have succeeded, check farhelm agent sessions first. \
+                 To use the sandbox or container, omit both --host and --idempotency-key."
+                    .into(),
+            ));
+        }
+        state.host = None;
+    }
     // A mistyped agent name can parse as a custom ID. Resolve it before the
     // flags can produce a validation error meant for a registered agent.
     if let Some(Some(id)) = &edits.custom_agent {
@@ -752,8 +759,7 @@ mod tests {
     /// Spec: placement templates stack as in the launcher, a later placement
     /// replacing an earlier one, so an installed-host template under a recipe
     /// template resolves to the recipe target and the reverse order to the
-    /// installed host; `--host` drops every template placement, recipe
-    /// targets included (R-V8Z4G).
+    /// installed host. Only the latter allows a separate host (R-V8Z4G).
     ///
     /// Why: the agent path picks an environment launch or an ordinary create
     /// from this result, so judging by the first template instead would send
@@ -794,31 +800,39 @@ mod tests {
             known_recipes: &["dev".to_string()],
             known_places: &[farhelm_proto::Place::PodmanHost(7)],
         };
-        let resolved = |names: &[&str], host_given: bool| {
+        let resolved = |names: &[&str], placement: &Placement<'_>, host_given: bool| {
             let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
             resolve_placed(
                 &stored,
                 &names,
                 &TemplateFields::default(),
-                &placement,
+                placement,
                 host_given,
             )
             .unwrap()
         };
-        let (resolution, placed) = resolved(&["on-host", "in-container"], false);
+        let (resolution, placed) = resolved(&["on-host", "in-container"], &placement, false);
         assert_eq!(placed, Some(target.clone()));
         assert_eq!(
             resolution.cwd, "~",
             "a recipe target starts in the new home"
         );
-        let (resolution, placed) = resolved(&["in-container", "on-host"], false);
+        let (resolution, placed) = resolved(&["in-container", "on-host"], &placement, false);
         assert_eq!(placed, None);
         assert_eq!(
             resolution.template_host.as_deref(),
             Some("identity-builder")
         );
-        let (_, placed) = resolved(&["in-container"], true);
-        assert_eq!(placed, None, "--host replaces the template's recipe target");
+        // The saved install has gone away. Its assignment still cancels
+        // the recipe, and only the explicit host can route the launch.
+        let stale = Placement {
+            known_hosts: &[],
+            ..placement
+        };
+        let (resolution, placed) = resolved(&["in-container", "on-host"], &stale, true);
+        assert_eq!(placed, None);
+        assert_eq!(resolution.template_host, None);
+        assert_eq!(resolution.cwd, "/work");
     }
 
     /// Spec: templates apply first, in order, and the flags then act as

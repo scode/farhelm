@@ -104,10 +104,11 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   resume command; the CLI cannot clear a template's declared agent type (accepted gap).
 - R-215W0: A request's own `--title` is Fixed, applied in the helm (also for older CLIs); a template's name kind
   survives resolution.
-- R-8AECG: A spawn's host is the asking session's own (a template host is then refused); otherwise `--host`, then a
-  template's install among rows not in identity mismatch.
-- R-D3FC0: With an explicit `--host`, templates' host fields are dropped before applying, so the flag wins even over a
-  reinstalled or removed template host.
+- R-8AECG: A spawn's host is the asking session's own (a template host is then refused). Otherwise refuse a separate
+  `--host` with a final recipe destination (R-D3FC0). For an ordinary host use `--host`, then a template's install among
+  rows not in identity mismatch.
+- R-D3FC0: Resolve destination assignments in template order. If the result is a sandbox or container, refuse a separate
+  `--host` before approval or launch. Otherwise the flag wins even over a reinstalled or removed template host.
 - R-5Z9R4: An inheriting spawn is placed the same way with its supervisor-filled launch; a host row that vanished during
   the request refuses it instead of falling back.
 - R-73PH3: For a managed-checkout agent create, approval and create carry the resolved title and accepted path; no such
@@ -433,17 +434,20 @@ test:crates/farhelm-helm/src/agent_launch.rs::template_name_kinds_survive_resolu
 ### R-8AECG: Where a create lands
 
 Beyond R-4FDET (spawn refuses a template that sets a host): for a spawn, the template's host is refused through the
-launcher's host-fixed rule.
+launcher's host-fixed rule. An ordinary create checks the final template placement before using the flag (R-D3FC0).
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host,
 test:crates/farhelm-helm/src/agent_requests.rs::a_template_host_that_now_reaches_another_install_is_refused
 
-### R-D3FC0: An explicit `--host` wins
+### R-D3FC0: An explicit `--host` overrides only an ordinary host
 
-Beyond R-RWJSJ (an explicit flag wins over a template): the launcher's `tl:` would refuse a template whose host was
-since reinstalled or removed; the CLI flag still wins over it.
+Keep a template's host assignment when applying the templates because it can replace an earlier recipe. With `--host`,
+that assignment need not identify a current install. Only the flag selects the install. If a recipe survives instead,
+give the remedy in R-RWJSJ.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_explicit_host_wins_over_a_templates_host
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_explicit_host_wins_over_a_templates_host,
+test:crates/farhelm-helm/src/agent_requests.rs::a_host_flag_cannot_bypass_a_recipe_template,
+test:crates/farhelm-helm/src/agent_launch.rs::placement_templates_stack_and_the_last_one_decides
 
 ### R-5Z9R4: Inheriting spawns
 

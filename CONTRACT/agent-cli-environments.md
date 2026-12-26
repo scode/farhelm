@@ -67,8 +67,9 @@ new-environment card.
   `--container-host <host>` a container on that host. A container-only recipe without that flag is refused before any
   card, whatever the Tensorlake account's state, naming the flag.
 - R-7M02H: `--recipe` is exclusive with `--host`, and `--container-host` requires `--recipe`.
-- R-V8Z4G: A template whose target is a recipe launches a new environment through `--template` when the create names no
-  `--host`; an explicit `--recipe` replaces a template's target.
+- R-V8Z4G: Apply named templates in order. If their final target is a recipe, refuse a separate `--host` before approval
+  or launch and explain how to create without `--host` or an idempotency key. Without that conflict a recipe target
+  launches a new environment. An explicit `--recipe` replaces a template's target.
 - R-9BKGJ: A new-environment agent launch follows the launcher's destination rules: a folder is the environment's home,
   and `--gh` clones the repository inside it.
 - R-PQX7A: `farhelm agent clone` of a sandbox or container session takes no `--host` or `--cwd` and targets the source's
@@ -272,9 +273,12 @@ enforced_by: test:crates/farhelm/src/main.rs::recipe_flags_send_the_environment_
 
 ### R-V8Z4G: Recipe-target templates
 
-A plain create with no `--host` whose named template targets a recipe takes the same environment launch path.
+A later template that sets a host replaces an earlier recipe. One that sets only a title leaves the recipe in force. The
+refusal applies even on a trusted host and even if the request carries a retry key (R-RWJSJ).
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_always_ask_and_deny_creates_nothing
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_always_ask_and_deny_creates_nothing,
+test:crates/farhelm-helm/src/agent_requests.rs::a_host_flag_cannot_bypass_a_recipe_template,
+test:crates/farhelm-helm/src/agent_requests.rs::a_host_template_replaces_a_sandbox_template_below_it
 
 ### R-9BKGJ: Where a new-environment launch starts
 

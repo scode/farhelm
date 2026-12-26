@@ -28,7 +28,9 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-64YSH: CLI launches are validated exactly like GUI launches with the same field-naming refusals; remembered GUI
   defaults never fill a gap.
 - R-RWJSJ: A verb-required flag (`--cwd`, target host) may be omitted when an applied template sets it; an explicit flag
-  wins over a template.
+  wins except that a separate `--host` is refused when the templates in order end on a sandbox or container. Tell the
+  agent to check `farhelm agent sessions` if an earlier attempt might have succeeded, then omit `--host` and
+  `--idempotency-key` to create there.
 - R-4FDET: `spawn` refuses a template that sets a host, because spawn targets its own host.
 - R-D5BQ2: `--inherit-agent` is exclusive with every launch flag.
 - R-N1E3P: `--trust` is not accepted for create, spawn or template writes; workspace trust follows the destination
@@ -222,12 +224,16 @@ test:crates/farhelm-helm/src/agent_launch.rs::refusals_name_the_template_or_flag
 
 ### R-RWJSJ: Templates may supply required flags
 
+If an earlier attempt might have succeeded, tell the agent to check `farhelm agent sessions` before trying again. A new
+sandbox or container cannot use the key that an ordinary host would keep (R-V8Z4G, R-KEW1Q).
+
 An explicit `--yolo` or `--no-yolo` replaces the templates' answer and speaks for every command line of the resulting
 launch, a template's included. A custom agent declaration still refuses `--no-yolo`. A `--command` or nonblank
 `--resume-command` given without either flag drops a template's "not YOLO" (R-GGHZ4). The launch is then refused naming
 both flags, unless a custom agent declaration supplies the answer (R-3R2PJ).
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_template_supplies_the_launch_folder_title_and_host,
+test:crates/farhelm-helm/src/agent_requests.rs::a_host_flag_cannot_bypass_a_recipe_template,
 test:crates/farhelm-helm/src/agent_requests.rs::an_explicit_host_wins_over_a_templates_host,
 test:crates/farhelm-helm/src/agent_launch.rs::stacked_command_templates_need_an_answer_for_every_command_line
 
