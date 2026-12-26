@@ -1372,9 +1372,24 @@ impl<T: PartialEq + 'static, Offer: PartialEq> ActionFrame<T, Offer> {
     /// Supply the snapshot to this frame's handlers. The site's commands must also have the same offer before an
     /// already shown snapshot can be reused. A command that was unavailable may become ready on a keyboard redraw.
     pub(crate) fn capture(&mut self, data: T, offer: Offer, window: &Window) -> ShownAction<T> {
+        self.capture_with(data, offer, PartialEq::eq, window)
+    }
+}
+
+impl<T: 'static, Offer: PartialEq> ActionFrame<T, Offer> {
+    /// Reuse the earlier snapshot when the offer and everything the press depends on still match.
+    /// A match keeps the *old payload*, including fields `same` ignores. A handler must never use
+    /// those fields to decide what the user agreed to or what to send.
+    pub(crate) fn capture_with(
+        &mut self,
+        data: T,
+        offer: Offer,
+        same: impl FnOnce(&T, &T) -> bool,
+        window: &Window,
+    ) -> ShownAction<T> {
         if let Some((last, offered)) = &self.0
-            && last.0.value == data
             && *offered == offer
+            && same(&last.0.value, &data)
         {
             return last.clone();
         }

@@ -185,7 +185,9 @@ pub(crate) fn recovery(
         cx,
         |_, _| crate::prompt::ActionFrame::<menu::Actionable, Availability>::default(),
     );
-    let captured = frame.update(cx, |frame, _| frame.capture(target, suspend, window));
+    let captured = frame.update(cx, |frame, _| {
+        frame.capture_with(target, suspend, menu::Actionable::same_presented, window)
+    });
     Some(
         Button::new(
             format!("{surface}-recover-suspend-{key}"),

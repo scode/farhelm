@@ -188,23 +188,24 @@ pub(super) fn start_shown(
     }
 }
 
+/// The press check and the question must agree on the full destination (R-E05H7).
+/// A recipe can name several machines, so use the machine's own name when deleting one.
+pub(super) fn destination(view: &HostView) -> &str {
+    view.environment
+        .as_ref()
+        .map(|environment| environment.name.as_str())
+        .or(view.destination.as_deref())
+        .unwrap_or(&view.name)
+}
+
 impl Removal {
-    /// The removal of `view` as the registry lists it now.
+    /// The target and consequence of removing `view`. The caller chooses between the host the
+    /// menu showed and the one the registry lists now.
     fn of(view: &HostView) -> Removal {
-        // The machine's own name for a machine Farhelm deletes (a recipe can name several), else the destination in
-        // full, since the title may shorten the name (R-E05H7: a shortened heading keeps the full destination in the
-        // body).
-        let machine = view
-            .environment
-            .as_ref()
-            .map(|environment| environment.name.as_str());
-        let destination = machine
-            .or(view.destination.as_deref())
-            .unwrap_or(&view.name);
         Removal {
             host: view.id,
             name: display_name(view),
-            destination: HostText::from_host(destination),
+            destination: HostText::from_host(destination(view)),
             deletes: offers::HostKind::of(view).provider(),
             forget: false,
         }
@@ -241,19 +242,22 @@ pub(crate) fn ask(host: i64, mark: &Mark, window: &mut Window, cx: &mut App) -> 
     ask_shown(&listed(host, cx)?, mark, window, cx)
 }
 
-/// Compose the question from the host the action showed. Live offers can only disable its confirmation.
+/// Freeze the target and consequences the action showed. Connection updates don't invalidate
+/// the press, so take the informational phase and build as the question opens (R-2TZ5M).
+/// Live offers can still disable confirmation.
 fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) -> Option<LayerId> {
     let store = session::current_store(cx)?;
     let key = HostView::key(view.id);
-    let enabled = {
+    let (enabled, summary) = {
         let collections = store.read(cx).collections();
         let live = collections.get::<HostView>(&key)?;
         let offered = offers::current_menu_offers(live, collections.get(&key), cx);
         // Each removal is enabled by its own offer: the menu offers Remove or the provider's Delete, never both.
-        match offers::HostKind::of(view).provider() {
+        let enabled = match offers::HostKind::of(view).provider() {
             Some(_) => offered.delete.is_some_and(|(_, enabled)| enabled),
             None => offered.remove == Some(true),
-        }
+        };
+        (enabled, phase_summary("host-remove-summary", live))
     };
     let removal = Removal::of(view);
     let name = removal.name.clone();
@@ -267,7 +271,6 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
     let title = HostSentence::new("host-remove-title")
         .text(format!("{title} · "))
         .host(&name);
-    let summary = phase_summary("host-remove-summary", view);
     let (icon, color) = (view.icon, view.color);
     let remove = Answer::new(removal.label(), HoverHelp::tooltip(help), Tier::Danger);
     let deletes = removal.deletes.is_some();

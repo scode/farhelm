@@ -91,6 +91,28 @@ fn open_row(cx: &mut TestAppContext) -> (&mut VisualTestContext, Row) {
     (cx, row)
 }
 
+/// Reusing a shown action keeps its original payload, even if an ignored field has changed.
+/// A newly enabled offer still has to be shown before a handler can act on it.
+#[gpui::test]
+fn reusing_a_shown_action_keeps_its_payload_and_checks_the_offer(cx: &mut TestAppContext) {
+    let (cx, _) = open_row(cx);
+    let mut frame = prompt::ActionFrame::default();
+    let first = cx.update(|window, _| frame.capture(("target", 1), false, window));
+    assert!(first.shown().is_none());
+    show_next_frame(cx);
+    assert_eq!(first.shown(), Some(&("target", 1)));
+    let capture =
+        |frame: &mut prompt::ActionFrame<(&'static str, i32), bool>, enabled, window: &Window| {
+            frame.capture_with(("target", 2), enabled, |a, b| a.0 == b.0, window)
+        };
+    cx.update(|window, _| {
+        assert_eq!(capture(&mut frame, false, window).shown(), first.shown());
+        assert!(capture(&mut frame, true, window).shown().is_none());
+    });
+    show_next_frame(cx);
+    assert_eq!(frame.current().unwrap().shown(), Some(&("target", 2)));
+}
+
 /// R-CYFE7's generic prompt test, for the one prompt kind there is: change the confirmation's subject after it
 /// opens, then send Cancel and Confirm with no draw between them, and check that any command sent names the frozen
 /// target. Whatever runs acts on what the user was shown. The first answer wins, and Confirm runs at most once. The

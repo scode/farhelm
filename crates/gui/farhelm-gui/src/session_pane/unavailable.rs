@@ -636,7 +636,9 @@ fn resume_button(key: &str, offer: Offer, window: &mut Window, cx: &mut App) -> 
     let frame = window.use_keyed_state("session-unavailable-resume-frame", cx, |_, _| {
         ActionFrame::<menu::Actionable, availability::Availability>::default()
     });
-    let captured = frame.update(cx, |frame, _| frame.capture(target, resume, window));
+    let captured = frame.update(cx, |frame, _| {
+        frame.capture_with(target, resume, menu::Actionable::same_presented, window)
+    });
     let (label, tier) = match offer.environment {
         Some(_) => ("Resume", Tier::Primary),
         None => ("Resume host", Tier::Ghost),
