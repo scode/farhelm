@@ -43,7 +43,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `visible-template-undo.md` — Keep Undo visible after template deletion. (after `confirm-old-template.md`)
 - [in-flight b87490] `import-losses.md` — Explain what importing settings replaces.
 - [in-flight cccd94] `confirm-adopt.md` — Explain what Adopt removes before proceeding.
-- [pending] `confirm-takeover.md` — Explain credential removal before Take over.
+- [in-flight d8de41] `confirm-takeover.md` — Explain credential removal before Take over.
 - [pending] `forget-host.md` — Explain what removing a host forgets.
 - [pending] `uninstall-local-loss.md` — Explain which sessions disappear on uninstall.
 - [pending] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
