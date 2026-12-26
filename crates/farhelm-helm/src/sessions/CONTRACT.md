@@ -168,8 +168,8 @@ The merged list and the viewer marks are the session list module's.
 - R-ESSR9: A `save_to_downloads` request stages in the desktop's Downloads filesystem, privately where that filesystem
   has file permissions, and publishes only after successful EOF.
 - R-SH24Q: Saves never overwrite a file that was there before them, and a save's contents appear whole: `report.pdf`,
-  `report (1).pdf`, and so on, keeping the final extension. Without hard links, the name first appears as an empty file
-  (detail, with one accepted gap).
+  `report (1).pdf`, and so on, keeping the final extension. Without hard links, or on a Mac drive that keeps the
+  download mark in a separate file, the name first appears as an empty file (detail, with one accepted gap).
 - R-KE4A4: A failed or cancelled save cleans its staging directory and publishes no partial file.
 - R-4AXJE: A helm given no Downloads directory refuses save mode; there is no server flag or fallback.
 - R-B22TF: The desktop injects a file opener: macOS `open` with the path as one argument, Linux GIO without waiting;
@@ -606,14 +606,18 @@ review
 
 ### R-SH24Q: Unique save names
 
-Beyond R-M10FN (saves go into Downloads under a unique name). Where the Downloads filesystem refuses hard links, the
-save creates the free name as an empty file, going on to the next name if it is taken, and renames the complete file
-over it. Quit never falls between the two steps. Accepted gap: a file that another program puts at that name between
-them is replaced, or removed if the rename or, on a Mac, marking the name as downloaded (R-4NRBB) fails.
+Beyond R-M10FN (saves go into Downloads under a unique name). Where the Downloads filesystem refuses hard links, or on a
+Mac keeps the download mark in a separate file (R-4NRBB), the save creates the free name as an empty file, going on to
+the next name if it is taken, and renames the complete file over it. Quit never falls between those steps, nor before
+the check of the mark that follows on such a Mac drive and the removal if it fails. Accepted gap: a file that another
+program puts at that name meanwhile is replaced, or removed if the rename, marking the name as downloaded or that check
+fails.
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::numbered_names_keep_the_existing_convention,
 test:crates/farhelm-helm/src/downloads.rs::long_numbered_names_publish_without_overwriting_the_original,
 test:crates/farhelm-helm/src/downloads.rs::quit_never_falls_between_reservation_and_rename,
+test:crates/farhelm-helm/src/downloads.rs::quit_waits_for_removal_when_the_download_mark_cannot_be_verified,
+test:crates/farhelm-common/src/files.rs::skipping_links_still_skips_taken_names_and_cleans_up,
 test:crates/farhelm-common/src/files.rs::publishing_on_any_drive_works_without_hard_links
 
 ### R-KE4A4: No partial saves
