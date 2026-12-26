@@ -144,17 +144,17 @@ pub(super) fn bulk_consequence(row: &SessionRow) -> BulkStatement {
     ))
 }
 
-/// What the launcher's Replace with shows beside its main action about `row`, its source, and the precondition a press
-/// then sends: Replace's consequence ending in "the session launched here takes its place." (the launcher's settings are
-/// an edited copy, so "the same settings" would be untrue there), and the Delete guard of the same row. A source showing
-/// nothing alive gets no warning and `NothingAlive`, so one restarted behind the user's back is kept rather than killed
-/// unannounced (R-2PHC8: "Replace with's launch button confirms the delete"). The old launcher's
-/// `replace_with_warning` and `replace_with_consequence` at the reference commit; kept here beside plain Replace's
-/// wording so the two cannot drift apart.
+/// Replace with warns about what the source stands to lose and sends the Delete guard of that same row (R-2PHC8).
+/// Even with nothing left to stop, Restart may still offer the old conversation. Losing that link says nothing about
+/// the agent's own records and gives no permission to stop a program that starts after the press.
 pub(crate) fn launcher_warning(row: &SessionRow) -> (Option<String>, DeleteGuard) {
     if delete::shows_nothing_alive(row) {
-        return (None, DeleteGuard::NothingAlive);
+        let warning = super::restart::offered(row).then(|| {
+            "If you replace this session, you can't use Restart to resume this conversation in Farhelm.".to_owned()
+        });
+        return (warning, DeleteGuard::NothingAlive);
     }
+    // The launcher lets the user edit the copy, so plain Replace's "same settings" would be wrong here.
     let warning = delete::with_tabs(
         "replacing",
         row.info.tabs.len(),

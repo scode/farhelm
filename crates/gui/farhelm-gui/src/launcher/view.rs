@@ -640,11 +640,14 @@ pub(crate) struct BatchApplied {
     pub(crate) model_set: bool,
 }
 
-/// What the shown source warning permits each mode to stop. A create has no source.
+/// What the user saw about the source and agreed to stop. A create has no source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct SourceConsent {
     stop_working: bool,
     delete: Option<DeleteGuard>,
+    /// A conversation can become resumable without changing `NothingAlive`. Launch and the inline answers
+    /// must wait for the frame that shows the new warning even then.
+    shows_replace_warning: bool,
 }
 
 /// The failed run an open YOLO or hook-setup question of Replace with may delete (R-2PHC8, R-6DWQA).
@@ -1790,13 +1793,15 @@ impl Launcher {
     /// Each live warning and its answer agree on whether the agent or tabs may be stopped. Different tab counts
     /// can carry the same permission, which the supervisor checks against its current state.
     fn source_consent(&self, cx: &App) -> SourceConsent {
+        let replacement = self.replace_warning(cx);
         SourceConsent {
             stop_working: self.source_working(cx),
-            delete: self.replace_warning(cx).map(|(_, guard)| guard),
+            shows_replace_warning: matches!(replacement, Some((Some(_), _))),
+            delete: replacement.map(|(_, guard)| guard),
         }
     }
 
-    /// What the main action stops of its source. Only the alert about a pending launch can come before it.
+    /// What the main action stops or discards of its source. Only the alert about a pending launch can come before it.
     /// Replace with warns because the launch button confirms deletion of the source. Restart with warns
     /// while the agent works. Both follow the source while the launcher stays open and announce changes
     /// without interrupting. `None` when there is nothing to say.
