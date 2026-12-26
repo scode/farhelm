@@ -304,6 +304,12 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   call that Farhelm ended rather than the agent is cancelled, following the maintainer's answers of 2026-12-24 recorded
   with R-2G0T3 in the direct agent's history. Source: triage outcome `permission-after-turn-hides-reported-action.md`,
   plan `tests-direct-agent`.
+- 2026-12-24 (R-MG4R6, R-6A50T, R-BHMV9): Protocol 118 replaces the direct-agent input `cancel_turn` with `stop`, which
+  names the turn, prompt, permission request or pending change it is aimed at, and adds the pending change to the
+  snapshot and as the live-only `pending_changed`. An older supervisor cannot read the new input's tag, and an older
+  viewer cannot read the new event's. A stop without a target is refused rather than taken for whatever turn is open,
+  since that is the mistake the maintainer decided to end
+  (`spec-lore/crates/farhelm-supervisor/src/direct_agent/HISTORY.md`, R-HCKBW). Source: plan `stop-first-then-clear`.
 
 retired: R-8R7K7
 

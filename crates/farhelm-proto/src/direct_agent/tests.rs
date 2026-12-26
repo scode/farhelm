@@ -350,6 +350,12 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
             }],
             retracted: Some(6),
         },
+        DirectAgentOutput::PendingChanged {
+            pending: Some(PendingChange {
+                id: 12,
+                kind: PendingKind::Clear { can_give_up: true },
+            }),
+        },
         DirectAgentOutput::PromptRefused {
             prompt_id: "prompt-3".into(),
             text: "too many prompts are waiting for the agent".into(),
@@ -391,6 +397,7 @@ pub(super) fn snapshot() -> DirectAgentOutput {
             recordings: vec![],
             prompt_id: Some("prompt-2".into()),
         }],
+        pending: None,
         transcript: every_event(),
         earlier_omitted: true,
     })
@@ -435,7 +442,12 @@ fn every_input() -> Vec<DirectAgentInput> {
             recordings: vec![],
             prompt_id: "prompt-1".to_string(),
         },
-        DirectAgentInput::CancelTurn,
+        DirectAgentInput::Stop {
+            target: StopTarget::Prompt {
+                prompt_id: "prompt-1".into(),
+                if_waiting: Some(3),
+            },
+        },
         DirectAgentInput::RespondPermission {
             request_id: "perm-1".into(),
             option_id: "allow".into(),
@@ -459,7 +471,7 @@ fn every_input() -> Vec<DirectAgentInput> {
     for input in &all {
         match input {
             DirectAgentInput::SendPrompt { .. }
-            | DirectAgentInput::CancelTurn
+            | DirectAgentInput::Stop { .. }
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
@@ -474,7 +486,7 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 23] = [
+const OUTPUT_TAGS: [&str; 24] = [
     "snapshot",
     "user_prompt",
     "assistant_text_delta",
@@ -497,6 +509,7 @@ const OUTPUT_TAGS: [&str; 23] = [
     "exited",
     "phase_changed",
     "queue_updated",
+    "pending_changed",
     "prompt_refused",
 ];
 
@@ -536,6 +549,7 @@ fn every_output_variant_is_covered() {
             DirectAgentOutput::Exited { .. } => "exited",
             DirectAgentOutput::PhaseChanged { .. } => "phase_changed",
             DirectAgentOutput::QueueUpdated { .. } => "queue_updated",
+            DirectAgentOutput::PendingChanged { .. } => "pending_changed",
             DirectAgentOutput::PromptRefused { .. } => "prompt_refused",
         };
         let wire: serde_json::Value = serde_json::from_slice(&event.encode().unwrap()).unwrap();
@@ -568,10 +582,61 @@ fn json_shape_is_pinned() {
         String::from_utf8(prompt.encode().unwrap()).unwrap(),
         r#"{"t":"send_prompt","text":"hi","prompt_id":"prompt-1"}"#
     );
-    assert_eq!(
-        String::from_utf8(DirectAgentInput::CancelTurn.encode().unwrap()).unwrap(),
-        r#"{"t":"cancel_turn"}"#
-    );
+    for (target, wire) in [
+        (
+            StopTarget::Turn { turn: 3 },
+            r#"{"t":"stop","target":{"t":"turn","turn":3}}"#,
+        ),
+        (
+            StopTarget::Prompt {
+                prompt_id: "p".into(),
+                if_waiting: None,
+            },
+            r#"{"t":"stop","target":{"t":"prompt","prompt_id":"p"}}"#,
+        ),
+        (
+            StopTarget::Prompt {
+                prompt_id: "p".into(),
+                if_waiting: Some(2),
+            },
+            r#"{"t":"stop","target":{"t":"prompt","prompt_id":"p","if_waiting":2}}"#,
+        ),
+        (
+            StopTarget::Request {
+                request_id: "r".into(),
+            },
+            r#"{"t":"stop","target":{"t":"request","request_id":"r"}}"#,
+        ),
+        (
+            StopTarget::Pending { id: 9 },
+            r#"{"t":"stop","target":{"t":"pending","id":9}}"#,
+        ),
+    ] {
+        let stop = DirectAgentInput::Stop { target };
+        let bytes = stop.encode().unwrap();
+        assert_eq!(String::from_utf8(bytes.clone()).unwrap(), wire);
+        assert_eq!(DirectAgentInput::decode(&bytes).unwrap(), stop);
+    }
+    for (pending, wire) in [
+        (None, r#"{"t":"pending_changed"}"#),
+        (
+            Some(PendingChange {
+                id: 9,
+                kind: PendingKind::Settings,
+            }),
+            r#"{"t":"pending_changed","pending":{"id":9,"kind":{"t":"settings"}}}"#,
+        ),
+        (
+            Some(PendingChange {
+                id: 9,
+                kind: PendingKind::Clear { can_give_up: false },
+            }),
+            r#"{"t":"pending_changed","pending":{"id":9,"kind":{"t":"clear","can_give_up":false}}}"#,
+        ),
+    ] {
+        let event = DirectAgentOutput::PendingChanged { pending };
+        assert_eq!(String::from_utf8(event.encode().unwrap()).unwrap(), wire);
+    }
     let respond = DirectAgentInput::RespondPermission {
         request_id: "r".into(),
         option_id: "o".into(),
@@ -812,6 +877,7 @@ fn the_phase_is_pinned_and_required() {
         pending_permissions: vec![],
         pending_questions: Vec::new(),
         queued_prompts: vec![],
+        pending: None,
         transcript: vec![],
         earlier_omitted: false,
     });
@@ -844,6 +910,7 @@ fn the_snapshot_run_is_pinned_and_required() {
         pending_permissions: vec![],
         pending_questions: Vec::new(),
         queued_prompts: vec![],
+        pending: None,
         transcript: vec![],
         earlier_omitted: false,
     });
@@ -868,8 +935,8 @@ fn the_snapshot_run_is_pinned_and_required() {
 /// A compatible peer may extend even a nested object. Keep the known fields intact (R-W3HK1).
 #[test]
 fn unknown_fields_are_tolerated() {
-    let input = DirectAgentInput::decode(br#"{"t":"cancel_turn","extra":1}"#).unwrap();
-    assert_eq!(input, DirectAgentInput::CancelTurn);
+    let input = DirectAgentInput::decode(br#"{"t":"new_conversation","extra":1}"#).unwrap();
+    assert_eq!(input, DirectAgentInput::NewConversation);
 
     // A nested extension must leave the known bounds intact (R-W3HK1).
     let (prompt, _) = recorded_prompts(vec![PromptRecording {
@@ -894,11 +961,13 @@ fn unknown_fields_are_tolerated() {
 #[test]
 fn malformed_messages_are_refused() {
     for bytes in [
-        &br#"["cancel_turn"]"#[..],
-        br#""cancel_turn""#,
+        &br#"["new_conversation"]"#[..],
+        br#""new_conversation""#,
         br#"{"t":"launch_missiles"}"#,
         br#"{"text":"hi"}"#,
         br#"{"t":"send_prompt"}"#,
+        // A stop that names no target may not be taken for a stop of whatever runs.
+        br#"{"t":"stop"}"#,
         b"not json",
     ] {
         assert!(
@@ -1092,6 +1161,37 @@ fn snapshot_transcript_refuses_a_queue_update() {
     };
     assert!(update.validate().is_ok());
     inner.transcript.push(update);
+    let nested = DirectAgentOutput::Snapshot(inner);
+    assert!(nested.validate().is_err());
+    assert!(nested.encode().is_err());
+    let bytes = serde_json::to_vec(&nested).unwrap();
+    assert!(DirectAgentOutput::decode(&bytes).is_err());
+}
+
+/// Why: a pending change is live-only (R-6A50T). Replayed from a transcript, it would show an idle agent as waiting for
+/// an answer it gave long ago, and offer a stop for nothing.
+///
+/// Specified: a snapshot whose transcript holds a pending change is refused by `validate`, by `encode` and by `decode`,
+/// while the same event outside a snapshot is valid. The snapshot's own `pending` round-trips.
+#[test]
+fn snapshot_transcript_refuses_a_pending_change() {
+    let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+        unreachable!()
+    };
+    inner.pending = Some(PendingChange {
+        id: 5,
+        kind: PendingKind::Settings,
+    });
+    let whole = DirectAgentOutput::Snapshot(inner.clone());
+    assert_eq!(
+        DirectAgentOutput::decode(&whole.encode().unwrap()).unwrap(),
+        whole
+    );
+    let change = DirectAgentOutput::PendingChanged {
+        pending: inner.pending.clone(),
+    };
+    assert!(change.validate().is_ok());
+    inner.transcript.push(change);
     let nested = DirectAgentOutput::Snapshot(inner);
     assert!(nested.validate().is_err());
     assert!(nested.encode().is_err());
@@ -1413,11 +1513,13 @@ fn decode_holds_prompts_to_their_bound() {
         DirectAgentInput::decode(&prompt),
         Err(DirectAgentError::TooLarge { .. })
     ));
-    let mut cancel = br#"{"t":"cancel_turn"}"#.to_vec();
-    cancel.resize(DIRECT_AGENT_MAX_PROMPT_MESSAGE + 1, b' ');
+    let mut stop = br#"{"t":"stop","target":{"t":"turn","turn":1}}"#.to_vec();
+    stop.resize(DIRECT_AGENT_MAX_PROMPT_MESSAGE + 1, b' ');
     assert_eq!(
-        DirectAgentInput::decode(&cancel).unwrap(),
-        DirectAgentInput::CancelTurn
+        DirectAgentInput::decode(&stop).unwrap(),
+        DirectAgentInput::Stop {
+            target: StopTarget::Turn { turn: 1 }
+        }
     );
 }
 

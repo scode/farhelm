@@ -14,6 +14,7 @@ use farhelm_proto::direct_agent::{
 use serde_json::json;
 
 use super::*;
+use crate::direct_agent::acp::tests::stop;
 use crate::direct_agent::runtime::Core;
 use crate::direct_agent::transcript::MAX_KEPT_LIST;
 use crate::direct_agent::{QueuedPromptIds, initial_checkpoint, new_driver, restore_driver};
@@ -859,10 +860,12 @@ fn header(format: u16) -> Vec<u8> {
 /// 105) reads `unknown` there, since a core restored here never saw its
 /// host's tag, which the checkpoint does not hold (format 3's driver state
 /// holds the run tag its tool call IDs are minted under, R-5B6V2, which is
-/// another thing); each held prompt's `id` (protocol 107) is not in the
-/// checkpoint either and is minted fresh on restore, from 1 here, since
-/// [`restored`] gives each restore its own counter; likewise a field `CoreStatus` gains that is derived from
-/// the restored state is added to the view's `status` string by hand; and
+/// another thing); `pending` (protocol 118) shows a clear or setting change
+/// whose request the blob holds unanswered; each held prompt's `id`
+/// (protocol 107) is not in the checkpoint either and is minted fresh on
+/// restore, from 1 here, since [`restored`] gives each restore its own
+/// counter; likewise a field `CoreStatus` gains that is derived from the
+/// restored state is added to the view's `status` string by hand; and
 /// where a later rule changes how adopted state is shown, as R-2G0T3 lists a
 /// pending request adopted without its action with its refusing options
 /// alone and a warning saying why, or as the transcript stopped keeping the
@@ -2280,7 +2283,7 @@ fn a_queued_prompts_id_survives_adoption() {
             .collect()
     };
     assert_eq!(echoed(&core), [Some("prompt-1".to_string())]);
-    core.on_input(DirectAgentInput::CancelTurn, 2_000)
+    core.on_input(stop(1), 2_000)
         .expect("cancels the turn and its request");
     // The half line the checkpoint holds ends here, then the prompt's answer.
     stdout(&mut core, b"ate\"}\n", 2_001);

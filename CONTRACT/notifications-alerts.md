@@ -272,9 +272,9 @@ meanwhile that they are attending to that session: switching to it in an active 
 typing into its terminal or clicking in it when the running program has mouse reporting on; or pressing a key, clicking
 or scrolling inside it while it is open in an active window and shows as waiting. For a directly integrated agent,
 sending a prompt, retracting a queued prompt, answering a permission question, answering, declining or cancelling a form
-question, cancelling the turn or clearing the conversation counts as typing into its terminal, and a key, click or
-scroll inside its waiting direct-agent surface counts the same way; changing its mode or a setting such as its model
-does not.
+question, stopping what the surface shows (a turn, a permission request, or an unanswered setting change or conversation
+clear) or clearing the conversation counts as typing into its terminal, and a key, click or scroll inside its waiting
+direct-agent surface counts the same way; changing its mode or a setting such as its model does not.
 
 Accepted gaps: switching to a session during the brief window after the helm observes a wait or blocked report and
 before the desktop app receives the updated row sends no switch attention signal and does not withdraw the alert;

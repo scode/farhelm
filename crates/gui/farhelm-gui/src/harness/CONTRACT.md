@@ -63,8 +63,8 @@ environment-provider wording. The code lives in claimed files until it moves her
 
 - R-XK5ZE: Beyond R-X3YRS, the shield's escalation reads the supervisor's run-scoped `screen_yolo` latch, and ahead of
   the existing hover and screen-reader description goes the vendor's observed-mode wording, or for a directly integrated
-  agent a sentence naming its protocol evidence: a switch the agent reported, or one the user asked for that lost output
-  left unanswered.
+  agent a sentence naming its protocol evidence: a switch the agent reported, or one the user asked for that Farhelm
+  never received confirmation of.
 
 ## Rules
 
@@ -75,12 +75,12 @@ escalation reads the supervisor's run-scoped latch (`screen_yolo`), and the vend
 hover and screen-reader description. The latch's lifetime and wire field are the supervisor's rules.
 
 A directly integrated agent has no status line: its latch is protocol evidence of a switch to an unrestricted mode,
-either the agent's report of one or a switch the user asked for that was still unanswered when output was lost, which
-the supervisor counts as made (R-X3YRS, R-2G0T3). Its shield escalates the same way, and the sentence ahead of its
-description names both cases instead of quoting a status-line mode; the session listing carries only the flag, so it
-cannot say which case applies and names no mode. The launch description after it is unchanged, so a Guarded launch still
-reads as started Guarded. Whether an agent is directly integrated is its stream kind (`AgentKind::stream_kind`), per
-R-48XTJ.
+either the agent's report of one or a switch the user asked for that was still unanswered when output was lost or when
+the user stopped waiting for it, which the supervisor counts as made (R-X3YRS, R-2G0T3, R-HCKBW). Its shield escalates
+the same way, and the sentence ahead of its description names both cases instead of quoting a status-line mode; the
+session listing carries only the flag, so it cannot say which case applies and names no mode. The launch description
+after it is unchanged, so a Guarded launch still reads as started Guarded. Whether an agent is directly integrated is
+its stream kind (`AgentKind::stream_kind`), per R-48XTJ.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::status_line_evidence_escalates_the_shield_and_keeps_the_launch_described,

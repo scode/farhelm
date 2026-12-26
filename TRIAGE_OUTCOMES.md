@@ -120,41 +120,6 @@
   agent's. Covered by a test. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## ctrl-c-interrupts-next-queued-turn.md
-
-- Outcome: `fix spec+code`
-- Assessment: You press Ctrl+C just as the agent finishes, and it stops your next waiting message's work instead. Partly
-  correct. A very short window; the stopped message can be recalled with Up. An existing rule accepts early input like
-  this, but not by name. Checked on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: Looks like `other`.
-- Decision: One question settled 7 findings: "Are these seven acceptable as they are, and should Farhelm's rules say
-  so?" The maintainer chose "Accept six, fix the outdated approval" on 2026-12-24: Six stay as they are, with the reason
-  written into the rules. For the last one (an outdated approval after an update), Farhelm withholds Allow when an older
-  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-HCKBW. Replaced later on
-  2026-12-24, when the maintainer approved the redesign in `efforts/direct-agent-slash-and-clear.md`: a stop now names
-  the turn it is aimed at, which covers this case without extra work, so it is fixed instead of accepted.
-- Completion criteria: Ctrl+C, Escape and Stop turn never stop a turn that began after the one on screen. Covered by a
-  test. The rule states the behavior.
-- Execution: planned in `plans/queue/stop-first-then-clear.md`
-
-## trailing-escape-frame-reuse-across-reconnect-and-overlays.md
-
-- Outcome: `fix code`
-- Assessment: The connection to a session drops and comes back while a prompt is waiting to be sent to the agent. If the
-  user presses Escape at the moment the view returns, Farhelm can withdraw a waiting prompt other than the one last seen
-  on screen, or act on the running turn. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  The record of what Escape would act on is captured with an empty context
-  (crates/gui/farhelm-gui/src/direct_agent/view.rs:9583), and capture reuses the earlier record when value and context
-  are equal (prompt.rs:1254-1269). A waiting prompt is identified by a bare number (view.rs:1470), and those numbers
-  start again in a new supervisor process (R-ACCKR). Only hiding the tab clears the record (:2569); going inert
-  (:2593-2624) and a changed stream (:3650) do not. Not verified: The window is about one frame after the view is live
-  again; not reproduced. Bucket: `high`. other fits on likelihood.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Tie the record to the current connection and clear it when the view goes inert or loses its
-  connection, as the queued plan does for the clear command. About 70 lines, tests included.
-- Execution: planned in `plans/queue/stop-first-then-clear.md`
-
 ## trailing-reopened-runtime-lost-prompt-unwarned.md
 
 - Outcome: `fix code`

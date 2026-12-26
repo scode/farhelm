@@ -1329,7 +1329,7 @@ fn stopping_the_turn_cancels_waiting_and_later_forms() {
         ))
         .expect("answered before the stop");
     let (sent, events) = (agent.sent.len(), agent.events.len());
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     assert_eq!(agent.sent[sent]["method"], "session/cancel");
     assert_eq!(
         agent.sent[sent + 1..],
@@ -1616,7 +1616,7 @@ fn a_held_prompt_waits_for_everything_asked_of_the_user() {
 
     let mut stopped = asking();
     let turn = stopped.expect_request("session/prompt");
-    stopped.input(DirectAgentInput::CancelTurn).expect("stop");
+    stopped.stop_turn().expect("stop");
     assert_eq!(waiting(&stopped), Vec::<String>::new());
     assert_eq!(prompts_sent(&stopped), ["go"], "the turn has to end first");
     let (_, events) = step(

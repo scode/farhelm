@@ -6797,6 +6797,7 @@ fn attach_direct_holding(
                 pending_permissions: Vec::new(),
                 pending_questions: Vec::new(),
                 queued_prompts: held,
+                pending: None,
                 transcript: Vec::new(),
                 earlier_omitted: false,
             },
@@ -7448,10 +7449,10 @@ fn form_is_open_after_parking(held_back: bool, cx: &mut TestAppContext) -> bool 
 /// R-DBDAA, R-TS3VJ).
 ///
 /// Spec: with "first" on its way to a ready agent, which parks a's surface, the user switches to b and back. An Escape
-/// before the returned frame is shown sends nothing. One after it cancels the turn.
+/// before the returned frame is shown sends nothing. One after it stops the turn of "first".
 #[gpui::test]
 fn escape_waits_for_a_parked_surface_to_be_shown_again(cx: &mut TestAppContext) {
-    use farhelm_proto::direct_agent::DirectAgentInput;
+    use farhelm_proto::direct_agent::{DirectAgentInput, StopTarget};
 
     let (mut window, agents) = open_direct(cx, &[]);
     attach_direct(&mut window, &agents, 0);
@@ -7509,7 +7510,19 @@ fn escape_waits_for_a_parked_surface_to_be_shown_again(cx: &mut TestAppContext) 
         "nothing before the frame is shown"
     );
     keys(window.cx, "escape");
-    assert_eq!(sent_inputs(&agents, 0), [DirectAgentInput::CancelTurn]);
+    let sent = sent_inputs(&agents, 0);
+    assert!(
+        matches!(
+            &sent[..],
+            [DirectAgentInput::Stop {
+                target: StopTarget::Prompt {
+                    if_waiting: None,
+                    ..
+                }
+            }]
+        ),
+        "the press stops the prompt still on its way: {sent:?}"
+    );
 }
 
 /// R-CZFGC: reopening reuses the owner, on the same attachment. A pane that made a new surface on return would have

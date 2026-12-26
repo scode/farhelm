@@ -298,7 +298,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_117` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_118` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -309,7 +309,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 117;
+pub const PROTOCOL_VERSION: u32 = 118;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -7438,6 +7438,10 @@ mod tests {
     /// Version 117 stops carrying which session started another one (R-WFSX2):
     /// a create, a listed session and a spawn's placement each lose `parent`,
     /// and removing a field earns a bump.
+    /// Version 118 replaces a direct agent's `cancel_turn` input with `stop`,
+    /// which names what it stops, and adds the live-only `pending_changed`
+    /// event. An older supervisor cannot decode the input's tag and an older
+    /// viewer cannot decode the event's.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7448,8 +7452,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_117() {
-        assert_eq!(PROTOCOL_VERSION, 117);
+    fn protocol_version_is_pinned_at_118() {
+        assert_eq!(PROTOCOL_VERSION, 118);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose

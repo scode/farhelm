@@ -32,6 +32,13 @@
         }
       ]
     },
+    "pending": {
+      "id": 6,
+      "kind": {
+        "can_give_up": false,
+        "t": "clear"
+      }
+    },
     "phase": "ready",
     "queued_prompts": [
       {

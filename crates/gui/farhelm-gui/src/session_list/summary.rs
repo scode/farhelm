@@ -249,9 +249,9 @@ impl Summary {
 /// recent setups name them, [`explicit_before_permissions`]), joined by ` · `. Any
 /// other launch names the program its recorded command line runs, in the monospace face. Then `, YOLO observed` when
 /// the supervisor observed a mode without checks (the agent's status line, or a direct agent's protocol evidence: a
-/// reported switch, or one lost output left unanswered, R-2G0T3), even for a launch that was YOLO already: seeing a mode
-/// and choosing it are different facts. The launch facts before it stay, so a Guarded launch that switched reads
-/// `… · Guarded …, YOLO observed`. The actions menu's header describes only the stored launch; this line is where the
+/// reported switch, or one Farhelm never received confirmation of, R-3CZP5), even for a launch that was YOLO already:
+/// seeing a mode and choosing it are different facts. The launch facts before it stay, so a Guarded launch that
+/// switched reads `… · Guarded …, YOLO observed`. The actions menu's header describes only the stored launch; this line is where the
 /// observation shows besides the shield.
 pub(crate) fn agent_line(
     id: SharedString,

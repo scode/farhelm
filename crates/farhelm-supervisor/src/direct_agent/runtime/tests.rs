@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use agent_host::protocol::{ChildExit, Stream};
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind, PermissionOutcome,
-    RESTART_SEPARATOR,
+    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind, PendingKind,
+    PermissionOutcome, RESTART_SEPARATOR,
 };
 use farhelm_proto::{AgentKind, SessionStatus};
 use tokio::sync::broadcast;
 
 use super::*;
+use crate::direct_agent::acp::tests::stop;
 use crate::direct_agent::checkpoint::tests::{fixture_options, fixture_plan, stdout};
 use crate::direct_agent::{QueuedPromptIds, initial_checkpoint, new_driver};
 use crate::hosts::agent_client::AgentConnection;
@@ -6300,7 +6301,7 @@ fn a_late_clear_reply_cannot_release_a_prompt_held_for_a_retry() {
         warnings(&history),
         [
             "The conversation was not cleared: some of the agent's output was lost before it \
-             answered; it goes on as before"
+             answered. This conversation continues."
         ]
     );
 
@@ -7444,6 +7445,109 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
     );
 }
 
+/// Why: a setting change or a `/clear` the agent never answers keeps
+/// `/clear` out (R-2G0T3), and the user can only give up on it (R-HCKBW)
+/// if the app is told, both live and when it attaches or the host is
+/// rebuilt from its checkpoint. Like the phase it is the session's state:
+/// a copy in the transcript would come back in a later snapshot as a wait
+/// that ended long ago.
+///
+/// Specified: a setting change sent while a turn runs tells viewers
+/// nothing about waiting. The step that ends the turn tells them once,
+/// after its `TurnFinished`, and the snapshot then carries the same ID, as
+/// does a core rebuilt from the checkpoint, which announces nothing more.
+/// A further step that changes nothing about it is silent. The agent's
+/// answer tells viewers that nothing is pending. Neither the transcript
+/// nor the checkpoint holds a pending change.
+#[test]
+fn an_unanswered_change_reaches_viewers_through_snapshots_and_live_changes_alone() {
+    let told = |events: &[DirectAgentOutput]| -> Vec<Option<PendingChange>> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::PendingChanged { pending } => Some(pending.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let shown = |core: &Core| match core.snapshot() {
+        DirectAgentOutput::Snapshot(snapshot) => snapshot.pending,
+        other => panic!("not a snapshot: {other:?}"),
+    };
+    // The opening offers the mode the test switches to.
+    let mut core = core();
+    core.begin(1);
+    for reply in [
+        serde_json::json!({ "jsonrpc": "2.0", "id": 0, "result": { "agentCapabilities": {} } }),
+        serde_json::json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s1",
+            "configOptions": [{ "id": "mode", "name": "Permission mode", "type": "select",
+                "currentValue": "default", "options": [
+                    { "value": "default", "name": "Default" },
+                    { "value": "auto", "name": "Auto" } ] }] } }),
+    ] {
+        stdout(&mut core, format!("{reply}\n").as_bytes(), 2);
+    }
+    assert_eq!(core.status().phase, DriverPhase::Ready, "premise");
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "go".to_string(),
+            attachments: Vec::new(),
+            recordings: Vec::new(),
+            prompt_id: "prompt-go".to_string(),
+        },
+        3,
+    )
+    .expect("prompt");
+    core.on_input(
+        DirectAgentInput::SetMode {
+            mode_id: "auto".to_string(),
+        },
+        4,
+    )
+    .expect("a mode change");
+    let request: serde_json::Value =
+        serde_json::from_slice(&core.intents.back().expect("the change went out").bytes)
+            .expect("a JSON-RPC request");
+    let id = request["id"].as_u64().expect("a numbered request");
+    assert_eq!(told(&core.take_fresh()), [], "the turn comes first");
+    assert_eq!(shown(&core), None);
+
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"stopReason\":\"end_turn\"}}\n",
+        5,
+    );
+    let waiting = Some(PendingChange {
+        id,
+        kind: PendingKind::Settings,
+    });
+    let events = core.take_fresh();
+    assert_eq!(told(&events), std::slice::from_ref(&waiting));
+    let position = |of: fn(&DirectAgentOutput) -> bool| events.iter().position(of);
+    assert!(
+        position(|event| matches!(event, DirectAgentOutput::TurnFinished { .. }))
+            < position(|event| matches!(event, DirectAgentOutput::PendingChanged { .. })),
+        "after the turn's end: {events:?}"
+    );
+    assert_eq!(shown(&core), waiting);
+    let mut said = agent_says("still here");
+    said.push(b'\n');
+    stdout(&mut core, &said, 6);
+    assert_eq!(told(&core.take_fresh()), [], "nothing changed");
+
+    let body = core.checkpoint_body();
+    assert_eq!(told(&body.runtime.transcript), []);
+    assert_eq!(told(&transcript_of(&core.snapshot())), []);
+    let mut rebuilt = from_checkpoint(body, core.offset());
+    assert_eq!(shown(&rebuilt), waiting);
+    assert_eq!(told(&rebuilt.take_fresh()), [], "the snapshot said it");
+
+    let answer = serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": {} });
+    stdout(&mut core, format!("{answer}\n").as_bytes(), 7);
+    assert_eq!(told(&core.take_fresh()), [None]);
+    assert_eq!(shown(&core), None);
+}
+
 /// Why: R-ZE9PQ, R-0STE1. An agent whose stdout closes right after its
 /// session-opening reply, with no newline after it, gave that reply only as
 /// the stream closed; read then, it made the run ready with no stream left
@@ -7611,7 +7715,7 @@ fn an_agent_that_reuses_a_waiting_request_id_loses_its_session() {
         core.on_gap(at, at + 100, 7);
         assert_eq!(core.offset(), at + 100, "{case}");
         assert_eq!(
-            core.on_input(DirectAgentInput::CancelTurn, 8),
+            core.on_input(stop(1), 8),
             Err("the agent's session was lost".to_string()),
             "{case}"
         );
@@ -8558,7 +8662,7 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
         recordings: Vec::new(),
         prompt_id: format!("prompt-{text}"),
     };
-    for input in [allow(), prompt("stale"), DirectAgentInput::CancelTurn] {
+    for input in [allow(), prompt("stale"), stop(1)] {
         let refusal = handle
             .viewer_input(earlier, input.clone())
             .expect_err("input over the earlier core is refused");

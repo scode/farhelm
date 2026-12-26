@@ -587,3 +587,18 @@ cited rule; nothing here is a current rule.
 - 2026-12-25 (R-PS4ZX): the text part that says a diff was cut (R-BGGMT) stays out of the count of parts, so that a call
   with the full 64 keeps them all and the count of parts left out names only the call's own. Source: triage outcome
   `cut-diff-shows-untouched-lines-changed.md`, plan `direct-transcript-reads-right`.
+
+## Stops that name their target
+
+- 2026-12-24 (R-HCKBW, R-2G0T3, R-3CZP5, R-A6JEC, R-650Q4, R-PS4ZX, R-S4ME6, R-BWGME): the maintainer decided that a
+  stop names what the user saw and does nothing once that is gone. A cancel used to end whichever turn was open, so
+  Ctrl+C at a turn that had just finished stopped the next queued prompt. This replaces the choice made earlier the same
+  day to accept that case (triage outcome `ctrl-c-interrupts-next-queued-turn.md`, "Accept six, fix the outdated
+  approval"). A stop can also refuse one permission request between turns, and give up on a setting change or a `/clear`
+  that the agent never answered, which nothing but Restart could end before. The maintainer accepted that a Guarded
+  `/clear` whose new conversation is still being set up can't be given up ("Accept: Restart ends it"), because nobody
+  would then read an answer that says the agent left its asking mode. Source: `efforts/direct-agent-slash-and-clear.md`,
+  plan `stop-first-then-clear`.
+- 2026-12-24 (R-ZE9PQ): the host shows what it waits for between turns, because a stop has to name it and the app could
+  not see it. A stop that meant "whatever is in the way" was rejected: it would also refuse a permission request that
+  arrived a moment ago. Source: plan `stop-first-then-clear`.

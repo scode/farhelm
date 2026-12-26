@@ -132,7 +132,7 @@ impl Refused {
                 request_id: request_id.clone(),
                 submission_id: submission_id.clone(),
             },
-            DirectAgentInput::CancelTurn
+            DirectAgentInput::Stop { .. }
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
@@ -444,7 +444,7 @@ mod tests {
 
     use farhelm_proto::FrameKind;
     use farhelm_proto::direct_agent::{
-        DirectAgentPhase, QuestionAction, QuestionAnswer, QuestionValue, StopReason,
+        DirectAgentPhase, QuestionAction, QuestionAnswer, QuestionValue, StopReason, StopTarget,
     };
     use tokio::task::JoinHandle;
 
@@ -761,7 +761,12 @@ mod tests {
                 }]
             );
         }
-        send(&harness, DirectAgentInput::CancelTurn);
+        send(
+            &harness,
+            DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: 1 },
+            },
+        );
         assert_eq!(harness.read_events(1).await, [refused(reason)]);
         assert!(!harness.task.is_finished());
     }
@@ -798,7 +803,9 @@ mod tests {
                 request_id: "p0".to_string(),
                 option_id: "o0".to_string(),
             },
-            DirectAgentInput::CancelTurn,
+            DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: 1 },
+            },
         ] {
             harness
                 .input

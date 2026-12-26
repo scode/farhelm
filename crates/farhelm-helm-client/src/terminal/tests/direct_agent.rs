@@ -9,7 +9,7 @@
 
 use super::*;
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentPhase, DirectAgentSnapshot, SessionMeta,
+    DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentPhase, DirectAgentSnapshot, SessionMeta, StopTarget,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,6 +36,7 @@ fn snapshot(reply: &str) -> DirectAgentOutput {
         pending_permissions: Vec::new(),
         pending_questions: Vec::new(),
         queued_prompts: Vec::new(),
+        pending: None,
         transcript: vec![delta(reply)],
         earlier_omitted: false,
     })
@@ -235,10 +236,17 @@ async fn a_snapshot_followed_by_silence_ends_the_catch_up_by_itself() {
         for want in expected {
             assert_eq!(next_agent(&mut events).await, want);
         }
-        handle.input(Attachment(1), vec![DirectAgentInput::CancelTurn]);
+        handle.input(
+            Attachment(1),
+            vec![DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: 1 },
+            }],
+        );
         assert_eq!(
             next_input(&mut socket.socket).await,
-            DirectAgentInput::CancelTurn
+            DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: 1 },
+            }
         );
     })
     .await
@@ -524,7 +532,9 @@ async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
             vec![
                 prompt("one"),
                 DirectAgentInput::RetractQueued { id: 2 },
-                DirectAgentInput::CancelTurn,
+                DirectAgentInput::Stop {
+                    target: StopTarget::Turn { turn: 1 },
+                },
             ],
         );
         // Requests are handled in order, so the closing marker shows whether the stale group was written.
@@ -542,7 +552,9 @@ async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
             [
                 prompt("one"),
                 DirectAgentInput::RetractQueued { id: 2 },
-                DirectAgentInput::CancelTurn
+                DirectAgentInput::Stop {
+                    target: StopTarget::Turn { turn: 1 },
+                }
             ]
         );
     })

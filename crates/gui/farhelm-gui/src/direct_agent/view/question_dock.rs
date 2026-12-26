@@ -1133,10 +1133,7 @@ impl DirectAgentView {
         )
         .busy(!self.is_live())
         .on_click(move |_, _, cx| {
-            let _ = view.update(cx, |view, cx| {
-                view.cancel_turn();
-                cx.notify();
-            });
+            let _ = view.update(cx, |view, cx| view.stop_turn_shown(cx));
         });
         let view = cx.weak_entity();
         let toggle = if dock.open {

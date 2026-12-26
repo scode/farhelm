@@ -148,7 +148,7 @@ struct DirectInputShape {
 #[serde(rename_all = "snake_case")]
 enum DirectInputTag {
     SendPrompt,
-    CancelTurn,
+    Stop,
     RespondPermission,
     RespondQuestion,
     SetConfigOption,
@@ -159,12 +159,13 @@ enum DirectInputTag {
 
 /// Whether one direct-agent input frame is evidence that the user is attending to its session.
 ///
-/// Sending a prompt, retracting a queued prompt, answering a permission request, responding to a question, cancelling a
-/// turn and clearing the conversation count: each is the user acting on the agent from the direct surface, the way
-/// typing is in a terminal, and answering a permission request or a question is exactly the "user answered it" a blocked
-/// mark waits for. Declining or dismissing a question counts as much as submitting answers: the user dealt with it, and
-/// the helm doesn't read which it was. Changing a configuration option or mode does not count: R-KAMR0 and R-8XZ82 name
-/// only those six direct-agent inputs, and a mode or model change answers nothing the agent is waiting for.
+/// Sending a prompt, retracting a queued prompt, answering a permission request, responding to a question, stopping
+/// what the surface shows and clearing the conversation count: each is the user acting on the agent from the direct
+/// surface, the way typing is in a terminal, and answering a permission request or a question is exactly the "user
+/// answered it" a blocked mark waits for. Declining or dismissing a question counts as much as submitting answers: the
+/// user dealt with it, and the helm doesn't read which it was. Changing a configuration option or mode does not count:
+/// R-KAMR0 and R-8XZ82 name only those six direct-agent inputs, and a mode or model change answers nothing the agent is
+/// waiting for.
 fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
     // Serde reads a one-field struct from a one-element array too, so `["send_prompt"]` would decode here. The
     // supervisor refuses anything but an object (R-W3HK1, R-77XBE), so such a frame is not input the user sent the
@@ -184,7 +185,7 @@ fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
         | DirectInputTag::RetractQueued
         | DirectInputTag::RespondPermission
         | DirectInputTag::RespondQuestion
-        | DirectInputTag::CancelTurn
+        | DirectInputTag::Stop
         | DirectInputTag::NewConversation => true,
         DirectInputTag::SetConfigOption | DirectInputTag::SetMode => false,
     }
@@ -589,7 +590,7 @@ mod tests {
             state,
             &key,
             StreamKind::DirectAgent,
-            br#"{"t":"cancel_turn"}"#,
+            br#"{"t":"stop","target":{"t":"turn","turn":1}}"#,
         );
         assert_eq!(generation(), before + 2);
         assert_eq!(state.manager.events().revision(), revision);
@@ -679,7 +680,7 @@ mod tests {
     /// a counted tag and a frame that is not JSON do not.
     #[farhelm_testtrace::test]
     fn only_acting_on_the_agent_counts_as_direct_attention() {
-        use farhelm_proto::direct_agent::{DirectAgentInput, QuestionAction};
+        use farhelm_proto::direct_agent::{DirectAgentInput, QuestionAction, StopTarget};
         let respond = |action| DirectAgentInput::RespondQuestion {
             request_id: "q".into(),
             submission_id: "s".into(),
@@ -702,7 +703,9 @@ mod tests {
             respond(QuestionAction::Decline),
             respond(QuestionAction::Cancel),
             DirectAgentInput::RetractQueued { id: 7 },
-            DirectAgentInput::CancelTurn,
+            DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: 1 },
+            },
             DirectAgentInput::NewConversation,
         ] {
             assert!(
@@ -740,11 +743,11 @@ mod tests {
     /// added. Specified: one sample of every variant decodes as `DirectInputShape` with its tag.
     #[farhelm_testtrace::test]
     fn every_direct_agent_input_variant_has_a_known_tag() {
-        use farhelm_proto::direct_agent::{DirectAgentInput, QuestionAction};
+        use farhelm_proto::direct_agent::{DirectAgentInput, QuestionAction, StopTarget};
         fn tag(input: &DirectAgentInput) -> DirectInputTag {
             match input {
                 DirectAgentInput::SendPrompt { .. } => DirectInputTag::SendPrompt,
-                DirectAgentInput::CancelTurn => DirectInputTag::CancelTurn,
+                DirectAgentInput::Stop { .. } => DirectInputTag::Stop,
                 DirectAgentInput::RespondPermission { .. } => DirectInputTag::RespondPermission,
                 DirectAgentInput::RespondQuestion { .. } => DirectInputTag::RespondQuestion,
                 DirectAgentInput::SetConfigOption { .. } => DirectInputTag::SetConfigOption,
@@ -760,7 +763,9 @@ mod tests {
                 recordings: Vec::new(),
                 prompt_id: "prompt-1".to_string(),
             },
-            DirectAgentInput::CancelTurn,
+            DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: 1 },
+            },
             DirectAgentInput::RespondPermission {
                 request_id: "r".into(),
                 option_id: "o".into(),

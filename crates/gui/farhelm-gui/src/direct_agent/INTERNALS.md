@@ -11,9 +11,10 @@ links are found and followed.
 
 - R-DBDAA: Beyond R-ATSYP, once past the guard and active dictation (R-Y35VV), fresh-press Escape in an empty editor
   retracts only the newest shown host-queued prompt, restoring it on confirmation (stale press or one aimed at a prompt
-  still on its way to the queue is a no-op); Ctrl+C clears draft text first; else either cancels an
-  active/in-flight/ready-relayed turn once or arms one startup-gap interrupt (detail). While a form waits (R-YC4WY),
-  Escape can only retract, and neither key interrupts.
+  still on its way to the queue is a no-op); Ctrl+C clears draft text first; else either stops what the frame on screen
+  showed, by name: the turn of a prompt on its way to the agent (the user's own, or one the supervisor echoed), or else
+  the open turn. Only a stop for a prompt echoed while the agent starts, or for one without an ID, waits for that turn's
+  start (detail). While a form waits (R-YC4WY), Escape can only retract, and neither key stops the turn.
 
 **The transcript**
 
@@ -132,8 +133,8 @@ links are found and followed.
 
 ### R-DBDAA: What Escape and Ctrl+C take back
 
-While voice dictation is active (opening or listening), Escape cancels it before the editor can retract a prompt or
-interrupt a turn (R-Y35VV, R-X7RG1).
+While voice dictation is active (opening or listening), Escape cancels it before the editor can retract a prompt or stop
+a turn (R-Y35VV, R-X7RG1).
 
 The editor's keys keep their usual guards and menu priority (R-REG31, R-51AQN). The held prompts Escape reads are the
 snapshot's `queued_prompts`, replaced whole by each live queue update, which the supervisor sends for every change to
@@ -144,12 +145,12 @@ supervisor sends apart from its queue, can make the view read that queue as empt
 Escape in an empty editor (no text, no chips and no upload under way) asks the supervisor to retract the newest held
 prompt the frame on screen showed, by its id, and only while it is still the newest shown. A press whose prompt has
 since gone, or whose newest prompt shown is one still on its way to the host's queue (which has no queue id yet), does
-nothing and is never reinterpreted as an interrupt. Chips or an upload under way without text block only the retraction,
-which would otherwise come back beside them as text alone: with nothing queued shown, Escape still interrupts. Ctrl+C
-never retracts. Each retraction, draft clear or interrupt needs a fresh press; ordinary copying, menu handling and
-typing are unchanged. An editor with no text keeps every Escape it acts on, a stale press, one whose take-back chips or
-an upload hold back and a held repeat included, but an idle one, with nothing queued shown or waiting and no interrupt
-to send or arm, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJM9P).
+nothing and is never reinterpreted as a stop. Chips or an upload under way without text block only the retraction, which
+would otherwise come back beside them as text alone: with nothing queued shown, Escape still stops the turn. Ctrl+C
+never retracts. Each retraction, draft clear or stop needs a fresh press; ordinary copying, menu handling and typing are
+unchanged. An editor with no text keeps every Escape it acts on, a stale press, one whose take-back chips or an upload
+hold back and a held repeat included, but an idle one, with nothing queued shown or waiting and nothing to stop, goes on
+to close a tooltip or put focus help away (R-X7RG1, R-MJM9P).
 
 One retraction waits at a time, and presses while it waits send nothing more. The queue update that names its id as
 retracted confirms it, and the next draw puts the prompt's text and attachments back in the editor, a `/command` kept a
@@ -168,35 +169,48 @@ twice; a closed run names it as dropped. A `/clear` from another viewer during t
 transcript cannot show a prompt sent before it, so a prompt that went out before that clear reads as never sent and
 comes back into the editor under the unconfirmed note: an accepted gap.
 
-A turn can be running before the viewer hears of its start. There can even be a gap between seeing the previous turn
-finish and seeing its replacement start. A live send or ready-phase relay spans that gap. A known turn needs no further
-ready signal. A closed, inert, retired or catching-up surface cannot send.
+Escape, Ctrl+C and Stop turn go by the frame on screen (R-TS3VJ), and each stop names what that frame showed, so that
+one that arrives late ends nothing newer (R-HCKBW). What a frame showed counts for its own connection only, since turn
+numbers and queue ids can start again, and is forgotten whenever the conversation is covered, inert, out of view or cut
+off from its stream. A press before the next frame is on screen does nothing. A closed, inert, retired or catching-up
+surface cannot send.
+
+A turn can be running before the viewer hears of its start. A prompt on its way to the agent, the user's own or one the
+supervisor echoed while the agent is ready, is therefore stopped first, by the prompt's ID and at once, since input on
+one attachment stays in order. An echoed prompt without an ID (R-QEZRK) can't be named, so a press waits for its turn's
+start as during startup (below). One of the user's own that is bound for the queue comes after an echoed one or an
+earlier one that went straight to the agent, whose turn it will wait behind. If the supervisor has queued the prompt,
+Escape's stop does nothing, since the next press takes it back, while Ctrl+C's ends the older turn that the frame
+showed, if it is still open. With no such prompt, or on a second press for the same one with a turn shown, the stop
+names the turn shown. Stop turn names the turn that its line was drawn for, and a click that began over an earlier frame
+does nothing.
 
 A live prompt during startup may be history, the launch prompt or one the supervisor just released from a hold. Only the
-next event can establish that the prompt went to the agent (R-6A50T). With no immediate case, a press then waits only
-for that evidence. Repeated presses in the same gap still send at most one interrupt. Another prompt, a warning, a
-refusal or a phase change consumes it without sending. Snapshot history never qualifies. A replacement snapshot, a
-failure or loss of the attachment drops the pending press, even if the surface later shows a turn. So does a turn start
-on an agent that takes prompts mid-turn while the supervisor holds prompts or one of the user's is on its way: the agent
-usually gets the held prompts in the step that started the turn, and the prompt on its way before the interrupt, so the
-interrupt would usually stop one of those instead of the turn it was aimed at, which is over by then anyway. Not always:
-a prompt on its way that the supervisor refuses supersedes nothing, and held prompts wait behind a permission request
-the startup turn raised. The press is dropped then too, so it errs toward interrupting nothing. The ordinary rules for
-sending prompts and settling held prompts do not change (R-A70GF).
+next event can establish that the prompt went to the agent (R-6A50T), and a launch's prompt has no ID to name. A press
+then waits only for that evidence, and the stop goes out by the number of the turn that started. Repeated presses in the
+same gap still send at most one stop. Another prompt, a warning, a refusal or a phase change consumes it without
+sending. Snapshot history never qualifies. A replacement snapshot, a failure or loss of the attachment drops the pending
+press, even if the surface later shows a turn. A prompt the user queued may have taken the turn over by the time the
+stop arrives, which then does nothing. The ordinary rules for sending prompts and settling held prompts do not change
+(R-A70GF).
 
-Interrupt acts on whatever turn the supervisor has open when it handles the request, and does nothing with none open
-(R-HCKBW). A prompt can still show as sending after a dropped refusal (R-A70GF), or another turn can already have taken
-over. Should the refusal of a prompt on its way to the host's queue have been dropped (R-A70GF's accepted gap), that
-prompt is still the newest waiting, so Escape does nothing until the supervisor echoes or queues a later prompt or a
-reattach settles it; Ctrl+C still interrupts. The request still counts as user input (R-KAMR0, R-8XZ82). There is no
-retry on a later event or attachment.
+A prompt can still show as sending after a dropped refusal (R-A70GF). A stop that names it then does nothing, and the
+next press goes to the turn shown. Should the refusal of a prompt on its way to the host's queue have been dropped
+(R-A70GF's accepted gap), that prompt is still the newest waiting, so Escape does nothing until the supervisor echoes or
+queues a later prompt or a reattach settles it; Ctrl+C still stops the turn. The request still counts as user input
+(R-KAMR0, R-8XZ82). There is no retry on a later event or attachment.
 
-While a form waits (R-YC4WY), neither key sends or arms an interrupt, whether the form is open or put away, and even if
-a permission request waits as well. An interrupt would withdraw the question, which nobody means by a reflex. Escape
-puts an open form away first. In an empty editor it then retracts a held prompt as above, and with none it is an idle
-press. Ctrl+C clears the draft's text and nothing else. The Stop turn button beside the form's line interrupts at once.
+While a form waits (R-YC4WY), neither key sends or arms a stop, whether the form is open or put away, and even if a
+permission request waits as well. A stop would withdraw the question, which nobody means by a reflex. Escape puts an
+open form away first. In an empty editor it then retracts a held prompt as above, and with none it is an idle press.
+Ctrl+C clears the draft's text and nothing else. The Stop turn button beside the form's line stops it at once.
 
-enforced_by: test:tests/questions.rs::escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form,
+enforced_by: test:tests/questions.rs::stop_turn_leaves_alone_a_turn_that_came_under_the_press,
+test:tests.rs::a_key_aimed_at_a_turn_that_just_ended_leaves_the_next_one_alone,
+test:tests.rs::a_stop_right_after_a_send_names_the_prompt_and_then_the_turn,
+test:tests.rs::ctrl_c_after_two_sends_stops_the_one_the_agent_got,
+test:tests.rs::escape_forgets_what_it_was_shown_when_the_conversation_is_covered,
+test:tests/questions.rs::escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form,
 test:tests.rs::escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn,
 test:tests.rs::escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt,
 test:tests.rs::escape_takes_back_only_the_newest_prompt_on_screen,

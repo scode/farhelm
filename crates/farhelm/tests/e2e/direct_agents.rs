@@ -42,7 +42,7 @@ use farhelm_helm::CreateExtras;
 use farhelm_proto::direct_agent::{
     DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, PromptRecording,
     QuestionAction, QuestionAnswer, QuestionFieldKind, QuestionOutcome, QuestionRequest,
-    QuestionValue, QueuedPrompt, StopReason, ToolKind, ToolOutcome,
+    QuestionValue, QueuedPrompt, StopReason, StopTarget, ToolKind, ToolOutcome,
 };
 use farhelm_proto::{
     AgentKind, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer,
@@ -1344,7 +1344,14 @@ async fn cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried() {
     assert_eq!(fake.calls("session/cancel"), 0, "{}", fake.received());
 
     let before = viewer.on(2).len();
-    viewer.input(2, &DirectAgentInput::CancelTurn).await;
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: 2 },
+            },
+        )
+        .await;
     viewer
         .until("the second turn's end", |viewer| {
             viewer.on(2)[before..]
@@ -2377,7 +2384,14 @@ async fn stopping_a_turn_withdraws_its_form() {
     viewer.attach(&session.id, 2).await;
     let form = viewer.forms_at_attach(2).remove(0);
 
-    viewer.input(2, &DirectAgentInput::CancelTurn).await;
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: 1 },
+            },
+        )
+        .await;
     viewer
         .until("the stopped turn's end", |viewer| {
             viewer.on(2).iter().any(|event| {

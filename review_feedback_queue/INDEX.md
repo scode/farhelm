@@ -34,10 +34,6 @@ consequences.
   Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
   `direct_agent/tests.rs:9441` enshrines that omission.
 
-- [`ctrl-c-interrupts-next-queued-turn.md`](ctrl-c-interrupts-next-queued-turn.md) — `DirectAgentView::interrupt`
-  (`direct_agent/view.rs:4084`) cancels whichever turn is live, so Ctrl+C aimed at a turn that just ended stops the
-  queued prompt that replaced it (`R-HCKBW` describes this without accepting it).
-
 - [`set-aside-draft-lost-on-session-switch.md`](set-aside-draft-lost-on-session-switch.md) — `HistoryExit::apply`
   (`direct_agent/view.rs:1955`) keeps a set-aside draft only in the view's `cleared`, and `parks_on_switch` (`:2555`)
   ignores that, so opening another session and coming back loses it.
@@ -318,11 +314,6 @@ consequences.
   SSH, with no warning.
 
 ## High priority: material UX degradation
-
-- [`trailing-escape-frame-reuse-across-reconnect-and-overlays.md`](trailing-escape-frame-reuse-across-reconnect-and-overlays.md)
-  — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
-  retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
-  (borderline `high`/`other`; the tab-switch and park half is fixed).
 
 - [`trailing-reopened-runtime-lost-prompt-unwarned.md`](trailing-reopened-runtime-lost-prompt-unwarned.md) — A runtime
   reopened after a failed Delete or Restart never compares the closed run's queue with the checkpoint it adopts

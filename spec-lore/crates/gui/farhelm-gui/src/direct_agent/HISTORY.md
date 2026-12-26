@@ -699,5 +699,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-7Q1B1): the announcement of a new failure in the upload strip was credited to the strip's status role,
   which announces nothing. Each failure line now announces itself. Source: the triage outcome
   `danger-banner-and-alerts-not-announced.md` and the `screen-readers-hear-changes` plan.
+- 2026-12-24 (R-DBDAA): Escape, Ctrl+C and Stop turn stop only what the frame on screen showed, and the host is told
+  what that was (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW). A stop pressed while a launch's
+  first prompt starts used to be dropped when a queued prompt was about to take that turn over, since it would have
+  ended the queued one. It now goes out by the number of its own turn, which makes that check needless. The maintainer
+  also decided that what Escape would act on is tied to the current connection and forgotten when the view goes inert or
+  loses its connection ("Go with the council's opinion."). Source: triage outcomes
+  `ctrl-c-interrupts-next-queued-turn.md` and `trailing-escape-frame-reuse-across-reconnect-and-overlays.md`, plan
+  `stop-first-then-clear`.
 
 retired: R-89Q4W
