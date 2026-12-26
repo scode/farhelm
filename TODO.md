@@ -95,12 +95,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `returned-prompt-count-first`. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan:
   `plans/queue/keep-typed-messages.md`.
 
-- **Keep the active typing line smoothly in view as an agent-form answer box wraps.** Whenever a growing answer box in
-  `direct_agent/view/question_dock.rs` grows from soft wrapping, `Shift+Enter`, or the revealed hidden-character copy
-  wrapping above the box, scroll smoothly just far enough to keep the typing cursor visible without fighting manual
-  scrolling. Check whether growing text boxes in other scrolling dialogs (such as New session) can share the same
-  helper. From plan `approvals-show-hidden-text`. Plan: `plans/queue/question-box-scroll-cursor.md`.
-
 - **Keep a fixed permanent-loss warning visible in bulk Delete for connected sandbox or container sessions.** Above the
   scrolling session list in bulk Delete (`session_list/bulk.rs`), always show a fixed warning summary whenever any
   marked connected sandbox or container session is included—stating that its checkout skips Trash and deleting the last

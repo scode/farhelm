@@ -4,7 +4,8 @@
 //! it on the same rule, between the body and the answers in Tab's order, scroll through it, and scroll on Page Up, Page
 //! Down, Home and End from an answer inside them (and from nowhere else), which keeps its other keys; notices without
 //! the opt-in take no keys. Every body scrolls on those keys from a control inside it (and from nowhere else), while a
-//! button keeps its arrows and Space and a text field the keys it uses. The notices sit above the answers' row unless
+//! button keeps its arrows and Space and a text field the keys it uses. A growing field brings its typing line into
+//! view on edits and leaves manual scrolling alone between edits. The notices sit above the answers' row unless
 //! asked to sit under it, and a footer of notices alone draws no empty answers row. And the frame's size caps against
 //! the window's content area, as pure arithmetic since no test window reports client decorations.
 
@@ -17,6 +18,7 @@ use gpui::{
 };
 
 use crate::components::dialog::frame_limits;
+use crate::components::text_input::GROWING_MAX_ROWS;
 use crate::components::{Button, DialogFrame, HoverHelp, Role, TextInput, TextInputState, Tier};
 use crate::test_support::{
     bounds, check, click, focused_id, keys, linux_content_area, open, redraw,
@@ -755,6 +757,199 @@ fn a_text_field_in_a_dialog_body_keeps_the_keys_it_uses(cx: &mut TestAppContext)
     let shown = first_line(cx);
     keys(cx, "pagedown");
     assert_eq!(first_line(cx), shown, "the box kept its Page Down");
+}
+
+// ---- Editing in a scrolling body ------------------------------------------------------------------------------------
+
+/// Tab brings the one-row box up from below the fold, leaving its bottom against the body's lower edge. The empty
+/// space after it gives the body room to scroll too far, even after the field itself stops growing.
+fn open_growing_field(cx: &mut TestAppContext) -> (&mut VisualTestContext, TextInputState) {
+    let kept: Rc<RefCell<Option<TextInputState>>> = Rc::default();
+    let drawn = kept.clone();
+    let cx = open(cx, move |window, cx| {
+        let field = drawn
+            .borrow_mut()
+            .get_or_insert_with(|| TextInputState::new_growing(1, window, cx))
+            .clone();
+        let body = div()
+            .child(lines(20, "Body line"))
+            .child(TextInput::new(
+                "draft",
+                &field,
+                "Initial prompt",
+                HoverHelp::tooltip("Prompt"),
+            ))
+            .child(div().h(px(600.)));
+        let close = Button::new("close", "Close", HoverHelp::tooltip("Close"), Role::Button);
+        DialogFrame::new("form", "New session", body, vec![close]).into_any_element()
+    });
+    cx.simulate_resize(size(px(720.), px(260.)));
+    crate::test_support::settle(cx);
+    let Some(field) = kept.borrow().clone() else {
+        panic!("the field was never drawn")
+    };
+    let body = bounds(cx, "form-body");
+    assert!(draft_bounds(cx, &field).top() > body.bottom());
+    keys(cx, "tab");
+    assert!(cx.update(|window, cx| field.focus_handle(cx).is_focused(window)));
+    let draft = draft_bounds(cx, &field);
+    assert!(draft.top() >= body.top() && draft.bottom() <= body.bottom());
+    (cx, field)
+}
+
+/// TextInput registers its wrapper with the focus coordinator. Its element id isn't a debug selector.
+fn draft_bounds(cx: &mut VisualTestContext, field: &TextInputState) -> gpui::Bounds<gpui::Pixels> {
+    match cx.update(|window, cx| crate::focus::control_bounds(&field.focus_handle(cx), window, cx))
+    {
+        Some(bounds) => bounds,
+        None => panic!("the dialog didn't draw the prompt"),
+    }
+}
+
+/// Paste short lines through the Edit menu so the test gets one edit and an unambiguous number of displayed rows.
+fn paste_rows(cx: &mut VisualTestContext, field: &TextInputState, row: &str) {
+    assert!(cx.update(|window, cx| field.focus_handle(cx).is_focused(window)));
+    let text = [row; GROWING_MAX_ROWS].join("\n");
+    cx.update(|window, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+        window.dispatch_action(crate::components::EditCommand::Paste.action(), cx);
+    });
+    crate::test_support::settle(cx);
+    let text = text.replace('\u{200b}', "<U+200B>");
+    assert_eq!(cx.update(|_, cx| field.text(cx)).as_ref(), text);
+    assert_eq!(
+        cx.update(|_, cx| field.selected_range(cx)),
+        text.len()..text.len()
+    );
+}
+
+/// A long prompt can be taller than the body. Revealing the whole box would strand the caret below the answers.
+/// A wrap, a line break and a paste that the owner respells each leave the last row just inside the body.
+/// Past the row cap, further typing scrolls inside the field and the dialog stays put.
+#[test]
+fn a_growing_dialog_field_reveals_the_typing_line_until_it_scrolls_internally() {
+    use crate::theme::metrics::GROWING_LINE_HEIGHT;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (cx, field) = open_growing_field(cx);
+        let body = bounds(cx, "form-body");
+        let one = draft_bounds(cx, &field);
+        // Kit pads the field equally above and below. Measure that inset here so the check doesn't use the same
+        // caret lookup as the reveal. Allow for rounding the field and its position to device pixels.
+        let inset = (one.size.height - GROWING_LINE_HEIGHT) / 2.;
+        let last_row = |cx: &mut VisualTestContext| {
+            let draft = draft_bounds(cx, &field);
+            let gap = body.bottom() - (draft.bottom() - inset);
+            assert!(
+                (gap - crate::focus::REVEAL_MARGIN).abs() <= px(2.),
+                "gap {gap:?}, {draft:?} in {body:?}"
+            );
+            assert!(cx.update(|window, cx| field.focus_handle(cx).is_focused(window)));
+            draft
+        };
+        let text = "a few more words ".repeat(12);
+        cx.simulate_input(&text);
+        crate::test_support::settle(cx);
+        assert_eq!(cx.update(|_, cx| field.text(cx)).as_ref(), text);
+        let wrapped = last_row(cx);
+        assert!(wrapped.size.height > one.size.height && wrapped.top() < one.top());
+        keys(cx, "shift-enter");
+        assert_eq!(cx.update(|_, cx| field.caret_line(cx)), (1, 2));
+        let next = last_row(cx);
+        assert!((wrapped.top() - next.top() - GROWING_LINE_HEIGHT).abs() <= px(2.));
+
+        crate::test_support::select_all_text(cx);
+        // New session spells out hidden characters before the next frame. That replacement must preserve the
+        // reveal requested by the paste even though a standalone set_text would cancel it.
+        use gpui::AppContext as _;
+        let _owner = cx.update(|window, cx| {
+            cx.new(|cx| {
+                let draft = field.clone();
+                field.subscribe(
+                    window,
+                    cx,
+                    move |_: &mut gpui::Subscription, event, window, cx| {
+                        if event == crate::components::TextInputEvent::Changed {
+                            draft.respell_text(
+                                |text| crate::components::respelled(text, true),
+                                window,
+                                cx,
+                            );
+                        }
+                    },
+                )
+            })
+        });
+        paste_rows(cx, &field, "row\u{200b}");
+        let capped = last_row(cx);
+        assert!(capped.top() < body.top() && capped.top() < next.top());
+        keys(cx, "shift-enter a shift-enter b");
+        assert_eq!(
+            cx.update(|_, cx| field.caret_line(cx)),
+            (GROWING_MAX_ROWS + 1, GROWING_MAX_ROWS + 2)
+        );
+        assert_eq!(draft_bounds(cx, &field), capped, "the dialog overscrolled");
+    });
+}
+
+/// Scrolling away from the insertion point lets the user read earlier lines. Neither redraws, caret moves nor a
+/// replacement from the dialog owner should undo that scroll. The next edit should reveal even the first line of
+/// a box that extends past both ends of the viewport.
+#[test]
+fn a_dialog_keeps_the_users_scroll_until_the_next_edit() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (cx, field) = open_growing_field(cx);
+        paste_rows(cx, &field, "row");
+        let body = bounds(cx, "form-body");
+        let before = draft_bounds(cx, &field);
+        // Wheel over the body's padding, outside the editor's own scroll handler.
+        let position = point(body.left() + px(4.), body.center().y);
+        assert!(body.contains(&position) && !before.contains(&position));
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(30.))),
+            modifiers: Modifiers::none(),
+            ..Default::default()
+        });
+        crate::test_support::settle(cx);
+        let manual = draft_bounds(cx, &field);
+        let row = crate::theme::metrics::GROWING_LINE_HEIGHT;
+        assert!(
+            manual.top() > before.top()
+                && manual.top() + row < body.top()
+                && manual.bottom() - row > body.bottom(),
+            "{manual:?} in {body:?}"
+        );
+        crate::test_support::advance(cx, std::time::Duration::from_secs(1));
+        redraw(cx);
+        assert_eq!(draft_bounds(cx, &field), manual);
+        let end = cx.update(|_, cx| field.selected_range(cx).end);
+        keys(cx, "left");
+        assert_eq!(cx.update(|_, cx| field.selected_range(cx).end), end - 1);
+        assert_eq!(draft_bounds(cx, &field), manual);
+        let at = point(manual.center().x, body.bottom() - px(2.));
+        assert!(body.contains(&at) && manual.contains(&at));
+        cx.simulate_click(at, Modifiers::none());
+        crate::test_support::settle(cx);
+        assert!(
+            cx.update(|_, cx| field.caret_line(cx).0) < GROWING_MAX_ROWS - 1,
+            "the click moved the caret"
+        );
+        assert_eq!(draft_bounds(cx, &field), manual);
+        assert!(cx.update(|window, cx| field.focus_handle(cx).is_focused(window)));
+        // Kit puts the caret at the start on set_text. Keep the same row count so layout alone can't account
+        // for a change in what the dialog shows.
+        cx.update(|window, cx| field.set_text(["new"; GROWING_MAX_ROWS].join("\n"), window, cx));
+        redraw(cx);
+        assert_eq!(cx.update(|_, cx| field.selected_range(cx)), 0..0);
+        assert_eq!(draft_bounds(cx, &field), manual);
+        keys(cx, "x");
+        assert!(cx.update(|_, cx| field.text(cx).starts_with("xnew")));
+        let edited = draft_bounds(cx, &field);
+        assert!(
+            edited.top() > manual.top() && (edited.top() - body.top()).abs() < row,
+            "{edited:?} in {body:?}"
+        );
+    });
 }
 
 // ---- The content area -----------------------------------------------------------------------------------------------
