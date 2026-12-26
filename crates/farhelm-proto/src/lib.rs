@@ -289,13 +289,14 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// two are always the same build.
 ///
 /// Two standing decisions shape what this protocol carries. There is no
-/// supervisor-to-helm push channel except [`ControlMsg::AgentRequest`]
+/// supervisor-to-helm push channel except for the messages R-V4HZN lists
+/// (`crates/SHARED/agent-relay.md`), such as [`ControlMsg::AgentRequest`]
 /// (an agent inside a session has no route back to the helm's machine) and
-/// [`ControlMsg::TcpTunnelAccepted`] (only the helm can select the destination
-/// of a socket accepted on the host). The helm learns session and terminal
-/// state by drain and post-write wake. And
-/// remembered launcher defaults never travel here: the helm resolves them
-/// into a concrete launch bundle before it sends a create.
+/// [`ControlMsg::TcpTunnelAccepted`] (only the helm can select the
+/// destination of a socket accepted on the host). The helm learns session and
+/// terminal state by drain and post-write wake. And remembered launcher
+/// defaults never travel here: the helm resolves them into a concrete launch
+/// bundle before it sends a create.
 ///
 /// `protocol_version_is_pinned_at_117` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
@@ -2923,8 +2924,9 @@ impl AgentVerb {
             // often blocked on its own change still waiting for an approval
             // card, which holds that fence for minutes, and notify is how it
             // says so. A retry after a lost answer is safe to repeat: the
-            // session is already marked, and the repeated alert keeps the held
-            // one's earlier due time (R-30P76). Being non-mutating also lets
+            // session is already marked, and at worst the alert goes out
+            // twice. While the first one is still held, the repeat only keeps
+            // its earlier due time (R-30P76). Being non-mutating also lets
             // the helm cancel the answer when its connection is withdrawn, so
             // the helm runs the mark and what follows from it on a task of its
             // own (R-S6GA7).

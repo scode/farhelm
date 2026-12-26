@@ -1315,10 +1315,6 @@ consequences.
   `crates/farhelm-proto/src/launch` dependency, and `SHARED/running-sessions.md` omits the module as participant (and
   `service/core/CONTRACT.md` keeps a stale summary and `INTERNALS.md` allowance count).
 
-- [`trailing-r-mt5qx-dropped-template-name-bounds.md`](trailing-r-mt5qx-dropped-template-name-bounds.md) — Spec text:
-  tightening `R-MT5QX` (`crates/SHARED/agent-relay.md:96`) in `#5463` dropped template-name doorway validation bounds
-  without moving them to `## Rules`.
-
 - [`trailing-r-yrx91-dropped-github-token-4096-bound.md`](trailing-r-yrx91-dropped-github-token-4096-bound.md) — Spec
   text: tightening `R-YRX91` (`crates/farhelm-proto/CONTRACT.md:205`) in `#5463` dropped the 4096-byte `github_token`
   wire-content bound without moving it to `## Rules`.
@@ -1748,10 +1744,6 @@ consequences.
   `a_click_right_after_output_changed_the_path_is_judged_on_the_new_text` (`terminal/files/tests.rs:1373`) lets GPUI
   draw before the click, so the guards it names (`R-M5XPE`) never decide.
 
-- [`open-url-lost-answer-says-retry-free.md`](open-url-lost-answer-says-retry-free.md) —
-  `connection_lost_after_queueing` (`agent_relay.rs:528`) answers a lost open-url as `Unavailable`, which means a retry
-  is free, so an approved link can open twice; `R-8K281` and `R-66SF7` do not cover a verb that acts.
-
 - [`tailscale-mode-skips-match-host-blocks.md`](tailscale-mode-skips-match-host-blocks.md) —
   `TailscaleSshAccess::options` passes `-o HostName=` with the Tailscale IP (`ssh/tailscale.rs:153`), so `Match host`
   blocks and `%h` in the user's SSH config no longer see the host's name and their login, key or port is ignored.
@@ -1793,10 +1785,6 @@ consequences.
   (`sessions.rs:4089`) returns on success, so a Stop that finishes after 20 seconds loses its notice about tabs it could
   not close; it is neither shown nor logged (`R-PHXYW`).
 
-- [`keyed-retry-rule-promises-too-much.md`](keyed-retry-rule-promises-too-much.md) — Spec text: `R-58387` says current
-  settings can't refuse a keyed retry (true only for managed checkouts; see `R-WS66A`) and that a replacement's identity
-  names its source, which no code does.
-
 - [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) —
   `farhelm helm checkout-config` names its settings differently from the app and does not say that checkouts are refused
   while no folder is set.
@@ -1828,10 +1816,6 @@ consequences.
 - [`agent-open-url-request-unbounded.md`](agent-open-url-request-unbounded.md) — `validate_agent_verb`
   (`service/handlers.rs:3921`) does not bound `OpenUrl`, and `HelmLink::upcall` never checks the frame size, so a
   request near 8 MiB drops the whole host connection.
-
-- [`upward-message-rule-omits-tunnels.md`](upward-message-rule-omits-tunnels.md) — Spec text: `R-V4HZN`
-  (`SHARED/agent-relay.md:145`) allows only agent requests and the change hint unprompted, contradicting `R-37Z8X`'s
-  `TcpTunnelAccepted`; `farhelm-proto/src/lib.rs:291` omits `SessionsChanged`.
 
 - [`agent-create-recipe-refusal-names-no-flag.md`](agent-create-recipe-refusal-names-no-flag.md) — `flag_for`
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
