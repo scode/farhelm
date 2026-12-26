@@ -1162,10 +1162,6 @@ consequences.
   prompt file or piped input is empty is accepted without a remark, so the caller reports that work has started in a
   session that never got its instructions.
 
-- [`agent-template-saved-with-unoffered-choices.md`](agent-template-saved-with-unoffered-choices.md) — An agent's
-  template write keeps or accepts a model, permission, effort or prompt that the chosen agent type does not offer; the
-  user approves it, it is saved, and every later use is refused.
-
 - [`this-machine-misleads-remote-agents.md`](this-machine-misleads-remote-agents.md) — Agents on every host see the
   desktop's computer listed as "this machine", so one asked on a remote host to start something "on this machine" can
   aim at the wrong computer, and the card repeats the same words.
@@ -3028,9 +3024,6 @@ consequences.
 - [`duplicate-cannot-keep-template-edits.md`](duplicate-cannot-keep-template-edits.md) — A user who edits a template and
   then presses Duplicate cannot keep the edits as a second template: Save overwrites the original and Discard drops the
   edits.
-
-- [`template-saves-relative-folder.md`](template-saves-relative-folder.md) — Agent template commands accept a relative
-  folder that prevents the session from starting.
 
 - [`template-choice-switch-loses-values.md`](template-choice-switch-loses-values.md) — Clicking another "Runs on" or
   Approvals choice in the template editor and then clicking back silently loses the host, recipe or typed permission

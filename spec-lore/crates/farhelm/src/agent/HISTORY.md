@@ -9,6 +9,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   form, the maintainer answered: "Yes, refuse it from them too". The refusal names the flags, so the agent can repeat
   the edit at once. Source: the triage outcome `template-resume-edit-keeps-yolo-answer.md` and the
   `approval-cards-tell-everything` plan.
+- 2026-12-26 (R-ZZXEG, R-9FN1W, R-2C6C4): the maintainer approved the `template-validation-and-stacking` plan's
+  exception for template writes that fail the save checks. An agent taught by an earlier release could give
+  `--permissions` to a YOLO-only agent or pass `default` for a choice the agent type lacked. The refusal now gives the
+  remedy for each field, including the four edit-only clear flags where applicable. An explicit clear lets the agent
+  repair the template without guessing at the other fields.
 
 ## Agent profiles
 

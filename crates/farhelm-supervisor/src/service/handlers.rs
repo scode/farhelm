@@ -7703,6 +7703,7 @@ mod tests {
         let keyed = |key: &str| AgentVerb::TemplateEdit {
             name: "t".to_string(),
             fields: Default::default(),
+            clear: Default::default(),
             host: None,
             shortcuts: farhelm_proto::TemplateShortcutEdit {
                 key: Some(farhelm_proto::TemplateKeyEdit::Set(key.to_string())),

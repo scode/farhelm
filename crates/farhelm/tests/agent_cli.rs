@@ -3129,7 +3129,7 @@ fn a_template_create_sends_its_fields_and_refuses_template() {
 /// carrying only the fields its flags give, and `template delete NAME` one
 /// `TemplateDelete`; each prints one confirmation line naming the template.
 ///
-/// Why: an edit sets only what it is given (R-FVC4K), so a flag the CLI
+/// Why: an edit changes only what it is given (R-FVC4K), so a flag the CLI
 /// filled in on its own would overwrite a field the agent never meant to
 /// touch, possibly one whose text the listing withholds. The create test
 /// covers the shared field flags; this pins the other two verbs' wiring.
@@ -3153,6 +3153,7 @@ fn template_edit_and_delete_send_their_verbs() {
         assert_eq!(
             request,
             AgentVerb::TemplateEdit {
+                clear: Default::default(),
                 shortcuts: Default::default(),
                 name: "my-template".to_string(),
                 fields: fields.clone(),
@@ -3440,12 +3441,12 @@ fn host_edit_and_remove_send_their_verbs() {
     );
 }
 
-/// Shortcut-only edits must reach the helm with no template field, whether
-/// assigning or clearing. The CLI rejects keys outside the ten physical
-/// digits before it can send an approval request.
+/// A shortcut or a field clear alone must reach the helm with no template
+/// field set. Check each clear separately since a swapped pair would
+/// silently drop a different saved choice. Invalid keys fail locally.
 #[farhelm_testtrace::test]
 fn template_shortcut_only_edits_send_their_flags() {
-    use farhelm_proto::{TemplateKeyEdit, TemplateShortcutEdit};
+    use farhelm_proto::{TemplateFieldClear, TemplateKeyEdit, TemplateShortcutEdit};
     let temp = farhelm_teststate::tempdir().unwrap();
     let cases = [
         (
@@ -3454,6 +3455,7 @@ fn template_shortcut_only_edits_send_their_flags() {
                 quick_launch: Some(true),
                 key: Some(TemplateKeyEdit::Set("3".into())),
             },
+            TemplateFieldClear::default(),
         ),
         (
             vec!["template", "edit", "fast", "--no-quick-launch", "--no-key"],
@@ -3461,9 +3463,42 @@ fn template_shortcut_only_edits_send_their_flags() {
                 quick_launch: Some(false),
                 key: Some(TemplateKeyEdit::Clear),
             },
+            TemplateFieldClear::default(),
+        ),
+        (
+            vec!["template", "edit", "fast", "--clear-model"],
+            TemplateShortcutEdit::default(),
+            TemplateFieldClear {
+                model: true,
+                ..Default::default()
+            },
+        ),
+        (
+            vec!["template", "edit", "fast", "--clear-effort"],
+            TemplateShortcutEdit::default(),
+            TemplateFieldClear {
+                effort: true,
+                ..Default::default()
+            },
+        ),
+        (
+            vec!["template", "edit", "fast", "--clear-permissions"],
+            TemplateShortcutEdit::default(),
+            TemplateFieldClear {
+                permissions: true,
+                ..Default::default()
+            },
+        ),
+        (
+            vec!["template", "edit", "fast", "--clear-prompt"],
+            TemplateShortcutEdit::default(),
+            TemplateFieldClear {
+                prompt: true,
+                ..Default::default()
+            },
         ),
     ];
-    for (index, (args, expected)) in cases.into_iter().enumerate() {
+    for (index, (args, shortcuts, clear)) in cases.into_iter().enumerate() {
         let socket = temp.path().join(format!("supervisor-{index}.sock"));
         let (done, thread) = mock_supervisor(&socket, move |request| {
             let ControlMsg::AgentRequest {
@@ -3478,7 +3513,8 @@ fn template_shortcut_only_edits_send_their_flags() {
                     name: "fast".into(),
                     fields: Default::default(),
                     host: None,
-                    shortcuts: expected.clone(),
+                    shortcuts,
+                    clear,
                 }
             );
             Some(ControlMsg::AgentResponse {
@@ -3564,9 +3600,9 @@ fn report_conversation_prints_help_only_for_a_lone_help_word() {
     }
 }
 
-/// Spec: `farhelm agent create --prompt-file - --bogus` with a standard
-/// input that stays open and never sends anything exits at once with the
-/// usage error for `--bogus` (status 2), reading nothing from stdin.
+/// With `--prompt-file -`, both an unknown flag on create and a conflicting
+/// `--clear-prompt` on template edit must exit with a usage error (status 2)
+/// even if stdin stays open and never sends anything.
 ///
 /// Why: the file used to be read by clap's value parser as clap reached the
 /// flag, so `-` waited on stdin before `--bogus` could be reported, and a
@@ -3586,28 +3622,43 @@ fn prompt_file_dash_does_not_wait_for_stdin_before_a_usage_error() {
     let fifo_c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
     // SAFETY: a valid NUL-terminated path; mkfifo touches nothing else.
     assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0, "mkfifo");
-    let command = agent_command_with_args(&socket, &["create", "--prompt-file", "-", "--bogus"]);
-    let mut redirected = Command::new("/bin/sh");
-    redirected
-        .args(["-c", "exec \"$@\" <> \"$0\""])
-        .arg(&fifo)
-        .arg(command.get_program())
-        .args(command.get_args());
-    for (name, value) in command.get_envs() {
-        match value {
-            Some(value) => {
-                redirected.env(name, value);
-            }
-            None => {
-                redirected.env_remove(name);
+    for (args, flag) in [
+        (&["create", "--prompt-file", "-", "--bogus"][..], "--bogus"),
+        (
+            &[
+                "template",
+                "edit",
+                "fast",
+                "--prompt-file",
+                "-",
+                "--clear-prompt",
+            ][..],
+            "--clear-prompt",
+        ),
+    ] {
+        let command = agent_command_with_args(&socket, args);
+        let mut redirected = Command::new("/bin/sh");
+        redirected
+            .args(["-c", "exec \"$@\" <> \"$0\""])
+            .arg(&fifo)
+            .arg(command.get_program())
+            .args(command.get_args());
+        for (name, value) in command.get_envs() {
+            match value {
+                Some(value) => {
+                    redirected.env(name, value);
+                }
+                None => {
+                    redirected.env_remove(name);
+                }
             }
         }
+        let output = output_with_timeout(redirected);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(flag),
+            "{output:?}"
+        );
     }
-    let output = output_with_timeout(redirected);
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("--bogus"),
-        "{output:?}"
-    );
 }

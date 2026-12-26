@@ -7,6 +7,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-CRWGR): the maintainer approved refusing an edit's resume command without a YOLO answer before any card
   (R-HC4R4). Until then only `--command` needed one. Source: the triage outcome
   `template-resume-edit-keeps-yolo-answer.md` and the `approval-cards-tell-everything` plan.
+- 2026-12-26 (R-3YGV0, R-CRWGR): the `template-validation-and-stacking` plan gave an edit its own flags for fields to
+  remove because null already means reset. Clearing the last agent setting on a template with no stored launch kind
+  could otherwise hide a switch to Command. The helm checks that switch against the stored choices, then checks the
+  values that would go on the card.
 
 ## Keyed agent creates
 

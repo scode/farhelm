@@ -222,9 +222,19 @@ fn render(agent: &Command) -> String {
          is used exactly and reports a clash. Folder destinations never number names.\n\
          On edit, --title alone keeps the saved kind; --title-kind alone changes\n\
          the kind of an existing title. A kind without a title is refused.\n\
-         Edit sets only the fields you give and\n\
-         cannot unset one or change a template between agent and command launches, so delete\n\
-         and recreate a template to do either. --command always needs --yolo or --no-yolo, and so\n\
+         Before asking for approval, Farhelm checks the whole resulting template. Use an\n\
+         absolute path, ~ or ~/path for --cwd. Farhelm trims model IDs and refuses empty\n\
+         IDs or whitespace within them. A template can leave the agent type open. If it\n\
+         names one, use only settings it offers for model, effort, permissions and initial\n\
+         prompt. Omit --permissions for an agent that always runs in YOLO mode. A built-in\n\
+         agent cannot use a current model offered only by other agents. A well-formed\n\
+         model ID outside the catalog is fine.\n\
+         Edit keeps fields you omit. To remove a setting, use --clear-model, --clear-effort,\n\
+         --clear-permissions (also removes custom flags) or --clear-prompt. You cannot set\n\
+         and clear the same field. Passing default saves a reset and still requires support\n\
+         for that setting. To remove another field or switch between agent and command\n\
+         launches, delete and recreate the template.\n\
+         --command always needs --yolo or --no-yolo, and so\n\
          does --resume-command on edit. That choice covers both the template's command and its\n\
          resume command: use --yolo if either bypasses safety checks. The\n\
          --quick-launch flag marks a template: an agent launch needs an agent, and a command\n\

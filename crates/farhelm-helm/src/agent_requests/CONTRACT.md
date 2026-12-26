@@ -175,6 +175,8 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   result, including command text the listing withholds.
 - R-FZ48T: An agent's ⚡ and number-key edits travel separately from template fields, because the bindings are fleet
   preferences, not composable template choices.
+- R-3YGV0: The fields a template edit clears travel in their own strict payload, `TemplateFieldClear`, separate from
+  `TemplateFields`. Clearing permissions clears their custom flags too.
 - R-GCNBH: An agent write that changes a binding uses the distinct `TemplateWriteWithShortcuts` approval kind, whose
   card shows each change; an older UI cannot decode it.
 - R-J058T: While a `TemplateWriteWithShortcuts` card waits, an older UI's approval-list decode fails and it keeps
@@ -671,6 +673,15 @@ test:crates/farhelm-helm/src/agent_requests.rs::the_templates_listing_withholds_
 They have travelled separately since protocol 60.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_template_shortcut_only_edit_and_listing
+
+### R-3YGV0: Removing fields on edit
+
+`TemplateFields` already uses absent for "not given" and null for a reset (R-TQZ9Q), so it has no value left for
+"remove". It is also the stored template format (R-ZRHPM), where a removal means nothing. Clears are merged before the
+card is built, so the card shows the result (R-V36Z3).
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::template_edit_round_trips_clears_and_refuses_unknown_fields,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_clear_only_the_requested_choices
 
 ### R-GCNBH: The shortcut-changing card
 

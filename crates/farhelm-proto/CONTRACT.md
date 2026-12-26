@@ -4,7 +4,7 @@ depends = ["crates/farhelm-proto/src/launch","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-supervisor/src/agent_kind"]
 implements_rules = ["R-E7RV8","R-GY219","R-8XZ82","R-J2P84","R-W8CDF","R-2D97P","R-JWW47","R-W2PMD","R-RHA5A","R-VZRF9","R-V8Z4G","R-GHTWC","R-MHSFN","R-KBW56","R-632BV","R-S2GM6"]
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
-implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","harness-antigravity","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices","hosts-provisioning"]
+implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","agent-cli-launch","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","harness-antigravity","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices","hosts-provisioning"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
 
 [[owns]]
@@ -364,9 +364,10 @@ field on a strict type is therefore never additive, however optional. The strict
 rides on the wire in session lists, creates and restarts, and `LaunchRequest`, with the launch types nested in them
 (`CommandLaunch`, `LaunchSelection`, and a container's configuration, which decodes through the marked
 `ContainerConfigWire`); the `NamedConversationStart` that creates and restarts carry beside the launch; and agent verb
-payloads such as `SpawnPlacement`, `TemplateShortcutEdit` and `TemplateFields`. `SessionInfo` itself decodes tolerantly,
-but its `launch` is a `SessionLaunch`, so a new launch field reaching an older helm of the same version would fail the
-whole session list it rides in. A new tagged variant or a required field is not additive on any type.
+payloads such as `SpawnPlacement`, `TemplateShortcutEdit`, `TemplateFieldClear` and `TemplateFields`. `SessionInfo`
+itself decodes tolerantly, but its `launch` is a `SessionLaunch`, so a new launch field reaching an older helm of the
+same version would fail the whole session list it rides in. A new tagged variant or a required field is not additive on
+any type.
 
 Why: a new tagged variant, or an unknown field on a strict type, is what an older decoder refuses outright instead of
 ignoring, whereas a harmless defaulted field on a tolerant type stays compatible with peers on the same version. Do not

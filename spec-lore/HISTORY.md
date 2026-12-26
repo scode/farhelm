@@ -1122,6 +1122,11 @@ retired: R-KCWCF
 - 2026-12-26 (R-X40DV, R-9BKQW): in the `launcher-focus-and-custom-id` plan the maintainer chose to keep **Open Settings
   → Recipes** in New sandbox when the Settings button that held focus goes away, and return to **Cancel** elsewhere. The
   nearest control could start a billed build or launch on another Enter.
+- 2026-12-26 (R-WVMVV, R-FVC4K, R-6W088, R-ZZXEG): in the `template-validation-and-stacking` plan the maintainer
+  approved letting agents remove a template's model, effort, permissions and initial prompt on edit. Switching agent
+  types can leave any of the four unusable, and an agent cannot recreate a template whose command text the listing
+  withholds. The maintainer also approved refusing writes that fail the save checks even from agents taught by an
+  earlier release that the writes worked.
 
 ## Durability and upgrades
 
@@ -2647,6 +2652,11 @@ retired: R-M5WZD
 - 2026-12-26 (R-NNAQK): the `template-validation-and-stacking` plan calls the shared save check the store's shape check
   to distinguish it from the new shared value check. The guarantee the maintainer approved on 2026-12-24 stands. Only
   the check that Undo itself must pass decides between Delete and Delete permanently.
+- 2026-12-26 (R-V8RAK, R-D3VJ6, R-8RFZD, R-P2C21, R-NNAQK): the `template-validation-and-stacking` plan extended the
+  app's value checks to agent writes. A change of agent type could leave the template with settings the new agent would
+  refuse every time, including Custom permission flags. The helm names all the problems before asking for approval so
+  the agent can fix or explicitly clear those fields in one edit. As with the editor, these checks have no bearing on
+  Undo.
 
 ## Settings and shared preferences
 
