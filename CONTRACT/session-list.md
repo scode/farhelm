@@ -91,11 +91,12 @@ sessions-lifecycle, and the main pane in session-view.
 - R-CH7N8: Restart/Replace gives each resumable session its ordinary Restart and otherwise uses ordinary Replace where
   available (R-2RVX3). Its hover help says "Restart when possible, Replace when not".
 - R-4B1FS: Restart/Replace runs on the click with no question, unless a session it would replace shows an open terminal
-  tab: then one question covers the whole press, whether or not session confirmations are skipped. Each request is the
-  row's unasked one (Restart with an unasked click's consent, Replace with the displayed row's Delete guard).
+  tab (whether or not session confirmations are skipped) or permanently lost status (when session confirmations are
+  skipped, R-HEN3Y): then one question covers the whole press. Each request is the row's unasked one (Restart with an
+  unasked click's consent, Replace with the displayed row's Delete guard).
 - R-HEN3Y: Restart/Replace leaves out a row whose Replace would end an agent that may still be running, with a line
-  pointing to its own Replace, unless session confirmations are skipped; an open terminal tab does not leave a row out,
-  but makes the press ask (R-4B1FS).
+  pointing to its own Replace, unless session confirmations are skipped (and even then a row whose status is permanently
+  lost asks first, R-4B1FS); an open terminal tab does not leave a row out, but makes the press ask (R-4B1FS).
 - R-QJK5S: Restart/Replace silently leaves out retired containerized sessions (marks kept) and sessions already
   restarting or being replaced, and leaves out with a line saying so a session whose environment is busy.
 - R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
@@ -466,7 +467,9 @@ environments whose provider replaces plain Stop with Stop and suspend, and sessi
 verify (R-X4PSX). Excluded rows keep their marks even when the exclusion arises while queued (R-Q4DVY). Filtering or a
 session listing failure alone still leaves accepted work intact (R-7VQSH).
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::both_marked_controls_distinguish_running_and_failed_deletions,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_explains_exclusions_and_keeps_their_marks,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::unresolved_hosts_disable_both_marked_stop_controls,
@@ -633,6 +636,9 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::one_question_covers_a_press_that_would_close_tabs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_a_press_that_would_close_tabs_still_asks,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_restarted_sessions_tabs_do_not_make_the_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_on_a_replace_makes_the_whole_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_on_a_restart_does_not_make_the_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_tab_beside_a_possibly_running_agent_makes_replace_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_replaced_session_whose_failed_run_changed_leaves_the_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_restarted_session_whose_failed_run_changed_leaves_the_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_listed_failed_run_that_ends_stays_in_the_question,
@@ -646,13 +652,16 @@ review
 ### R-HEN3Y: Rows whose Replace would end a running agent
 
 A row whose Replace would end an agent that may still be running is left out with a not-started line pointing to its own
-Replace. With Skip session confirmations on, such a row is sent.
+Replace. With Skip session confirmations on, such a row is included, and the press asks first if the row shows an open
+terminal tab or its status is permanently lost (R-4B1FS).
 
 Why: the helm creates a replacement before it removes the source, so a refused removal would leave both sessions.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_possibly_running_agent_stays_out_of_the_question,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_keeps_replace_out_of_the_batch_with_confirmations_on,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_on_a_replace_makes_the_whole_press_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_each_request_carries_the_drawn_rows_consent
 
 ### R-QJK5S: Rows Restart/Replace leaves out

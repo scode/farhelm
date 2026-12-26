@@ -262,6 +262,8 @@ impl<'a> Environment<'a> {
             return None;
         };
         Some(Deleting {
+            ui: self.ui,
+            failed: failure.is_some(),
             label: phase::words(&self.host.state),
             help: self.ui.session_deleting_help(failure.is_some()),
         })
@@ -271,6 +273,10 @@ impl<'a> Environment<'a> {
 /// What a session shows in place of its stale cause while its environment is being deleted ([`Environment::deleting`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Deleting {
+    /// Bulk controls need the facts behind the row's help to describe several hosts together.
+    pub(crate) ui: ProviderUi,
+    /// A failure holds the same controls as an ongoing deletion until the user retries in Hosts.
+    pub(crate) failed: bool,
     /// The host's phase words, "Deleting…" or "Delete failed": the Hosts panel's (`hosts::identity::phase::words`),
     /// so the row and the panel never name the phase differently, as the old badge took the panel's label.
     pub(crate) label: &'static str,
@@ -290,7 +296,7 @@ pub(super) fn machine_deleting(row: &SessionRow, collections: &Collections) -> b
 
 /// Why `key`'s commands are refused because its environment is being deleted ([`Deleting::help`]), or `None` for a
 /// session whose environment is not, or that is no environment session: [`Environment::deleting`] for a caller that
-/// has only the key (bulk's skipped-row line and its leaving such a session out). Read from the current UI session's
+/// has only the key (bulk's skipped-row line). Read from the current UI session's
 /// store now, as [`held`] reads it.
 pub(crate) fn deleting_reason(key: &str, cx: &App) -> Option<&'static str> {
     of_key(key, cx)?.deleting().map(|deleting| deleting.help)

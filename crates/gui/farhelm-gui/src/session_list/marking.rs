@@ -662,8 +662,8 @@ pub(super) struct Kept {
     count_width: Pixels,
     /// Unlike the environment actions, Stop, Delete and Restart/Replace get their availability at draw time.
     /// Keep just their appearance while sweeping so a push can't disable a focused button and drop focus.
-    stop_unavailable: Option<&'static str>,
-    delete_unavailable: Option<&'static str>,
+    stop_unavailable: Option<gpui::SharedString>,
+    delete_unavailable: Option<gpui::SharedString>,
     start_unavailable: Option<&'static str>,
     start_busy: bool,
     /// "N marked"'s handle. Not a tab stop: Tab skips the count, as the old `tabindex="-1"` did, but the app moves
@@ -1097,15 +1097,16 @@ impl SessionList {
             let drawn = active.then(|| {
                 let drawn =
                     bulk::DrawnAction::capture(action, shown, store.entity_id(), collections, cx);
-                *unavailable = drawn.unavailable();
+                *unavailable = drawn.unavailable().map(Into::into);
                 frame.capture(drawn, unavailable.is_some(), window)
             });
+            let disabled = unavailable.is_some();
             let list = cx.weak_entity();
-            let help = unavailable.unwrap_or(help);
+            let help = unavailable.clone().unwrap_or_else(|| help.into());
             Button::new(id, action.label(), HoverHelp::tooltip(help), Role::Button)
                 .tier(tier)
                 .toolbar()
-                .disabled(unavailable.is_some())
+                .disabled(disabled)
                 .focus(focus)
                 .on_click(move |_, window, cx| {
                     if let Some(drawn) = drawn.as_ref().and_then(|drawn| drawn.shown()) {
@@ -1645,19 +1646,20 @@ impl MarkedMenu {
                 cx,
             );
             let unavailable = captured.unavailable();
-            let captured = frame.capture(captured, unavailable.is_some(), window);
-            let words = unavailable.unwrap_or(help);
+            let disabled = unavailable.is_some();
+            let captured = frame.capture(captured, disabled, window);
+            let words = unavailable.map_or_else(|| gpui::SharedString::from(help), Into::into);
             let list = self.list.clone();
             let item = MenuItem::new(
                 id,
                 icon,
                 action.label(),
-                HoverHelp::tooltip(words),
+                HoverHelp::tooltip(words.clone()),
                 Role::MenuItem,
             )
             .description(words)
             .danger()
-            .disabled(unavailable.is_some())
+            .disabled(disabled)
             .focus(focus)
             .on_click(move |_, window, cx| {
                 if let Some(captured) = captured.shown() {

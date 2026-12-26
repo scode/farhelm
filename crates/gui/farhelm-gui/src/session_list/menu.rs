@@ -1063,7 +1063,7 @@ pub(crate) fn refuse_for_host_change(key: &str, work: Work, cx: &mut App) -> boo
 
 /// Whether the helm-wide **Skip session confirmations** preference is on in `collections`: the lifecycle actions then
 /// go ahead on the click, and the open session's header drops "asks to confirm" from its Delete's help, with the
-/// exceptions of R-CR7XB (`delete::asks_row` for Delete, `delete::asks_despite_skipping` for Replace).
+/// exceptions of R-CR7XB (`delete::asks_row` for Delete, `delete::always_asks` for Replace).
 pub(crate) fn skips_questions(collections: &Collections) -> bool {
     selection::preferences(collections)
         .is_some_and(|preferences| preferences.skip_session_confirmations == Some(true))

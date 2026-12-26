@@ -403,7 +403,7 @@ fn asks(row: &SessionRow, skipped: bool) -> bool {
 /// preference and the click showed the agent working, as the old `direct_restart_stops_agent` decided. With
 /// confirmations on, a click that asked nothing showed an idle, waiting or unknown agent, which the supervisor stops
 /// without consent anyway. A bulk Restart/Replace of the marked sessions (`super::bulk`) sends each Restart this
-/// consent too, also when the press asked: its question is about the tabs its Replaces close, and [`bulk_consequence`]
+/// consent too, even when a Replace made the press ask (R-4B1FS). [`bulk_consequence`]
 /// says what this consent does to the row's agent.
 pub(super) fn direct_consent(row: &SessionRow, skipped: bool) -> bool {
     skipped && row.info.status == SessionStatus::Running

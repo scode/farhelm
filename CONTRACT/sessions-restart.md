@@ -38,10 +38,10 @@ part.
   does not count); an idle, waiting or unknown live agent is stopped and relaunched unasked (exceptions in detail).
 - R-2AHS7: The supervisor applies the same working rule from its own reading at the moment of the restart, so an agent
   that began working after an unconfirmed click is refused, not stopped.
-- R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped and the session shows no open
-  terminal tab; the marked bar's Restart/Replace asks once when a session it would replace shows an open terminal tab,
-  and otherwise replaces unasked only sessions that show nothing that may still be running, or any when confirmations
-  are skipped.
+- R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped, the session shows no open terminal
+  tab, and its status is not lost for good (R-CR7XB); the marked bar's Restart/Replace asks once when a session it would
+  replace shows an open terminal tab or has its status lost for good, and otherwise replaces unasked only sessions that
+  show nothing that may still be running, or any other when confirmations are skipped.
 
 **The terminal across Restart**
 
@@ -273,6 +273,9 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::one_question_covers_a_press_that_would_close_tabs,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_open_tabs,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_lost_status_makes_replace_ask_but_not_restart,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_on_a_replace_makes_the_whole_press_ask,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_lost_status_keeps_replace_out_of_the_batch_with_confirmations_on,
 review
 
 ### R-TK73X: Restart carries the scrollback

@@ -1633,6 +1633,15 @@ retired: R-CVE73
   `replace-yolo-answer-launches-changed-settings.md`, 'Fix all', and the question asked with plan
   `replies-match-session-changes`, 'Leave it unsaid'.
 
+- 2026-12-26 (R-CR7XB, R-0CP42, R-BTHWQ, R-9H18Q, R-3VXG8, R-A2A3P, R-4B1FS, R-HEN3Y, R-4MQ7F): Replace of a session
+  whose status Farhelm has lost for good now asks even with session confirmations skipped, alone or as part of
+  Restart/Replace of marked sessions. Previously only Delete asked on that account. Restart still doesn't ask. With
+  confirmations on, the plan kept such a Replace out of the batch. For a directly integrated agent whose later launch
+  has an unreadable host, the supervisor would refuse the bulk Replace even after confirmation (R-M429Y). This extends
+  the 2026-12-24 decision on R-CR7XB, R-0CP42, R-BTHWQ and R-A2A3P, which otherwise stands. Sources were TODO “Make
+  Replace ask on permanently lost status even with confirmations skipped, and name sandboxes/containers in bulk Delete”
+  and the maintainer's approval of plan `bulk-action-prompts-and-marks` and its rule texts.
+
 ## Keyboard focus rulebook
 
 - 2026-11-10 (R-S0XCJ, R-1AA63, R-2805S, R-RBT5F, R-8E0C9, R-6V6DF, R-V4P1S, R-JEQ5E, R-DJG9G, R-P7CB7, R-GF2M4,

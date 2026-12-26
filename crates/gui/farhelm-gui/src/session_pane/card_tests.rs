@@ -891,8 +891,8 @@ fn a_focus_request_may_leave_the_cards_question(cx: &mut TestAppContext) {
 
 /// R-CR7XB: Skip session confirmations skips "interrupted-card Replace" too
 /// (`session-confirmations.spec.ts`: the card's Replace "sends at once" with the drawn row's guard). Specified: with
-/// the preference on and no terminal tab open, a click on the card's Replace sends one Replace with the nothing-alive
-/// guard and draws no question.
+/// the preference on, a session known to be interrupted and no terminal tab open, the card's Replace sends one
+/// Replace with the nothing-alive guard and draws no question.
 #[gpui::test]
 fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) {
     let mut main = open_main(cx, snapshot(&[(interrupted("a"), 0)], true));
@@ -903,6 +903,21 @@ fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) 
         [replace("a", DeleteGuard::NothingAlive)]
     );
     assert!(!drawn(main.cx, "prompt-confirm"));
+}
+
+/// Losing the terminal does not prove the agent stopped. With confirmations skipped and no
+/// tabs, a lost status still makes the card ask inline before it sends the guarded Replace.
+#[gpui::test]
+fn the_card_asks_before_replacing_a_session_whose_status_is_lost(cx: &mut TestAppContext) {
+    let row = session("a").terminal_missing().status_lost().blocked();
+    let mut main = open_main(cx, snapshot(&[(row, 0)], true));
+    lifecycle(&mut main.helm);
+    assert!(drawn(main.cx, CARD));
+    test_support::click(main.cx, "session-card-replace");
+    assert!(drawn_inside(main.cx, "prompt-confirm", CARD));
+    assert_eq!(sent(&mut main.helm), []);
+    test_support::click(main.cx, "prompt-confirm");
+    assert_eq!(sent(&mut main.helm), [replace("a", DeleteGuard::NoTabs)]);
 }
 
 /// R-CR7XB, R-3VXG8: a session whose agent terminal is gone can still have a shell tab running, and Replace ends that

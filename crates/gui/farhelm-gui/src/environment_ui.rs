@@ -19,6 +19,8 @@
 //! its pill's verb and every one of its failures from here (`wake_words`). Settings takes its provider lists from here
 //! too ([`skip_session_confirmations_help`] and [`IDLE_AUTO_SUSPEND`]).
 
+use std::collections::HashSet;
+
 use farhelm_proto::environment::{CreationOwnership, CreationProposal, CreationScope};
 use farhelm_proto::host_appearance::HostIcon;
 use farhelm_proto::recipes::{DiskShortfall, RecipeBase, RecipeView};
@@ -473,26 +475,168 @@ pub(crate) const BULK_START_HELP: &str = "Resume or start the sandboxes or conta
 /// Disabled bulk Stop must explain why even an ordinary host is ineligible while the registry is unavailable.
 pub(crate) const BULK_STOP_UNRESOLVED: &str = "Farhelm can't tell which marked sessions run in billed sandboxes. Check Hosts before stopping them.";
 
+/// No single remedy covers all marked sessions. A disabled button can't leave advice on each row.
+pub(crate) const MIXED_STOP_EXCLUSIONS: &str = "Each marked session is retired, needs Stop and suspend, runs on a host Farhelm can't verify, or is in a sandbox or container that's being deleted or couldn't be deleted.";
+
 /// Keep the button help conditional when every Delete targets an individual session (R-FMMJV).
 pub(crate) const BULK_DELETE_HELP: &str = "Delete the listed sessions. Any sandbox or container whose last session is deleted will be removed too.";
-/// A single whole-environment Delete broadens what the confirming button authorizes.
-pub(crate) const BULK_DELETE_WHOLE_HELP: &str = "Delete all listed sessions, along with any sandboxes or containers marked for full deletion and everything inside them";
+
+/// Several listed sessions can go with one host. Count that host once wherever the question or a
+/// disabled control names what goes, even if the sessions are far apart in sidebar order.
+#[derive(Default)]
+struct ProviderCounts {
+    sandboxes: HashSet<i64>,
+    containers: HashSet<i64>,
+}
+
+impl ProviderCounts {
+    /// The fixed warning and both sets of controls must agree on which provider a host represents.
+    fn include(&mut self, host: i64, ui: ProviderUi) {
+        match ui.0 {
+            ProviderKind::Tensorlake => self.sandboxes.insert(host),
+            ProviderKind::Podman => self.containers.insert(host),
+        };
+    }
+
+    /// The warning, list punctuation and disabled controls all need the same provider groups.
+    /// Destructure every field here and in `names` so adding a provider requires revisiting both.
+    fn presence(&self) -> (bool, bool) {
+        let Self {
+            sandboxes,
+            containers,
+        } = self;
+        (!sandboxes.is_empty(), !containers.is_empty())
+    }
+
+    /// Choose each noun's number independently. The batch might take one sandbox and two containers.
+    /// Use the same counts for the question ("2 whole sandboxes"), its answer ("2 sandboxes")
+    /// and the help. Without a count the help can refer to "the sandboxes" instead.
+    fn names(&self, conjunction: &str, after_count: Option<&str>) -> String {
+        let Self {
+            sandboxes,
+            containers,
+        } = self;
+        let mut names = String::new();
+        for (count, singular, plural) in [
+            (sandboxes.len(), "sandbox", "sandboxes"),
+            (containers.len(), "container", "containers"),
+        ] {
+            if count == 0 {
+                continue;
+            }
+            if !names.is_empty() {
+                names.push_str(conjunction);
+            }
+            if let Some(suffix) = after_count {
+                names.push_str(&count.to_string());
+                names.push_str(suffix);
+                names.push(' ');
+            }
+            names.push_str(if count == 1 { singular } else { plural });
+        }
+        names
+    }
+}
+
+/// A whole-host Delete broadens the scope of consent. Rebuild all three together on a reword.
+pub(crate) struct BulkDeleteWords {
+    pub(crate) title: String,
+    pub(crate) answer: String,
+    pub(crate) help: String,
+}
+
+/// Only count hosts the helm will delete outright. Even a complete listing cannot tell us
+/// whether a connected host will lose its last session (R-FMMJV).
+pub(crate) fn bulk_whole_delete_words(
+    session_count: usize,
+    whole_hosts: impl Iterator<Item = (i64, ProviderUi)>,
+) -> BulkDeleteWords {
+    let mut hosts = ProviderCounts::default();
+    for (host, ui) in whole_hosts {
+        hosts.include(host, ui);
+    }
+    let sessions = if session_count == 1 {
+        "session"
+    } else {
+        "sessions"
+    };
+    let names = hosts.names(" and ", None);
+    // With both kinds, the sessions are the first item of a three-part list. Repeat
+    // "whole" so it clearly applies to both kinds, even when one is singular.
+    let whole = hosts.names(", and ", Some(" whole"));
+    let (title, answer) = if hosts.presence() == (true, true) {
+        (
+            format!("Delete {session_count} {sessions}, {whole}?"),
+            format!("Delete {sessions}, {}", hosts.names(", and ", Some(""))),
+        )
+    } else {
+        (
+            format!("Delete {session_count} {sessions} and {whole}?"),
+            format!("Delete {sessions} and {names}"),
+        )
+    };
+    BulkDeleteWords {
+        title,
+        answer,
+        help: format!(
+            "Delete the listed {sessions} and everything in the {names} marked for full deletion."
+        ),
+    }
+}
+
+/// Deletion disables the same controls after a failure as while it runs. Keep the groups separate
+/// so the user knows which deletions need a retry, including a failure beside a running deletion.
+pub(crate) fn bulk_deleting_unavailable(
+    session_count: usize,
+    deleting_hosts: impl Iterator<Item = (i64, ProviderUi, bool)>,
+) -> String {
+    let mut running = ProviderCounts::default();
+    let mut failed = ProviderCounts::default();
+    for (host, ui, failure) in deleting_hosts {
+        if failure {
+            failed.include(host, ui);
+        } else {
+            running.include(host, ui);
+        }
+    }
+    // Stop leaves retired sessions out. A single target can be one of several marks.
+    let owner = if session_count == 1 {
+        "a marked session's"
+    } else {
+        "the marked sessions'"
+    };
+    if failed.presence() == (false, false) {
+        format!(
+            "Farhelm is deleting {owner} {}.",
+            running.names(" and ", None)
+        )
+    } else if running.presence() == (false, false) {
+        format!(
+            "Deleting {owner} {} failed. Open Hosts to retry.",
+            failed.names(" and ", None)
+        )
+    } else {
+        // A provider can appear on both sides. Counts make it clear these are distinct hosts.
+        format!(
+            "Farhelm is deleting {}. Deletion failed for {}. Open Hosts to retry.",
+            running.names(" and ", Some("")),
+            failed.names(" and ", Some(""))
+        )
+    }
+}
 
 /// One fixed warning per nonempty Delete lane, regardless of how many rows carry it. In a batch that deletes a whole
 /// sandbox and one session in a container, each warning has to name just the environment it applies to.
 /// The rows spell out when a shared checkout or a recipe's base snapshot survives.
 pub(crate) fn bulk_delete_warning(
-    providers: impl Iterator<Item = ProviderUi>,
+    providers: impl Iterator<Item = (i64, ProviderUi)>,
     whole: bool,
 ) -> Option<String> {
-    let (mut sandbox, mut container) = (false, false);
-    for provider in providers {
-        match provider.0 {
-            ProviderKind::Tensorlake => sandbox = true,
-            ProviderKind::Podman => container = true,
-        }
+    let mut hosts = ProviderCounts::default();
+    for (host, ui) in providers {
+        hosts.include(host, ui);
     }
-    let (plural, singular) = match (sandbox, container) {
+    let (plural, singular) = match hosts.presence() {
         (false, false) => return None,
         (true, false) => ("sandboxes", "sandbox"),
         (false, true) => ("containers", "container"),
@@ -2061,7 +2205,7 @@ pub(crate) fn idle_option_help(minutes: u32, label: &str) -> String {
 
 /// Settings' help under Skip session confirmations: what the switch skips, and the confirmations that still ask
 /// (R-0CP42, from R-CR7XB's list). "Permanently" is there to keep a session that is only waiting for its first status
-/// out of the exceptions, since its Delete is skipped. The sentence names every provider's sessions at once, so it is
+/// out of the exceptions. The sentence names every provider's sessions at once, so it is
 /// chosen here rather than in the settings code (AGENTS.md, "Code rules"): its one arm lists every provider, and a new
 /// provider fails to compile here until someone adds it to the arm, which is the moment to make the sentence name that
 /// provider's sessions too.
@@ -2070,8 +2214,8 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
     match ProviderKind::Tensorlake {
         ProviderKind::Tensorlake | ProviderKind::Podman => {
             "Stop, delete, replace, restart, and close terminal tabs on the first click. Deleting or replacing a \
-             session with open terminal tabs still asks to confirm. So does deleting any sandbox or container session, \
-             or a session whose status Farhelm has permanently lost. \
+             session with open terminal tabs or a session whose status Farhelm has permanently lost still asks to \
+             confirm. So does deleting any sandbox or container session. \
              On a Mac, pressing ⌘W right after a terminal tab closes also asks. \
              Stop and suspend skips only the warning about open tabs. Farhelm still asks before suspending if work \
              may be active or sessions will be skipped. Other prompts (YOLO mode, hosts, trash, and config imports) \

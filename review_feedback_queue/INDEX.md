@@ -2673,10 +2673,6 @@ consequences.
   marked bar leaves a red "not started, another operation was in progress. Try again." on a session whose Stop is
   running and then succeeds.
 
-- [`failed-environment-deletion-called-running.md`](failed-environment-deletion-called-running.md) — When deleting a
-  sandbox has failed, the marked bar's disabled buttons still say it is being deleted. The user waits, though nothing
-  will happen until they press Retry in Hosts and the sandbox may go on costing money.
-
 - [`failed-bulk-rows-lose-their-marks.md`](failed-bulk-rows-lose-their-marks.md) — When some sessions of a bulk Stop or
   Delete fail, all marks are cleared and no count of failures appears. The user has to find the red rows, which may be
   out of view, and mark them again to retry.

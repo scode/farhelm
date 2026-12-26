@@ -8,11 +8,9 @@
 //!
 //! - **Only copy a launch that's still offered.** A legacy launch or a retired agent requires editing in Replace
 //!   with, even when confirmations are skipped ([`unavailable`]).
-//! - **Individual Replace asks** whatever the agent is doing, unless Skip session confirmations is on. With it on, a
-//!   Replace that would close an open terminal tab still asks, by Delete's own test ([`delete::asks_despite_skipping`],
-//!   R-CR7XB): the user may not see the tab where they press. An individual Replace can deliberately start over a
-//!   resumable session. A batch ([`super::bulk`]) has no such consent, so every request it sends carries the batch
-//!   marker (R-M429Y), including a retry after a YOLO question.
+//! - **Individual Replace asks** unless Skip session confirmations applies ([`delete::always_asks`], R-CR7XB).
+//!   An individual Replace can deliberately start over a resumable session. A batch ([`super::bulk`]) has no such
+//!   consent, so every request it sends carries the batch marker (R-M429Y), including a retry after a YOLO question.
 //! - **Removal uses Delete's guard.** Freeze [`delete::guard`] from the row that supplied the question, or the
 //!   row on screen at the click if the question was skipped. A row with no tabs gives the request a tab precondition
 //!   even for a running agent (R-9BG71). Keep that guard through a YOLO retry. See R-5ET5A for refusal after creation.
@@ -282,8 +280,8 @@ fn command(
 
 impl SessionList {
     /// Replace `target`'s row at `mark`: place the question beside its menu button if the row is drawn, or center it.
-    /// Skipped confirmation sends the request at once, unless the row lists an open terminal tab. The menu checks
-    /// whether the live session accepts a new action.
+    /// [`begin`] decides whether to send at once under R-CR7XB. The menu checks whether the live session
+    /// accepts a new action.
     pub(crate) fn replace(
         &mut self,
         target: &menu::Actionable,
@@ -337,12 +335,10 @@ pub(crate) fn unavailable(row: &SessionRow) -> Option<&'static str> {
 
 /// Start a Replace of `row`, filed under `key`, on `surface` in `window`, with Skip session confirmations as `skipped`:
 /// the one statement of Replace's ask-or-send rule, for the row's menu, the open session's header and the recovery card
-/// alike (R-KJ5VF). Skipping confirmations never bypasses [`unavailable`]. For an eligible launch, skipping
-/// confirmations sends the Replace at once with the Delete guard of `row` as drawn, unless that row lists an open
-/// terminal tab ([`delete::asks_despite_skipping`]). Otherwise nothing is sent, and what comes back builds the
-/// question, which counts those tabs, and whose answer goes to [`confirm`]. Callers check [`menu::refused`], which
-/// refuses while the session has a request in flight or its YOLO question is open, so a Replace never races the one
-/// that question's answer sends.
+/// alike (R-KJ5VF). Skipping confirmations never bypasses [`unavailable`] or [`delete::always_asks`] (R-CR7XB).
+/// Both immediate dispatch and the question for [`confirm`] take the Delete guard from `row` as drawn.
+/// Callers check [`menu::refused`] while the session has a request in flight or its YOLO question is open,
+/// so a Replace never races the one that question's answer sends.
 pub(crate) fn begin<'a>(
     key: &'a str,
     row: &'a SessionRow,
@@ -355,7 +351,7 @@ pub(crate) fn begin<'a>(
         return None;
     }
     let guard = delete::guard(row);
-    if skipped && !delete::asks_despite_skipping(row) {
+    if skipped && !delete::always_asks(row) {
         send(key, guard, surface, window, cx);
         return None;
     }

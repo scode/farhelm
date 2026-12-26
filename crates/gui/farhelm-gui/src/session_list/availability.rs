@@ -556,6 +556,8 @@ mod tests {
             );
             assert!(session.get(Restart).is_focusable_wait());
             let deleting = environment::Deleting {
+                ui: running.environment.unwrap().ui,
+                failed: false,
                 label: "Deleting",
                 help: "deleting",
             };
