@@ -75,3 +75,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`file-transfer-errors-and-banners`](reports/file-transfer-errors-and-banners.report.md) landed 2026-12-26 in #6785, #6794, #6803, #6806: File download/upload errors, neutral completion banner, upload strip controls, and remote copy notices.
 - [`template-validation-and-stacking`](reports/template-validation-and-stacking.report.md) landed 2026-12-26 in #6801, #6807, #6810: Unified template save-time validation, resume-only YOLO answers, and stacking safety.
 - [`atomic-template-rename`](reports/atomic-template-rename.report.md) landed 2026-12-26 in #6805, #6809: Make template renames a single atomic operation on the helm.
+- [`slash-menu-keeps-the-pick`](reports/slash-menu-keeps-the-pick.report.md) landed 2026-12-26 in #6812, #6821: Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked.

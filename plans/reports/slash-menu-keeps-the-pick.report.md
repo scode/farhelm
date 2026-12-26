@@ -149,3 +149,126 @@ I corrected two comments and verified the final citation locally.
 
 Antigravity's wording review found that the notice for a missing model called it a command. I checked the replacement
 locally and changed the shared notice to “The agent isn't offering that choice right now.”
+
+### Landing
+
+#### What else landed
+
+Four plans landed together in this round, this one first. The others are:
+
+- `returned-prompt-missing-file-row` (#6823)
+- `recent-agent-views` (#6818)
+- `launcher-and-template-form-polish` (#6811, #6814, #6817 and #6826)
+
+Since this plan was started, main had also gained these, besides the bookkeeping of the plans:
+
+- `container-host-and-lifecycle-follow-ups` (#6788, #6795, #6798 and #6808), `config-transfer-follow-ups` (#6780, #6793
+  and #6804), `file-transfer-errors-and-banners` (#6785, #6794, #6803 and #6806), `template-validation-and-stacking`
+  (#6801, #6807 and #6810) and `atomic-template-rename` (#6805 and #6809).
+- `ignore-remote-shell-startup-banners` (#6776, #6784, #6797 and #6800) and `tensorlake-snapshot-and-setup-follow-ups`
+  (#6777, #6783 and #6802).
+- `host-setup-update-and-uninstall-follow-ups` (#6778, #6779, #6789, #6790, #6791 and #6792),
+  `credential-delivery-follow-ups` (#6775, #6781, #6786 and #6787) and `tailscale-short-name-scoping` (#6782).
+
+The plan on file transfers touches the same part of the chat view. In the area that shows upload messages, it added a
+**Copy** button beside an uploaded file's path, a **Dismiss** button for the messages, and keys that scroll the area
+from those buttons. This plan adds a scrollable copy of a draft that has hidden characters. Both plans changed the
+written rule on what the Tab key visits. The landed rule keeps both changes, so both places can be reached and scrolled
+with the keyboard. The plan on recent conversations, in this round, keeps the five most recent conversations connected,
+counting the one on screen. A pick already survived switching away and back, and still does.
+
+#### The landing's review
+
+Two reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. One more read the four plans against each other and against what main gained. They found no bug in this plan's
+work and nothing that needs a decision from you.
+
+The landing changed no code of this plan. It made these changes, all in #6821:
+
+- Two findings that still waited for triage describe problems this plan fixes, so they are removed. One was that a slash
+  menu closed by a click or a session switch didn't come back. The other was that a recalled slash message showed codes
+  in place of joined emoji.
+- A third finding said that `/` or `/c` and Enter clears the conversation at once. It now covers only `/c`, since a bare
+  `/` starts on `/model`. With `/c`, Enter still runs Farhelm's `/clear`, even if you were on the way to the agent's own
+  `/compact`.
+- The draft release note said that you can run a picked command as soon as the agent offers it again. It now adds that
+  you may have to press Escape first (see Leftovers).
+
+These are changes to one draft release note and to findings that wait for triage only. I checked them against the code
+myself, and nobody else reviewed them.
+
+#### What changed in the report
+
+- "You can try again when it comes back" has an exception, described under Leftovers.
+- The commits and test results in the report are from before the landing's rebase. The results below are from after it.
+- The PRs are no longer drafts.
+- The rest still holds.
+
+#### Leftovers
+
+Found by the landing's reviewers:
+
+- If you open the slash menu while your picked command is missing, nothing is highlighted. If the agent then offers the
+  command again while that menu is open, Enter and Tab do nothing and say nothing until you press Escape, or choose one
+  of the listed commands instead. Nothing is sent or lost. I left it because the plan's rule keeps the open menu still
+  on purpose. Nothing but the release note mentions it.
+- If you type `/model`, press Escape and then Enter, the box shows `/model ` and no list of models opens, however often
+  you press Enter. Editing the text opens it. Main already did this, and it is a change of behavior outside this plan,
+  so I left it. Nothing tracks it.
+
+From the report:
+
+- The page of the website on slash commands is out of date, and so is the order of the commands on the page of keyboard
+  shortcuts, which the reviewers found. Neither says that Enter can reopen the menu. Only a docs refresh may edit those
+  pages, so the plan and the landing left them.
+- The executor recommends adding experimental Codex to the chat view next, and leaving a background `/clear` for a later
+  decision. `TODO.md` already has both in that order: Codex has a plan waiting to be executed (`direct-agent-codex`),
+  and the background `/clear` is to be planned after it. You only need to act if you want a different order.
+
+#### Checks
+
+Checks run now, on the four plans of this round together. What lands is the content of commit c9127fb9. Merging gives
+the commits new ids. Commit 348c726b is the version the reviewers read. After it, the landing changed only comments in
+the code, rules, two draft release notes and four findings that wait for triage, so the runs on it still count.
+
+On the test worker (Linux on arm64):
+
+- On c9127fb9: all unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 6538 passed, 19 are
+  ignored by design (run c212ddd0-7033-4ed3-8c91-90d471f14749).
+  `cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings` passed. Both had also passed on
+  348c726b, with 6538 tests (run 79570152-6ea2-4c8c-ba29-89754b32a3d8).
+- On 348c726b: the two suites that drive the real app, `scripts/test-worker/test-worker.sh gui smoke lifecycle`. Of 49
+  tests in the first, 48 passed, and the one that pastes is always skipped on Linux (run
+  c15018fc-2fe2-456e-bd3e-8de53cfc2d5f). Every step of the second passed (run d2b84c06-57bf-4688-a68a-1a2c2488f158).
+
+On two rented cloud machines (Linux on x86_64):
+
+- On 348c726b: the app's reference pictures, `python3 scripts/check-gui-goldens.py`; all match (run
+  894fcd4f-7210-487f-b6ca-f9c36026ff6a).
+- On 348c726b: the unit tests of the areas the plans touch, `cargo nextest run --locked -p farhelm-gui --lib` with a
+  filter; 3992 passed (run d049cd36-dc37-4e25-a86d-f40da8da172e).
+- On c9127fb9 with a temporary change to one test, which does not land: the trial behind a leftover of
+  `returned-prompt-missing-file-row`, a form in a very small pane beside a failed upload. It failed on the button that
+  is out of view (run bad3283a-ec5b-42f0-9ae7-c323d39130e4). Three earlier attempts never got that far, because the
+  trial itself was wrong (runs 3fb06a04-8ea1-45aa-89f7-2d7ffb2c74da, 4367a583-1e4d-4d13-ab96-c89942e595cd and
+  dc331fe6-8104-4c41-889e-51af86b23cd3).
+
+On the development machine, on c9127fb9, these passed: `python3 -B scripts/spec-for check` (0 errors) at each of the
+round's 8 commits, `python3 -B scripts/test-gui-agent.py` (98 tests of the tool with which agents drive the app, run
+4aaceb34-e39d-4dd8-9da9-4e9d7e2ae3c7), `cargo fmt --all --check`, `python3 -B scripts/check-gui-lints.py`,
+`python3 scripts/check-crate-layering.py`, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`, `dprint check` (Markdown
+formatting) on the changed files, and `python -B scripts/check-test-sleeps.py` with the isolated interpreter. The
+archive of triage decisions is left out of the formatting check, because it already fails that check on main.
+
+Reused:
+
+- All tests except the app's, `cargo nextest run --locked --workspace --exclude farhelm-gui`, from the last round, on
+  commit 894dab9f (7928 passed, 180 are ignored by design, run 722e4c5f-7d41-4afa-a8fe-7f93f7578e60). One of those that
+  passed checked nothing, because it needs zsh and the machine had none. The run still counts because main changed only
+  plan files after that commit, and outside the app the four plans change only one comment in the code.
+
+Skipped:
+
+- A Mac, a real agent and a real screen reader. The tests use stand-ins.
+- The project's own on-demand CI. Landing does not require it.
