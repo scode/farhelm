@@ -151,6 +151,12 @@ open = ["SHARED/running-sessions.md","crates/terminal-host/CONTRACT.md","crates/
 content = ["FARHELM_(AGENT_ID|SESSION_ID|SESSION_TOKEN|SUPERVISOR_SOCK|TAB_ID|SESSION_START_PATH|GOOSE_[A-Z_]+|OMP_REPORTER_EXE|PI_REPORTER_EXE|LAUNCH_[A-Z_]+|WRAPPED_CHILD_[A-Z_]+)","internal (hook|goose-hook|version-lock|hold|keep-version|launch|stop-terminal-hosts|stdio|tab-shell|terminal-host|agent-host|agent-stdio)"]
 
 [[trigger]]
+name = "install-script"
+question = "Does the installer verify the right checksums, hand locked work to the downloaded release and install where the Mac updater expects it?"
+paths = ["scripts/install.sh"]
+open = ["crates/farhelm-supervisor/src/installation/CONTRACT.md","releasing/INTERNALS.md","crates/farhelm-desktop/src/updater/CONTRACT.md"]
+
+[[trigger]]
 name = "installer-updater-layout"
 question = "Does this change what the installer writes, what the updater or uninstall reads, what a release publishes, or what an older installer or app expects to find?"
 paths = ["scripts/install.sh","scripts/test-install-sh.sh","scripts/fixtures/install-v*.sh","scripts/test-uninstall.py","scripts/build-desktop-binary.sh","scripts/check-release-archive.py","scripts/check-static-elf.sh","crates/farhelm-supervisor/src/installation/**","crates/farhelm-supervisor/src/app_bundle.rs","crates/farhelm-supervisor/src/version_lock.rs","crates/farhelm-supervisor/src/session_hold.rs","crates/farhelm-supervisor/src/managed_supervisor.rs","crates/farhelm-desktop/src/updater.rs","crates/farhelm-desktop/src/updater/**","crates/farhelm-desktop/src/bundle.rs","crates/farhelm-desktop/tests/fixtures/**","crates/farhelm/src/uninstall.rs","crates/farhelm/src/uninstall/**","crates/farhelm-proto/src/version.rs","packaging/**","dist-workspace.toml",".github/workflows/release.yml",".github/workflows/sign-sums.yml",".github/dist-build-setup.yml","crates/farhelm-helm/src/provisioning/release_payloads.rs","crates/farhelm-helm/src/provisioning/payloads.rs","crates/farhelm-helm/src/provisioning/assets.rs","crates/farhelm-helm/build.rs","crates/farhelm-helm/tests/fixtures/release/**"]
