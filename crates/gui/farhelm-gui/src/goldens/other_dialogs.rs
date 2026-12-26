@@ -133,6 +133,31 @@ fn rail_notices_scene(state: &SceneState, held: &[serde_json::Value], open: bool
     }));
 }
 
+/// The rail and panel with a known size, an unknown one and a save that's past the point of cancellation.
+/// Start under the scene's UI session and wait for the newly visible rail button to draw its anchor.
+pub(super) fn downloads_setup(state: &SceneState, _: &mut Window, cx: &mut App) {
+    session_list_then(
+        state,
+        |_, state, _, cx| {
+            for (file, title, received, total, publishing) in [
+                ("artifacts.zip", "Build", 4_200_000, Some(12_000_000), false),
+                ("trace.log", "Debug", 38_000, None, false),
+                ("report.pdf", "Report", 315_000, Some(315_000), true),
+            ] {
+                let request = crate::layers::downloads::tests::start(
+                    file, title, received, total, publishing, cx,
+                );
+                state.keep.borrow_mut().push(Box::new(request));
+            }
+            state.after.set(Some(|list, _, window, cx| {
+                let button = list.read(cx).downloads_button().clone();
+                button.update(cx, |button, cx| button.toggle(window, cx));
+            }));
+        },
+        cx,
+    );
+}
+
 /// The rail's notices panel with nothing in it (reference `notices-empty`): the header, "No notifications", and the
 /// footer with Clear resolved unavailable and Close; the bell quiet, in the open look.
 pub(super) fn notices_empty_setup(state: &SceneState, _: &mut Window, cx: &mut App) {

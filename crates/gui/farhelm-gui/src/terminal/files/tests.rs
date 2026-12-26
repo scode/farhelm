@@ -2035,8 +2035,102 @@ fn an_alt_click_on_a_path_moves_the_cursor_only_without_a_ready_file(cx: &mut Te
     assert_eq!(h.admitted(), ["/work/notes.txt"]);
 }
 
+/// A long name can fill the whole message box before the word "failed". Even in the narrowest pane,
+/// the reason and a recognizable part of the file name must both fit. The full escaped name is still read aloud.
+#[test]
+fn a_long_file_name_leaves_room_for_the_download_error() {
+    use crate::notices::{DownloadEnd, EndedDownload};
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    // Give the shared line the terminal font and a tall inherited line height, as in a chat at large text size.
+    struct Pane(gpui::Entity<FileLinks>);
+
+    impl Render for Pane {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .font_family(TERMINAL_FONT)
+                .line_height(px(34.))
+                .child(self.0.read(cx).status_line(cx).unwrap())
+        }
+    }
+
+    let fonts = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+        crate::assets::UI_FONT,
+    ));
+    let mut cx =
+        gpui::HeadlessAppContext::with_asset_source(fonts, Arc::new(crate::assets::Assets));
+    cx.update(crate::bootstrap::install).unwrap();
+    let files = cx.update(|cx| cx.new(|_| FileLinks::new("s1".into(), None, |_| true)));
+    let stem = "WWWW-".repeat(44);
+    let why = "the file is no longer readable on this host";
+    let ended = Rc::new(EndedDownload::new(
+        HostText::from_host(format!("{stem}\u{202e}a.txt")),
+        None,
+        DownloadEnd::Failed(HostText::from_host(why)),
+    ));
+    cx.update(|cx| {
+        files.update(cx, |files, cx| {
+            files.show_failure(
+                ended.status_line(download::SENTENCE_ID),
+                Notice::DownloadEnded(ended),
+                cx,
+            );
+        });
+    });
+    let window = cx
+        .open_window(gpui::size(px(320.), px(100.)), |_, cx| {
+            cx.new(|_| Pane(files))
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let nodes = cx
+        .update_window(window.into(), |_, window, cx| {
+            window.set_driver_enabled(true);
+            window.draw(cx).clear(cx);
+            window.driver_nodes().to_vec()
+        })
+        .unwrap();
+    let status = nodes
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some(STATUS_LINE))
+        .unwrap();
+    let label = format!("Download failed: {why}, File: {stem}<U+202E>a.txt");
+    assert_eq!(status.label.as_deref(), Some(label.as_str()));
+    // The driver records even the text outside the clip. Check the bounds of the actual wrapped text.
+    let texts: Vec<_> = nodes.iter().flat_map(|node| &node.texts).collect();
+    let [error, file] = texts.as_slice() else {
+        panic!("expected the reason and the file, saw {texts:?}");
+    };
+    assert_eq!(
+        crate::host_text::tests::painted_words(&error.text),
+        format!("Download failed: {why}")
+    );
+    assert!(
+        file.text.contains("WWWW-") && file.text.ends_with('…'),
+        "{file:?}"
+    );
+    assert!(
+        error.bounds.size.height > file.bounds.size.height,
+        "the reason wraps: {texts:?}"
+    );
+    assert_eq!(error.visible_bounds, error.bounds, "{error:?}");
+    assert!(
+        file.visible_bounds.size.width > px(0.)
+            && file.visible_bounds.top() >= error.bounds.bottom(),
+        "{texts:?}"
+    );
+    assert_eq!(
+        file.visible_bounds.size.height, file.bounds.size.height,
+        "{file:?}"
+    );
+}
+
+const LOST_DOWNLOAD: &str =
+    "Download failed: the connection to the helm was lost: connection reset, File: notes.txt";
+
 /// A success is news for a moment, while a failure is something the user must read, so they leave differently
-/// (R-9XT34: "success fades after a few seconds; a failure stays until the next click or download there").
+/// (R-9XT34).
 /// Specified (the old "browser and native successes fade, while a failure waits for a terminal click" and "replacement
 /// cancels an earlier notice deadline and retires a failure"): a success is gone five seconds after it showed, not
 /// before; a later download replaces it and the earlier deadline does not take the new line away; a failure, in the
@@ -2076,7 +2170,7 @@ fn a_success_fades_and_a_failure_stays_until_the_next_press_or_download(cx: &mut
         status: 502,
         message: "the host went away".into(),
     }));
-    let failed = "Download failed: the host went away";
+    let failed = "Download failed: the host went away, File: notes.txt";
     advance(h.cx, Duration::from_secs(10));
     assert_eq!(h.status().as_deref(), Some(failed), "a failure stays");
     h.click(on);
@@ -2086,10 +2180,7 @@ fn a_success_fades_and_a_failure_stays_until_the_next_press_or_download(cx: &mut
         "the next download replaces it"
     );
     h.save(Err(TransferError::Lost("connection reset".into())));
-    assert!(
-        h.status()
-            .is_some_and(|line| line.starts_with("Download failed: "))
-    );
+    assert_eq!(h.status().as_deref(), Some(LOST_DOWNLOAD));
     h.rest_on(blank);
     assert!(h.status().is_some(), "moving the pointer leaves it");
     h.click(blank);
@@ -2954,9 +3045,9 @@ fn with_a_copy_and_a_save_running_the_line_names_the_copy_and_a_refusal_still_cl
     h.click_with(data, copy_chord(Platform::Mac));
     assert_eq!(h.status().as_deref(), Some("Copying…"), "the premise");
     h.save(Err(TransferError::Lost("connection reset".into())));
-    assert!(
-        h.status()
-            .is_some_and(|line| line.starts_with("Download failed: ")),
+    assert_eq!(
+        h.status().as_deref(),
+        Some(LOST_DOWNLOAD),
         "the premise: the second save failed while the first and the copy run"
     );
     h.rest_on(blank);
@@ -3180,7 +3271,7 @@ fn a_save_failing_behind_a_refusal_shows_its_failure(cx: &mut TestAppContext) {
     h.save(Err(TransferError::Lost("connection reset".into())));
     assert_eq!(h.refusal(), None);
     let failed = h.status().expect("the failure shows");
-    assert!(failed.starts_with("Download failed: "), "{failed:?}");
+    assert_eq!(failed, LOST_DOWNLOAD);
     advance(h.cx, Duration::from_secs(10));
     assert_eq!(h.status(), Some(failed), "and stays");
 }
@@ -3525,6 +3616,116 @@ fn a_message_that_comes_up_under_the_pointer_holds_nothing_back(cx: &mut TestApp
     assert_eq!(h.admitted().len(), 2, "and a click saves the file again");
 }
 
+// ---- Cancelling a save ----------------------------------------------------------------------------------------------
+
+impl Files<'_> {
+    /// Cancel the oldest running save through the same store as the panel. Check the request as well as the
+    /// line, since forgetting an entry while leaving the transfer alive would look the same on screen.
+    fn cancel_oldest(&mut self, request: usize) {
+        assert!(!self.downloads[request].2.as_ref().unwrap().abandoned());
+        self.cx.update(|_, cx| {
+            let downloads = session::current_downloads(cx).unwrap();
+            let id = downloads.read(cx).rows()[0].id;
+            downloads.update(cx, |store, cx| store.cancel(id, cx));
+        });
+        settle(self.cx);
+        redraw(self.cx);
+        assert!(self.downloads[request].2.as_ref().unwrap().abandoned());
+        assert!(self.posted().is_empty(), "Cancel posts nothing");
+    }
+}
+
+/// Two clicks on one file can be cancelled separately, even after the user has left the terminal.
+/// A hidden terminal must come back with progress for the remaining save only.
+#[gpui::test]
+fn cancel_from_another_session_abandons_only_its_save(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    h.cx.update(|_, cx| crate::local_state::select("s2", cx));
+    h.cancel_oldest(0);
+    assert!(!h.pending().abandoned());
+    assert_eq!(h.hidden_line().as_deref(), Some("Downloading…"));
+    h.cancel_oldest(1);
+    assert_eq!(h.hidden_line(), None);
+}
+
+/// The copy and the saves share a line but have independent lifetimes. Cancel must restore the copy's
+/// progress both with another save running and when only the copy is left.
+#[gpui::test]
+fn cancel_restores_copy_progress_with_or_without_another_save(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.start_a_copy();
+    let on = h.at_cell(2, 6);
+    h.click(on);
+    h.click(on);
+    assert_eq!(h.admitted().len(), 2);
+    assert_eq!(h.status().as_deref(), Some("Downloading…"));
+    for request in 0..2 {
+        h.cancel_oldest(request);
+        assert!(!h.copies[0].2.as_ref().unwrap().abandoned());
+        assert_eq!(h.status().as_deref(), Some("Copying…"));
+    }
+    h.read_back(Ok(b"copied".to_vec()));
+    assert_eq!(h.status().as_deref(), Some("Copied to clipboard"));
+}
+
+/// A failure is the only explanation a user gets. Cancel must leave it in place, including when
+/// the failed operation was a copy and the cancelled operation was a save.
+#[gpui::test]
+fn cancel_preserves_a_save_or_copy_failure(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.start_two_saves();
+    let refused = || TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    };
+    h.save(Err(refused()));
+    let failed = Some("Download failed: the host went away, File: notes.txt");
+    assert_eq!(h.status().as_deref(), failed);
+    h.cancel_oldest(0);
+    assert_eq!(h.status().as_deref(), failed);
+
+    let on = h.at_cell(2, 6);
+    h.click(on);
+    assert_eq!(h.admitted().len(), 3);
+    h.start_copy(on, "notes.txt");
+    h.read_back(Err(refused()));
+    let failed = Some("Copy failed: the host went away");
+    assert_eq!(h.status().as_deref(), failed);
+    h.cancel_oldest(2);
+    assert_eq!(h.status().as_deref(), failed);
+}
+
+/// Cancel has no result of its own to replace a success. Once that success fades, the line must not
+/// resurrect progress for the cancelled save.
+#[gpui::test]
+fn cancel_preserves_a_success_until_it_fades(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.start_two_saves();
+    h.save(Ok(saved("/downloads/notes.txt", OpenOutcome::NotAsked)));
+    let success = Some("Saved to /downloads/notes.txt");
+    assert_eq!(h.status().as_deref(), success);
+    h.cancel_oldest(0);
+    assert_eq!(h.status().as_deref(), success);
+    advance(h.cx, Duration::from_secs(5));
+    assert_eq!(h.status(), None);
+}
+
+/// Dismissing progress is deliberate. Cancelling one of two saves must not put the line back for the other.
+#[gpui::test]
+fn cancel_leaves_dismissed_progress_hidden(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.start_two_saves();
+    let over = test_support::center(h.cx, STATUS_LINE);
+    h.click_at(over);
+    redraw(h.cx);
+    assert_eq!(h.status(), None);
+    h.cancel_oldest(0);
+    assert!(!h.pending().abandoned());
+    assert_eq!(h.status(), None);
+}
+
 // ---- A copy ends with its terminal. A save goes on. -------------------------------------------------------------------
 
 impl Files<'_> {
@@ -3583,9 +3784,7 @@ impl Files<'_> {
         let owner = self.owner.clone();
         self.cx.update(|_, cx| {
             let status = &owner.read(cx).files().read(cx).status;
-            status
-                .as_ref()
-                .map(|status| status.line.accessible_name().to_string())
+            status.as_ref().map(|status| status.words().0.to_string())
         })
     }
 
@@ -3835,10 +4034,7 @@ fn a_save_that_ends_in_the_terminal_shown_posts_no_notice(cx: &mut TestAppContex
     let on = h.at_cell(2, 6);
     h.click(on);
     h.save(Err(TransferError::Lost("connection reset".into())));
-    assert!(
-        h.status()
-            .is_some_and(|line| line.starts_with("Download failed: "))
-    );
+    assert_eq!(h.status().as_deref(), Some(LOST_DOWNLOAD));
     assert_eq!(h.posted(), [""; 0]);
 }
 
@@ -3904,7 +4100,7 @@ fn a_failure_in_view_moves_to_a_notice_when_the_terminal_is_dimmed(cx: &mut Test
     assert_eq!(h.posted(), [""; 0], "the premise: no notice yet");
     assert_eq!(
         h.status().as_deref(),
-        Some("Download failed: the host went away"),
+        Some("Download failed: the host went away, File: notes.txt"),
         "the premise: the line reports it"
     );
     for _ in 0..2 {
@@ -4012,7 +4208,10 @@ fn a_hidden_line_keeps_an_unread_failure(cx: &mut TestAppContext) {
         message: "the host went away".into(),
     }));
     let failed = h.hidden_line().expect("the failure shows");
-    assert!(failed.starts_with("Download failed: "), "{failed}");
+    assert_eq!(
+        failed,
+        "Download failed: the host went away, File: notes.txt"
+    );
     h.hide();
     h.finish_hidden(0);
     assert_eq!(h.posted().len(), 1, "the other save's end is reported");

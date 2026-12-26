@@ -41,6 +41,9 @@ itself in the session-list part.
 - R-7M61P: A failed registry refresh keeps the avatars, naming their state as last-read; a failed first read invents no
   hosts.
 - R-RAXFJ: The rail scrolls independently while Hosts, Settings and Help stay reachable at its foot.
+- R-QVCRM: While the downloads list (R-XWERQ) has an entry or is open, the rail shows a Downloads button between the
+  notices bell and the metered count, with the number of running downloads if there are any. Otherwise the button is
+  absent. Its hover help and accessible name say how many are running.
 - R-K8ZS0: Between the notices bell and Hosts the rail counts registered metered environments running or possibly
   billing. It hides zero and warns in amber for uncertain state, failed deletion or a connected host reporting zero
   sessions on a successful refresh. Hover and the accessible name explain the count and flag a failed registry refresh.
@@ -308,6 +311,14 @@ test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_failed_read_keeps_the_rows_it_
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::a_long_host_list_scrolls_above_the_foot_which_stays_put
+
+### R-QVCRM: The Downloads button
+
+The button has a label when expanded (R-S9E1X).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::the_last_row_leaves_the_panel_and_its_anchor_until_close,
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::downloads_fit_above_metered_hosts_in_both_rail_widths
 
 ### R-K8ZS0: Environments that may be billing
 

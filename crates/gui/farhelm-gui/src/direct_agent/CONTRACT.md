@@ -141,10 +141,10 @@ drawing, ticking visible clocks, accepting new input, marking anything read or g
 fresh presentation for guarded input (R-K1HWE). Actions already accepted can finish, including a startup interrupt. A
 download or a Cmd-click save goes on whether or not anything is parked. A contents copy goes on, and then writes the
 clipboard, for as long as its owner is kept: the surface for one started in the chat, the whole set for one started in a
-shell tab. A copy still reading when its owner is dropped is cancelled. A download that ends while the chat isn't shown,
-or a contents copy that fails or is cancelled then, reports in a notice (R-9XT34, R-NY7J3). A mouse press still held on
-a link or a text selection does not carry on, in a shell tab or in the transcript: it is abandoned, as on a tab switch
-(R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept (R-2P4J5).
+shell tab. A copy still reading when its owner is dropped is cancelled. A download that finishes or fails while the chat
+isn't shown, or a contents copy that fails or is cancelled then, reports in a notice (R-9XT34, R-NY7J3). A mouse press
+still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is abandoned, as on
+a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept (R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_the_session_cancels_a_shell_tabs_link_press,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_answer_on_its_way_settles_while_another_session_is_open,
