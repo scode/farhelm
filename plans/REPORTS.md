@@ -115,3 +115,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`visible-template-undo`](reports/visible-template-undo.report.md) landed 2026-12-26 in #6947: Keep Undo visible after template deletion.
 - [`temporary-input`](reports/temporary-input.report.md) landed 2026-12-26 in #6948: Specify that prompt attachments are temporary.
 - [`mac-tab-away`](reports/mac-tab-away.report.md) landed 2026-12-26 in #6946: Move away from Delete with Tab on Mac.
+- [`busy-template-keys`](reports/busy-template-keys.report.md) landed 2026-12-26 in #6924: Keep shortcut typing out of chat during launch.
