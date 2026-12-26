@@ -1,8 +1,8 @@
 +++
 summary = "Settings → Credentials, its secret editor, and the shared metadata-only credential catalog reader feeding credential pickers."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings/tensorlake","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping"]
-wire_depends = ["crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/ui_channel"]
-implements = ["environments-credentials","environments-recipes","security","settings-and-preferences","keyboard-focus","desktop-chrome-and-ui"]
+wire_depends = ["crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
+implements = ["environments-credentials","environments-recipes","security","tensorlake-hosts","settings-and-preferences","keyboard-focus","desktop-chrome-and-ui"]
 implements_rules = ["R-MSEN9"]
 
 [[owns]]

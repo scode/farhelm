@@ -811,24 +811,6 @@
   No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-settings-split-drops-security-and-tensorlake-routing.md
-
-- Outcome: `fix spec`
-- Assessment: Someone changing Settings asks the project's tooling which rules apply. Several security and sandbox rules
-  are missing from the answer since the code was split up, so a change that breaks one could pass review unnoticed.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Read the current manifests.
-  settings/CONTRACT.md doesn't implement the security part and lacks R-1E8H3, R-8YYQY and R-VYXY7.
-  settings/ntfy/CONTRACT.md lists only R-TJ3KT, not R-NBT3T. settings/credentials/CONTRACT.md lacks the Tensorlake
-  settings module, its wire dependency and the sandbox host part. settings/recipes/CONTRACT.md lacks the sandbox host
-  part and R-DP4DG (it has R-QRKZW). Bucket: `other`. other is right: no wrong behavior today.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
-  missing entries to the four manifests. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## trailing-r-p529b-and-r-kfy26-dropped-obligations.md
 
 - Outcome: `fix spec`
