@@ -102,8 +102,9 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-MH2DV: A long option list supplies a computed text width.
 - R-PPBCM: Enter on a choice control runs the dialog's main action only when the owner hands it one
   (`components::enter_choice`).
-- R-XBXJ6: The launcher's own tab strip takes the Enter rule through `components::on_enter_choice`.
-- R-FD7CR: With the main action, a segment or chip applies its option first; other choice controls run it with the
+- R-XBXJ6: The shared tab strip takes the choice controls' Enter rule through `components::on_enter_choice` when its
+  owner gives it a main action, as the launcher does for its Agent and Command tabs.
+- R-FD7CR: With the main action, a segment, chip or tab applies its option first; other choice controls run it with the
   values shown.
 - R-YPT41: Under the Enter rule a held Enter does nothing, a modified Enter goes on, and Space or a click only chooses.
 - R-BN6N3: GPUI Kit is used only for `Root`, text inputs and named primitives, and only in the app crate.
@@ -457,26 +458,28 @@ enforced_by: review
 ### R-PPBCM: The Enter rule for choice controls
 
 Enter on a choice control is one rule of the component layer (`components::enter_choice`). A control takes it only when
-its owner hands it the dialog's main action, through an `on_enter` builder on the radio group, the checkbox and the
-select. Without the action, every control keeps its own Enter.
+its owner hands it the dialog's main action, through an `on_enter` builder on the radio group, the checkbox, the select
+and the tab strip. Without the action, every control keeps its own Enter.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/checkbox.rs::enter_on_a_checkbox_with_a_main_action_runs_it_without_toggling,
 test:crates/gui/farhelm-gui/src/components/tests/radio_group.rs::space_chooses_a_focused_radio_and_enter_goes_on_to_the_owner
 
-### R-XBXJ6: The launcher's tab strip
+### R-XBXJ6: The tab strip's Enter rule
 
-The launcher draws its own Agent and Command tab strip and gives its tabs the choice controls' Enter rule through
-`components::on_enter_choice`. That is no general exception to R-NJES0.
+The launcher's Agent and Command tabs are the shared `components::TabStrip`, not tabs of its own, so a change to the
+strip reaches them. Without a main action, as in Add Host, Enter only chooses the tab.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/components/tests/enter_choice.rs::an_areas_own_tab_takes_the_enter_rule_through_the_helper
+test:crates/gui/farhelm-gui/src/components/tests/enter_choice.rs::an_areas_own_tab_takes_the_enter_rule_through_the_helper,
+test:crates/gui/farhelm-gui/src/components/tests/tab_strip.rs::the_tab_strip_moves_with_the_arrows_and_enter_chooses_then_launches,
+review
 
 ### R-FD7CR: What Enter applies
 
 Beyond R-YPHS5 (the launcher's Enter on a choice): with the action, a plain Enter applies the focused choice and runs
-that action. A segment or chip applies its option first, while a radio, a checkbox and a closed select apply nothing and
-run the action with the values shown.
+that action. A segment, chip or tab applies its option first, while a radio, a checkbox and a closed select apply
+nothing and run the action with the values shown.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/select.rs::enter_on_a_closed_select_with_a_main_action_runs_it_with_the_value_shown,

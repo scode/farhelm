@@ -1438,10 +1438,6 @@ consequences.
   their hover help, so a screen reader isn't told why a host's Suspend or Resume is off, or that Adopt clears its
   credentials and tunnels (`components/menu_item.rs:441`; `R-R6TZG`).
 
-- [`launcher-tab-strip-rule-stale.md`](launcher-tab-strip-rule-stale.md) — Spec text: `R-XBXJ6` says the launcher draws
-  its own Agent/Command tab strip, but the code uses the shared `TabStrip`, and the rule's cited test covers a stand-in
-  tab (`components/CONTRACT.md:422`).
-
 - [`question-consequences-silent-to-screen-readers.md`](question-consequences-silent-to-screen-readers.md) — The line
   under a dialog's title (`components/dialog.rs:453`) and a failed answer's reason in the app's own words (`reason` in
   `prompt.rs`) are bare text, so a screen reader doesn't get them (`R-R6TZG`).

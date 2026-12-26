@@ -1,8 +1,8 @@
 //! Tests of the choice controls' Enter rule, `on_enter_choice` in `components/mod.rs`.
 //!
 //! The rule itself (apply, then the main action, once; a held Enter taken and inert; a modified Enter passed on) is
-//! pinned once, here, on the helper as an area's own tab uses it. Per control only its wiring is pinned, in that
-//! control's tests: `radio_group.rs`, `checkbox.rs` and `select.rs`.
+//! pinned once, here, on the helper as the shared tab strip uses it. Per control only its wiring is pinned, in that
+//! control's tests: `radio_group.rs`, `checkbox.rs`, `select.rs` and `tab_strip.rs`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -17,10 +17,11 @@ use crate::test_support::{click, keys, open};
 
 use super::stroke;
 
-/// Why this matters: the launcher draws its own Agent and Command tabs, and Enter on one chose that tab and then
-/// launched (the old launcher's `enter_choice`). Those tabs must follow the same rule as this layer's choices, through
-/// [`crate::components::on_enter_choice`], not a copy of it that can drift. This is also the one test of the rule's
-/// whole contract, the held and modified Enter included; the per-control tests pin only each control's wiring.
+/// Why this matters: Enter on one of the launcher's Agent and Command tabs chooses that tab and then launches (the old
+/// launcher's `enter_choice`). Those tabs are the shared tab strip, which must follow the same rule as this layer's
+/// other choices, through [`crate::components::on_enter_choice`], not a copy of it that can drift. This is also the one
+/// test of the rule's whole contract, the held and modified Enter included; the per-control tests pin each control's
+/// wiring (the strip's also a held Enter).
 ///
 /// Specified, on a tab drawn with the helper and the shared click rule, with its own Enter listener after the helper,
 /// inside an element listening for Enter: Enter pressed and released chooses the tab once and then runs the action

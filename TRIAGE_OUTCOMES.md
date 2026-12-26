@@ -1388,24 +1388,6 @@
   would help everyone. About 50 lines, tests included.
 - Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
-## launcher-tab-strip-rule-stale.md
-
-- Outcome: `fix spec`
-- Assessment: The internal description says that the launcher's tabs are a special case drawn apart from the shared
-  ones. They now use the shared ones, so someone changing tabs could wrongly believe the launcher is unaffected.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-XBXJ6 (components/CONTRACT.md:427-430)
-  says the launcher draws its own strip. launcher/view.rs about :3042 uses `TabStrip::new("launcher-tabs", ...)`, and
-  the only non-test caller of `on_enter_choice` is components/tab_strip.rs:298. The same stale statement is in
-  components/mod.rs:550-551 and components/tests/enter_choice.rs:18-20. components/tests/tab_strip.rs:65 covers the
-  shipped strip. Bucket: `other`. `other` is right: no user effect.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-XBXJ6.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
-  rule and the two stale comments. No code change.
-- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
-
 ## reconnect-card-details-silent.md
 
 - Outcome: `fix code`
