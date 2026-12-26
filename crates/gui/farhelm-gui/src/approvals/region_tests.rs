@@ -3304,8 +3304,8 @@ fn review_host_speaks_again_once_the_requests_own_dialog_closed(cx: &mut TestApp
 /// Specified, with two host adds waiting and the first's dialog open: Review host… on the second's card says to finish
 /// the first request because closing it denies it, and leaves the first's dialog open with nothing sent. Once the
 /// first's Allow is accepted and its request has ended, that line goes by itself: the user did as it said. Closing the
-/// first's dialog, which now shows its probe, denies nothing, so the same press gives the ordinary words. So it does
-/// with an ordinary Add host open.
+/// first's dialog, which now shows its probe, denies nothing, so the same press gives the ordinary words. Those go
+/// away when the dialog closes and stay gone over a new dialog until the next press.
 #[gpui::test]
 fn review_host_says_to_finish_another_request_first(cx: &mut TestAppContext) {
     use crate::hosts::add::tests::destination;
@@ -3365,21 +3365,32 @@ fn review_host_says_to_finish_another_request_first(cx: &mut TestAppContext) {
     );
     helm.reply(probe, 409, Some(json!("refused for a test")));
     settle(cx);
+    assert_eq!(
+        refusal_on_screen(cx, "second").as_deref(),
+        ordinary,
+        "the dialog still blocks the card after the probe ends"
+    );
     keys(cx, "escape");
     assert!(!any_open(cx), "premise: the first's dialog closed");
     assert!(helm.commands().is_empty(), "and denied nothing");
+    assert_eq!(
+        refusal_on_screen(cx, "second"),
+        None,
+        "the line goes with the dialog"
+    );
 
     cx.update(|window, cx| {
         let mark = crate::focus::Mark::take(cx);
         crate::hosts::add::open(&terminal, &mark, window, cx)
     })
     .expect("premise: the ordinary Add host opens");
-    // The answer to this press would read the same as the last one's, so the card is opened afresh to clear that first.
-    push(&mut helm, &[], &["second"]);
-    push(&mut helm, std::slice::from_ref(&second), &[]);
     cx.executor().advance_clock(ARM_DELAY);
     settle(cx);
-    assert_eq!(refusal(cx, "second"), None, "premise: no line is left");
+    assert_eq!(
+        refusal(cx, "second"),
+        None,
+        "a later dialog does not restore the line"
+    );
     assert!(answers_presses(cx, REVIEW), "premise: the card is armed");
     click(cx, REVIEW);
     assert_eq!(
@@ -3387,6 +3398,45 @@ fn review_host_says_to_finish_another_request_first(cx: &mut TestAppContext) {
         ordinary,
         "over an ordinary dialog"
     );
+}
+
+/// R-G4PW5: Review host asks the user to wait only until the probe ends. A failed probe can leave the pushed
+/// collections unchanged, so check the frame the app drew on its own after each reply. A new probe must not
+/// bring the line back without a new press, and finishing a probe must never open the dialog by itself.
+#[gpui::test]
+fn review_host_forgets_a_finished_host_change(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{nothing_in_flight, start_work};
+    use crate::operations::{OpKey, Work};
+
+    const REVIEW: &str = "approval-add-1-answer-allow";
+    let (mut helm, cx, _) = open(cx, &[host_add("add-1", "asker", "ops@new.example")]);
+    for (status, body) in [(409, Some(json!("probe refused"))), (204, None)] {
+        let probe = start_work(&mut helm, cx, Work::Probe, OpKey::new_host_add());
+        assert_eq!(
+            refusal(cx, "add-1"),
+            None,
+            "starting a probe brings no line back"
+        );
+        assert!(answers_presses(cx, REVIEW), "premise: the card is armed");
+        click(cx, REVIEW);
+        assert_eq!(
+            refusal(cx, "add-1").as_deref(),
+            crate::hosts::add::NotOpened::HostChangeInFlight.reason()
+        );
+        assert!(!any_open(cx), "the probe blocks Add host");
+        helm.reply(probe, status, body);
+        settle(cx);
+        assert!(nothing_in_flight(cx), "premise: the probe ended");
+        assert_eq!(
+            refusal_on_screen(cx, "add-1"),
+            None,
+            "after a {status} reply"
+        );
+        assert!(!any_open(cx), "the press was not queued");
+        assert!(helm.commands().is_empty(), "nothing was answered");
+        cx.executor().advance_clock(ARM_DELAY);
+        settle(cx);
+    }
 }
 
 /// R-G4PW5: "opening it is not approval", and repeated Enter cannot answer a new question.

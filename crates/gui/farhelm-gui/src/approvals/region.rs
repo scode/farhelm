@@ -326,6 +326,10 @@ enum Holds {
     UntilPressed,
     /// While a tunnel warning is open: the words say that another tunnel action is in progress.
     WhileWarningOpen,
+    /// While a focus-taking layer blocks Add host. A popover that never takes focus doesn't block it.
+    WhileFocusLayerOpen,
+    /// Until the last host change ends, whether it succeeds or fails.
+    WhileHostChangeInFlight,
     /// While the open Add host dialog answers another waiting request ([`Region::dialog_answers_a_waiting_request`]).
     /// The words send the user to that dialog, and would send them to a finished request once they did as told.
     WhileOtherRequestOpen,
@@ -443,8 +447,8 @@ impl Region {
             .unwrap_or_default()
     }
 
-    /// The store changed: forget a choice whose request is gone (the oldest opens), tell the pause what is shown now (a
-    /// change disarms the answers for 700 ms), and redraw.
+    /// Reconcile the choice and refusal with the waiting requests. A change to the list or the expanded
+    /// request disarms the answers for 700 ms.
     fn observe(&mut self, cx: &mut Context<Self>) {
         let waiting = Self::waiting(cx);
         if self
@@ -496,18 +500,19 @@ impl Region {
         open.reveal_copy_id = open.copy_id.is_focused(window);
     }
 
-    /// Drop a refusal line about something open once that has closed ([`Holds`]). "Another tunnel action is already in
+    /// Drop a refusal line once its cause goes away ([`Holds`]). "Another tunnel action is already in
     /// progress" goes away with the tunnel warning: left up, it would be false after Cancel, and after Allow it would
     /// hide why the helm refused the answer. The line about another request's dialog goes once that
     /// request no longer waits or its dialog closed.
     ///
-    /// The entry is removed and not just left undrawn, because the next warning or dialog, about something else, would
-    /// bring it back. Closing a layer or losing a request draws the region again, so doing this as it is drawn is soon
-    /// enough.
+    /// Leaving the entry undrawn would bring it back on the next dialog or host change. Reading the operation
+    /// store here during drawing lets GPUI redraw the region even when a failed probe sends no store update.
     fn drop_settled_refusal(&mut self, window: &Window, cx: &App) {
         let settled = match self.refused.as_ref().map(|refused| refused.holds) {
             None | Some(Holds::UntilPressed) => false,
             Some(Holds::WhileWarningOpen) => !layers::above_approval_region_open(window, cx),
+            Some(Holds::WhileFocusLayerOpen) => !layers::focus_layer_open(window, cx),
+            Some(Holds::WhileHostChangeInFlight) => !crate::hosts::host_change_in_flight(cx),
             Some(Holds::WhileOtherRequestOpen) => {
                 !self.dialog_answers_a_waiting_request(window, cx)
             }
@@ -698,9 +703,12 @@ impl Region {
         window: &Window,
         cx: &App,
     ) -> Option<(&'static str, Holds)> {
-        let ordinary = why.reason().map(|words| (words, Holds::UntilPressed));
-        if why != NotOpened::AnotherDialog {
-            return ordinary;
+        match why {
+            NotOpened::Nothing => return None,
+            NotOpened::HostChangeInFlight => {
+                return Some((why.reason()?, Holds::WhileHostChangeInFlight));
+            }
+            NotOpened::AnotherDialog => {}
         }
         // The request's own dialog counts whether or not the request still waits: the helm can have taken its Allow
         // while the dialog's probe runs, and the user is still looking at what they asked for.
@@ -713,7 +721,7 @@ impl Region {
         } else if self.dialog_answers_a_waiting_request(window, cx) {
             Some((ANOTHER_REQUEST_OPEN, Holds::WhileOtherRequestOpen))
         } else {
-            ordinary
+            Some((why.reason()?, Holds::WhileFocusLayerOpen))
         }
     }
 

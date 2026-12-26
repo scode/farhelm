@@ -83,7 +83,8 @@ per-host grants, the agent YOLO guard (`crates/farhelm-helm/src/yolo_guard.rs`) 
 **A card shows what approval does**
 
 - R-6CE4M: What a card shows is what an approval does: launches are fully resolved before the card, and the dispatched
-  launch is the one shown. A Restart that may start fresh shows the start command too.
+  launch is the one shown. A Restart that may start fresh shows the start command too. Its heading and waiting-list
+  label say that resuming depends on a saved conversation. With no launch details, neither promises to resume.
 - R-W22M9: Stop and Delete cards get the target's optional program category (no command text) from
   `ApprovalSession.launch_kind`; omitted or unknown means "main program".
 - R-2RM4X: A Delete card describes the same live target snapshot that sets its liveness guard.
@@ -282,12 +283,15 @@ Beyond R-6QGPK (an agent's acting commands run only with the user's approval or 
 complete before the card is built, and dispatch uses that resolved launch. A plain Restart of an agent that can fall
 back to a fresh start (`CONTRACT/sessions-restart.md`, R-KFY26) may run the start command instead of the resume command,
 which is decided only after the old agent has stopped. Its card shows both, the start command labelled as what runs only
-if no saved conversation is found. Every such agent's card shows both, including for a session that would only resume,
-since the helm cannot tell when it builds the card and the conversation can change while the card waits.
+if no saved conversation is found. Its heading and waiting-requests label also say that resuming depends on a saved
+conversation, and a Restart card with no launch details does not promise to resume. For an agent that can start fresh,
+the card shows both commands even for a session that would only resume, since the helm cannot tell when it builds the
+card and the conversation can change while the card waits.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::initial_prompt_create_cards_show_and_dispatch_the_same_message,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_restart_that_may_start_fresh_shows_both_commands,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::restart_heading_and_waiting_label_follow_the_launch,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_restart_with_a_resume_command_shows_only_that_command,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::restarts_that_can_start_fresh_are_the_ones_cards_name, review
 
