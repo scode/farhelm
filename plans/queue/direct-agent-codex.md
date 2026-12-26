@@ -976,3 +976,27 @@ They follow from Decision 11 and from the rules as `keep-typed-messages` leaves 
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-26 (claim 880e54).
+
+### Can Codex (Farhelm) use the host's existing ChatGPT sign-in?
+
+The plan promises that someone already signed in to terminal Codex can start a chat in Farhelm without signing in again.
+Codex would handle its own credentials on the destination host. Farhelm would never read or copy them.
+
+The [app-server guide](https://learn.chatgpt.com/docs/app-server#auth-endpoints) says existing local or open-source apps
+using app-server authentication can continue. Farhelm currently asks the server only where Codex keeps its files. It has
+never used that connection to run an authenticated chat.
+[OpenAI Support](https://community.openai.com/t/independent-native-oauth-public-client-registration-request-for-agent/1389585/5)
+warns new clients against reusing CLI credentials. That answer concerns a different app. I found no clear statement
+covering a new client that leaves the host's sign-in entirely inside Codex. A working test alone cannot settle this
+under our documented-interface rule (R-K9N6P).
+
+I recommend keeping terminal Codex unchanged and holding the direct integration until OpenAI confirms that use for local
+and remote hosts. If applicable provider guidance already exists, record it so execution can resume. Otherwise, should
+we wait for clarification or replan around
+[separate authorization for Farhelm](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)?
+That would require another sign-in and a new decision about credential handling on remote hosts. The current plan
+excludes both, and Farhelm must not ship subscription credentials to hosts (R-RCF9H).
