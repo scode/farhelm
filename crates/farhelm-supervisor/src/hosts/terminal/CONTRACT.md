@@ -93,7 +93,8 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
 - R-KQHJK: Stop, Restart, Delete and the rollback of a create or a Restart whose host started take their kill root from
   the host's child (a terminal host's, or a directly integrated agent's agent host's) as pinned at adoption or over a
   recorded host's verified connection, re-checked against the process table, also when only that child still runs; a
-  host never read to pin it gives no root (R-JTD92).
+  host never read to pin it gives no root (R-JTD92). See the detail on an unread child for when a failed create signals
+  a verified agent host and when a failed Restart leaves it running or cannot confirm cleanup.
 - R-EXVER: The host carries no session marker and is outside the launch's scope, so Stop leaves the host running and
   showing the final screen.
 - R-2SM19: A launch that never started is classified, and quoted from the emulator's screen (a directly integrated
@@ -373,10 +374,13 @@ A host start that itself failed (R-FPGPW) gives no root when no host is left. A 
 that reads as this session's, as an agent host that may be left or a terminal host that reported ready but could not be
 adopted may, is read first, and its running child is pinned over the connection the host is then ended over, for the
 rollback of a create or a Restart alike. One whose child cannot be read is ended all the same and leaves the cleanup
-unconfirmed (R-TMNM3). A failed Restart's agent host whose child cannot be read differs: one that may still run is left
-running (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832), and one found gone before its child was
-read gives no root. A terminal host that no longer answers so gives no root either. Without a root the rollback goes by
-the scope and the markers.
+unconfirmed (R-TMNM3). For a failed create's agent host whose tag was already verified, that includes the verified
+signal (R-BY6RJ) to that same process when it stops answering. A failed Restart's agent host whose child cannot be read
+differs only when it may still run. It is then left running (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`,
+R-BQ832). One that answered with this session's tag but was found gone before its child was read gives no root and
+leaves the cleanup unconfirmed too (R-TMNM3). One already gone when the rollback first looks for it counts as no host
+left, as above. A terminal host that stopped answering so gives no root either. Without a root the rollback goes by the
+scope and the markers.
 
 A session a create keeps because the sweep, or the end of that host or of its start, was not confirmed keeps the pinned
 child as the root of its later Restart or Delete while this supervisor runs, and of its later Stop where Stop is not
@@ -401,6 +405,12 @@ test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_termi
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_lost_agent_host_start_ends_the_agent_it_had_running,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_session_kept_after_a_lost_agent_host_start_deletes_its_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_lost_agent_host_start_whose_agent_cannot_be_read_keeps_the_session,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_create_signals_the_host_that_froze_during_the_child_check,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_create_spares_a_replacement_host_it_cannot_verify,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_create_retries_once_when_the_first_tag_check_fails,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_losing_its_host_during_the_child_check_is_unconfirmed,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_restores_the_previous_run_when_its_host_was_already_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_leaves_a_host_hung_during_the_child_check_running,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_new_hosts_unreadable_child_is_reported_and_the_host_is_still_asked_to_end,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_sweeps_the_agent_of_a_new_host_it_cannot_end,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_whose_new_host_died_sweeps_its_agent_and_restores_the_previous_run,

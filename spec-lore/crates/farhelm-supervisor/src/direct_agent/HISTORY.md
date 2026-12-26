@@ -219,6 +219,11 @@ cited rule; nothing here is a current rule.
   launch's host at startup would mean guessing between launches, and the next Restart reads it anyway. The maintainer
   accepted that limit on the same date; source: triage outcome `refused-restart-undo-wedges-session.md`, plan
   failed-restart-keeps-conversation, PR 02.
+- 2026-12-26 (R-BQ832): the 2026-12-14 rule for restoring a previous run counted a successful sweep as confirmation even
+  if the replacement host had answered and then died before its child could be read. The sweep could miss an unmarked
+  agent that survived it. In that case Restart now sweeps by marker too, warns and keeps the replacement as launching. A
+  host already gone at the first look still allows restoration. Source is the failed-start cleanup TODO, plan
+  `chat-restart-and-helper-cleanup`, PR 2.
 
 ## Startup reclaim
 

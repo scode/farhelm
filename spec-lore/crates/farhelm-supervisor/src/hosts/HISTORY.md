@@ -81,3 +81,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Restart, a create still ends a host whose child cannot be read: it has no earlier run to go back to, and Delete
   refuses while such a host stays (R-1P2ZG); source: triage of `failed-direct-create-skips-pinning-agent`, plan
   direct-history-survives-restart, PR 4.
+- 2026-12-26 (R-KQHJK): a host that stopped answering before its child was read still gives no root (2026-12-12). A
+  failed Restart now counts cleanup as unconfirmed if that host answered with the session's tag and then disappeared.
+  One already gone when rollback first looked is unchanged. The 2026-12-25 decision to end a failed create's host even
+  with an unread child now includes the verified signal to the process that answered the tag check if it stops answering
+  afterwards. Source is the failed-start cleanup TODO, plan `chat-restart-and-helper-cleanup`, PR 2.

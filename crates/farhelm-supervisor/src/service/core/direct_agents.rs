@@ -360,6 +360,14 @@ pub(super) async fn find_recorded_launch_host(
     }
 }
 
+/// A failed Restart can keep following a host whose child it couldn't
+/// pin. A failed create has no previous run, and leaving that host up can
+/// prevent Delete from ever finishing (R-KQHJK, R-1P2ZG).
+enum UnreadChild {
+    LeaveUnreadHost,
+    EndUnreadHost,
+}
+
 /// Why [`Supervisor`]'s `session_agent_host` handed back no connection to
 /// end a host over. The two differ in what the caller may still do.
 #[derive(Debug)]
@@ -1930,10 +1938,8 @@ impl Supervisor {
     /// is this launch's own (its socket name was drawn for it), so it is
     /// ended here; one that cannot be confirmed ended keeps the row. Its
     /// child is read first and handed back for the caller's sweep, as a
-    /// failed Restart's is ([`Self::end_agent_host_rooted`], R-KQHJK).
-    /// Unlike there, a host whose child cannot be read is ended all the
-    /// same: this session has no earlier run to go back to, and a host left
-    /// running would keep it from being deleted (R-3ZX8N, R-1P2ZG). The
+    /// failed Restart's is. [`Self::end_agent_host_rooted`] tries to end
+    /// this host even if it can't read its child (R-KQHJK). The
     /// outer `Err` is a simulated crash, returned with no cleanup.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn start_direct_create(
@@ -1990,17 +1996,9 @@ impl Supervisor {
                 let (left, child) = match left {
                     HostLeft::Nothing => (None, Ok(None)),
                     HostLeft::MayRemain { socket } => {
-                        let EndedStart { mut ended, child } =
-                            self.end_agent_host_rooted(&socket, id).await;
-                        // Left running because its child could not be read.
-                        if ended.is_err() && child.is_err() {
-                            ended = match self.end_agent_host(&socket, id).await {
-                                // As the rooted end does: a host that went
-                                // away by itself has ended.
-                                Err(_) if self.agent_host_confirmed_gone(&socket).await => Ok(()),
-                                ended => ended,
-                            };
-                        }
+                        let EndedStart { ended, child } = self
+                            .end_agent_host_rooted(&socket, id, UnreadChild::EndUnreadHost)
+                            .await;
                         // Ending the host that answers does not settle a
                         // first stage that could not be reaped, and the
                         // caller records that no host is left (R-N0C8H).
@@ -3121,11 +3119,10 @@ impl Supervisor {
     /// [`Self::end_agent_host`] for the host a runtime of the session drove,
     /// whose process that runtime adopted ([`DirectAgentHandle::
     /// adopted_process`]): the host Delete ends once the runtime is closed,
-    /// and a Restart's old host. A host that no longer answers usefully
-    /// (stopped, wedged, busy) is ended with the verified signal to
-    /// `adopted`, which re-checks that the process is the very one adopted
-    /// and still names `socket` (R-FYA95, R-BY6RJ), rather than kept for a
-    /// retry that would meet it the same way. The adoption read this
+    /// and a Restart's old host. A failed create can supply the peer whose
+    /// tag it verified before the child check failed (R-KQHJK). A host
+    /// that no longer answers usefully (stopped, wedged, busy) is ended
+    /// with the verified signal to `adopted` (R-FYA95, R-BY6RJ). The caller verified this
     /// session's tag on that process's connection, which is what makes it
     /// the session's host; a host that answers with another tag, or one
     /// whose tag cannot be read, is still never touched (R-EEMBV, R-HADPJ).
@@ -3146,7 +3143,7 @@ impl Supervisor {
         signal_found: bool,
     ) -> Result<(), String> {
         match self.session_agent_host(socket, session_id).await {
-            Ok(Some(connection)) => self.shut_down_agent_host(socket, connection).await,
+            Ok(Some((connection, _))) => self.shut_down_agent_host(socket, connection).await,
             Ok(None) => Ok(()),
             Err(NotReached::NoAnswer { why, peer }) => {
                 let target = adopted.or(peer.filter(|_| signal_found));
@@ -3161,7 +3158,9 @@ impl Supervisor {
 
     /// The connection [`Self::end_agent_host`] and
     /// [`Self::end_agent_host_rooted`] end the host at `socket` over, once
-    /// it is checked to be session `session_id`'s: `None` when nothing
+    /// it is checked to be session `session_id`'s, with the reply that
+    /// verified the tag. That reply may already establish the agent's
+    /// exit even if the host never answers again. `None` when nothing
     /// serves the socket (recorded as ended, its file removed), `Err` when
     /// the socket directory is refused, the host does not answer usefully,
     /// or its tag is not the session's, each leaving it alone.
@@ -3169,7 +3168,7 @@ impl Supervisor {
         &self,
         socket: &Path,
         session_id: &str,
-    ) -> Result<Option<AgentConnection>, NotReached> {
+    ) -> Result<Option<(AgentConnection, agent_host::protocol::Info)>, NotReached> {
         if let Err(refused) = crate::hosts::check_agent_socket(socket) {
             return Err(NotReached::Refused(format!(
                 "the agent host at {} was left alone: {refused}",
@@ -3205,7 +3204,7 @@ impl Supervisor {
                 socket.display()
             )));
         }
-        Ok(Some(connection))
+        Ok(Some((connection, info)))
     }
 
     /// [`Self::end_agent_host`] that first pins the host's child over the
@@ -3219,39 +3218,53 @@ impl Supervisor {
     /// root too, since that child can outlive its host. A fresh look comes
     /// before calling it unconfirmed: a host found gone then counts as ended.
     ///
-    /// A child the host says runs but that cannot be read is an `Err` for
-    /// both, and the host is left running: without its root the caller's
-    /// sweep could not confirm the tree ended (R-TMNM3). What becomes of that
-    /// host is the caller's: a failed Restart keeps its session on it, a
-    /// failed create ends it ([`Self::end_agent_host`]). A host that stops
-    /// answering while its child is read counts as ended once a fresh look
-    /// finds it gone, but its child is still an `Err`: it was never read, and
-    /// can outlive the host.
-    pub(super) async fn end_agent_host_rooted(
+    /// A host already gone or one that reported its child's exit gives
+    /// `Ok(None)`. If it reported a running child and the check failed,
+    /// the child gives `Err` even if the host has since died. Its child
+    /// could have survived it (R-TMNM3). A failed Restart leaves such
+    /// a host alone. A failed create tries to end it with the identity
+    /// the tag check established.
+    async fn end_agent_host_rooted(
         &self,
         socket: &Path,
         session_id: &str,
+        mode: UnreadChild,
     ) -> EndedStart {
-        // Nothing was read of a child, and the host may still run.
-        let unread = |why: String| EndedStart {
-            ended: Err(why.clone()),
-            child: Err(why),
+        use UnreadChild::{EndUnreadHost, LeaveUnreadHost};
+
+        // A failed Shutdown or signal may have raced the host's exit.
+        // A fresh look can settle the host, never its unread child.
+        let confirm = async |ended: Result<(), String>| match ended {
+            Err(_) if self.agent_host_confirmed_gone(socket).await => Ok(()),
+            ended => ended,
         };
-        let mut connection = match self.session_agent_host(socket, session_id).await {
-            Ok(Some(connection)) => connection,
+        let (mut connection, first) = match self.session_agent_host(socket, session_id).await {
+            Ok(Some(connected)) => connected,
             Ok(None) => {
                 return EndedStart {
                     ended: Ok(()),
                     child: Ok(None),
                 };
             }
-            Err(why) => return unread(why.into()),
+            Err(why) => {
+                let why = String::from(why);
+                // A briefly busy host can still answer on the second try.
+                // No peer has been verified, so the retry needs its own tag.
+                let ended = match mode {
+                    LeaveUnreadHost => Err(why.clone()),
+                    EndUnreadHost => confirm(self.end_agent_host(socket, session_id).await).await,
+                };
+                return EndedStart {
+                    ended,
+                    child: Err(why),
+                };
+            }
         };
         // This connection started no stream and sent no input, so no
         // record can come before an `Info` reply.
-        let root = match pin_child(&mut connection).await {
-            Ok((Child::Running(root), _)) => Some(root),
-            Ok((Child::Reaped, _)) => None,
+        let child = match pin_child(&mut connection).await {
+            Ok((Child::Running(root), _)) => Ok(Some(root)),
+            Ok((Child::Reaped, _)) => Ok(None),
             Ok((Child::Unpinned, info)) => {
                 let why = format!(
                     "the agent host at {} says its child {} runs, but the child could not be \
@@ -3259,31 +3272,44 @@ impl Supervisor {
                     socket.display(),
                     info.child_pid
                 );
-                return EndedStart {
-                    ended: Err(format!("{why}; the host was left running")),
-                    child: Err(why),
-                };
+                match mode {
+                    LeaveUnreadHost => {
+                        return EndedStart {
+                            ended: Err(format!("{why}; the host was left running")),
+                            child: Err(why),
+                        };
+                    }
+                    EndUnreadHost => Err(why),
+                }
             }
             Err(error) => {
+                // Only this peer answered with the session's tag. A new
+                // connection that times out might be to a different process.
+                let verified = connection.peer();
                 drop(connection);
-                let mut left = unread(format!(
+                let why = format!(
                     "the agent host at {} stopped answering before its child was read: {error}",
                     socket.display()
-                ));
-                if self.agent_host_confirmed_gone(socket).await {
-                    left.ended = Ok(());
-                }
-                return left;
+                );
+                let ended = match mode {
+                    LeaveUnreadHost => Err(why.clone()),
+                    EndUnreadHost => {
+                        self.end_agent_host_adopted(socket, session_id, verified, false)
+                            .await
+                    }
+                };
+                return EndedStart {
+                    ended: confirm(ended).await,
+                    child: if first.child_exit.is_some() {
+                        Ok(None)
+                    } else {
+                        Err(why)
+                    },
+                };
             }
         };
-        let ended = match self.shut_down_agent_host(socket, connection).await {
-            Err(_) if self.agent_host_confirmed_gone(socket).await => Ok(()),
-            ended => ended,
-        };
-        EndedStart {
-            ended,
-            child: Ok(root),
-        }
+        let ended = confirm(self.shut_down_agent_host(socket, connection).await).await;
+        EndedStart { ended, child }
     }
 
     /// Ask the agent host behind `connection` (at `socket`) to shut down,
@@ -3347,11 +3373,10 @@ impl Supervisor {
 
     /// End the agent host at `socket`, which no longer answers usefully
     /// (`why`), with the verified signal to `process`, the session's own
-    /// host as a runtime adopted it or as Delete's preflight found it
-    /// serving a recorded socket (R-FYA95, R-JTD92), and account for it once
-    /// confirmed ended. The signal re-checks `process`'s start identity and
-    /// that its command line ends in `--socket` and this path before every
-    /// signal (R-BY6RJ, R-B3W16); `Err` says why the host may still run.
+    /// host as a runtime or failed create verified it or as Delete's
+    /// preflight found it serving a recorded socket (R-FYA95, R-JTD92),
+    /// and account for it once confirmed ended. If the signal checks
+    /// (R-BY6RJ, R-B3W16) fail, `Err` says why the host may still run.
     pub(crate) async fn signal_agent_host(
         &self,
         socket: &Path,
@@ -4114,15 +4139,25 @@ impl Supervisor {
                 // fenced may still run the agent, so the session stays on
                 // the new generation as `Launching`, read through that host,
                 // as a terminal Restart's ambiguous failure does.
-                let (remaining, root) = match left {
-                    HostLeft::Nothing => (None, None),
+                let (remaining, child) = match left {
+                    HostLeft::Nothing => (None, Ok(None)),
                     HostLeft::MayRemain { socket } => {
                         // A root read before the end or the fence failed
                         // still roots the sweep below: that agent may outlive
                         // its host.
-                        let EndedStart { ended, child } =
-                            self.end_agent_host_rooted(&socket, &id).await;
-                        let root = child.ok().flatten();
+                        let EndedStart { ended, child } = self
+                            .end_agent_host_rooted(&socket, &id, UnreadChild::LeaveUnreadHost)
+                            .await;
+                        // While the host may still run, the host error
+                        // already keeps this launch and its runtime. Sweep
+                        // any known root. Once the host ended, an unread
+                        // child must itself prevent restoring the old run
+                        // and force the marker sweep (R-KQHJK).
+                        let child = if ended.is_ok() {
+                            child
+                        } else {
+                            Ok(child.unwrap_or_default())
+                        };
                         let ended = match ended {
                             Ok(()) => {
                                 self.fence_failed_direct_start(&id, generation, &failed)
@@ -4131,7 +4166,7 @@ impl Supervisor {
                             Err(why) => Err(anyhow::anyhow!(why)),
                         };
                         match ended {
-                            Ok(()) => (None, root),
+                            Ok(()) => (None, child),
                             Err(why) => {
                                 warn!(session = %id, error = %format!("{why:#}"),
                                     "a failed restart's agent host may still be running");
@@ -4141,7 +4176,7 @@ impl Supervisor {
                                      rather than unwound",
                                     socket.display()
                                 ));
-                                (Some(socket), root)
+                                (Some(socket), child)
                             }
                         }
                     }
@@ -4167,14 +4202,8 @@ impl Supervisor {
                     .failed_direct_restart_sweep_fault()
                     .map(|fault| fault());
                 // The child may have run for a moment in the new scope.
-                let swept = super::reap_process_tree(
-                    &self.seams.scopes,
-                    super::ScopeUnits::recorded(scope.clone()),
-                    root.map(|root| (root.pid, root.start)),
-                    &id,
-                    &super::SweepTarget::AgentOnly,
-                )
-                .await;
+                let root = child.as_ref().ok().copied().flatten();
+                let swept = self.sweep_failed_start(&id, scope.clone(), child).await;
                 let swept = match injected {
                     Some(Err(why)) => swept.and_then(|_| Err(anyhow::Error::msg(why))),
                     Some(Ok(())) | None => swept,
@@ -4941,7 +4970,8 @@ mod failed_restart_tests {
                 Err(ConnectError::Gone(_))
             ));
             assert_eq!(
-                sup.end_agent_host_rooted(&socket, &id).await,
+                sup.end_agent_host_rooted(&socket, &id, UnreadChild::LeaveUnreadHost)
+                    .await,
                 EndedStart {
                     ended: Ok(()),
                     child: Ok(None),
