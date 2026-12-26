@@ -51,3 +51,8 @@ Confidence: confirmed from source; not executed. How a sandbox reaches a changed
 
 Possible cover: R-NEN0F as worded today, though it doesn't say why such advice would be right for a host without a
 destination.
+
+Check this computer too. Distinguish a changed identity from a missing one in session actions, setup and Update. Match
+the remedies Hosts actually offers for each kind of host and extend R-NEN0F to cover those refusals. In
+`sessions_tests.rs`, tighten `refusal_text_names_every_non_connected_state` to check the duplicate’s advice too. Pair
+this with `removed-duplicate-named-by-number.md`.

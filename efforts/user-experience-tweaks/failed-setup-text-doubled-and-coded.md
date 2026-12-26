@@ -37,3 +37,7 @@ wording. `helm-errors-quoted-as-host-stderr.md` concerns only the 'host stderr' 
 
 From the whole-product user-experience review at the reviewed commit. Source reading only; nothing was built or run. The
 code on the main branch of 2026-12-24 still behaves this way.
+
+Check the Tailscale machine mismatch on both setup and Update. When the reason already says to choose Retry,
+`fail_action` must not also append a generic instruction to choose Re-run. If recovery really takes both actions, say
+which comes first.

@@ -30,3 +30,6 @@ Confidence: confirmed from source, and unchanged on the main branch checked whil
 
 Possible cover: R-GR406 and R-G6YCY require that the provider is named, which is not enough here. None accepts the
 number.
+
+Apply the same name lookup to every image cleanup failure in `clean_images`. Use the alias shown in Hosts when set,
+without exposing the SSH address behind it. If the row is gone, say “a removed container host”.

@@ -35,3 +35,7 @@ jump host itself wants may stay hidden, as a limit of its Tailscale link only.
 
 This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source; nothing
 was built or run.
+
+Forward each jump host’s output while SSH is signing in. Enable logging on the jump hop itself so it prints the
+Tailscale browser check, and open the same sign-in dialog for a complete link from that hop. Waiting for failure is too
+late to sign in. Keep waiting for the line ending, since a pause can split a URL.
