@@ -1521,26 +1521,6 @@
 - Completion criteria: Send the shared type instead of the hand-written object. About 5 lines, tests included.
 - Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
-## trailing-recipe-label-truncates-sandbox-size.md
-
-- Outcome: `fix code`
-- Assessment: You pick a saved sandbox recipe with a long label in the launcher. The closed field cuts off its end,
-  which is where the machine size is, and hovering over it shows only general help. You can launch a billed sandbox
-  without seeing its size there. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  launcher/destination_rows.rs:225-228 builds "name (label) · size" and components/select.rs:493 draws it with
-  `truncate()`. The closed control keeps the general help (:212-213); only the list's options get the full text (:230).
-  The doc comment in environment_ui.rs about :1718 accepts the size being cut first "which is why the choice's help
-  repeats all of it", which is true only of the options. Bears on R-X40DV and R-3PHWN. Not verified: At what label
-  length the size is cut; no widths were rendered. Bucket: `other`. `other` is right: the size is still in the list and
-  in the recipe itself.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Give the closed control the chosen recipe's full help, or let only the label shrink so the size
-  always shows. About 50 lines, tests included.
-- Execution: planned in `plans/queue/launcher-environments-explain.md`
-
 ## trailing-consent-rules-misstate-replace-and-gaps.md
 
 - Outcome: `fix spec`

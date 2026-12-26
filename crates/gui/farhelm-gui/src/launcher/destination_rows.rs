@@ -211,7 +211,11 @@ pub(crate) fn build_placement_controls(
     let words = ProviderUi(target.provider());
     const RECIPE_HELP: &str = "Software and credentials for the new container or sandbox.";
     let help = HoverHelp::tooltip(RECIPE_HELP);
-    let options = recipes.iter().map(|recipe| {
+    // The closed control cuts a long label like a row of the list does, and the size after it goes first. Its help
+    // then has to say all of it, as the row's does.
+    let mut chosen_help = None;
+    let mut options = Vec::with_capacity(recipes.len());
+    for recipe in recipes {
         let (listing, refusal) = match mode {
             PlacementMode::Authoring => (None, words.base_refusal(recipe).map(Line::from)),
             PlacementMode::Launch { account, .. } => (
@@ -226,22 +230,26 @@ pub(crate) fn build_placement_controls(
         if let Some(size) = listing.as_ref().and_then(|listing| listing.size.as_ref()) {
             label = label.text(format!(" · {size}"));
         }
-        // The value is the name alone, so a label can change under a chosen recipe without touching the choice.
         let help = recipe_choice_help(&id, recipe, &label, refusal.as_ref(), RECIPE_HELP);
+        if recipe.name == target.recipe() {
+            // Sharing the row's element ids is safe, because only one tooltip shows at a time.
+            chosen_help = Some(help.clone());
+        }
+        // The value is the name alone, so a label can change under a chosen recipe without touching the choice.
         let mut option = SelectOption::sentence(recipe.name.clone(), label, help);
         if let Some(listing) = listing {
             option = option.mark(listing.mark);
         }
-        match refusal {
+        options.push(match refusal {
             Some(reason) => option.unavailable(reason),
             None => option,
-        }
-    });
+        });
+    }
     let edit_recipe = edit.clone();
     let mut recipe = Select::new(
         format!("{prefix}-recipe"),
         "Recipe",
-        help.clone(),
+        chosen_help.unwrap_or_else(|| help.clone()),
         Role::ComboBox,
     )
     .options(options)

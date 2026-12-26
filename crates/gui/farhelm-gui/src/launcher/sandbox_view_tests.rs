@@ -272,6 +272,57 @@ fn labeled_recipes_are_chosen_by_name(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).target, Some(sandbox("spare")));
 }
 
+/// The closed Recipe field cuts a long label too, and what it loses first is the size, which decides what the sandbox
+/// costs. Specified: with `ready` and `spare` both built and given the longest labels a recipe can have, the closed
+/// field's help starts with the chosen recipe's name, its whole label and its size, and keeps the general line. Choosing
+/// `spare` makes the help say the same of `spare`.
+#[gpui::test]
+fn the_closed_recipe_fields_help_says_what_a_long_label_pushes_out(cx: &mut TestAppContext) {
+    let (mut helm, cx) = opened(cx, &usable());
+    let label = |name: &str| {
+        let label = format!("{name} toolchain and the compilers for the nightly benchmark runs");
+        let cap = farhelm_proto::recipes::RECIPE_LABEL_CAP;
+        assert_eq!(label.chars().count(), cap, "the premise: a longest label");
+        label
+    };
+    helm.push(CollectionChanges {
+        collection: Collection::Recipes,
+        meta: meta(&["ready", "spare"]),
+        upsert: ["ready", "spare"]
+            .map(|name| {
+                let mut value = built_json(name);
+                value["label"] = json!(label(name));
+                KeyedEntry {
+                    key: name.into(),
+                    value,
+                }
+            })
+            .into(),
+        remove: vec!["plain".into()],
+    });
+    settle(cx);
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+    let says_all = |cx: &mut VisualTestContext, name: &str| {
+        let help = hover_help(cx, "launcher-recipe").unwrap_or_default();
+        let shown = format!("{name} ({}) · 2 CPUs · 4 GB memory", label(name));
+        assert!(
+            painted_words(&help).starts_with(&shown),
+            "{shown} in {help:?}"
+        );
+        assert!(help.ends_with("Software and credentials for the new container or sandbox."));
+    };
+    says_all(cx, "ready");
+    test_support::click(cx, "launcher-recipe");
+    test_support::click(cx, "launcher-recipe-option-spare");
+    assert_eq!(draft(cx).target, Some(sandbox("spare")));
+    // A press hides the hover help until the pointer enters the control again.
+    let away = test_support::center(cx, "launcher-launch");
+    cx.simulate_mouse_move(away, None, gpui::Modifiers::none());
+    settle(cx);
+    says_all(cx, "spare");
+}
+
 /// How the account read of [`the_setup_line_names_the_first_missing_step`] is answered.
 #[derive(Clone, Debug)]
 enum Read {
