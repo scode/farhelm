@@ -144,8 +144,8 @@ credentials in the environments-credentials part.
   selected Stop cleanly before pausing the whole container.
 - R-H5CYA: Container Suspend and Resume affect any leftover sessions in the container too.
 - R-3B3G0: When a container host's Podman reports a container Stopped (reboot, external stop, OOM kill), the helm
-  attempts one automatic start, whether or not Farhelm is connected on that host. A start refused because the host is
-  busy does not count.
+  attempts one automatic start, whether or not Farhelm is connected on that host, unless the helm knows that the
+  container is sealed for deletion (R-GF2WF). A start refused because the host is busy does not count.
 - R-0H0EZ: Stopped is a container state of its own and is never labelled Suspended.
 - R-ESEV3: A launch on a stopped container starts it and says **Starting**, except one whose setup never finished, which
   is refused. Failures speak of starting, never resuming, and restore the draft with **Starting the host failed:**.
@@ -522,6 +522,8 @@ enforced_by: test:crates/farhelm-helm/src/access.rs::container_access_joins_the_
 ### R-RQ73C: A failed initial launch
 
 enforced_by:
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_early_container_exit_reports_state_without_resume,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::an_existing_exited_container_still_offers_resume,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::normal_launch_removes_a_definitely_refused_absent_container_without_waiting,
 test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::cold_provider_command_failures_cleanup_each_reachable_phase
 
@@ -699,7 +701,16 @@ container Stopped, the helm attempts one automatic start, whether or not Farhelm
 covers an external `podman stop` or an out-of-memory kill. A start refused because another operation holds the host is
 not that attempt; the next status check tries again.
 
-enforced_by:
+A container the helm knows is sealed is not started automatically, whether its deletion is in progress or failed, and
+also after a helm restart once the seal is saved (R-TDR5H). This is checked again under the host lock right before
+starting, so a start that was already scheduled cannot slip through. Status checks and Retry go on as usual.
+
+A container whose seal the helm has not read still starts, which lets the helm read it. Known gap: a failed Delete of a
+whole container that was not known to be sealed returns it to its ordinary state (R-0Z07M), so if Podman had already
+stopped it, it can be started once.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::sealed_containers_keep_checking_status_without_starting,
+test:crates/farhelm-helm/src/manager.rs::a_scheduled_start_observes_a_later_seal,
 test:crates/farhelm-helm/src/manager.rs::stopped_autostart_is_owned_once_and_retains_failure_across_unanswered_reads,
 test:crates/farhelm-helm/src/manager.rs::stopped_container_starts_while_its_place_supervisor_is_disconnected,
 test:crates/farhelm-helm/src/manager.rs::a_busy_host_does_not_use_up_the_automatic_start

@@ -110,6 +110,8 @@ struct State {
     failed: Option<String>,
     lost_absent_run: bool,
     lost_created_run: bool,
+    /// Podman reports success, but the container exits before inspection.
+    exit_on_launch: bool,
     cleanup_fails: bool,
     session_gate: bool,
     removal_gate: bool,
@@ -164,6 +166,11 @@ impl Commands {
     /// their successful behavior, including the initial pre-send absence read.
     pub(crate) fn absent_run(&self, phase: &str, outcome: AbsentRun) {
         self.state.lock().unwrap().absent_run = Some((phase.into(), outcome));
+    }
+    /// Distinguish an early exit with a valid ID from a failed run command,
+    /// whose stderr would take a different path through launch cleanup.
+    pub(crate) fn exit_on_launch(&self) {
+        self.state.lock().unwrap().exit_on_launch = true;
     }
     /// Delay only session run; preparation still establishes its full premise.
     pub(crate) fn gate_session(&self) {
@@ -635,6 +642,7 @@ impl Commands {
                     let mut state = self.state.lock().unwrap();
                     state.next_container += 1;
                     let id = format!("{:064x}", state.next_container);
+                    let exited = stage == "session" && (failed || state.exit_on_launch);
                     state.containers.insert(
                         id.clone(),
                         Container {
@@ -643,7 +651,7 @@ impl Commands {
                             role,
                             stage: stage.into(),
                             image: args[image_offset].clone(),
-                            status: if stage == "session" && failed {
+                            status: if exited {
                                 "exited".into()
                             } else {
                                 "running".into()

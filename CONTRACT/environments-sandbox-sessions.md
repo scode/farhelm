@@ -135,7 +135,7 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-NE49M: A connected Delete asks the sandbox's Farhelm, in one step after in-flight commands, to delete the session
   and seal if none remain.
 - R-GF2WF: A sealed sandbox permanently refuses every new session and run from any source, with or without a helm (list
-  in detail).
+  in detail). Once the helm knows of the seal, it also refuses to Suspend or Resume the sandbox.
 - R-TQ7SN: The seal survives a restart of the sandbox's Farhelm and is never lifted.
 - R-CGF1W: The sandbox session Delete confirmation states both outcomes (the session and its checkout, permanently and
   not to the trash, or the whole sandbox if last) and is never skipped.
@@ -698,7 +698,13 @@ replacement, agent spawns and creates, a retry of an earlier create that would l
 launch, Restart, Restart with and new terminal tabs. A replay that only answers for an existing session still answers
 (R-KY294).
 
-enforced_by:
+Once the helm knows of the seal, it refuses Suspend and Resume too, whether the deletion is in progress or failed, and
+also after a helm restart once the seal is saved (R-TDR5H). Retry and status checks go on. A seal the helm has not read
+yet blocks neither (R-GEPV5).
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::sealed_sandbox_refuses_lifecycle_before_lookup,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::sealed_container_refuses_lifecycle_before_inspection,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::failed_unsealed_deletion_still_allows_resume_and_suspend,
 test:crates/farhelm-supervisor/src/service/handlers.rs::the_last_sessions_delete_seals_and_refuses_every_new_session_or_run,
 test:crates/farhelm-supervisor/src/service/handlers.rs::a_create_retry_after_the_seal_is_refused,
 test:crates/farhelm-supervisor/src/service/handlers.rs::recovering_an_accepted_checkout_launch_after_the_seal_is_refused,

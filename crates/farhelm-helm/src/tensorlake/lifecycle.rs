@@ -59,13 +59,10 @@ pub(crate) async fn resume(
 /// The GUI is to send both over its UI channel, which admits one command at a time
 /// and treats a command unanswered for 30 seconds as a broken connection,
 /// while a Tensorlake Suspend may wait 60 seconds for the sandbox to settle
-/// and a Resume 120 ([`transition`]). Tensorlake's refusals that come before
-/// anything changes (a busy host, a host that is not an environment, no
-/// account key) are local and answer as before, except Resume on a suspending
-/// sandbox, which needs one status read first (R-865W8). A container host checks
-/// its container over SSH before it changes anything, inside the bound, so a slow
-/// container host can meet the bound before that check ends; the 504's words
-/// stay true then too. A change still running at the bound answers with
+/// and a Resume 120 ([`transition`]). R-865W8 lists the local refusals.
+/// The reply bound includes provider checks, so the 504 must also cover
+/// a request still waiting for its first status read.
+/// A change still running at the bound answers with
 /// [`still_changing`]'s 504 and carries on under its provisioning lock and
 /// connection hold, so a second click meanwhile meets the busy refusal. Its
 /// outcome lands in the host's pushed state: Suspended once confirmed, a fresh

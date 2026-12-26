@@ -254,8 +254,9 @@ bound, counted from the handler's start.
   transition records a new completion time and cause.
 - R-EKMKD: Resume holds the disconnected actor as Resuming, waits up to 120 s for running, clears time and cause and
   releases with a fresh retry; the phase ends at release.
-- R-WM8R9: Suspend and Resume on a sandbox already at the target state succeed; Resume on a suspending sandbox is
-  refused at once with the reason; conflicts are reconciled by reading status.
+- R-WM8R9: Suspend and Resume on a sandbox already at the target state succeed, Resume on a suspending sandbox is
+  refused at once with the reason, and conflicts are reconciled by reading status. A sandbox the helm knows is sealed
+  refuses both locally before any of this (R-865W8).
 - R-DWY61: A sandbox suspended under a live connection is noticed only when the 30 s refresh timeout (R-F15QJ) drops it,
   up to about a minute on a quiet host (known gap, as R-68S0P).
 - R-GF62C: Suspension times and causes are best effort. Races can affect the displayed attribution and how the launcher
@@ -637,7 +638,7 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_resume_revives
 
 ### R-WM8R9: Already at the target
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::sealed_sandbox_refuses_lifecycle_before_lookup,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_resume_preserves_the_host_and_is_idempotent,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::resume_is_refused_at_once_while_the_sandbox_is_suspending
 

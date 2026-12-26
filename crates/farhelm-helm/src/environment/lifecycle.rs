@@ -79,8 +79,8 @@ pub(crate) async fn change_with_manager(
         Ok(lock) => lock,
         Err(busy) => {
             // Check eligibility before a retryable refusal (R-A4G88).
-            // Waiting cannot turn an ordinary host into an environment
-            // or enable an absent provider.
+            // Waiting cannot turn an ordinary host into an environment,
+            // enable an absent provider or lift a seal.
             target(manager, host).await?;
             return Err(busy);
         }
@@ -109,8 +109,9 @@ pub(crate) async fn change_locked(
         .await
 }
 
-/// Only the host kind decides eligibility. On a busy refusal we can check
-/// this without the lock. Only a locked caller may use the returned binding.
+/// The host kind and the seal decide eligibility (R-865W8). Check both even
+/// when busy so a launch won't retry a permanent refusal. Only a locked
+/// caller may use the returned binding.
 async fn target(
     manager: &ConnectionManager,
     host: HostId,
@@ -128,11 +129,61 @@ async fn target(
             "Suspend and Resume are available only for environment hosts".into(),
         )
     })?;
+    if manager.is_sealed(host) {
+        return Err(crate::SupervisorError::helm(
+            ErrorKind::Conflict,
+            "You can't suspend or resume a sandbox or container while it's being deleted. \
+             If the deletion failed, use Retry in Hosts."
+                .into(),
+        )
+        .into());
+    }
     let provider = manager
         .providers()
         .get(kind)
         .map_err(|reason| crate::SupervisorError::helm(ErrorKind::Conflict, reason.0))?;
     Ok((row, provider))
+}
+
+/// Exercise both providers through the same protected routes. The lock
+/// models destruction in progress. After a failed deletion releases it,
+/// the seal alone must still refuse both verbs without asking a launch to wait.
+#[cfg(test)]
+pub(crate) async fn assert_sealed_refusals(harness: &crate::rest_harness::Harness, host: HostId) {
+    use tower::ServiceExt as _;
+    let manager = &harness.manager;
+    assert!(!manager.is_sealed(host));
+    let lock = manager.try_host_provision_lock(host).unwrap();
+    manager.note_sealed(host);
+    let check = async || {
+        for verb in ["suspend", "resume"] {
+            let request = axum::http::Request::builder()
+                .method("POST")
+                .uri(format!("/api/hosts/{host}/{verb}"))
+                .header("host", "127.0.0.1:7433")
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let reply = harness.router().oneshot(request).await.unwrap();
+            assert_eq!(reply.status(), axum::http::StatusCode::CONFLICT, "{verb}");
+            assert!(
+                !reply
+                    .headers()
+                    .contains_key(farhelm_proto::http::HOST_BUSY_HEADER)
+            );
+            let body = axum::body::to_bytes(reply.into_body(), 4096).await.unwrap();
+            let text = String::from_utf8(body.to_vec()).unwrap();
+            assert!(
+                text.contains("being deleted") && text.contains("Retry in Hosts"),
+                "{verb}: {text}"
+            );
+        }
+    };
+    assert!(manager.seal_is_pending(host));
+    check().await;
+    manager.sealed_outcome(host, Some("deletion failed".into()));
+    drop(lock);
+    assert!(manager.sealed_failed(host));
+    check().await;
 }
 
 /// Provider validation and the transition share this locked registry snapshot.

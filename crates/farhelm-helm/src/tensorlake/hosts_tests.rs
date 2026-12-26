@@ -2066,6 +2066,49 @@ async fn delete_sandbox_session(
     (status, String::from_utf8(body.to_vec()).unwrap())
 }
 
+/// A known seal takes precedence even over an idempotent Suspend. The
+/// actor is parked, so any API call here comes from
+/// the requests under test.
+#[farhelm_testtrace::test]
+async fn sealed_sandbox_refuses_lifecycle_before_lookup() {
+    let api = FakeApi::default().with_sandbox(
+        "sbx-1",
+        "farhelm-sess-k7q2-owned-abcd",
+        SandboxStatus::Suspended,
+    );
+    let (harness, host) = suspended_session_sandbox(&api).await;
+    crate::environment::lifecycle::assert_sealed_refusals(&harness, host).await;
+    assert!(api.calls().is_empty(), "{:?}", api.calls());
+}
+
+/// Deleting a whole sandbox need not involve a seal. Its temporary Deleting state
+/// must leave neither a lifecycle refusal nor a hold behind on failure.
+#[farhelm_testtrace::test]
+async fn failed_unsealed_deletion_still_allows_resume_and_suspend() {
+    let api = FakeApi::default()
+        .with_sandbox(
+            "sbx-1",
+            "farhelm-sess-k7q2-owned-abcd",
+            SandboxStatus::Suspended,
+        )
+        .failing(
+            "terminate",
+            TensorlakeError::Transport("retry later".into()),
+        );
+    let (harness, host) = suspended_session_sandbox(&api).await;
+    let (status, text) = delete_sandbox_session(&harness, host, "?delete_sandbox=true").await;
+    assert!(
+        status.is_server_error() && text.contains("retry later"),
+        "{status}: {text}"
+    );
+    assert!(!harness.manager.is_sealed(host));
+    for verb in ["resume", "suspend"] {
+        let (status, text) = lifecycle_host(&harness, host, verb).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{text}");
+        assert!(api.calls().contains(&format!("{verb} sbx-1")));
+    }
+}
+
 /// Whole-sandbox Delete is deliberately destructive for every leftover. It
 /// works suspended with an incomplete cache and needs explicit unconditional
 /// consent, so an old browser page could not silently inherit this new consequence.
@@ -4726,6 +4769,43 @@ mod grouped {
             assert_eq!(run(&api, answers).await, expected);
             assert_no_suspend_asked(&api);
         }
+    }
+
+    /// A seal reported after the supervisor stopped the final target
+    /// leaves that Stop successful but prevents Suspend. The same group
+    /// submitted after the seal must fail before sending even one Stop.
+    #[farhelm_testtrace::test]
+    async fn grouped_stop_distinguishes_a_late_seal_from_a_sealed_host() {
+        let api = running();
+        let (harness, host, mut peer) = fixture(&api).await;
+        let sessions = targets(&harness, host);
+        let call = post(&harness, host, &sessions);
+        for target in &sessions {
+            let id = expect_stop(&harness, host, &mut peer, target).await;
+            peer.send(&StopAnswer::Clean.reply(id).unwrap()).await;
+        }
+        // The final reply is in the in-memory pipe. On this single-threaded
+        // runtime the helm cannot process it until the test yields again.
+        harness.manager.note_sealed(host);
+        let reply = reply_of(call).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        let outcome: HostStopAndSuspendOutcome = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(outcome.sessions.len(), sessions.len());
+        assert!(outcome.sessions.iter().all(|session| matches!(
+            session.result,
+            farhelm_proto::HostStopResult::Stopped { notice: None }
+        )));
+        assert!(
+            matches!(outcome.suspend, HostSuspendOutcome::Failed { error } if error.contains("being deleted"))
+        );
+        tokio::select! {
+            reply = reply_of(post(&harness, host, &sessions)) => {
+                assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
+                assert!(reply.body.contains("being deleted"), "{}", reply.body);
+            }
+            stop = next_stop(&mut peer) => panic!("Stop after seal: {stop:?}"),
+        }
+        assert_no_suspend_asked(&api);
     }
 
     /// Suspend belongs to the host. Even a provider rejection gets one

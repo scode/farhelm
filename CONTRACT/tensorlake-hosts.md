@@ -55,8 +55,9 @@ the environments-sandbox-sessions part.
 
 - R-8HXRD: Suspend and Resume require a saved sandbox ID or an outstanding create request; an ID resolved by name is
   saved before either action is sent.
-- R-MQH4Q: Hosts offers **Suspend** for Tensorlake hosts unless suspended, suspending or resuming (even with the
-  supervisor unreachable); **Resume** is in the menu and the suspended row.
+- R-MQH4Q: Hosts offers **Suspend** for Tensorlake hosts unless suspended, suspending, resuming or shown as being
+  deleted, a failed deletion waiting for Retry included (even with the supervisor unreachable); **Resume** is in the
+  menu and the suspended row.
 - R-0QQ0X: Suspend asks first unless the host is connected and a complete, fresh listing shows no session working or of
   unknown status (Stop and suspend exception in detail).
 - R-D008V: The Suspend confirmation is titled **Suspend <host>?** with Cancel and Suspend in the footer; close, Escape
