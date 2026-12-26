@@ -3,7 +3,6 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [pending] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
-- [landing 852f0d] `returned-prompt-missing-file-row.md` — Put returned-prompt missing-file reminders on their own unclamped row above the editor and hide the Up recall hint while a question form is open. (after `keep-typed-messages.md`)
 - [complete] `recent-agent-views.md` — Keep the five most recently visited Farhelm conversations attached so switching back skips replay. (after `keep-typed-messages.md`)
 - [in-flight 6a8865] `active-downloads-list.md` — Compact active-downloads list with progress, Cancel, and unseen finished results. (after `file-transfer-errors-and-banners.md`)
 - [pending] `background-file-uploads.md` — Let ordinary file uploads finish across session switches.

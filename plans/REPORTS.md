@@ -76,3 +76,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`template-validation-and-stacking`](reports/template-validation-and-stacking.report.md) landed 2026-12-26 in #6801, #6807, #6810: Unified template save-time validation, resume-only YOLO answers, and stacking safety.
 - [`atomic-template-rename`](reports/atomic-template-rename.report.md) landed 2026-12-26 in #6805, #6809: Make template renames a single atomic operation on the helm.
 - [`slash-menu-keeps-the-pick`](reports/slash-menu-keeps-the-pick.report.md) landed 2026-12-26 in #6812, #6821: Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked.
+- [`returned-prompt-missing-file-row`](reports/returned-prompt-missing-file-row.report.md) landed 2026-12-26 in #6823: Put returned-prompt missing-file reminders on their own unclamped row above the editor and hide the Up recall hint while a question form is open.
