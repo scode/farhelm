@@ -143,7 +143,8 @@ checkouts, sessions-delete and checkouts-trash parts; the rules here add the sup
 - R-GEQ3K: Git below 2.17, or version output Farhelm does not recognize, uses the ordinary clone; 2.17 is the take's
   floor, not Farhelm's minimum.
 - R-9ZF76: A refusal before any content moves, structural or for files the update would overwrite, falls back to an
-  ordinary clone; a failed spare fetch fails the clone stage with no second clone or credential prompt.
+  ordinary clone. A failed spare fetch fails the clone stage with no second clone or credential prompt. Before either
+  outcome the shim tries to hand an opened, unused claim to runtime cleanup under the conditions in R-348NA.
 - R-R11AS: Once any entry has moved, a failed take keeps the partial checkout and fails preparation without rollback;
   the shim never recursively deletes a claimed tree.
 - R-G98RR: Background attempts are scheduled only for the supervisor's lifetime: no persisted schedule, no automatic
@@ -394,11 +395,19 @@ enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_off_old_un
 
 ### R-9ZF76: Falling back before the move
 
-Beyond R-VVXAA: a refusal before the move leaves the claim for supervisor cleanup and clones into the still-empty
-allocation. A successful take makes exactly one fetch; a successful fetch followed by such a refusal (structural, or
-files in the way, R-WM8AM) may then use the explicitly required ordinary clone.
+After opening the claim and before moving anything, the shim handles both a refusal and a failure by renaming the claim,
+best effort, to a private trash name in the same namespace (R-348NA). A failed first move counts while the destination
+is still known to be empty (R-R11AS). Runtime cleanup deletes the copy, normally after this launch's clone stage, or
+with the repository's next cleanup when the launch's attempt coalesced into an earlier one (R-EXM5Q). A claim that
+couldn't be opened or renamed stays for startup.
+
+A refusal then clones into the still-empty allocation. A successful take makes exactly one fetch. A successful fetch
+followed by such a refusal (structural, or files in the way, R-WM8AM) may then use the explicitly required ordinary
+clone. R-VVXAA covers a failed fetch.
 
 enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_files_in_the_way_fall_back_to_real_clone,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_rename_failure_boundary_retains_partial_checkout,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_trash_collision_keeps_claim_and_outcome,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_fetch_failure_never_clones_or_runs_later_steps,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_refuses_unsupported_git_layouts_before_fetch
 

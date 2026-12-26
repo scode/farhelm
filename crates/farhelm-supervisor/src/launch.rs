@@ -7405,6 +7405,19 @@ esac
             spare_take::take(&spec, &self.prep.preparation, &spec.status_file)
         }
 
+        /// Without a supervisor this fixture keeps the exact name the shim
+        /// left. Require a single entry so a second copy can't mask a leak.
+        fn leftover(&self, prefix: &str) -> PathBuf {
+            let mut entries = std::fs::read_dir(self.slot.parent().unwrap()).unwrap();
+            let entry = entries.next().expect("expected a leftover").unwrap();
+            assert!(entries.next().is_none());
+            assert!(
+                entry.file_name().to_str().unwrap().starts_with(prefix),
+                "{entry:?}"
+            );
+            entry.path()
+        }
+
         /// Read recorded argv only after the owned command has ended. Each
         /// fixture is private, so another test cannot contribute calls.
         fn calls(&self) -> String {
@@ -7662,7 +7675,8 @@ esac
     }
 
     /// A failed authenticated fetch must not turn into a second clone attempt,
-    /// hook or agent. Restart refuses the retained failed clone stage too.
+    /// hook or agent. The failed stage survives for Restart even though the
+    /// unused checkout is already in private trash.
     #[farhelm_testtrace::test]
     fn spare_take_fetch_failure_never_clones_or_runs_later_steps() {
         let fixture = SpareFixture::new();
@@ -7685,6 +7699,7 @@ esac
             1
         );
         assert!(!calls.contains("clone ") && !calls.contains("merge "));
+        assert!(fixture.leftover(".repo:trash-").join(".git").is_dir());
         assert!(
             std::fs::read_dir(&fixture.prep.preparation.cwd)
                 .unwrap()
@@ -7727,8 +7742,89 @@ esac
         assert!(!fixture.take().unwrap());
     }
 
-    /// Structural metadata failures leave the destination empty and claim for
-    /// cleanup. No network request is needed to reject a non-plain clone.
+    /// A file in the ready slot cannot be opened for confined removal. It
+    /// must stay claimed, or every runtime cleanup would try to remove it.
+    #[farhelm_testtrace::test]
+    fn spare_take_plain_file_stays_claimed() {
+        let fixture = SpareFixture::new();
+        std::fs::rename(&fixture.slot, fixture.seed.join("unused")).unwrap();
+        std::fs::write(&fixture.slot, "unexpected").unwrap();
+        assert!(fixture.slot.is_file());
+        assert!(!fixture.take().unwrap());
+        assert_eq!(
+            std::fs::read_to_string(fixture.leftover(".repo:claimed-")).unwrap(),
+            "unexpected"
+        );
+    }
+
+    /// Losing a race for a trash name can't overwrite its occupant, turn a
+    /// decline into a launch failure or hide a failed fetch behind a retry.
+    #[farhelm_testtrace::test]
+    fn spare_take_trash_collision_keeps_claim_and_outcome() {
+        for fail_fetch in [false, true] {
+            let fixture = SpareFixture::new();
+            let spec = fixture.spec();
+            if fail_fetch {
+                fixture.install_wrapper("if [ \"$7\" = fetch ]; then exit 23; fi");
+            } else {
+                fixture.command(&fixture.slot, &["checkout", "--detach", "-q"]);
+            }
+            let trash = crate::spare_checkouts::trash_name("repo");
+            let occupied = fixture
+                .slot
+                .with_file_name(std::ffi::OsStr::from_bytes(trash.to_bytes()));
+            // An empty directory could be replaced by an ordinary rename.
+            std::fs::create_dir(&occupied).unwrap();
+            assert!(occupied.is_dir());
+            let mut attempted = false;
+            let result = spare_take::take_with_rename(
+                &spec,
+                &fixture.prep.preparation,
+                &spec.status_file,
+                &mut crate::working_copies::rename_at_noreplace,
+                |_| {
+                    attempted = true;
+                    trash
+                },
+            );
+            assert!(attempted, "the unused copy should have gone to trash");
+            if fail_fetch {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .contains("spare fetch exited with status 23")
+                );
+            } else {
+                assert!(!result.unwrap());
+            }
+            std::fs::remove_dir(occupied).expect("collision must leave the empty directory intact");
+            assert!(fixture.leftover(".repo:claimed-").join(".git").is_dir());
+        }
+    }
+
+    /// A destination that changes after the claim is a launch failure. No
+    /// entry has moved, so the whole spare can still go to runtime cleanup.
+    #[farhelm_testtrace::test]
+    fn spare_take_changed_destination_trashes_unused_claim() {
+        let fixture = SpareFixture::new();
+        let path = Path::new(&fixture.prep.preparation.cwd).join("unexpected");
+        assert!(!path.exists());
+        fixture.install_wrapper(&format!(
+            "if [ \"$7\" = fetch ]; then printf occupied > {}; fi",
+            farhelm_proto::text::shell_quote(path.to_str().unwrap())
+        ));
+        assert!(
+            fixture
+                .take()
+                .unwrap_err()
+                .contains("allocated checkout is not empty")
+        );
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "occupied");
+        assert!(fixture.leftover(".repo:trash-").join(".git").is_dir());
+    }
+
+    /// Structural metadata failures leave the destination empty and the copy
+    /// in trash. No network request is needed to reject a non-plain clone.
     #[farhelm_testtrace::test]
     fn spare_take_refuses_unsupported_git_layouts_before_fetch() {
         for kind in [
@@ -7782,6 +7878,7 @@ esac
                 _ => unreachable!(),
             }
             assert!(!fixture.take().unwrap(), "layout {kind}");
+            assert!(fixture.leftover(".repo:trash-").is_dir());
             assert!(!fixture.calls().contains(" fetch "), "layout {kind}");
             assert!(
                 std::fs::read_dir(&fixture.prep.preparation.cwd)
@@ -7820,15 +7917,7 @@ esac
             "refs/heads/replacement\n"
         );
         assert!(fixture.calls().contains("--dissociate"));
-        assert!(
-            std::fs::read_dir(fixture.slot.parent().unwrap())
-                .unwrap()
-                .any(|entry| entry
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .contains(":claimed-"))
-        );
+        assert!(fixture.leftover(".repo:trash-").join(".git").is_dir());
     }
 
     /// An upstream branch rewound behind the spare's commit must not leave the
@@ -7887,7 +7976,7 @@ esac
     /// Specified: for a changed tracked file and for a new file that upstream
     /// has added meanwhile, the real shim ends Ready through an ordinary clone
     /// of the newer commit. The spare is fetched exactly once, nothing is moved
-    /// or merged, and the claimed copy keeps the hook's file for the
+    /// or merged, and the copy in private trash keeps the hook's file for the
     /// supervisor's cleanup.
     #[farhelm_testtrace::test]
     fn spare_take_files_in_the_way_fall_back_to_real_clone() {
@@ -7925,13 +8014,8 @@ esac
             );
             assert!(calls.contains("--dissociate"), "{name}: {calls}");
             assert!(!calls.contains("merge --ff-only"), "{name}: {calls}");
-            let claimed = std::fs::read_dir(fixture.slot.parent().unwrap())
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .find(|path| path.to_string_lossy().contains(":claimed-"))
-                .expect("the declined copy stays claimed for the supervisor's cleanup");
             assert_eq!(
-                std::fs::read_to_string(claimed.join(name)).unwrap(),
+                std::fs::read_to_string(fixture.leftover(".repo:trash-").join(name)).unwrap(),
                 "from the hook\n"
             );
         }
@@ -8032,8 +8116,8 @@ esac
         assert_eq!(fixture.take().unwrap(), pair < (2, 48));
     }
 
-    /// The first failed move can decline because cwd remains empty; after
-    /// .git moved, no rollback or clone can hide a partially prepared tree.
+    /// An empty destination after the first failed move permits trashing the
+    /// spare and cloning. Once .git moved, both halves must stay in place.
     #[farhelm_testtrace::test]
     fn spare_take_rename_failure_boundary_retains_partial_checkout() {
         for fail_after_git in [false, true] {
@@ -8047,15 +8131,18 @@ esac
             )
             .unwrap();
             let mut moved = 0;
+            let mut failed_move = false;
             let result = spare_take::take_with_rename(
                 &spec,
                 &fixture.prep.preparation,
                 &spec.status_file,
                 &mut |from, name, to, target| {
                     if name == c".git" && !fail_after_git {
+                        failed_move = true;
                         return Err(std::io::Error::from_raw_os_error(libc::EXDEV));
                     }
                     if fail_after_git && moved == 1 {
+                        failed_move = true;
                         return Err(std::io::Error::other("entry move failure"));
                     }
                     crate::working_copies::rename_at_noreplace(from, name, to, target)?;
@@ -8064,9 +8151,17 @@ esac
                     }
                     Ok(())
                 },
+                crate::spare_checkouts::trash_name,
             );
+            assert!(failed_move, "the take must reach the injected move failure");
             if fail_after_git {
                 assert!(result.unwrap_err().contains("partial move"));
+                assert!(
+                    fixture
+                        .leftover(".repo:claimed-")
+                        .join("changed.txt")
+                        .is_file()
+                );
                 assert!(
                     Path::new(&fixture.prep.preparation.cwd)
                         .join(".git")
@@ -8076,6 +8171,7 @@ esac
                 assert!(report.contains("not automatically repeated"), "{report}");
             } else {
                 assert!(!result.unwrap());
+                assert!(fixture.leftover(".repo:trash-").join(".git").is_dir());
                 assert!(
                     std::fs::read_dir(&fixture.prep.preparation.cwd)
                         .unwrap()
@@ -8085,6 +8181,40 @@ esac
             }
             assert!(!fixture.calls().contains("merge ") && !fixture.calls().contains("clone "));
         }
+    }
+
+    /// A filesystem can report failure after moving .git. Losing certainty
+    /// about the first rename must protect the rest of the claim just like
+    /// a known partial move, with no fallback clone.
+    #[farhelm_testtrace::test]
+    fn spare_take_uncertain_first_move_keeps_claim() {
+        let fixture = SpareFixture::new();
+        let spec = fixture.spec();
+        let result = spare_take::take_with_rename(
+            &spec,
+            &fixture.prep.preparation,
+            &spec.status_file,
+            &mut |from, name, to, target| {
+                crate::working_copies::rename_at_noreplace(from, name, to, target)?;
+                if name == c".git" {
+                    return Err(std::io::Error::other("lost rename reply"));
+                }
+                Ok(())
+            },
+            crate::spare_checkouts::trash_name,
+        );
+        assert!(result.unwrap_err().contains("uncertain destination"));
+        assert!(
+            Path::new(&fixture.prep.preparation.cwd)
+                .join(".git")
+                .is_dir()
+        );
+        assert!(
+            fixture
+                .leftover(".repo:claimed-")
+                .join("changed.txt")
+                .is_file()
+        );
     }
 
     /// A single no-replace claim selects the winner without waiting for a

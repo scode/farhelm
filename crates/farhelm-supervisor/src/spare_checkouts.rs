@@ -119,6 +119,13 @@ pub(crate) fn claim_name(repo: &str, session: &str, generation: i64) -> Option<C
     }
 }
 
+/// A trash name hands an unused claim to the same confined remover the
+/// supervisor uses for its own discards (R-3E8Q6, R-6CTF7).
+pub(crate) fn trash_name(repo: &str) -> CString {
+    CString::new(format!(".{repo}:trash-{}", uuid::Uuid::new_v4()))
+        .expect("a validated repository name contains no NUL")
+}
+
 /// Finish spare recovery while the caller holds this repository's existing
 /// nonblocking cache flock. A take never takes that lock; its live claim is
 /// protected by the separately collected launch snapshot instead.
@@ -650,7 +657,7 @@ fn discard_child(
     let result = (|| {
         let selected = open_child_dir(namespace, name, true)?;
         expected.verify(&selected)?;
-        let trash = CString::new(format!(".{}:trash-{}", repo.name, uuid::Uuid::new_v4()))?;
+        let trash = trash_name(&repo.name);
         rename_at_noreplace(namespace.as_raw_fd(), name, namespace.as_raw_fd(), &trash)?;
         let moved = open_child_dir(namespace, &trash, true)?;
         expected.verify(&moved)?;
