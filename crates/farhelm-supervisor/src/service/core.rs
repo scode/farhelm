@@ -6102,7 +6102,7 @@ pub struct Supervisor {
     /// Sessions with a report that was put back for another try, by ID. An
     /// entry limits both the warnings and how long failed reads are retried
     /// (`super::report_files::ReportRetry`), and goes when one of the
-    /// session's reports settles.
+    /// session's reports settles or a drain finds none waiting.
     pub(super) report_retries:
         std::sync::Mutex<std::collections::HashMap<String, super::report_files::ReportRetry>>,
 }
@@ -13658,6 +13658,8 @@ impl Supervisor {
     /// annotation promise is kept there by restoring the previous outcome
     /// (`SessionStore::abort_relaunch`), not by nothing having happened.
     ///
+    /// - **A failed report read** still being retried may supersede the
+    ///   stored conversation. Only a named target bypasses this wait.
     /// - **The CURRENT offer**, recomputed here rather than trusted from
     ///   the client's cached `SessionInfo`: capture can make a session
     ///   resumable, or a failed check unresumable, asynchronously, so the
@@ -13748,8 +13750,10 @@ impl Supervisor {
 
     /// Restart with a user-selected target, without treating it as captured identity.
     ///
-    /// Only the captured-target proofs are bypassed. Launch compatibility,
-    /// lifecycle ownership, stop consent and directory identity remain checked.
+    /// Naming the conversation bypasses this session’s automatic resume offer and the wait
+    /// for a newer hook report. Codex (Farhelm) still needs a current capture of the named
+    /// target and a matching goal decision (R-KA324). Launch compatibility, lifecycle
+    /// ownership, stop consent and directory identity still apply.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn restart_session_named(
         self: &Arc<Self>,
@@ -13868,6 +13872,10 @@ impl Supervisor {
         // rather than skipping it like a contended timer pass: a report waiting on
         // disk may name the conversation this restart must resume.
         self.capture_pass(true).await;
+        // Sample before reading the stored conversation. If another drain
+        // commits a newer target and clears the retry between the two, we
+        // must not pair the old target with an all-clear.
+        let retrying_read = named_start.is_none() && self.has_active_failed_read_retry(session_id);
         let entry = self.sessions.lock().await.get(session_id).cloned();
         let Some(entry) = entry else {
             return Err(RequestError::new(
@@ -13973,6 +13981,15 @@ impl Supervisor {
             )
             .into());
         }
+        // A report put back by the drain may replace the stored target, or
+        // make one ready that isn't yet (Grok). Waiting can't fix an invalid
+        // replacement or a launch without reporting or a resume command.
+        // Keep the usual order of refusals outside the retry window.
+        let waiting_for_report = retrying_read
+            && matches!(
+                snapshot.restart_offer,
+                RestartOffer::Resume | RestartOffer::NotCaptured
+            );
         // Only for a conversation that WAS captured but cannot be resumed
         // (an unattributed legacy Codex identity, a record that went
         // missing). With nothing captured, the session has simply not
@@ -13983,6 +14000,7 @@ impl Supervisor {
         // other offer (no resume command, say) has its own
         // reason too.
         if named_start.is_none()
+            && !waiting_for_report
             && let Some(refusal) = crate::agent_kind::unverified_resume_refusal(snapshot.kind)
             && snapshot.restart_offer == RestartOffer::NotCaptured
             && snapshot.captured_conversation.is_some()
@@ -13998,6 +14016,28 @@ impl Supervisor {
         {
             return Err(RequestError::new(ErrorKind::Conflict, reason).into());
         }
+        if let Some(launch) = &restart_with
+            && let Some(reason) = restart_with_refusal(&entry.info.launch, launch)
+        {
+            return Err(RequestError::new(ErrorKind::Conflict, reason).into());
+        }
+        if waiting_for_report {
+            let mut message = String::from(
+                "Farhelm couldn't check which conversation this agent is in and is still \
+                 trying, so nothing was stopped. Try again in a minute.",
+            );
+            if entry
+                .info
+                .launch
+                .agent_selection()
+                .is_some_and(|selection| selection.harness.offers_named_conversation())
+            {
+                message.push_str(
+                    " To resume a specific conversation now, specify it in the app's Restart with… form.",
+                );
+            }
+            return Err(RequestError::new(ErrorKind::Conflict, message).into());
+        }
         // Whether the agent is gone for good, so a reporting agent's refusal
         // can say the conversation was never captured (for Grok Build 2.x,
         // that no saved one was found) rather than when it normally is (a
@@ -14006,7 +14046,11 @@ impl Supervisor {
             *entry.run.outcome.lock().expect("outcome mutex poisoned"),
             LastOutcome::Exited { .. } | LastOutcome::Interrupted | LastOutcome::Error { .. }
         );
-        if restart_with.is_none()
+        let direct = runs_direct(entry.snapshot.kind)
+            || restart_with
+                .as_ref()
+                .is_some_and(|launch| runs_direct(launch.agent_kind()));
+        if named_start.is_none()
             && let Some(reason) = snapshot.restart_offer.unavailable_reason(
                 snapshot.kind,
                 snapshot.launch_kind,
@@ -14014,49 +14058,16 @@ impl Supervisor {
                 &snapshot.persistent_hook_setup,
             )
         {
-            return Err(RequestError::new(
-                ErrorKind::Conflict,
-                format!(
-                    "this session cannot be restarted: {reason}. Refresh the session rather than \
-                     retrying"
-                ),
-            )
-            .into());
+            let mut message = format!("this session cannot be restarted: {reason}");
+            // The terminal Restart with dialog displays the reason itself.
+            if restart_with.is_none() || direct {
+                message.push_str(". Refresh the session rather than retrying");
+            }
+            return Err(RequestError::new(ErrorKind::Conflict, message).into());
         }
         // A directly integrated agent restarts into a fresh agent host with
-        // its transcript carried over, resuming over its protocol
-        // (`direct_agents`), which also refuses a switch between such an
-        // agent and a terminal one.
-        if runs_direct(entry.snapshot.kind)
-            || restart_with
-                .as_ref()
-                .is_some_and(|launch| runs_direct(launch.agent_kind()))
-        {
-            // Restart with is checked as for a terminal agent: the same
-            // launch kind and agent type, and, unless it names the
-            // conversation itself (R-RG0ME), a current offer of Resume.
-            if let Some(launch) = &restart_with {
-                if let Some(refusal) = restart_with_refusal(&entry.info.launch, launch) {
-                    return Err(RequestError::new(ErrorKind::Conflict, refusal).into());
-                }
-                if named_start.is_none()
-                    && let Some(reason) = snapshot.restart_offer.unavailable_reason(
-                        snapshot.kind,
-                        snapshot.launch_kind,
-                        ended,
-                        &snapshot.persistent_hook_setup,
-                    )
-                {
-                    return Err(RequestError::new(
-                        ErrorKind::Conflict,
-                        format!(
-                            "this session cannot be restarted: {reason}. Refresh the session \
-                             rather than retrying"
-                        ),
-                    )
-                    .into());
-                }
-            }
+        // its transcript carried over, resuming over its protocol.
+        if direct {
             return self
                 .restart_direct_session(
                     bulk,
@@ -14071,25 +14082,6 @@ impl Supervisor {
                 .await;
         }
         let (argv, restart_with) = if let Some(launch) = restart_with {
-            if let Some(refusal) = restart_with_refusal(&entry.info.launch, &launch) {
-                return Err(RequestError::new(ErrorKind::Conflict, refusal).into());
-            }
-            // The same reason a plain restart's refusal gives
-            // (`relaunch_argv`), so Restart with's dialog can show it.
-            if named_start.is_none()
-                && let Some(reason) = snapshot.restart_offer.unavailable_reason(
-                    snapshot.kind,
-                    snapshot.launch_kind,
-                    ended,
-                    &snapshot.persistent_hook_setup,
-                )
-            {
-                return Err(RequestError::new(
-                    ErrorKind::Conflict,
-                    format!("this session cannot be restarted: {reason}"),
-                )
-                .into());
-            }
             let integration = IntegrationSnapshot::of(&launch);
             let argv = if let Some(named) = &named_start {
                 named.argv.clone()

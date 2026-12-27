@@ -122,11 +122,12 @@ const STALE_TEMP_AGE: Duration = Duration::from_secs(10 * 60);
 /// How long a session's reports are kept when a process or conversation file
 /// they need cannot be read. Long enough for a passing shortage, such as of
 /// file descriptors, and short enough that a read which never works does not
-/// hold the report back for good.
+/// hold the report back for good. This also bounds Restart's wait. Keep
+/// its advice to try again in a minute in sync.
 const READ_RETRY_WINDOW: Duration = Duration::from_secs(60);
 
 /// What the supervisor remembers about a session whose waiting report was put
-/// back, from the first retry until one of its reports settles.
+/// back, until one of its reports settles or a drain finds none waiting.
 ///
 /// In memory only: a supervisor restart warns again and starts a new window,
 /// which only allows more retries.
@@ -145,8 +146,14 @@ impl ReportRetry {
     /// Whether a read that failed at `now` is worth trying again, counting
     /// from the first such failure. Takes the time so tests need not wait.
     fn retry_failed_read(&mut self, now: Instant) -> bool {
-        let first = *self.first_failed_read.get_or_insert(now);
-        now.saturating_duration_since(first) < READ_RETRY_WINDOW
+        self.first_failed_read.get_or_insert(now);
+        self.active_failed_read(now)
+    }
+
+    /// Checking for a pending read must never start or extend its window.
+    fn active_failed_read(&self, now: Instant) -> bool {
+        self.first_failed_read
+            .is_some_and(|first| now.saturating_duration_since(first) < READ_RETRY_WINDOW)
     }
 }
 
@@ -235,16 +242,19 @@ impl Supervisor {
         }
         let root = self.state_dir.join(hook_report::REPORTS_DIR);
         let names = match dir_entry_names(&root).await {
-            Ok(names) => names,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return pass,
+            Ok(names) => {
+                if let Some(gate) = self.seams.faults.report_drain_listed() {
+                    gate().await;
+                }
+                names
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => {
                 warn!(path = %root.display(), %error, "could not list waiting conversation reports");
                 return pass;
             }
         };
-        if let Some(gate) = self.seams.faults.report_drain_listed() {
-            gate().await;
-        }
+        let mut retrying = std::collections::HashSet::new();
         for name in names {
             let dir = root.join(&name);
             match entries.iter().find(|entry| entry.info.id == name) {
@@ -253,10 +263,25 @@ impl Supervisor {
                         drain_session_dir(&dir, |report| self.admit_report_file(entry, report))
                             .await;
                     if drained == Disposition::Retry {
+                        retrying.insert(entry.info.id.as_str());
                         pass = Disposition::Retry;
                     }
                 }
                 None => self.remove_orphan_dir(&name, &dir).await,
+            }
+        }
+        // An empty or vanished directory gives admission no report to settle.
+        // Don't keep refusing Restart on a report that's gone. A skipped or
+        // failed listing above says nothing about which reports still wait.
+        let mut retries = self
+            .report_retries
+            .lock()
+            .expect("report retry map poisoned");
+        if !retries.is_empty() {
+            for entry in entries {
+                if !retrying.contains(entry.info.id.as_str()) {
+                    retries.remove(&entry.info.id);
+                }
             }
         }
         pass
@@ -329,6 +354,16 @@ impl Supervisor {
             .entry(id.to_string())
             .or_default()
             .retry_failed_read(Instant::now())
+    }
+
+    /// Only a bounded retry can hold up Restart. A wait for the store or
+    /// terminal host alone has no deadline and must never disable Restart.
+    pub(super) fn has_active_failed_read_retry(&self, id: &str) -> bool {
+        self.report_retries
+            .lock()
+            .expect("report retry map poisoned")
+            .get(id)
+            .is_some_and(|retry| retry.active_failed_read(Instant::now()))
     }
 
     /// Make a session's failed reads look a whole window old, so a test can

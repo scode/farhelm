@@ -3083,6 +3083,10 @@ retired: R-M5WZD
   Restart, so the user never sees that refusal. The explanation agreed on 2026-12-10 now gives the unsaved ID there too
   once the agent host is gone. A failed attempt to open one by ID leaves the same choice to make on the next Restart.
   Source: plan `chat-restart-and-helper-cleanup`, `pf-010`.
+- 2026-12-26 (R-BPTZ2): The maintainer narrowed the accepted window for terminal agents at planning. While Farhelm
+  retries a failed read of a conversation report for up to one minute, an unnamed Restart refuses before stopping the
+  agent. The report could name a different conversation from the saved one. Naming the conversation in Restart with…
+  still works. Source: plan `restart-and-teardown-follow-ups`.
 
 ## Launch templates
 

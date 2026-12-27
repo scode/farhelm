@@ -118,7 +118,8 @@ a product promise holds are in the harness parts; the facts below are how this m
   five-step admission.
 - R-ARERC: Settled reports are deleted; unreadable, `Internal`-refused or generation-raced ones are put back unless the
   slot was refilled, ending that session's pass, and are tried again after a pause that grows to at most two seconds;
-  anchor mismatches are discarded.
+  anchor mismatches are discarded. While a session is inside its bounded failed-read retry window, unnamed Restart
+  refuses before stopping (R-8J5JV).
 - R-BDF3S: Report drains never overlap. Each drain first puts back slots a previous supervisor left taken, unless
   refilled. A pass that finds a drain running skips draining, but Restart waits and drains again, and the watch task
   waits for the drain lock.
@@ -559,11 +560,19 @@ report from that launch. When the session is published without a terminal, the r
 launch recorded (R-T2GB1) and then judged like any other. The retryable `Internal` result remains for a session not
 published yet, a terminal host that is there but gives no anchor, and a launch record that cannot be read.
 
+While that one minute runs (it does not for a store or terminal host that could not be read), an unnamed Restart refuses
+with `Conflict` before stopping anything (R-8J5JV). A completed pass in which a session's directory put nothing back, an
+empty or vanished directory included, clears the session's retry state, so a window whose report is gone cannot keep
+refusing Restart.
+
 Putting a report back wakes the watch task again. Its pause between passes therefore doubles while passes put something
 back, from 100 ms up to the ticker's two seconds, and starts over after one that does not. The pause is shared: while
 one session's report keeps being put back, another session's new report can wait as long (R-D1NGW).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_unnamed_restart_waits_for_a_failed_report_read,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::restart_resumes_once_the_read_retry_ends,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_untimed_report_wait_does_not_refuse_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_pinned_agents_report_needs_no_terminal,
 test:crates/farhelm-supervisor/src/service/report_watch.rs::the_pause_grows_while_reports_are_put_back_and_then_starts_over,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_report_without_a_terminal_is_judged_by_the_recorded_socket,

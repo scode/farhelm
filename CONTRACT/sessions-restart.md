@@ -82,12 +82,14 @@ part.
   so a later Restart uses the recorded conversation (accepted gap in detail: some reports whose session's terminal is
   gone).
 - R-BPTZ2: After a session or its conversation is replaced, Restart may resume the previous conversation within a brief
-  window, and Farhelm may then keep following it (accepted). A change recorded while Restart runs can also make it
-  refuse after the agent was stopped, sometimes with no Restart on offer afterwards (accepted, detail). For a directly
-  integrated agent other than Codex (Farhelm), Restart can keep the matching conversation and transcript it selected if
-  a clear completes after that decision. It still refuses a mismatch already visible at the decision, even across a
-  later start that hasn't opened a conversation (detail). Prompts the clear still holds when the old run closes are kept
-  as undelivered. Stopping a working agent still needs consent (R-2AHS7).
+  window, and Farhelm may then keep following it (accepted). For an agent in a terminal, an unnamed Restart refuses
+  before stopping while Farhelm is still retrying a failed read of a waiting report within its bounded retry window. A
+  change recorded while Restart runs can also make it refuse after the agent was stopped, sometimes with no Restart on
+  offer afterwards (accepted, detail). For a directly integrated agent other than Codex (Farhelm), Restart can keep the
+  matching conversation and transcript it selected if a clear completes after that decision. It still refuses a mismatch
+  already visible at the decision, even across a later start that hasn't opened a conversation (detail). Prompts the
+  clear still holds when the old run closes are kept as undelivered. Stopping a working agent still needs consent
+  (R-2AHS7).
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
   accepted gap names it (R-WB6GW, R-T7RS3, R-6HGQG's reports that can't be tied to their launch, R-6BT3F's OMP agents,
   R-AZTQ6's clock set back, R-ESR6G's visible or hidden Claude `--settings` and older launches with a bare `--` in
@@ -476,6 +478,11 @@ changes, refuse the stale Restart even if the old agent has already stopped.
 Replaced means by clicking, `/clear` in the agent, or similar. Farhelm then continues with the conversation Restart
 resumed instead of the one the agent had switched to.
 
+When a waiting conversation report is inside its bounded failed-read retry window (R-ARERC), an unnamed Restart asks the
+user to try again shortly and stops nothing, since it might resume an earlier saved conversation. A report that waits
+for another reason, with no time limit, does not prevent Restart. Naming a conversation in Restart with… also bypasses
+this refusal.
+
 For an agent in a terminal, Restart reads the recorded conversation before it stops the agent. If Farhelm records
 another one before the relaunch, or changes what it recorded for the same one, except for the form in which a Claude
 conversation is stored (R-8G7M0), Restart's last comparison stops the relaunch, after the agent has been stopped, and
@@ -509,6 +516,10 @@ relaunches, Restart's last comparison with the recorded conversation stops the r
 stopped. Otherwise the brief window above applies.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_unnamed_restart_waits_for_a_failed_report_read,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_named_restart_bypasses_a_failed_report_read,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::restart_resumes_once_the_read_retry_ends,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_untimed_report_wait_does_not_refuse_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_named_restarts_keep_the_last_observed_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_new_hosts_report_supersedes_the_previous_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_leaves_both_conversations_for_restart_with,
