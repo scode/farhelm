@@ -35,6 +35,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit landing the first-click-only-raises fix without a Mac.** On 2026-12-27 the landing monitor decided on the
+  maintainer's behalf to deliver this fix without trying it on a Mac, because the shared test Mac didn't answer. The fix
+  includes a small change to the Mac window code. The report lists what to try on a Mac. The alternative was to keep the
+  draft open until a Mac could be reached. From plan `mac-activation`.
 - **Revisit letting an update shorten the history of existing terminals with very long lines.** Decided on the
   maintainer's behalf on 2026-12-26 because the plan blocked. The new limit counts how much text a terminal keeps, not
   how many rows it takes on screen. After the update it also applies to history kept before it. A terminal full of very
