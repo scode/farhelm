@@ -119,3 +119,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`resize-history`](reports/resize-history.report.md) landed 2026-12-26 in #6926: Keep terminal history when resizing.
 - [`hold-yolo-to-checkout`](reports/hold-yolo-to-checkout.report.md) landed 2026-12-27 in #6930: Check the original checkout folder before saving launch approval and again before launching.
 - [`invisible-chars-and-undo`](reports/invisible-chars-and-undo.report.md) landed 2026-12-27 in #6936: Keep edited wrapper prefixes editable and preserve Undo when pasting invisible characters.
+- [`ssh-signin-service-wait`](reports/ssh-signin-service-wait.report.md) landed 2026-12-27 in #6933: Give the host service 30 seconds to connect after prompted SSH sign-in finishes.
