@@ -30,8 +30,9 @@
 //!   preference row's key, so other preferences save as usual, and a newer choice of this one drops the waiting save. A
 //!   failed save leaves the updates running; [`auto_update_failed`] then says so while the preference still reads off,
 //!   until a newer choice of that preference: a later Always update, its Try again ([`retry_auto_update`], which saves
-//!   only the preference), or a press of the Settings switch ([`auto_update_chosen`]). A save the operation store
-//!   refuses because another preference save is in flight is a failed save too: nothing was saved.
+//!   only the preference), or a press of the Settings switch ([`auto_update_chosen`]). An import that might have
+//!   replaced the configuration also retires the error ([`clear_auto_update_failure`]). A save refused because
+//!   another preference save is in flight counts as a failed save too.
 //!
 //! - **The notice for a message only Hosts shows** (R-1AZV3): a new host's setup that didn't start has no row and no
 //!   avatar to mark, and the mark of a listed host covers setup, Update and uninstall, so it would be untrue for a refused
@@ -980,9 +981,16 @@ pub(crate) fn auto_update_chosen(cx: &mut App) {
     });
 }
 
+/// A configuration import can preserve this machine's opt-out. Seeing the preference still off
+/// doesn't tell us whether the old failure applies. Clear it on possible replacement without
+/// making a new choice, which would also cancel a save waiting for host planning.
+pub(crate) fn clear_auto_update_failure(cx: &mut App) {
+    change(cx, |state| state.failed_save = None);
+}
+
 /// Whether the attention list shows Always update's failure ([`AUTO_UPDATE_FAILED`]) with its Try again: the newest
 /// choice of the preference was an Always update or Try again whose save failed, and the preference still reads off. It
-/// survives opening and closing Hosts; a reset forgets it.
+/// survives opening and closing Hosts. A reset or possible configuration replacement clears it.
 pub fn auto_update_failed(cx: &App) -> bool {
     !auto_updates_on(cx) && kept(cx).is_some_and(State::save_error)
 }

@@ -2418,6 +2418,10 @@ retired: R-976QA
 
 ## Hosts and host entries
 
+- 2026-12-27 (R-Q69SB) The maintainer's “Clear stale Always update failures after an import” follow-up covers an import
+  that preserves this machine's opt-out. The preference can still read off after replacement, so its value alone cannot
+  tell the attention list when to retire the old failure.
+
 - 2026-12-26 (R-MXNY1, R-8A4M7) The maintainer authorized these changes with the
   `host-setup-update-and-uninstall-follow-ups` plan. A container host's address may start reaching a different account.
   **Keep sessions running** applies only to the machine and account whose warning was shown. A later check that can't
