@@ -199,10 +199,9 @@ fn save_sends_the_normalized_list_and_says_it_was_saved(cx: &mut TestAppContext)
     assert!(!drawn(cx, "settings-file-types-saved"));
 }
 
-/// R-66G6T: "The warnings follow the draft as typed, including when another entry is malformed", and a list the helm
-/// would refuse is not worth sending: the field checks it with the helm's own parser. Specified: typing `tar.gz,
-/// command` warns about `command`; Save sends nothing and shows the parser's reason; the field keeps what was typed;
-/// changing the list takes the reason away, as the old field cleared it on input.
+/// A malformed entry must not hide a risky neighbor (R-66G6T). Save keeps the draft local and explains both
+/// common mistakes, a compound extension and missing commas, under the name the user sees in Settings.
+/// The reason must quote the offending entry intact even when it contains the wire name. Editing clears it.
 #[gpui::test]
 fn a_malformed_list_sends_nothing_and_says_why(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_file_types(cx, None, Platform::Mac);
@@ -211,8 +210,24 @@ fn a_malformed_list_sends_nothing_and_says_why(cx: &mut TestAppContext) {
     press_save(cx);
     assert_eq!(sent(&mut helm), [], "nothing is sent");
     assert!(drawn(cx, "settings-file-types-invalid"));
-    assert!(painted(cx).contains("no inner dot"));
+    let shown = painted(cx);
+    assert!(shown.contains(r#"“File types” entry "tar.gz""#), "{shown}");
+    assert!(shown.contains("no inner dot"));
+    assert!(shown.contains("like gz in tar.gz"));
     assert_eq!(typed(cx), "tar.gz, command");
+    fill(cx, ID, "md txt pdf");
+    press_save(cx);
+    let shown = painted(cx);
+    assert!(
+        shown.contains(r#"“File types” entry "md txt pdf""#),
+        "{shown}"
+    );
+    assert!(shown.contains("Separate extensions with commas"));
+    assert_eq!(typed(cx), "md txt pdf");
+    fill(cx, ID, "open_extensions.gz");
+    press_save(cx);
+    assert!(painted(cx).contains(r#"“File types” entry "open_extensions.gz""#));
+    assert_eq!(sent(&mut helm), [], "neither invalid edit was sent");
     fill(cx, ID, "gz, command");
     assert!(
         !drawn(cx, "settings-file-types-invalid"),

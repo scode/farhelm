@@ -85,14 +85,17 @@ pub fn validate_id_shape(id: &str) -> Result<(), &'static str> {
 
 /// A catalog command names one program. Wrapper prefixes and full command lines have their own parsing paths.
 fn validate_command(command: &str) -> Result<(), &'static str> {
+    if command.contains(char::is_whitespace) {
+        return Err(
+            "Enter one program without spaces or other whitespace. To pass arguments, use a wrapper script.",
+        );
+    }
     let executable_name = !command.contains('/') && !command.starts_with('~');
     if command.is_empty()
         || command.starts_with('-')
         || command.ends_with('/')
         || !(executable_name || command.starts_with('/') || command.starts_with("~/"))
-        || command
-            .chars()
-            .any(|ch| ch.is_whitespace() || is_presentation_unsafe(ch))
+        || command.chars().any(is_presentation_unsafe)
         || is_reserved_placeholder(command)
     {
         return Err("use a program name on PATH, an absolute path, or a path beginning with ~/");
@@ -170,7 +173,8 @@ mod tests {
         }
     }
 
-    /// Preserve the separation between literal executable names and the existing shell-command surface.
+    /// An absolute path can still fail because of a pasted space or arguments. Explain that restriction even
+    /// when the path itself would be valid, and keep refusing whitespace at either end.
     #[farhelm_testtrace::test]
     fn catalog_commands_name_one_executable() {
         for path in ["acme-code", "/opt/acme/bin/agent", "~/bin/acme-code"] {
@@ -183,12 +187,27 @@ mod tests {
             "bin/agent",
             "~other/bin/agent",
             "~/",
-            "acme code",
             "{conversation}",
             "{farhelm_args}",
             "a\0b",
         ] {
             assert!(validate_command(path).is_err(), "{path}: {CONTRACT}");
+        }
+        for path in [
+            "acme code",
+            "/opt/acme/agent --profile work",
+            "/opt/Acme Tools/agent",
+            " acme",
+            "~/bin/acme ",
+            "acme\t",
+        ] {
+            assert_eq!(
+                validate_command(path),
+                Err(
+                    "Enter one program without spaces or other whitespace. To pass arguments, use a wrapper script."
+                ),
+                "{path:?}: {CONTRACT}"
+            );
         }
     }
 

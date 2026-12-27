@@ -31,10 +31,11 @@ use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, ActionFrame, Answer, Inline, Question};
 use crate::{session, store::HelmStore, theme};
 
-pub(super) const COMMAND_HELP: &str = "Program name on PATH (e.g. my-agent), absolute path (/opt/bin/my-agent), or ~/path. Used as-is on every host, sandbox, and container.";
+pub(super) const COMMAND_HELP: &str = "Program name on PATH (e.g. my-agent), absolute path (/opt/bin/my-agent), or ~/path. No spaces or arguments. Use a wrapper script to pass arguments. Farhelm uses this command as-is on every host, sandbox and container.";
 pub(super) const RESUME_HELP: &str = "Pass --resume <id> to start with a conversation ID or restart a session. Sessions started from the Agent tab need this to restart. Command tab sessions use their own resume command.";
 const REPORT_HELP: &str = "The agent calls farhelm custom-agent report-conversation --id <id> to report its conversation ID. Together with session resumption, this enables Restart.";
-const CONTRACT_NOTE: &str = "Custom agents always run as YOLO (hosts that require confirmation for YOLO launches will ask first). Custom agent integration is still minimal and may change in future releases — check the custom agents docs for updates.";
+const CONTRACT_NOTE: &str = "Custom agents always run as YOLO (hosts that require confirmation for YOLO launches will ask first). Custom agent integration is still minimal and may change in future releases.";
+const CUSTOM_AGENT_DOCS: &str = "https://farhelm.io/docs/agents/custom-agents/";
 
 impl Section {
     /// A key with no ID belongs to Add. Other settings pages have no editor in this collection.
@@ -1097,6 +1098,16 @@ impl Render for Editor {
             cx,
         );
         let capabilities = card::rows([self.capability(true, cx), self.capability(false, cx)], cx);
+        let guide = Button::new(
+            "custom-agent-docs",
+            "Custom agents guide ↗",
+            HoverHelp::tooltip(
+                "Open the guide to registering custom agents and setting up Restart",
+            ),
+            Role::Link,
+        )
+        .tier(Tier::Link)
+        .on_click(|_, _, cx| cx.open_url(CUSTOM_AGENT_DOCS));
         let commands = card::rows(
             std::iter::once(preview("custom-agent-start-preview", "Start", "")).chain(
                 self.resumption
@@ -1130,8 +1141,12 @@ impl Render for Editor {
             .child(commands)
             .child(
                 div()
+                    .id("custom-agent-contract-note")
+                    .role(Role::Label)
+                    .aria_label(CONTRACT_NOTE)
                     .text_color(theme::color(theme::palette(cx).fg_1))
                     .child(CONTRACT_NOTE),
             )
+            .child(div().flex().child(guide))
     }
 }

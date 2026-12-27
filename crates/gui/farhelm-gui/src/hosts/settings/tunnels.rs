@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use crate::components::tunnel::{Location, TunnelDraft, TunnelRow, parse_tunnels};
-use crate::components::{Button, HoverHelp, Tier};
+use crate::components::{Button, HoverHelp, Tier, unavailable_name};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::{LAUNCH_IN_FLIGHT, launch_in_flight};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
@@ -439,14 +439,25 @@ impl Render for HostTunnelsSection {
             .into_any_element()
         });
         let weak = cx.weak_entity();
+        let unavailable = add_unavailable(self.rows.len(), self.saving);
+        let label = "+ Add tunnel";
         let add = Button::new(
             "host-tunnel-add",
-            "+ Add tunnel",
-            HoverHelp::tooltip("Map a remote port on this host to a TCP service"),
+            label,
+            HoverHelp::tooltip(
+                unavailable
+                    .clone()
+                    .unwrap_or_else(|| "Map a remote port on this host to a TCP service".into()),
+            ),
             Role::Button,
-        )
-        .disabled(self.saving || self.rows.len() >= TUNNELS_CAP)
-        .on_click(move |_, window, cx| {
+        );
+        let add = match unavailable {
+            Some(reason) => add
+                .disabled(true)
+                .accessible_name(unavailable_name(label, &reason)),
+            None => add,
+        };
+        let add = add.on_click(move |_, window, cx| {
             let _ = weak.update(cx, |section, cx| {
                 if !section.saving && section.rows.len() < TUNNELS_CAP {
                     section.append(&TunnelDraft::default(), window, cx);
@@ -460,5 +471,30 @@ impl Render for HostTunnelsSection {
                 .chain([div().flex().child(add).into_any_element()]),
             cx,
         )
+    }
+}
+
+/// At the limit, waiting for a pending save won't make room for another row.
+fn add_unavailable(rows: usize, saving: bool) -> Option<String> {
+    if rows >= TUNNELS_CAP {
+        Some(format!(
+            "Each host can have up to {TUNNELS_CAP} outbound tunnels."
+        ))
+    } else {
+        saving.then(|| "Wait for the tunnel settings to finish saving.".into())
+    }
+}
+
+/// Only recommend waiting when finishing the save can actually enable Add.
+#[test]
+fn add_explains_the_limit_even_during_a_save() {
+    assert_eq!(add_unavailable(1, false), None);
+    assert!(add_unavailable(1, true).unwrap().contains("saving"));
+    for saving in [false, true] {
+        assert!(
+            add_unavailable(TUNNELS_CAP, saving)
+                .unwrap()
+                .contains("32 outbound tunnels")
+        );
     }
 }

@@ -102,10 +102,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Settings, terminals and tunnels.** Clarify custom agent and file settings, terminal stalls and tunnel limits. Limit
-  work to the 5 reports named in the plan and their small presentation fixes. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/settings-terminal-guidance.md`.
-
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
   create a host with the YOLO allow setting turned on immediately on creation. This does not bypass the approval shown
   to the user for the creation. It only lets that approval and that creation have the YOLO flag set from day one.
