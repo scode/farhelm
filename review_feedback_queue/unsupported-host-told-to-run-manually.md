@@ -31,3 +31,34 @@ cannot be followed. `plans/queue/require-systemd-linux.md` changed only the refu
 
 From the whole-product user-experience review at the reviewed commit. Source reading only; nothing was built or run. The
 code on the main branch of 2026-12-24 still behaves this way.
+
+## Additional evidence through a0074f6b
+
+### Unsupported architecture hides a known missing manager and sends users to a dead end
+
+Reviewed commit: d448a7cae412f4741d850f048d588a223e6693bd
+
+Running the supervisor by hand as suggested still cannot start sessions on a Linux host that also lacks a working user
+manager.
+
+Source and contract review through `a0074f6bfa0191327f5153bc9e35a56e26375e58`. Check the location there as well as at
+the cited change. The line numbers can differ.
+
+Reviewer record `systemd-2/f1` at `crates/farhelm-helm/src/provisioning/backend.rs:4518`.
+
+crates/farhelm-helm/src/provisioning/backend.rs:3380-3414 carries both the architecture and unavailable manager, but
+4513-4522 returns manual-only advice before 4526-4539 checks the latter. Compare the combined case to R-5TGQN and
+R-FNKWQ. Report both requirements or prioritize the manager and qualify the manual remedy. The parser test only combines
+unsupported architecture with usable.
+
+Suggested bucket: other, incorrect recovery instructions on a best-effort architecture
+
+Confidence: confirmed
+
+Possible cover: none
+
+Proposed drop: none
+
+Synthesis: provisioning.rs:11769-11782 tests unsupported/usable and x86_64/unavailable separately.
+spec-lore/HISTORY.md:891-894 confirms the manual remedy ceased to work for the combined case specifically because new
+launches now require scopes.
