@@ -2337,6 +2337,19 @@ fn a_failed_restarts_error_outlives_its_agents_exit() {
 /// A Restart's core that carried `carried` and whose `session/load` is still
 /// out, so that transcript is set aside, which is asserted.
 fn loading_core(carried: &[DirectAgentOutput]) -> Core {
+    let mut core = continuing_core(carried, false);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
+        2,
+    );
+    assert!(core.set_aside.is_some());
+    core
+}
+
+/// Leave initialize outstanding so the test can choose resume or load,
+/// or let the agent die before either request.
+fn continuing_core(carried: &[DirectAgentOutput], guarded: bool) -> Core {
     let (driver, protocol) =
         new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
     let mut core = Core::fresh(
@@ -2344,7 +2357,7 @@ fn loading_core(carried: &[DirectAgentOutput]) -> Core {
             initial_prompt: None,
             model: None,
             effort: None,
-            guarded: false,
+            guarded,
             conversation: Some("c-1".to_string()),
             restart: true,
             ..fixture_plan()
@@ -2354,16 +2367,141 @@ fn loading_core(carried: &[DirectAgentOutput]) -> Core {
         carried.to_vec(),
     );
     core.begin(1);
+    core
+}
+
+/// Give the load some history distinguishable from the transcript it
+/// set aside. Only a successful replay may keep this reply.
+fn replay_reply(core: &mut Core, text: &str) {
+    assert!(core.set_aside.is_some());
+    let reply = agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "c-1", "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}
+        }}
+    }));
+    stdout(core, &reply, 3);
+    assert_eq!(said(&core.transcript_events()), text);
+}
+
+/// Once the failed run restores its history, it looks much like an
+/// ordinary run. A second failure must still leave both warnings for
+/// the successful replay, without moving any older ones or leaking a
+/// partial reply. Exercise both the live and restored failed state.
+#[test]
+fn failed_continuations_keep_warnings_until_ready() {
+    for exit in [false, true] {
+        let history = interrupted_history();
+        let mut core = loading_core(&history);
+        replay_reply(&mut core, "partial");
+        core.notice(NoticeKind::Warning, "during reload".into());
+        let interrupt = |core: &mut Core| {
+            if exit {
+                core.on_exited(ChildExit::Code(1), 4);
+            } else {
+                stdout(core, OPEN_FAILED, 4);
+                assert!(matches!(core.driver.phase(), DriverPhase::Failed(_)));
+            }
+        };
+        interrupt(&mut core);
+        let run = core.carried_run();
+        assert!(run.transcript.starts_with(&history[..3]));
+        assert!(said(&run.transcript).is_empty());
+        assert_eq!(warnings(&run.transcript), ["an earlier run's warning"]);
+        assert_eq!(
+            warnings(&run.warnings),
+            ["a prompt was not delivered", "during reload"]
+        );
+        let mut second = loading_core(&[history[..3].to_vec(), run.warnings.clone()].concat());
+        interrupt(&mut second);
+        let saved = from_checkpoint(second.checkpoint_body(), second.offset());
+        assert_eq!(saved.carried_run().warnings, run.warnings);
+        let loaded = restart_from(saved.carried_run());
+        assert_eq!(
+            warnings(&loaded.transcript_events()),
+            warnings(&run.warnings)
+        );
+        assert!(loaded.carried_run().warnings.is_empty());
+        assert_eq!(
+            warnings(&loaded.carried_run().transcript),
+            warnings(&run.warnings)
+        );
+    }
+}
+
+/// Resume and load each follow initialize as request 1 in these runs.
+const OPEN_FAILED: &[u8] =
+    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-1,\"message\":\"failed\"}}\n";
+
+/// A failed resume without a load never sets the transcript aside.
+/// Even then, a later load would erase the warning if Restart left
+/// it in that history.
+#[test]
+fn a_failed_resume_keeps_its_warning_without_a_load() {
+    let mut core = continuing_core(&interrupted_history(), false);
+    stdout(&mut core, b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}\n", 2);
+    stdout(&mut core, OPEN_FAILED, 3);
+    assert!(matches!(core.driver.phase(), DriverPhase::Failed(_)));
+    assert!(core.set_aside.is_none());
+    let restored = from_checkpoint(core.checkpoint_body(), core.offset());
+    let run = restored.carried_run();
+    assert_eq!(warnings(&run.transcript), ["an earlier run's warning"]);
+    assert_eq!(warnings(&run.warnings), ["a prompt was not delivered"]);
+    assert_eq!(
+        warnings(&restart_from(run).transcript_events()),
+        ["a prompt was not delivered"]
+    );
+}
+
+/// If Guarded fails after a successful load, its replay is history
+/// and only the warning goes below the next separator. This stops
+/// applying once a clear opens another conversation. Older checkpoints
+/// lack the conversation counter, so the ID must suffice after adoption.
+#[test]
+fn only_the_initial_setup_carries_warnings_after_failure() {
+    let mut core = continuing_core(&interrupted_history(), true);
+    stdout(&mut core, b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n", 2);
+    assert!(core.set_aside.is_some());
+    let mut failed = from_checkpoint(core.checkpoint_body(), core.offset());
+    replay_reply(&mut failed, "earlier reply");
+    stdout(&mut failed, &unguardable_load(), 4);
+    assert!(matches!(failed.driver.phase(), DriverPhase::Failed(_)));
+    assert!(failed.set_aside.is_none());
+    let run = failed.carried_run();
+    assert_eq!(said(&run.transcript), "earlier reply");
+    assert!(warnings(&run.transcript).is_empty());
+    assert!(said(&run.warnings).is_empty());
+    assert_eq!(warnings(&run.warnings), ["a prompt was not delivered"]);
     stdout(
         &mut core,
-        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
-        2,
+        &agent_line(serde_json::json!({
+            "jsonrpc":"2.0", "id":1, "result":{"configOptions":[
+                {"id":"mode","name":"Mode","type":"select","currentValue":"auto",
+                 "options":[{"value":"auto","name":"Auto"}]}
+            ]}
+        })),
+        3,
     );
-    assert!(
-        !core.transcript_events().starts_with(carried),
-        "the premise: the load set the carried transcript aside"
+    assert_eq!(core.driver.phase(), DriverPhase::Ready);
+    core.on_input(DirectAgentInput::NewConversation, 4).unwrap();
+    stdout(
+        &mut core,
+        &agent_line(serde_json::json!({
+            "jsonrpc":"2.0", "id":2, "result":{"sessionId":"s2","configOptions":[bypass_only()]}
+        })),
+        5,
     );
-    core
+    assert!(matches!(core.driver.phase(), DriverPhase::Failed(_)));
+    core.notice(NoticeKind::Warning, "after clear".into());
+    let legacy = checkpoint::tests::before_prompt_record(core.checkpoint_body(), 9);
+    for run in [
+        core.carried_run(),
+        from_checkpoint_blob(&legacy, core.offset()).carried_run(),
+    ] {
+        assert_eq!(run.conversation.as_deref(), Some("s2"));
+        assert!(run.warnings.is_empty());
+        assert!(warnings(&run.transcript).contains(&"after clear".to_owned()));
+    }
 }
 
 /// Why: as above (R-A6JEC), when the replay never finishes rather than
@@ -2479,21 +2617,23 @@ fn a_restart_during_a_load_carries_the_history_set_aside() {
     let [earlier, old_warning, separator, warned] = interrupted_history();
     let history = [earlier, old_warning, separator];
     let mut core = loading_core(&[&history[..], std::slice::from_ref(&warned)].concat());
-    let replayed = String::from_utf8(agent_says("replayed")).expect("JSON is UTF-8");
-    let replayed = replayed.replace("\"s1\"", "\"c-1\"") + "\n";
-    stdout(&mut core, replayed.as_bytes(), 3);
+    replay_reply(&mut core, "replayed");
     core.notice(NoticeKind::Warning, "given during the load".to_string());
-    assert!(
-        format!("{:?}", core.transcript_events()).contains("replayed"),
-        "premise: the replay began"
-    );
     let during = DirectAgentOutput::Notice {
         kind: NoticeKind::Warning,
         text: "given during the load".to_string(),
     };
     let run = core.carried_run();
     assert_eq!(run.transcript, history);
-    assert_eq!(run.warnings, [warned.clone(), during]);
+    assert_eq!(run.warnings, [warned.clone(), during.clone()]);
+
+    // If a clear wins before the close, only this decision-time history
+    // survives. Neither warning may be lost with the partial reply.
+    let decision = core.restart_decision();
+    assert_eq!(
+        decision.transcript,
+        [history.to_vec(), vec![warned.clone(), during]].concat()
+    );
 
     let run = loading_core(std::slice::from_ref(&warned)).carried_run();
     assert!(run.has_history(), "the only copy of the warning");
@@ -3766,7 +3906,13 @@ fn serving(core: Core) -> DirectAgentHandle {
         core: None,
         refused_before: false,
     });
-    handle.shared.state.lock().expect("state").core = Some(core);
+    {
+        // Installation publishes these together. Without the flag a reopen
+        // treats the unsaved prompts as belonging to a different host.
+        let mut state = handle.shared.state.lock().expect("state");
+        state.core = Some(core);
+        state.followed = true;
+    }
     refresh(&handle.shared);
     handle
 }
@@ -6856,6 +7002,38 @@ async fn a_reopened_runtime_recovers_unsaved_input() {
         }
     });
     reopened.close();
+}
+
+/// Unlike a reopen, the first adoption of a replacement must discard
+/// the earlier host's fallback. Its checkpoint already describes what
+/// the new agent received. Recovering input here would invent a loss.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replacement_does_not_recover_the_previous_hosts_input() {
+    let mut old = offered_models();
+    all_written(&mut old);
+    old.recorded_through(old.input_mark());
+    let stored = checkpoint::encode(old.checkpoint_body());
+    old.on_input(identified("previous"), 5).unwrap();
+    let recovery = old.recovery().prompts_only().unwrap();
+    assert_eq!(recovery.unsaved.prompts.len(), 1);
+    let host = host("exec cat >/dev/null", stored).await;
+    let replacement = DirectAgentHandle::start(RuntimeConfig {
+        known: KnownRun {
+            recovery,
+            ..Default::default()
+        },
+        ..host.config.clone()
+    });
+    until(&replacement, "the replacement to adopt", |s| {
+        s.link == Link::Connected
+    })
+    .await;
+    with_core(&replacement, |core| {
+        assert!(core.record.get("previous").is_none());
+        assert!(core.undelivered.0.is_empty());
+        assert!(warnings(&core.transcript_events()).is_empty());
+    });
+    replacement.close();
 }
 
 /// The agent opened on A and accepted a switch to B. Only the latter
@@ -13282,8 +13460,26 @@ fn a_restart_counts_discarded_and_unsent_prompts_together() {
 /// even when the exit interrupted the previous run's own load.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_exit_replayed_for_restart_keeps_each_prompt_once() {
-    let [earlier, _, separator, _] = interrupted_history();
-    let mut core = loading_core(&[earlier, separator]);
+    check_exit_before_or_during_load(false).await;
+    check_exit_before_or_during_load(true).await;
+}
+
+/// A journaled exit can settle the queue before the host reader
+/// finishes. Count those warnings once even if no replay ever began.
+/// A replay in progress also owes the warnings from before and during
+/// the load, but must discard its partial reply.
+async fn check_exit_before_or_during_load(during: bool) {
+    let [earlier, _, separator, warned] = interrupted_history();
+    let history = [earlier, separator];
+    let mut core = if during {
+        let mut core = loading_core(&[&history[..], std::slice::from_ref(&warned)].concat());
+        replay_reply(&mut core, "partial");
+        core.notice(NoticeKind::Warning, "during reload".into());
+        core
+    } else {
+        continuing_core(&history, false)
+    };
+    assert_eq!(core.set_aside.is_some(), during);
     all_written(&mut core);
     for id in ["one", "two", "three"] {
         core.on_input(identified(id), 3).unwrap();
@@ -13305,7 +13501,17 @@ async fn an_exit_replayed_for_restart_keeps_each_prompt_once() {
         .await
         .unwrap();
     assert!(warnings(&run.transcript).is_empty());
-    assert_eq!(run.warnings.len(), 4, "one per prompt and a summary");
+    assert!(said(&run.transcript).is_empty());
+    let notes = warnings(&run.warnings);
+    let prompt_notes = if during {
+        assert_eq!(&notes[..2], ["a prompt was not delivered", "during reload"]);
+        &notes[2..]
+    } else {
+        &notes[..]
+    };
+    assert_eq!(prompt_notes.len(), 4, "one per prompt and a summary");
+    assert!(prompt_notes[..3].iter().all(|note| note.contains("go")));
+    assert!(prompt_notes[3].contains("3 prompts"));
     let (record, list) = run.prompts.as_ref().unwrap();
     assert_eq!(record.accepted, 3);
     assert_eq!(
@@ -13321,10 +13527,8 @@ async fn an_exit_replayed_for_restart_keeps_each_prompt_once() {
             .all(|p| p.text.as_deref() == Some("go") && !p.uncertain)
     );
     let mut loaded = restart_from(run.clone());
-    assert_eq!(
-        warnings(&loaded.transcript_events()),
-        warnings(&run.warnings)
-    );
+    assert_eq!(warnings(&loaded.transcript_events()), notes);
+    assert!(said(&loaded.transcript_events()).is_empty());
     assert_eq!(loaded.undelivered, *list);
     assert!(
         loaded

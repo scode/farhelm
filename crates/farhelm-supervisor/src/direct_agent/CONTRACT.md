@@ -1,6 +1,6 @@
 +++
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (Farhelm)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests and question forms across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
-depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host","crates/terminal-host"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host","crates/terminal-host"]
 implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
 implements_rules = ["R-CH7N8", "R-07RYQ", "R-G9KB0", "R-1E79V", "R-0NRH2", "R-AM9XZ"]
 
@@ -1487,19 +1487,20 @@ be continued and that Replace starts the session over (a named start's, also tha
 it had one); the session list keeps showing that error after the agent's process ends. A carried transcript stays, a
 failed load's included, and so does one whose load never finishes because the agent ends, its output is lost or a
 Restart interrupts it. When restoring the transcript set aside for a load, append the warnings given during the replay,
-including warnings about input lost on recovery. A Restart that interrupts a load carries the original transcript on,
-followed by the interrupted run's warnings (`CONTRACT/sessions-restart.md`, R-TK73X). A load's replay takes the carried
-transcript's place only after the current run's checkout-preparation notices, which stay (R-20EX4). A permission request
-still waiting when the load is sent, one the agent made while a resume that then failed was out, is answered cancelled
-before it, with a warning: the agent could not resume the conversation the request was made in, so what it asks about
-cannot be established. The replay is the earlier run's history, and the tool calls in it run nowhere now: a permission
-request the agent makes while it replays is answered cancelled, with a warning, and once the load finishes the run
-forgets the replayed calls, reporting any left running as cancelled. A form (R-FW5K0) is answered cancelled during
-setup, a resume that then fails included, and during a load's replay. A later start or permission request under one of
-their agent IDs names a new call, an update reaches only a call this run started under that ID (otherwise it is
-dropped), and none shows a replayed call's command, paths or diff (R-2G0T3, R-5B6V2). A resume or load that fails may
-pass on another try, so the session's captured conversation is untouched and Restart stays offered, as after R-816JY's
-read failure.
+including warnings about input lost on recovery. The next Restart carries the original transcript and the warnings
+carried into or given by the run, once each, without any partial replay. The warnings stay below the newest separator
+until the agent is ready in the conversation it was continuing (`CONTRACT/sessions-restart.md`, R-TK73X). When the host
+is gone, only the prompts are accounted for (R-KTME5). A load's replay takes the carried transcript's place only after
+the current run's checkout-preparation notices, which stay (R-20EX4). A permission request still waiting when the load
+is sent, one the agent made while a resume that then failed was out, is answered cancelled before it, with a warning:
+the agent could not resume the conversation the request was made in, so what it asks about cannot be established. The
+replay is the earlier run's history, and the tool calls in it run nowhere now: a permission request the agent makes
+while it replays is answered cancelled, with a warning, and once the load finishes the run forgets the replayed calls,
+reporting any left running as cancelled. A form (R-FW5K0) is answered cancelled during setup, a resume that then fails
+included, and during a load's replay. A later start or permission request under one of their agent IDs names a new call,
+an update reaches only a call this run started under that ID (otherwise it is dropped), and none shows a replayed call's
+command, paths or diff (R-2G0T3, R-5B6V2). A resume or load that fails may pass on another try, so the session's
+captured conversation is untouched and Restart stays offered, as after R-816JY's read failure.
 
 The runtime reports the conversation it opened for capture (R-K32D7) only when the agent's `initialize` advertised
 resume or load, so an agent that can continue no conversation is never captured (R-3XDE5). A capture an earlier run made
@@ -1582,6 +1583,9 @@ is the way on within the run, and Replace starts over. Such a run saved while st
 run an earlier build saved with an empty or control-character ID is handled the same way.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::failed_continuations_keep_warnings_until_ready,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_resume_keeps_its_warning_without_a_load,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_the_initial_setup_carries_warnings_after_failure,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::stops_that_name_no_conversation_work_past_the_id_bound,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_load_keeps_warnings_from_the_replay,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
@@ -2324,14 +2328,22 @@ the new run after the separator, or alone when there is no carried transcript (`
 When the list is nonempty, carry the run's warnings below the separator so replay cannot erase a warning about a listed
 prompt. Without a transcript, rebuild only the prompt warnings from the list. After a `session/load` replay replaces
 that transcript, repeat every warning given before the replay, ahead of anything the step ending the load sends,
-including a prompt held during startup.
+including a prompt held during startup. That includes warnings from attempts that never got the agent ready in the
+conversation they were continuing, however many Restarts failed in between (R-A6JEC).
 
 Accepted gaps: a prompt already written by an older version counts as read. A crash before the next checkpoint can lose
 a new prompt unless its sender still holds a copy (orderly stop, R-4TAK1). A host that ends while no supervisor is
-following it takes its list with it (R-8D35C). Once the host is gone the supervisor alone keeps it until Restart or its
-own exit (R-VVYHG).
+following it takes its list with it (R-8D35C). Once the host is gone the supervisor alone keeps it across failed
+Restarts, including an unreachable replacement, until a new host takes over (R-KTME5) or the supervisor's own exit
+(R-VVYHG).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_the_surviving_host_never_saved,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_when_the_replacement_stops_answering,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::failed_continuations_keep_warnings_until_ready,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_resume_keeps_its_warning_without_a_load,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_exit_replayed_for_restart_keeps_each_prompt_once,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unanswered_prompt_stays_open_across_turn_splits,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_new_work_counts_as_reading_a_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::replayed_output_can_predate_a_write_found_at_adoption,

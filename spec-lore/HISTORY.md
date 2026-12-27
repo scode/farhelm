@@ -4359,3 +4359,7 @@ retired: R-QKS1Y
   change across an ordinary reboot or remount while the folder is untouched. A check comparing device numbers would then
   refuse the user's own folder as replaced and permanently break the operation it guards, while inode plus creation time
   still detects a folder actually replaced at the same path; source: P0193.2
+
+- 2026-12-26 (R-TK73X): The maintainer chose readiness as the point at which a Restart has succeeded. A completed replay
+  can still leave an unusable session if setup fails. Its warnings have to survive the next replay too. Source: plan
+  `chat-reconnect-and-reload-warnings`.

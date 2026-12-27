@@ -110,3 +110,7 @@ retired: R-DJRXS
 retired: R-VAM0C
 
 retired: R-72YG4
+
+- 2026-12-26 (R-KTME5): A failed Restart can leave no runtime or one that never reads its host. Neither has a new
+  account of the user's messages, so the supervisor still owes the previous one. This preserves the recall decision of
+  2026-12-24 across repeated failures. Source: plan `chat-reconnect-and-reload-warnings`.

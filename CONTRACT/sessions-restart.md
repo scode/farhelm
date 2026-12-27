@@ -50,8 +50,9 @@ part.
 - R-TK73X: Restart's new terminal starts with the old one's scrollback above a blank screen in default modes, trimmed
   oldest-first to the new terminal's limits (accepted gap in detail); a directly integrated agent's Restart keeps the
   old transcript above a separator (tool calls it left unfinished shown cancelled), or replaces it with the agent's own
-  replay of the conversation followed by the new run's own warnings. Even without a transcript, Restart carries messages
-  the agent didn't get or may not have got and warns about them (R-ACCKR).
+  replay of the conversation. After either come the new run's warnings and those from earlier attempts that never got
+  the agent ready in that conversation (lost host and clear exceptions in detail). Even without a transcript, Restart
+  carries messages the agent didn't get or may not have got and warns about them (R-ACCKR).
 - R-KZ016: If the new terminal does not start, a failed start Farhelm confirms has ended keeps the previous terminal for
   another Restart; an unconfirmed one leaves the session with no terminal; a directly integrated agent's next Restart
   still brings the old conversation back while the process holding it runs (exceptions in detail).
@@ -310,14 +311,29 @@ unfinished shows as cancelled above it, since the process that ran it is gone. W
 the agent replays the conversation itself, and that replay replaces the carried transcript, separator included, so
 nothing shows twice. A Restart that interrupts such a replay carries the transcript the replay was replacing, not the
 partial replay, and then shows the interrupted run's own warnings, below the new separator when there is a transcript to
-separate. A run with undelivered messages also carries its warnings below the separator. The new run's own warnings from
-before the replay, such as those naming messages the previous agent didn't get or may not have got, those carried from
-an interrupted replay, or input lost while Farhelm recovered the run, show again after the replay, ahead of anything the
-new run then sends. A failed replay restores the old transcript with the warnings issued during the replay. A previous
-run that left no transcript but had undelivered or possibly undelivered messages carries only those and their warnings,
-with no separator above them. The messages remain available under Up independently of the transcript (R-ATSYP).
+separate. The same holds after a failed reload or an exit during one. Warnings carried into or given by a run that was
+continuing a conversation stay below the newest separator, once each, until a Restart gets the agent ready in that
+conversation. With no history to separate, the warnings stand alone. This covers a failed resume and setup that failed
+after a successful load. Once `/clear` opens another conversation, the run's warnings stay with its transcript. A run
+with undelivered messages still carries its warnings below the separator. A run whose host is gone hands on only what it
+says about its prompts (R-KTME5).
+
+The new run's own warnings from before the replay, such as those naming messages the previous agent didn't get or may
+not have got, those carried from a run that never got the agent ready, or input lost while Farhelm recovered the run,
+show again after the replay, ahead of anything the new run then sends. A failed replay restores the old transcript with
+the warnings issued during the replay. A previous run that left no transcript but had undelivered or possibly
+undelivered messages carries only those and their warnings, with no separator above them. The messages remain available
+under Up independently of the transcript (R-ATSYP).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_the_surviving_host_never_saved,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_when_the_replacement_stops_answering,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_exit_replayed_for_restart_keeps_each_prompt_once,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::failed_continuations_keep_warnings_until_ready,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_resume_keeps_its_warning_without_a_load,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_the_initial_setup_carries_warnings_after_failure,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restarts_carried_transcript_matches_what_it_resumes,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_falls_back_to_session_load_when_resume_is_not_advertised,

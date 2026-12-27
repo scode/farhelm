@@ -88,7 +88,7 @@ use crate::direct_agent::runtime::{
     agent_client_problem, agent_connect_problem, agent_tag_problem, conversation_connect_error,
     conversation_read_error, read_host_run,
 };
-use crate::direct_agent::transcript::open_call_endings;
+use crate::direct_agent::transcript::{is_restart_separator, open_call_endings};
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::stop::{HostOutcome, StopLimits};
@@ -1073,7 +1073,9 @@ pub(super) fn unsaved_conversation_refusal(
 ///
 /// Warnings stay separate until we build the new checkpoint. They
 /// belong below the separator, including when a clear makes us fall
-/// back to a transcript chosen before the runtime closed.
+/// back to a transcript chosen before the runtime closed. A failed
+/// continuation can leave just the previous separator once its
+/// warnings have been taken out (R-BQ832).
 /// All of them are the new run's first events, not the old run's last,
 /// because a `session/load` replay takes the carried transcript's place
 /// (`CONTRACT.md`, R-ACCKR): the runtime issues the new run's warnings
@@ -1105,10 +1107,13 @@ pub(super) fn restart_carry(
 
 /// Restart chooses its transcript twice if the agent is still live.
 /// Only the chosen copy gets a separator, and only when there's
-/// history above it.
+/// history above it that doesn't already end in one.
 fn separated(mut run: CarriedRun) -> CarriedRun {
     let mut carried = tidy_carried(run.transcript);
-    if !carried.is_empty() {
+    if carried
+        .last()
+        .is_some_and(|last| !is_restart_separator(last))
+    {
         carried.push(DirectAgentOutput::Notice {
             kind: NoticeKind::Info,
             text: RESTART_SEPARATOR.to_string(),
@@ -2196,7 +2201,7 @@ impl Supervisor {
     /// ([`Supervisor::agent_hosts_driven_here`]), so a later adoption of it
     /// by this process is a reconnect. `known` is what is already known of
     /// the run on this host ([`KnownRun`] says which runtimes have any);
-    /// empty for a fresh runtime.
+    /// a fresh runtime may have only the previous prompts for Restart.
     fn start_direct_runtime_as(
         &self,
         id: &str,
@@ -2543,13 +2548,17 @@ impl Supervisor {
             }
             Some(_) | None => return,
         };
+        let mut known = KnownRun::default();
+        if let Some(prompts) = &entry.run.previous_prompts {
+            known.recovery = prompts.as_ref().clone();
+        }
         let handle = self.start_direct_runtime_as(
             session_id,
             row.generation,
             entry.snapshot.kind,
             &host.socket,
             after_supervisor_start,
-            KnownRun::default(),
+            known,
         );
         let direct = self
             .publishable_direct(Some(DirectHost {
@@ -2896,8 +2905,8 @@ impl Supervisor {
         let has_history = run.has_history();
         // The old runtime may have accepted something this host never
         // saw. Count a prompt only once even if both copies have it.
-        if let Some(old) = old {
-            run.include_missing(old.known_run());
+        if let Some(prompts) = entry.previous_prompts() {
+            run.include_missing(&prompts);
         }
         info!(session = %id, generation, socket = %socket.display(),
             "carrying the transcript of an earlier launch's agent host into a restart");
@@ -3952,7 +3961,15 @@ impl Supervisor {
         // conversation.
         let recordable = move |id: &str| crate::agent_kind::accepts_reported_conversation(kind, id);
         let decided = restart_carry(
-            old.as_ref().map(DirectAgentHandle::carried_run),
+            old.as_ref()
+                .map(DirectAgentHandle::restart_decision)
+                .or_else(|| {
+                    entry
+                        .run
+                        .previous_prompts
+                        .as_ref()
+                        .map(|old| old.run.clone())
+                }),
             named_given,
             &conversation,
             recordable,
@@ -4463,18 +4480,24 @@ impl Supervisor {
                                     .await;
                             }
                         }
+                        let mut known = KnownRun {
+                            pinned_child: root,
+                            ..KnownRun::default()
+                        };
+                        // A replacement that never answers can't supply its
+                        // initial checkpoint. Adoption discards the fallback.
+                        if remaining.is_some()
+                            && let Some(prompts) = entry.previous_prompts()
+                        {
+                            known.recovery = Arc::unwrap_or_clone(prompts);
+                        }
                         self.publish_ambiguous_direct_restart(
                             entry,
                             launch,
                             generation,
                             scope,
                             remaining.as_deref(),
-                            // Another run on another host: of the previous
-                            // run's knowledge, nothing is handed on.
-                            KnownRun {
-                                pinned_child: root,
-                                ..KnownRun::default()
-                            },
+                            known,
                         )
                         .await;
                     }
@@ -4783,10 +4806,11 @@ impl Supervisor {
     ///   next Restart or Delete to settle.
     ///
     /// `known` is what is known of the run on that host. For a new host it
-    /// holds the child the unwind pinned there, if any: the sweep may not have
+    /// keeps the previous prompts until adoption and holds the child the
+    /// unwind pinned there, if any. The sweep may not have
     /// confirmed it ended, and the runtime may never adopt that host to pin it
-    /// itself (R-KQHJK). Without a `socket` there is no runtime to hold it
-    /// and it is dropped: on a launch with no scope, nothing then reaches an
+    /// itself (R-KQHJK). Without a `socket` the entry keeps the prompts
+    /// but loses the pin. On a launch with no scope, nothing then reaches an
     /// unmarked child that the failed sweep left running. That takes a failed
     /// start and a failed sweep together, which R-XJFA6 accepts. For the
     /// previous host it is all that was known, marked when that host's launch

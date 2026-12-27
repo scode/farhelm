@@ -566,10 +566,13 @@ supervisor ever caught up with that launch's host, from the newest recorded host
 ending it (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With neither, the new agent host starts
 with no carried transcript and no separator. It still carries the prompt record and undelivered list a runtime here kept
 when the host went, with a warning for each undelivered or possibly undelivered prompt, including those settled before
-the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). Prompts held only by a host that is
-gone and that this supervisor never adopted (after a reboot, say) go with that host, unnamed.
+the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). Keep that copy across failed Restarts
+even if there is no runtime left or the replacement never answers. Prompts held only by a host that is gone and that
+this supervisor never adopted (after a reboot, say) go with that host, unnamed.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_when_the_replacement_stops_answering,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::only_an_unconfirmed_launch_nothing_followed_reads_an_older_host,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_reader_woken_by_a_gone_host_never_finds_its_run,

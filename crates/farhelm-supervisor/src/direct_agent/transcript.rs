@@ -1158,7 +1158,7 @@ impl Transcript {
 }
 
 /// The separator a Restart puts between the carried run and the new one.
-fn is_restart_separator(event: &DirectAgentOutput) -> bool {
+pub(crate) fn is_restart_separator(event: &DirectAgentOutput) -> bool {
     matches!(
         event,
         DirectAgentOutput::Notice { kind: NoticeKind::Info, text } if text == RESTART_SEPARATOR
