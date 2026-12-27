@@ -70,7 +70,8 @@ maps them onto replies.
 - R-A8HRH: `workspace_trust_prompt` is separate from the Claude-only flag: read through the harness seam independently
   of status, false by default in old cached snapshots, reset with the run, shared across renames.
 - R-4WW32: Take both background work flags from the same live direct runtime reading as the status. A change to either
-  alone owes a listing hint.
+  alone owes a listing hint. Omit both for terminal sessions, disconnected or dead agents and ended statuses including
+  Error.
 - R-54KKX: `restart_settling` is true only for a restarted run reading Running. For a terminal it lasts until keyboard
   input or a completed non-empty paste reaches the input queue, or Farhelm first sees recognized work, a question or
   idle. For a direct agent it applies while starting with no open turn or pending question. Rename keeps it. Supervisor
@@ -141,9 +142,9 @@ maps them onto replies.
   and additive optional IDs to copy (a dropped Claude conversation's, unconfirmed Podman containers'). Kind and launch
   generation never go on the wire.
 - R-XWYAY: A Podman cleanup failure that reports different containers updates its launch's warning with a new sequence.
-- R-8CRM9: For Codex and Grok, Restart records a resume-withdrawn notification only when its exact-target check finds
-  missing evidence and commits the withdrawal. Mismatched evidence withdraws silently. A read error leaves the offer
-  intact.
+- R-8CRM9: Terminal Codex and Grok warn only on withdrawal for missing evidence. Codex (Farhelm) warns when Codex
+  refuses to read the session's own saved thread on Restart, even when the user enters that ID in **Restart with**. The
+  capture stays and the warning remains in the session's history.
 - R-CSH0B: Each agent's pin-corrected kind records a process pin corrected by a recorded ancestor's report; each
   correction records the consequence for Restart before adoption and stays unresolved.
 - R-QCJ51: The statement that inserts or reopens a silent-hook or hook-not-added warning suppresses it if the launch
@@ -194,7 +195,7 @@ user's Stop during startup ends the agent, which the runtime cannot see, so that
 and the session is Exited with the stop's annotation (R-158VX); a report the run gave before the Stop ranks as usual. A
 run that fails on a conversation clear, its new conversation unguarded (`crates/farhelm-supervisor/src/direct_agent`,
 R-BWGME), had opened its session: its report is never the never-opened one, so it ranks as usual too. A clear is no
-startup, so the runtime reads idle while it runs, never running.
+startup. The clear itself leaves the root idle. Background work still counts (R-N0Z5E).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::classification_precedence_between_live_probing_and_the_recorded_outcome,
@@ -708,12 +709,22 @@ test:crates/farhelm-supervisor/src/store.rs::notification_ids_follow_the_warning
 
 ### R-8CRM9: The resume-withdrawn kind
 
-R-4D6R9 rules out background verification of admitted files. Under R-816JY and R-GPBTV, only the Restart that commits
-withdrawal for missing evidence may notify.
+For terminal Codex and Grok, R-4D6R9 rules out background verification of admitted files. Under R-816JY and R-GPBTV,
+only the Restart that commits withdrawal for missing evidence may notify. Mismatched evidence withdraws silently. A read
+error leaves the offer intact.
+
+For Codex (Farhelm), an explicit error reply to `thread/read` during inspection or recheck of a Restart (R-KA324) can
+mean the saved conversation is missing. Recheck that the session still captures the target and warn on that launch
+(R-KNZ9K), even when Restart with names the same ID explicitly. Never infer deletion from error text or withdraw the
+capture on that evidence. Do not warn for Create, a different target or a failed goal read alone. Record the refusal as
+`thread_read_refused`. The offer stays Resume, so using `resume_withdrawn` would let the next capture pass mark the
+warning resolved without checking the thread (R-WBQ3F).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_resolves_and_reopens_its_notification,
-test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_thread_read_stays_visible_while_restart_is_offered,
+test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume,
+review
 
 ### R-CSH0B: The pin-corrected kinds
 

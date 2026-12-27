@@ -223,7 +223,7 @@ pub enum ApprovalAction {
         source: Option<ApprovalSession>,
         prompt: Option<String>,
     },
-    /// Every named start uses this tag, including one with a first message
+    /// A named start without a goal warning uses this tag, even with a first message
     /// or a wrapper. A direct agent's start command alone looks just like
     /// a fresh start. See R-Q6W9B and R-PQBQ7 for compatibility with older
     /// windows.
@@ -242,6 +242,22 @@ pub enum ApprovalAction {
         /// True when the agent's wrapper needs its own Allow on this host.
         /// The presence of a wrapper in the command alone can't tell us that.
         agent_wrapper: bool,
+    },
+    /// A window that knows only LaunchWithConversation would silently
+    /// leave out the spending warning if the goal were an extra field there.
+    /// Keep the prompt and wrapper disclosures on this card too.
+    LaunchWithGoal {
+        verb: LaunchVerb,
+        host_name: String,
+        cwd: String,
+        repo: Option<String>,
+        title: Option<String>,
+        launch: SessionLaunch,
+        source: Option<ApprovalSession>,
+        conversation: String,
+        prompt: Option<String>,
+        agent_wrapper: bool,
+        goal: crate::ResumeGoal,
     },
     /// A new session in a NEW disposable environment: `farhelm agent create
     /// --recipe`, a create applying a recipe template, or `farhelm agent clone`
@@ -320,6 +336,15 @@ pub enum ApprovalAction {
         /// `None` when the cache does not know the session.
         launch: Option<SessionLaunch>,
     },
+    /// Like LaunchWithGoal, this tag requires a window that can show both
+    /// the target conversation and the risk of work before the first prompt.
+    RestartWithGoal {
+        target: ApprovalSession,
+        stop_if_running: bool,
+        launch: Option<SessionLaunch>,
+        conversation: String,
+        goal: crate::ResumeGoal,
+    },
     /// `farhelm agent template create` or `edit`: the whole template as it
     /// will be stored, command text included.
     TemplateWrite {
@@ -390,17 +415,16 @@ impl ApprovalAction {
     /// neither the requesting host's "run farhelm commands from this host
     /// without asking" setting nor an Always allow answer can stand in for.
     ///
-    /// Three reasons put a kind here. A new disposable environment: its card
-    /// is the creation confirmation. An agent-supplied wrapper prefix: the
-    /// host's ordinary command shortcut cannot vouch for a wrapper the agent
-    /// chose, and a wrapper-bearing template becomes trusted by later
-    /// launches only after this card. And a change to a host itself (add,
-    /// edit or remove): the maintainer decided that an agent's changes to hosts are
-    /// never approved automatically (R-P0GA9). A UI
-    /// must offer only Allow and Deny for such a card, and the helm refuses
-    /// an Always allow answer to one.
+    /// A goal that may resume work and spending needs its own answer even
+    /// if the user already trusts the launch. For a new disposable environment
+    /// the card is the creation confirmation. A host's ordinary command
+    /// permission cannot vouch for a wrapper the agent chose, and a template
+    /// carrying one becomes trusted by later launches only after this card.
+    /// Host changes always ask (R-P0GA9). A UI must offer only Allow and
+    /// Deny for these cards, and the helm refuses an Always allow answer.
     pub fn requires_direct_allow(&self) -> bool {
         match self {
+            Self::LaunchWithGoal { .. } | Self::RestartWithGoal { .. } => true,
             Self::LaunchWithAgentWrapper { .. } => true,
             Self::LaunchWithConversation { agent_wrapper, .. } => *agent_wrapper,
             // A new machine, and for Tensorlake a bill: the user's own
@@ -496,6 +520,62 @@ pub enum ApprovalAnswer {
 
 #[cfg(test)]
 mod tests {
+    /// An older window can already show a named conversation or a Restart.
+    /// Neither card can show the spending warning. Both new tags must fail
+    /// that decoder and require direct Allow even without a wrapper.
+    #[test]
+    fn goal_cards_require_a_window_that_can_warn() {
+        use super::{ApprovalAction, ApprovalSession, LaunchVerb};
+        use crate::{ResumeGoal, tests::goal_launch};
+
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        enum OlderAction {
+            LaunchWithConversation {},
+            Restart {},
+        }
+
+        let launch = ApprovalAction::LaunchWithGoal {
+            verb: LaunchVerb::Create,
+            host_name: "host".into(),
+            cwd: "/work".into(),
+            repo: None,
+            title: None,
+            launch: goal_launch(),
+            source: None,
+            conversation: "thread".into(),
+            prompt: Some("continue".into()),
+            agent_wrapper: false,
+            goal: ResumeGoal::Active([7; 32]),
+        };
+        let restart = ApprovalAction::RestartWithGoal {
+            target: ApprovalSession {
+                id: "s1".into(),
+                title: None,
+                host_name: Some("host".into()),
+                launch_kind: None,
+            },
+            stop_if_running: false,
+            launch: Some(goal_launch()),
+            conversation: "thread".into(),
+            goal: ResumeGoal::Unknown,
+        };
+        for (card, old_tag) in [(launch, "launch_with_conversation"), (restart, "restart")] {
+            assert!(card.requires_direct_allow());
+            let mut value = serde_json::to_value(&card).unwrap();
+            assert_eq!(
+                serde_json::from_value::<ApprovalAction>(value.clone()).unwrap(),
+                card
+            );
+            assert!(serde_json::from_value::<OlderAction>(value.clone()).is_err());
+            value["kind"] = old_tag.into();
+            assert!(
+                serde_json::from_value::<OlderAction>(value).is_ok(),
+                "the old tag would have silently discarded the goal"
+            );
+        }
+    }
+
     /// A Stop card remains readable in both upgrade directions. A newer kind
     /// still allows the current GUI to describe the target as a main program.
     #[test]

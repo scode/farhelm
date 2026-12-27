@@ -499,6 +499,24 @@ impl Supervisor {
         }
     }
 
+    /// Use the same login shell and initial environment as a session,
+    /// before adding any session credentials.
+    pub(super) async fn probe_shell(&self, cwd: &str) -> std::process::Command {
+        let shell = self.launch_shell().await;
+        let shell_variable = self.host_shell_variable(&shell).await;
+        let env = host_child_env(
+            std::env::vars_os(),
+            self.seams.session_start_path.as_deref(),
+            &self.seams.launch_env,
+            &shell_variable,
+            cwd,
+        );
+        let mut command = std::process::Command::new(shell);
+        command.current_dir(cwd).env_clear().envs(env);
+
+        command
+    }
+
     /// Refuse Restart before the stop if the next structured Grok launch
     /// would find an unsupported or unknown version. Use the replacement
     /// launch for Restart with, since it can add or remove a wrapper. Only
@@ -516,17 +534,7 @@ impl Supervisor {
         if !requires_grok_build(launch.agent_selection()) {
             return Ok(());
         }
-        let shell = self.launch_shell().await;
-        let shell_variable = self.host_shell_variable(&shell).await;
-        let env = host_child_env(
-            std::env::vars_os(),
-            self.seams.session_start_path.as_deref(),
-            &self.seams.launch_env,
-            &shell_variable,
-            cwd,
-        );
-        let mut command = std::process::Command::new(shell);
-        command.current_dir(cwd).env_clear().envs(env);
+        let command = self.probe_shell(cwd).await;
         let checked = match argv.first() {
             Some(program) => {
                 let bin_dir = self.session_bin_dir();

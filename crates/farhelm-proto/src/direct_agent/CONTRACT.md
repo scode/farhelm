@@ -2,7 +2,7 @@
 summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size and prompt-queue bounds, attachments as host paths, how a viewer draws a diff."
 depends = ["crates/farhelm-proto", "crates/farhelm-proto/src/grid"]
 implements = ["checkouts","direct-agents","durability-and-upgrades","security","session-view","sessions-restart"]
-implements_rules = ["R-MC1DX", "R-7SXR6"]
+implements_rules = ["R-MC1DX", "R-7SXR6", "R-H7VBZ", "R-ADNGT", "R-D2MYX"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/direct_agent.rs"
@@ -359,10 +359,11 @@ since left, and a snapshot whose transcript holds one is refused the same way.
 ACP sends `UserPrompt` immediately before `TurnStarted`. Codex sends `TurnStarted` at dispatch so the viewer has a Stop
 target. It sends `UserPrompt` inside the turn only once the start is accepted (reply or matching message ID). An agent
 can start a turn on its own, with `TurnStarted` alone. Codex announces a start before acceptance and echoes the prompt
-only on acceptance. A steer names the observed turn in `SendPrompt.steer_turn` and can join only that turn. Only its
-accepted reply gives it a `UserPrompt`, with no new start or clock reset. A held prompt leaves the held list by a queue
-update before any echo, and one taken back leaves by a queue update alone. A held prompt and its `UserPrompt` carry the
-same ID. A live-only refusal names the prompt to its sender.
+only on acceptance. A steer names the observed turn in `SendPrompt.steer_turn` and can join only that turn. A steer gets
+a `UserPrompt` on its accepted reply or, during recovery only, on a root `userMessage` with the exact `clientId` of the
+steer in the expected turn (R-ACCKR). Neither starts a turn or resets its clock. A held prompt leaves the held list by a
+queue update before any echo, and one taken back leaves by a queue update alone. A held prompt and its `UserPrompt`
+carry the same ID. A live-only refusal names the prompt to its sender.
 
 The snapshot, prompt record and list of undelivered prompts come from the same instant (R-ZE9PQ). The record and list
 follow in one or more `Prompts` messages before `ReplayComplete` and any live event. Each carries the same record ID

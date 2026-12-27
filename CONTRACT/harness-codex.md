@@ -1,6 +1,6 @@
 +++
 kind = "harness"
-scope = "Codex: flags, per-session profile, report pinning and ancestor correction, /clear confirmation, no shared background server, trust switch, direct-agent permissions, steering and next-turn settings"
+scope = "Codex: flags, per-session profile, report pinning and ancestor correction, /clear confirmation, no shared background server, trust switch, direct-agent permissions, steering, next-turn settings, captured roots and goal consent"
 +++
 
 # Codex
@@ -107,6 +107,15 @@ Only the terminal agent uses the profile, home probe, screen recognition and hoo
 
 **Codex (Farhelm)**
 
+- R-93YG7: Codex (Farhelm) resumes only a root conversation still captured by a Codex (Farhelm) session on this host in
+  this folder. Verify the saved thread before stopping or resuming. Refuse another known live owner.
+- R-D5TWK: Before resuming Codex (Farhelm), check for a goal. If active or unknown, warn that Codex may start work and
+  spend money before the first message. Require explicit consent for this host, thread, goal state and launch. Recheck
+  before stopping and resuming. Bulk Restart/Replace skips these rows. Inspection runs a command. For a user, run the
+  launch that captured the thread. For an agent request, authorize the command first and inspect with that exact launch
+  (R-PQBQ7).
+- R-FWH6F: Codex (Farhelm) switches conversations on `/clear` only after checking the new root and durably withdrawing
+  the old one from Restart. Warn about work that continues in the background.
 - R-JQ5EK: Codex (Farhelm) is a separate experimental structured agent using the destination's Codex installation and
   sign-in over stdio. Refuse Custom permission flags, Command declarations and any Farhelm Codex API endpoint, even one
   without a token. Never send it the endpoint token.
@@ -127,6 +136,64 @@ Only the terminal agent uses the profile, home probe, screen recognition and hoo
   waits.
 
 ## Rules
+
+### R-93YG7: Only captured Codex (Farhelm) roots can resume
+
+Plain Restart needs this session's current capture. A named start, including Restart with, can also use another
+session's current capture. In either case require a root saved by Farhelm for this direct agent on the destination host
+in the same working directory, resolving symlinks there. An ID copied from a file, a child thread or a terminal session
+establishes no such capture. Apply this check before running Codex, including for inspection.
+
+Ask a separate Codex app server for the saved thread's metadata without opening the conversation or reading its turns.
+The running server can still see a conversation Codex hasn't saved. Before stopping the current run and before resuming,
+require a matching persistent root, folder and provider. If verification fails, report it (R-H13YT). Never start fresh
+or revert to the thread from before a clear. Resume by ID with `thread/resume`, excluding turns (R-TK73X).
+
+Refuse a competing open or another session that may still be running this thread, including terminal Codex with a
+verified persistent thread ID. This checks what Farhelm knows on this supervisor. It cannot exclude an outside writer or
+a terminal session that hasn't reported the thread.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::named_resume_requires_a_current_direct_capture_in_the_same_folder,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::unknown_goal_consent_still_requires_a_verified_captured_thread,
+review
+
+### R-D5TWK: Resuming can start work without a message
+
+For Restart, Restart with and every named start, the owning helm gets the goal state from the destination supervisor
+before stopping or resuming. Inspection runs a command. For an agent request, authorize that command first (R-PQBQ7) and
+inspect with exactly that launch. For a user request inspect with the launch that captured the thread. Never run a
+proposed wrapper to decide whether to ask permission to run it. Check `thread/goal/get` without resuming. Only a
+definite answer that no goal is active dispenses with the question. A timeout, error or unrecognized goal state leaves
+the goal unknown. This never waives verification of the thread itself (R-93YG7). A missing inspection reply authorizes
+nothing.
+
+Show the host and conversation ID, say whether the goal is active or Farhelm couldn't tell, and warn that Codex may
+start work on its own and spend money before the user sends a message. Start on Cancel (R-4PAGG). An agent request needs
+the user's own Allow on its card (R-PQBQ7). Neither permission to stop work nor permission to run a command answers this
+question. Bulk Restart/Replace cannot answer it either (R-4B1FS).
+
+Bind the answer to the destination installation, thread, goal state (including the particular goal when active) and
+launch, including both the stored and proposed launch on Restart with. Refuse a mismatch, even if the earlier check
+found no active goal. Recheck on the supervisor before stopping and before resuming. The check cannot prevent a change
+outside Farhelm after the last reading. When checking the approved launch use its own wrapper and settings.
+
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/codex/probe.rs::a_goal_timeout_never_means_no_goal,
+test:crates/farhelm-supervisor/src/direct_agent/codex/probe.rs::goal_consent_binds_the_objective,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_resume_decision_covers_one_thread_and_both_launches,
+review
+
+### R-FWH6F: When a Codex (Farhelm) clear takes effect
+
+Prepare a fresh root in the running agent. Check the returned identity and effective settings (R-072SE) before
+switching. A refusal or cancellation before the switch keeps the old conversation. Only after the previous capture is
+durably withdrawn (R-S249S) may the viewer see a new conversation or release messages held for it. A reboot must never
+bring the old capture back. The new root still needs confirmation for Restart.
+
+Background work can outlive the conversation. Keep counting it for Restart and suspension, warn in the new conversation
+(R-QHC43), and leave it running on Escape.
+
+enforced_by: review
 
 ### R-JQ5EK: Codex (Farhelm) launches
 

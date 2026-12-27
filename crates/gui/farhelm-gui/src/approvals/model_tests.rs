@@ -740,6 +740,79 @@ fn named_launch_card_shows(conversation: &str) {
     }
 }
 
+/// Goal consent covers a particular history, even when a wrapper or a first
+/// message also needs review. A stale own-host flag cannot offer a standing grant.
+#[test]
+fn resuming_a_goal_warns_before_the_commands_and_only_offers_direct_allow() {
+    use farhelm_proto::ResumeGoal;
+    let id = "review<U+0020>(draft)";
+    let launch = agent(
+        LaunchSelection {
+            wrapper_prefix: Some(vec!["wrap".into()]),
+            permissions: Some(LaunchPermission::Guarded),
+            ..selection(LaunchHarness::CodexDirect)
+        },
+        &[
+            "wrap",
+            "codex",
+            "--no-daemon",
+            "app-server",
+            "--listen",
+            "stdio://",
+        ],
+    );
+    for (action, state) in [
+        (
+            ApprovalAction::LaunchWithGoal {
+                verb: LaunchVerb::Create,
+                host_name: "box".into(),
+                cwd: "/w".into(),
+                repo: None,
+                title: None,
+                launch: launch.clone(),
+                source: None,
+                conversation: id.into(),
+                agent_wrapper: true,
+                prompt: Some("review".into()),
+                goal: ResumeGoal::Active([1; 32]),
+            },
+            "active",
+        ),
+        (
+            ApprovalAction::RestartWithGoal {
+                target: unknown(&reference("target")),
+                stop_if_running: false,
+                launch: Some(launch),
+                conversation: id.into(),
+                goal: ResumeGoal::Unknown,
+            },
+            "couldn't check whether a goal is active",
+        ),
+    ] {
+        let mut approval = request("r", "box", action);
+        approval.own_host_session_action = true;
+        let card = Card::of(&approval, TunnelOffer::NotOffered);
+        assert_eq!(offered(&card), DIRECT);
+        assert_eq!(card.facts[0], Fact::Words("goal", state));
+        assert!(matches!(card.facts[1], Fact::Words("risk", words)
+            if words.contains("work on its own") && words.contains("spend money before")));
+        assert!(
+            card.facts
+                .contains(&Fact::Value("conversation", HostText::identity(id)))
+        );
+        if matches!(approval.action, ApprovalAction::LaunchWithGoal { .. }) {
+            assert!(card.heading.contains("send a first message"));
+            assert!(
+                card.boxes
+                    .contains(&boxed("agent-supplied wrapper", "wrap"))
+            );
+            assert!(card.boxes.contains(&boxed("initial prompt", "review")));
+        } else {
+            assert!(card.facts.contains(&Fact::Words("if busy", "cancel")));
+        }
+    }
+}
+
 /// An agent's environment-launch card names the recipe, where the new machine goes (a Tensorlake sandbox, or a
 /// container on a named host), the consequence the launcher's own footer states (billing for Tensorlake), the
 /// destination and the launch; a clone also names the copied session. A Tensorlake card also shows the machine's size

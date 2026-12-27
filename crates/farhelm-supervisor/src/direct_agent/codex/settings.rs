@@ -170,6 +170,12 @@ impl Settings {
         self == &Self::default()
     }
 
+    /// A choice for the next turn can be discarded on a successful
+    /// clear. A change already sent still belongs to this thread.
+    pub(super) fn awaiting_confirmation(&self) -> bool {
+        self.sent.is_some()
+    }
+
     /// Keep partial pages private until the last cursor arrives. An ambiguous
     /// wire name would make a capability check depend on the order of pages.
     fn model(&self, name: Option<&str>) -> Option<&Model> {

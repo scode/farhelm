@@ -80,7 +80,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-CRBR1: Agent restart needs an explicit `--session` target that can resume its conversation, and `--stop-if-running`
   when the target is working, including confirmed background work while Waiting.
 - R-B9YFG: Agent restart runs only the target's stored launch on its owning host; the supervisor revalidates
-  resumability and status and refuses rather than launch anything else.
+  resumability and status and refuses rather than launch anything else. Even with `--stop-if-running`, an active or
+  unknown Codex (Farhelm) goal needs the user's own Allow (R-PQBQ7).
 - R-NBH5C: An explicit self restart warns before dispatch that it may cut off the CLI's acknowledgement, and never
   reports an unobserved completion as success.
 - R-RAFEN: There is no `farhelm agent replace`.
@@ -457,6 +458,9 @@ test:crates/farhelm-supervisor/src/service/core.rs::unconfirmed_restart_is_refus
 
 Agent restart accepts no replacement command. The owning supervisor checks both the resume offer and the target's status
 when it handles the request, and refuses when the conversation cannot be resumed then.
+
+For Codex (Farhelm), apply R-93YG7 and R-D5TWK. Even `--stop-if-running` grants no authority to resume an active or
+unknown goal. Only the user can give that permission on the card (R-PQBQ7).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm-helm/src/agent_requests.rs::a_restart_whose_launch_cannot_be_read_is_refused_without_a_card

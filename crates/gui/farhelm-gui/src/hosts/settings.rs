@@ -659,7 +659,7 @@ impl Permission {
     /// approval" would be false then, whichever way the switch stands.
     fn help(self, shown: impl Fn(Permission) -> bool) -> String {
         let on = shown(self);
-        match self {
+        let mut help = match self {
             Permission::Yolo => {
                 let tail = if on {
                     "YOLO sessions on this host start without asking."
@@ -684,7 +684,7 @@ impl Permission {
                     "Agents on this host must ask before managing sessions on this same host. Other hosts, launch \
                      templates, and host changes also need your approval."
                 };
-                format!("{choice} (Already covered when \"Run farhelm commands without asking\" is on.)")
+                choice.to_owned()
             }
             Permission::Commands if on => {
                 "Agents on this host can manage sessions on any host and edit or delete launch templates without \
@@ -704,7 +704,18 @@ impl Permission {
             }
             Permission::Links => LINKS_HELP.to_owned(),
             Permission::LocalLinks => LOCAL_LINKS_HELP.to_owned(),
+        };
+        // Either switch can authorize the command. Neither can authorize
+        // autonomous work when the conversation resumes.
+        if matches!(self, Permission::Commands | Permission::OwnSessions)
+            && (shown(Permission::Commands) || shown(Permission::OwnSessions))
+        {
+            help.push_str(" Farhelm still asks before resuming a Codex (Farhelm) conversation if a goal is active or Farhelm can't tell whether it is.");
         }
+        if matches!(self, Permission::OwnSessions) && !shown(Permission::Commands) {
+            help.push_str(" (Already covered when \"Run farhelm commands without asking\" is on.)");
+        }
+        help
     }
 }
 

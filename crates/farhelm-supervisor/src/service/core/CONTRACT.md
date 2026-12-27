@@ -12,6 +12,11 @@ tag = "permanent"
 reason = "module file beside its directory"
 
 [[owns]]
+path = "crates/farhelm-supervisor/src/service/core/resume_goal.rs"
+tag = "permanent"
+reason = "shared admission for Restart and named Create in the mixed core directory"
+
+[[owns]]
 path = "crates/farhelm/tests/e2e/restart_with_resume.rs"
 tag = "permanent"
 reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
@@ -102,6 +107,13 @@ report goes through in the `INTERNALS.md` of `crates/farhelm-supervisor/src/serv
 - R-8G7M0: The final relaunch comparison still fences a conversation report that races Restart, except one that only
   changed how the same Claude conversation is stored before the old agent was gone (detail).
 - R-E8RX5: Restart with is the only exception to the create-time immutability of a session's launch.
+
+**Codex (Farhelm) resume**
+
+- R-KA324: Resume only a current durable capture in the same folder on this host. Recheck the root, competing owners,
+  goal and launches before stopping or resuming. Approval can cover an unknown goal but never an unverified thread. For
+  a user, inspect with the capture's launch. For an agent request, use the exact launch the helm authorized, wrapper
+  included (R-PQBQ7). On agent Restart require a stored launch match before inspection.
 
 **Named starts**
 
@@ -243,6 +255,9 @@ failure (R-75ND8). R-Q6EV7's older launches with a bare `--` in Custom flags don
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command, review
 
 ### R-F9K19: What a restart offer says
+
+For Codex (Farhelm), the offer says nothing about whether Codex can still read the thread or what work it might start on
+resume. Those checks belong to the attempt (R-KA324).
 
 `RestartOffer` is `resume` when the supervisor can fill the session's resume command with a captured conversation it
 accepts. For old Grok, keep the capture on a compatibility refusal and explain the reason separately (R-1DHJ0, R-C34JG).
@@ -393,11 +408,67 @@ review
 
 enforced_by: review
 
+### R-KA324: Inspecting and resuming a Codex (Farhelm) thread
+
+`InspectResumeGoal` takes either a session to restart (optionally with an edited launch or a named target) or a named
+Create's folder and launch. Validate the launch and selector, expand the folder, apply Create's folder checks and
+establish its canonical identity. Pin every Codex (Farhelm) launch to its canonical directory. Keep the original
+spelling for the session. Before spawning anything require a current capture of that exact ID on this supervisor, in
+that canonical folder, in a stored agent-host row with a structured Codex (Farhelm) launch. An unnamed Restart needs its
+own capture. A named start can use another row's. A template, an older launch record or a terminal Codex locator cannot
+supply it.
+
+For a user inspection, run the capture's already accepted launch, wrapper included. For an agent request the helm
+authorizes the command first (R-PQBQ7). Require that exact launch for the check, including its wrapper, even when
+another launch captured the named thread. On an agent Restart refuse a stored launch mismatch before starting the check.
+The capture proves the thread and folder, not permission to run a different command. The actual mutation checks again
+using the launch it would run. Both apply the normal endpoint restrictions and folder substitutions. Each check starts a
+private app server under the login shell in the verified directory, stripping `FARHELM_SESSION_TOKEN`,
+`FARHELM_SUPERVISOR_SOCK` and `FARHELM_CODEX_ENDPOINT_TOKEN` before the shell and again before exec. Allow four seconds
+for the exchange and 1 MiB total stdout including startup output and notifications. Discard stderr and end the probe
+process group even on failure.
+
+Initialize with `explicitGatewayOauth` on and `experimentalApi` off. Require an absolute Codex home and a usable gateway
+provider. `thread/read` with `includeTurns: false` must return the exact non-ephemeral root, that provider, the exact
+canonical directory and no turns. Only then ask `thread/goal/get`. Never open the conversation with `thread/resume` to
+find out whether resuming it is safe.
+
+A null goal or a valid matching paused, blocked, usage-limited, budget-limited or complete goal means inactive. Identify
+an active goal by SHA-256 of the serialized goal excluding only `tokensUsed`, `timeUsedSeconds` and `updatedAt`.
+Validate these fields too. Progress while the user decides or while the previous run stops cannot invalidate consent. An
+edit to the objective or budget does. Missing, malformed, mismatched or unrecognized goal data and lookup failures mean
+unknown. Inspection returns the classification (including the digest for active), thread ID, proposed launch and, for
+Restart, expected stored launch. It returns no objective and reserves nothing while the user decides.
+
+Every actual resume requires that exact answer, even for inactive. An inspection failure reported as unknown cannot
+waive the mutation's independent proof of the thread. Refuse a missing or changed answer. Bulk Restart accepts only
+inactive. Bulk Replace cannot use a named start or discard a captured Codex (Farhelm) thread even when Resume is
+unavailable. Consent to stop an agent is separate (R-BB0YW).
+
+For a mutation that would launch, claim the thread without waiting and hold the claim through publication. A settled
+keyed Create replay opens nothing. Even a refusal because another session still owns the thread consumes the key. Retry
+with a new key once the conflict clears (R-J2SY6). Check the durable capture and competing owners before and after each
+mutation probe. Exclude the session being restarted. Refuse if another session might still be running and has that
+direct capture, a direct runtime that might own or be opening the thread, or a terminal Codex capture whose verified
+persistent thread ID matches (R-893NT), even if the terminal session cannot resume. A stored error alone doesn't
+establish exit. This claim coordinates direct resumes on one supervisor. A terminal or outside writer can still open or
+change the thread after the check. On failure never start fresh or fall back to a pre-clear capture.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_resume_decision_covers_one_thread_and_both_launches,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::named_resume_requires_a_current_direct_capture_in_the_same_folder,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::terminal_thread_ownership_survives_a_failed_record_refresh,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::unknown_goal_consent_still_requires_a_verified_captured_thread,
+test:crates/farhelm-supervisor/src/direct_agent/codex/probe.rs::inspection_uses_a_private_connection_and_never_resumes,
+test:crates/farhelm-supervisor/src/direct_agent/codex/probe.rs::metadata_must_prove_the_exact_root,
+test:crates/farhelm-supervisor/src/direct_agent/codex/probe.rs::a_goal_timeout_never_means_no_goal,
+test:crates/farhelm-supervisor/src/direct_agent/codex/probe.rs::goal_consent_binds_the_objective, review
+
 ### R-FKKYZ: Validating a named start
 
 The start-shape check is shared with ordinary starts. A directly integrated agent's launch has no Farhelm argument slot
 and takes its conversation over its protocol, so its named start must be the launch's own start command, unchanged
-(R-K2W85).
+(R-K2W85). For Codex (Farhelm), a well-formed selector still has to pass R-KA324.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::named_start_refuses_unsupported_destinations_and_commands,
@@ -407,12 +478,13 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_refuses
 ### R-RG0ME: What a named Restart with bypasses
 
 Launch kind and harness, directory identity, stop consent and lifecycle claims still apply. A directly integrated
-agent's launch has no resume command (R-CWSC0): its named Restart with needs none, needs no captured conversation, and
-takes the same fresh-host path as its plain Restart, carried transcript included, with the named conversation in place
-of the captured one for the new run's protocol to resume or load (`crates/farhelm-supervisor/src/direct_agent`,
-R-A6JEC). Its named start is the launch's own start command (R-FKKYZ), as for a named create (R-K2W85). While its
-current run is known to continue no conversation, a named Restart with the same launch is refused as a plain Restart is,
-since it too runs as a Restart that would fail (R-8J5JV).
+agent's launch has no resume command (R-CWSC0). Its named Restart with needs none. ACP needs no capture. Codex (Farhelm)
+requires a current capture of the named target and a matching goal decision (R-KA324). Both take the same fresh-host
+path as a plain Restart, carried transcript included, with the named conversation in place of the captured one for the
+new run's protocol to resume or load (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). Its named start is the
+launch's own start command (R-FKKYZ), as for a named create (R-K2W85). While its current run is known to continue no
+conversation, a named Restart with the same launch is refused as a plain Restart is, since it too runs as a Restart that
+would fail (R-8J5JV).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_uses_the_requested_target_and_only_reports_capture_it,
@@ -424,7 +496,8 @@ review
 ### R-K2W85: A named create saves the ordinary launch
 
 The transient argv is never saved as the session's launch. A directly integrated agent's named create runs its ordinary
-start and hands the named conversation to its protocol, which resumes or loads it (R-A6JEC).
+start and hands the named conversation to its protocol, which resumes or loads it (R-A6JEC). For Codex (Farhelm) pin the
+launch to the canonical folder that qualified the capture and require R-KA324 before launching.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and_reports_identity_without_changing_saved_launch,

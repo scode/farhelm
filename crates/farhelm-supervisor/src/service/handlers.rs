@@ -232,6 +232,7 @@ struct CreateRequest {
     /// This start's extra instructions from the helm; see `ControlMsg::CreateSession::extra_instructions`.
     extra_instructions: Option<String>,
     named_start: Option<farhelm_proto::NamedConversationStart>,
+    goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
     cwd: String,
     /// What the new session runs. `None`, or `inherit_agent`, is refused
     /// (see [`create_launch`]).
@@ -282,6 +283,7 @@ async fn handle_create_session(
         prompt,
         extra_instructions,
         named_start,
+        goal_consent,
         cwd,
         launch,
         inherit_agent,
@@ -315,7 +317,9 @@ async fn handle_create_session(
         return;
     }
     if let Some(named) = &named_start {
-        let refusal = if github_checkout.is_some() {
+        let refusal = if bulk_replace.is_some() {
+            Some("Bulk Replace cannot resume a named conversation".to_string())
+        } else if github_checkout.is_some() {
             Some(
                 "named conversations require an existing folder, not a new managed checkout"
                     .to_string(),
@@ -366,7 +370,7 @@ async fn handle_create_session(
         let _permit = permit;
         let sup = &owned_sup;
         let tx = &owned_tx;
-        let guards = match sup.admit_create(intent_key.as_deref()).await {
+        let mut guards = match sup.admit_create(intent_key.as_deref()).await {
             Ok(guards) => guards,
             Err(error) => {
                 reply_failure(tx, req_id, &error).await;
@@ -432,6 +436,7 @@ async fn handle_create_session(
             },
             dedup_scope: DedupScope::SessionLifetime,
         });
+        guards.goal_consent = goal_consent;
         let refusal_claim = idempotency.clone();
         match sup
             .create_session_admitted(
@@ -712,6 +717,7 @@ where
 enum LifecycleMutation {
     Stop,
     Restart,
+    InspectResumeGoal,
     Prompt,
 }
 
@@ -721,6 +727,7 @@ impl LifecycleMutation {
     fn panic_message(self, join: &tokio::task::JoinError) -> String {
         match self {
             Self::Stop => format!("the session stop task failed: {join}"),
+            Self::InspectResumeGoal => format!("the resume goal inspection task failed: {join}"),
             Self::Restart => format!(
                 "the session restart task failed, so it is unknown whether the old agent was stopped or a new one started: {join}"
             ),
@@ -735,8 +742,8 @@ impl LifecycleMutation {
 ///
 /// The mutation sends its own reply on every path it completes. If it panics,
 /// this waiter is the only code left that can answer the request id. Without
-/// that answer the helm, which puts no deadline on supervisor replies, waits
-/// until the connection drops. Delete's waiter follows the same rule inline,
+/// that answer a caller with no deadline waits until the connection drops.
+/// Delete's waiter follows the same rule inline,
 /// because it also delivers the mutation's returned outcome.
 async fn wait_for_mutation_reply(
     mutation: tokio::task::JoinHandle<()>,
@@ -2466,6 +2473,7 @@ struct RestartSessionRequest {
     /// The relaunch's extra instructions from the helm; see `ControlMsg::RestartSession::extra_instructions`.
     extra_instructions: Option<String>,
     named_start: Option<farhelm_proto::NamedConversationStart>,
+    goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
     req_id: u64,
     session_id: String,
     stop_if_running: bool,
@@ -2609,6 +2617,7 @@ async fn handle_restart_session(
             setup_persistent_hooks,
             extra_instructions,
             named_start,
+            goal_consent,
             req_id,
             session_id,
             stop_if_running,
@@ -2617,6 +2626,7 @@ async fn handle_restart_session(
         } = request;
         let result = sup
             .restart_session_named(
+                goal_consent,
                 &session_id,
                 bulk,
                 stop_if_running,
@@ -3080,6 +3090,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             prompt,
             extra_instructions,
             named_start,
+            goal_consent,
             req_id,
             cwd,
             launch,
@@ -3113,6 +3124,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 prompt,
                 extra_instructions,
                 named_start,
+                goal_consent,
                 cwd,
                 launch,
                 inherit_agent,
@@ -3127,6 +3139,42 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         }
         ControlMsg::ListSessions { req_id } => {
             handle_list_sessions(sup, ctx.tx, ctx.tasks, req_id).await
+        }
+        ControlMsg::InspectResumeGoal {
+            req_id,
+            session_id,
+            cwd,
+            named_start,
+            with,
+            use_authorized_launch,
+        } => {
+            // The probe only reads the thread, but a refusal can add a session
+            // warning. If a disconnect cancelled the refresh after commit,
+            // another refusal would find the same warning and skip the refresh.
+            let Some(permit) = admit_or_refuse(&sup.admission, ctx.tx, req_id).await else {
+                return;
+            };
+            let sup = Arc::clone(sup);
+            let tx = ctx.tx.clone();
+            let mutation = tokio::spawn(async move {
+                let _permit = permit;
+                match sup
+                    .inspect_resume_goal(session_id, cwd, named_start, with, use_authorized_launch)
+                    .await
+                {
+                    Ok(inspection) => {
+                        send_reply(&tx, &ControlMsg::ResumeGoalInspected { req_id, inspection })
+                            .await
+                    }
+                    Err(error) => reply_failure(&tx, req_id, &error).await,
+                }
+            });
+            ctx.tasks.spawn(wait_for_mutation_reply(
+                mutation,
+                ctx.tx.clone(),
+                req_id,
+                LifecycleMutation::InspectResumeGoal,
+            ));
         }
         ControlMsg::PromptTargetInfo { req_id, session_id } => {
             handle_prompt_target_info(sup, ctx.tx, ctx.tasks, req_id, session_id).await
@@ -3460,6 +3508,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             setup_persistent_hooks,
             extra_instructions,
             named_start,
+            goal_consent,
             req_id,
             session_id,
             stop_if_running,
@@ -3475,6 +3524,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                     setup_persistent_hooks,
                     extra_instructions,
                     named_start,
+                    goal_consent,
                     req_id,
                     session_id,
                     stop_if_running,
@@ -3599,6 +3649,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         | ControlMsg::SessionStopped { .. }
         | ControlMsg::SessionDeleted { .. }
         | ControlMsg::SessionDeletedOrSealed { .. }
+        | ControlMsg::ResumeGoalInspected { .. }
         | ControlMsg::SessionRestarted { .. }
         | ControlMsg::PromptTarget { .. }
         | ControlMsg::SessionPrompted { .. }
@@ -4876,6 +4927,7 @@ mod tests {
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
                 named_start: None,
+                goal_consent: None,
                 req_id: 72,
                 session_id,
                 stop_if_running: false,
@@ -5222,6 +5274,7 @@ mod tests {
                     setup_persistent_hooks: false,
                     prompt: None,
                     named_start: None,
+                    goal_consent: None,
                     req_id,
                     inherit_agent,
                     // A real, usable directory, so nothing about the
@@ -5618,6 +5671,7 @@ mod tests {
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
                 named_start: None,
+                goal_consent: None,
                 req_id: 53,
                 session_id: session_id.to_string(),
                 stop_if_running: true,
@@ -5840,6 +5894,7 @@ mod tests {
             setup_persistent_hooks: false,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             req_id: 41,
             cwd: cwd.to_str().expect("fixture cwd is UTF-8").into(),
             launch: Some(SessionLaunch::plain_command("agent")),
@@ -8472,6 +8527,7 @@ mod tests {
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 42,
                 cwd: state.path().to_string_lossy().into_owned(),
                 launch: None,
@@ -8652,6 +8708,7 @@ mod tests {
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 63,
                 cwd: state.path().to_string_lossy().into_owned(),
                 launch: None,
@@ -8749,6 +8806,7 @@ mod tests {
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 66,
                 // Fresh creates must NOT choose a cwd: the supervisor
                 // allocates the directory under the configured root.
@@ -10027,6 +10085,7 @@ mod tests {
                     setup_persistent_hooks: false,
                     prompt: None,
                     named_start: None,
+                    goal_consent: None,
                     req_id,
                     cwd: state.path().to_string_lossy().into_owned(),
                     launch: Some(SessionLaunch::plain_command("agent")),
@@ -10097,6 +10156,7 @@ mod tests {
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
                 named_start: None,
+                goal_consent: None,
                 req_id: 5,
                 session_id: "no-such-session".to_string(),
                 stop_if_running: false,
@@ -10233,6 +10293,7 @@ mod tests {
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 98,
                 inherit_agent: false,
                 cwd: String::new(),
@@ -10303,6 +10364,7 @@ mod tests {
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 97,
                 inherit_agent: false,
                 cwd: String::new(),
@@ -10369,6 +10431,7 @@ mod tests {
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id,
                 inherit_agent: false,
                 cwd: "x".repeat(CREATE_FIELD_CAP),
@@ -10464,6 +10527,7 @@ mod tests {
                     setup_persistent_hooks: false,
                     prompt: None,
                     named_start: None,
+                    goal_consent: None,
                     req_id,
                     inherit_agent: false,
                     cwd: "/".to_string(),
@@ -10531,6 +10595,7 @@ mod tests {
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 4,
                 inherit_agent: false,
                 cwd: "/nonexistent/definitely/not/here".to_string(),
@@ -10606,6 +10671,7 @@ mod tests {
                     setup_persistent_hooks: false,
                     prompt: None,
                     named_start: None,
+                    goal_consent: None,
                     req_id,
                     inherit_agent: false,
                     cwd: "/".to_string(),
@@ -12132,6 +12198,7 @@ mod tests {
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
             named_start: None,
+            goal_consent: None,
             req_id: 2,
             session_id: "another-session".to_string(),
             stop_if_running: true,
@@ -12325,6 +12392,7 @@ mod tests {
             let ControlMsg::CreateSession {
                 prompt,
                 named_start,
+                goal_consent,
                 cwd,
                 launch,
                 inherit_agent,
@@ -12347,6 +12415,7 @@ mod tests {
                 req_id: 42,
                 prompt,
                 named_start,
+                goal_consent,
                 cwd,
                 launch,
                 inherit_agent,
@@ -12507,6 +12576,7 @@ mod tests {
                         setup_persistent_hooks: Default::default(),
                         req_id: 3,
                         named_start: None,
+                        goal_consent: None,
                         session_id: "s1".into(),
                         stop_if_running: true,
                         with: None,
@@ -12525,6 +12595,7 @@ mod tests {
                         setup_persistent_hooks: Default::default(),
                         req_id: 4,
                         named_start: None,
+                        goal_consent: None,
                         session_id: "s1".into(),
                         stop_if_running: true,
                         with: Some(SessionLaunch::plain_command("agent")),
@@ -13146,6 +13217,7 @@ mod tests {
                         setup_persistent_hooks: Default::default(),
                         req_id: 2,
                         named_start: None,
+                        goal_consent: None,
                         session_id: "s1".into(),
                         stop_if_running: true,
                         with: None,

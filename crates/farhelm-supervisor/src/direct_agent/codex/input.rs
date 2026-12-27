@@ -50,6 +50,10 @@ pub(super) struct Input {
 struct Turn {
     number: u64,
     started_at_ms: u64,
+    /// Keep the original start as part of the turn identity, even
+    /// after a gap makes the elapsed time unknowable.
+    #[serde(default)]
+    uncertain: bool,
     prompts: Vec<String>,
     stopping: bool,
     /// A refusal or timeout allows another explicit stop. Keep the
@@ -172,6 +176,7 @@ impl Input {
         self.turn = Some(Turn {
             number: 1,
             started_at_ms: 0,
+            uncertain: true,
             prompts: vec![],
             stopping: false,
             retry_interrupt: false,
@@ -208,8 +213,24 @@ impl Input {
         self.turn.as_ref().map(|turn| ActiveTurn {
             turn: turn.number,
             started_at_ms: turn.started_at_ms,
-            uncertain: false,
+            uncertain: turn.uncertain,
         })
+    }
+
+    /// Only the opaque supervisor ID can prove a read from root history.
+    pub(super) fn pending_client_id(&self) -> Option<&str> {
+        self.submission.as_ref().map(|s| s.client_id.as_str())
+    }
+
+    /// A gap is observable even if the transcript subsequently sheds
+    /// the gap notice and another viewer attaches to the open turn.
+    pub(super) fn lose_continuity(&mut self, out: &mut Effects) {
+        if let Some(turn) = &mut self.turn
+            && !turn.uncertain
+        {
+            turn.uncertain = true;
+            out.event(Event::TurnUncertain { turn: turn.number });
+        }
     }
 
     /// A pending start can race an autonomous turn. Don't attach a
@@ -355,6 +376,8 @@ impl CodexDriver {
     fn can_send(&self, steer: Option<u64>) -> bool {
         self.root.is_some()
             && self.failed.is_none()
+            && self.clearing.is_none()
+            && self.recovery.is_none()
             && !self.requests.holds_input()
             && self.input.submission.is_none()
             && match &self.input.turn {
@@ -388,8 +411,9 @@ impl CodexDriver {
         }
     }
 
-    /// The initial prompt has a record entry of its own, outside the
-    /// queue budget. Call only on the first successful opening.
+    /// The launch prompt has a separate record entry until opening.
+    /// If an autonomous turn delays it, it enters the ordinary queue
+    /// with the same size limits and retraction rules as other prompts.
     pub(super) fn opened_input(
         &mut self,
         plan: &LaunchPlan,
@@ -409,7 +433,30 @@ impl CodexDriver {
                 intent: PromptIntent::Default,
                 steer_turn: None,
             };
-            self.dispatch(prompt, now_ms, out)?;
+            if self.input.active().is_some() {
+                // A goal started before the resume reply. The launch
+                // prompt predates every queued prompt and cannot steer
+                // that turn. Preserve all accepted entries on overflow.
+                let mut queue = PromptQueue::default();
+                let queued = queue.enqueue(prompt.clone()).and_then(|()| {
+                    self.input
+                        .queue
+                        .iter()
+                        .try_for_each(|p| queue.enqueue(p.clone()))
+                });
+                match queued {
+                    Ok(()) => {
+                        self.input.queue = queue;
+                        self.input.changed(None, out);
+                    }
+                    Err(reason) => {
+                        out.notice(NoticeKind::Warning, reason);
+                        prompt.rejected(out);
+                    }
+                }
+            } else {
+                self.dispatch(prompt, now_ms, out)?;
+            }
         }
         self.release(now_ms, out);
         Ok(())
@@ -481,6 +528,7 @@ impl CodexDriver {
         self.input.turn = Some(Turn {
             number,
             started_at_ms,
+            uncertain: false,
             prompts: prompt.into_iter().collect(),
             stopping: false,
             retry_interrupt: false,
@@ -493,6 +541,9 @@ impl CodexDriver {
             turn: number,
             started_at_ms,
         });
+        if started_at_ms == 0 {
+            self.input.lose_continuity(out);
+        }
         if reroute.is_some() {
             self.settings.replace_reroute(reroute, out);
         } else {
@@ -600,7 +651,8 @@ impl CodexDriver {
 
     /// The root filter runs before this handler. A userMessage's
     /// clientId can prove a start was read even if its reply is lost.
-    /// A steer always needs its own accepted reply.
+    /// A live echo alone doesn't confirm a steer. Gap recovery can
+    /// separately prove delivery from the expected turn's history.
     pub(super) fn user_message(
         &mut self,
         params: &Value,
@@ -714,6 +766,7 @@ impl CodexDriver {
             }
             _ => return Err("Codex did not report how the turn ended.".into()),
         };
+        self.last_completed_turn = Some(id.to_owned());
         if let Some(next) = successor {
             next.finish = Some((reason, out.event_time));
         } else if self.input.submission.is_some() {
@@ -794,7 +847,7 @@ impl CodexDriver {
         out.event(Event::TurnFinished {
             turn: turn.number,
             stop_reason: reason,
-            finished_at_ms,
+            finished_at_ms: if turn.uncertain { None } else { finished_at_ms },
         });
         Some(turn)
     }
@@ -860,6 +913,7 @@ impl CodexDriver {
                 }
                 return Ok(());
             }
+            // The driver handles a pending clear before routing turn stops here.
             StopTarget::Pending { .. } => return Ok(()),
         };
         if self.input.turn.as_ref().is_none_or(|t| {

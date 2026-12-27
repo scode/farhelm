@@ -290,6 +290,10 @@ fn render(agent: &Command) -> String {
          A qualifying card offers \"Always allow on <host> only\" to turn on the same-host\n\
          permission, beside the broader \"Always allow from <host>\".\n\
          The helm must be reachable even when either permission skips the card.\n\
+         Some agents can resume work and spend money before the first message. If a goal\n\
+         is active or Farhelm can't check its state, restart and a create\n\
+         or spawn with --conversation then need the user's own Allow every time.\n\
+         Neither command permission nor --stop-if-running grants that consent.\n\
          A template write containing a wrapper still needs one explicit Allow, and host add,\n\
          host edit and host remove always do, whatever the user set for this host.\n\
          host add DEST [--alias NAME] [--tailscale] opens the user's ordinary add dialog;\n\
@@ -857,6 +861,8 @@ mod tests {
             "Always allow on <host> only",
             "Always allow from <host>",
             "The helm must be reachable even when either permission skips the card",
+            "or spawn with --conversation then need the user's own Allow every time",
+            "Neither command permission nor --stop-if-running grants that consent",
             "up to 9 minutes",
             "delete, open-url and the template writes each wait",
             "--idempotency-key",

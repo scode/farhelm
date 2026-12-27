@@ -371,7 +371,7 @@ enforced_by: test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::a_press
 ### R-XRNS6: Early input before a background update
 
 A launch that retires a session is Replace with. Restart with follows the same rule whatever its agent's status, though
-only a working agent's restart asks for consent (R-6S5D7).
+only a working agent's restart asks for consent to stop work (R-6S5D7). Goal consent is separate (R-D5TWK).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_waits_until_its_free_source_is_shown,

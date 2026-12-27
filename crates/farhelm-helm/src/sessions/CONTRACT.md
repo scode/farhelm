@@ -2,7 +2,7 @@
 summary = "Session routes and per-session byte paths: owner routing with uniform refusal, create (managed checkouts, one-time initial prompt), Restart with, Replace, Delete, best-effort recording of mutation results, browse-directory; the terminal WebSocket relay, attachment uploads, file stat/download/save/open, and desktop loopback tunnel listeners with consent."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
-implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades","security"]
+implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-codex","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades","security"]
 implements_rules = ["R-H3RQE","R-XTWEW","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV","R-PEVNX","R-H4WEE","R-9BKQW","R-Z6GFB","R-A2RY0"]
 mixed = ["crates/farhelm-helm/src/sessions"]
 
@@ -65,6 +65,11 @@ The merged list and the viewer marks are the session list module's.
   bound gets 500 with `HelmMarker::RestartUnconfirmed`.
 - R-06PFW: The launcher's host reads (Browse, its folder check, checkout preview) stop waiting at the same bound and
   drop the read; the host's own operation may run on.
+- R-C5P91: Require a bounded `InspectResumeGoal` reply before resuming Codex (Farhelm). For agent requests, authorize
+  the command before inspection. Active or unknown needs separate explicit consent. At dispatch check every reply, even
+  inactive, against the connection, thread and applicable proposed and stored launches (bindings in detail). The
+  supervisor rechecks capture, launch and goal before stopping and before resuming. Bulk Restart requires a fresh
+  inactive result at the session's turn. Otherwise skip it and point to individual Restart.
 - R-KG1D7: Trash routes are bounded the same way: a listing drops its read; a delete replies the host timed out while
   cleanup runs on (late answers in detail).
 - R-Z7VB7: The helm bounds its wait for a trash delete at the same 20 seconds as other host commands, and supervisors of
@@ -255,6 +260,29 @@ slow-host rules allow.
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers
+
+### R-C5P91: Inspecting a goal before resume
+
+`POST /api/inspect-resume-goal` is a cancellable read. It takes the named create request (also for Replace with) or the
+full session reference and Restart request (including Restart with). Resolve the launch edits and workspace trust as for
+dispatch. Agent requests use the same supervisor read after command authorization and before asking about the goal
+(R-Q6W9B).
+
+Wait at most `HOST_REPLY_BOUND` for `InspectResumeGoal` (R-06PFW). The supervisor can identify a captured root but
+report its goal as unknown. That needs the same explicit consent as an active goal, even with Skip session confirmations
+on. Without an inspection reply there's no verified target to ask about. Refuse the attempt.
+
+`ResumeGoalInspection` binds the thread ID, goal state (including the active goal's fingerprint), proposed launch and,
+for Restart, stored launch to the host row, entry UUID, installation identity and connection incarnation. Require the
+result back even for an inactive goal. Check it against the route, launch and any named selector at dispatch. Never take
+a command to run from the inspection. Launch admission, including the YOLO check, still applies. The supervisor rechecks
+the capture, launch and goal before stopping or resuming.
+
+For marked Restart/Replace inspect each such Restart at its turn. An active or unknown goal or a failed read leaves the
+session out, with a message pointing to Restart on that session alone. Never substitute Replace (R-CH7N8).
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_goal_answer_cannot_follow_a_retarget_or_an_edit,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_bulk_restart_needs_a_positive_inactive_reading, review
 
 ### R-KG1D7: Trash routes are bounded
 

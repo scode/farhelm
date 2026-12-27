@@ -749,6 +749,12 @@ impl LaunchDraft {
         }
         let conversation = self.active_conversation()?;
         let harness = self.agent.harness?;
+        // There can't be a captured root on a host that doesn't exist yet. Refuse before provisioning it.
+        if self.target.is_some() && harness.requires_goal_inspection() {
+            return Some(
+                "To resume this conversation, choose the host where Farhelm saved it.".into(),
+            );
+        }
         if let Err(error) = validate_launch_conversation(harness, conversation) {
             return Some(capitalized(&error));
         }
@@ -836,6 +842,7 @@ impl LaunchDraft {
             Tab::Command => (None, self.command_launch()),
         };
         CreateSessionBody {
+            goal_consent: None,
             host: None,
             expected_incarnation: None,
             cwd,
@@ -954,6 +961,7 @@ impl LaunchDraft {
             RestartBaseline::Command(command) => (None, Some(command)),
         };
         Some(RestartSessionBody {
+            goal_consent: None,
             bulk: false,
             expected_incarnation: Some(host.incarnation),
             conversation: self.active_conversation().map(str::to_owned),

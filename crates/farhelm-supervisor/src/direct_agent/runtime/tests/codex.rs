@@ -3,6 +3,7 @@
 //! The peer never opens paths it receives in protocol messages.
 
 use super::*;
+use serde_json::{Value, json};
 
 /// The peer logs each whole request before replying. At either refusal it
 /// stays alive and stops logging so the host's input position can detect
@@ -351,6 +352,303 @@ async fn codex_rechecks_a_queued_upload_before_handoff() {
     check_unconfirmed(&handle);
     let info = close_runtime(&host, &handle).await;
     check_exchange(&host, &info, false);
+}
+
+// ---- Candidate roots and the publication boundary ---------------------------------
+
+const OLD: &str = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
+const NEW: &str = "019435b7-ae5c-7be2-b081-dc2e37731aa8";
+
+/// Use the ordinary delivery path so a switch fences the old
+/// attachment under the same lock as the agent's answer.
+fn receive(handle: &DirectAgentHandle, data: &[u8]) {
+    let mut feed = Feed::new(&handle.shared, 0);
+    feed.take(AgentEvent::Output {
+        offset: with_core(handle, |core| core.offset()),
+        stream: Stream::Stdout,
+        data: data.to_vec(),
+    });
+    assert!(feed.finish().is_ok());
+}
+
+/// No other RPC may get ahead of candidate validation. In particular
+/// the old thread remains subscribed until a successful switch.
+fn write_one(handle: &DirectAgentHandle, method: &str) -> Value {
+    with_core(handle, |core| {
+        assert_eq!(core.intents.len(), 1, "{method}");
+        let request: Value = serde_json::from_slice(&core.intents[0].bytes).unwrap();
+        assert_eq!(request["method"], method);
+        core.assign(0);
+        core.recorded_through(core.input_mark());
+        all_written(core);
+        request
+    })
+}
+
+/// A confirmed root, a candidate in flight and an agent's message
+/// waiting behind it. Neither viewer input nor a provisional root
+/// may displace the old conversation in this interval.
+fn clearing() -> (DirectAgentHandle, CoreInstall, Value) {
+    let mut body = guarded_codex_core().checkpoint_body();
+    body.driver["root"] = OLD.into();
+    body.driver["confirmed"] = true.into();
+    body.driver["next_id"] = 7.into();
+    body.driver["provider"] = "openai".into();
+    let mut core = restored_codex_core(body, 0);
+    core.reconcile(&adoption_info(0, None));
+    core.notice(NoticeKind::Info, "old history".into());
+    let handle = serving(core);
+    let (_, _, seen, _) = handle.attach().unwrap();
+    assert_eq!(handle.restart_decision().conversation.as_deref(), Some(OLD));
+    handle
+        .viewer_input(seen, DirectAgentInput::NewConversation)
+        .unwrap();
+    let read = write_one(&handle, "config/read");
+    let reply = json!({"id":read["id"],"result":{
+        "config":{"model_provider":"openai","sandbox_mode":"workspace-write",
+            "default_permissions":null,"developer_instructions":"Project instructions"},
+        "layers":[{"name":{"type":"project","dotCodexFolder":"/home/user/project/.codex"},
+            "version":"1","config":{"developer_instructions":"Project instructions"},"disabledReason":null}],
+        "origins":{}
+    }});
+    receive(&handle, format!("{reply}\n").as_bytes());
+    let start = write_one(&handle, "thread/start");
+    assert_eq!(start["params"]["sessionStartSource"], "clear");
+    handle.viewer_input(seen, identified("viewer")).unwrap_err();
+    handle.input(identified("agent")).unwrap();
+    with_core(&handle, |core| {
+        assert!(core.driver.queued("agent"));
+        assert!(core.record.get("viewer").is_none());
+        assert!(core.intents.is_empty());
+        assert_eq!(core.conversation, 0);
+        assert_eq!(core.status().conversation.as_deref(), Some(OLD));
+    });
+    let reply = json!({"id":start["id"],"result":{
+        "thread":{"id":NEW,"parentThreadId":null,"ephemeral":false,"modelProvider":"openai",
+            "cwd":"/home/user/project","source":"appServer","turns":[]},
+        "model":"gpt-5.4","modelProvider":"openai","reasoningEffort":"high",
+        "cwd":"/home/user/project","approvalPolicy":"on-request","approvalsReviewer":"auto_review",
+        "sandbox":{"type":"workspaceWrite","writableRoots":[],"networkAccess":false,
+            "excludeTmpdirEnvVar":false,"excludeSlashTmp":false}
+    }});
+    (handle, seen, reply)
+}
+
+/// Restart can take the old conversation during a clear. It takes
+/// the message for recall, never for automatic resend. A failed
+/// restart must leave the original queue intact, so either a Stop
+/// or a refused opening can still release it to the old root once.
+#[test]
+fn restart_during_a_candidate_keeps_a_copy_of_the_waiting_prompt() {
+    for stop in [false, true] {
+        let (handle, seen, reply) = clearing();
+        let carried = handle.carried_run();
+        assert_eq!(carried.conversation.as_deref(), Some(OLD));
+        assert!(!carried.unconfirmed);
+        let (record, list) = carried.prompts.unwrap();
+        assert_eq!(record.get("agent").unwrap().state, PromptState::Undelivered);
+        assert_eq!(list.0.len(), 1);
+        assert_eq!(list.0[0].text.as_deref(), Some("go"));
+        let mut next = guarded_codex_core();
+        next.carry_prompts(record, list);
+        assert!(next.undelivered.contains("agent"));
+        assert!(!next.driver.queued("agent"));
+        let pending = with_core(&handle, |core| {
+            assert!(core.driver.queued("agent"));
+            core.driver.pending_change(&core.plan).unwrap()
+        });
+        assert_eq!(
+            pending.kind,
+            PendingKind::Clear {
+                named: false,
+                can_give_up: true
+            }
+        );
+        if stop {
+            handle
+                .viewer_input(
+                    seen,
+                    DirectAgentInput::Stop {
+                        target: StopTarget::Pending { id: pending.id },
+                    },
+                )
+                .unwrap();
+        } else {
+            let refusal = json!({"id":reply["id"],"error":{"code":-32600,"message":"refused"}});
+            receive(&handle, format!("{refusal}\n").as_bytes());
+        }
+        receive(&handle, format!("{reply}\n").as_bytes());
+        let request = write_one(&handle, "turn/start");
+        assert_eq!(request["params"]["threadId"], OLD);
+        assert_eq!(handle.attach().unwrap().2, seen);
+        assert_eq!(
+            handle.status().core.unwrap().conversation.as_deref(),
+            Some(OLD)
+        );
+    }
+}
+
+/// Reproduce the part of adoption between replay and publication.
+/// A checkpoint cannot tell us whether withdrawal committed. Use
+/// the runtime's real gate with no store, as in the peer fixture.
+/// The service tests exercise the database claim independently.
+async fn adopt_unconfirmed(core: Core) -> DirectAgentHandle {
+    assert!(core.withdraw_capture);
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connecting,
+        core: None,
+        refused_before: false,
+    });
+    {
+        let mut state = handle.shared.state.lock().unwrap();
+        state.core = Some(core);
+        state.followed = true;
+    }
+    assert!(handle.attach().is_err());
+    assert!(matches!(take_input(&handle.shared, 0), Ok(None)));
+    assert!(withdraw_capture(&handle.shared).await.is_ok());
+    publish_status(&handle.shared, true);
+    assert!(handle.attach().is_ok());
+    handle
+}
+
+/// A split config reply can contain fields the driver would discard.
+/// Adoption must rebuild it from the journal without duplicating stderr.
+#[test]
+fn partial_codex_replies_stay_in_the_journal() {
+    let mut core = guarded_codex_core();
+    let private = br#"{"result":{"private":"do not copy"}}"#;
+    core.on_output(0, Stream::Stdout, private, 1);
+    let at = core.offset();
+    core.on_output(at, Stream::Stderr, b"warning", 2);
+    let offset = core.checkpoint_offset();
+    assert_eq!(offset, 0);
+    let body = core.checkpoint_body();
+    assert!(body.runtime.stdout_partial.is_empty());
+    let mut adopted = restored_codex_core(body, offset);
+    adopted.on_output(offset, Stream::Stdout, private, 3);
+    adopted.on_output(at, Stream::Stderr, b"warning!", 4);
+    assert_eq!(adopted.stdout.partial, private);
+    assert_eq!(adopted.stderr.partial, b"warning!");
+    let mut lost = restored_codex_core(core.checkpoint_body(), offset);
+    lost.on_gap(offset, at, 5);
+    assert!(lost.stdout.skipping);
+}
+
+/// Crash first inside the opening reply, then between the host's
+/// commit and the capture withdrawal. The first adopter still owns
+/// the old root. The second owes the withdrawal before it can send
+/// the held message or unsubscribe. A written prompt alone must not
+/// make the newly opened conversation resumable. Adopt again after
+/// the host wrote the prompt to rule out a duplicate submission.
+#[tokio::test]
+async fn a_candidate_and_its_first_prompt_survive_both_commit_boundaries() {
+    let (handle, _, reply) = clearing();
+    let line = format!("{reply}\n");
+    let split = line.find(NEW).unwrap() + 8;
+    receive(&handle, &line.as_bytes()[..split]);
+    let mut partial = with_core(&handle, |core| {
+        assert!(core.stdout.partial.ends_with(&NEW.as_bytes()[..8]));
+        let offset = core.checkpoint_offset();
+        let mut restored = restored_codex_core(core.checkpoint_body(), offset);
+        restored.on_output(offset, Stream::Stdout, &line.as_bytes()[..split], 0);
+        restored
+    });
+    partial.reconcile(&adoption_info(partial.offset(), None));
+    let handle = serving(partial);
+    let (_, mut old, seen, _) = handle.attach().unwrap();
+    assert_eq!(handle.restart_decision().conversation.as_deref(), Some(OLD));
+    let before = with_core(&handle, |core| core.input_mark());
+    receive(&handle, &line.as_bytes()[split..]);
+    assert!(
+        accept_checkpoint(&handle.shared, before, None)
+            .await
+            .is_ok()
+    );
+    assert!(handle.attach().is_err());
+    assert!(matches!(
+        old.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
+    assert_eq!(
+        handle.viewer_input(seen, identified("late")).unwrap_err(),
+        SENT_BEFORE_READOPTION
+    );
+    assert!(handle.restart_decision().unconfirmed);
+    let (mut adopted, mark) = with_core(&handle, |core| {
+        assert!(core.opening_unsaved() && core.withdraw_capture);
+        assert_eq!(core.conversation, 1);
+        assert!(core.assign(0));
+        (
+            restored_codex_core(core.checkpoint_body(), core.offset()),
+            core.input_mark(),
+        )
+    });
+    assert!(matches!(take_input(&handle.shared, 0), Ok(None)));
+    assert!(accept_checkpoint(&handle.shared, mark, None).await.is_ok());
+    refresh(&handle.shared);
+    assert!(old.is_closed());
+    let (snapshot, _, current, _) = handle.attach().unwrap();
+    assert_ne!(current, seen);
+    assert!(matches!(snapshot, DirectAgentOutput::Snapshot(s) if s.conversation == 1));
+    adopted.reconcile(&adoption_info(adopted.offset(), None));
+    assert!(adopted.withdraw_capture);
+    assert_eq!(adopted.driver.unconfirmed_conversation(), Some(NEW));
+    assert!(!adopted.transcript_events().iter().any(|event| matches!(
+        event, DirectAgentOutput::Notice { text, .. } if text == "old history"
+    )));
+    assert!(adopted.assign(0));
+    let handle = adopt_unconfirmed(adopted).await;
+    let (start, mut written, end) = with_core(&handle, |core| {
+        let requests: Vec<Value> = core
+            .intents
+            .iter()
+            .map(|i| serde_json::from_slice(&i.bytes).unwrap())
+            .collect();
+        assert_eq!(requests.len(), 2);
+        let unsubscribe = requests
+            .iter()
+            .find(|r| r["method"] == "thread/unsubscribe")
+            .unwrap();
+        assert_eq!(unsubscribe["params"]["threadId"], OLD);
+        let start = requests
+            .iter()
+            .find(|r| r["method"] == "turn/start")
+            .unwrap();
+        assert_eq!(start["params"]["threadId"], NEW);
+        let end = core.intents.back().unwrap().end().unwrap();
+        (
+            start.clone(),
+            restored_codex_core(core.checkpoint_body(), core.offset()),
+            end,
+        )
+    });
+    assert!(matches!(take_input(&handle.shared, 0), Ok(Some(_))));
+    written.reconcile(&Info {
+        input_accepted: end,
+        input_written: end,
+        ..adoption_info(written.offset(), None)
+    });
+    assert!(written.intents.is_empty());
+    assert!(written.record.get("agent").unwrap().open());
+    let handle = adopt_unconfirmed(written).await;
+    assert!(handle.restart_decision().unconfirmed);
+    let reply = json!({"id":start["id"],"result":{"turn":{"id":"first"}}});
+    receive(&handle, format!("{reply}\n").as_bytes());
+    assert!(handle.status().core.unwrap().conversation.is_none());
+    let mark = with_core(&handle, |core| {
+        assert!(core.record.get("agent").unwrap().read);
+        let confirmed = restored_codex_core(core.checkpoint_body(), core.offset());
+        assert_eq!(confirmed.status().conversation.as_deref(), Some(NEW));
+        assert!(!confirmed.withdraw_capture);
+        core.input_mark()
+    });
+    assert!(accept_checkpoint(&handle.shared, mark, None).await.is_ok());
+    refresh(&handle.shared);
+    assert_eq!(
+        handle.status().core.unwrap().conversation.as_deref(),
+        Some(NEW)
+    );
 }
 
 /// A gateway that needs sign-in ends setup before any authenticated RPC.

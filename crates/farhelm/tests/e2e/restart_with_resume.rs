@@ -839,6 +839,7 @@ async fn raw_restart_with(
         .expect("handshake");
     writer
         .write_control(&ControlMsg::RestartSession {
+            goal_consent: None,
             bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),

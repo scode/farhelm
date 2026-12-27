@@ -4,6 +4,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- undated (R-BB0YW) The old Codex run can change its goal while stopping. Decision 2 of `direct-agent-codex` requires
+  checking before both stop and resume, even though a refusal at the latter boundary leaves the old run ended.
 - undated (R-TTSY5): the startup retry of failed Restart cleanup after a session's deletion was approved as an exception
   to the rule against start-up sweeps (R-7NVTN); the source calls it approved but says neither when nor by whom; source:
   I0022.1

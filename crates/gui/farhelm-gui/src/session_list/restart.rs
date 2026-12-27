@@ -17,23 +17,23 @@
 //!   conversation's reason states no timing: it says Farhelm has no conversation it can resume, then names Restart
 //!   with, and the Restart menu it is in, before Replace ([`not_captured_clause`], [`restart_with_pointer`]), since
 //!   naming the conversation there, with a launch whose agent can continue it, can be the way back to it.
-//! - **Ask only while the agent reads working.** Running and Waiting with known background work ask first,
+//! - **Ask to stop only while the agent reads working.** Running and Waiting with known background work ask first,
 //!   unless Skip session confirmations is on. A question by itself doesn't mean a Restart interrupts work.
-//! - **The consent is what the user was shown.** The question opens only on a working agent and says it is stopped
+//! - **The consent is what the user was shown.** The stop question opens only on a working agent and says it is stopped
 //!   first, so a confirmed question authorizes that; a click that asked nothing authorizes it only when Skip session
 //!   confirmations let a working agent go ahead unasked. The supervisor refuses a restart of a working agent without
 //!   that consent, so an agent that turned working after the click is refused rather than stopped unconfirmed
 //!   (R-9BG71).
+//! - **Stopping work and starting it are separate decisions.** Even the recovery card checks whether a resumed
+//!   goal could start work without a prompt. Only the helm can tell us what the supervisor found.
 //! - **A host change comes first.** Restart waits for one ([`super::menu::launch_wait`]).
-//! - **A long wait says so, as Replace's does.** After two seconds the open session's header and the session's row show
-//!   "Restarting on <host>… <n> s" ([`super::outcome`]'s clock, shared with Replace's, and its
-//!   [`super::outcome::row_wait_line`]).
+//! - **Restart progress (R-N3XXK).** Keep [`super::outcome`]'s clock through an inactive goal check.
+//!   A goal question breaks the wait, so the next clock starts when the user confirms.
 //! - **A refusal stays on the session** as "Restart: <the helm's words>", in the operation store's slot for the session,
 //!   for as long as [`super::outcome`] says. A success says nothing: the pushed list shows the session running again,
 //!   once the host's next listing reaches the helm (the interrupted card bridges that gap).
 //!
-//! The decisions live in [`begin`] and [`confirm`], functions of a session's row, so another surface (the interrupted
-//! card, `session_pane/card.rs`) can ask the same question and send the same request.
+//! [`begin`] and [`confirm`] decide stop consent. The interrupted card goes straight to [`resume`] without it.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::session_requests::RestartSessionBody;
@@ -42,7 +42,8 @@ use farhelm_proto::{
     AgentKind, LaunchKind, ReadinessWording, RestartHookBlocker, RestartOffer, RestartReadiness,
     SessionInfo, SessionStatus, StreamKind,
 };
-use gpui::{App, Window};
+use farhelm_proto::{InspectResumeGoalBody, ResumeGoal, ResumeGoalInspection};
+use gpui::{App, AppContext as _, Window};
 use serde_json::json;
 
 use super::bulk::BulkStatement;
@@ -50,7 +51,8 @@ use super::{menu, outcome};
 use crate::components::{HoverHelp, Tier, capitalize_validation};
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
-use crate::prompt::{Answer, Question};
+use crate::prompt::{self, Answer, Question};
+use crate::{focus, operations, session};
 
 // ---- Whether Restart is offered, and the words that say so -----------------------------------------------------------
 
@@ -285,6 +287,18 @@ fn not_captured_clause(
             |name| format!("this {name} session"),
         );
         let lead = format!("Farhelm doesn't have a conversation to resume for {session}.");
+        if kind.requires_goal_inspection() {
+            let mut words = sentence.text(lead);
+            if let Some(id) = info.unsaved_conversation.as_deref() {
+                words = words
+                    .text(" The last ID Farhelm saw but couldn't save was “")
+                    .host(&HostText::from_host(id))
+                    .text("”.");
+            }
+            return words.text(format!(
+                " {pointer} an ID Farhelm saved for this host and folder. A failed restart may show the ID it tried. {start_over}"
+            ));
+        }
         if let Some(id) = info.unsaved_conversation.as_deref() {
             return sentence
                 .text(format!("{lead} The last conversation Farhelm saw was “"))
@@ -415,8 +429,7 @@ pub(crate) fn feedback_note(info: &SessionInfo, ended: bool) -> &'static str {
 
 // ---- What a Restart asks and sends -----------------------------------------------------------------------------------
 
-/// Whether Restart of `row` asks first: only while its agent reads working, and not when confirmations are skipped
-/// (`skipped`).
+/// Whether the header needs consent to stop work. A goal question can follow either way.
 fn asks(row: &SessionRow, skipped: bool) -> bool {
     row.info.reports_work() && !skipped
 }
@@ -462,17 +475,18 @@ pub(super) fn bulk_consequence(row: &SessionRow, stop_if_running: bool) -> BulkS
     })
 }
 
-/// What a confirmed Restart acts on: the session, by the key the helm files it under. Its consent is always to stop
-/// the working agent first, as the question says.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Stop consent belongs to the row the user saw. In particular, check a goal against that row's launch
+/// and host even if the listing changed while the stop question was open.
+#[derive(Clone)]
 pub(crate) struct Frozen {
     pub(crate) key: String,
+    row: std::rc::Rc<SessionRow>,
 }
 
 /// The Restart question for the session filed under `key`: [`CONSEQUENCE`] alone (the old header question quoted no
 /// title, since it hung under the open session's own button), "Confirm restart" in the danger tier, and a Cancel whose
 /// help says what it keeps.
-fn question(key: &str) -> Question<Frozen> {
+fn question(key: &str, row: &SessionRow) -> Question<Frozen> {
     Question::new(
         "Restart session",
         Answer::new(
@@ -484,6 +498,7 @@ fn question(key: &str) -> Question<Frozen> {
         ),
         Frozen {
             key: key.to_owned(),
+            row: std::rc::Rc::new(row.clone()),
         },
     )
     .line(CONSEQUENCE)
@@ -495,40 +510,228 @@ fn question(key: &str) -> Question<Frozen> {
     .keeps_focus_on_empty_click()
 }
 
-/// Start a Restart of `row`, filed under `key`, with Skip session confirmations as `skipped`: the one statement of
-/// Restart's rules. Nothing happens for a session that cannot resume its conversation. A Restart that asks nothing is
-/// sent at once with [`direct_consent`]'s consent, and there is nothing to ask. Otherwise nothing is sent, and what
-/// comes back builds the question to ask, whose answer goes to [`confirm`].
+/// Ask the header for permission to stop work when necessary. Skip session confirmations can waive that
+/// question alone. Either path still goes through [`resume`] before dispatch.
 pub(crate) fn begin<'a>(
     key: &'a str,
     row: &'a SessionRow,
     skipped: bool,
+    window: &mut Window,
     cx: &mut App,
 ) -> Option<impl Fn() -> Question<Frozen> + 'a> {
     if !offered(row) {
         return None;
     }
     if !asks(row, skipped) {
-        send(key, direct_consent(row, skipped), cx);
+        let stop = direct_consent(row, skipped);
+        resume(key, row, Origin::Header { stop }, window, cx);
         return None;
     }
-    Some(move || question(key))
+    Some(move || question(key, row))
 }
 
-/// A Restart question was confirmed: send the Restart, consenting to stop the working agent its question named.
-pub(crate) fn confirm(frozen: Frozen, _: &mut Window, cx: &mut App) {
-    send(&frozen.key, true, cx);
+/// Confirmation grants permission to stop the working agent. A goal can still require a separate answer.
+pub(crate) fn confirm(frozen: Frozen, window: &mut Window, cx: &mut App) {
+    resume(
+        &frozen.key,
+        &frozen.row,
+        Origin::Header { stop: true },
+        window,
+        cx,
+    );
 }
 
-/// The session's plain Restart, `POST /api/sessions/{id}/restart`, whose body is the route's shared client body
-/// ([`RestartSessionBody`], which the helm's tests decode into its own request type). Only a batch requires the
-/// session still to have ended or lost its terminal. An individual Restart can deliberately stop a running agent.
-pub(crate) fn command(
-    session: &str,
-    stop_if_running: bool,
-    bulk: bool,
-) -> Result<Command, PathError> {
-    let request = RestartSessionBody {
+/// Use the same warning for the user's own launch and for an agent asking to launch on their behalf.
+pub(crate) const GOAL_WARNING: &str =
+    "Codex may start work on its own and spend money before you send a message.";
+
+/// The warning authorizes only the inspected conversation. The host's goal text is neither needed for the
+/// decision nor trusted to describe the risk. Keep the message in the app's own words.
+pub(crate) fn goal_question(
+    host: &HostText,
+    inspection: ResumeGoalInspection,
+) -> Question<ResumeGoalInspection> {
+    let reason = match &inspection.inspection.goal {
+        ResumeGoal::Active(_) => "This conversation has an active goal.",
+        ResumeGoal::Unknown => {
+            "Farhelm couldn't check whether this conversation has an active goal."
+        }
+        ResumeGoal::Inactive => "The goal is inactive.",
+    };
+    let target = HostSentence::new("resume-goal-target")
+        .text("Conversation ")
+        .host(&HostText::from_host(
+            inspection.inspection.thread_id.as_str(),
+        ))
+        .text(" on ")
+        .host(host);
+    Question::new(
+        "Resume this Codex conversation?",
+        Answer::new(
+            "Resume conversation",
+            HoverHelp::tooltip("Resume even if Codex starts work immediately"),
+            Tier::Danger,
+        ),
+        inspection,
+    )
+    .line(target)
+    .line(reason)
+    .line(GOAL_WARNING)
+    .starts_on_cancel()
+    .keeps_focus_on_empty_click()
+}
+
+/// Reserve the pending operation's key while the helm reads metadata. Sending the inspection as a Restart
+/// would tell the outbox the run is being replaced before the user has even agreed. A UI reset drops both the
+/// reservation and the reply. An unreadable reply carries no binding and cannot authorize even an unknown goal.
+pub(crate) fn inspect(
+    key: OpKey,
+    work: Work,
+    request: InspectResumeGoalBody<'_>,
+    cx: &mut App,
+    then: impl FnOnce(Result<ResumeGoalInspection, HostText>, &mut App) + 'static,
+) -> Result<(), NotStarted> {
+    let path = ApiPath::api(&["inspect-resume-goal"]).map_err(NotStarted::Path)?;
+    let store = session::current_operations(cx).ok_or(NotStarted::Retired)?;
+    store.update(cx, |ops, cx| ops.hold(&key, work, cx))?;
+    let held = key.clone();
+    let owner = store.entity_id();
+    let route = "POST /api/inspect-resume-goal";
+    if !operations::send_unordered(
+        Method::Post,
+        path,
+        Some(json!(request)),
+        route,
+        cx,
+        move |result, cx| {
+            let Some(store) =
+                session::current_operations(cx).filter(|store| store.entity_id() == owner)
+            else {
+                return;
+            };
+            store.update(cx, |ops, cx| ops.release(&held, cx));
+            then(operations::decode(result, route), cx);
+        },
+    ) {
+        store.update(cx, |ops, cx| ops.release(&key, cx));
+        return Err(NotStarted::Retired);
+    }
+    Ok(())
+}
+
+/// Only a header Restart can authorize stopping work. Even when it doesn't, Escape on its goal question
+/// goes home (R-M8STH). On the recovery card Escape restores the previous focus as usual (R-DK175).
+pub(crate) enum Origin {
+    Header { stop: bool },
+    InterruptedCard,
+}
+
+/// An ordinary Restart, including one from the interrupted card. A goal answer never supplies permission to
+/// stop a working agent. Preserve the separate decision the user made at the original press.
+pub(crate) fn resume(
+    key: &str,
+    row: &SessionRow,
+    origin: Origin,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let stop = match origin {
+        Origin::Header { stop } => stop,
+        Origin::InterruptedCard => false,
+    };
+    if !row.info.agent_kind.requires_goal_inspection() {
+        send(key, stop, cx);
+        return;
+    }
+    if menu::refuse_for_host_change(key, Work::Restart, cx) {
+        return;
+    }
+    let mark = focus::Mark::take(cx);
+    let handle = window.window_handle();
+    let target = key.to_owned();
+    let host = row.host;
+    let name = HostText::from_host(row.host_name.as_str());
+    let identity = row.host_identity.clone();
+    let launch = row.info.launch.clone();
+    let request = body(stop, false);
+    let read = InspectResumeGoalBody::Restart {
+        session_id: key,
+        request: &request,
+    };
+    let started = inspect(
+        OpKey::session(key),
+        Work::Restart,
+        read,
+        cx,
+        move |reply, cx| {
+            let note = |words, cx: &mut App| {
+                if let Some(store) = session::current_operations(cx) {
+                    store.update(cx, |ops, cx| {
+                        ops.note(&OpKey::session(&target), Work::Restart, words, cx)
+                    });
+                }
+            };
+            let inspection = match reply {
+                Ok(value)
+                    if value.host == host
+                        && value.identity == identity
+                        && value.inspection.expected_launch.as_ref() == Some(&launch) =>
+                {
+                    value
+                }
+                Ok(_) => {
+                    return note(
+                        HostText::from_host(
+                            "The host or session changed. Review it and choose Restart again.",
+                        ),
+                        cx,
+                    );
+                }
+                Err(words) => return note(words, cx),
+            };
+            if !inspection.inspection.goal.requires_consent() {
+                send_checked(&target, stop, Some(Box::new(inspection)), cx);
+                return;
+            }
+            let session = target.clone();
+            let opened = cx.update_window(handle, |_, window, cx| {
+                let subject = crate::layers::Subject::session(&target, cx)?;
+                let question = goal_question(&name, inspection);
+                let question = match origin {
+                    Origin::Header { .. } => question.returns_home_on_escape(),
+                    Origin::InterruptedCard => question,
+                };
+                prompt::ask(
+                    question,
+                    Some(subject),
+                    &mark,
+                    move |answer, _, cx| {
+                        send_checked(&session, stop, Some(Box::new(answer)), cx);
+                    },
+                    window,
+                    cx,
+                )
+            });
+            if !matches!(opened, Ok(Some(_))) {
+                note(
+                    HostText::from_host(
+                        "Farhelm needs your confirmation before resuming this Codex conversation. Choose Restart again.",
+                    ),
+                    cx,
+                );
+            }
+        },
+    );
+    match started {
+        Ok(()) => outcome::start_clock(key, Work::Restart, cx),
+        Err(reason) => super::bulk::not_sent(key, Work::Restart, "Restart", reason, cx),
+    }
+}
+
+/// Inspection and dispatch use the same flags. The helm inspects marked rows itself, in their host queue.
+fn body(stop_if_running: bool, bulk: bool) -> RestartSessionBody {
+    RestartSessionBody {
+        goal_consent: None,
         bulk,
         expected_incarnation: None,
         conversation: None,
@@ -536,12 +739,17 @@ pub(crate) fn command(
         with: None,
         with_command: None,
         confirm_yolo: false,
-    };
+    }
+}
+
+/// The session's plain Restart, `POST /api/sessions/{id}/restart`, whose body is the route's shared client body
+/// ([`RestartSessionBody`], which the helm's tests decode into its own request type). Only a batch requires the
+/// session still to have ended or lost its terminal. An individual Restart can deliberately stop a running agent.
+fn command(session: &str, request: RestartSessionBody) -> Result<Command, PathError> {
     Ok(Command::new(
         Work::Restart,
         Method::Post,
         ApiPath::api(&["sessions", session, "restart"])?,
-        // Booleans and unset options always encode, so `json!` (which panics on a failed encode) cannot fail here.
         Some(json!(request)),
         "POST /api/sessions/[session]/restart",
     ))
@@ -551,10 +759,22 @@ pub(crate) fn command(
 /// a session that already has a request in flight ([`super::bulk::not_sent`]) or while a host change is in flight
 /// ([`menu::refuse_for_host_change`]), and the row says which.
 pub(crate) fn send(key: &str, stop_if_running: bool, cx: &mut App) {
+    send_checked(key, stop_if_running, None, cx);
+}
+
+/// A second launch or registry change may have started while the user read the warning.
+fn send_checked(
+    key: &str,
+    stop_if_running: bool,
+    consent: Option<Box<ResumeGoalInspection>>,
+    cx: &mut App,
+) {
     if menu::refuse_for_host_change(key, Work::Restart, cx) {
         return;
     }
-    if let Err(refused) = start(key, stop_if_running, false, |_| {}, cx) {
+    let mut request = body(stop_if_running, false);
+    request.goal_consent = consent;
+    if let Err(refused) = start_request(key, request, |_| {}, cx) {
         super::bulk::not_sent(key, Work::Restart, "Restart", refused, cx);
     }
 }
@@ -573,12 +793,29 @@ pub(super) fn start(
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<(), NotStarted> {
+    start_request(key, body(stop_if_running, bulk), then, cx)
+}
+
+/// Only a dispatched Restart can dismiss the recovery card on success.
+fn start_request(
+    key: &str,
+    request: RestartSessionBody,
+    then: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<(), NotStarted> {
+    // An inactive goal goes straight from the inspection hold to Restart in the same update. Keep its
+    // clock, including a deadline that hasn't fired yet. A warning interrupts the wait. Its answer starts
+    // a fresh one so time the user spent deciding doesn't count against the host.
+    let continuing_inspection = request
+        .goal_consent
+        .as_ref()
+        .is_some_and(|checked| !checked.inspection.goal.requires_consent());
     // A successful reply that published a terminal lets the recovery card give way before the listing catches up.
     // If the supervisor could not publish the new terminal, its reply keeps the card in place.
     let session = key.to_owned();
     let started = super::start_request(
         &OpKey::session(key),
-        command(key, stop_if_running, bulk),
+        command(key, request),
         cx,
         move |settled, cx| {
             if let Outcome::Done(body) = &settled.outcome {
@@ -588,6 +825,7 @@ pub(super) fn start(
         },
     );
     match &started {
+        Ok(()) if continuing_inspection => {}
         Ok(()) => outcome::start_clock(key, Work::Restart, cx),
         Err(NotStarted::Path(_)) => {
             tracing::warn!("a session key that cannot be a path segment was not restarted");
@@ -991,7 +1229,7 @@ mod tests {
     #[test]
     fn a_restart_goes_to_its_sessions_restart_route() {
         for consent in [false, true] {
-            let built = command("a", consent, false).unwrap();
+            let built = command("a", body(consent, false)).unwrap();
             assert_eq!(built.work(), Work::Restart);
             assert_eq!(built.path().as_str(), "/api/sessions/a/restart");
         }

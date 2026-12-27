@@ -593,6 +593,26 @@ fn every_kind() -> Vec<PendingApproval> {
             source: Some(session("source")),
             prompt: Some(prompt.clone()),
         },
+        ApprovalAction::LaunchWithGoal {
+            verb: LaunchVerb::Create,
+            host_name: "build-box".into(),
+            cwd: folder.clone(),
+            repo: None,
+            title: None,
+            launch: wrapped_agent_launch(None),
+            source: None,
+            conversation: conversation.clone(),
+            agent_wrapper: true,
+            prompt: Some(prompt.clone()),
+            goal: farhelm_proto::ResumeGoal::Active([1; 32]),
+        },
+        ApprovalAction::RestartWithGoal {
+            target: session("target"),
+            stop_if_running: true,
+            launch: Some(wrapped_agent_launch(None)),
+            conversation: conversation.clone(),
+            goal: farhelm_proto::ResumeGoal::Unknown,
+        },
         ApprovalAction::LaunchWithConversation {
             verb: LaunchVerb::Create,
             host_name: "build-box".into(),
@@ -722,8 +742,10 @@ fn every_kind() -> Vec<PendingApproval> {
         ApprovalAction::HostEdit { .. } => 14,
         ApprovalAction::HostRemove { .. } => 15,
         ApprovalAction::LaunchWithConversation { .. } => 16,
+        ApprovalAction::LaunchWithGoal { .. } => 17,
+        ApprovalAction::RestartWithGoal { .. } => 18,
     };
-    let mut covered = [false; 17];
+    let mut covered = [false; 19];
     for action in &actions {
         covered[slot(action)] = true;
     }

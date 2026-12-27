@@ -12,6 +12,8 @@
 //!   and header treat both alike. One
 //!   intended launch yields one session or a clear error: the launcher is not drawn while the request is out, so nothing
 //!   can press Launch again or edit the draft it sent.
+//! - **Inspect before resuming autonomous work.** The inspection occupies the same slot and source key. An
+//!   active or unknown goal brings the draft back with a question. Only the final dispatch can start a session.
 //! - **Hidden, not closed.** The launcher's dialog layer closes, which gives the page back to the user (R-CQBAQ: "its
 //!   hidden launcher releases that isolation"), but the launcher itself stays here in the slot, with its draft and
 //!   fields. There is one slot per UI session, so a reset drops whatever it keeps, the drafts included (decided by the
@@ -62,8 +64,8 @@
 //! record that the launch goes on ([`environment_create_running`]). Dismissing a notice withdraws only the notice; the
 //! forms behind it stay, and each still comes back through its own action, a New form through a quick launch as well.
 //!
-//! **Reports while hidden.** A create that waits two seconds shows the progress pill (`super::pill`) until its reply,
-//! armed by a ticker deadline the held launcher keeps, so the deadline goes with it on a reply or a reset. A success
+//! **Reports while hidden.** A launch that waits two seconds shows the progress pill (`super::pill`) until it settles
+//! or returns to the user. The held launcher keeps the deadline across a goal check that needs no answer. A success
 //! that does not open its session shows the "Started" report for four seconds instead; its expiry is kept in the slot,
 //! and a later report replacing it in the layer manager's one launch pill makes that expiry a no-op.
 
@@ -73,7 +75,7 @@ use farhelm_proto::session_requests::{
     CreateSessionBody, EnvironmentCreateBody, ReplaceSessionBody, RestartSessionBody,
 };
 use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView, SessionList};
-use farhelm_proto::{FailedRun, SessionInfo};
+use farhelm_proto::{FailedRun, InspectResumeGoalBody, ResumeGoalInspection, SessionInfo};
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, EntityId, Global, Window};
 
 use super::custom_registration::deleted_outcome;
@@ -180,8 +182,7 @@ struct Held {
     wake: Option<wake::Wake>,
 }
 
-/// A pending create's progress pill: the deadline that shows it two seconds after the press, then the pill it showed in
-/// the launch's window (the one its reply's settle is handed).
+/// One deadline and one pill per press. A goal check and the launch it lets through share both.
 struct Progress {
     _shows: ticker::Deadline,
     shown: Option<PillId>,
@@ -248,7 +249,7 @@ enum Waiting {
     /// it is started or shown (`view::prepare_unseen`). New and, on the page, other shortcuts and the sequence prefix
     /// wait meanwhile, as for a launch in flight.
     Preparing,
-    /// The helm's reply to its create.
+    /// The helm's reply to a submission, including any goal inspection before dispatch.
     Reply,
 }
 
@@ -532,7 +533,7 @@ fn hold(held: Option<Held>, cx: &mut App) {
 /// Restart route and key for the same reason (R-N3XXK and R-4WWSV give a pending Restart and Replace their row and
 /// header states). Requests compare equal when they would send the same thing, which is what an open YOLO question
 /// answers for (`view`'s `apply_now`).
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Request {
     Create(CreateSessionBody),
     /// New or Clone into a new disposable environment (New container, New sandbox): a create like [`Request::Create`]
@@ -554,6 +555,46 @@ pub(super) enum Request {
 }
 
 impl Request {
+    /// Restart with can implicitly resume the session's captured conversation. A create, including Replace
+    /// with's, can only resume a named one. A new environment has no saved conversations.
+    fn goal_check(&self) -> Option<InspectResumeGoalBody<'_>> {
+        let request = match self {
+            Self::Restart { source, body } => {
+                return (body.goal_consent.is_none()
+                    && body.with.as_ref()?.harness.requires_goal_inspection())
+                .then_some(InspectResumeGoalBody::Restart {
+                    session_id: source,
+                    request: body,
+                });
+            }
+            Self::Create(body) => body,
+            Self::Replace { body, .. } => body.with.as_ref()?,
+            Self::Environment(_) => return None,
+        };
+        (request.goal_consent.is_none()
+            && request.conversation.is_some()
+            && request.launch.as_ref()?.harness.requires_goal_inspection())
+        .then_some(InspectResumeGoalBody::Create { request })
+    }
+
+    /// The answer travels with the request it was given for, never with the draft. Even a YOLO retry can
+    /// change the launch, so it gets a fresh inspection. Return false if there is no launch to bind it to.
+    pub(super) fn answer_goal(&mut self, inspection: ResumeGoalInspection) -> bool {
+        let field = match self {
+            Self::Restart { body, .. } => &mut body.goal_consent,
+            Self::Create(body) => &mut body.goal_consent,
+            Self::Replace { body, .. } => {
+                let Some(create) = &mut body.with else {
+                    return false;
+                };
+                &mut create.goal_consent
+            }
+            Self::Environment(_) => return false,
+        };
+        *field = Some(Box::new(inspection));
+        true
+    }
+
     /// The directory a connected managed checkout is about to use. The preview key alone does not identify this
     /// directory because an unnamed checkout may get a different number on its next preview.
     ///
@@ -665,70 +706,100 @@ impl Request {
     }
 }
 
-/// Send `request` for `launcher` (the open launcher in `window`, or a quick launch's prepared out of sight,
+/// Everything the original press approved. An inspection can return long after the host, draft or source changed.
+#[derive(Clone)]
+pub(super) struct Submission {
+    pub(super) request: Request,
+    pub(super) host: HostText,
+    pub(super) target: Option<YoloTarget>,
+    pub(super) source: super::view::SourceConsent,
+    pub(super) confirm_yolo: bool,
+}
+
+/// Send the submission for `form` (the open launcher in `window`, or a quick launch's prepared out of sight,
 /// `view::prepare_unseen`, whose request is always a create) through the operation store, and hold the launcher in the
 /// slot while it is out. `mark` is the user's answer the reply's moved-on check counts from: taken in the handler of
-/// the press of Launch (a quick launch's shortcut press), or of the YOLO question's answer whose host write this request
-/// waited for. `host` is the target host's name as the launcher shows it now, which the progress pill keeps for the
-/// request's life. `installation` is captured with this request, so a later refusal cannot ask about a replacement
-/// installation on the same row. Returns whether the request went out; it does not without a UI session, with a request that will
-/// not encode (see [`Request::command`]), or while the source of a Replace with or Restart with has another request in
-/// flight, which the launcher refuses before pressing gets here (`SOURCE_BUSY` in the view).
+/// the press of Launch (a quick launch's shortcut press), or the last question the user answered.
+/// The submission keeps the host's display name for the progress pill and the identity the launcher saw, so a
+/// later refusal cannot ask about a replacement installation on the same row.
+/// Returns whether an inspection or the launch itself went out. Both need a UI session and a free
+/// operation key. Dispatch also needs an encodable request (see [`Request::command`]).
 ///
 /// A Replace with or Restart with also starts the source's waiting line on its row and header
 /// (`outcome::start_clock`), as the plain Replace and Restart do.
 ///
-/// The caller closes the launcher's layer once this returns `true`; the launcher stays alive here.
+/// The caller closes the launcher's layer once this returns `true`. After an inactive goal check the launcher
+/// is already hidden and the same slot keeps it alive through dispatch.
 pub(super) fn start(
-    launcher: Entity<Launcher>,
-    request: Request,
-    host: HostText,
-    target: Option<YoloTarget>,
+    form: &mut Launcher,
+    submission: Submission,
     mark: Mark,
     window: &mut Window,
-    cx: &mut App,
+    cx: &mut gpui::Context<Launcher>,
 ) -> bool {
+    let launcher = cx.entity();
     if !wake_allows_create(&launcher, cx) {
         return false;
     }
     let Some(operations) = session::current_operations(cx) else {
         return false;
     };
-    let Some(command) = request.command() else {
-        tracing::warn!("a launch's request could not be put into a command");
-        return false;
-    };
+    let request = &submission.request;
     let handle = window.window_handle();
     let settling = launcher.clone();
     let key = request.key();
-    // Take the exact text on the wire. The draft can hold a dormant prompt the selected agent won't get.
-    let initial = match &request {
-        Request::Create(body) => body.prompt.clone(),
-        Request::Environment(body) => body.request.prompt.clone(),
-        Request::Replace { body, .. } => {
-            body.with.as_ref().and_then(|create| create.prompt.clone())
+    let started = if let Some(check) = request.goal_check() {
+        let pending = submission.clone();
+        crate::session_list::restart::inspect(
+            key.clone(),
+            request.work(),
+            check,
+            cx,
+            move |reply, cx| inspected(settling, pending, handle, mark, reply, cx),
+        )
+    } else {
+        let Some(command) = request.command() else {
+            tracing::warn!("a launch's request could not be put into a command");
+            return false;
+        };
+        // Take the exact text on the wire. The draft can hold a dormant prompt the selected agent won't get.
+        let initial = match request {
+            Request::Create(body) => body.prompt.clone(),
+            Request::Environment(body) => body.request.prompt.clone(),
+            Request::Replace { body, .. } => {
+                body.with.as_ref().and_then(|create| create.prompt.clone())
+            }
+            Request::Restart { .. } => None,
+        };
+        let sent = Sent {
+            initial,
+            key: key.clone(),
+            source: request.source(),
+            work: request.work(),
+            target: submission.target,
+            checkout_path: request.checkout_path().map(str::to_owned),
+            failed_run: request.failed_run(),
+        };
+        let dispatch = operations.update(cx, |operations, cx| {
+            operations.start(&key, command, cx, move |settled, cx| {
+                settle(settling, sent, handle, mark, settled, cx)
+            })
+        });
+        if dispatch.is_ok() {
+            form.launch_sent();
         }
-        Request::Restart { .. } => None,
+        dispatch
     };
-    let sent = Sent {
-        initial,
-        key: key.clone(),
-        source: request.source(),
-        work: request.work(),
-        target,
-        checkout_path: request.checkout_path().map(str::to_owned),
-        failed_run: request.failed_run(),
-    };
-    let started = operations.update(cx, |operations, cx| {
-        operations.start(&key, command, cx, move |settled, cx| {
-            settle(settling, sent, handle, mark, settled, cx)
-        })
-    });
     if let Err(refused) = started {
         // A fresh launch key is never busy and the view refuses a busy source, so only a retired store gets here,
         // which a reset is about to replace.
         tracing::debug!(?refused, "a launch was not sent");
         return false;
+    }
+    // Only an inactive goal continues a submitted launch without returning the form. The slot already owns
+    // the deadline or visible pill, and the source's row and header have been counting from the same press.
+    if waiting(&launcher, cx) == Some(Waiting::Reply) {
+        return true;
     }
     if let Some(source) = request.source() {
         outcome::start_clock(&source, request.work(), cx);
@@ -741,7 +812,14 @@ pub(super) fn start(
             .and_then(|held| held.wake.as_mut())
             .and_then(wake::Wake::take_pill)
     });
-    let shows = arm_progress(&launcher, handle, request.verb(), host, request.title(), cx);
+    let shows = arm_progress(
+        &launcher,
+        handle,
+        request.verb(),
+        submission.host,
+        request.title(),
+        cx,
+    );
     hold(
         Some(Held {
             launcher,
@@ -756,6 +834,64 @@ pub(super) fn start(
         cx,
     );
     true
+}
+
+/// A spending question comes back like any other launch question. A known inactive goal can proceed while
+/// the form stays hidden, preserving the original focus mark. Both paths recheck the source immediately before
+/// dispatch. A lost inspection reply is safe to retry because inspection starts nothing.
+fn inspected(
+    launcher: Entity<Launcher>,
+    mut submission: Submission,
+    window: AnyWindowHandle,
+    mark: Mark,
+    reply: Result<ResumeGoalInspection, HostText>,
+    cx: &mut App,
+) {
+    if waiting(&launcher, cx) != Some(Waiting::Reply) {
+        return;
+    }
+    let moved = focus::has_moved_on(&mark, cx);
+    let words = match reply {
+        Ok(answer) if launcher.read(cx).still_applies(&submission, &answer, cx) => {
+            if answer.inspection.goal.requires_consent() {
+                hide_progress(window, cx);
+                launcher.update(cx, |form, _| {
+                    form.pending_goal = Some(Box::new((submission, answer)))
+                });
+                return come_back(launcher, window, mark, moved, LaunchNotice::NotStarted, cx);
+            }
+            if submission.request.answer_goal(answer)
+                && cx
+                    .update_window(window, |_, window, cx| {
+                        launcher.update(cx, |form, cx| start(form, submission, mark, window, cx))
+                    })
+                    .unwrap_or(false)
+            {
+                return;
+            }
+            HostText::from_host("Farhelm couldn't send the launch. Try again.")
+        }
+        Ok(_) => HostText::from_host(
+            "The launch changed while Farhelm checked the goal. Review the settings and try again.",
+        ),
+        Err(words) => words,
+    };
+    hide_progress(window, cx);
+    refused(
+        launcher,
+        RefusedLaunch {
+            words,
+            registration: RegistrationFailure::Unrelated,
+            may_still_start: false,
+            unaccepted: false,
+            complete: false,
+        },
+        LaunchNotice::NotStarted,
+        window,
+        mark,
+        moved,
+        cx,
+    );
 }
 
 /// The deadline that shows `launcher`'s progress pill in `window` two seconds from now, opening with `verb` and naming
@@ -1578,4 +1714,105 @@ fn bring_back(wanted: impl Fn(&Returned, &App) -> bool, window: &mut Window, cx:
         cx.notify();
     });
     true
+}
+
+/// Restart with can resume without naming a conversation, whereas a fresh create needs no inspection.
+/// A named create must carry the observation even when nested inside Replace with.
+#[test]
+fn a_goal_answer_belongs_to_the_resuming_request_only() {
+    use farhelm_proto::{ResumeGoal, ResumeGoalConsent, SessionLaunch};
+    use serde_json::json;
+
+    let launch: SessionLaunch = serde_json::from_value(json!({
+        "kind": "agent",
+        "selection": {"harness": "codex-direct", "permissions": "guarded"},
+        "start": ["codex", "--no-daemon", "app-server", "--listen", "stdio://"],
+        "resume": null
+    }))
+    .unwrap();
+    let selection = launch.agent_selection().cloned();
+    let mut create = CreateSessionBody {
+        host: Some(1),
+        expected_incarnation: Some(2),
+        cwd: "/work".into(),
+        title: None,
+        launch: selection.clone(),
+        command: None,
+        prompt: None,
+        conversation: None,
+        confirm_yolo: false,
+        github_checkout: None,
+        goal_consent: None,
+    };
+    assert!(Request::Create(create.clone()).goal_check().is_none());
+    create.conversation = Some("thread".into());
+    let mut replaced = Request::Replace {
+        source: "a".into(),
+        body: ReplaceSessionBody {
+            with: Some(create.clone()),
+            bulk: false,
+            confirm_yolo: false,
+            settings_from_source: false,
+            only_if_nothing_alive: true,
+            only_if_agent_ended: false,
+            refuse_if_tabs_open: false,
+            failed_run: None,
+            expected_launch: None,
+        },
+    };
+    let mut named = Request::Create(create.clone());
+    let mut restart = Request::Restart {
+        source: "a".into(),
+        body: RestartSessionBody {
+            with: selection,
+            with_command: None,
+            bulk: false,
+            expected_incarnation: Some(2),
+            conversation: None,
+            stop_if_running: false,
+            confirm_yolo: false,
+            goal_consent: None,
+        },
+    };
+    let mut answer = ResumeGoalInspection {
+        host: 1,
+        incarnation: 2,
+        entry_uuid: "entry".into(),
+        identity: None,
+        inspection: ResumeGoalConsent {
+            thread_id: "thread".into(),
+            goal: ResumeGoal::Inactive,
+            expected_launch: None,
+            launch: launch.clone(),
+        },
+    };
+    for request in [&mut named, &mut replaced] {
+        let Some(InspectResumeGoalBody::Create { request: preview }) = request.goal_check() else {
+            panic!("expected a preview of the named create")
+        };
+        assert_eq!(preview, &create);
+        assert!(request.answer_goal(answer.clone()));
+        assert!(request.goal_check().is_none());
+    }
+    let Request::Replace { body, .. } = replaced else {
+        panic!()
+    };
+    assert_eq!(body.with.unwrap().goal_consent.as_deref(), Some(&answer));
+    let Some(InspectResumeGoalBody::Restart {
+        session_id,
+        request,
+    }) = restart.goal_check()
+    else {
+        panic!("expected a preview of the implicit resume")
+    };
+    assert_eq!(session_id, "a");
+    assert!(request.conversation.is_none());
+    answer.inspection.expected_launch = Some(launch);
+    assert!(restart.answer_goal(answer.clone()));
+    assert!(restart.goal_check().is_none());
+    let Request::Restart { body, .. } = restart else {
+        panic!()
+    };
+    assert_eq!(body.goal_consent.as_deref(), Some(&answer));
+    assert!(!body.stop_if_running);
 }

@@ -439,6 +439,10 @@ test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::new_marks_no_wra
 
 ### R-0B625: Restart with without a captured conversation
 
+For Codex (Farhelm), explain that the ID must be one Farhelm saved for Codex (Farhelm) on this host in this folder. Tell
+the user to stop any other session using it first. The same capture and goal checks apply with or without an explicit ID
+(R-93YG7, R-D5TWK).
+
 For an agent launch other than old Grok with a stored resume command, or a directly integrated agent's launch that
 resumes over its protocol, Restart with is available even without a captured conversation; its conversation field is
 then required and explains why. A registered custom agent also needs a current registration that supports resumption.

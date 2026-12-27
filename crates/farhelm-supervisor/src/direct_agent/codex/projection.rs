@@ -129,7 +129,7 @@ enum Kind {
 
 /// Codex IDs are local to a turn. Length-prefixing keeps a separator in
 /// either ID unambiguous. Only the digest goes into the answer ID.
-fn key(turn: &str, item: &str) -> String {
+pub(super) fn key(turn: &str, item: &str) -> String {
     let digest = Sha256::new()
         .chain_update((turn.len() as u64).to_be_bytes())
         .chain_update(turn)
@@ -500,7 +500,7 @@ impl Projection {
 /// The display directive belongs to the whole answer. A future directive
 /// we don't understand mustn't turn a withheld answer back into visible
 /// text. Older items may have no moderation metadata at all.
-fn displayable(item: &Value) -> bool {
+pub(super) fn displayable(item: &Value) -> bool {
     let moderation = &item["moderation"];
     let display = &moderation["display"];
     moderation.is_null()

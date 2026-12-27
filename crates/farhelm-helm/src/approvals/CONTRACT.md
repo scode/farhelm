@@ -2,7 +2,7 @@
 summary = "Consent before acting: the in-memory pending-approval table keyed by arriving connection (resolve, ask, recheck), what a card shows is what approval does, per-host and own-host standing grants with identity binding, the YOLO guard on every create path, browser-request classification, Delete refusing waiting requests."
 depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/client","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["agent-cli-approvals","launch-agent-options","destructive-consent","open-url-and-tunnels","terminal-links","session-identity","agent-cli-launch","agent-cli-core"]
-implements_rules = ["R-HCTK3","R-Z3TQ4","R-NQMYN","R-AM9XZ","R-655AB","R-J2P84","R-4DZPF"]
+implements_rules = ["R-HCTK3","R-Z3TQ4","R-NQMYN","R-AM9XZ","R-655AB","R-J2P84","R-4DZPF","R-D5TWK"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/approvals.rs"
@@ -95,8 +95,8 @@ per-host grants, the agent YOLO guard (`crates/farhelm-helm/src/yolo_guard.rs`) 
 - R-DCZBK: A lifecycle verb routes its target before asking, so a session no host knows is refused without a card.
 - R-YART0: An agent-requested Stop is refused if its target connection changed between describing the session and
   dispatch.
-- R-QK3AE: A plain agent restart shows the helm's cached launch and carries it as `expected_launch`; the supervisor
-  refuses before stopping anything unless the stored launch still matches.
+- R-QK3AE: An agent restart carries the cached launch as `expected_launch` and any required goal inspection. The
+  supervisor refuses a mismatch before stopping anything.
 
 **The agent YOLO guard**
 
@@ -248,19 +248,23 @@ test:crates/farhelm-helm/src/store.rs::schema_80_adds_default_off_own_session_pe
 
 Beyond R-0HEFD (what the own-host permission never covers): the fact is true when the destination is the origin and, for
 clone, its source also belongs to the origin. Prompt, templates, host changes and links pass false. Direct-Allow actions
-never bypass their card.
+never bypass their card. This includes a Restart or named create (spawn included) that can resume an active or unknown
+goal, even when both command permissions are on (R-Q6W9B).
 
 enforced_by: test:crates/farhelm-helm/src/approvals.rs::own_session_permission_requires_both_scope_and_grant,
 test:crates/farhelm-helm/src/agent_requests.rs::own_host_permission_covers_each_resolved_session_verb,
 test:crates/farhelm-helm/src/agent_requests.rs::own_host_permission_keeps_template_and_host_changes_carded,
-test:crates/farhelm-helm/src/agent_requests.rs::own_host_permission_cannot_approve_an_agent_supplied_wrapper
+test:crates/farhelm-helm/src/agent_requests.rs::own_host_permission_cannot_approve_an_agent_supplied_wrapper,
+test:crates/farhelm-helm/src/approvals.rs::goal_cards_cannot_be_waived_by_either_command_permission
 
 ### R-P5Y0N: Cards carry own-host eligibility
 
-An older UI ignores the field.
+An older UI ignores the field. On a goal card the helm sets it to false even for a same-host request. Refuse either
+Always allow answer without taking the card. Only Allow approves this one resume.
 
 enforced_by: test:crates/farhelm-proto/src/approvals.rs::own_host_card_metadata_is_optional_and_compatible,
-test:crates/farhelm-helm/src/approvals.rs::own_host_answers_leave_ineligible_cards_pending
+test:crates/farhelm-helm/src/approvals.rs::own_host_answers_leave_ineligible_cards_pending,
+test:crates/farhelm-helm/src/approvals.rs::goal_cards_cannot_be_waived_by_either_command_permission
 
 ### R-9FSRY: Answering with the own-host grant
 
@@ -343,6 +347,11 @@ any card, since there would be nothing to show or to hold it to. The copy travel
 (protocol 41). The supervisor compares under the session's lifecycle claim, which every Restart with also takes, so a
 Restart with from the GUI while the card waited cannot make the approval resume a launch the card did not show. The helm
 also refuses up front when its cache already shows the change, which only gives a clearer message.
+
+For Codex (Farhelm) the supervisor must match the stored launch to the authorized one before starting the inspection.
+Even if the launch stays the same, the thread or its goal can change during the wait. Keep the original inspection for
+the supervisor's check (R-C5P91), including when an inactive goal and a standing permission let Restart proceed without
+a card.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::a_restart_whose_launch_cannot_be_read_is_refused_without_a_card,

@@ -70,7 +70,9 @@ fn lifecycle(fake: &mut FakeHelm) -> Vec<(u64, String, Value)> {
     {
         let lifecycle = method == Method::Delete
             || (method == Method::Post
-                && (path.ends_with("/restart") || path.ends_with("/replace")));
+                && (path.ends_with("/restart")
+                    || path.ends_with("/replace")
+                    || path == "/api/inspect-resume-goal"));
         if lifecycle {
             found.push((id, path, body.unwrap_or_default()));
         } else {
@@ -666,7 +668,110 @@ fn a_restart_mark_lasts_until_terminal_presence_changes(cx: &mut TestAppContext)
     assert_eq!(streams(&main), [FakePhase::Closed]);
 }
 
-/// R-W0R12: "Nothing respawns unattended", and the card's Restart is the user's intentional restart; nothing runs, so
+/// The public launch choice is still unavailable. Drive the shared handler directly on an interrupted row.
+/// Keep Skip enabled so only the independent goal question can require an answer.
+fn interrupted_codex(cx: &mut TestAppContext) -> (MainWindow<'_>, SessionRow) {
+    let fixture = interrupted("a").agent_kind("codex-direct").launch(json!({
+        "kind": "agent",
+        "selection": {"harness": "codex-direct", "permissions": "guarded"},
+        "start": ["codex", "--no-daemon", "app-server", "--listen", "stdio://"],
+        "resume": null
+    }));
+    let row: SessionRow = serde_json::from_value(fixture.entry().value).unwrap();
+    let mut main = open_main(cx, snapshot(&[(fixture, 0)], true));
+    lifecycle(&mut main.helm);
+    assert_eq!(
+        listed_status(main.cx, "a"),
+        Some(SessionStatus::Interrupted)
+    );
+    (main, row)
+}
+
+/// Require exactly the preview of the intended restart, with neither spending nor stop consent.
+fn preview_restart(main: &mut MainWindow, row: &SessionRow) -> u64 {
+    main.cx.update(|window, cx| {
+        crate::session_list::restart::resume(
+            "a",
+            row,
+            crate::session_list::restart::Origin::InterruptedCard,
+            window,
+            cx,
+        )
+    });
+    test_support::settle(main.cx);
+    let [(id, path, body)] = &lifecycle(&mut main.helm)[..] else {
+        panic!("expected just an inspection")
+    };
+    assert_eq!(path, "/api/inspect-resume-goal");
+    assert_eq!(
+        body,
+        &json!({"kind": "restart", "session_id": "a", "request": restart("a").1})
+    );
+    *id
+}
+
+/// Use the supervisor's typed binding so the assertion checks every field that must survive the round trip.
+fn inspected(row: &SessionRow, goal: farhelm_proto::ResumeGoal) -> Value {
+    json!(farhelm_proto::ResumeGoalInspection {
+        host: row.host,
+        identity: row.host_identity.clone(),
+        incarnation: 1,
+        entry_uuid: "entry".into(),
+        inspection: farhelm_proto::ResumeGoalConsent {
+            thread_id: "thread".into(),
+            goal,
+            launch: row.info.launch.clone(),
+            expected_launch: Some(row.info.launch.clone())
+        }
+    })
+}
+
+/// An unreadable reply cannot grant permission. An inactive goal needs no question, but its observation
+/// must still be echoed so the supervisor can detect a goal that became active in the meantime.
+#[gpui::test]
+fn only_a_verified_inactive_goal_resumes_immediately(cx: &mut TestAppContext) {
+    let (mut main, row) = interrupted_codex(cx);
+    let id = preview_restart(&mut main, &row);
+    main.helm.reply(id, 200, Some(json!({})));
+    test_support::settle(main.cx);
+    assert!(sent(&mut main.helm).is_empty());
+    assert!(!drawn(main.cx, "prompt-confirm"));
+    let id = preview_restart(&mut main, &row);
+    let answer = inspected(&row, farhelm_proto::ResumeGoal::Inactive);
+    main.helm.reply(id, 200, Some(answer.clone()));
+    test_support::settle(main.cx);
+    let mut expected = restart("a");
+    expected.1["goal_consent"] = answer;
+    assert_eq!(sent(&mut main.helm), [expected]);
+    assert!(!drawn(main.cx, "prompt-confirm"));
+}
+
+/// The recovery card never grants stop permission. Even with Skip enabled, resuming a goal needs an explicit
+/// answer, and Cancel must lose the inspection.
+#[gpui::test]
+fn an_interrupted_goal_waits_for_consent_and_never_gets_stop_permission(cx: &mut TestAppContext) {
+    use farhelm_proto::ResumeGoal;
+    let (mut main, row) = interrupted_codex(cx);
+    for (goal, action) in [
+        (ResumeGoal::Active([3; 32]), "prompt-cancel"),
+        (ResumeGoal::Unknown, "prompt-confirm"),
+    ] {
+        let id = preview_restart(&mut main, &row);
+        let answer = inspected(&row, goal);
+        main.helm.reply(id, 200, Some(answer.clone()));
+        test_support::settle(main.cx);
+        assert_eq!(focused_id(main.cx).as_deref(), Some("prompt-cancel"));
+        assert!(painted(&frame(main.cx)).join(" ").contains("spend money"));
+        assert!(sent(&mut main.helm).is_empty());
+        test_support::click(main.cx, action);
+        let mut expected = restart("a");
+        expected.1["goal_consent"] = answer;
+        let expected = (action == "prompt-confirm").then_some(expected);
+        assert_eq!(sent(&mut main.helm), expected.as_slice());
+    }
+}
+
+/// R-W0R12: "Nothing respawns unattended", and the card's Restart is the user's intentional restart. With no goal risk
 /// it asks nothing (`terminal-restart.spec.ts`, "restart from the interrupted surface sends the resume request exactly
 /// once"). Its wait and its refusal move into the card ("the sidebar, session header and interrupted-session card
 /// share a spinner, the host and elapsed seconds"), so the header must not draw a second copy. Specified: a click on

@@ -118,9 +118,10 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
   choices trigger it.
 - R-T0FGA: Switching to or from a shell makes no escalation comparison; a template batch compares only the agents it
   starts and ends on (R-4XYRN).
-- R-AVXBQ: Restart with identifies directly integrated agent launches by stream kind and words its required conversation
-  field neutrally across all capture states, pointing to continuation-error IDs without claiming a resume command or
-  capture (detail).
+- R-AVXBQ: Restart with identifies directly integrated agents by stream kind. The offer decides whether an ID is
+  required. When it is, explain that Farhelm can't resume automatically and a failed restart may show the ID it tried.
+  For Codex (Farhelm), even when the field is optional, require a saved root on this host in this folder and tell the
+  user to stop any other session using it first.
 
 ## Rules
 
@@ -438,10 +439,13 @@ which its current run cannot continue. The failed Restart's error names the conv
 differ from the one the session kept (the supervisor's `direct_agent` R-A6JEC).
 
 The conversation entered needs a launch whose agent can continue it. While the current run can continue no conversation,
-the supervisor refuses a Restart with the same launch, named or not (R-A6JEC, `service/core` R-8J5JV). The field's
-explanation is chosen by stream kind in `crates/gui/farhelm-gui/src/launcher/view/more_options.rs`. For a directly
-integrated agent it must hold in every state. Farhelm has no conversation it can resume, and the user can look in a
-continuation error for the ID that attempt used.
+the supervisor refuses a Restart with the same launch, named or not (R-A6JEC, `service/core` R-8J5JV). The explanation
+in `crates/gui/farhelm-gui/src/launcher/view/more_options.rs` must hold in every capture state. When an ID is required,
+say that Farhelm can't resume automatically and that a continuation error may name the ID that attempt used.
+
+For Codex (Farhelm), explain the restriction beside the field even when it is optional. The ID must name a root
+conversation Farhelm saved for this agent on this host in this folder. Tell the user to stop any other session using it
+first. An ID in a failure message alone doesn't establish that Farhelm saved the conversation.
 
 What the editor offers such a launch is the launcher's ordinary per-harness answer (R-V600X), so a Restart with cannot
 send a choice the launcher would refuse; Antigravity (Farhelm) has no Custom permission.
@@ -451,4 +455,5 @@ test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_offers_the_launchers_own_choices,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_names_why_it_is_not_offered,
-test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::restart_with_is_offered_for_a_directly_integrated_launch
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::restart_with_is_offered_for_a_directly_integrated_launch,
+review

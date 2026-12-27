@@ -63,7 +63,8 @@
 //!   (`session_list::menu::launch_wait`). A pending Stop shows its spinner and "Stopping…" on the Stop button, and a
 //!   pending Delete shows its progress in place of the actions until it settles (they come back with a refusal).
 //!   While a question an action asked is open, its button reads as pressed and a click on it does nothing; a press
-//!   anywhere else closes the question unanswered.
+//!   anywhere else closes the question unanswered. The spending question after a goal inspection opens as a
+//!   separate dialog. It can also come from the recovery card and starts on Cancel.
 //! - **The open session by key.** Each action reads the session's row from the store by key, and the helm keeps the
 //!   open session there even while a filter or the list's cap leaves it out of the list (`session_list::filters`,
 //!   "The query names the open session"), so the actions work on a session the list does not show exactly as on a
@@ -823,7 +824,7 @@ impl SessionPane {
                 }
             }
             Action::Restart => {
-                if let Some(ask) = restart::begin(key, row, skipped, cx) {
+                if let Some(ask) = restart::begin(key, row, skipped, window, cx) {
                     self.ask(asking, ask, restart::confirm, window, cx);
                 }
             }

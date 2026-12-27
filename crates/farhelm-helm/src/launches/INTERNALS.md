@@ -99,7 +99,7 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 
 - R-5JQT6: The helm validates a named selector with the same per-agent check as the supervisor (an ID, or a session file
   with its longer limit, R-Q5V18) and fills the ordinary resume templates through `fill_slots`, without parsing captured
-  locator provenance; a direct launch keeps its start argv.
+  locator provenance. A direct launch keeps its start argv. The supervisor checks Codex (Farhelm) capture.
 - R-DV4XK: Muse named starts use its ordinary `resume <uuid>` template; a Muse fallback suffix remains only for older
   stored launches with no resume command.
 - R-96WEK: OpenCode gets a one-time `--session` named-start suffix in the helm only. Its ordinary resume stays absent.
@@ -475,7 +475,9 @@ test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_w
 The named `conversation` is checked with `validate_launch_conversation`, which the supervisor applies too, and the helm
 fills the existing ordinary resume templates through `fill_slots` (in `crates/farhelm-proto/src/session_launch.rs`). A
 directly integrated launch has no template to fill: its named start keeps the start argv, and the supervisor opens the
-conversation over the protocol.
+conversation over the protocol. For Codex (Farhelm), passing the selector check says nothing about whether this host
+captured the root. Only the target supervisor can check that against its durable records, both at goal inspection
+(R-C5P91) and at resume.
 
 enforced_by: test:crates/farhelm-proto/src/session_launch.rs::a_named_selector_fills_whole_conversation_slots_only,
 test:crates/farhelm-helm/src/launches.rs::named_start_refuses_flag_and_placeholder_inputs,

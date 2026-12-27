@@ -13855,6 +13855,16 @@ async fn an_identity_less_hosts_sessions_serve_while_connected_and_vanish_after(
         "an identity-less host must write no cache at all"
     );
 
+    // Restart cannot infer that goal and endpoint checks are unnecessary
+    // from the empty cache. It must see the live row's actual launch.
+    let key = store::SessionKey {
+        host,
+        session_id: "unbound-1".into(),
+    };
+    let (claim, _, source) = super::restart_source(&harness.state, &key).await.unwrap();
+    assert!(claim.identity.is_none());
+    assert_eq!(source, Some(rest_harness::session("unbound-1", 100).launch));
+
     let (status, body) = post_text(
         &harness,
         &harness.session_uri(host, "/api/sessions/unbound-1/stop"),
@@ -18188,13 +18198,16 @@ async fn retired_container_http_mutations_dispatch_nothing() {
 /// a serialized client body decode differently (or not at all) here, instead
 /// of a launcher silently losing a choice in the running app.
 mod client_bodies {
-    use super::super::{CreateReq, ReplaceReq, RestartReq};
+    use super::super::{
+        CreateReq, InspectResumeGoalReq, ReplaceReq, RestartReq, check_goal_consent,
+    };
     use farhelm_proto::session_requests::{
         CreateSessionBody, ReplaceSessionBody, RestartSessionBody,
     };
     use farhelm_proto::{
         AcceptedGithubPreview, CheckoutPreviewBinding, CommandLaunch, GithubCheckoutRequest,
-        LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection,
+        InspectResumeGoalBody, LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection,
+        ResumeGoal, ResumeGoalConsent, ResumeGoalInspection, SessionLaunch,
     };
 
     /// An agent launch with every choice the launcher can set, so a field the
@@ -18224,6 +18237,166 @@ mod client_bodies {
         }
     }
 
+    /// Build a stored launch directly. Checking an existing inspection
+    /// must work independently of what the launcher currently offers.
+    fn inspection() -> ResumeGoalInspection {
+        let launch = SessionLaunch::Agent {
+            selection: LaunchSelection {
+                harness: LaunchHarness::CodexDirect,
+                permissions: Some(LaunchPermission::Guarded),
+                permission_flags: None,
+                wrapper_prefix: None,
+                ..selection()
+            },
+            start: ["codex", "--no-daemon", "app-server", "--listen", "stdio://"]
+                .map(String::from)
+                .to_vec(),
+            resume: None,
+            custom_reporting: None,
+        };
+        ResumeGoalInspection {
+            host: 7,
+            incarnation: 42,
+            entry_uuid: "entry".into(),
+            identity: Some("install-1".into()),
+            inspection: ResumeGoalConsent {
+                thread_id: "0123-abcd".into(),
+                goal: ResumeGoal::Active([13; 32]),
+                launch,
+                expected_launch: None,
+            },
+        }
+    }
+
+    /// A goal answer authorizes one destination and launch. Even another
+    /// entry with the same installation and conversation needs its own answer.
+    #[test]
+    fn a_goal_answer_cannot_follow_a_retarget_or_an_edit() {
+        let answer = inspection();
+        let claim = crate::manager::SessionClaim {
+            host: answer.host,
+            is_session_owned: false,
+            entry_uuid: answer.entry_uuid.clone(),
+            incarnation: answer.incarnation,
+            identity: answer.identity.clone(),
+        };
+        let launch = &answer.inspection.launch;
+        let target = farhelm_proto::NamedConversationStart {
+            conversation: answer.inspection.thread_id.clone(),
+            argv: launch.start_argv().unwrap(),
+        };
+        let check =
+            |answer| check_goal_consent(&claim, answer, None, Some(launch), Some(&target), false);
+        assert_eq!(
+            check(Some(answer.clone())).unwrap().as_ref(),
+            Some(&answer.inspection)
+        );
+        assert!(check(None).is_err());
+        assert!(
+            check_goal_consent(&claim, None, None, Some(launch), None, false)
+                .unwrap()
+                .is_none()
+        );
+        for change in [
+            (|a: &mut ResumeGoalInspection| a.host += 1) as fn(&mut ResumeGoalInspection),
+            |a| a.incarnation += 1,
+            |a| a.entry_uuid.push('2'),
+            |a| a.identity = None,
+            |a| a.inspection.thread_id.push('2'),
+            |a| a.inspection.launch = SessionLaunch::plain_command("other"),
+            |a| a.inspection.expected_launch = Some(a.inspection.launch.clone()),
+        ] {
+            let mut changed = answer.clone();
+            change(&mut changed);
+            assert!(check(Some(changed)).is_err());
+        }
+        let mut restart = answer.clone();
+        restart.inspection.expected_launch = Some(launch.clone());
+        assert_eq!(
+            check_goal_consent(
+                &claim,
+                Some(restart.clone()),
+                Some(launch),
+                None,
+                None,
+                true
+            )
+            .unwrap(),
+            Some(restart.inspection.clone()),
+        );
+        let other = SessionLaunch::plain_command("other");
+        assert!(check_goal_consent(&claim, Some(restart), Some(&other), None, None, true).is_err());
+    }
+
+    /// Exercise the actual read RPC. The batch may submit an inactive
+    /// observation for rechecking, but neither uncertainty nor an active
+    /// goal allows a restart without an individual decision.
+    #[farhelm_testtrace::test]
+    async fn a_bulk_restart_needs_a_positive_inactive_reading() {
+        use farhelm_proto::ControlMsg;
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (read, write) = tokio::io::split(client);
+        let (client, mut peer) = tokio::join!(
+            crate::SupervisorClient::start(read, write),
+            crate::rest_harness::FakeSupervisor::accept(peer),
+        );
+        let client = client.unwrap();
+        let claim = crate::manager::SessionClaim {
+            host: 2,
+            is_session_owned: false,
+            entry_uuid: "second".into(),
+            incarnation: 81,
+            identity: Some("second-install".into()),
+        };
+        for goal in [
+            ResumeGoal::Active([1; 32]),
+            ResumeGoal::Unknown,
+            ResumeGoal::Inactive,
+        ] {
+            let mut observed = inspection().inspection;
+            observed.expected_launch = Some(observed.launch.clone());
+            let requires_consent = !matches!(goal, ResumeGoal::Inactive);
+            observed.goal = goal;
+            let (result, ()) = tokio::join!(
+                super::super::inspect_bulk_restart(&claim, &client, "session"),
+                async {
+                    let ControlMsg::InspectResumeGoal {
+                        req_id,
+                        session_id: Some(id),
+                        cwd: None,
+                        named_start: None,
+                        with: None,
+                        use_authorized_launch: false,
+                    } = peer.recv().await
+                    else {
+                        panic!("expected a read of the session's own conversation")
+                    };
+                    assert_eq!(id, "session");
+                    peer.send(&ControlMsg::ResumeGoalInspected {
+                        req_id,
+                        inspection: observed.clone(),
+                    })
+                    .await;
+                }
+            );
+            if requires_consent {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("Use Restart on this session alone")
+                );
+            } else {
+                let answer = result.unwrap();
+                assert_eq!(answer.host, claim.host);
+                assert_eq!(answer.entry_uuid, claim.entry_uuid);
+                assert_eq!(answer.incarnation, claim.incarnation);
+                assert_eq!(answer.identity, claim.identity);
+                assert_eq!(answer.inspection, observed);
+            }
+        }
+    }
+
     /// A create with every field set to a value other than its default, so a
     /// field dropped on either side shows up as a lost value. Not a launch the
     /// helm would accept as a whole (a command launch refuses a prompt and a
@@ -18233,6 +18406,7 @@ mod client_bodies {
         command: Option<CommandLaunch>,
     ) -> CreateSessionBody {
         CreateSessionBody {
+            goal_consent: Some(Box::new(inspection())),
             host: Some(7),
             expected_incarnation: Some(42),
             cwd: "/checkouts/repo-2".into(),
@@ -18272,6 +18446,7 @@ mod client_bodies {
     /// compile until it is checked here.
     fn assert_create_decodes(body: &CreateSessionBody, req: &CreateReq) {
         let CreateSessionBody {
+            goal_consent,
             host,
             expected_incarnation,
             cwd,
@@ -18283,6 +18458,7 @@ mod client_bodies {
             confirm_yolo,
             github_checkout,
         } = body;
+        assert_eq!(req.goal_consent.as_ref(), goal_consent.as_deref());
         assert_eq!(&req.host, host);
         assert_eq!(&req.expected_incarnation, expected_incarnation);
         assert_eq!(&req.cwd, cwd);
@@ -18303,7 +18479,8 @@ mod client_bodies {
     }
 
     /// `POST /api/sessions`: an agent launch's body and a command launch's
-    /// body each decode into `CreateReq` with every value intact.
+    /// body each decode into `CreateReq` with every value intact. Goal
+    /// inspection must read the same choices as the create itself.
     #[test]
     fn a_create_body_decodes_into_the_helms_create_request() {
         for body in [
@@ -18312,6 +18489,12 @@ mod client_bodies {
         ] {
             let req: CreateReq = decode(&body);
             assert_create_decodes(&body, &req);
+            let InspectResumeGoalReq::Create { request } =
+                decode(&InspectResumeGoalBody::Create { request: &body })
+            else {
+                panic!("a create must inspect its own request")
+            };
+            assert_create_decodes(&body, &request);
         }
     }
 
@@ -18387,10 +18570,12 @@ mod client_bodies {
 
     /// `POST /api/sessions/{id}/restart`: Restart with an agent launch's
     /// choices, and with a command launch's edits, decode into `RestartReq`.
+    /// The inspection must keep the session reference beside those edits.
     #[test]
     fn a_restart_body_decodes_into_the_helms_restart_request() {
         for (with, with_command) in [(Some(selection()), None), (None, Some(command()))] {
             let body = RestartSessionBody {
+                goal_consent: Some(Box::new(inspection())),
                 bulk: false,
                 expected_incarnation: Some(14),
                 conversation: Some("0123-abcd".into()),
@@ -18400,8 +18585,23 @@ mod client_bodies {
                 confirm_yolo: true,
             };
             let req: RestartReq = decode(&body);
+            let InspectResumeGoalReq::Restart {
+                session_id,
+                request,
+            } = decode(&InspectResumeGoalBody::Restart {
+                session_id: "entry/session",
+                request: &body,
+            })
+            else {
+                panic!("a restart must inspect the session it targets")
+            };
+            assert_eq!(session_id, "entry/session");
+            assert_eq!(request.conversation, req.conversation);
+            assert_eq!(request.with, req.with);
+            assert_eq!(request.with_command, req.with_command);
             // Without `..`, so a new client field must be checked here.
             let RestartSessionBody {
+                goal_consent,
                 bulk,
                 expected_incarnation,
                 conversation,
@@ -18410,6 +18610,7 @@ mod client_bodies {
                 with_command,
                 confirm_yolo,
             } = body;
+            assert_eq!(req.goal_consent.as_ref(), goal_consent.as_deref());
             assert_eq!(req.bulk, bulk);
             assert_eq!(req.expected_incarnation, expected_incarnation);
             assert_eq!(req.conversation, conversation);
@@ -18426,6 +18627,7 @@ mod client_bodies {
     fn a_plain_restart_body_decodes_with_only_its_consent() {
         for (stop_if_running, bulk) in [(false, false), (true, false), (false, true)] {
             let body = RestartSessionBody {
+                goal_consent: None,
                 bulk,
                 expected_incarnation: None,
                 conversation: None,

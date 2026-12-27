@@ -4021,8 +4021,11 @@ impl Supervisor {
     /// nothing: the new run stays published as launching, the old host is
     /// still ended, and the Restart replies with that error (R-0GZCQ), as a
     /// terminal Restart does.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn restart_direct_session(
         &self,
+        bulk: bool,
+        goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
         entry: &Arc<SessionEntry>,
         snapshot: &super::SessionSnapshot,
         stop_if_running: bool,
@@ -4076,14 +4079,14 @@ impl Supervisor {
             )
             .into());
         };
-        let running = direct_restart_may_stop(
+        let was_running = direct_restart_may_stop(
             old_status
                 .as_ref()
                 .zip(old.as_ref().map(DirectAgentHandle::socket)),
         )?;
         if let Some(status) = &old_status {
             super::refuse_unconsented_stop_reading(
-                running,
+                was_running,
                 stop_if_running,
                 &status.session_status(),
                 status.has_background_work(),
@@ -4244,6 +4247,19 @@ impl Supervisor {
             return Err(refusal.into());
         }
 
+        // Inspect while the old agent can still be left running. Keep the
+        // claim across the stop and publication of the new runtime.
+        let resume = super::resume_goal::Resume {
+            replacing: Some((&id, &entry.info.launch)),
+            named: named_given,
+            launch,
+            thread_id: &conversation,
+            cwd: &launch_cwd,
+            bulk,
+            consent: goal_consent.as_ref(),
+        };
+        let resume_claim = self.claim_resume(&resume).await?;
+
         // The last check before anything stops (R-2AHS7, R-BB0YW): the
         // decision-time one above came before the directory, store and
         // settle awaits, which can take seconds while the agent's input is
@@ -4329,6 +4345,10 @@ impl Supervisor {
                 ));
             }
         };
+        // A restored session may have no runtime but still have a live
+        // child in a recovered host. Remember that before teardown drains
+        // the hosts. Its goal can change until the sweep stops it.
+        let could_change_goal = was_running || running.is_some() || !earlier.roots.is_empty();
         // Until a generation is claimed, a failure leaves the previous run as
         // it was, so its host is read again (`reopen_previous_runtime`).
         //
@@ -4373,6 +4393,16 @@ impl Supervisor {
                 return Err(refusal.into());
             }
         };
+        // The old agent could change the goal right up to its exit. Refuse
+        // to start a replacement on consent for the previous goal.
+        if could_change_goal
+            && resume_claim.is_some()
+            && let Err(error) = self.verify_resume(&resume).await
+        {
+            self.reopen_previous_runtime(entry, None).await;
+            return Err(error
+                .context("The previous run ended, but Farhelm could not resume the conversation"));
+        }
         // A carried host of a launch later than the row's exists only after an
         // older database was put back and the start could not read it
         // (`RunCells::later_launch_unread`). Its record stays until the new

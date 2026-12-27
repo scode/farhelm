@@ -652,9 +652,17 @@ impl Roster {
         }
     }
 
+    /// A new root must not inherit the identity of a worker still in the
+    /// roster, even if the opening reply claims it has no parent. The
+    /// worker can outlive the clear and keep sending updates on this stream.
+    pub(super) fn linked(&self, thread: &str) -> bool {
+        self.children
+            .iter()
+            .any(|c| c.thread == thread && c.parent.is_some())
+    }
+
     /// Retire the old conversation's decision origins and rows at clear commit. Keep observing
     /// work it left running until an explicit terminal event or the end of this process.
-    #[cfg(test)]
     pub(super) fn clear(&mut self) -> Vec<String> {
         self.children.retain(|c| {
             c.parent.is_some()

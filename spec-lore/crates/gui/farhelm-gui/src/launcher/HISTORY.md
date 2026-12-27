@@ -18,6 +18,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-27 (R-AVXBQ) The generic advice to look for an ID in a continuation error could suggest that any such ID would
+  work. The `direct-agent-codex` plan restricted Codex (Farhelm) to roots Farhelm captured on the same host in the same
+  folder. The field explains this even when the user can leave it empty.
+
 - 2026-12-08 (R-NGHY8, R-SK9D8): decided that a loading checkout preview refuses the hook-setup answer while the YOLO
   answer waits for it, settling the open question between the hook-setup reading of I0131.2 and the YOLO reading I0131.1
   suggested; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product

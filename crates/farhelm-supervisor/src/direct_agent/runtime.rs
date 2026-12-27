@@ -114,6 +114,11 @@
 //! An adoption of that checkpoint repeats the withdrawal in case the
 //! supervisor stopped between the two writes. Confirmation waits for its
 //! own checkpoint, so a reconnect can't roll it back after capture.
+//! A candidate still awaiting validation is just a pending clear.
+//! Restart reads the old root then, and settles a copy of its queue
+//! as undelivered. When the driver accepts the candidate it can
+//! release that queue and retire the old subscription in one step.
+//! Neither write can go out before the opening is published.
 //!
 //! ## Publishing a removal from the queue (R-650Q4)
 //!
@@ -154,7 +159,8 @@
 //! Once the unwritten messages are down to half the room a step leaves
 //! under each bound ([`Core::deferral_can_end`], so a busy agent does not
 //! cost a reconnect per message), the task stores a
-//! checkpoint at the deferred offset and reads the stream again from there
+//! checkpoint at the deferred offset or the start of a partial private
+//! reply ([`Core::checkpoint_offset`]) and reads the stream again from there
 //! on a new connection, keeping this core (`resume_deferred_output`): the
 //! host replays everything after a checkpoint's offset to a reader that
 //! starts there, the repeated exit and stream closings included, and a
@@ -752,8 +758,8 @@ pub(crate) struct Core {
     /// the agent's output"): the host's output, gap, exit and stream-closed
     /// records are ignored until [`Self::resume_output`], and viewers'
     /// input is refused. Not checkpointed: a core rebuilt from a checkpoint
-    /// taken meanwhile stands at the same offset, and defers again on the
-    /// same line if it still has no room.
+    /// taken meanwhile replays any unfinished private reply and defers
+    /// again on the same line if it still has no room.
     deferred: bool,
     /// Bytes through this offset were already in the journal at the last
     /// Read. A new connection supplies its own boundary, including when
@@ -1191,7 +1197,7 @@ impl Core {
     }
 
     /// Take the host's records again: the task reads the stream anew from
-    /// [`Self::offset`], so the deferred records come again, in order.
+    /// [`Self::checkpoint_offset`], ignoring any prefix still in memory.
     pub(crate) fn resume_output(&mut self) {
         self.deferred = false;
     }
@@ -5013,6 +5019,21 @@ impl DirectAgentHandle {
                 .map_or(state.continues_none, Core::continues_no_conversation)
     }
 
+    /// A resume owns its target even before the server answers. After a
+    /// clear, the reported thread supersedes that original launch plan.
+    /// An unread live host cannot establish that the thread is free.
+    pub(crate) fn may_own_thread(&self, thread_id: &str) -> bool {
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        state.core.as_ref().is_none_or(|core| {
+            core.driver
+                .view()
+                .conversation
+                .as_deref()
+                .or(core.plan.conversation.as_deref())
+                == Some(thread_id)
+        })
+    }
+
     /// The run's status, conversation and Restart flag, read together: bulk
     /// Replace deletes the session on them (R-M429Y), and separate reads
     /// could miss a conversation the agent named just before it exited.
@@ -6545,6 +6566,12 @@ fn take_input(shared: &Shared, next: u64) -> Result<Option<(u64, Vec<u8>)>, Ende
     let Some(core) = &mut state.core else {
         return Ok(None);
     };
+    // The host may already have recorded the unsubscribe and first
+    // prompt when the supervisor dies. An adopter must finish the
+    // capture withdrawal before either write can reach the agent.
+    if core.withdraw_capture {
+        return Ok(None);
+    }
     let Some((start, intent)) = core
         .intents
         .iter_mut()
@@ -6647,6 +6674,38 @@ async fn withdraw_capture(shared: &Shared) -> Result<(), Ended> {
     Ok(())
 }
 
+/// A checkpoint reply can arrive after the next opening. Only the
+/// checkpoint holding the switch authorizes withdrawal of its old
+/// capture. If the database write fails, leave the publication barrier
+/// in place. Adoption will retry it from the host's checkpoint.
+async fn accept_checkpoint(
+    shared: &Shared,
+    mark: u64,
+    saved: Option<DirectAgentOutput>,
+) -> Result<(), Ended> {
+    // Output fed during the request can open a later root.
+    // Only release the switch covered by this acknowledgement.
+    if with_core(shared, |core| {
+        core.unsaved_opening.is_some_and(|seq| seq < mark)
+    }) == Some(true)
+        && !is_closed(shared)
+        && let Err(ended) = withdraw_capture(shared).await
+        && !is_closed(shared)
+    {
+        return Err(ended);
+    }
+    // Close can also win while withdrawal waits for the capture
+    // lock. No viewer can attach then. Adoption owes the withdrawal,
+    // but this host already saved the input and needs no retry.
+    with_core(shared, |core| core.checkpoint_accepted(mark, saved));
+    shared
+        .state
+        .lock()
+        .expect("direct agent state lock")
+        .checkpoint_stored = true;
+    Ok(())
+}
+
 /// Checkpoint the core as it is now, encoding on the blocking pool, and wait
 /// for the host to accept it. Return the journal position for reconnect
 /// and the processed position for checkpoint cadence. They differ while
@@ -6684,26 +6743,7 @@ async fn publish_checkpoint(
     match reply {
         Ok(CheckpointReply::Accepted { seq, .. }) => {
             *last_seq = seq;
-            // Output fed during the request can open a later root.
-            // Only release the switch covered by this acknowledgement.
-            if with_core(shared, |core| {
-                core.unsaved_opening.is_some_and(|seq| seq < mark)
-            }) == Some(true)
-                && !is_closed(shared)
-                && let Err(ended) = withdraw_capture(shared).await
-                && !is_closed(shared)
-            {
-                return Err(ended);
-            }
-            // Close can also win while withdrawal waits for the capture
-            // lock. No viewer can attach then. Adoption owes the withdrawal,
-            // but this host already saved the input and needs no retry.
-            with_core(shared, |core| core.checkpoint_accepted(mark, saved));
-            shared
-                .state
-                .lock()
-                .expect("direct agent state lock")
-                .checkpoint_stored = true;
+            accept_checkpoint(shared, mark, saved).await?;
             Ok((offset, processed))
         }
         Ok(CheckpointReply::Rejected { reason, .. }) => Err(Ended::Lost(format!(
@@ -6726,13 +6766,14 @@ async fn publish_checkpoint(
 }
 
 /// Read the agent's deferred output again (module docs, "Deferring the
-/// agent's output"), keeping the core. Returns the offset of the checkpoint
-/// it stored, where the new stream starts.
+/// agent's output"), keeping the core. Returns the processed position for
+/// checkpoint cadence. The stream can start earlier to replay an unfinished
+/// private reply.
 ///
 /// The host serves one stream per connection and starts a stream at a
 /// checkpoint's offset with that checkpoint, the gap if output after it
 /// was trimmed, and the rest (agent host R-00SKY, R-7ZG3F). So this stores
-/// a checkpoint at the deferred offset, connects again (which takes the
+/// a checkpoint at [`Core::checkpoint_offset`], connects again (which takes the
 /// host over and ends the old connection), and reads from there; the
 /// stream's leading checkpoint record is the one just stored, which
 /// [`on_event`] passes over by its sequence number. Input the old

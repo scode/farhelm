@@ -169,6 +169,7 @@ pub mod ui_channel;
 pub use ui_channel::{DEFAULT_IDLE_AUTO_SUSPEND_MINUTES, IDLE_AUTO_SUSPEND_MINUTES_RANGE};
 // Shared GUI and helm request bodies, including grouped Stop and suspend.
 pub mod session_requests;
+pub use gui_api::{InspectResumeGoalBody, ResumeGoalInspection};
 pub use session_requests::{
     HostStopAndSuspendOutcome, HostStopAndSuspendRequest, HostStopResult, HostStopSessionResult,
     HostStopSessionTarget, HostSuspendOutcome,
@@ -2222,6 +2223,26 @@ pub struct PersistentHookPlace {
 }
 
 impl AgentKind {
+    /// Whether Farhelm checks for autonomous work before resuming.
+    /// Check this for a captured or named conversation, never for a fresh start.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub const fn requires_goal_inspection(self) -> bool {
+        match self {
+            Self::CodexDirect => true,
+            Self::Claude
+            | Self::Codex
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::Grok
+            | Self::Antigravity
+            | Self::AntigravityAcp
+            | Self::Muse
+            | Self::Custom
+            | Self::Generic => false,
+        }
+    }
+
     /// The helm needs to look up the destination's Codex endpoint only for agents that would refuse it.
     /// The supervisor also uses this when preparing the child's environment.
     #[warn(clippy::wildcard_enum_match_arm)]
@@ -4282,6 +4303,43 @@ pub struct HelmOwnerRefusal {
     pub last_connected_at: i64,
 }
 
+/// What the supervisor could establish about autonomous work on resume.
+/// Only the fingerprint of an active goal crosses the wire. A changed goal
+/// needs a new answer even if both readings say active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeGoal {
+    Inactive,
+    Active([u8; 32]),
+    /// A missing or inconclusive reading gives no assurance about spending.
+    Unknown,
+}
+
+impl ResumeGoal {
+    /// A failed inspection needs the same warning as an active goal. The two
+    /// readings stay distinct when checking what the user actually approved.
+    pub const fn requires_consent(&self) -> bool {
+        match self {
+            Self::Inactive => false,
+            Self::Active(_) | Self::Unknown => true,
+        }
+    }
+}
+
+/// The exact subject of the goal question. An inspection grants nothing.
+/// The owning helm binds the answer to the host and returns these values
+/// with the mutation for the supervisor to check again before it acts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeGoalConsent {
+    pub thread_id: String,
+    pub goal: ResumeGoal,
+    /// The launch that would resume the thread, including any edits.
+    pub launch: SessionLaunch,
+    /// The stored launch before edits on Restart. A create has none.
+    pub expected_launch: Option<SessionLaunch>,
+}
+
 /// Control-channel messages. `req_id` correlates a response to its request
 /// so one connection can carry concurrent requests; unsolicited events —
 /// `Detached`, as of version 6 `UploadAck` and `UploadAborted`, and as of
@@ -4506,6 +4564,9 @@ pub enum ControlMsg {
     /// the helm fingerprints by the request the agent sent instead
     /// (`request_fingerprint`).
     CreateSession {
+        /// Only for a named resume. Omission gives no consent to autonomous work.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal_consent: Option<ResumeGoalConsent>,
         /// Present only for Restart/Replace on marked sessions. Refuse before
         /// creating if the source can now resume or no longer qualifies for
         /// the same Replace. A deliberate single Replace can discard Resume.
@@ -4989,6 +5050,28 @@ pub enum ControlMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notice: Option<String>,
     },
+    /// Read metadata without resuming or stopping anything. For a create,
+    /// supply `cwd`, `named_start` and the proposed launch in `with`. For Restart,
+    /// supply the bare session ID instead of `cwd` and the same optional edits
+    /// and named start as on the eventual restart. For an agent's plain
+    /// Restart, `with` instead carries the exact launch the helm authorized.
+    InspectResumeGoal {
+        req_id: u64,
+        session_id: Option<String>,
+        cwd: Option<String>,
+        named_start: Option<NamedConversationStart>,
+        with: Option<SessionLaunch>,
+        /// The helm has authorized execution of `with` for this request.
+        /// Require it to match the stored launch on Restart. When false,
+        /// only the capture's launch may run, even if an edit was supplied.
+        use_authorized_launch: bool,
+    },
+    /// The observation for this request alone. It reserves neither the
+    /// conversation nor the session while the user decides.
+    ResumeGoalInspected {
+        req_id: u64,
+        inspection: ResumeGoalConsent,
+    },
     /// Relaunch a session's agent (PLAN_M3.md item 9) — the only relaunch
     /// mechanism R-8NVQA's lifecycle "restart" names; the resume offered
     /// when opening an interrupted session sends this same message, not a
@@ -5024,8 +5107,8 @@ pub enum ControlMsg {
     /// `Conflict` naming the reason, and the client is expected to refresh
     /// its `SessionInfo` and re-present the changed state rather than retry
     /// blindly. An eligible agent Restart with may instead explicitly name
-    /// its target. That target is validated as an argument, never as captured
-    /// identity. Old Grok cannot use this route to bypass compatibility checks.
+    /// its target. For Codex (Farhelm) even a named target must be a captured
+    /// root on this host. Old Grok cannot use this route to bypass compatibility checks.
     /// The request cannot ask for a fresh start or a fallback command.
     ///
     /// The handler stops a still-running agent when this request carries
@@ -5035,6 +5118,10 @@ pub enum ControlMsg {
     /// conversation, a working agent without consent, a vanished or
     /// repointed working directory — leaves the session untouched.
     RestartSession {
+        /// Independent of `stop_if_running`. A batch can never authorize
+        /// autonomous work, even if the request supplies this field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal_consent: Option<ResumeGoalConsent>,
         /// A queued Restart/Replace must still find the session ended or
         /// missing its terminal. A single Restart can also act on live rows.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -5047,7 +5134,8 @@ pub enum ControlMsg {
         extra_instructions: Option<String>,
         req_id: u64,
         /// Explicitly enter this conversation once, with Restart with only.
-        /// Captured-identity proof gates apply only when this is absent.
+        /// This bypasses the need for the session's own capture. Codex
+        /// (Farhelm) still requires a matching capture on the host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         named_start: Option<NamedConversationStart>,
         session_id: String,
@@ -5754,6 +5842,7 @@ impl ControlMsg {
             | ControlMsg::SessionDeleted { req_id, .. }
             | ControlMsg::SessionDeletedOrSealed { req_id, .. }
             | ControlMsg::SessionRestarted { req_id, .. }
+            | ControlMsg::ResumeGoalInspected { req_id, .. }
             | ControlMsg::PromptTarget { req_id, .. }
             | ControlMsg::SessionPrompted { req_id }
             | ControlMsg::SessionRenamed { req_id, .. }
@@ -5792,6 +5881,7 @@ impl ControlMsg {
             | ControlMsg::DeleteSession { .. }
             | ControlMsg::DeleteSessionOrSeal { .. }
             | ControlMsg::RestartSession { .. }
+            | ControlMsg::InspectResumeGoal { .. }
             | ControlMsg::PromptTargetInfo { .. }
             | ControlMsg::PromptSession { .. }
             | ControlMsg::RenameSession { .. }
@@ -5856,6 +5946,7 @@ impl ControlMsg {
             | ControlMsg::DeleteSession { req_id, .. }
             | ControlMsg::DeleteSessionOrSeal { req_id, .. }
             | ControlMsg::RestartSession { req_id, .. }
+            | ControlMsg::InspectResumeGoal { req_id, .. }
             | ControlMsg::PromptTargetInfo { req_id, .. }
             | ControlMsg::PromptSession { req_id, .. }
             | ControlMsg::RenameSession { req_id, .. }
@@ -5898,6 +5989,7 @@ impl ControlMsg {
             | ControlMsg::SessionDeleted { .. }
             | ControlMsg::SessionDeletedOrSealed { .. }
             | ControlMsg::SessionRestarted { .. }
+            | ControlMsg::ResumeGoalInspected { .. }
             | ControlMsg::PromptTarget { .. }
             | ControlMsg::SessionPrompted { .. }
             | ControlMsg::SessionRenamed { .. }
@@ -5990,6 +6082,8 @@ impl ControlMsg {
             ControlMsg::DeleteSessionOrSeal { .. } => "DeleteSessionOrSeal",
             ControlMsg::SessionDeletedOrSealed { .. } => "SessionDeletedOrSealed",
             ControlMsg::RestartSession { .. } => "RestartSession",
+            ControlMsg::InspectResumeGoal { .. } => "InspectResumeGoal",
+            ControlMsg::ResumeGoalInspected { .. } => "ResumeGoalInspected",
             ControlMsg::SessionRestarted { .. } => "SessionRestarted",
             ControlMsg::PromptTargetInfo { .. } => "PromptTargetInfo",
             ControlMsg::PromptTarget { .. } => "PromptTarget",
@@ -7382,6 +7476,7 @@ mod tests {
             setup_persistent_hooks: false,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             req_id: 30,
             cwd: "/checkouts/bar".to_string(),
             launch: Some(SessionLaunch::plain_command("claude")),
@@ -7405,6 +7500,7 @@ mod tests {
         let ControlMsg::CreateSession {
             prompt: None,
             named_start: None,
+            goal_consent: None,
             github_checkout,
             ..
         } = decoded
@@ -7427,6 +7523,7 @@ mod tests {
         let ControlMsg::CreateSession {
             prompt: None,
             named_start: None,
+            goal_consent: None,
             github_checkout,
             ..
         } = decoded
@@ -8469,6 +8566,7 @@ mod tests {
             setup_persistent_hooks: false,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             req_id: 1,
             cwd: "/work".to_string(),
             launch: Some(SessionLaunch::plain_command("agent")),
@@ -10593,6 +10691,7 @@ mod tests {
             setup_persistent_hooks: false,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             req_id: 1,
             inherit_agent: false,
             cwd: "/some/dir".to_string(),
@@ -10680,6 +10779,7 @@ mod tests {
             setup_persistent_hooks: false,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             req_id: 2,
             inherit_agent: false,
             cwd: "/some/dir".to_string(),
@@ -10741,6 +10841,7 @@ mod tests {
             setup_persistent_hooks: false,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             req_id: 4,
             cwd: "/some/dir".to_string(),
             launch: None,
@@ -10796,6 +10897,7 @@ mod tests {
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 3,
                 inherit_agent,
                 cwd: "/some/dir".to_string(),
@@ -10847,6 +10949,7 @@ mod tests {
             bulk_replace: None,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             launch,
             intent_key,
             inherit_agent,
@@ -10861,6 +10964,84 @@ mod tests {
         assert!(!inherit_agent && !confirm_yolo);
         assert_eq!(github_checkout, None);
         assert_eq!(launch, Some(SessionLaunch::plain_command("some-agent")));
+    }
+
+    /// A protocol resume has no resume command. The wire and approval tests
+    /// need the same kind of launch the user can actually resume.
+    pub(super) fn goal_launch() -> SessionLaunch {
+        SessionLaunch::Agent {
+            selection: serde_json::from_str(
+                r#"{"harness":"codex-direct","model":null,"effort":null,"permissions":"guarded"}"#,
+            )
+            .unwrap(),
+            start: ["codex", "--no-daemon", "app-server", "--listen", "stdio://"]
+                .map(String::from)
+                .into(),
+            resume: None,
+            custom_reporting: None,
+        }
+    }
+
+    /// An inspection is a read, not a restart. Route its answer only as a
+    /// reply and keep the whole observation on the subsequent mutation.
+    /// Losing even the fingerprint would let one active goal stand in for another.
+    #[farhelm_testtrace::test]
+    fn resume_goal_inspection_roundtrips() {
+        assert!(!LaunchHarness::Codex.requires_goal_inspection());
+        assert!(LaunchHarness::CodexDirect.requires_goal_inspection());
+        let request = ControlMsg::InspectResumeGoal {
+            req_id: 42,
+            session_id: Some("s1".into()),
+            cwd: None,
+            named_start: None,
+            with: Some(goal_launch()),
+            use_authorized_launch: true,
+        };
+        let roundtrip = |msg: &ControlMsg| {
+            let mut wire = Vec::new();
+            Frame::control(msg).encode(&mut wire).unwrap();
+            let (frame, used) = Frame::decode(&wire).unwrap().unwrap();
+            assert_eq!(used, wire.len());
+            assert_eq!(
+                &serde_json::from_slice::<ControlMsg>(&frame.body).unwrap(),
+                msg
+            );
+        };
+        roundtrip(&request);
+        assert_eq!(request.request_req_id(), Some(42));
+        assert_eq!(request.reply_req_id(), None);
+        for (goal, asks) in [
+            (ResumeGoal::Inactive, false),
+            (ResumeGoal::Active([17; 32]), true),
+            (ResumeGoal::Unknown, true),
+        ] {
+            assert_eq!(goal.requires_consent(), asks);
+            let inspection = ResumeGoalConsent {
+                thread_id: "thread".into(),
+                goal,
+                launch: goal_launch(),
+                expected_launch: Some(goal_launch()),
+            };
+            let reply = ControlMsg::ResumeGoalInspected {
+                req_id: 42,
+                inspection: inspection.clone(),
+            };
+            roundtrip(&reply);
+            assert_eq!(reply.request_req_id(), None);
+            assert_eq!(reply.reply_req_id(), Some(42));
+            roundtrip(&ControlMsg::RestartSession {
+                req_id: 43,
+                session_id: "s1".into(),
+                bulk: false,
+                extra_instructions: None,
+                setup_persistent_hooks: PersistentHookOptIns::default(),
+                named_start: None,
+                stop_if_running: false,
+                with: None,
+                expected_launch: None,
+                goal_consent: Some(inspection),
+            });
+        }
     }
 
     /// `RestartSession`/`SessionRestarted` round-tripped through the real
@@ -10884,6 +11065,7 @@ mod tests {
                 antigravity: false,
             },
             named_start: None,
+            goal_consent: None,
             req_id: 42,
             session_id: "s1".to_string(),
             stop_if_running: true,
@@ -11031,6 +11213,7 @@ mod tests {
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
             named_start: None,
+            goal_consent: None,
             req_id: 7,
             session_id: "s1".to_string(),
             stop_if_running: true,
@@ -11065,6 +11248,7 @@ mod tests {
         let decoded: ControlMsg = serde_json::from_value(old_shape).unwrap();
         let ControlMsg::RestartSession {
             named_start: None,
+            goal_consent: None,
             stop_if_running,
             ..
         } = decoded
@@ -11099,6 +11283,7 @@ mod tests {
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
             named_start: None,
+            goal_consent: None,
             req_id: 2,
             session_id: "s1".into(),
             stop_if_running: false,
@@ -11221,6 +11406,7 @@ mod tests {
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
                 named_start: None,
+                goal_consent: None,
                 req_id: 9,
                 session_id: "s1".to_string(),
                 stop_if_running: false,

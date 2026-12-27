@@ -45,7 +45,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-4R0NA: `--agent` accepts a registered custom agent's ID (except one a built-in type's word took over, R-8TTK1); a
   command launch may declare `--agent custom` without a registration.
 - R-HQ0R3: `agent create` and ordinary `spawn` take `--conversation <ID>` for a one-time named start; commands, managed
-  checkouts and inherited spawns refuse it.
+  checkouts and inherited spawns refuse it. Codex (Farhelm) requires a current root capture in this folder on the
+  destination host and a goal check, even when a template supplies the launch (R-93YG7, R-D5TWK).
 - R-1T5YZ: For a registered custom agent, the same `--resume <ID>` contract applies to a `--conversation` start and to
   Restart.
 
@@ -281,6 +282,9 @@ review
 ### R-HQ0R3: A named conversation start
 
 The start is with an agent that can resume a named conversation; R-C7SQB says the selector is never a captured identity.
+
+For Codex (Farhelm), the ID must already be captured on the destination host in this folder (R-93YG7). Apply the same
+goal check to both verbs, including when a template supplied the launch (R-D5TWK, R-PQBQ7).
 
 enforced_by: review
 

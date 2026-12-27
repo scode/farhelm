@@ -142,7 +142,8 @@ create is unwound, and how the next start converges after a crash are in this mo
   settles all of them, the current launch's included. A start that cannot be settled refuses the Restart with nothing
   stopped (how in detail).
 - R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle; an agent that
-  started working meanwhile refuses the Restart.
+  started working meanwhile refuses the Restart. For Codex (Farhelm), also recheck the target and goal before closing
+  input and again after stopping a live run (R-KA324).
 - R-817Q5: Beyond R-8Y3CF, an orderly supervisor stop during the seed encode refuses the Restart with the agent stopped;
   a seed missing for another reason starts the new terminal empty.
 - R-KTME5: Beyond R-8Y3CF, only a running runtime gives a terminal's seed: a terminal session whose host ended while the
@@ -552,6 +553,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_an_earlier_launch_record_this_build_cannot_read
 
 ### R-BB0YW: Consent is checked again after the settle
+
+For Codex (Farhelm), after settling earlier starts and before closing input, also check the target and goal (R-KA324).
+If the old run was running, repeat that check after stopping it, before starting its replacement. The goal could change
+right up to exit. On a second refusal reopen the previous runtime for viewing and report that the old run ended without
+a replacement.
 
 Beyond R-2AHS7 (the supervisor applies the working rule from its own reading at the moment of the restart): since the
 settle (R-RZ3CE) can wait seconds and the agent's input is not held meanwhile, the consent check is repeated right

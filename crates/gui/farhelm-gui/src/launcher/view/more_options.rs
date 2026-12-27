@@ -103,7 +103,24 @@ impl Launcher {
                         .into_any_element(),
                 );
             }
-            if required && !waiting_for_registration {
+            // A newly created sandbox or container can't have a saved conversation yet.
+            if harness.requires_goal_inspection() {
+                fields.push(
+                    help_line(
+                        if required {
+                            "Farhelm can't resume this session automatically. A failed restart may show the ID it tried. \
+                             Enter an ID Farhelm saved for Codex (Farhelm) on this host in this folder. Stop any other session using it first."
+                        } else if self.draft.target.is_some() {
+                            "To resume a Codex (Farhelm) conversation, use the host and folder where Farhelm saved its ID. \
+                             Stop any other session using it first."
+                        } else {
+                            "To resume, use a conversation ID Farhelm saved for Codex (Farhelm) on this host in this folder. \
+                             Stop any other session using it first."
+                        },
+                        palette,
+                    ).into_any_element(),
+                );
+            } else if required && !waiting_for_registration {
                 fields.push(
                     help_line(required_conversation_help(harness), palette).into_any_element(),
                 );

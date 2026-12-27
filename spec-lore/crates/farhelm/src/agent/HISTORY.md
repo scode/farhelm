@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## What agents were taught
 
+- 2026-12-27 (R-K9R36): The `direct-agent-codex` plan (decision 2) kept permission to stop the current run separate from
+  permission to spend money on a resumed goal. The manual explains why the latter can still require the user when a
+  command would ordinarily run without asking.
+
 - 2026-12-26 (R-ZZXEG): the maintainer chose to refuse a host incompatible with the templates' final destination in
   `host-option-silently-drops-template-sandbox.md`. Earlier instructions recommended a retry key and a host. Following
   them could start an ordinary session outside the requested sandbox or container.

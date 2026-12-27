@@ -23,6 +23,9 @@ nothing here is a current rule.
 
 ## Launch compilation
 
+- 2026-12-27 (R-5JQT6): The `direct-agent-codex` plan limited named starts to roots Farhelm captured on the target.
+  Keeping that check on the supervisor let the compiler stay independent of the host's session records.
+
 - 2026-12-27 (R-HZQNR, R-Q3STY, R-ZH1FF): The app server takes the trust override directly, so the terminal profile
   change in protocol 106 does not apply to Codex (Farhelm). With no override, starting a writable thread with an
   explicit cwd saved a previously unset trust choice in isolated homes on Codex 0.177.4 through 0.180.0. The maintainer

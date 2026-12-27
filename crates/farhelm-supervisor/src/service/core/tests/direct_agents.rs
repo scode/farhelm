@@ -1799,7 +1799,7 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
     };
 
     let error = sup
-        .restart_direct_session(&entry, &snapshot, true, None, None, None)
+        .restart_direct_session(false, None, &entry, &snapshot, true, None, None, None)
         .await
         .expect_err("no usable conversation, so no Restart");
     let error = error
@@ -2000,7 +2000,7 @@ async fn codex_direct_refuses_a_managed_endpoint_before_stopping() {
         );
         assert!(!runtime.is_closed());
         let error = sup
-            .restart_direct_session(&entry, &snapshot, true, None, None, None)
+            .restart_direct_session(false, None, &entry, &snapshot, true, None, None, None)
             .await
             .expect_err("Restart must refuse the configured Codex endpoint");
         let error = error.downcast_ref::<RequestError>().unwrap();
@@ -6800,6 +6800,7 @@ async fn an_exited_session_in_front_of_a_hung_host_is_not_called_ended() {
             stop_if_running: false,
             with: None,
             named_start: None,
+            goal_consent: None,
             extra_instructions: None,
             expected_launch: None,
             setup_persistent_hooks: Default::default(),
@@ -12358,6 +12359,7 @@ async fn unnamed_refusal(stored: &StoredDirect, bulk: bool, with: bool) -> Strin
     let before = Arc::clone(&sup.sessions.lock().await[id]);
     let error = sup
         .restart_session_named(
+            None,
             id,
             bulk,
             false,
@@ -12404,6 +12406,7 @@ async fn choose_conversation(stored: &StoredDirect, selected: &str) -> anyhow::R
     stored
         .sup
         .restart_session_named(
+            None,
             &stored.id,
             false,
             false,
@@ -13590,6 +13593,7 @@ async fn an_old_host_in_another_conversation_refuses_only_an_unnamed_restart() {
     };
     left.sup
         .restart_session_named(
+            None,
             &left.id,
             false,
             true,
@@ -14947,4 +14951,493 @@ async fn a_moved_sessions_unscoped_processes_are_swept() {
         marked.0.try_wait().expect("look at the process").is_some(),
         "the sweep ended the marked process"
     );
+}
+
+/// Even a client that already got consent cannot spend it on another
+/// thread, edited launch, or bulk operation. Bulk can use only a verified
+/// inactive goal. If the goal changes after inspection, a batch must
+/// point to single-session Restart, where the user can grant consent.
+/// A missing decision is distinct from inactivity.
+#[farhelm_testtrace::test]
+fn a_resume_decision_covers_one_thread_and_both_launches() {
+    use super::super::resume_goal::Resume;
+    use farhelm_proto::{ResumeGoal, ResumeGoalConsent};
+    let stored = codex_direct_launch(None);
+    let edited = codex_direct_launch(Some(true));
+    assert_ne!(stored, edited);
+    for goal in [
+        ResumeGoal::Inactive,
+        ResumeGoal::Active([1; 32]),
+        ResumeGoal::Unknown,
+    ] {
+        let answer = ResumeGoalConsent {
+            thread_id: "thread-one".into(),
+            launch: edited.clone(),
+            expected_launch: Some(stored.clone()),
+            goal,
+        };
+        let mut resume = Resume {
+            replacing: Some(("original", &stored)),
+            named: false,
+            launch: &edited,
+            thread_id: "thread-one",
+            cwd: "/project",
+            bulk: false,
+            consent: Some(&answer),
+        };
+        assert_eq!(resume.approved_goal().unwrap(), goal);
+        resume.bulk = true;
+        assert_eq!(resume.approved_goal().is_ok(), goal == ResumeGoal::Inactive);
+        if goal == ResumeGoal::Inactive {
+            let approved = resume.approved_goal().unwrap();
+            resume.check_goal(approved, ResumeGoal::Inactive).unwrap();
+            for changed in [ResumeGoal::Active([2; 32]), ResumeGoal::Unknown] {
+                let error = resume.check_goal(approved, changed).unwrap_err();
+                assert!(error.to_string().contains("Restart on this session alone"));
+            }
+        }
+        resume.bulk = false;
+        resume.thread_id = "thread-two";
+        assert!(resume.approved_goal().is_err());
+        resume.thread_id = "thread-one";
+        resume.launch = &stored;
+        assert!(resume.approved_goal().is_err());
+        resume.launch = &edited;
+        resume.replacing = Some(("original", &edited));
+        assert!(resume.approved_goal().is_err());
+        resume.replacing = None;
+        assert!(resume.approved_goal().is_err());
+        resume.replacing = Some(("original", &stored));
+        resume.consent = None;
+        assert!(resume.approved_goal().is_err());
+    }
+}
+
+/// A thread started through an alias has to agree with Restart's exact
+/// directory check. Terminal Codex and the other direct agent still get
+/// the path the caller supplied.
+#[farhelm_testtrace::test]
+fn direct_codex_starts_in_the_directory_restart_will_check() {
+    let cwd = "/alias";
+    let canonical = "/project";
+    for (kind, expected) in [
+        (AgentKind::CodexDirect, canonical),
+        (AgentKind::Codex, cwd),
+        (AgentKind::AntigravityAcp, cwd),
+    ] {
+        assert_eq!(create_launch_cwd(kind, cwd, Some(canonical)), expected);
+    }
+}
+
+/// Inspection runs before Create, so it has to report the same bad folder
+/// to the caller. In particular, resolving "." against the supervisor's
+/// own directory could send the probe to an unrelated project.
+#[farhelm_testtrace::test]
+async fn named_goal_inspection_reports_invalid_create_folders() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let launch = codex_direct_launch(None);
+    let named = farhelm_proto::NamedConversationStart {
+        conversation: "root-one".into(),
+        argv: launch.start_argv().unwrap(),
+    };
+    let missing = state.path().join("missing");
+    let file = state.path().join("file");
+    std::fs::write(&file, b"").unwrap();
+    assert!(file.is_file());
+    assert!(!missing.try_exists().unwrap());
+    for cwd in [".", missing.to_str().unwrap(), file.to_str().unwrap()] {
+        let expected = ensure_cwd_usable(cwd).await.unwrap_err();
+        let error = sup
+            .inspect_resume_goal(
+                None,
+                Some(cwd.into()),
+                Some(named.clone()),
+                Some(launch.clone()),
+                false,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error_kind(&error), ErrorKind::InvalidRequest);
+        assert_eq!(error.to_string(), expected.to_string());
+        assert!(error.to_string().contains(cwd));
+    }
+}
+
+/// A named start can reuse another direct session's root in the same
+/// folder. Neither a stale pre-clear ID nor a different agent establishes
+/// a capture. Ordinary Restart must find the ID on its own row.
+#[farhelm_testtrace::test]
+fn named_resume_requires_a_current_direct_capture_in_the_same_folder() {
+    use super::super::resume_goal::Resume;
+    let launch = codex_direct_launch(None);
+    let mut row = direct_row("source", 1);
+    row.launch = launch.clone();
+    row.canonical_cwd = Some("/project".into());
+    row.captured_conversation = Some("root-one".into());
+    let mut resume = Resume {
+        replacing: Some(("other", &launch)),
+        named: true,
+        launch: &launch,
+        thread_id: "root-one",
+        cwd: "/project",
+        bulk: false,
+        consent: None,
+    };
+    assert!(resume.captures(&row));
+    resume.named = false;
+    assert!(!resume.captures(&row));
+    resume.replacing = Some(("source", &launch));
+    assert!(resume.captures(&row));
+    resume.named = true;
+    row.captured_conversation = None;
+    assert!(!resume.captures(&row));
+    row.captured_conversation = Some("root-two".into());
+    assert!(!resume.captures(&row));
+    resume.thread_id = "root-two";
+    assert!(resume.captures(&row));
+    resume.cwd = "/elsewhere";
+    assert!(!resume.captures(&row));
+    resume.cwd = "/project";
+    row.launch = direct_row("source", 1).launch;
+    assert!(!resume.captures(&row));
+}
+
+/// The terminal's hook names a runtime session first. A direct agent
+/// must only be excluded by a verified persistent ID, even when it later
+/// stops being safe to resume that terminal.
+#[farhelm_testtrace::test]
+fn terminal_thread_ownership_survives_a_failed_record_refresh() {
+    use super::super::terminal_owns_thread;
+    use crate::agent_kind::codex::CodexLocator;
+    let mut locator = CodexLocator::reported(
+        "runtime".into(),
+        Some(serde_json::json!("/project/record")),
+        Some(serde_json::json!("SessionStart")),
+    )
+    .unwrap();
+    let pending = locator.encode().unwrap();
+    assert!(!terminal_owns_thread(AgentKind::Codex, &pending, "runtime"));
+    locator.thread_id = Some("persistent".into());
+    for resumable in [true, false] {
+        locator.resumable = resumable;
+        let value = locator.encode().unwrap();
+        assert!(terminal_owns_thread(AgentKind::Codex, &value, "persistent"));
+        assert!(!terminal_owns_thread(AgentKind::Codex, &value, "runtime"));
+        assert!(!terminal_owns_thread(
+            AgentKind::Claude,
+            &value,
+            "persistent"
+        ));
+    }
+}
+
+/// Publish an interrupted session with a durable capture and a recognizable
+/// wrapper so a probe can distinguish it from an edited launch. The shell stands
+/// in for the entire probe, so the test controls which check fails without
+/// relying on an installed Codex or the host's sign-in.
+#[cfg(target_os = "linux")]
+async fn captured_codex_session(
+    state: &StateDir,
+    script: &str,
+) -> (Arc<Supervisor>, SessionLaunch, String) {
+    let shell = executable(state, "record-probe", script);
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            launch_shell: Some(shell.to_str().unwrap().into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let cwd = state
+        .path()
+        .canonicalize()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let launch = wrapped_codex_launch("saved-wrapper");
+    let mut row = direct_row("original", 1);
+    row.launch = launch.clone();
+    row.cwd = cwd.clone();
+    row.canonical_cwd = Some(cwd.clone());
+    row.outcome = LastOutcome::Interrupted;
+    row.captured_conversation = Some("root-one".into());
+    sup.store.insert_session(row.clone(), None).await.unwrap();
+    sup.publish_retained_stored_session(&row, false, None).await;
+    (sup, launch, cwd)
+}
+
+/// The wrapper is present in both the stored choices and the command, as
+/// it would be on a launch from the helm. The fixture shell records it.
+#[cfg(target_os = "linux")]
+fn wrapped_codex_launch(wrapper: &str) -> SessionLaunch {
+    let mut launch = codex_direct_launch(None);
+    let SessionLaunch::Agent {
+        selection, start, ..
+    } = &mut launch
+    else {
+        unreachable!()
+    };
+    selection.wrapper_prefix = Some(vec![wrapper.into()]);
+    start.insert(0, wrapper.into());
+    launch
+}
+
+/// A named Create can borrow a capture without permission to run its
+/// wrapper. Check the command at the shell boundary. An agent Restart
+/// must reject a changed command before reaching even that boundary.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn goal_inspection_runs_only_the_authorized_wrapper() {
+    let state = StateDir::new();
+    let script = r#"
+        case "$4" in
+            *saved-wrapper*) echo saved ;;
+            *approved-wrapper*) echo approved ;;
+            *) echo unexpected ;;
+        esac >> probe-attempts
+        exit 1
+    "#;
+    let (sup, saved, cwd) = captured_codex_session(&state, script).await;
+    let attempts = state.path().join("probe-attempts");
+    let approved = wrapped_codex_launch("approved-wrapper");
+    let named = farhelm_proto::NamedConversationStart {
+        conversation: "root-one".into(),
+        argv: approved.start_argv().unwrap(),
+    };
+    assert_ne!(saved, approved);
+    for authorized in [false, true] {
+        let answer = sup
+            .inspect_resume_goal(
+                None,
+                Some(cwd.clone()),
+                Some(named.clone()),
+                Some(approved.clone()),
+                authorized,
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer.launch, approved);
+        assert_eq!(answer.expected_launch, None);
+    }
+    assert_eq!(
+        std::fs::read_to_string(&attempts).unwrap(),
+        "saved\napproved\n"
+    );
+    for stale in [None, Some(approved)] {
+        let error = sup
+            .inspect_resume_goal(Some("original".into()), None, None, stale, true)
+            .await
+            .unwrap_err();
+        assert_eq!(error_kind(&error), ErrorKind::Conflict);
+    }
+    let answer = sup
+        .inspect_resume_goal(
+            Some("original".into()),
+            None,
+            None,
+            Some(saved.clone()),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer.expected_launch, Some(saved));
+    assert_eq!(
+        std::fs::read_to_string(attempts).unwrap(),
+        "saved\napproved\nsaved\n"
+    );
+}
+
+/// Only an explicit refusal of the metadata read warrants a warning.
+/// Answer initialization and the gateway check so the probe gets that far.
+#[cfg(target_os = "linux")]
+const REFUSE_THREAD_READ: &str = r#"
+        printf '\000'
+        read -r init || exit 1
+        echo '{"id":1,"result":{"codexHome":"/home"}}'
+        read -r initialized && read -r gateway || exit 1
+        echo '{"id":2,"result":{"providerId":"openai","required":false,"status":null,"error":null}}'
+        read -r request || exit 1
+        echo '{"id":3,"error":{"code":-1,"message":"refused"}}'
+    "#;
+
+/// A disconnect after commit must still leave the warning visible and
+/// send a hint. Another inspection would deduplicate the warning, so the
+/// user can't rely on retrying Restart to make it appear.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn a_disconnect_during_inspection_keeps_the_thread_warning() {
+    let state = StateDir::new();
+    let (sup, _, _) = captured_codex_session(&state, REFUSE_THREAD_READ).await;
+    let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+    hints
+        .expect_hint("publishing the interrupted session")
+        .await;
+    let mut peer = DirectPeer::connect(&sup).await;
+    let slots = sup.admission.available_permits();
+    assert!(sup.published_notifications("original").await.is_empty());
+
+    // The inspection can read the capture and commit the warning using
+    // the store alone. Refreshing the listed row needs this lock.
+    let sessions = sup.sessions.lock().await;
+    peer.writer
+        .write_control(&ControlMsg::InspectResumeGoal {
+            req_id: 1,
+            session_id: Some("original".into()),
+            cwd: None,
+            named_start: None,
+            with: None,
+            use_authorized_launch: false,
+        })
+        .await
+        .unwrap();
+    let notice = tokio::time::timeout(WAIT, async {
+        loop {
+            let mut stored = sup
+                .store
+                .session_notification_records("original")
+                .await
+                .unwrap();
+            if let Some(record) = stored.pop() {
+                assert_eq!(record.kind, "thread_read_refused");
+                break record.notification;
+            }
+            // sleep-ok: poll the committed row while publication is blocked.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "no stored refusal, server finished: {}",
+            peer.server.is_finished()
+        )
+    });
+
+    // Let the connection exhaust its handler grace while publication is
+    // still blocked. Pause only after the real probe process has exited.
+    tokio::time::pause();
+    peer.writer.shutdown().await.unwrap();
+    tokio::time::timeout(WAIT * 2, &mut peer.server)
+        .await
+        .expect("connection did not finish shutdown")
+        .expect("connection task panicked")
+        .expect("connection failed");
+    tokio::time::resume();
+    assert_eq!(
+        sup.admission.available_permits(),
+        slots - 1,
+        "the supervisor must retain admission through publication"
+    );
+    drop(sessions);
+
+    hints
+        .expect_hint("publishing the refused thread read")
+        .await;
+    let listing = crate::service::listing::list_all(&sup).await.unwrap();
+    assert_eq!(listing.sessions[0].notifications, [notice]);
+}
+
+/// The capture pass sees the same Resume offer before and after Codex
+/// refuses the read. It must leave the warning unresolved, or the first
+/// listing a viewer gets could already say the problem was resolved.
+/// Name the session's own ID first so a previous plain Restart cannot hide a missing warning.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn a_refused_thread_read_stays_visible_while_restart_is_offered() {
+    use crate::service::status::entry_info;
+    use farhelm_proto::{RestartOffer, ResumeGoal};
+    let state = StateDir::new();
+    let (sup, launch, _) = captured_codex_session(&state, REFUSE_THREAD_READ).await;
+    let entry = sup.sessions.lock().await["original"].clone();
+    assert_eq!(entry_info(&entry).restart_offer, RestartOffer::Resume);
+    assert!(sup.published_notifications("original").await.is_empty());
+    let mut first = None;
+    let named = farhelm_proto::NamedConversationStart {
+        conversation: "root-one".into(),
+        argv: launch.start_argv().unwrap(),
+    };
+    for target in [Some(named), None, None] {
+        let answer = sup
+            .inspect_resume_goal(Some("original".into()), None, target, None, false)
+            .await
+            .unwrap();
+        assert_eq!(answer.goal, ResumeGoal::Unknown);
+        assert_eq!(answer.thread_id, "root-one");
+        assert_eq!(entry_info(&entry).restart_offer, RestartOffer::Resume);
+        sup.resolve_resumable_notifications(std::slice::from_ref(&entry))
+            .await;
+        let notices = sup.published_notifications("original").await;
+        assert_eq!(notices.len(), 1);
+        let notice = &notices[0];
+        let stored = sup
+            .store
+            .session_notification_records("original")
+            .await
+            .unwrap();
+        assert_eq!(stored[0].kind, "thread_read_refused");
+        assert_eq!(stored[0].notification.seq, notice.seq);
+        assert!(!notice.resolved);
+        assert_eq!(notice.seq, *first.get_or_insert(notice.seq));
+    }
+}
+
+/// The shell records each attempted probe and exits before reporting a
+/// thread. Even explicit consent to an unknown goal cannot waive that
+/// missing proof. An uncaptured target must not even reach the shell.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn unknown_goal_consent_still_requires_a_verified_captured_thread() {
+    use super::super::resume_goal::Resume;
+    use farhelm_proto::ResumeGoal;
+    let state = StateDir::new();
+    let (sup, launch, cwd) =
+        captured_codex_session(&state, "echo attempted >> probe-attempts\nexit 1\n").await;
+    let attempts = state.path().join("probe-attempts");
+
+    let answer = sup
+        .inspect_resume_goal(Some("original".into()), None, None, None, false)
+        .await
+        .unwrap();
+    assert_eq!(answer.goal, ResumeGoal::Unknown);
+    assert_eq!(answer.thread_id, "root-one");
+    assert_eq!(answer.expected_launch.as_ref(), Some(&launch));
+    assert!(sup.published_notifications("original").await.is_empty());
+    assert_eq!(std::fs::read_to_string(&attempts).unwrap(), "attempted\n");
+    let resume = Resume {
+        replacing: Some(("original", &launch)),
+        named: false,
+        launch: &launch,
+        thread_id: "root-one",
+        cwd: &cwd,
+        bulk: false,
+        consent: Some(&answer),
+    };
+    assert!(sup.claim_resume(&resume).await.is_err());
+    let twice = "attempted\nattempted\n";
+    assert_eq!(std::fs::read_to_string(&attempts).unwrap(), twice);
+
+    // The failed attempt released the claim. A concurrent attempt has to
+    // observe the next holder before doing any remote work.
+    let claim = sup.resume_locks.try_claim("root-one").unwrap();
+    assert!(sup.claim_resume(&resume).await.is_err());
+    drop(claim);
+    let mut missing = answer.clone();
+    missing.thread_id = "uncaptured".into();
+    let other = Resume {
+        named: true,
+        thread_id: "uncaptured",
+        consent: Some(&missing),
+        ..resume
+    };
+    assert!(other.approved_goal().is_ok());
+    assert!(sup.claim_resume(&other).await.is_err());
+    assert_eq!(std::fs::read_to_string(&attempts).unwrap(), twice);
 }

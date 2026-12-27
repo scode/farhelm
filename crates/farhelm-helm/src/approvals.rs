@@ -11,7 +11,9 @@
 //! ([`crate::agent_requests::AgentOrigin`]) and never by anything the request
 //! claims. The verb handlers call [`ask`] after they have resolved what they
 //! are about to do and before they do any of it, so the card shows exactly
-//! what an approval lets happen.
+//! what an approval lets happen. A goal check itself runs the command,
+//! so command approval precedes the check. A second card, when needed,
+//! asks only about resuming and shares the first card's deadline.
 //! The card's host-local grant offer is the same resolved fact used by the
 //! decision, with direct-Allow and browser actions excluded. Answers read that
 //! stored offer rather than reconstructing authority from the card's labels.
@@ -72,19 +74,71 @@ use crate::{AppState, http_error};
 use farhelm_proto::SessionRef;
 
 /// The refusal when no GUI is connected to ask in.
+#[cfg(test)]
 pub(crate) const NO_GUI_REFUSAL: &str = "no Farhelm window is open to ask the user for approval, \
-     so nothing was done; open Farhelm and retry";
+     so nothing was done. Open Farhelm and retry";
 
 /// The refusal when the asking session is being deleted. Worded as the
 /// request rather than the outcome: a guarded delete can still be refused by
 /// the supervisor after this, and the session would then still exist.
-pub(crate) const DELETING_REFUSAL: &str =
-    "a delete of the asking session was requested, so nothing was done";
+#[cfg(test)]
+const DELETING_REFUSAL: &str = "a delete of the asking session was requested, so nothing was done";
 
 /// The refusal when the requesting host's connection went away during the
 /// wait.
 pub(crate) const ORIGIN_GONE_REFUSAL: &str = "the requesting host's connection was replaced or \
-     removed while this request waited for approval, so nothing was done; retry";
+     removed while this request waited for approval, so nothing was done. Retry";
+
+/// An earlier card may have authorized inspection. Describe only the
+/// action this particular refusal prevents.
+pub(crate) fn refusal_effect(action: &ApprovalAction) -> &'static str {
+    match action {
+        ApprovalAction::LaunchWithGoal { .. } => "the session was not started",
+        ApprovalAction::RestartWithGoal { .. } => "the session was not restarted",
+        _ => "nothing was done",
+    }
+}
+
+/// The connection can disappear during the wait or just after the answer.
+/// Both outcomes leave the same operation unapproved.
+fn origin_gone(effect: &str) -> anyhow::Error {
+    refusal(
+        ErrorKind::Unavailable,
+        format!(
+            "the requesting host's connection was replaced or removed while \
+             this request waited for approval, so {effect}. Retry"
+        ),
+    )
+}
+
+/// While no card is visible (in particular during inspection), there is
+/// no pending entry for Delete to deny or for a disconnect to withdraw.
+/// Recheck both before acting on an answer.
+pub(crate) fn check_asking_session(
+    state: &AppState,
+    origin: AgentOrigin,
+    asking: &str,
+    effect: &str,
+) -> anyhow::Result<()> {
+    if !crate::agent_requests::origin_is_live(state, origin) {
+        return Err(origin_gone(effect));
+    }
+    if state
+        .approvals
+        .session_is_being_deleted(&SessionKey::new(origin.host, asking))
+    {
+        return Err(deleting_refusal(effect));
+    }
+    Ok(())
+}
+
+/// A pending deletion can still fail. State only what happened to this request.
+fn deleting_refusal(effect: &str) -> anyhow::Error {
+    refusal(
+        ErrorKind::Unauthorized,
+        format!("a delete of the asking session was requested, so {effect}"),
+    )
+}
 
 /// How often a waiting request rechecks its connection when the feed is
 /// quiet. The feed is what normally wakes the check (a connection's phase and
@@ -194,7 +248,24 @@ pub(crate) enum LaunchWaits {
     Keep,
 }
 
+/// Keep wall-clock time for the GUI, but enforce the shared deadline
+/// on the monotonic clock (R-657YV).
+#[derive(Clone, Copy)]
+pub(crate) struct ApprovalDeadline {
+    until: tokio::time::Instant,
+    expires_at_ms: i64,
+}
+
 impl Approvals {
+    /// Take this once before asking about the command, even if a standing
+    /// grant ends up waiving that card. Inspection consumes time too.
+    pub(crate) fn deadline(&self) -> ApprovalDeadline {
+        ApprovalDeadline {
+            until: tokio::time::Instant::now() + self.wait,
+            expires_at_ms: unix_now_ms().saturating_add(self.wait.as_millis() as i64),
+        }
+    }
+
     pub(crate) fn new(wait: Duration) -> Approvals {
         Approvals {
             wait,
@@ -482,15 +553,14 @@ pub(crate) fn gui_connected(state: &AppState) -> bool {
 /// - the asking session being deleted: `Unauthorized`, at once or during the
 ///   wait;
 /// - the requesting connection gone during the wait: `Unavailable`;
-/// - not answered within the wait: `Unavailable`, nothing happened;
+/// - not answered within the wait: `Unavailable`, the action is refused;
 /// - denied: `Unauthorized`.
 ///
 /// The caller must still recheck that `origin` is live after an `Ok`, before
 /// acting: the connection can go between the answer and the action.
 /// An action whose [`ApprovalAction::requires_direct_allow`] is true
-/// (wrapper-bearing agent launches and template writes, host additions, edits and
-/// removals) always waits for one visible answer, whatever the host's
-/// ordinary command setting says; that method's docs give each reason.
+/// always waits for one visible answer, whatever the host's ordinary
+/// command setting says. This includes resuming an active or unknown goal.
 /// `own_host_session_action` is a fact established by the verb handler from
 /// resolved host IDs, including a clone's source. Display labels cannot prove it.
 pub(crate) async fn ask(
@@ -499,13 +569,15 @@ pub(crate) async fn ask(
     asking_session: &str,
     own_host_session_action: bool,
     action: ApprovalAction,
+    deadline: ApprovalDeadline,
 ) -> anyhow::Result<()> {
-    ask_with_answer(
+    ask_until(
         state,
         origin,
         asking_session,
         own_host_session_action,
         action,
+        deadline,
     )
     .await
     .map(|_| ())
@@ -537,8 +609,42 @@ pub(crate) async fn ask_with_answer(
     origin: AgentOrigin,
     asking_session: &str,
     own_host_session_action: bool,
-    mut action: ApprovalAction,
+    action: ApprovalAction,
 ) -> anyhow::Result<Allowed> {
+    ask_until(
+        state,
+        origin,
+        asking_session,
+        own_host_session_action,
+        action,
+        state.approvals.deadline(),
+    )
+    .await
+}
+
+/// Each question gets a new pending entry and a fresh check of the asking
+/// session. Only the time budget carries over from an earlier question.
+async fn ask_until(
+    state: &AppState,
+    origin: AgentOrigin,
+    asking_session: &str,
+    own_host_session_action: bool,
+    mut action: ApprovalAction,
+    deadline: ApprovalDeadline,
+) -> anyhow::Result<Allowed> {
+    // A goal refusal comes after running the approved command for inspection.
+    // An Always allow from the first card may also have changed a setting.
+    let effect = refusal_effect(&action);
+    let expired = || {
+        refusal(
+            ErrorKind::Unavailable,
+            format!(
+                "nobody answered this request in Farhelm within {}, so {effect}. \
+                 Retry when someone can approve it",
+                describe_wait(state.approvals.wait)
+            ),
+        )
+    };
     let hosts = state.store.list_hosts().await?;
     let Some(row) = hosts.iter().find(|row| row.id == origin.host) else {
         return Err(crate::sessions::no_such_host(origin.host));
@@ -548,10 +654,7 @@ pub(crate) async fn ask_with_answer(
     let asking_key = SessionKey::new(origin.host, asking_session);
     let asking_full_id = SessionRef::new(&row.entry_uuid, asking_session)?.to_string();
     if state.approvals.session_is_being_deleted(&asking_key) {
-        return Err(refusal(
-            ErrorKind::Unauthorized,
-            DELETING_REFUSAL.to_string(),
-        ));
+        return Err(deleting_refusal(effect));
     }
     let direct_allow = action.requires_direct_allow();
     // Direct-Allow actions cannot offer a persistent shortcut. Browser
@@ -591,12 +694,19 @@ pub(crate) async fn ask_with_answer(
         _ => {}
     }
     if !gui_connected(state) {
-        return Err(refusal(ErrorKind::Unavailable, NO_GUI_REFUSAL.to_string()));
+        return Err(refusal(
+            ErrorKind::Unavailable,
+            format!(
+                "no Farhelm window is open to ask the user for approval, \
+                 so {effect}. Open Farhelm and retry"
+            ),
+        ));
     }
     let host_name = row.display_name();
     let title = asking_session_title(state, origin, asking_session).await;
-    let wait = state.approvals.wait;
-    let expires_at_ms = unix_now_ms().saturating_add(wait.as_millis() as i64);
+    if tokio::time::Instant::now() >= deadline.until {
+        return Err(expired());
+    }
     let (tx, mut rx) = oneshot::channel();
     // Subscribed before the entry exists, so a connection change published
     // between the insert and the first wait is not missed.
@@ -606,10 +716,7 @@ pub(crate) async fn ask_with_answer(
         // Resolving the card's title can yield. Check deletion again while
         // holding the same lock as the pending entry insertion.
         if inner.deleting.contains_key(&asking_key) {
-            return Err(refusal(
-                ErrorKind::Unauthorized,
-                DELETING_REFUSAL.to_string(),
-            ));
+            return Err(deleting_refusal(effect));
         }
         inner.next_seq += 1;
         let seq = inner.next_seq;
@@ -629,7 +736,7 @@ pub(crate) async fn ask_with_answer(
                     },
                     action,
                     own_host_session_action,
-                    expires_at_ms,
+                    expires_at_ms: deadline.expires_at_ms,
                 },
                 origin,
                 identity: row.host_identity.clone(),
@@ -647,11 +754,11 @@ pub(crate) async fn ask_with_answer(
         asking = crate::agent_requests::escape_for_log(asking_session).as_str(),
         "an agent request is waiting for the user's approval"
     );
-    let deadline = tokio::time::Instant::now() + wait;
     let ending = loop {
         tokio::select! {
+            biased;
+            () = tokio::time::sleep_until(deadline.until) => break Ending::Expired,
             verdict = &mut rx => break Ending::Answered(verdict.ok()),
-            () = tokio::time::sleep_until(deadline) => break Ending::Expired,
             _ = changes.changed() => {}
             () = tokio::time::sleep(ORIGIN_RECHECK) => {}
         }
@@ -682,31 +789,18 @@ pub(crate) async fn ask_with_answer(
             let _ = receipt.send(());
             Err(refusal(
                 ErrorKind::Unauthorized,
-                "the user declined this request in Farhelm; nothing was done".to_string(),
+                format!("the user declined this request in Farhelm, so {effect}"),
             ))
         }
-        Ending::Answered(Some(Verdict::SessionDeleted)) => Err(refusal(
-            ErrorKind::Unauthorized,
-            DELETING_REFUSAL.to_string(),
-        )),
+        Ending::Answered(Some(Verdict::SessionDeleted)) => Err(deleting_refusal(effect)),
         // The sender is dropped only with the entry, and every path that
         // removes an entry sends first; this arm is defensive.
         Ending::Answered(None) => Err(refusal(
             ErrorKind::Unavailable,
-            "the approval request was withdrawn; nothing was done".to_string(),
+            format!("the approval request was withdrawn, so {effect}"),
         )),
-        Ending::OriginGone => Err(refusal(
-            ErrorKind::Unavailable,
-            ORIGIN_GONE_REFUSAL.to_string(),
-        )),
-        Ending::Expired => Err(refusal(
-            ErrorKind::Unavailable,
-            format!(
-                "nobody answered this request in Farhelm within {}, so nothing was done; retry \
-                 when someone can approve it",
-                describe_wait(wait)
-            ),
-        )),
+        Ending::OriginGone => Err(origin_gone(effect)),
+        Ending::Expired => Err(expired()),
     }
 }
 
@@ -1053,6 +1147,26 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use tower::ServiceExt;
 
+    /// Most table tests exercise one question in isolation, with the full
+    /// interval configured by the harness.
+    async fn ask(
+        state: &AppState,
+        origin: AgentOrigin,
+        asking_session: &str,
+        own_host_session_action: bool,
+        action: ApprovalAction,
+    ) -> anyhow::Result<()> {
+        super::ask(
+            state,
+            origin,
+            asking_session,
+            own_host_session_action,
+            action,
+            state.approvals.deadline(),
+        )
+        .await
+    }
+
     /// How long any one step of these tests may take before it fails with a
     /// diagnosis rather than hanging until the runner kills it.
     const STEP: Duration = Duration::from_secs(20);
@@ -1305,10 +1419,39 @@ pub(crate) mod tests {
         own_host_session_action: bool,
         action: ApprovalAction,
     ) -> (tokio::task::JoinHandle<anyhow::Result<()>>, String) {
+        waiting_until(
+            harness,
+            origin,
+            asking,
+            own_host_session_action,
+            action,
+            harness.state.approvals.deadline(),
+        )
+        .await
+    }
+
+    /// Observe the pending entry itself before advancing the approval clock.
+    /// A second question must keep the deadline of the first.
+    async fn waiting_until(
+        harness: &rest_harness::Harness,
+        origin: AgentOrigin,
+        asking: &str,
+        own_host_session_action: bool,
+        action: ApprovalAction,
+        deadline: ApprovalDeadline,
+    ) -> (tokio::task::JoinHandle<anyhow::Result<()>>, String) {
         let state = Arc::clone(&harness.state);
         let asker = asking.to_string();
         let task = tokio::spawn(async move {
-            ask(&state, origin, &asker, own_host_session_action, action).await
+            super::ask(
+                &state,
+                origin,
+                &asker,
+                own_host_session_action,
+                action,
+                deadline,
+            )
+            .await
         });
         let mut changes = harness.state.manager.events().subscribe();
         let found = tokio::time::timeout(STEP, async {
@@ -2289,6 +2432,101 @@ pub(crate) mod tests {
         }
     }
 
+    /// Exercise consent with an already resolved launch, independently of
+    /// whether the launcher offers the experimental agent in this build.
+    pub(crate) fn goal_launch() -> farhelm_proto::SessionLaunch {
+        use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch};
+        SessionLaunch::Agent {
+            selection: LaunchSelection {
+                harness: LaunchHarness::CodexDirect,
+                permissions: Some(LaunchPermission::Guarded),
+                custom_agent: None,
+                model: None,
+                effort: None,
+                guarded_reviewer: None,
+                permission_flags: None,
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            },
+            start: vec![
+                "codex".into(),
+                "--no-daemon".into(),
+                "app-server".into(),
+                "--listen".into(),
+                "stdio://".into(),
+            ],
+            resume: None,
+            custom_reporting: None,
+        }
+    }
+
+    /// Even with both command grants, resuming an active or unknown goal
+    /// needs the user's own Allow. Neither forged Always allow answer may
+    /// consume the pending card or stand in for that one-time decision.
+    #[farhelm_testtrace::test]
+    async fn goal_cards_cannot_be_waived_by_either_command_permission() {
+        use farhelm_proto::ResumeGoal;
+        let harness = rest_harness::idle_helm().await;
+        let origin = local_origin(&harness).await;
+        harness
+            .store
+            .set_commands_without_asking(origin.host, true)
+            .await
+            .unwrap();
+        harness
+            .store
+            .set_own_sessions_without_asking(origin.host, true)
+            .await
+            .unwrap();
+        let row = local_row(&harness).await;
+        assert!(row.commands_without_asking && row.own_sessions_without_asking);
+        let _gui = harness.state.manager.ui_seat().hold();
+        let launch = goal_launch();
+        for action in [
+            ApprovalAction::LaunchWithGoal {
+                verb: farhelm_proto::approvals::LaunchVerb::Create,
+                host_name: "box".into(),
+                cwd: "/work".into(),
+                repo: None,
+                title: None,
+                launch: launch.clone(),
+                source: None,
+                conversation: "thread".into(),
+                prompt: None,
+                agent_wrapper: false,
+                goal: ResumeGoal::Unknown,
+            },
+            ApprovalAction::RestartWithGoal {
+                target: ApprovalSession {
+                    id: full_id(&harness, origin.host, "target"),
+                    title: None,
+                    host_name: Some("box".into()),
+                    launch_kind: None,
+                },
+                launch: Some(launch),
+                stop_if_running: true,
+                conversation: "thread".into(),
+                goal: ResumeGoal::Active([1; 32]),
+            },
+        ] {
+            let (task, id) =
+                waiting_for_scoped_action(&harness, origin, "asker", true, action).await;
+            assert!(!harness.state.approvals.list()[0].own_host_session_action);
+            for grant in ["always_allow", "always_allow_own_host"] {
+                let (status, body) = answer(&harness, &id, grant).await;
+                assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
+                assert!(body.contains("only be approved with Allow"), "{body}");
+                assert!(!task.is_finished());
+            }
+            assert_eq!(
+                answer(&harness, &id, "allow").await.0,
+                axum::http::StatusCode::NO_CONTENT
+            );
+            ended(task).await.expect("one direct Allow");
+        }
+    }
+
     /// An agent-written wrapper cannot become a trusted template through the
     /// requesting host's command shortcut. The card needs a one-time Allow,
     /// and Always allow must leave both it and the host setting unchanged.
@@ -2535,6 +2773,64 @@ pub(crate) mod tests {
         assert_eq!(refused.message, ORIGIN_GONE_REFUSAL);
         assert!(harness.state.approvals.list().is_empty());
         assert!(!local_row(&harness).await.commands_without_asking);
+    }
+
+    /// Exercise the shared deadline under R-657YV.
+    /// Spending half on the command must leave only half for the goal,
+    /// even if the GUI never sends the second answer.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_goal_question_uses_only_the_remaining_approval_wait() {
+        let harness = rest_harness::idle_helm().await;
+        let _gui = harness.state.manager.ui_seat().hold();
+        let origin = local_origin(&harness).await;
+        let target = ApprovalSession {
+            id: full_id(&harness, origin.host, "target"),
+            title: None,
+            host_name: None,
+            launch_kind: None,
+        };
+        let deadline = harness.state.approvals.deadline();
+        let command = ApprovalAction::Restart {
+            target: target.clone(),
+            launch: Some(goal_launch()),
+            stop_if_running: false,
+        };
+        let (first, id) = waiting_until(&harness, origin, "asker", false, command, deadline).await;
+        assert_eq!(
+            harness.state.approvals.list()[0].expires_at_ms,
+            deadline.expires_at_ms
+        );
+        tokio::time::advance(harness.state.approvals.wait / 2).await;
+        assert_eq!(
+            answer(&harness, &id, "allow").await.0,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        ended(first).await.unwrap();
+        let goal = ApprovalAction::RestartWithGoal {
+            target,
+            launch: Some(goal_launch()),
+            stop_if_running: false,
+            conversation: "thread".into(),
+            goal: farhelm_proto::ResumeGoal::Unknown,
+        };
+        let (second, goal_id) =
+            waiting_until(&harness, origin, "asker", false, goal, deadline).await;
+        assert_ne!(goal_id, id);
+        assert_eq!(
+            harness.state.approvals.list()[0].expires_at_ms,
+            deadline.expires_at_ms
+        );
+        assert!(deadline.until > tokio::time::Instant::now());
+        tokio::time::advance(deadline.until.duration_since(tokio::time::Instant::now())).await;
+        let refused = refusal_of(ended(second).await);
+        assert_eq!(refused.kind, ErrorKind::Unavailable);
+        assert!(
+            refused.message.contains("nobody answered")
+                && refused.message.contains("not restarted"),
+            "{}",
+            refused.message
+        );
+        assert!(harness.state.approvals.list().is_empty());
     }
 
     /// Spec: a request nobody answers within the wait is refused as

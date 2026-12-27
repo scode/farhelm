@@ -500,15 +500,15 @@ impl StaleAnswer {
     }
 }
 
-/// What became of a permanent answer's host setting once the answer had lost its question or its launch, in the words
-/// the launcher shows for it (R-Y0FQK). The two are told apart because only one needs the launcher's own lead.
+/// The outcome of a permanent answer's host write (R-Y0FQK). A saved setting can precede
+/// another question, so the notice can't always say that the launch failed.
 #[derive(Clone)]
 pub(super) enum YoloSettingResult {
     /// The host saved it. These words say nothing about the launch, so they need the lead ("Not launched." or "Restart
     /// error.") to say that it did not go ahead.
     Saved(HostSentence),
     /// Complete on its own. A failed save explains the refusal itself. A successful
-    /// save awaiting a preview cannot yet say whether the session will start.
+    /// save awaiting a preview, wake or goal check cannot yet say whether the session will start.
     Standalone(HostSentence),
 }
 
@@ -701,8 +701,12 @@ fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
     let (launching, checking, redrawing) = (launcher.clone(), launcher.clone(), launcher.clone());
     let telling = launcher.clone();
     Owner {
-        launch: Rc::new(move |ask, _, mark, window, cx| {
+        launch: Rc::new(move |ask, kind, mark, window, cx| {
             let _ = launching.update(cx, |launcher, cx| {
+                // Saving succeeded independently of any remaining checks before dispatch.
+                if let AnswerKind::Permanent = kind {
+                    launcher.setting_saved(ask);
+                }
                 if let Some(target) = ask.target.clone() {
                     let checkout = ask.asked_checkout();
                     launcher.submit_or_wait_for_preview(
@@ -909,13 +913,6 @@ impl Permanent {
         } else if saved {
             attempt.succeeded(cx);
             (owner.launch)(&ask, AnswerKind::Permanent, mark, window, cx);
-            // The answer's own wake, or the preview after it, can still fail. The form then comes back with that
-            // refusal and has to say that the host setting was saved too (R-Y0FQK).
-            if let Some(launcher) = owner.launcher.as_ref().and_then(WeakEntity::upgrade)
-                && super::super::launch::wake_holds_launcher(launcher.entity_id(), cx)
-            {
-                launcher.update(cx, |launcher, _| launcher.setting_saved(&ask));
-            }
         } else {
             stop_asking_then_launch(ask, attempt, owner, mark, window, cx);
         }

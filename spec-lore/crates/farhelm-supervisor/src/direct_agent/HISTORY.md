@@ -768,3 +768,14 @@ cited rule; nothing here is a current rule.
   Neither Waiting nor the few rows that fit on screen tell Restart what it would stop. The maintainer chose to ask about
   confirmed work and keep billed environments awake when tracking is incomplete. Source: plan `direct-agent-codex`,
   decision 3.
+- 2026-12-27 (R-AE47K, R-2G0T3, R-3CZP5, R-GB1W8, R-ACCKR): A lost Codex reply can leave a submitted message's receipt
+  in history. Only its client ID ties that receipt to the outstanding submission. History carries neither a live
+  approval callback nor proof of the current sandbox. Require fresh evidence for each before continuing. Source: plan
+  `direct-agent-codex`, decision 4 and gap recovery.
+- 2026-12-27 (R-A6JEC, R-BQ832, R-K32D7): Resuming a Codex goal can spend money without another prompt. The maintainer
+  chose to check the captured thread with a separate app server and require explicit consent for an active or unknown
+  goal before stopping or resuming. Source: plan `direct-agent-codex`, decision 2.
+- 2026-12-27 (R-BWGME, R-N0Z5E, R-650Q4, R-05KGH): A clear can fail while the old Codex conversation is still usable.
+  Keep it until the candidate passes, then withdraw its capture before showing the new conversation or sending a prompt.
+  The maintainer chose to let background work carry on across a clear with a warning. Source: plan `direct-agent-codex`,
+  decisions 6 and 11.

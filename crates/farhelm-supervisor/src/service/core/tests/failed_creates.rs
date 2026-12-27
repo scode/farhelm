@@ -340,6 +340,7 @@ impl Failing {
             setup_persistent_hooks: false,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             req_id: 1,
             inherit_agent: false,
             cwd: "/".into(),

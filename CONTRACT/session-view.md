@@ -133,11 +133,12 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-GG433: Replace has its own anchored danger confirmation with neutral cancellation.
 - R-PWN9D: Delete is styled as the danger action and asks first in the same anchored way, even for an ended session,
   with the row prompt's consequence text (unless confirmations are skipped, within R-CR7XB's limits).
-- R-RDWSH: Restart's confirmation is anchored under its button; Escape cancels these top-row questions and returns focus
-  to the terminal (an explicit exception to R-DK175; Cancel follows R-DK175).
+- R-RDWSH: Restart's stop confirmation is anchored under its button. The Codex (Farhelm) goal warning is a separate
+  dialog (R-D5TWK). Escape cancels these top-row questions and returns focus to the terminal (an explicit exception to
+  R-DK175; Cancel follows R-DK175).
 - R-3VXG8: Skip session confirmations applies to the top row's Stop, Delete, Replace and Restart questions, the
   interrupted card's Replace and tab Close, with the screen's consent and existing guards (limits in R-CR7XB). Replace
-  still asks before losing an unsent draft.
+  still asks before losing an unsent draft. Resuming an active or unknown goal still asks (R-HXPNJ).
 - R-TB8SP: Split menus follow the shared keyboard rules: hover focuses without scrolling, arrows and Home/End move, only
   the focused enabled choice is highlighted (more in detail).
 
@@ -552,6 +553,9 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_it_is_unavailable_and_sends_nothing
 
 ### R-1DHJ0: Restart's reason for a reporting agent
+
+For Codex (Farhelm), qualify the Restart with… advice below. Only an ID Farhelm saved for that agent on this host in
+this folder can work (R-93YG7). Distinguish an unsaved ID from one the user can enter to resume.
 
 When compatibility prevents restarting an old Grok session, explain instead that Farhelm cannot verify that Grok Build
 2.x can reopen this conversation with its saved command and permissions. Point to Replace with where available and

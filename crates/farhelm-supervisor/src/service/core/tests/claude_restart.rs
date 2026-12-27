@@ -278,6 +278,7 @@ async fn restart(session: &ClaudeSession, launch: Launch, how: How) -> anyhow::R
                     .expect("the named resume argv"),
             };
             sup.restart_session_named(
+                None,
                 id,
                 false,
                 true,
@@ -1227,6 +1228,7 @@ async fn restart_over_control(
             extra_instructions: extra_instructions.map(str::to_string),
             req_id,
             named_start: None,
+            goal_consent: None,
             session_id: id.to_string(),
             stop_if_running: true,
             with: None,

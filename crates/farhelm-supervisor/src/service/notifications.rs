@@ -23,7 +23,8 @@
 //! - [`NotificationKind::HookSilent`]: the capture pass, when the 65-second
 //!   tripwire (`capture::report_liveness_tripwire`) fires for a launch.
 //! - [`NotificationKind::HookNotAdded`]: the spawn that could not configure the reporter for this launch.
-//! - [`NotificationKind::ResumeWithdrawn`]: Restart's record check (R-8CRM9).
+//! - [`NotificationKind::ResumeWithdrawn`]: Restart withdrew the resume offer (R-8CRM9).
+//! - [`NotificationKind::ThreadReadRefused`]: Codex refused the metadata read on Restart (R-8CRM9).
 //! - [`NotificationKind::ReporterMismatch`]: OMP admission, when the launch's
 //!   recorded reporter does not match this build.
 //! - [`NotificationKind::CodexPinCorrected`]: Codex admission, when the hook's
@@ -79,6 +80,10 @@ pub(crate) enum NotificationKind {
     HookNotAdded,
     /// A withdrawal reported by Restart (R-8CRM9).
     ResumeWithdrawn,
+    /// A refused read leaves the capture and the Resume offer in place.
+    /// The next capture pass would immediately mark a withdrawal resolved,
+    /// even though it has no new evidence that Codex can read the thread.
+    ThreadReadRefused,
     /// A launch whose conversation reporter does not match this build, so
     /// its reports cannot be accepted.
     ReporterMismatch,
@@ -110,10 +115,11 @@ pub(crate) enum NotificationKind {
 }
 
 impl NotificationKind {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::HookSilent,
         Self::HookNotAdded,
         Self::ResumeWithdrawn,
+        Self::ThreadReadRefused,
         Self::ReporterMismatch,
         Self::CodexPinCorrected,
         Self::GrokPinCorrected,
@@ -132,6 +138,7 @@ impl NotificationKind {
         match self {
             Self::HookSilent | Self::ResumeWithdrawn => true,
             Self::HookNotAdded
+            | Self::ThreadReadRefused
             | Self::ReporterMismatch
             | Self::CodexPinCorrected
             | Self::GrokPinCorrected
@@ -151,6 +158,7 @@ impl NotificationKind {
             NotificationKind::HookSilent => "hook_silent",
             NotificationKind::HookNotAdded => "hook_not_added",
             NotificationKind::ResumeWithdrawn => "resume_withdrawn",
+            NotificationKind::ThreadReadRefused => "thread_read_refused",
             NotificationKind::ReporterMismatch => "reporter_mismatch",
             NotificationKind::CodexPinCorrected => "codex_pin_corrected",
             NotificationKind::GrokPinCorrected => "grok_pin_corrected",
@@ -461,6 +469,7 @@ impl Supervisor {
                 unless_captured: true,
             },
             NotificationKind::ResumeWithdrawn
+            | NotificationKind::ThreadReadRefused
             | NotificationKind::ReporterMismatch
             | NotificationKind::CodexPinCorrected
             | NotificationKind::GrokPinCorrected
@@ -764,6 +773,10 @@ mod tests {
     #[test]
     fn silent_hook_advice_follows_each_eligible_agents_restart_timing() {
         for &kind in AgentKind::ALL {
+            // Direct agents report through their protocol and never wait for a terminal hook.
+            if kind.stream_kind() != farhelm_proto::StreamKind::Grid {
+                continue;
+            }
             let Some(readiness) = kind.restart_readiness() else {
                 continue;
             };
