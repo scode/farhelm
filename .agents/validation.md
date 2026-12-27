@@ -1101,13 +1101,14 @@ systemd or SSH substrate ran.
   keeper tests
   (`cargo nextest run -p farhelm-supervisor --lib -E 'test(/installation::|version_lock::|session_hold::/)'` and
   `cargo nextest run -p farhelm --test session_hold --test version_lock_forwarder`), each through the recorder with four
-  slots. The focused macOS CI job (not the release gate) also runs the desktop app's supervisor record and stop tests
-  the same way, with the stop's check that a process has finished exiting, which on macOS rests on the zombie state
-  alone:
-  `cargo nextest run -p farhelm-supervisor --lib -E 'test(/managed_supervisor::|procs::tests::finished_exiting/)'` (the
-  uninstall stop's own tests are part of `uninstall::` above). After the uninstall acceptance, in a step of its own that
-  runs whatever the steps before it did (so that a host failure cannot hide that gate), it runs the terminal host's
-  whole test suite, `cargo nextest run -p terminal-host`, the host's entry test in the CLI,
+  slots. Both jobs also run the supervisor's process tracking and cleanup tests through the recorder
+  (`cargo nextest run -p farhelm-supervisor --lib -E 'test(/^procs::|^service::sweep::/)'`), including the stop's check
+  that a process has finished exiting. The release gate uses the same filter on the supervisor library in its shared
+  build. Only the focused macOS CI job runs the desktop app's supervisor record and stop tests
+  (`cargo nextest run -p farhelm-supervisor --lib -E 'test(managed_supervisor::)'`). The uninstall stop's own tests are
+  part of `uninstall::` above. After the uninstall acceptance, the focused job runs a separate step even if the earlier
+  steps failed, so a host failure cannot hide the uninstall result. It runs the terminal host's whole test suite,
+  `cargo nextest run -p terminal-host`, the host's entry test in the CLI,
   `cargo nextest run -p farhelm --test terminal_host_entry`, the agent host's whole test suite and its entry test
   (`cargo nextest run -p agent-host` and `cargo nextest run -p farhelm --test agent_host_entry`), and the supervisor's
   spawning, its client, its host terminal runtime, discovery, the test-state cleanup and the command that stops a state
@@ -1512,7 +1513,8 @@ This inventory names the relevant local checks. The CI workflow (`ci.yml`) cover
 lints, the OMP reporter asset scenarios, the website build and its feedback endpoint tests, installer validation, the
 dependency license and source policy, generated-workflow validation, and the agent-instructions check. The x86_64 Linux
 release artifact job runs the workspace Rust tests, the GPUI end-to-end smoke and CentOS provisioning. Both it and the
-macOS job run the desktop app's and GPUI crates' tests. If either workflow changes, update this list in the same change.
+macOS job run the desktop app's and GPUI crates' tests. The macOS release job and the focused macOS CI job both run the
+supervisor's process tracking and cleanup tests. If either workflow changes, update this list in the same change.
 
 The CI workflow runs ONLY on demand: it has no push or pull-request trigger (removed 2026-09-12), so neither a PR, a
 `gh pr ready`, nor a merge to main starts a run. The release build gate is the validation that decides whether a build

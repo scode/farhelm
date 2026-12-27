@@ -95,17 +95,22 @@ jobs:
           # The desktop app's record of its detached supervisor, and the stop
           # that acts on it, rest on macOS's process identity and executable
           # path reads (the `KERN_PROC_PID` sysctl and `proc_pidpath`), which
-          # differ from Linux's procfs. So does the stop's check that a
-          # process has finished exiting (`procs::finished_exiting`), which
-          # on macOS rests on the zombie state alone.
+          # differ from Linux's procfs.
           python3 scripts/record-test-run.py \
             --runner nextest --kind development --selection 'macOS managed supervisor record tests' --concurrency '4 nextest slots; retries 0' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
-            -- cargo nextest run -p farhelm-supervisor --lib -E 'test(/managed_supervisor::|procs::tests::finished_exiting/)'
+            -- cargo nextest run -p farhelm-supervisor --lib -E 'test(managed_supervisor::)'
           python3 scripts/record-test-run.py \
             --kind development --selection 'macOS installed uninstall acceptance' --concurrency 'one fixture at a time' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- python3 scripts/test-uninstall.py --binary target/debug/farhelm --installer scripts/install.sh
+
+          # This includes the desktop app's check that its supervisor has finished
+          # exiting. On macOS a zombie has already closed its descriptors.
+          python3 scripts/record-test-run.py \
+            --runner nextest --kind development --selection 'macOS process tracking and cleanup tests' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run -p farhelm-supervisor --lib -E 'test(/^procs::|^service::sweep::/)'
       # The terminal host's real-pty tests: its pty, process and socket
       # behavior is what every later release relies on (crates/terminal-host/SPEC.md), and
       # macOS's pty and peer-credential calls differ from Linux's. A step of

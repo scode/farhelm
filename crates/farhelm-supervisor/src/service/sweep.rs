@@ -455,8 +455,7 @@ impl SweepTarget {
 /// non-dumpable) is routine and expected for a host-wide scan of processes
 /// this sweep does not necessarily own.
 ///
-/// macOS 26+ adds one more residual to that bucket, and it is the OS's
-/// choice rather than the target's: the kernel withholds the environment
+/// With System Integrity Protection on, macOS can withhold the environment
 /// region of `KERN_PROCARGS2` for Apple PLATFORM binaries even from a
 /// same-uid parent, so a reparented descendant exec'd into `/bin/sh` (or
 /// any other platform binary) reads as marker-less there no matter what
@@ -464,7 +463,7 @@ impl SweepTarget {
 /// process while it remains in the terminal's tree, which is why Delete roots
 /// its walk at every terminal the session has rather than the agent's alone;
 /// once reparented it is
-/// unreachable by this scan on that OS. The recorded follow-up is a
+/// unreachable by this scan when the marker is hidden. The recorded follow-up is a
 /// session-id membership channel (a terminal host's child is a session
 /// leader, and a SID survives fork, exec, and reparenting), deliberately deferred —
 /// see `procs::read_environ`'s docs for the observation itself.
@@ -1740,7 +1739,7 @@ impl ScopeUnits {
 /// asynchronous teardown work. Most callers pass at most one (an `Option` is
 /// an iterator); Delete passes every live terminal of the session, because
 /// when a terminal's root process shows no marker (macOS platform binaries
-/// hide theirs) and no scope holds it, a walk from that root is the only way
+/// can hide theirs) and no scope holds it, a walk from that root is the only way
 /// to reach its descendants. This function validates each pair again before
 /// the process walk; a changed or vanished identity is dropped as a root
 /// while marker and scope discovery continue, but an unreadable one fails
@@ -3250,8 +3249,8 @@ mod tests {
     /// pid — the only thing the marker sweep can find in a unit test.
     ///
     /// The child is the test binary in sleeper mode rather than a `sh`
-    /// child: on macOS 26+ the kernel withholds a PLATFORM binary's
-    /// environment from `KERN_PROCARGS2`, so a shell child is invisible to
+    /// child: on macOS the kernel can withhold a PLATFORM binary's
+    /// environment from `KERN_PROCARGS2`, so a shell child can be invisible to
     /// the very scan these tests exist to exercise — see
     /// [`crate::procs::sleeper`] for the full story, and
     /// `environ_markers_of`'s docs for what that means in production.
