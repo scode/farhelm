@@ -18,7 +18,7 @@ Priority: direct-agent-codex expedited f4003b553ab7a32e
 - [complete] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
 - [complete] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
-- [pending] `chat-cancel-file-checks.md` — Cancel pending file checks when leaving chat without interrupting downloads or copies.
+- [in-flight 6e0105] `chat-cancel-file-checks.md` — Cancel pending file checks when leaving chat without interrupting downloads or copies.
 - [pending] `switcher-highlight-stability.md` — Keep Enter from switching targets after a session disappears or an exact template match arrives.
 - [pending] `trash-delete-confirmation-wording.md` — Explain which folders Checkout Trash can delete in both Delete all confirmations.
 - [pending] `container-delete-wait-wording.md` — Document the 15-minute container creation wait and say when to try Delete again.
