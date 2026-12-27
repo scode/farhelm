@@ -455,6 +455,8 @@ pub enum StaleAnswer {
     /// settings, as [`StaleAnswer::Launch`]'s do, because those can be as the user left them: the default folder can
     /// move by itself.
     Setup,
+    /// A draft appeared after the last warning the user agreed to.
+    Draft,
     /// The registered custom agents are not the ones listed then.
     CustomAgents,
     /// A permanent YOLO answer's host write is still out, and no launch may pass it.
@@ -483,6 +485,8 @@ impl StaleAnswer {
                 .text("The session's setup changed before it could launch. Review it and press ")
                 .text(button)
                 .text(" again."),
+            StaleAnswer::Draft => HostSentence::new("launcher-source-draft-changed")
+                .text("This session now has an unsent draft. Press Replace again to discard it."),
             StaleAnswer::CustomAgents => HostSentence::new("launcher-setup-offer-agents-changed")
                 .text("The list of custom agents changed. Review your agent choice and press ")
                 .text(button)
@@ -620,6 +624,9 @@ fn write_refused(owner: &Owner, attempt: Attempt, reason: HostSentence, cx: &mut
 /// launcher would now refuse for a more specific reason. Leave any newer question or pending launch alone. It works
 /// even if an edit has retired the old question.
 ///
+/// A draft that arrived during the write blocks replacement even though the launch request still matches.
+/// Report the save separately in that case so the user sees both the lasting change and why Replace stopped.
+///
 /// When nothing was written, there are two kinds of reason. A changed installation or a changed launch is
 /// something the answer found out, and stays as a note until the next edit or launch. The launcher's own refusal
 /// (Save as template open, a template waiting for the model list, a host change, the source session busy) is drawn
@@ -631,7 +638,12 @@ fn stale_launcher_answer(
     cx: &mut App,
 ) {
     let _ = launcher.update(cx, |launcher, cx| {
-        if setting_saved {
+        if ask.source.is_some_and(|source| launcher.unwarned_draft(source, cx)) {
+            if setting_saved {
+                launcher.setting_saved(ask);
+            }
+            launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Draft));
+        } else if setting_saved {
             launcher.report_setting(YoloSettingResult::Saved(
                 HostSentence::new("launcher-yolo-setting-saved-words")
                     .host(&ask.host_name)
@@ -711,6 +723,7 @@ fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
                 let launcher = launcher.read(cx);
                 let source = ask.source.unwrap_or_default();
                 launcher.still_asks(attempt)
+                    && !launcher.unwarned_draft(source, cx)
                     && ask
                         .target
                         .as_ref()

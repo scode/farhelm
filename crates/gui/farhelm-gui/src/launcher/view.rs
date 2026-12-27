@@ -641,7 +641,7 @@ pub(crate) struct BatchApplied {
     pub(crate) model_set: bool,
 }
 
-/// What the user saw about the source and agreed to stop. A create has no source.
+/// What the user saw about the source and agreed to stop or lose. A create has no source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct SourceConsent {
     stop_working: bool,
@@ -649,6 +649,9 @@ pub(super) struct SourceConsent {
     /// A conversation can become resumable without changing `NothingAlive`. Launch and the inline answers
     /// must wait for the frame that shows the new warning even then.
     shows_replace_warning: bool,
+    /// The draft warning can appear alongside an existing warning without changing the Delete guard.
+    /// Keep it in the frame and through a wait. Only the app knows whether there is a draft.
+    loses_draft: bool,
 }
 
 /// The failed run an open YOLO or hook-setup question of Replace with may delete (R-2PHC8, R-6DWQA).
@@ -660,7 +663,8 @@ pub(super) struct SourceConsent {
 /// warning.
 ///
 /// Everything else in the consent stays live, because its warning visibly changes with it: a source that now runs or
-/// has ended, and whether tabs were shown open. Pin the consent before both the answer and the launch snapshot beside
+/// has ended, whether tabs were shown open, and whether replacing it loses a draft.
+/// Pin the consent before both the answer and the launch snapshot beside
 /// it are built from it, since the permanent YOLO answer compares the two later.
 #[derive(Default)]
 struct FailedRunPin(Option<FailedRun>);
@@ -728,9 +732,9 @@ pub(crate) struct Launcher {
     launch_revision: u64,
     /// The [`Self::launch_revision`] each frame showed.
     launch_frame: ActionFrame<u64>,
-    /// [`Self::press_wakes`] as each frame showed it. Apart from [`SourceAction::wakes`] for a click, which has to know
-    /// what was on screen when the button went down.
-    wake_frame: ActionFrame<bool>,
+    /// A click needs the wake and draft-loss warnings on screen before the button goes down.
+    /// Track them apart from availability, which the press itself can change by settling a typed model.
+    wake_frame: ActionFrame<bool, bool>,
     /// A keyboard event can redraw the launcher and recover focus from a removed chip before the user sees the
     /// new focus. An Enter in that gap cannot authorize a launch from the unseen frame.
     custom_chips_frame: ActionFrame<Vec<String>>,
@@ -785,6 +789,8 @@ pub(crate) struct Launcher {
     /// Previous observation for detecting when answers become available again. A press checks the live slot.
     another_was_busy: bool,
     _launch_slot: Subscription,
+    /// A change to the source's draft can change Replace with's warning without a new listing or an edit to the form.
+    _source_draft: Subscription,
     /// The helm's last refusal. Editing or retrying clears it unless the registration is still missing.
     /// The draft can't change which custom agent a restart needs.
     refused: Option<launch::RefusedLaunch>,
@@ -1141,6 +1147,11 @@ impl Launcher {
             pressed: false,
             another_was_busy: launch::another_busy(cx.entity_id(), cx),
             _launch_slot: launch::observe_slot(cx),
+            _source_draft: cx.observe_global::<crate::drafts::PromptDrafts>(|launcher, cx| {
+                if matches!(&launcher.draft.mode, Mode::ReplaceWith { .. }) {
+                    cx.notify();
+                }
+            }),
             source_frame: ActionFrame::default(),
             launch_revision: 0,
             launch_frame: ActionFrame::default(),
@@ -1811,14 +1822,26 @@ impl Launcher {
 
     /// What Replace with says beside its main action about its source as the store shows it now, and the Delete guard a
     /// press sends ([`replace::launcher_warning`]): the warning follows the source's state while the launcher stays open,
-    /// and the guard is the one matching what is drawn. A source the store no longer holds shows nothing and sends the
-    /// strictest guard. `None` outside Replace with.
+    /// and the guard is the one matching what is drawn. A missing row supplies no warning and the
+    /// strictest guard. The local draft warning is independent of the listing. `None` outside Replace with.
     fn replace_warning(&self, cx: &App) -> Option<(Option<String>, DeleteGuard)> {
         let Mode::ReplaceWith { source } = &self.draft.mode else {
             return None;
         };
         let row = self.store.read(cx).collections().get::<SessionRow>(source);
         Some(row.map_or((None, DeleteGuard::NothingAlive), replace::launcher_warning))
+    }
+
+    /// Replace with deletes the source even when its row has fallen out of the listing. Restart with
+    /// keeps its key, so the same draft is still there after the restart.
+    fn loses_draft(&self, cx: &App) -> bool {
+        matches!(&self.draft.mode, Mode::ReplaceWith { source } if crate::drafts::has_prompt(source, cx))
+    }
+
+    /// The first draft can appear while an answer waits. Nothing sent to the helm
+    /// can guard against losing that draft, so check locally before dispatch and across setting writes.
+    fn unwarned_draft(&self, source: SourceConsent, cx: &App) -> bool {
+        !source.loses_draft && self.loses_draft(cx)
     }
 
     /// Each live warning and its answer agree on whether the agent or tabs may be stopped. Different tab counts
@@ -1828,6 +1851,7 @@ impl Launcher {
         SourceConsent {
             stop_working: self.source_working(cx),
             shows_replace_warning: matches!(replacement, Some((Some(_), _))),
+            loses_draft: self.loses_draft(cx),
             delete: replacement.map(|(_, guard)| guard),
         }
     }
@@ -1843,7 +1867,15 @@ impl Launcher {
             "The agent is working. This action stops it before restarting.".to_owned()
         } else {
             let (warning, _) = self.replace_warning(cx)?;
-            warning?
+            if self.loses_draft(cx) {
+                let loss = crate::drafts::DRAFT_LOSS_WARNING;
+                match warning {
+                    Some(warning) => format!("{warning} {loss}"),
+                    None => loss.to_owned(),
+                }
+            } else {
+                warning?
+            }
         };
         Some(
             div()
@@ -2137,6 +2169,12 @@ impl Launcher {
             .flatten();
         self.clear_press_result();
         self.yolo_setting_result = saved;
+        // A refused press carries default consent so the form can explain the actual refusal.
+        // Check a launchable request even on the hidden continuation after a host wake.
+        if self.unwarned_draft(source, cx) && self.refusal(cx).is_none() {
+            self.launch_dropped(Note::StaleAnswer(yolo_question::StaleAnswer::Draft), cx);
+            return;
+        }
         let answer = yolo_answer.as_ref();
         let yolo_consent = answer.and_then(|answer| answer.consent.as_ref());
         if yolo_consent.is_some_and(|target| !self.matches_yolo_target(target, cx)) {
@@ -3210,7 +3248,9 @@ impl Render for Launcher {
         // key, so the button must not look or act busy then.
         let launch_busy = holding || self.checking_setting() || self.hook_inline(cx).is_some();
         let launch_action = self.launch_frame.capture(self.launch_revision, (), window);
-        let wake_action = self.wake_frame.capture(self.press_wakes(cx), (), window);
+        let wake_action = self
+            .wake_frame
+            .capture(self.press_wakes(cx), source.loses_draft, window);
         let source_action = if self.ends_a_run() {
             let action = SourceAction {
                 consent: source,
@@ -3877,7 +3917,7 @@ impl Render for Launcher {
                 if !launcher.accepts_default_folder(folder_action.as_ref(), cx) {
                     return;
                 }
-                // A click runs on release. The launch revision and host wake state must already
+                // A click runs on release. The launch revision, wake and draft-loss warnings must already
                 // have been on screen when the button went down.
                 // Whether the action is available is not held to that: going down on Launch can itself apply the model
                 // typed in the field, which makes it available.

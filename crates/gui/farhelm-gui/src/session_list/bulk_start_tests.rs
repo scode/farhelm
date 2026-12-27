@@ -759,6 +759,136 @@ fn a_marked_replace_takes_a_failed_direct_agent_once_it_has_ended(cx: &mut TestA
 
 // ---- When it asks ----------------------------------------------------------------------------------------------------
 
+/// A draft can outlive the editor that wrote it. Seed that state directly so the tests can
+/// also exercise changes with the question open or another request in flight.
+fn keep_draft(key: &str, cx: &mut gpui::App) {
+    let mut draft = crate::drafts::PromptDraft::default();
+    draft.draft.text = "private prompt".to_owned();
+    crate::drafts::keep_prompt(key, draft, cx);
+    assert_eq!(crate::drafts::prompt_text(key, cx), Some("private prompt"));
+}
+
+/// With Skip on, only the replacement loses its draft. Ask before either request, identify
+/// the loss without quoting the text, and let Cancel keep both drafts and both marks.
+#[gpui::test]
+fn a_draft_on_a_replace_makes_the_whole_press_ask(cx: &mut TestAppContext) {
+    let run = "ab".repeat(16);
+    let replace = session("a")
+        .ended_failed_direct(&run)
+        .restart_offer("not_captured");
+    let restart = session("b").ended_failed_direct(&run).host(3);
+    let (mut fake, list, cx) = open_list(cx, snapshot(&[(replace, 0), (restart, 0)], true));
+    requests(&mut fake);
+    cx.update(|_, cx| {
+        keep_draft("a", cx);
+        keep_draft("b", cx);
+    });
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_asks(cx, "Restart 1 session and replace 1?");
+    assert!(consequence(cx, "a").contains("unsent draft"));
+    assert!(!consequence(cx, "a").contains("private prompt"));
+    assert!(!consequence(cx, "b").contains("draft"));
+    assert!(settle_queries(&mut fake).is_empty());
+    test_support::click(cx, "prompt-cancel");
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(settle_queries(&mut fake).is_empty());
+    for key in ["a", "b"] {
+        assert!(stored(&list, key, cx));
+        cx.update(|_, cx| assert_eq!(crate::drafts::prompt_text(key, cx), Some("private prompt")));
+    }
+    press(cx);
+    confirm(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(
+        paths(&sent),
+        ["/api/sessions/a/replace", "/api/sessions/b/restart"]
+    );
+    assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(true));
+    cx.update(|_, cx| assert_eq!(crate::drafts::prompt_text("b", cx), Some("private prompt")));
+}
+
+/// A local draft can appear without a new listing. Reword the open question and keep
+/// the independent warning about the agent whose status was permanently lost.
+#[gpui::test]
+fn a_draft_rewords_a_lost_status_question(cx: &mut TestAppContext) {
+    let source = unresumable_running("a").status_lost();
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(source, 0)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    press(cx);
+    assert!(consequence(cx, "a").contains("may still be running"));
+    assert!(!consequence(cx, "a").contains("draft"));
+    cx.update(|_, cx| keep_draft("a", cx));
+    test_support::settle(cx);
+    let words = consequence(cx, "a");
+    assert!(
+        words.contains("may still be running") && words.contains("unsent draft"),
+        "{words}"
+    );
+    assert!(settle_queries(&mut fake).is_empty());
+    confirm(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/a/replace"]);
+    assert_eq!(field(&sent[0], "refuse_if_tabs_open"), json!(true));
+}
+
+/// A draft may appear in the same update as Confirm, before the list gets to reword.
+/// A click on the old question cannot authorize discarding that draft.
+#[gpui::test]
+fn a_confirm_that_beats_the_draft_warning_cannot_replace(cx: &mut TestAppContext) {
+    let source = session("a")
+        .ended_failed_direct(&"ab".repeat(16))
+        .restart_offer("not_captured");
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(source, 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    press(cx);
+    assert!(!consequence(cx, "a").contains("draft"));
+    show_next_frame(cx);
+    let button = test_support::center(cx, "prompt-confirm");
+    cx.update(|window, cx| {
+        keep_draft("a", cx);
+        test_support::click_before_redraw(button, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Replace: {CHANGED_WHILE_ASKING}"))
+    );
+    assert_eq!(markers(cx), ["a"]);
+}
+
+/// A draft on the Restart must not make Skip ask. A new one on the queued Replace
+/// invalidates that press even though the host's listing and guards haven't changed.
+#[gpui::test]
+fn a_draft_appearing_while_a_replace_waits_keeps_it_marked(cx: &mut TestAppContext) {
+    let run = "ab".repeat(16);
+    let restart = session("a").ended_failed_direct(&run);
+    let replace = session("b")
+        .ended_failed_direct(&run)
+        .restart_offer("not_captured");
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(restart, 0), (replace, 0)], true));
+    requests(&mut fake);
+    cx.update(|_, cx| keep_draft("a", cx));
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert!(!drawn(cx, "prompt"));
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/a/restart"]);
+    cx.update(|_, cx| keep_draft("b", cx));
+    fake.reply(sent[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(!fake.commands().iter().any(starts));
+    assert_eq!(
+        label_of(cx, "session-outcome-b"),
+        Some(format!("Replace: {CHANGED_WHILE_WAITING}"))
+    );
+    assert_eq!(markers(cx), ["b"]);
+}
+
 /// Two sessions with tabs and one without, each on its own host so that a confirmed batch sends all three at once,
 /// with Skip session confirmations as `skip`: the press asks once about all of them, Cancel sends nothing and keeps the
 /// marks, and Confirm sends each Replace with the guard its row showed.

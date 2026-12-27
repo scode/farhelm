@@ -41,9 +41,9 @@ part.
 - R-2AHS7: The supervisor applies the same working rule from its own reading at the moment of the restart, so an agent
   that began working after an unconfirmed click is refused, not stopped.
 - R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped, the session shows no open terminal
-  tab, and its status is not lost for good (R-CR7XB). The marked bar's Restart/Replace asks once before any replacement
-  unless confirmations are skipped. A replacement with open terminal tabs or permanently lost status always asks. Keep
-  the exclusions in R-HEN3Y.
+  tab, its status is not lost for good and no unsent draft would be stranded (R-CR7XB). The marked bar's Restart/Replace
+  asks once before any replacement unless confirmations are skipped. A replacement that would close open terminal tabs,
+  replace a session with permanently lost status or strand a draft always asks. Keep the exclusions in R-HEN3Y.
 
 **The terminal across Restart**
 
@@ -281,9 +281,12 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_sessi
 ### R-9H18Q: Replace and the marked bar
 
 The marked bar's question names the replacements and explains that each starts fresh and loses the prior session and
-output. R-4B1FS governs the batch, including the exceptions to Skip session confirmations.
+output. Single and marked replacements identify any unsent drafts at risk in the same question. R-4B1FS governs the
+batch, including the exceptions to Skip session confirmations.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_an_unsent_draft,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_draft_on_a_replace_makes_the_whole_press_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::one_question_covers_a_press_that_would_close_tabs,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_open_tabs,

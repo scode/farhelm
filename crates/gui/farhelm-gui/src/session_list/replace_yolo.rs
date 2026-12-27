@@ -38,8 +38,8 @@
 //!   session's own key, at most once per question. The guarded answer carries the same guard and source key with a
 //!   guarded launch in the Replace-with body. All three answers keep a batch's eligibility check, even after
 //!   the batch has cleared its marks.
-//! - **It covers what the question showed, no more** (R-WCVME). If the source has left the listing or has another host
-//!   or launch by the time of the answer ([`as_asked`]), nothing is sent and the session says so. The permanent answer
+//! - **It covers what the question showed, no more** (R-WCVME). If the source has left the listing, has another host
+//!   or launch, or acquired a draft since dispatch, nothing is sent and the session says so. The permanent answer
 //!   checks before it writes the host's setting and again after, and the note then adds that the host no longer asks.
 //!   A host change already in flight does not stop that write. It holds back only the Replace, and the session's line
 //!   says both.
@@ -267,6 +267,7 @@ pub(crate) fn ask(
     let expected_incarnation = host_view.map(|host| host.incarnation);
     let shown = Rc::new(ShownSource {
         key: source.to_owned(),
+        had_draft: sent.had_draft,
         host,
         host_name: host_name.clone(),
         launch,
@@ -339,6 +340,7 @@ pub(crate) fn ask(
 /// The source as its question shows it, which is what an answer covers.
 struct ShownSource {
     key: String,
+    had_draft: bool,
     host: i64,
     host_name: HostText,
     launch: SessionLaunch,
@@ -348,6 +350,9 @@ struct ShownSource {
 /// filter that leaves the open session's row out does not count as a change, since the helm still carries that
 /// session's entry (R-4J40Y). The one check behind every answer that starts a session (R-WCVME).
 fn as_asked<'a>(shown: &ShownSource, cx: &'a App) -> Option<&'a SessionRow> {
+    if !shown.had_draft && crate::drafts::has_prompt(&shown.key, cx) {
+        return None;
+    }
     session::current_store(cx)?
         .read(cx)
         .collections()
@@ -358,7 +363,7 @@ fn as_asked<'a>(shown: &ShownSource, cx: &'a App) -> Option<&'a SessionRow> {
 /// Say on the session `key` that an answer sent nothing because the session is not as its question showed it, and, if
 /// the permanent answer had already saved it, that the host `yolo_allowed_on` now starts YOLO sessions without asking.
 /// The line is kept for the session even while the window has no row to show it on, and shows if the row comes back.
-fn source_changed(key: &str, yolo_allowed_on: Option<HostText>, cx: &mut App) {
+pub(super) fn source_changed(key: &str, yolo_allowed_on: Option<HostText>, cx: &mut App) {
     let Some(operations) = session::current_operations(cx) else {
         return;
     };

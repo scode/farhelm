@@ -2393,7 +2393,7 @@ fn a_command_restarts_yolo_question_speaks_of_the_assertion(cx: &mut TestAppCont
 
 /// An Antigravity (Farhelm) agent launch as the helm stores one: Guarded, a model and an effort, a start command that
 /// speaks the protocol, and no resume command, because the agent resumes over its protocol (R-CWSC0).
-fn direct_launch() -> Value {
+pub(super) fn direct_launch() -> Value {
     json!({
         "kind": "agent",
         "selection": {

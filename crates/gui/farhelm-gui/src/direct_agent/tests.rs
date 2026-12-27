@@ -5812,7 +5812,7 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
 /// an editor whose prompts nothing could take.
 ///
 /// Spec: after `Exited`, the ended line is drawn, the editor is not, the activity line reads `Ended`, and the
-/// experimental session's `· exp` mark stays on the prompt strip.
+/// experimental session's `· exp` mark stays on the prompt strip. An empty draft offers nothing to copy.
 #[gpui::test]
 fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -5831,6 +5831,7 @@ fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut Tes
     });
     assert!(test_support::drawn(h.cx, ENDED_ID));
     assert!(!h.has_element(COMPOSER_ID));
+    assert!(!h.has_element("copy-ended-draft"), "nothing to copy");
     assert!(
         test_support::drawn(h.cx, EXP_ID),
         "the experimental mark stays"
@@ -10837,12 +10838,15 @@ fn a_late_upload_after_a_failed_setup_keeps_the_draft_a_walk_set_aside(cx: &mut 
 /// walk restores what the user had typed).
 ///
 /// Spec: after the scenario of the test above (a walk onto the held `queued prompt`, a failed setup, a late upload's
-/// chip), a replacement run on the same view starts and becomes ready. The editor shows `queued prompt` with the chip;
+/// chip), Copy draft gets the set-aside text even while the editor holds the history entry. A replacement run
+/// on the same view starts and becomes ready. The editor shows `queued prompt` with the chip;
 /// Down brings back `my long draft` with the chip, and the UI session keeps `my long draft` with the chip.
 #[gpui::test]
 fn down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.walk_then_fail_with_a_late_upload();
+    click(h.cx, "copy-ended-draft");
+    assert_eq!(h.clipboard_text().as_deref(), Some("my long draft"));
     // A Restart reaches the view as a reattach whose snapshot names another run, as the replacement-run tests drive it.
     h.fake().drop_proven_link();
     settle(h.cx);
@@ -10859,6 +10863,8 @@ fn down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk(cx: &mu
         h.has_element(COMPOSER_ID),
         "the premise: the replacement run's editor is drawn"
     );
+    assert!(!h.has_element("copy-ended-draft"));
+    assert!(h.sent().is_empty(), "Restart must not submit the draft");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("queued prompt"),
@@ -11087,7 +11093,7 @@ fn a_file_finishing_after_a_failed_setup_shows_a_removable_chip_beside_the_faile
 /// the editor and the new-lines pill; the draft keeps them for when the veil goes.
 ///
 /// Spec: with a kept draft holding one chip and a view made again on a failed run, the chip is drawn. Made inert, the
-/// chip list is not drawn, so it holds no Tab stop; made live again, the chip is drawn once more.
+/// chip list, draft and Copy button are absent from the Tab order. They return when the veil goes.
 #[gpui::test]
 fn a_closed_surfaces_chips_are_hidden_while_it_is_inert(cx: &mut TestAppContext) {
     use super::view::CHIPS_ID;
@@ -11107,12 +11113,15 @@ fn a_closed_surfaces_chips_are_hidden_while_it_is_inert(cx: &mut TestAppContext)
     h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
     settle(h.cx);
     assert!(!h.has_element(CHIPS_ID), "no chip under the veil");
+    assert!(!h.has_element("ended-draft"));
+    assert!(!h.has_element("copy-ended-draft"));
     h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
     settle(h.cx);
     assert!(
         h.has_element(FIRST_CHIP_ID),
         "the chip is back with the veil gone"
     );
+    assert!(h.has_element("copy-ended-draft"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/f0.txt"]);
 }
 

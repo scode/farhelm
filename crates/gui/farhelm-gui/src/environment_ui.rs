@@ -2257,7 +2257,8 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
         ProviderKind::Tensorlake | ProviderKind::Podman => {
             "Stop, delete, replace, restart, and close terminal tabs on the first click. Deleting or replacing a \
              session with open terminal tabs or a session whose status Farhelm has permanently lost still asks to \
-             confirm. So does deleting any sandbox or container session. \
+             confirm. So does deleting any sandbox or container session, or replacing a \
+             session with an unsent draft. \
              On a Mac, pressing ⌘W right after a terminal tab closes also asks. \
              Stop and suspend skips only the warning about open tabs. Farhelm still asks before suspending if work \
              may be active or sessions will be skipped. Other prompts (YOLO mode, hosts, trash, and config imports) \

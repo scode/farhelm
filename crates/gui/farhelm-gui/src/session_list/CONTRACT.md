@@ -171,10 +171,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   answered, also while a filter leaves the open session's row out (R-4J40Y): a concurrent rename can carry over, and the
   directory stays fixed for that session.
 - R-WCVME: If, before a one-time, permanent or guarded answer to Replace's YOLO question, the helm no longer lists or
-  carries the source (a filter alone does not remove the open session, R-4J40Y), the source moves to another host or its
-  saved launch changes, the desktop sends no Replace and records the note asking the user to choose Replace again; a
-  permanent answer checks this before it saves the host setting (accepted gap for a source that is no longer listed in
-  detail).
+  carries the source (a filter alone does not remove the open session, R-4J40Y), the source moves to another host, its
+  saved launch changes or it gains an unsent draft the user wasn't warned about, the desktop sends no Replace and
+  records the note asking the user to choose Replace again; a permanent answer checks this before it saves the host
+  setting (accepted gap for a source that is no longer listed in detail).
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-P529B: Desktop environment-session Delete sends `?delete_environment_session=true` (plus `failed_run` for non-ended
   direct Errors), while whole-environment consent covers all sessions. On a 504 carry-on, a session Delete keeps the
@@ -609,6 +609,7 @@ setting, and a later failure in the notices bell does not mention it. Accepted g
 session nor has it open, that message is not shown, and only the host's settings show the saved change.
 
 enforced_by: test:lifecycle_tests.rs::an_answer_leaves_a_note_if_the_source_left_the_listing,
+test:lifecycle_tests.rs::a_new_draft_refuses_an_unwarned_replace_and_its_yolo_retry,
 test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_replace_once,
 test:lifecycle_tests.rs::an_approving_answer_sends_nothing_once_the_source_changed,
 test:lifecycle_tests.rs::cancel_leaves_no_note_after_the_source_changed,

@@ -79,10 +79,9 @@
 //!   session that can resume is never started over. Each request carries the consent of a click that asked nothing
 //!   (the drawn row's Delete guard for Replace) and asks the host to check that the batch still offers that action.
 //! - **Ask once before any replacement** (R-4B1FS, R-CR7XB). Restart alone never makes the press ask.
-//!   Skip waives the question unless a replacement would close tabs or has permanently lost status.
-//!   One answer covers the whole batch, so the question lists every session the press acts
-//!   on, since an answer covers only what was listed: which ones restart and which are replaced, the tabs that close
-//!   and any agent that stops. A listed session leaves it, with a line, once its row stands for another run or can't be
+//!   Even with Skip on, a replacement asks about open tabs, a retained draft or permanently lost status.
+//!   The question lists every session the press acts on, which ones restart and which are replaced, the tabs that
+//!   close, the drafts lost and any agent stopped. A session leaves it once its row stands for another run or can't be
 //!   started from here ([`Target::refrozen`]). An open bulk Stop or Delete follows a newer failed run instead
 //!   (R-G7ACS).
 //! - **Possibly running agents.** With confirmations on, a row whose Replace would end an agent that may
@@ -399,6 +398,8 @@ enum Guard {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Start {
     how: How,
+    /// A Replace strands a draft under the old key. Only its presence belongs in the question.
+    loses_draft: bool,
     /// Skip session confirmations as the bar drew it, which [`How::of`] reads again whenever the row is checked.
     skipped: bool,
     /// The failed run the row named: only a directly integrated agent's Error names one, ended or not.
@@ -408,6 +409,19 @@ struct Start {
 }
 
 impl Start {
+    /// Freeze the local draft warning alongside the run and the host's guards. The bar and
+    /// the question must agree about which replacements would lose a draft.
+    fn of(key: &str, row: &SessionRow, skipped: bool, cx: &App) -> Result<Self, CannotStart> {
+        let how = How::of(row, skipped)?;
+        Ok(Self {
+            how,
+            loses_draft: how.loses_draft(key, cx),
+            skipped,
+            failed_run: row.info.failed_run(),
+            ended: stop::shows_agent_ended(row),
+        })
+    }
+
     /// Whether `row` still stands for the run this start was frozen from. Asked while the question is open and again
     /// at the row's turn, since a row can wait behind others on its host long after the user acted.
     ///
@@ -504,29 +518,25 @@ impl Target {
         }
     }
 
-    /// `row` as a target of Restart/Replace that gets `how`, decided with Skip session confirmations as `skipped`
-    /// ([`How::of`]).
+    /// What the question says about this session, including only the losses this action entails.
     fn starting(
         key: &str,
         row: &SessionRow,
-        how: How,
-        skipped: bool,
+        start: Start,
         collections: &Collections,
         pending: Option<i64>,
     ) -> Target {
-        let consequence = match how {
+        let consequence = match start.how {
             How::Restart { stop_if_running } => restart::bulk_consequence(row, stop_if_running),
             // Even a session with no conversation to resume can have output worth keeping.
-            How::Replace(_) => BulkStatement::new(format!(
-                "{} You lose the old session and its output.",
-                replace::bulk_consequence(row).text()
-            )),
-        };
-        let start = Start {
-            how,
-            skipped,
-            failed_run: row.info.failed_run(),
-            ended: stop::shows_agent_ended(row),
+            How::Replace(_) => {
+                let loss = if start.loses_draft {
+                    "You lose the old session, its output, and your unsent draft."
+                } else {
+                    "You lose the old session and its output."
+                };
+                BulkStatement::new(format!("{} {loss}", replace::bulk_consequence(row).text()))
+            }
         };
         Target::with(
             key,
@@ -567,13 +577,14 @@ impl Target {
     /// listed. Without that check the answer could stop an agent nobody was asked about, since a new failure can read
     /// exactly like the old one.
     ///
-    /// A session that only switched between Restart and Replace, or whose tabs changed, stays and is reworded.
+    /// A change in action, tabs or draft loss rewords the same session's line.
     fn refrozen(
         &self,
         row: &SessionRow,
         collections: &Collections,
-        pending: Option<i64>,
+        cx: &App,
     ) -> Result<Target, String> {
+        let pending = super::seen::pending(row, cx);
         let lifecycle = |action| {
             Target::frozen_as(
                 action,
@@ -590,8 +601,8 @@ impl Target {
             Guard::Start(start) => start,
         };
         let environment = Environment::of(row, collections).and_then(start_refusal);
-        let how =
-            How::of(row, start.skipped).map_err(|cannot| cannot_start(environment, cannot))?;
+        let current = Start::of(&self.key, row, start.skipped, cx)
+            .map_err(|cannot| cannot_start(environment, cannot))?;
         if let Some(refusal) = environment {
             return Err(refusal.to_owned());
         }
@@ -601,8 +612,7 @@ impl Target {
         Ok(Target::starting(
             &self.key,
             row,
-            how,
-            start.skipped,
+            current,
             collections,
             pending,
         ))
@@ -651,7 +661,14 @@ impl Target {
         false
     }
 
-    /// Refuse a Restart/Replace locally if the listing already shows that this row would get a different action or
+    /// A draft can appear while the question is open or the row waits behind another
+    /// on its host. Even a filtered-out row needs this check at dispatch. The
+    /// supervisor has no way of knowing what drafts this window holds.
+    fn unwarned_draft(&self, cx: &App) -> bool {
+        matches!(self.guard, Guard::Start(start) if !start.loses_draft && start.how.loses_draft(&self.key, cx))
+    }
+
+    /// Refuse a Restart/Replace locally if it would lose an unwarned draft or the listing shows a different action or
     /// guard, or stands for another run ([`Start::same_run`]: a Restart's request is the same for both). This also
     /// checks the first row, whose offer may have changed since the bar drew.
     ///
@@ -662,6 +679,9 @@ impl Target {
         let Guard::Start(start) = self.guard else {
             return false;
         };
+        if self.unwarned_draft(cx) {
+            return true;
+        }
         let Some(store) = session::current_store(cx) else {
             return false;
         };
@@ -774,6 +794,11 @@ enum CannotStart {
 }
 
 impl How {
+    /// Restart keeps the same draft, even when a different row makes the batch ask.
+    fn loses_draft(self, key: &str, cx: &App) -> bool {
+        matches!(self, How::Replace(_)) && crate::drafts::has_prompt(key, cx)
+    }
+
     /// The name a Replace's not-started line leads with, also for a row that gets no Replace ([`StartTarget::target`]).
     const REPLACE: &'static str = "Replace";
 
@@ -970,21 +995,22 @@ impl DrawnStart {
             .filter_map(|key| {
                 let row = collections.get::<SessionRow>(key)?;
                 (!retired::is(row)).then(|| {
-                    let how = How::of(row, skipped);
+                    let start = Start::of(key, row, skipped, cx);
                     StartTarget {
                         key: key.clone(),
-                        target: how.map(|how| {
+                        target: start.map(|start| {
                             Target::starting(
                                 key,
                                 row,
-                                how,
-                                skipped,
+                                start,
                                 collections,
                                 super::seen::pending(row, cx),
                             )
                         }),
-                        asks: matches!(how, Ok(How::Replace(_)))
-                            && (!skipped || delete::always_asks(row)),
+                        asks: start.is_ok_and(|start| {
+                            matches!(start.how, How::Replace(_))
+                                && (!skipped || delete::always_asks(row) || start.loses_draft)
+                        }),
                         environment_refusal: Environment::of(row, collections)
                             .and_then(start_refusal),
                     }
@@ -1114,15 +1140,13 @@ fn reconciled(
         .iter()
         .filter_map(|drawn| {
             let target = match collections.get::<SessionRow>(&drawn.key) {
-                Some(row) => {
-                    match drawn.refrozen(row, collections, super::seen::pending(row, cx)) {
-                        Ok(target) => target,
-                        Err(line) => {
-                            excluded.push((drawn.clone(), Left::Start(line)));
-                            return None;
-                        }
+                Some(row) => match drawn.refrozen(row, collections, cx) {
+                    Ok(target) => target,
+                    Err(line) => {
+                        excluded.push((drawn.clone(), Left::Start(line)));
+                        return None;
                     }
-                }
+                },
                 None if session::listing_proves_gone(collections, &drawn.key) => return None,
                 None => drawn.clone(),
             };
@@ -1453,8 +1477,8 @@ impl SessionList {
     /// The bulk question about `targets` was confirmed: move focus to "N marked", then run the targets still shown and
     /// still marked (an answer may lose a target, never gain one).
     ///
-    /// An answer can land after a listing changed and before the question was reworded for it. A Restart/Replace target
-    /// that the reword would have dropped is dropped here instead, with the same line, and so keeps its mark.
+    /// An answer can beat a reword. A Restart/Replace target that the reword would have dropped,
+    /// or whose draft loss the question didn't cover, gets a line here and keeps its mark.
     /// [`Target::changed_since_press`] would catch a changed run at dispatch but say it changed while queued.
     /// It doesn't check the environment, so a suspension alone would go unnoticed by that check.
     ///
@@ -1483,13 +1507,14 @@ impl SessionList {
                     }
                     continue;
                 }
-                let left = collections.get::<SessionRow>(&target.key).and_then(|row| {
-                    target
-                        .refrozen(row, collections, super::seen::pending(row, cx))
-                        .err()
-                });
+                let left = collections
+                    .get::<SessionRow>(&target.key)
+                    .and_then(|row| target.refrozen(row, collections, cx).err());
                 match left {
                     Some(line) => Left::Start(line).explain(target, cx),
+                    None if target.unwarned_draft(cx) => {
+                        Left::Start(CHANGED_WHILE_ASKING.to_owned()).explain(target, cx)
+                    }
                     None => admitted.push(target.clone()),
                 }
             }
@@ -1879,8 +1904,8 @@ impl SessionList {
 
     // ---- Rewording -----------------------------------------------------------------------------------------------------
 
-    /// Check both store pushes and pending read marks. A refusal can change the
-    /// status without a push, and a push can precede dispatch of its automatic mark.
+    /// Check store pushes, pending read marks and local drafts. A refused mark can change the
+    /// status without a push, and a draft can appear without one.
     /// The deferred reword compares again after dispatch, before changing the question.
     pub(super) fn reconcile_bulk_question(&mut self, cx: &mut Context<Self>) {
         let Some(store) = session::current_store(cx) else {

@@ -608,6 +608,25 @@ pub(crate) fn prompt_ref<'a>(session: &str, cx: &'a App) -> Option<&'a PromptDra
         .flatten()
 }
 
+/// The unsent text belongs to the session even after its editor has gone away (R-F8PMQ).
+/// Copy reads the original spelling, including whitespace, never the escaped display text or a
+/// history entry the editor was showing when the agent ended.
+pub(crate) fn prompt_text<'a>(session: &str, cx: &'a App) -> Option<&'a str> {
+    prompt_ref(session, cx)
+        .map(|prompt| prompt.draft.text.as_str())
+        .filter(|text| !text.is_empty())
+}
+
+/// Single, marked and launcher replacements all leave the draft behind (R-CR7XB).
+pub(crate) const DRAFT_LOSS_WARNING: &str = "You'll lose your unsent draft.";
+
+/// Whether replacing the session would lose text the user typed and never sent. Replace leaves the draft behind under
+/// the old session key. Attachments alone don't count: they are temporary copies, which go with their session without
+/// a warning (R-MSEN9). Sent prompts and history aren't editor drafts.
+pub(crate) fn has_prompt(session: &str, cx: &App) -> bool {
+    prompt_text(session, cx).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

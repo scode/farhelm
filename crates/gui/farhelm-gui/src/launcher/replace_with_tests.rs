@@ -509,6 +509,142 @@ fn replace_with_waits_for_the_conversation_warning_after_a_late_resume_offer(
     assert_eq!(only_replace(&mut helm, cx)["only_if_nothing_alive"], true);
 }
 
+/// Open Replace with under Skip for an exited direct agent that can still resume. Losing its
+/// conversation already warrants a warning, so a draft changes the words without adding a line.
+fn replace_ended_agent(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let source = session("a")
+        .host(9)
+        .agent_kind("antigravity-acp")
+        .launch(super::restart_with_tests::direct_launch())
+        .restart_offer("resume")
+        .status(json!({"state": "exited", "exit_code": 0}));
+    let mut sessions = listing(&["a"], &[source]);
+    sessions.entries[0].value["host_identity"] = json!("identity9");
+    let main = test_support::open_main(
+        cx,
+        vec![
+            sessions,
+            super::view_tests::fixture_hosts(&[0, 8]),
+            preferences_state(Preferences {
+                skip_session_confirmations: Some(true),
+                ..Default::default()
+            }),
+        ],
+    );
+    let (mut helm, cx) = (main.helm, main.cx);
+    assert!(replace_with(cx, "a"));
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert_conversation_warning(cx);
+    (helm, cx)
+}
+
+/// Stage a late draft independently of the listing. Draw its warning but leave presentation to
+/// the caller so a test can press a key before the user has seen the change.
+fn add_draft(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        let mut draft = crate::drafts::PromptDraft::default();
+        draft.draft.text = "private words".into();
+        crate::drafts::keep_prompt("a", draft, cx);
+        assert!(crate::drafts::has_prompt("a", cx));
+    });
+    settle(cx);
+    assert_eq!(
+        name_of(cx, "launcher-source-warning").as_deref(),
+        Some(
+            "If you replace this session, you can't use Restart to resume this conversation in Farhelm. You'll lose your unsent draft."
+        )
+    );
+}
+
+/// A refused press carries no consent. A visible draft must not hide the reason
+/// that pressing Replace again cannot start the session.
+#[gpui::test]
+fn a_draft_leaves_the_wrapper_refusal_visible(cx: &mut TestAppContext) {
+    let (mut helm, cx) = replace_ended_agent(cx);
+    add_draft(cx);
+    edit_draft(cx, |draft| draft.edit_wrapper("'unclosed".into()));
+    test_support::click(cx, "launcher-launch");
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert!(shown_refusal(cx).is_some_and(|reason| reason.contains("wrapper prefix")));
+}
+
+/// An unchanged Delete guard and an already visible warning do not authorize draft loss. Even
+/// under Skip, only the fresh press after the combined warning is shown can replace the session.
+#[gpui::test]
+fn replace_with_waits_for_the_draft_warning(cx: &mut TestAppContext) {
+    let (mut helm, cx) = replace_ended_agent(cx);
+    tab_to_chip(cx, "launcher-launch");
+    test_support::show_next_frame(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    assert!(shown_refusal(cx).is_none());
+    add_draft(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    cx.simulate_keystrokes("space");
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    keys(cx, "space");
+    let body = only_replace(&mut helm, cx);
+    assert_eq!(body["only_if_nothing_alive"], true);
+    assert!(!body.to_string().contains("private words"));
+}
+
+/// A successful setup write survives a late draft. Replacing the old session still needs a new
+/// press, since the setup answer never showed that loss.
+#[gpui::test]
+fn a_draft_arriving_during_hook_setup_stops_replacement(cx: &mut TestAppContext) {
+    let (mut helm, cx) = replace_ended_agent(cx);
+    offer_grok_setup(&mut helm, cx);
+    assert_conversation_warning(cx);
+    test_support::click(cx, "prompt-confirm");
+    settle(cx);
+    let [write] = &helm.commands()[..] else {
+        panic!("expected only the setup write");
+    };
+    assert_eq!(write.path, "/api/agent-hook-setup/grok");
+    add_draft(cx);
+    helm.reply(write.id, 204, None);
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert!(
+        name_of(cx, "launcher-hook-setup-saved")
+            .unwrap()
+            .contains("Restart setup saved")
+    );
+    assert!(shown_refusal(cx).unwrap().contains("unsent draft"));
+    assert_eq!(
+        pressed(&mut helm, cx).body.unwrap()["only_if_nothing_alive"],
+        true
+    );
+}
+
+/// A permanent YOLO answer writes before it retries. A draft arriving during that write
+/// stops the retry, and the form still has to say the host now skips the YOLO question.
+#[gpui::test]
+fn a_draft_arriving_during_a_yolo_save_stops_replacement(cx: &mut TestAppContext) {
+    let (mut helm, cx) = replace_ended_agent(cx);
+    edit_draft(cx, |draft| {
+        draft.choose_permissions(Some(farhelm_proto::LaunchPermission::Yolo));
+    });
+    let refused = pressed(&mut helm, cx);
+    ask_about_yolo(&mut helm, cx, refused.id);
+    assert_conversation_warning(cx);
+    assert!(replaces(&mut helm, cx).is_empty());
+    test_support::click(cx, "prompt-alternative-1");
+    cx.run_until_parked();
+    let [write] = &helm.commands()[..] else {
+        panic!("expected only the host setting before the retry");
+    };
+    assert_eq!(write.path, "/api/hosts/9/yolo-without-asking");
+    add_draft(cx);
+    helm.reply(write.id, 200, Some(json!({})));
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert!(
+        name_of(cx, "launcher-yolo-setting-saved")
+            .unwrap()
+            .contains("without asking")
+    );
+    assert!(shown_refusal(cx).unwrap().contains("unsent draft"));
+}
+
 /// Open Replace with for running session `a` on host9. The quick-launch shortcut applies these fields
 /// without changing the source warning. Leave the catalog read pending so each test controls its reply.
 fn with_marked_template(

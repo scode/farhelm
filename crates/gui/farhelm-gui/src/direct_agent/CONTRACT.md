@@ -95,19 +95,19 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   normal footer; a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact
   duration when known) unless a prompt comes right after it. Answered asks leave one line, queued/`sending…` rows show
   host-queued and in-flight prompts, a refusal of the user's own input stays below a reply or thought still arriving and
-  never splits it, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line.
-  After a reboot show the last known waiting messages with Copy and mark uncertain delivery. While connected, the
-  activity line above the editor shows what became of the user's stop while the turn it was for still runs, else a ready
-  agent's waiting request, else its waiting form, else a running turn's current operation, else `Sending` for a prompt
-  on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one line, with the open
-  turn's time beside its status and a selected tool call's time after five seconds (detail). For an idle, ready agent
-  with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. The prompt strip fits its pane
-  by moving labels above values, then cutting values after a picked command's name (detail). Fit context only in spare
-  rule space, dropping its gauge first, then the whole reading (R-3VV6W). Shrink permission details before scrolling
-  options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one
-  shared clock at a time and expose values on demand (detail). A waiting form (R-YC4WY) comes right after a waiting
-  request, on the activity line and above the draft. Each undelivered prompt's warning quotes its start where available,
-  says whether it might have reached the agent and counts files to add again.
+  never splits it, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line
+  and leave the draft available to copy. After a reboot show the last known waiting messages with Copy and mark
+  uncertain delivery. While connected, the activity line above the editor shows what became of the user's stop while the
+  turn it was for still runs, else a ready agent's waiting request, else its waiting form, else a running turn's current
+  operation, else `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a
+  second, on one line, with the open turn's time beside its status and a selected tool call's time after five seconds
+  (detail). For an idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say
+  so. The prompt strip fits its pane by moving labels above values, then cutting values after a picked command's name
+  (detail). Fit context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W). Shrink
+  permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen
+  turn, tool and approval times, use one shared clock at a time and expose values on demand (detail). A waiting form
+  (R-YC4WY) comes right after a waiting request, on the activity line and above the draft. Each undelivered prompt's
+  warning quotes its start where available, says whether it might have reached the agent and counts files to add again.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -773,7 +773,8 @@ cut a number, reflow the strip or change its height for context. Keep the exact 
 doesn't fit.
 
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
-replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
+replaces the prompt editor and says which of the three happened, without blame and without promising a way back. Keep
+the unsent draft text available to copy from this session, including on the recovery card.
 
 While a form waits, `Stop turn` and `Answer →` or `Minimize` end the activity line, on a row of their own when the line
 would keep less than 180 px. Down to a 720×560 window and at every text size, an open form keeps its buttons and what is
@@ -785,6 +786,7 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 sent and what was skipped, and for a form nobody answered only its message.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
 test:tests.rs::a_shortened_edit_keeps_its_cue_before_its_counts,
 test:tests.rs::a_shortened_drawer_marks_each_cut_file_and_the_preview,
 test:tests.rs::a_partial_call_counts_only_the_output_it_kept,
