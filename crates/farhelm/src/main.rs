@@ -2010,15 +2010,18 @@ fn licenses_text() -> String {
     )
 }
 
-/// Write [`licenses_text`] to `out`, treating a reader that stops early as a normal end.
+/// Write the license notices, allowing a pager to quit early. Other failures must reach
+/// the caller so a short file cannot pass for the complete notices.
+fn print_licenses(out: impl Write) -> std::io::Result<()> {
+    write_stdout(out, &licenses_text())
+}
+
+/// Only a reader leaving early counts as successful delivery of a listing or the license notices.
 ///
-/// The text is far larger than a pipe holds, so quitting a pager or piping it into `head` closes the output while there
-/// is still text to write. That reader has what it wanted, so the command succeeds without a word. Every other failure
-/// is returned, a full disk under a redirect for example: the notices did not all arrive, and the caller must learn it.
-fn print_licenses(mut out: impl Write) -> std::io::Result<()> {
-    let written = out
-        .write_all(licenses_text().as_bytes())
-        .and_then(|()| out.flush());
+/// A buffered writer may first discover a closed pipe or a full disk on flush. Keep the exception
+/// here, after rendering, so an error getting the answer can never look like a satisfied reader.
+fn write_stdout(mut out: impl Write, text: &str) -> std::io::Result<()> {
+    let written = out.write_all(text.as_bytes()).and_then(|()| out.flush());
     match written {
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         result => result,
@@ -3010,15 +3013,24 @@ async fn is_self_restart(env: &SessionEnv, target: &str) -> anyhow::Result<bool>
     Ok(reference == farhelm_proto::SessionRef::new(&caller_host_id, &asking)?)
 }
 
-/// Print discovery as a human table or a versioned JSON envelope.
-///
-/// JSON retains exact caller identity and the reply's completeness fields
-/// so agents can resolve explicit targets. Table truncation warnings go to
-/// stderr to preserve the existing stdout table contract. A listing ends
-/// after printing and never enters the lifecycle mutation path.
+/// Finish discovery outside the mutation path. A failed request must reach the caller
+/// even if the reader has already closed stdout.
 fn print_agent_listing(verb: farhelm_proto::AgentVerb, json: bool) -> anyhow::Result<()> {
-    let (asking, mut reply) = runtime()?.block_on(agent_request(&SessionEnv::from_env(), verb))?;
-    if json {
+    let (asking, reply) = runtime()?.block_on(agent_request(&SessionEnv::from_env(), verb))?;
+    write_agent_listing(&asking, reply, json, std::io::stdout(), print_notice)
+}
+
+/// Render the entire reply before writing so only stdout errors get the closed-pipe policy.
+/// A reader leaving early still gets a cut table's warning on stderr. Other write errors
+/// return before the warning. JSON carries completeness and caller identity in the envelope.
+fn write_agent_listing(
+    asking: &str,
+    mut reply: AgentReply,
+    json: bool,
+    out: impl Write,
+    warn: impl FnOnce(String),
+) -> anyhow::Result<()> {
+    let text = if json {
         let caller_host_id = match &reply {
             AgentReply::Hosts { caller_host_id, .. }
             | AgentReply::Sessions { caller_host_id, .. }
@@ -3029,7 +3041,7 @@ fn print_agent_listing(verb: farhelm_proto::AgentVerb, json: bool) -> anyhow::Re
         // Authentication remains bare on the unchanged supervisor relay. Only
         // the helm knows this session's entry, so qualify the caller using the
         // reply's identity rather than guessing from a session row or marker.
-        let caller_session_id = farhelm_proto::SessionRef::new(&caller_host_id, &asking)?;
+        let caller_session_id = farhelm_proto::SessionRef::new(&caller_host_id, asking)?;
         // Bumped whenever a value an agent reads changes meaning or
         // disappears. 3: `restart_offer` lost `fresh_only` and
         // `fallback_template` when restart came to mean resume only; `resume`
@@ -3063,14 +3075,15 @@ fn print_agent_listing(verb: farhelm_proto::AgentVerb, json: bool) -> anyhow::Re
             },
             "reply": reply,
         });
-        println!("{}", listing_json(&envelope)?);
-        return Ok(());
-    }
-    print!("{}", render_agent_reply(&reply)?);
-    // On stderr, so a script capturing stdout still gets nothing but the
-    // table — the notice is about the ANSWER, not part of it.
-    if let Some(notice) = truncation_notice(&reply) {
-        print_notice(notice);
+        let mut text = listing_json(&envelope)?;
+        text.push('\n');
+        text
+    } else {
+        render_agent_reply(&reply)?
+    };
+    write_stdout(out, &text).context("could not write the listing")?;
+    if !json && let Some(notice) = truncation_notice(&reply) {
+        warn(notice);
     }
     Ok(())
 }
@@ -3525,22 +3538,155 @@ mod tests {
         );
     }
 
+    /// A pipe can close before the first byte, between writes or when buffered bytes finally leave.
+    /// At each boundary only a broken pipe succeeds. A cut table still warns once, while JSON keeps
+    /// the cut in the envelope. Pin the bytes too, since scripts depend on the final newline.
+    #[test]
+    fn session_listing_handles_early_readers_and_reports_other_output_errors() {
+        use std::io::{self, ErrorKind, Write};
+
+        /// Accept up to a byte limit before refusing writes, or fail only on flush.
+        /// This makes a partial write deterministic even for a one-line answer.
+        #[derive(Default)]
+        struct Output {
+            bytes: Vec<u8>,
+            failure: Option<(usize, ErrorKind)>,
+            flush_error: Option<ErrorKind>,
+        }
+
+        impl Write for Output {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let mut count = buf.len();
+                if let Some((limit, kind)) = self.failure {
+                    if self.bytes.len() == limit {
+                        return Err(kind.into());
+                    }
+                    count = count.min(limit - self.bytes.len());
+                }
+                self.bytes.extend_from_slice(&buf[..count]);
+                Ok(count)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                self.flush_error.map_or(Ok(()), |kind| Err(kind.into()))
+            }
+        }
+
+        let host = "11111111-1111-4111-8111-111111111111";
+        for json in [false, true] {
+            for truncated in [false, true] {
+                let expected = if json {
+                    let envelope = serde_json::json!({
+                        "schema_version": 8,
+                        "caller": {"session_id": format!("{host}:session-1"), "host_id": host},
+                        "reply": {"reply": "sessions", "sessions": [], "caller_host_id": host, "truncated": truncated},
+                    });
+                    format!("{envelope}\n")
+                } else {
+                    " ID HOST TITLE CWD AGENT STATUS OFFER\n".to_owned()
+                };
+                let run = |out: &mut Output| {
+                    let reply = super::AgentReply::Sessions {
+                        caller_host_id: host.to_owned(),
+                        sessions: vec![],
+                        truncated,
+                    };
+                    let mut warnings = Vec::new();
+                    let result =
+                        super::write_agent_listing("session-1", reply, json, out, |line| {
+                            warnings.push(line)
+                        });
+                    if result.is_ok() && truncated && !json {
+                        assert_eq!(
+                            warnings,
+                            [
+                                "warning: this is not the whole fleet; the listing was cut at 0 sessions"
+                            ]
+                        );
+                    } else {
+                        assert!(warnings.is_empty());
+                    }
+                    result
+                };
+                let mut complete = Output::default();
+                run(&mut complete).unwrap();
+                assert_eq!(complete.bytes, expected.as_bytes());
+                for kind in [ErrorKind::BrokenPipe, ErrorKind::StorageFull] {
+                    for limit in [Some(0), Some(4), None] {
+                        let mut out = Output {
+                            failure: limit.map(|n| (n, kind)),
+                            flush_error: limit.is_none().then_some(kind),
+                            ..Default::default()
+                        };
+                        let result = run(&mut out);
+                        assert_eq!(
+                            out.bytes,
+                            &expected.as_bytes()[..limit.unwrap_or(expected.len())]
+                        );
+                        if kind == ErrorKind::BrokenPipe {
+                            result.unwrap();
+                        } else {
+                            let error = result.unwrap_err();
+                            assert_eq!(error.to_string(), "could not write the listing");
+                            assert_eq!(error.downcast_ref::<io::Error>().unwrap().kind(), kind);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Refuse the first write to model a closed pipe or a full destination.
+    struct Refusing(std::io::ErrorKind);
+    impl std::io::Write for Refusing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+
+    /// The other three discovery verbs share the session listing sink. Each must accept
+    /// an early reader in both formats without inventing a session truncation warning.
+    #[test]
+    fn catalog_listings_accept_a_closed_pipe() {
+        use super::AgentReply;
+        let host = "11111111-1111-4111-8111-111111111111";
+        for json in [false, true] {
+            for reply in [
+                AgentReply::Hosts {
+                    hosts: vec![],
+                    complete: true,
+                    caller_host_id: host.into(),
+                },
+                AgentReply::Agents {
+                    agents: vec![],
+                    caller_host_id: host.into(),
+                },
+                AgentReply::Templates {
+                    templates: vec![],
+                    caller_host_id: host.into(),
+                },
+            ] {
+                super::write_agent_listing(
+                    "session-1",
+                    reply,
+                    json,
+                    Refusing(std::io::ErrorKind::BrokenPipe),
+                    |line| panic!("{line}"),
+                )
+                .unwrap();
+            }
+        }
+    }
+
     /// Why: a pager that is quit early used to end `farhelm licenses` in a panic. Quieting that must not also quiet a
     /// write that failed for another reason, which would pass off a cut file as the complete notices.
     ///
     /// Spec: a writer that fails with `BrokenPipe` gives success. One that fails with another kind gives that error.
     #[test]
     fn licenses_ends_quietly_only_when_its_reader_is_gone() {
-        /// Refuses every write with one error kind.
-        struct Refusing(std::io::ErrorKind);
-        impl std::io::Write for Refusing {
-            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                Err(self.0.into())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Err(self.0.into())
-            }
-        }
         use std::io::ErrorKind;
         super::print_licenses(Refusing(ErrorKind::BrokenPipe)).expect("a reader that left");
         let error = super::print_licenses(Refusing(ErrorKind::StorageFull)).unwrap_err();
