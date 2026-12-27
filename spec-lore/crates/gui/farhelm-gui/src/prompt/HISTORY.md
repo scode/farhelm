@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-TRBNN) The maintainer closed the gap that left SSH Remove showing progress forever on late failure.
+  Confirmed Forget also hands off to the host row after 20 seconds and clears the earlier refusal. The maintainer
+  adopted Q2 and Q3 in `product-council/decisions/2026-12-26-host-commands-do-not-wait-review.md`.
+
 - 2026-12-26 (R-45WFZ) A waiting confirmation's answers become available again without changing a word. They wait for a
   presented frame so a press aimed at a disabled button cannot start a session. Source: plan
   `menu-escape-focus-and-waiting-forms`, TODO `pf-020`.

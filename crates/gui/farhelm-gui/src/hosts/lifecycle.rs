@@ -288,7 +288,8 @@ fn send(host: i64, verb: Lifecycle, mark: Mark, window: AnyWindowHandle, cx: &mu
                 return;
             };
             if refusal.status != CARRIES_ON {
-                if !refusal::show_and_forget(host, action, refusal, &refused_key, &mark, window, cx)
+                if refusal::show_and_forget(host, action, refusal, &refused_key, &mark, window, cx)
+                    .is_none()
                 {
                     status::announce(About::Host(host), cx);
                 }

@@ -287,6 +287,9 @@ pub enum HelmMarker {
     /// containers or recipe images that need the host. The client may ask
     /// whether the host can be forgotten with them.
     CheckForgetHost,
+    /// [`crate::http::REMOVAL_TIMEOUT_HEADER`]. The host row takes over
+    /// reporting this attempt after the question closes.
+    RemovalContinues,
     /// [`crate::http::HOST_BUSY_HEADER`]: refused only because another
     /// operation still holds the host; waiting can clear it.
     HostBusy,
@@ -324,12 +327,13 @@ pub enum HelmMarker {
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 16] = [
+    pub const ALL: [HelmMarker; 17] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
         HelmMarker::RemoveHostInstead,
         HelmMarker::CheckForgetHost,
+        HelmMarker::RemovalContinues,
         HelmMarker::HostBusy,
         HelmMarker::EnvironmentUnasked,
         HelmMarker::RecipeCaptureConfirmation,
@@ -362,6 +366,9 @@ impl HelmMarker {
             }
             HelmMarker::CheckForgetHost => {
                 (http::REMOVE_REMEDY_HEADER, http::REMOVE_REMEDY_CHECK_FORGET)
+            }
+            HelmMarker::RemovalContinues => {
+                (http::REMOVAL_TIMEOUT_HEADER, http::REMOVAL_REPLY_BOUND)
             }
             HelmMarker::HostBusy => (http::HOST_BUSY_HEADER, http::HOST_BUSY_OPERATION),
             HelmMarker::EnvironmentUnasked => {
@@ -1234,6 +1241,10 @@ pub struct HostView {
     /// reply and may retry it. Left out of the JSON when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_outcome: Option<WakeOutcome>,
+    /// An SSH Remove or confirmed Forget that outlasted the helm's reply.
+    /// Both actions share the slot so a retry can supersede either one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal_outcome: Option<RemovalOutcome>,
     /// The named credentials this host's own settings select, for an ordinary
     /// SSH host only: `Some` for every such host (all-`None` choices included,
     /// which is what a host nobody has configured reads as), `None` for the
@@ -1368,6 +1379,39 @@ impl HostView {
     pub fn is_local(&self) -> bool {
         self.kind == "local"
     }
+}
+
+/// A reconnect has the host list but no command reply. It still needs
+/// to name what is running, including a confirmed Forget after Remove.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalAction {
+    Remove,
+    Forget,
+}
+
+impl RemovalAction {
+    /// The deadline reply and a later snapshot describe the same work.
+    pub fn progress(self) -> &'static str {
+        match self {
+            Self::Remove => "Removing this host is still in progress.",
+            Self::Forget => "Forgetting this host is still in progress.",
+        }
+    }
+}
+
+/// The latest tagged removal to reach the reply deadline for this host.
+/// Success removes the row. The helm keeps no history across restarts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemovalOutcome {
+    pub action: RemovalAction,
+    /// The sender picks a fresh `request` query value for every attempt.
+    /// The host ID alone cannot distinguish two tries on the same row.
+    pub request: String,
+    /// Absent while work continues. A failure can reach the hosts list
+    /// before the command reply, so clients must check both arrival orders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The optional body of `POST /api/hosts/{id}/resume`.
@@ -2071,6 +2115,12 @@ mod tests {
                 "check_forget_host",
             ),
             (
+                HelmMarker::RemovalContinues,
+                "x-farhelm-removal-timeout",
+                "helm-reply-bound",
+                "removal_continues",
+            ),
+            (
                 HelmMarker::HostBusy,
                 "x-farhelm-host-busy",
                 "operation-in-progress",
@@ -2201,6 +2251,34 @@ mod tests {
             serde_json::from_str::<ServerMessage>(unknown).is_err(),
             "an unknown marker does not decode"
         );
+    }
+
+    /// The command can time out before a failure reaches the host row. Both
+    /// updates must identify the same attempt, even when the first carries
+    /// no reason yet.
+    #[test]
+    fn a_removal_keeps_its_request_when_the_reason_arrives() {
+        for (reason, json) in [
+            (
+                None,
+                serde_json::json!({"action": "forget", "request": "try-2"}),
+            ),
+            (
+                Some("host is busy".to_owned()),
+                serde_json::json!({"action": "forget", "request": "try-2", "reason": "host is busy"}),
+            ),
+        ] {
+            let outcome = RemovalOutcome {
+                action: RemovalAction::Forget,
+                request: "try-2".into(),
+                reason,
+            };
+            assert_eq!(serde_json::to_value(&outcome).unwrap(), json);
+            assert_eq!(
+                serde_json::from_value::<RemovalOutcome>(json).unwrap(),
+                outcome
+            );
+        }
     }
 
     /// The resume route's body and the outcome it keys are a contract between

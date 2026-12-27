@@ -2373,6 +2373,7 @@ fn host_view_frame(alias: Option<&str>, icon: Option<&str>, color: Option<&str>)
         incarnation: u64::MAX,
         trash_epoch: u64::MAX,
         wake_outcome: None,
+        removal_outcome: None,
         credentials: None,
         credential_warning: None,
         provisioning_warning: None,

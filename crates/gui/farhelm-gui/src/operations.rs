@@ -85,7 +85,7 @@ use farhelm_proto::notices::{LateAction, Notice};
 use farhelm_proto::recipes::RecipeHost;
 /// Re-exported so a feature that branches on a refusal names its markers from the module that hands them over.
 pub use farhelm_proto::ui_channel::HelmMarker;
-use farhelm_proto::ui_channel::{Reply, SessionRow};
+use farhelm_proto::ui_channel::{HostView, RemovalAction, RemovalOutcome, Reply, SessionRow};
 use gpui::{App, Context, Task};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -1162,6 +1162,64 @@ impl InFlight {
     }
 }
 
+/// Who can still change the host's result line. Before any local command, a fresh UI session can
+/// pick up a removal the helm is already reporting. Once we send Remove or Forget only its own
+/// continuing reply can authorize a push to replace that work's result.
+enum RemovalLine {
+    Superseded,
+    Following {
+        request: String,
+        /// An absent outcome can only withdraw a report we've already seen in the collection.
+        observed: bool,
+        /// A settings save withdraws the window notice but may leave
+        /// its own failure beside this result. Neither replaces the other.
+        advertised: bool,
+        line: Box<Failure>,
+    },
+}
+
+impl RemovalLine {
+    /// A failure can beat the reply, or be the first thing a new UI
+    /// session learns about an attempt. Show it without flashing progress.
+    fn following(
+        host: i64,
+        request: String,
+        work: Work,
+        progress: HostText,
+        reason: Option<&str>,
+        observed: bool,
+    ) -> Self {
+        let (message, tone) = match reason {
+            Some(reason) => (HostText::from_host(reason), Tone::Danger),
+            None => (progress, Tone::Notice { host }),
+        };
+        Self::Following {
+            request,
+            observed,
+            advertised: true,
+            line: Box::new(Failure::line(work, message, None, tone)),
+        }
+    }
+}
+
+impl Failure {
+    /// An ordinary result has no command-specific remedy. Features can
+    /// attach one after recording the line.
+    fn line(work: Work, message: HostText, detail: Option<HostText>, tone: Tone) -> Self {
+        Self {
+            work,
+            message,
+            detail,
+            tone,
+            bulk_skip: None,
+            recipe_users: Vec::new(),
+            yolo_allowed_on: None,
+            lingering_mismatch_at: None,
+            dismissal_warnings: None,
+        }
+    }
+}
+
 /// The operation store of one UI session: the work in flight on each key, and the last refusal or partial result of
 /// each.
 ///
@@ -1171,6 +1229,7 @@ pub struct Operations {
     handle: ChannelHandle,
     in_flight: HashMap<OpKey, InFlight>,
     failures: HashMap<OpKey, Failure>,
+    removals: HashMap<OpKey, RemovalLine>,
     retired: bool,
 }
 
@@ -1181,6 +1240,7 @@ impl Operations {
             handle,
             in_flight: HashMap::new(),
             failures: HashMap::new(),
+            removals: HashMap::new(),
             retired: false,
         }
     }
@@ -1218,9 +1278,11 @@ impl Operations {
     /// answers, unless a reset retires the store first. Call it from the handler of the user's action: that is when the
     /// moved-on mark is taken.
     ///
-    /// Starting supersedes the key's previous outcome, including any notice that survived a
-    /// queued row's hold ([`Operations::hold`]). Sample the row and notices before sending so a result
-    /// pushed ahead of the timeout reply still counts.
+    /// Starting supersedes the key's previous command result, including any notice that survived a
+    /// queued row's hold ([`Operations::hold`]). A removal that the helm is still reporting
+    /// has its own row message. Only another removal can supersede that attempt.
+    ///
+    /// Sample the row and notices before sending so a result pushed ahead of the timeout reply still counts.
     ///
     /// `on_settled` runs after the store has recorded the outcome and notified, outside the store's update, so it may
     /// read the store. It is never called for a command the reset lost.
@@ -1242,6 +1304,11 @@ impl Operations {
             None
         };
         self.failures.remove(key);
+        if matches!(command.work, Work::RemoveHost | Work::ForgetHost) {
+            self.removals.insert(key.clone(), RemovalLine::Superseded);
+        } else if let Some(RemovalLine::Following { advertised, .. }) = self.removals.get_mut(key) {
+            *advertised = false;
+        }
         let mark = Mark::take(cx);
         let Command {
             work,
@@ -1277,7 +1344,7 @@ impl Operations {
         Ok(())
     }
 
-    /// Starts and holds compete for the same key, but only a start supersedes every previous outcome.
+    /// Starts and holds compete for the same key. A hold preserves an existing notice.
     fn check_admission(&self, key: &OpKey) -> Result<(), NotStarted> {
         if self.retired {
             return Err(NotStarted::Retired);
@@ -1326,11 +1393,11 @@ impl Operations {
         if let Outcome::Refused(refusal) = &outcome {
             self.failures.insert(
                 key.clone(),
-                Failure {
+                Failure::line(
                     work,
-                    message: refusal.words.clone(),
-                    detail: None,
-                    tone: baseline.filter(|_| refusal.waiting_for_host()).map_or(
+                    refusal.words.clone(),
+                    None,
+                    baseline.filter(|_| refusal.waiting_for_host()).map_or(
                         Tone::Danger,
                         |baseline| {
                             Tone::ReplyBound(ReplyBound {
@@ -1341,12 +1408,7 @@ impl Operations {
                             })
                         },
                     ),
-                    bulk_skip: None,
-                    recipe_users: Vec::new(),
-                    yolo_allowed_on: None,
-                    lingering_mismatch_at: None,
-                    dismissal_warnings: None,
-                },
+                ),
             );
         }
         Some(Settled {
@@ -1505,6 +1567,134 @@ impl Operations {
         self.record_line(key, work, message, None, Tone::Notice { host }, cx);
     }
 
+    /// The marked reply frees the key. A failure may already be in the pushed host entry, so
+    /// publish just the final line in that case. Never flash progress or announce it first.
+    pub(crate) fn removal_continues(
+        &mut self,
+        host: &HostView,
+        request: String,
+        work: Work,
+        words: HostText,
+        cx: &mut Context<Self>,
+    ) {
+        let key = OpKey::host(&HostView::key(host.id));
+        let current = host
+            .removal_outcome
+            .as_ref()
+            .filter(|outcome| outcome.request == request);
+        self.failures.remove(&key);
+        let reason = current.and_then(|outcome| outcome.reason.as_deref());
+        self.removals.insert(
+            key,
+            RemovalLine::following(host.id, request, work, words, reason, current.is_some()),
+        );
+        cx.notify();
+    }
+
+    /// The row can carry a removal and a newer command's refusal at once.
+    pub(crate) fn removal_line(&self, key: &OpKey) -> Option<&Failure> {
+        match self.removals.get(key)? {
+            RemovalLine::Following { line, .. } => Some(line),
+            RemovalLine::Superseded => None,
+        }
+    }
+
+    /// Starting another host command withdraws the old banner, even
+    /// though the removal still has a place on the row.
+    pub(crate) fn removal_advertised(&self, key: &OpKey) -> bool {
+        matches!(
+            self.removals.get(key),
+            Some(RemovalLine::Following {
+                advertised: true,
+                ..
+            })
+        )
+    }
+
+    /// Only a fresh report or the transition from progress to failure
+    /// warrants an announcement. Never resurrect a dismissed banner on redraw.
+    pub(crate) fn follow_removal(
+        &mut self,
+        host: i64,
+        outcome: Option<&RemovalOutcome>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = OpKey::host(&HostView::key(host));
+        match self.removals.get_mut(&key) {
+            Some(RemovalLine::Superseded) => return false,
+            Some(RemovalLine::Following {
+                request,
+                observed,
+                advertised,
+                line,
+            }) => {
+                let Some(outcome) = outcome else {
+                    if *observed {
+                        self.removals.insert(key, RemovalLine::Superseded);
+                        cx.notify();
+                    }
+                    return false;
+                };
+                if *request != outcome.request {
+                    return false;
+                }
+                *observed = true;
+                let Some(reason) = outcome.reason.as_deref() else {
+                    return false;
+                };
+                if !matches!(line.tone, Tone::Notice { .. }) {
+                    return false;
+                }
+                line.message = HostText::from_host(reason);
+                line.tone = Tone::Danger;
+                *advertised = true;
+            }
+            None => {
+                let Some(outcome) = outcome else {
+                    return false;
+                };
+                let work = match outcome.action {
+                    RemovalAction::Remove => Work::RemoveHost,
+                    RemovalAction::Forget => Work::ForgetHost,
+                };
+                self.removals.insert(
+                    key,
+                    RemovalLine::following(
+                        host,
+                        outcome.request.clone(),
+                        work,
+                        HostText::from_host(outcome.action.progress()),
+                        outcome.reason.as_deref(),
+                        true,
+                    ),
+                );
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Host ids disappear only on a successful registry read. Drop their reports so they
+    /// cannot survive a removal, even for a machine added back at the same address.
+    pub(crate) fn retain_removals(
+        &mut self,
+        listed: impl Fn(&str) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.removals.retain(|key, report| {
+            let Key::Host(id) = &key.0 else {
+                return false;
+            };
+            if listed(id) {
+                return true;
+            }
+            if matches!(report, RemovalLine::Following { .. }) {
+                cx.notify();
+            }
+            false
+        });
+    }
+
     /// A post-Stop failure shares the notice's lifetime, but stays a failure and offers Suspend.
     pub(crate) fn recover_suspend(
         &mut self,
@@ -1549,20 +1739,8 @@ impl Operations {
         if self.retired {
             return;
         }
-        self.failures.insert(
-            key.clone(),
-            Failure {
-                work,
-                message,
-                detail,
-                tone,
-                bulk_skip: None,
-                recipe_users: Vec::new(),
-                yolo_allowed_on: None,
-                lingering_mismatch_at: None,
-                dismissal_warnings: None,
-            },
-        );
+        self.failures
+            .insert(key.clone(), Failure::line(work, message, detail, tone));
         cx.notify();
     }
 
@@ -1753,6 +1931,7 @@ impl Operations {
         self.retired = true;
         self.in_flight.clear();
         self.failures.clear();
+        self.removals.clear();
         cx.notify();
     }
 }

@@ -426,13 +426,23 @@ fn microphone_sentence(action: &'static str, reason: &HostText) -> HostSentence 
         .host(reason)
 }
 
+/// The removal line outlives unrelated commands on the same host.
+/// The banner must go with the message it announced, even if a
+/// different message remains visible on that row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostMessage {
+    Ordinary,
+    RemovalProgress,
+    RemovalFailure,
+}
+
 /// The host a [`Notice::HostCommand`] is about, which is also the notice's identity: a second message about the same
-/// host says nothing new in the same words, so it replaces the first instead of stacking, also when the host was
-/// renamed in between.
+/// host replaces the first even if the host was renamed or progress gave way to a failure.
 #[derive(Debug)]
 pub struct HostCommand {
     host: i64,
     name: HostSentence,
+    pub(crate) message: HostMessage,
 }
 
 impl PartialEq for HostCommand {
@@ -453,7 +463,16 @@ impl HostCommand {
     /// A notice about registered host `host`, named as its row in Hosts names it (R-3YMM2). That name is a sentence and
     /// stays one, since it can mix the app's words with the host's (R-N9C6S).
     pub(crate) fn new(host: i64, name: HostSentence) -> Self {
-        Self { host, name }
+        Self {
+            host,
+            name,
+            message: HostMessage::Ordinary,
+        }
+    }
+
+    /// Progress needs the same neutral treatment in the window as on the row in Hosts.
+    pub(crate) fn neutral_banner(&self) -> bool {
+        self.message == HostMessage::RemovalProgress
     }
 
     /// The host's registry id, which leads the banner's button to its row and tells its controls apart.
@@ -469,7 +488,11 @@ impl HostCommand {
             .clone()
             .with_id(id)
             .prepend_text("An action on ")
-            .text(" didn't finish. Open Hosts for details.")
+            .text(if self.neutral_banner() {
+                " is still in progress. Open Hosts for details."
+            } else {
+                " didn't finish. Open Hosts for details."
+            })
     }
 }
 

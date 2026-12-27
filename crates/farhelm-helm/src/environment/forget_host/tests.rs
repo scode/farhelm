@@ -346,6 +346,39 @@ impl Fixture {
         self.machine.asked.load(Ordering::Relaxed)
     }
 
+    /// The same entry the UI channel pushes. Absence of the host is success,
+    /// distinct from a host with no published result yet.
+    async fn host_view(&self) -> Option<crate::hosts::HostView> {
+        crate::hosts::host_views(&self.harness.state)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == self.host)
+    }
+
+    /// Follow the same invalidations as the UI channel. A released lock
+    /// alone cannot establish that the waiter published the refusal.
+    async fn wait_for_result(&self) -> Option<String> {
+        let mut changes = self.harness.manager.events().subscribe();
+        tokio::time::timeout(CHECK_LIMIT, async {
+            loop {
+                let row = self.host_view().await?;
+                if let Some(reason) = row.removal_outcome.and_then(|outcome| outcome.reason) {
+                    return Some(reason);
+                }
+                changes.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "Forget did not settle, host {:?}, busy: {}",
+                self.harness.manager.state(self.host),
+                self.harness.manager.host_provision_lock_in_use(self.host)
+            )
+        })
+    }
+
     async fn row(&self, host: HostId) -> Option<HostRow> {
         let rows = self.harness.store.list_hosts().await.unwrap();
         rows.into_iter().find(|row| row.id == host)
@@ -551,7 +584,7 @@ async fn a_greeting_is_an_answer_but_does_not_confirm_a_machine() {
     let (status, body) = fixture.forget(&shown).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("this host answered, so nothing was forgotten"),
+        body.contains("This host answered, so nothing was forgotten"),
         "{body}"
     );
     assert!(fixture.row(fixture.container).await.is_some());
@@ -599,7 +632,7 @@ async fn a_greeting_before_an_ssh_failure_also_counts_as_an_answer() {
     let (status, body) = fixture.forget(&shown).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("this host answered, so nothing was forgotten"),
+        body.contains("This host answered, so nothing was forgotten"),
         "{body}"
     );
     assert!(fixture.row(fixture.container).await.is_some());
@@ -632,7 +665,7 @@ async fn a_greeting_before_a_stall_also_counts_as_an_answer() {
     tokio::time::resume();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("this host answered, so nothing was forgotten"),
+        body.contains("This host answered, so nothing was forgotten"),
         "{body}"
     );
     assert!(fixture.row(fixture.container).await.is_some());
@@ -677,7 +710,7 @@ async fn a_host_without_a_recorded_machine_is_offered_only_when_it_does_not_answ
     let (status, body) = fixture.forget(&shown).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body.contains("this host answered, so nothing was forgotten"),
+        body.contains("This host answered, so nothing was forgotten"),
         "{body}"
     );
     assert!(fixture.row(fixture.container).await.is_some());
@@ -829,7 +862,7 @@ async fn a_confirmation_covers_only_what_the_question_showed() {
 
     fixture.answers(Answer::Machine(TEST_PLACE_IDENTITY));
     fixture
-        .assert_refused(&shown, "this host answered, so nothing was forgotten")
+        .assert_refused(&shown, "This host answered, so nothing was forgotten")
         .await;
     fixture.answers(gone);
 
@@ -955,7 +988,7 @@ async fn work_in_progress_refuses_a_forget_at_once() {
         )
         .unwrap();
     fixture
-        .assert_refused(&shown, "work on recipe dev is still running")
+        .assert_refused(&shown, "Work on recipe dev is still running")
         .await;
     assert_eq!(fixture.asked(), asked);
     finish.send(()).unwrap();
@@ -1048,6 +1081,222 @@ async fn a_slow_forget_holds_up_no_other_host() {
     let (forgotten, ()) = tokio::join!(fixture.forget(&shown), elsewhere);
     assert_eq!(forgotten.0, StatusCode::OK, "{}", forgotten.1);
     assert!(state.manager.state(host).is_none());
+}
+
+/// Hold the last write past the reply bound. The user still gets to see
+/// the result, including the transaction's refusal if another container
+/// appeared after the machine check. Neither result belongs in the bell.
+#[farhelm_testtrace::test]
+async fn a_slow_forget_publishes_progress_then_the_result() {
+    for changed in [false, true] {
+        let fixture = Fixture::new(Answer::SshFails("connect: No route to host\n")).await;
+        let shown = fixture.check().await.unwrap().request();
+        let asked = fixture.asked();
+        let host = fixture.host;
+        let harness = &fixture.harness;
+        let gate = harness.manager.host_write_lock(host).await.unwrap();
+        assert!(fixture.host_view().await.unwrap().removal_outcome.is_none());
+
+        tokio::time::pause();
+        let start = tokio::time::Instant::now();
+        let (status, headers, body) = send_for_headers(
+            harness,
+            "POST",
+            &format!("/api/hosts/{host}/forget?request=confirmed"),
+            Some(json!(shown)),
+        )
+        .await;
+        crate::rest_harness::assert_answered_at_reply_bound(start.elapsed(), "Forget");
+        tokio::time::resume();
+        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
+        let (name, value) = HelmMarker::RemovalContinues.header();
+        assert_eq!(headers.get(name).unwrap(), value);
+        assert_eq!(body, "Forgetting this host is still in progress.");
+        assert_eq!(fixture.asked(), asked + 1);
+        assert!(harness.manager.host_provision_lock_in_use(host));
+        let progress = fixture.host_view().await.unwrap().removal_outcome.unwrap();
+        assert_eq!(progress.request, "confirmed");
+        assert_eq!(
+            progress.action,
+            farhelm_proto::ui_channel::RemovalAction::Forget
+        );
+        assert_eq!(progress.reason, None);
+        if changed {
+            harness
+                .store
+                .register_pending_session_container(
+                    "farhelm-sess-new".into(),
+                    "dev".into(),
+                    host,
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        drop(gate);
+        let failure = fixture.wait_for_result().await;
+        if changed {
+            let reason = failure.unwrap();
+            assert!(
+                reason.contains("saved for this host changed")
+                    && reason.contains("Nothing was forgotten")
+                    && reason.contains("Choose Remove again")
+                    && !reason.contains("Cancel"),
+                "{reason}"
+            );
+            let failed = fixture.host_view().await.unwrap().removal_outcome.unwrap();
+            assert_eq!(failed.request, progress.request);
+            assert_eq!(failed.reason, Some(reason));
+            fixture.assert_kept().await;
+            assert_eq!(
+                harness
+                    .store
+                    .place_references(host)
+                    .await
+                    .unwrap()
+                    .containers
+                    .len(),
+                2
+            );
+        } else {
+            assert_eq!(failure, None);
+            assert!(fixture.row(host).await.is_none());
+            assert!(fixture.row(fixture.container).await.is_none());
+        }
+        assert!(harness.store.notices().await.unwrap().notices.is_empty());
+    }
+}
+
+/// A caller can disappear during the final check. The helm must still
+/// finish what the user approved, including teardown of both entries.
+#[farhelm_testtrace::test]
+async fn a_forget_survives_the_callers_disconnect() {
+    let fixture = Fixture::new(Answer::SshFails("connect: No route to host\n")).await;
+    let shown = fixture.check().await.unwrap().request();
+    let (asking, asked) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    fixture.before_next_reply(async move {
+        asking.send(()).unwrap();
+        released.await.unwrap();
+    });
+    tokio::select! {
+        result = fixture.forget(&shown) => panic!("answered before the check: {result:?}"),
+        result = tokio::time::timeout(CHECK_LIMIT, asked) => result.expect("machine check never started").unwrap(),
+    }
+    assert!(
+        fixture
+            .harness
+            .manager
+            .host_provision_lock_in_use(fixture.host)
+    );
+    release.send(()).unwrap();
+    assert_eq!(fixture.wait_for_result().await, None);
+    assert!(fixture.row(fixture.container).await.is_none());
+    assert!(fixture.harness.manager.state(fixture.container).is_none());
+}
+
+/// Registration precedes even the nonblocking lock attempt. Hold the
+/// worker there to prove that a late busy refusal can replace progress
+/// without ever owning the provisioning lock.
+#[farhelm_testtrace::test]
+async fn a_late_refusal_before_the_provisioning_lock_reaches_the_row() {
+    let fixture = Fixture::new(Answer::SshFails("connect: No route to host\n")).await;
+    let shown = fixture.check().await.unwrap().request();
+    let host = fixture.host;
+    let state = Arc::clone(&fixture.harness.state);
+    let _busy = state.manager.host_provision_lock(host).await;
+    let (removal, failure) = crate::hosts::HostRemoval::new(
+        Some("busy".into()),
+        farhelm_proto::ui_channel::RemovalAction::Forget,
+    );
+    let (release, released) = tokio::sync::oneshot::channel();
+    tokio::time::pause();
+    let reply = crate::rest_harness::within_reply_bound(crate::hosts::bounded_removal(
+        Arc::clone(&state),
+        host,
+        move |_| async move {
+            assert!(
+                state
+                    .manager
+                    .snapshots()
+                    .into_iter()
+                    .find(|row| row.id == host)
+                    .unwrap()
+                    .removal_outcome
+                    .is_none()
+            );
+            released.await.unwrap();
+            forget_reply(state, host, shown, failure).await
+        },
+        Some(removal),
+    ))
+    .await;
+    tokio::time::resume();
+    assert_eq!(reply.status(), StatusCode::GATEWAY_TIMEOUT);
+    let progress = fixture.host_view().await.unwrap().removal_outcome.unwrap();
+    assert_eq!(progress.request, "busy");
+    assert_eq!(progress.reason, None);
+    release.send(()).unwrap();
+    let reason = fixture.wait_for_result().await.unwrap();
+    assert!(reason.contains("busy with another operation"), "{reason}");
+    fixture.assert_kept().await;
+}
+
+/// The current attempt changes on submission, even if the new request
+/// never gets a lock. Deliver the old worker's failure after that refusal
+/// and again after another continuing reply. Neither can be overwritten.
+#[farhelm_testtrace::test]
+async fn a_new_removal_supersedes_both_actions_even_when_busy() {
+    let fixture = Fixture::new(Answer::SshFails("connect: No route to host\n")).await;
+    let shown = fixture.check().await.unwrap().request();
+    let host = fixture.host;
+    let manager = &fixture.harness.manager;
+    let _busy = manager.host_provision_lock(host).await;
+    for (method, path, body) in [
+        ("DELETE", format!("/api/hosts/{host}?request=remove"), None),
+        (
+            "POST",
+            format!("/api/hosts/{host}/forget?request=forget"),
+            Some(json!(shown)),
+        ),
+    ] {
+        let first = manager
+            .begin_removal(
+                host,
+                Some("first".into()),
+                farhelm_proto::ui_channel::RemovalAction::Remove,
+            )
+            .unwrap();
+        manager.publish_removal(host, &first, None);
+        assert_eq!(
+            fixture
+                .host_view()
+                .await
+                .unwrap()
+                .removal_outcome
+                .unwrap()
+                .request,
+            "first"
+        );
+        let (status, headers, text) = send_for_headers(&fixture.harness, method, &path, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{text}");
+        assert!(text.contains("busy with another operation"), "{text}");
+        assert!(!headers.contains_key(HelmMarker::RemovalContinues.header().0));
+        manager.publish_removal(host, &first, Some("too late".into()));
+        assert!(fixture.host_view().await.unwrap().removal_outcome.is_none());
+        let last = manager
+            .begin_removal(
+                host,
+                Some("last".into()),
+                farhelm_proto::ui_channel::RemovalAction::Remove,
+            )
+            .unwrap();
+        manager.publish_removal(host, &last, None);
+        manager.publish_removal(host, &first, Some("too late".into()));
+        let progress = fixture.host_view().await.unwrap().removal_outcome.unwrap();
+        assert_eq!(progress.request, "last");
+        assert_eq!(progress.reason, None);
+    }
 }
 
 /// A Podman check of the forgotten host may still be running. Its result must not come back as a container host that is

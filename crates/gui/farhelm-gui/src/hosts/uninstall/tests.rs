@@ -937,5 +937,5 @@ fn an_enter_meant_for_the_greyed_remove_does_not_remove_the_host(cx: &mut TestAp
     assert!(any_open(cx), "the dialog stayed");
 
     keys(cx, "enter");
-    let _ = one_command(&mut helm, Method::Delete, "/api/hosts/2");
+    let _ = crate::hosts::remove::tests::one_removal(&mut helm, Method::Delete, "/api/hosts/2");
 }

@@ -306,7 +306,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   in-flight checks before publishing.
 - R-A7P8K: Settings → Containers' leftover listing and Delete, turning lingering on, removing a host whose removal
   deletes its machine, and forgetting a gone container host with the check that offers it, answer within the host reply
-  bound. Late outcomes show in the next list read, the container check, the hosts list or the notices bell (in detail).
+  bound. A late failure of the current confirmed Forget shows its reason on the matching host row. If the separate offer
+  check times out, choose Remove again to repeat it. A late refusal to turn lingering on reaches only the helm's log.
+  Other outcomes show in the next list read, container check, hosts list or notices bell as described below.
 - R-9W3V3: A leftover that has a host row is removed through the ordinary confirmed whole-host Delete, with its actor
   hold and provisioning lock.
 - R-FXS85: An unanswered Podman capture keeps its ownership tag even when Podman reports it absent; a confirmed recipe
@@ -1276,19 +1278,22 @@ according to whether the container was known sealed):
   read at the bound.
 - A leftover's Delete replies that its cleanup carries on, and the list's next read shows whether the container is gone.
 - Removing a host whose removal deletes its machine replies the same way: the host leaves the hosts list once its
-  removal finishes, or stays listed if it fails. The reason is then in the notices bell, or in the seal record for a
-  container whose seal the helm already knew (R-3575J).
+  removal finishes, or stays listed if it fails. The reason is then in the notices bell, or in the seal record with
+  **Retry** for a sandbox or container whose seal the helm already knew when that Delete began (R-3575J).
 - Turning lingering on for a container host replies the same way. A late success shows when the follow-up check confirms
   lingering is on and clears the warning. If that check cannot read the setting, the warning stays and is marked
   unverified (R-8A4M7). A late refusal is only in the helm's log. The warning stays unless a fresh check found a
   different machine or account, in which case the new check replaces it.
 - Forgetting a container host (R-S6JK2) replies the same way: the host and its containers leave the hosts list once it
-  finishes, or stay listed with the reason only in the helm's log if it fails late. The check that offers it changes
-  nothing, so the user chooses Remove again.
+  finishes, or stay listed on late failure, with the reason on the row if the attempt is still current (R-Q0EWA). The
+  separate offer check changes nothing. If it times out, choose Remove again to repeat it.
 
 Why: every host-waiting route the GUI sends is bounded.
 
-enforced_by: test:podman/tests.rs::a_leftover_listing_answers_at_the_reply_bound_when_its_host_stalls,
+enforced_by:
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_slow_forget_publishes_progress_then_the_result,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_late_refusal_before_the_provisioning_lock_reaches_the_row,
+test:podman/tests.rs::a_leftover_listing_answers_at_the_reply_bound_when_its_host_stalls,
 test:podman/tests.rs::a_leftover_delete_answers_at_the_reply_bound_and_its_removal_finishes_after,
 test:podman/tests.rs::the_listing_asks_its_container_hosts_concurrently,
 test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::a_silent_host_is_answered_at_the_bound_and_a_late_success_clears_the_warning,

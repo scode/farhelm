@@ -239,16 +239,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   From plans `hosts-reconnect-with-reasons`, `host-settings-keep-edits`. Plan:
   `plans/queue/permanent-refusals-and-missing-hosts.md`.
 
-- **Report how slow Remove and Forget requests end in Hosts.** Tie progress and completion to the same attempt so an old
-  answer cannot clear a newer one. Reuse the late failure reporting for sandbox and container deletion where it fits
-  (R-3575J).
-  - On a late SSH removal failure replace the stuck progress line with the reason on the row or in Notifications. Remove
-    the log-only exception in R-TRBNN. Use neutral progress text throughout.
-  - After 20 seconds close **Forget this host** just as for Remove. Clear the earlier removal refusal and show the same
-    neutral progress line on the row. Keep timely refusals in the question and report late failures as above.
-
-  From plan `host-commands-do-not-wait`. Plan: `plans/queue/slow-host-remove-and-forget.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

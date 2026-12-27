@@ -33,8 +33,8 @@
 //! The menu's Remove asks the removal confirmation, or with "Remove hosts without asking" on goes ahead at once
 //! ([`remove`]). A removal asked through the confirmation reports a refusal inside it, which stays up through the
 //! request, and so does one that was not started at all (the host busy, a session launch in flight). A removal the helm
-//! says carries on closes the question: a machine's row shows the deletion, and an SSH host's row keeps the helm's
-//! words, whether or not the removal asked. Only a Remove that asked nothing reports outside a question: a refusal in
+//! says carries on closes the question. A machine's row shows the deletion. An SSH host's row follows that attempt
+//! through to its outcome, including a confirmed Forget. A timely refusal without a question shows in
 //! the host refusal dialog ([`refusal`]), or under its row once the user has moved on, and a Remove not started at the
 //! top of the panel. While Hosts is closed, a window notice leads to each message that only Hosts shows (R-1AZV3).
 //!
@@ -529,6 +529,7 @@ struct RowInput<'a> {
     warning_chosen: bool,
     dismissing: bool,
     dismissal_error: Option<&'a Failure>,
+    removal: Option<&'a Failure>,
     progress: Option<&'a ProvisioningView>,
     /// Acknowledged warnings whose run is no longer in the progress section.
     detail_warnings: status::Warnings,
@@ -653,6 +654,8 @@ impl Render for HostsPanel {
                                 .and_then(|operations| operations.failure(&dismissal)),
                             progress,
                             detail_warnings: status::detail_warnings(host.id, progress, cx),
+                            removal: operations
+                                .and_then(|operations| operations.removal_line(&op_key)),
                             refusal: operations.and_then(|operations| operations.failure(&op_key)),
                             seen,
                             status,
@@ -942,7 +945,7 @@ impl HostsPanel {
             host,
             input.progress,
             input.seen,
-            input.refusal.is_some(),
+            input.refusal.is_some() || input.removal.is_some(),
         );
         let sign_in = input
             .sign_in
@@ -1144,16 +1147,22 @@ impl HostsPanel {
         });
         let refusals = [
             ("host-error", input.refusal),
+            ("host-removal", input.removal),
             ("host-dismiss-error", input.dismissal_error),
         ];
         let refusal = refusals.into_iter().filter_map(|(prefix, failure)| {
             let refusal = failure?;
+            let ink = if matches!(refusal.tone, crate::operations::Tone::Notice { .. }) {
+                palette.fg_1
+            } else {
+                palette.danger
+            };
             Some(
                 div()
                     .pt(px(ERROR_PAD_TOP))
                     .px(px(DETAIL_PAD_X))
                     .text_size(metrics::TEXT_SM)
-                    .text_color(theme::color(palette.danger))
+                    .text_color(theme::color(ink))
                     .child(
                         HostSentence::new(SharedString::from(format!("{prefix}-{id}")))
                             .host(&refusal.message),
@@ -1203,6 +1212,7 @@ impl HostsPanel {
             });
         let under = (!lines.is_empty()
             || input.refusal.is_some()
+            || input.removal.is_some()
             || input.dismissal_error.is_some()
             || run.is_some())
         .then(|| {

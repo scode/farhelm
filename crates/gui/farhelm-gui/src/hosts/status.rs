@@ -39,6 +39,9 @@
 //!   ([`announce`]). It goes when Hosts opens, when the message goes ([`settle_notices`]) or when the user chooses
 //!   another command on that host ([`command_chosen`]). A result that raises the warning posts no notice, and a warning
 //!   that already shows holds none back.
+//! - **A removal that outlasts its reply**. The operation store owns the line after the key is free.
+//!   [`follow_removals`] watches for a failure while Hosts is closed too. That failure gets its own
+//!   announcement even if the user has already dismissed the progress notice.
 //!
 //! ## What is kept, and for how long
 //!
@@ -86,8 +89,8 @@ pub use super::update::Urgency;
 use super::{remove, setup};
 use crate::focus::Mark;
 use crate::host_text::HostText;
-use crate::notices::{self, HostCommand, Notice};
-use crate::operations::{NotStarted, OpKey, Outcome, Work};
+use crate::notices::{self, HostCommand, HostMessage, Notice};
+use crate::operations::{NotStarted, OpKey, Outcome, Tone, Work};
 use crate::session;
 
 /// What the attention list says under its heading after Always update's save failed, while the preference still reads
@@ -575,7 +578,7 @@ pub(crate) fn failed(host: i64, action: Action, cx: &mut App) {
 /// there have done their work. The Hosts panel's `shown`.
 pub(super) fn opened(cx: &mut App) {
     change(cx, State::opened);
-    withdraw_where(|_, _| true, cx);
+    withdraw_where(|_, _, _| true, cx);
 }
 
 /// Whether Hosts shows now, so that a line drawn there is where the user sees it. `false` while the window is inert.
@@ -691,10 +694,21 @@ impl About {
         }
     }
 
-    /// Whether Hosts has a message about it now: one of the lines at the top, or for a listed host the operation
-    /// store's records under its two keys. A retry clears only its own record. A host
+    /// A removal and an unrelated command can leave separate messages at the same time.
+    /// Neither can keep the other’s banner alive. Ordinary messages still share one check. A host
     /// that is no longer listed has no row to lead to, so a line that still names it doesn't count.
-    fn has_message(self, cx: &App) -> bool {
+    fn has_message(self, notice: &Notice, cx: &App) -> bool {
+        if let Notice::HostCommand(command) = notice
+            && command.message != HostMessage::Ordinary
+        {
+            let host = command.host();
+            return super::listed(host, cx).is_some()
+                && session::current_operations(cx).is_some_and(|operations| {
+                    operations
+                        .read(cx)
+                        .removal_advertised(&OpKey::host(&HostView::key(host)))
+                });
+        }
         let under_the_row = match self {
             About::NewHost | About::AllHosts => false,
             About::Host(host) => {
@@ -719,6 +733,11 @@ impl About {
 /// or no longer lists the host. Call it after writing the message, since a notice without one is withdrawn
 /// ([`settle_notices`]), and not for a result that raises the host's warning ([`failed`]), which announces itself.
 pub(super) fn announce(about: About, cx: &mut App) {
+    post_message(about, HostMessage::Ordinary, cx);
+}
+
+/// The banner announces a change of state. Only the host row carries the actual reason.
+fn post_message(about: About, message: HostMessage, cx: &mut App) {
     if hosts_show(cx) {
         return;
     }
@@ -726,31 +745,120 @@ pub(super) fn announce(about: About, cx: &mut App) {
         About::NewHost => Notice::HostSetupNotStarted,
         About::AllHosts => Notice::UpdateAllNotStarted,
         About::Host(host) => match super::listed(host, cx) {
-            Some(view) => Notice::HostCommand(Rc::new(HostCommand::new(host, row_name(&view)))),
+            Some(view) => {
+                let mut command = HostCommand::new(host, row_name(&view));
+                command.message = message;
+                Notice::HostCommand(Rc::new(command))
+            }
             None => return,
         },
     };
     notices::post(notice, cx);
 }
 
+/// Record the continuing reply even if the collection hasn't caught up. A host removed
+/// before the reply has no message to show and mustn't leave a notice behind.
+pub(super) fn removal_continues(
+    host: i64,
+    request: String,
+    work: Work,
+    words: HostText,
+    cx: &mut App,
+) {
+    let Some(operations) = session::current_operations(cx) else {
+        return;
+    };
+    let Some(view) = super::listed(host, cx) else {
+        operations.update(cx, |operations, cx| {
+            operations.forget(&OpKey::host(&HostView::key(host)), cx)
+        });
+        return;
+    };
+    operations.update(cx, |operations, cx| {
+        operations.removal_continues(&view, request, work, words, cx);
+    });
+    announce_removal(host, cx);
+}
+
+/// The failure can precede the reply. Read the tone we actually put on the row.
+fn announce_removal(host: i64, cx: &mut App) {
+    let Some(operations) = session::current_operations(cx) else {
+        return;
+    };
+    let Some(line) = operations
+        .read(cx)
+        .removal_line(&OpKey::host(&HostView::key(host)))
+    else {
+        return;
+    };
+    post_message(
+        About::Host(host),
+        if matches!(line.tone, Tone::Notice { .. }) {
+            HostMessage::RemovalProgress
+        } else {
+            HostMessage::RemovalFailure
+        },
+        cx,
+    );
+}
+
+/// A failed registry read keeps its last good values. Only a successful read can
+/// establish that the removal finished or the host has gone.
+fn follow_removals(cx: &mut App) {
+    let (Some(store), Some(operations)) =
+        (session::current_store(cx), session::current_operations(cx))
+    else {
+        return;
+    };
+    let changed = operations.update(cx, |operations, cx| {
+        let collections = store.read(cx).collections();
+        if !matches!(
+            collections
+                .meta(Collection::Hosts)
+                .map(|meta| &meta.availability),
+            Some(Availability::Available)
+        ) {
+            return Vec::new();
+        }
+        let hosts = collections.ordered::<HostView>();
+        let reports: Vec<_> = hosts
+            .iter()
+            .map(|host| (host.id, host.removal_outcome.clone()))
+            .collect();
+        let listed: HashSet<_> = hosts.iter().map(|host| HostView::key(host.id)).collect();
+        operations.retain_removals(|id| listed.contains(id), cx);
+        reports
+            .into_iter()
+            .filter_map(|(id, report)| {
+                operations
+                    .follow_removal(id, report.as_ref(), cx)
+                    .then_some(id)
+            })
+            .collect()
+    });
+    for host in changed {
+        announce_removal(host, cx);
+    }
+}
+
 /// Withdraw each notice once Hosts no longer has a message about what it is about. Called wherever a line at the top of
 /// Hosts changes, on every change of the operation store, and on every change of the pushed store, which covers a host
 /// that leaves the list and a reset: that drops the messages along with everything else from the helm.
 pub(super) fn settle_notices(cx: &mut App) {
-    withdraw_where(|about, cx| !about.has_message(cx), cx);
+    withdraw_where(|about, notice, cx| !about.has_message(notice, cx), cx);
 }
 
 /// The user chose a command on `host`, from any surface: a notice about an earlier one has nothing left to say. Every
 /// command calls it before it can refuse, so that its own refusal posts afresh. The menu's Settings doesn't, since it
 /// starts nothing on the host.
 pub(super) fn command_chosen(host: i64, cx: &mut App) {
-    withdraw_where(|about, _| about == About::Host(host), cx);
+    withdraw_where(|about, _, _| about == About::Host(host), cx);
 }
 
 /// Withdraw the notices that lead to Hosts and are about something `goes` picks.
-fn withdraw_where(goes: impl Fn(About, &App) -> bool, cx: &mut App) {
+fn withdraw_where(goes: impl Fn(About, &Notice, &App) -> bool, cx: &mut App) {
     for notice in notices::posted(cx) {
-        if About::of(&notice).is_some_and(|about| goes(about, cx)) {
+        if About::of(&notice).is_some_and(|about| goes(about, &notice, cx)) {
             notices::withdraw(notice, cx);
         }
     }
@@ -760,6 +868,7 @@ fn withdraw_where(goes: impl Fn(About, &App) -> bool, cx: &mut App) {
 /// on every change of the store, whether or not Hosts shows.
 pub(super) fn follow(cx: &mut App) {
     settle_dismissals(false, cx);
+    follow_removals(cx);
     let Some(store) = session::current_store(cx) else {
         return;
     };

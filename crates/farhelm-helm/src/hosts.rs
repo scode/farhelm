@@ -374,6 +374,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                 incarnation: snapshot.incarnation,
                 trash_epoch: state.trash_requests.epoch(snapshot.id),
                 wake_outcome: state.manager.wake_outcome(snapshot.id),
+                removal_outcome: snapshot.removal_outcome,
                 // An empty list is editable. Absence leaves the decision with
                 // the recipe, or with no one for the local host.
                 outbound_tunnels: snapshot.kind.has_own_tunnels().then(|| {
@@ -1883,6 +1884,10 @@ pub(crate) async fn remove_host(
     } else {
         OnUnconfirmed::Keep
     };
+    let (removal, refusal) = HostRemoval::new(
+        query.request,
+        farhelm_proto::ui_channel::RemovalAction::Remove,
+    );
     bounded_removal(
         Arc::clone(&state),
         host,
@@ -1891,17 +1896,58 @@ pub(crate) async fn remove_host(
                 Ok(()) => axum::Json(serde_json::json!({})).into_response(),
                 Err(error) => match error.downcast_ref::<DeletionUnconfirmed>() {
                     Some(unconfirmed) => forget_offer(host, unconfirmed),
-                    None => removal_refusal(error),
+                    None => {
+                        let reason = crate::refusal(&error).2;
+                        let failure = match error.downcast_ref::<HostStoreError>() {
+                            Some(HostStoreError::PlaceStillNeeded(_)) => {
+                                RemovalFailure::PlaceStillNeeded(reason)
+                            }
+                            _ => RemovalFailure::Refused(reason),
+                        };
+                        let _ = refusal.send(failure);
+                        http_error(error)
+                    }
                 },
             }
         },
-        Some(format!(
-            "Removing this host didn't finish within {} seconds. It's still in progress, and Hosts \
-             will show the result.",
-            crate::sessions::HOST_REPLY_BOUND.as_secs()
-        )),
+        Some(removal),
     )
     .await
+}
+
+/// The host routes can fail before they acquire a lock or even read the
+/// registry. Capture the refusal at the route boundary so these failures
+/// reach the waiter too. A whole-environment Delete uses its own report.
+pub(crate) struct HostRemoval {
+    request: Option<String>,
+    action: farhelm_proto::ui_channel::RemovalAction,
+    failure: tokio::sync::oneshot::Receiver<RemovalFailure>,
+}
+
+/// Only the waiter knows whether the app will get a marker to start
+/// the separate offer check. Preserve the distinction until then.
+pub(crate) enum RemovalFailure {
+    PlaceStillNeeded(String),
+    Refused(String),
+}
+
+impl HostRemoval {
+    /// The sender takes the text safe to show *after* the deadline, which
+    /// can differ from the timely reply that starts a follow-up check.
+    pub(crate) fn new(
+        request: Option<String>,
+        action: farhelm_proto::ui_channel::RemovalAction,
+    ) -> (Self, tokio::sync::oneshot::Sender<RemovalFailure>) {
+        let (send, failure) = tokio::sync::oneshot::channel();
+        (
+            Self {
+                request,
+                action,
+                failure,
+            },
+            send,
+        )
+    }
 }
 
 /// The two facts the HTTP waiter needs arrive at different times. The
@@ -1916,35 +1962,70 @@ pub(crate) struct RemovalReport {
     )>,
 }
 
-/// Both user routes keep ownership through teardown even after their 504.
-/// Hosts can also forget ordinary hosts, so it supplies a fallback reply
-/// until the locked row establishes that removal deletes a machine.
+/// Remove, confirmed Forget and whole-environment Delete keep ownership
+/// through teardown even after their 504. The locked row determines the
+/// provider wording when Remove deletes a machine.
 ///
 /// The worker can't tell whether its answer beat the timer. Only the
-/// waiter knows that, and only on expiry does it keep the failure receiver.
-/// Dropping the receiver on a timely reply also drops any lock sent with it.
+/// waiter knows that, so it decides whether to offer a follow-up check
+/// or publish a late failure. Dropping the environment failure receiver
+/// on a timely reply also drops any lock sent with it.
 pub(crate) async fn bounded_removal<F>(
     state: Arc<AppState>,
     host: HostId,
     work: impl FnOnce(RemovalReport) -> F,
-    ordinary_host_reply: Option<String>,
+    mut removal: Option<HostRemoval>,
 ) -> axum::response::Response
 where
     F: std::future::Future<Output = axum::response::Response> + Send + 'static,
 {
+    let attempt = removal.as_mut().and_then(|removal| {
+        state
+            .manager
+            .begin_removal(host, removal.request.take(), removal.action)
+    });
     let (machine, mut provider) = tokio::sync::oneshot::channel();
     let (failure, failed) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(work(RemovalReport { machine, failure }));
-    let (response, expired) =
-        crate::sessions::await_reply_or_expiry(task, || match ordinary_host_reply {
-            Some(text) => match provider.try_recv() {
-                Ok(kind) => crate::sessions::whole_environment_delete_carries_on(Some(kind)),
-                Err(_) => text,
-            },
-            None => crate::sessions::whole_environment_delete_carries_on(None),
-        })
-        .await;
+    let (mut response, expired) = crate::sessions::await_reply_or_expiry(task, || match &removal {
+        Some(removal) => match provider.try_recv() {
+            Ok(kind) => crate::sessions::whole_environment_delete_carries_on(Some(kind)),
+            Err(_) => removal.action.progress().to_owned(),
+        },
+        None => crate::sessions::whole_environment_delete_carries_on(None),
+    })
+    .await;
+    if !expired
+        && let Some(removal) = &mut removal
+        && let Ok(RemovalFailure::PlaceStillNeeded(reason)) = removal.failure.try_recv()
+    {
+        return removal_refusal(reason);
+    }
     if expired {
+        if let (Some(request), Some(removal)) = (attempt, removal) {
+            let (name, value) = farhelm_proto::ui_channel::HelmMarker::RemovalContinues.header();
+            response
+                .headers_mut()
+                .insert(name, axum::http::HeaderValue::from_static(value));
+            state.manager.publish_removal(host, &request, None);
+            tokio::spawn(async move {
+                // Success retires the slot before the sender drops. If
+                // the slot still exists and the sender vanished, the worker
+                // ended without reporting (e.g. a panic).
+                let reason = match removal.failure.await {
+                    Ok(RemovalFailure::PlaceStillNeeded(reason)) => format!(
+                        "{reason} If the machine is gone, choose Remove again to check whether you can forget this host."
+                    ),
+                    Ok(RemovalFailure::Refused(reason)) => reason,
+                    Err(_) => {
+                        "Farhelm couldn't confirm what happened. Check this host before trying again."
+                            .into()
+                    }
+                };
+                state.manager.publish_removal(host, &request, Some(reason));
+            });
+            return response;
+        }
         tokio::spawn(async move {
             let Ok((provider, detail, _provisioning)) = failed.await else {
                 return;
@@ -1967,6 +2048,8 @@ where
 /// The query of [`remove_host`].
 #[derive(Default, Deserialize)]
 pub(crate) struct RemoveHostQuery {
+    /// Correlates the GUI's command with late changes to the same host row.
+    request: Option<String>,
     /// The user's answer to the question that [`forget_offer`] leads to.
     #[serde(default)]
     forget_tensorlake: bool,
@@ -2123,24 +2206,16 @@ pub(crate) async fn finish_sealed_environment(
     .await
 }
 
-/// The reply to a refused Remove, as every other failure is replied to, except
-/// that a container host still in use gets the way on to **Forget this host**
-/// (R-S6JK2): the marker makes the app ask whether that applies, and the text
-/// says so, because the refusal cannot be reworded once the answer is in.
+/// A timely refusal because containers or images still need this host
+/// starts a check for **Forget this host** (R-S6JK2). Only this reply
+/// can say a check is running.
 ///
 /// Only the user's own Remove comes through here. An agent's removal
 /// ([`remove_host_checked`]) shows the plain reason.
-fn removal_refusal(error: anyhow::Error) -> axum::response::Response {
-    let referenced = matches!(
-        error.downcast_ref::<HostStoreError>(),
-        Some(HostStoreError::PlaceStillNeeded(_))
-    );
-    if !referenced {
-        return http_error(error);
-    }
+fn removal_refusal(reason: String) -> axum::response::Response {
     let mut response = http_error(anyhow::Error::new(HostStoreError::PlaceStillNeeded(
         format!(
-            "{error:#} If that machine is gone, Farhelm may be able to forget this host with \
+            "{reason} If that machine is gone, Farhelm may be able to forget this host with \
              everything recorded there. It is checking now. If it does not ask you about that, \
              choose Remove again."
         ),

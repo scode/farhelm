@@ -909,7 +909,8 @@ fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
         Some("Remove host · build-box")
     );
     click(cx, "prompt-confirm");
-    let (removal, _) = one_command(&mut helm, Method::Delete, "/api/hosts/2");
+    let (removal, _) =
+        crate::hosts::remove::tests::one_removal(&mut helm, Method::Delete, "/api/hosts/2");
     assert_eq!(work(&key, cx), Some(Work::RemoveHost));
 
     answer_registered_question(&mut helm, question, cx);
@@ -969,7 +970,8 @@ fn forget_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
     click(cx, "host-menu-toggle-2");
     click(cx, "host-menu-remove");
     click(cx, "prompt-confirm");
-    let (removal, _) = one_command(&mut helm, Method::Delete, "/api/hosts/2");
+    let (removal, _) =
+        crate::hosts::remove::tests::one_removal(&mut helm, Method::Delete, "/api/hosts/2");
     helm.reply_marked(
         removal,
         409,
@@ -992,7 +994,8 @@ fn forget_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
     );
     settle(cx);
     click(cx, "prompt-confirm");
-    let (forget, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/forget");
+    let (forget, _) =
+        crate::hosts::remove::tests::one_removal(&mut helm, Method::Post, "/api/hosts/2/forget");
     assert_eq!(work(&key, cx), Some(Work::ForgetHost));
 
     answer_registered_question(&mut helm, question, cx);

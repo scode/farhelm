@@ -461,6 +461,7 @@ fn same_rerun_target(
         trash_epoch: _,
         container_check: _,
         wake_outcome: _,
+        removal_outcome: _,
         credential_warning: _,
         provisioning_warning: _,
         // None of these settings is an input to Re-run.
@@ -517,6 +518,7 @@ fn same_remove_target(
         trash_epoch: _,
         container_check: _,
         wake_outcome: _,
+        removal_outcome: _,
         credential_warning: _,
         provisioning_warning: _,
         // These settings don't change the question or request.

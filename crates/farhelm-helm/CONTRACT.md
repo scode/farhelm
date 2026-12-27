@@ -320,8 +320,8 @@ enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_superv
 - The stale-connection precondition comes only as a header from the helm's own precondition check.
 - The definitely-unpublished upload outcome comes only from the helm knowing that it sent no commit, or from the
   supervisor's `UploadAborted` for that upload (R-69QAJ).
-- The reply-bound markers (`HostReplyBound`, `StopAndSuspendReplyBound`) come only from the helm's own reply deadline
-  expiring, never from a supervisor's timeout or message body.
+- The reply-bound markers (`HostReplyBound`, `StopAndSuspendReplyBound`, `RemovalContinues`) come only from the helm's
+  own reply deadline expiring, never from a supervisor's timeout or message body.
 
 None of them ever comes from anything a supervisor wrote in a message body.
 
@@ -335,6 +335,7 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_outcomes_befor
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_after,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_slow_forget_publishes_progress_then_the_result,
 test:crates/farhelm-helm/src/sessions_tests.rs::timely_session_problems_stay_in_the_reply,
 test:crates/farhelm-helm/src/lib.rs::supervisor_checkout_conflict_exposes_unaccepted_outcome,
 test:crates/farhelm-helm/src/uploads.rs::a_failure_is_marked_unpublished_only_when_that_is_known,

@@ -364,7 +364,7 @@ fn refusal_remove_waits_for_its_changed_confirmation_choice_to_be_shown(cx: &mut
     assert!(label(cx, "host-refusal").is_some());
     crate::test_support::show_next_frame(cx);
     click(cx, "host-refusal-remove");
-    one_command(&mut helm, Method::Delete, "/api/hosts/2");
+    crate::hosts::remove::tests::one_removal(&mut helm, Method::Delete, "/api/hosts/2");
 }
 
 /// R-V4P1S: a result that arrives after the user moved on opens no dialog and shows where it belongs

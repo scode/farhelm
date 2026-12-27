@@ -127,6 +127,8 @@ module promises on top of that product rule.
   state is connected.
 - R-NH767: For a remote host with no supervisor (`internal stdio` exits 75), the row shows the helm's own start command
   from the entry's program and state directory.
+- R-Q0EWA: For SSH Remove and confirmed Forget, only the latest attempt for the registry entry can publish a late
+  failure through the hosts list. The result lives only in memory and goes away with the host.
 
 **Ensure-hosts and shutdown**
 
@@ -137,6 +139,16 @@ module promises on top of that product rule.
 - R-NGYDM: Sessions keep running on their supervisors when the embedded helm shuts down.
 
 ## Rules
+
+### R-Q0EWA: Late host removal failures
+
+For SSH Remove and confirmed Forget, the helm publishes a late failure for the matching host and attempt through the
+hosts list. Only the latest attempt across both actions for that registry entry can publish its result. This state lasts
+at most for the helm process and is discarded with the host.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_late_ssh_removal_failure_skips_the_bell,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_new_removal_supersedes_both_actions_even_when_busy,
+review
 
 ### R-FMHRZ: The reserved local row
 

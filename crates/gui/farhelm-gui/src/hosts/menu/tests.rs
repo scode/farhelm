@@ -1835,7 +1835,8 @@ fn dialogs_from_an_avatars_menu_keep_sessions_and_return_focus_where_it_was(
     click(cx, "prompt-cancel");
     let sent = fake.commands();
     assert!(
-        sent.iter().all(|command| command.path != "/api/hosts/3"),
+        sent.iter()
+            .all(|command| command.path.split('?').next() != Some("/api/hosts/3")),
         "no removal was sent: {sent:?}"
     );
     assert!(
