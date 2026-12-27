@@ -40,7 +40,37 @@ pub(crate) fn reported_build(state: &HostStateView) -> Option<&str> {
     }
 }
 
-/// The phase words of a host, as the row shows them beside its dot. A host running a newer Farhelm reads "Too new"
+/// Only the ordinary connection ladder takes the missing-machine remedy (R-08DR0).
+/// A stopped machine also reports NotRunning. Use the positive provider answer from
+/// this push, even if the last attempt's diagnostic or the connection phase hasn't changed.
+pub(crate) fn missing_environment(host: &HostView) -> Option<ProviderUi> {
+    if !host.environment.as_ref()?.confirmed_missing {
+        return None;
+    }
+    match host.state {
+        HostStateView::Connecting {
+            stage: ConnectionStage::WaitingForSignIn,
+            ..
+        } => None,
+        HostStateView::Connecting { .. } | HostStateView::Unreachable { .. } => {
+            HostKind::of(host).provider().map(ProviderUi)
+        }
+        _ => None,
+    }
+}
+
+/// Keep the connection phase visible without suggesting that a retry can bring the machine back.
+pub(crate) fn host_words(host: &HostView) -> &'static str {
+    if matches!(host.state, HostStateView::Unreachable { .. })
+        && missing_environment(host).is_some()
+    {
+        "Unreachable"
+    } else {
+        words(&host.state)
+    }
+}
+
+/// The phase words without provider evidence. A host running a newer Farhelm reads "Too new"
 /// whatever its phase (connected or refused at the handshake), before its own words.
 pub(crate) fn words(state: &HostStateView) -> &'static str {
     if runs_newer_version(state) {

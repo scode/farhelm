@@ -125,6 +125,7 @@ pub(crate) fn made_from(id: i64, name: &str, recipe: &str, session_owned: bool) 
             place: farhelm_proto::Place::TensorlakeAccount,
         },
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state: running_state(&view.state),
         size: None,
         tunnels: None,

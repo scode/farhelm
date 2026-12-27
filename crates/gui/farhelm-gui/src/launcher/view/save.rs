@@ -17,6 +17,7 @@ use super::{Launcher, host_name_with_phase, on_launcher};
 use crate::components::{Button, HoverHelp, Role};
 use crate::environment_ui::launch_target_label;
 use crate::focus::Mark;
+use crate::host_text::HostSentence;
 use crate::launcher::draft::{Mode, Tab};
 use crate::launcher::request::capitalized;
 use crate::layers;
@@ -72,9 +73,10 @@ impl Launcher {
         let hosts = self.hosts(cx);
         let candidate = Candidate::from_draft(&self.draft, &hosts);
         let host_label = match &self.draft.target {
-            Some(target) => Some(launch_target_label(target, &hosts)),
+            Some(target) => Some(launch_target_label(target, &hosts).into()),
             None => self.chosen_host(cx).map(host_name_with_phase),
-        };
+        }
+        .map(|label| label.append_to(HostSentence::new("save-template-value-host")));
         let (cancel, saved) = (cx.weak_entity(), cx.weak_entity());
         let panel = cx.new(|cx| {
             SavePanel::new(

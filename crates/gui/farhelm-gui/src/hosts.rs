@@ -1092,7 +1092,7 @@ impl HostsPanel {
                 HostSentence::new(SharedString::from(format!("host-run-warning-{id}"))).text(words);
             lines.insert(0, detail_line(Kind::Evidence, line, palette));
         }
-        // The remedy is the last detail line, so its button follows it.
+        // The settings remedy is the last detail line, so its button follows it.
         if open
             && phase::fixed_in_settings(host)
             && let Some((_, opener)) = self.toggles.get(&id)
@@ -1210,6 +1210,13 @@ impl HostsPanel {
                     )
                     .child(detail_line(Kind::Evidence, line, palette))
             });
+        // Show the remedy ahead of even a selected host's saved connection error.
+        // It applies with Details closed too, and Delete stays in the menu (R-08DR0).
+        let missing = phase::missing_environment(host).map(|ui| {
+            let line = HostSentence::new(SharedString::from(format!("host-missing-{id}")))
+                .text(ui.missing_message());
+            detail_line(Kind::Remedy, line, palette)
+        });
         let under = (!lines.is_empty()
             || input.refusal.is_some()
             || input.removal.is_some()
@@ -1233,6 +1240,7 @@ impl HostsPanel {
             .border_color(theme::color(palette.border_row))
             .hover(|row| row.bg(theme::color(palette.bg_2)))
             .child(main)
+            .children(missing)
             .children(failure)
             .children(warning)
             .children(under)
@@ -1742,14 +1750,15 @@ fn phase_status(
     pulse: f32,
     palette: &Palette,
 ) -> AnyElement {
-    let words = phase::words(&host.state);
+    let words = phase::host_words(host);
     // The host's tone, which turns amber for failed forwards beside a working connection ([`phase::host_tone`]).
     let tone = phase::host_tone(host);
     let ink = tone_ink(tone, palette);
-    let hover = phase::hover(
-        HostSentence::new(SharedString::from(format!("host-status-help-{}", host.id))),
-        &host.state,
-    );
+    let help = HostSentence::new(SharedString::from(format!("host-status-help-{}", host.id)));
+    let hover = match phase::missing_environment(host) {
+        Some(ui) => help.text(format!("{words}. {}", ui.missing_cause())),
+        None => phase::hover(help, &host.state),
+    };
     // `min_w_0` lets the status shrink below its words, so they are cut short rather than pushed out of the row.
     div()
         .min_w_0()
@@ -1764,7 +1773,7 @@ fn phase_status(
             .ink(ink)
             .described(offers::runs_newer_version(&host.state))
             .content(
-                phase_dot_and_words(&host.state, tone, pulse, palette)
+                phase_dot_and_words(words, tone, pulse, palette)
                     // The count wraps under the words where the line is too narrow for both, as the old
                     // `.host-lifecycle-progress` wrapped, and is cut short only when it alone does not fit.
                     .when(asked_ago.is_some(), |line| line.flex_wrap())
@@ -1805,7 +1814,7 @@ fn sign_in_status(id: i64, state: crate::sign_in::Status, palette: &Palette) -> 
 /// connection dot takes its ink from the same tone ([`tone_ink`]), so the rail and the panel cannot disagree on a
 /// phase's color; change them together. `tone` is the phase's, or the host's where the caller knows the host
 /// ([`phase::host_tone`]). The dot is drawn at `pulse` opacity, 1 for a still one.
-fn phase_dot_and_words(state: &HostStateView, tone: Tone, pulse: f32, palette: &Palette) -> Div {
+fn phase_dot_and_words(words: &'static str, tone: Tone, pulse: f32, palette: &Palette) -> Div {
     let ink = tone_ink(tone, palette);
     div()
         .flex()
@@ -1822,7 +1831,7 @@ fn phase_dot_and_words(state: &HostStateView, tone: Tone, pulse: f32, palette: &
                 .bg(theme::color(ink))
                 .when(pulse < 1., |dot| dot.opacity(pulse)),
         )
-        .child(div().min_w_0().truncate().child(phase::words(state)))
+        .child(div().min_w_0().truncate().child(words))
 }
 
 /// The ink of a phase's tone (the old `.host-status.<class>` colors). The host rail's connection dot shares it (the

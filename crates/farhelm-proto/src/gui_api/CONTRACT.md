@@ -133,6 +133,10 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
 
 **Other shared shapes**
 
+- R-ER9V6: The environment host view reports confirmed absence only on current, conclusive provider evidence about that
+  environment. A change of binding or a result that fails to establish absence clears it even within one phase. A
+  missing or false flag establishes nothing. Omit false and default to false on receipt. The flag grants no deletion
+  authority.
 - R-R013M: Two helm-only response headers (R-K9Q1A), `x-farhelm-delete-confirm-unconditional` and
   `x-farhelm-delete-confirm-force`, each its own `HelmMarker`, mark a refused single-session Delete that the user can
   override.
@@ -227,6 +231,18 @@ correct GUI never meets this, because its builder cannot produce such a path.
 enforced_by: test:crates/farhelm-proto/src/ui_channel/path.rs::non_canonical_paths_are_refused_and_canonical_ones_pass,
 test:crates/farhelm-proto/src/ui_channel/path.rs::paths_serialize_as_strings_and_decode_only_when_canonical,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::a_command_whose_path_is_not_canonical_ends_the_channel_unrouted
+
+### R-ER9V6: A missing sandbox or container
+
+`EnvironmentHostView.confirmed_missing` defaults to false and is omitted when false. It carries the provider evidence
+for R-08DR0 independently of the connection phase. A stopped container, for example, also reads as `NotRunning`
+(R-JKZVP), but it still exists.
+
+enforced_by:
+test:crates/farhelm-proto/src/environment.rs::confirmed_missing_is_optional_and_independent_of_running_state,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_sandbox_out_of_sight_stays_uncertain,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::only_a_verified_missing_container_is_reported_gone,
+test:crates/farhelm-helm/src/manager.rs::a_deleted_sandbox_is_unreachable_with_the_remedy, review
 
 ### R-R013M: Delete confirmations
 

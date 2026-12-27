@@ -65,6 +65,7 @@ pub(crate) fn container_registry() -> CollectionState {
         },
         tunnels: None,
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
     });

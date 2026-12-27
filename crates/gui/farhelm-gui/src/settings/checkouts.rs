@@ -281,7 +281,7 @@ impl SettingsDialog {
                         rows.push(self.cache_row(
                             host.id,
                             identity::display_name(host),
-                            Ok(&host.state),
+                            Ok(host),
                             cx,
                         ));
                     }
@@ -312,16 +312,18 @@ impl SettingsDialog {
         }
     }
 
+    /// Use the same phase as Hosts so a deleted sandbox never promises another connection.
     /// A listed host keeps its button busy through a disconnect. When there is no current host entry,
     /// `host` carries the reason instead and the row shows the pending clear or its result without a button.
     fn cache_row(
         &self,
         id: i64,
         name: HostText,
-        host: Result<&HostStateView, &'static str>,
+        host: Result<&HostView, &'static str>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let connected = matches!(host, Ok(HostStateView::Connected { .. }));
+        let connected =
+            host.is_ok_and(|view| matches!(view.state, HostStateView::Connected { .. }));
         let state = self.cache_clears.get(&id).map(|clear| &clear.state);
         let busy = matches!(state, Some(ClearState::Clearing));
         let palette = theme::palette(cx);
@@ -329,7 +331,7 @@ impl SettingsDialog {
             HostSentence::new(SharedString::from(format!("checkout-cache-words-{id}")));
         if !connected {
             status = status.text(match host {
-                Ok(state) => identity::phase::words(state),
+                Ok(view) => identity::phase::host_words(view),
                 Err(reason) => reason,
             });
             if state.is_some() {
@@ -486,6 +488,30 @@ mod tests {
         assert_eq!(request.path, "/api/hosts/7/checkout-cache/clear");
         assert_eq!(request.body, None);
         request.id
+    }
+
+    /// Standalone sandbox caches stay listed while the host is unreachable.
+    /// Only a current absence report removes the retry wording (R-JPHQX).
+    #[gpui::test]
+    fn a_missing_sandbox_cache_does_not_promise_a_retry(cx: &mut TestAppContext) {
+        let mut view = made_from(7, "sandbox", "dev", false);
+        view.state = farhelm_proto::ui_channel::HostStateView::Unreachable {
+            cause: "unreachable".into(),
+            last_error: "no connection".into(),
+        };
+        let environment = view.environment.as_mut().unwrap();
+        environment.running_state = farhelm_proto::EnvironmentRunningState::NotRunning;
+        environment.confirmed_missing = true;
+        let (mut helm, cx, _gear) = open_rail_with_hosts(cx, std::slice::from_ref(&view));
+        show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+        assert!(label_of(cx, STATUS).unwrap().ends_with("Unreachable"));
+        view.environment.as_mut().unwrap().confirmed_missing = false;
+        push_hosts(&mut helm, &[view], cx);
+        assert!(
+            label_of(cx, STATUS)
+                .unwrap()
+                .ends_with("Unreachable, retrying")
+        );
     }
 
     /// Search can find the card before Checkouts ever opens. Searching must leave the host and the

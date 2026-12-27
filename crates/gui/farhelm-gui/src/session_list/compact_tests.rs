@@ -322,6 +322,38 @@ fn a_compact_stale_row_draws_a_clock_named_and_helped_by_its_cause(cx: &mut Test
     );
 }
 
+/// The compact row has no room to print the cause. Both its clock and its
+/// help must distinguish a missing container from a slow connection.
+#[gpui::test]
+fn a_compact_clock_names_the_missing_container(cx: &mut TestAppContext) {
+    let mut host = environment_host(
+        Provider::Container,
+        crate::hosts::tests::connecting(1, None),
+    );
+    let environment = host.environment.as_mut().unwrap();
+    environment.confirmed_missing = true;
+    environment.running_state = farhelm_proto::EnvironmentRunningState::NotRunning;
+    let registry = super::environment_tests::registry(&host);
+    let (_fake, cx) = open_rows_on(cx, &[quiet("a").stale()], Some(true), registry);
+    let nodes = frame(cx);
+    assert_eq!(
+        node(&nodes, "session-row-a-cause")
+            .unwrap()
+            .label
+            .as_deref(),
+        Some("Container no longer exists")
+    );
+    assert_eq!(
+        help_after_crossing(cx, "session-row-a", "session-row-a-cause").as_deref(),
+        Some("Container no longer exists: this is the session's last-known state")
+    );
+    assert!(
+        row_help(cx, "a")
+            .unwrap()
+            .contains("Container no longer exists")
+    );
+}
+
 /// Assert what a compact row whose environment is being deleted shows: over a stale running session on host 2, the
 /// environment `provider` made, whose deletion runs or failed with `failure`, the same clock as any stale row's, named
 /// `name` and helped by `help`, and the row's description with `name` where the cause goes.

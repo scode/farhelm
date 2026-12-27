@@ -293,7 +293,7 @@ pub struct SessionPane {
     /// The serial of the last choice acted on ([`Chosen`]).
     handled: u64,
     /// The pane's spinner, held exactly while the scrim, the Stop button's "Stopping…", a long Restart's or Replace's
-    /// line or the unavailable card shows in an active window, and worked out at the top of each frame as the session
+    /// line or a spinning unavailable card shows in an active window, and worked out at the top of each frame as the session
     /// list works out its own: everything that decides it (the operation store, the shared clocks, the selection, the
     /// window's activation) redraws the window when it changes.
     spinner: Option<Spinner>,
@@ -1304,8 +1304,9 @@ impl Render for SessionPane {
             unavailable::Band::of(row, now, zone, session_list::seen::pending(row, cx))
         });
         let deleting = delete::in_flight(&key, cx);
-        // The unavailable card's heading turns the spinner too, as the old card's did.
-        let spins = (deleting.is_some() || outcome::spins(&key, cx) || notice.is_some())
+        let spins = (deleting.is_some()
+            || outcome::spins(&key, cx)
+            || notice.as_ref().is_some_and(unavailable::Notice::spins))
             && ticker::is_active(window, cx);
         if spins != self.spinner.is_some() {
             self.spinner = spins.then(|| Spinner::start(window, cx));

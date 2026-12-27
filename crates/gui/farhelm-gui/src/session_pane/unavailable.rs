@@ -1,11 +1,8 @@
 //! The unavailable card: what the session pane shows while the open session's host cannot be reached, with the band
 //! above it that keeps the session's last-known status and age.
 //!
-//! R-08DR0, R-WHJ9X: "A session on an unreachable host shows one calm accent card naming the cause, with the helm's
-//! remedy and smaller diagnostics beneath it. Its metadata (title, directory, last-known status) remains available,
-//! with the last-known status and age in exactly one band." "A terminal already open keeps its last screen and tab
-//! strip dimmed and inert beneath the card, clearly not live. A session opened while unreachable has no terminal or tab
-//! strip." Ported from the old app's `SessionUnavailableCard` and `.stale-metadata` (`session_view.rs`, `hosts.rs`'s
+//! R-08DR0 governs the card's advice and R-WHJ9X the terminal beneath it.
+//! Ported from the old app's `SessionUnavailableCard` and `.stale-metadata` (`session_view.rs`, `hosts.rs`'s
 //! `stale_session_notice` and `app.css` at the reference commit). Here's the TLDR of the rules:
 //!
 //! - **When.** While the store holds the open session's row as stale: the helm marks every row of a host it is not
@@ -18,8 +15,7 @@
 //!   away gets no terminals and no strip until the host answers, when the pane mounts them as for any other opening
 //!   (`session_pane.rs`); meanwhile the card draws the terminal's ground and veil under itself, as the old overlay's
 //!   scrim lay over the empty terminal area. The terminals' own notices are held back while the card shows, as the old
-//!   stylesheet hid the terminal's banner and reconnect surface under it: "Session unavailable — reconnecting" under a
-//!   card that already says why would only say it twice.
+//!   stylesheet hid the terminal's banner and reconnect surface under it. The host's remedy takes priority.
 //! - **What it says** ([`Notice`]): the heading names the cause in the session list's own words (`status::cause`), so
 //!   the row and the card cannot disagree on it, except that after a failed deletion it says "delete failed", as Hosts
 //!   does, where the row still says that the host is being deleted; under it the explanation, which is the host's
@@ -29,7 +25,9 @@
 //!   error when available. The remedy and the evidence come from the host's phase lines (`hosts::identity::phase`), so
 //!   the card and the host's row say the same thing. A session's own environment is the exception while it is
 //!   suspended, starting or being deleted: the card then uses the provider's words (`environment_ui`). After a failed
-//!   deletion they send the reader to Hosts, where Retry is (R-4S0RT).
+//!   deletion they send the reader to Hosts, where Retry is (R-4S0RT). If the provider confirms a machine is gone,
+//!   only the band speaks of the session's last status. The card points to Delete in Hosts, even while the helm
+//!   checks again. Its evidence can change without the connection phase changing.
 //! - **It claims nothing about the session beyond its last status.** Nobody can ask the host whether the session still
 //!   runs there, and the row may have been listed long after its session ended. So the card says that the session was
 //!   running when last seen, or that it will continue, only where that last status was a live one
@@ -158,12 +156,20 @@ pub(crate) struct Notice {
     pub(crate) cause: &'static str,
     pub(crate) explanation: HostSentence,
     pub(crate) detail: Option<HostSentence>,
-    /// Whether the heading reads "Session suspended" with the pause glyph: a session's own environment, suspended.
-    pub(crate) suspended: bool,
+    indicator: Indicator,
     /// The Resume the card offers, if any (see the module docs).
     pub(crate) resume: Option<Offer>,
     /// The host whose settings fix the cause, when the card offers to open them (see the module docs).
     pub(crate) host_settings: Option<i64>,
+}
+
+/// Drawing and the pane's animation subscription must agree. Absence has no progress
+/// to show, even though the helm keeps checking in the background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Indicator {
+    Spinner,
+    Pause,
+    Missing,
 }
 
 /// A card's Resume: the host it resumes, and the provider's words when that host is the session's own environment
@@ -220,9 +226,14 @@ impl Notice {
         )
     }
 
+    /// Whether the card contributes to the pane's shared spinner this frame.
+    pub(super) fn spins(&self) -> bool {
+        self.indicator == Indicator::Spinner
+    }
+
     /// The cause continues the sentence. Lower only its initial so names like Farhelm keep their capitalization.
     pub(crate) fn heading(&self) -> String {
-        if self.suspended {
+        if self.indicator == Indicator::Pause {
             return "Session suspended".to_owned();
         }
         let mut cause = self.cause.to_owned();
@@ -369,7 +380,7 @@ pub(crate) fn notice<'a>(
         cause,
         explanation,
         detail,
-        suspended: false,
+        indicator: Indicator::Spinner,
         resume: None,
         host_settings: match lookup {
             HostLookup::Known(host) if phase::fixed_in_settings(host) => Some(host.id),
@@ -385,11 +396,21 @@ pub(crate) fn notice<'a>(
     }
 }
 
-/// The changes to an unavailable notice for a session's own environment, including which offers Resume and what
+/// A missing machine gets the same advice regardless of who owns it. Otherwise ownership decides which
+/// unavailable notice to show, including which offers Resume and what
 /// the card says while the environment is suspended, starting or being deleted. A stale cached row can still be
 /// visible during deletion, so its card must describe that phase, including a deletion that failed: its Retry is in
 /// Hosts (R-4S0RT) and not on this card, so the sentence written for the Hosts panel would name a button that isn't here.
 fn environment_notice(mut notice: Notice, host: &HostView) -> Notice {
+    // The host menu removes both standalone and session-owned machines. Keep the
+    // evidence line, including the last failure, even when the remedy changes.
+    if let Some(ui) = phase::missing_environment(host) {
+        return Notice {
+            explanation: HostSentence::new(EXPLANATION_ID).text(ui.missing_advice()),
+            indicator: Indicator::Missing,
+            ..notice
+        };
+    }
     let environment = Environment::of_host(host).map(|environment| environment.ui);
     notice.resume = crate::hosts::offers::resumable(&host.state).then_some(Offer {
         host: host.id,
@@ -403,7 +424,7 @@ fn environment_notice(mut notice: Notice, host: &HostView) -> Notice {
         HostStateView::Suspended { .. } => Notice {
             cause: "Suspended",
             explanation: HostSentence::new(EXPLANATION_ID).text(ui.suspended_explanation()),
-            suspended: true,
+            indicator: Indicator::Pause,
             ..notice
         },
         HostStateView::EnvironmentChanging { starting: true, .. } => Notice {
@@ -480,16 +501,17 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
     let palette = theme::palette(cx);
     let accent = theme::color(palette.accent);
     let heading = notice.heading();
-    // A suspended environment's heading carries the pause glyph, still, where any other cause turns the spinner.
-    let glyph = if notice.suspended {
-        gpui::svg()
-            .path(Icon::Pause.path())
-            .size(px(SPINNER))
-            .flex_none()
-            .text_color(accent)
-            .into_any_element()
-    } else {
-        spinner_icon(step, px(SPINNER), accent).into_any_element()
+    let glyph = match notice.indicator {
+        Indicator::Pause => Some(
+            gpui::svg()
+                .path(Icon::Pause.path())
+                .size(px(SPINNER))
+                .flex_none()
+                .text_color(accent)
+                .into_any_element(),
+        ),
+        Indicator::Spinner => Some(spinner_icon(step, px(SPINNER), accent).into_any_element()),
+        Indicator::Missing => None,
     };
     let resume = notice
         .resume
@@ -543,7 +565,7 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
                 .text_color(accent)
                 .text_size(px(HEADING_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(glyph)
+                .children(glyph)
                 .child(heading),
         )
         .child(

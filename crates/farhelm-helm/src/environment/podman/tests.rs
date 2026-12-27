@@ -836,6 +836,57 @@ async fn connected_container() -> (crate::rest_harness::Harness, Podman, Arc<Com
     (harness, provider, commands, host)
 }
 
+/// A missing container and a place that moved can both produce an empty
+/// lookup. Only verified absence should give the cached session deletion
+/// advice. A later failed verification must withdraw it on the same phase.
+#[farhelm_testtrace::test]
+async fn only_a_verified_missing_container_is_reported_gone() {
+    use crate::manager::HostState;
+    let (harness, _, commands, host) = connected_container().await;
+    let environment = async || {
+        crate::hosts::host_views(&harness.state)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap()
+            .environment
+            .unwrap()
+    };
+    let binding = commands.session_row(host).await.podman.unwrap();
+    assert_eq!(binding.place_identity, Some(original_endpoint()));
+    assert_eq!(binding.container_id.as_deref(), Some(ID));
+    assert!(!environment().await.confirmed_missing);
+
+    commands.model.lock().unwrap().exists = false;
+    assert!(harness.manager.retry_now(host).await.unwrap());
+    let state = harness
+        .await_state(host, |state| matches!(state, HostState::Unreachable { .. }))
+        .await;
+    // The last failure can still be visible after the next status check.
+    assert!(
+        matches!(&state, HostState::Unreachable { last_error, .. }
+        if last_error.contains("Delete this host only if Hosts still says")),
+        "{state:?}"
+    );
+    assert!(environment().await.confirmed_missing);
+
+    commands.model.lock().unwrap().place_identity = Some(MOVED_ENDPOINT);
+    assert!(harness.manager.retry_now(host).await.unwrap());
+    harness.await_state(host, |state| matches!(state, HostState::Unreachable { last_error, .. } if last_error.contains(CONTAINER_PLACE_UNVERIFIED))).await;
+    assert!(!environment().await.confirmed_missing);
+    assert_eq!(harness.store.cached_sessions(host).await.unwrap().len(), 1);
+
+    {
+        let mut model = commands.model.lock().unwrap();
+        model.place_identity = None;
+        model.exists = true;
+    }
+    assert!(harness.manager.retry_now(host).await.unwrap());
+    harness.await_refreshed_as(host, "sandbox-install", 1).await;
+    assert!(!environment().await.confirmed_missing);
+}
+
 /// A stopped container found on a later create stays registered. Resume
 /// is still actionable there, so recovery should keep suggesting it.
 #[farhelm_testtrace::test]

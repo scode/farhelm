@@ -503,6 +503,12 @@ pub struct EnvironmentHostView {
     pub place_name: Option<String>,
     pub target: LaunchTarget,
     pub running_state: EnvironmentRunningState,
+    /// The latest provider check confirmed that this machine is gone
+    /// (R-ER9V6). A stopped or suspended machine also reads as NotRunning.
+    /// Omission says nothing about absence. This field is for display
+    /// only (R-08DR0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirmed_missing: bool,
     /// Size recorded at creation. Later recipe edits apply to new hosts only.
     pub size: Option<crate::recipes::RecipeSize>,
     /// Recipe forwards for the current connection, absent without a lease.
@@ -632,6 +638,42 @@ pub struct ForgetHostRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A client lacking an explicit answer must never infer absence from
+    /// NotRunning. The view accepts additional fields, omits false and
+    /// carries a positive answer alongside the same running state.
+    #[test]
+    fn confirmed_missing_is_optional_and_independent_of_running_state() {
+        let mut wire = serde_json::json!({
+            "name": "example",
+            "target": {"kind":"environment", "recipe":"dev", "place":{"kind":"tensorlake_account"}},
+            "running_state": "not_running",
+            "another_optional_field": true
+        });
+        let mut view: EnvironmentHostView = serde_json::from_value(wire.clone()).unwrap();
+        assert!(!view.confirmed_missing);
+        assert!(
+            serde_json::to_value(&view)
+                .unwrap()
+                .get("confirmed_missing")
+                .is_none()
+        );
+        wire["confirmed_missing"] = false.into();
+        assert_eq!(
+            serde_json::from_value::<EnvironmentHostView>(wire.clone()).unwrap(),
+            view
+        );
+        view.confirmed_missing = true;
+        wire["confirmed_missing"] = true.into();
+        assert_eq!(
+            serde_json::from_value::<EnvironmentHostView>(wire).unwrap(),
+            view
+        );
+        assert_eq!(
+            serde_json::to_value(view).unwrap()["confirmed_missing"],
+            true
+        );
+    }
 
     /// An older offer must still open the question without promising an
     /// address change the helm may have no way to verify.

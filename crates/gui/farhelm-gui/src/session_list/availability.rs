@@ -87,7 +87,7 @@ pub(crate) enum Blocker {
     /// The registry cannot tell us which Stop is safe.
     StopUnresolved(&'static str),
     /// A stale session listing cannot authorize Stop.
-    HostOffline,
+    HostOffline(&'static str),
     /// Another request or question owns this session.
     Busy,
     /// Only Delete survives retirement.
@@ -118,7 +118,7 @@ impl Blocker {
             | CannotCopy(_)
             | RestartUnavailable
             | RestartWithUnavailable => true,
-            Deleting(_) | EnvFrozen(_) | StopUnresolved(_) | HostOffline | Busy | Retired
+            Deleting(_) | EnvFrozen(_) | StopUnresolved(_) | HostOffline(_) | Busy | Retired
             | WrongVerb | HostLaunch(_) => false,
         }
     }
@@ -134,7 +134,7 @@ impl Blocker {
             | Self::LaunchWait(reason)
             | Self::LauncherWait(reason)
             | Self::CannotCopy(reason) => reason,
-            Self::HostOffline => "Wait for this session to reconnect to its host",
+            Self::HostOffline(reason) => reason,
             Self::Busy => "Wait for the current action on this session to finish.",
             Self::Retired => "You can only delete this retired session",
             Self::WrongVerb => "This action is unavailable in the host's current state",
@@ -171,7 +171,9 @@ pub(crate) struct SessionAvailability {
     pub(crate) environment: Option<environment::Shown>,
     /// The narrow header can give back the width reserved for Stop progress while the environment is frozen.
     pub(crate) frozen: bool,
-    stale: bool,
+    /// Keep the explanation in the snapshot. A provider answer can change
+    /// while the same stale row and connection phase remain on screen.
+    offline_stop: Option<&'static str>,
     retired: bool,
     restart: bool,
     restart_with: bool,
@@ -184,6 +186,8 @@ pub(crate) struct SessionAvailability {
     permits_preparation: bool,
     resume: bool,
 }
+
+const OFFLINE_STOP: &str = "Wait for this session to reconnect to its host";
 
 /// The recovery card has room for one Replace control. A launch that can't be copied needs the editor.
 pub(crate) fn offers_replace_with(row: &SessionRow) -> bool {
@@ -223,7 +227,16 @@ impl SessionAvailability {
             stop: environment::stop_disposition(row.host, collections).shown(),
             environment: env.map(Environment::shown),
             frozen: frozen_reason.is_some(),
-            stale: row.stale,
+            offline_stop: row.stale.then(|| {
+                // Standalone sandboxes also have a Stop button, even though
+                // Environment::of only describes session-owned environments.
+                if let HostLookup::Known(host) = HostLookup::of(collections, row.host)
+                    && let Some(ui) = crate::hosts::identity::phase::missing_environment(host)
+                {
+                    return ui.missing_stop_help();
+                }
+                OFFLINE_STOP
+            }),
             retired: retired::is(row),
             restart: restart::offered(row),
             restart_with: entry::restart_with_unavailable(key, cx).is_none(),
@@ -311,8 +324,8 @@ impl SessionAvailability {
             if let StopDisposition::Unresolved(reason) = self.stop {
                 return Some(Blocker::StopUnresolved(reason));
             }
-            if self.stale {
-                return Some(Blocker::HostOffline);
+            if let Some(reason) = self.offline_stop {
+                return Some(Blocker::HostOffline(reason));
             }
         }
         if self.busy {
@@ -387,7 +400,7 @@ mod tests {
             stop: StopDisposition::Plain,
             environment: Some(environment.shown()),
             frozen: false,
-            stale: false,
+            offline_stop: None,
             retired: false,
             restart: true,
             restart_with: true,
@@ -424,7 +437,7 @@ mod tests {
         ];
         let running = running();
         let offline = SessionAvailability {
-            stale: true,
+            offline_stop: Some(OFFLINE_STOP),
             ..running
         };
         assert!(running.snapshot() != offline.snapshot());
@@ -486,7 +499,7 @@ mod tests {
             );
             match action {
                 Stop | StopAndSuspend => {
-                    assert_eq!(offline.get(action), Unavailable(HostOffline));
+                    assert_eq!(offline.get(action), Unavailable(HostOffline(OFFLINE_STOP)));
                     assert_eq!(
                         unresolved.get(action),
                         Unavailable(StopUnresolved("unknown"))

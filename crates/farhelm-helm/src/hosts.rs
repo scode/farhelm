@@ -332,6 +332,11 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                         place_name,
                         target,
                         size: handle.allocated_size(),
+                        confirmed_missing: snapshot.entry_uuid == row.entry_uuid
+                            && snapshot
+                                .missing_resource
+                                .as_deref()
+                                .is_some_and(|checked| checked.same_creation(&handle)),
                         running_state: running_state(
                             &snapshot.state,
                             snapshot.environment_status.as_ref(),

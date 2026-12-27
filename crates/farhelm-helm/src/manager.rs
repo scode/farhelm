@@ -76,7 +76,7 @@ pub(crate) mod activity;
 use crate::client::{SessionListing, SupervisorClient, SupervisorError, SupervisorTransportError};
 use crate::diagnostic::CommandFailure;
 use crate::environment::{
-    AskAgain, ConnectedResources, EnvironmentBinding, EnvironmentStatus, Providers,
+    AskAgain, ConnectedResources, EnvironmentBinding, EnvironmentStatus, ProviderHandle, Providers,
     StatusUnanswered,
 };
 use crate::session_cache::{creation_order, eviction_victim, merge_cached_session};
@@ -770,6 +770,10 @@ pub struct HostSnapshot {
     /// check replaces any earlier answer with `None`, even during a dial
     /// that still shows the previous connection phase.
     pub(crate) environment_status: Option<EnvironmentStatus>,
+    /// The exact saved machine the latest check found missing. The hosts
+    /// listing reads the registry separately and must match the two before
+    /// offering advice (R-ER9V6).
+    pub(crate) missing_resource: Option<Arc<ProviderHandle>>,
     /// Stable entry identity from the same registry row as this snapshot's state.
     /// It survives connection replacement and never comes from the supervisor.
     pub entry_uuid: String,
@@ -1047,6 +1051,10 @@ struct ActorStatus {
     /// What the provider last said about compute. Unlike `running_seen_at`,
     /// this evidence must expire on an unanswered read or lifecycle change.
     environment_status: Option<EnvironmentStatus>,
+    /// Present only for a conclusive absence. The actor reloads the row
+    /// before each attempt, so its handle in the manager can still have
+    /// different coordinates when the answer arrives.
+    missing_resource: Option<Arc<ProviderHandle>>,
     /// A tunnel save must also reach an accepted SSH connection still
     /// acquiring its leases. Keep it unroutable until Connected, and weak
     /// so cancellation of the hook can't keep its transport alive.
@@ -2115,6 +2123,7 @@ impl ConnectionManager {
                 status.state = shown;
                 // A hold can change the resource without a pre-dial check.
                 // Keep only what the holder has already confirmed.
+                status.missing_resource = None;
                 status.environment_status = match &status.state {
                     HostState::Suspended { resume_failed, .. } => {
                         Some(EnvironmentStatus::Suspended {
@@ -2453,6 +2462,7 @@ impl ConnectionManager {
                         handle.status.send_modify(|status| {
                             status.takeover = None;
                             status.connection_failure = None;
+                            status.missing_resource = None;
                             status.state = HostState::Connecting {
                                 attempt: 0,
                                 stage: ConnectionStage::WaitingToConnect,
@@ -2547,6 +2557,9 @@ impl ConnectionManager {
             }
             status.running_seen_at = previous.running_seen_at;
             status.environment_status = previous.environment_status.clone();
+            if same_entry {
+                status.missing_resource = previous.missing_resource.clone();
+            }
             if let Some(hold) = previous.hold {
                 status.hold = Some(hold);
                 status.state = previous.state.clone();
@@ -2562,6 +2575,7 @@ impl ConnectionManager {
         let status = Arc::new(watch::Sender::new(ActorStatus {
             unresolved_identity_conflict: None,
             environment_status: None,
+            missing_resource: None,
             setting_up_tunnels: Default::default(),
             connection_failure: None,
             state: HostState::Connecting {
@@ -2774,6 +2788,7 @@ impl ConnectionManager {
                         .filter(|removal| removal.entry_uuid == handle.row.entry_uuid)
                         .and_then(|removal| removal.outcome.clone()),
                     environment_status: published.environment_status.clone(),
+                    missing_resource: published.missing_resource.clone(),
                     entry_uuid: handle.row.entry_uuid.clone(),
                     kind: handle.row.kind,
                     is_session_owned: handle.row.is_session_owned(),
@@ -6401,7 +6416,13 @@ impl HostActor {
         if !installed {
             return self.unfinished_outcome(progress.incarnation, &binding, observed);
         }
-        self.record_environment_status(progress.incarnation, observed.as_ref().ok());
+        self.record_environment_status(
+            progress.incarnation,
+            observed
+                .as_ref()
+                .ok()
+                .map(|answer| (answer, &binding.handle)),
+        );
         let command = observed
             .as_ref()
             .err()
@@ -6479,7 +6500,14 @@ impl HostActor {
         // (R-689P5). Recording no answer keeps the host counted as possibly
         // billing, and still retires an older one.
         let settled = saved || !matches!(observed, Ok(EnvironmentStatus::NotFound(_)));
-        self.record_environment_status(incarnation, observed.as_ref().ok().filter(|_| settled));
+        self.record_environment_status(
+            incarnation,
+            observed
+                .as_ref()
+                .ok()
+                .filter(|_| settled)
+                .map(|answer| (answer, &binding.handle)),
+        );
         match observed {
             Ok(EnvironmentStatus::Suspending) => AttemptOutcome::Suspending,
             Ok(EnvironmentStatus::Suspended { resume_failed }) => AttemptOutcome::Suspended {
@@ -6512,11 +6540,27 @@ impl HostActor {
     /// Record the answer before dialing. The dial can hang or fail with the
     /// same diagnostic as last time even though the provider's answer changed.
     /// A hold or withdrawal that overtook this check invalidates its answer.
-    fn record_environment_status(&self, incarnation: u64, answer: Option<&EnvironmentStatus>) {
+    fn record_environment_status(
+        &self,
+        incarnation: u64,
+        observation: Option<(&EnvironmentStatus, &ProviderHandle)>,
+    ) {
+        // A name alone can refer to an outstanding create or a different
+        // machine. Even a terminated namesake can't establish that the
+        // machine we asked to create is gone (R-689P5, R-ER9V6).
+        let missing = observation.and_then(|(answer, handle)| {
+            (matches!(
+                answer,
+                EnvironmentStatus::Missing(_) | EnvironmentStatus::NotFound(_)
+            ) && handle.has_saved_resource())
+            .then_some(handle)
+        });
+        let answer = observation.map(|(answer, _)| answer);
         if self.status.send_if_modified(|status| {
             if status.hold.is_some()
                 || status.incarnation != incarnation
-                || status.environment_status.as_ref() == answer
+                || (status.environment_status.as_ref() == answer
+                    && status.missing_resource.as_deref() == missing)
             {
                 return false;
             }
@@ -6532,6 +6576,7 @@ impl HostActor {
                     matches!(answer, Some(EnvironmentStatus::Suspending)).then(unix_millis);
             }
             status.environment_status = answer.cloned();
+            status.missing_resource = missing.cloned().map(Arc::new);
             true
         }) {
             self.events.bump();
@@ -19866,7 +19911,8 @@ mod tests {
     ///
     /// Specified: with the place's supervisor unreachable, a Stopped answer gets
     /// exactly one automatic start, and further Stopped answers after it failed
-    /// get none. The user's Resume is then tried, still without the place's
+    /// get none. The stopped container must stay eligible for Resume without
+    /// any evidence of absence. The user's Resume is tried without the place's
     /// supervisor. The actor must release the manager once the start
     /// settles, so an idle stopped actor cannot keep the manager and its other
     /// actors alive.
@@ -19906,6 +19952,15 @@ mod tests {
             1,
             "another Stopped answer does not repeat a start that failed"
         );
+        // The actor has checked the saved container again after releasing
+        // the automatic start hold. Stopped and missing both look offline.
+        let status = status_receiver(&manager, host);
+        assert!(matches!(
+            status.borrow().environment_status,
+            Some(EnvironmentStatus::Stopped)
+        ));
+        assert!(status.borrow().missing_resource.is_none());
+        drop(status);
 
         crate::environment::lifecycle::change_with_manager(
             &manager,
@@ -20990,14 +21045,29 @@ mod tests {
     ///
     /// Spec: with Tensorlake reporting no such sandbox, every attempt of the
     /// ladder fails without a dial and the host settles Unreachable with the
-    /// delete remedy. The answer identifies the step but says nothing
-    /// about the transport the provider used to obtain it.
+    /// delete remedy. The first answer already establishes absence. A later
+    /// probe can withdraw it without changing the phase or diagnostic, so
+    /// that answer alone must wake the hosts feed.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_deleted_sandbox_is_unreachable_with_the_remedy() {
         let sandboxes = ScriptedEnvironments::new(Ok(crate::tensorlake::hosts::not_found(
             "farhelm-host-k7q2-x-m3x9",
         )));
         let (fixture, host) = sandbox_fixture(Arc::clone(&sandboxes), Script::default()).await;
+        let mut published = status_receiver(&fixture.manager, host);
+        {
+            let first = tokio::time::timeout(
+                CONNECT_ATTEMPT_TIMEOUT,
+                published.wait_for(|status| {
+                    matches!(status.state, HostState::Connecting { attempt: 1, .. })
+                }),
+            )
+            .await
+            .expect("first retry should be waiting")
+            .unwrap();
+            assert!(first.missing_resource.is_some());
+            assert_eq!(sandboxes.checks().len(), 1);
+        }
         let state = fixture
             .manager
             .wait_for_state(host, |state| matches!(state, HostState::Unreachable { .. }))
@@ -21006,23 +21076,63 @@ mod tests {
         let HostState::Unreachable { last_error, .. } = state else {
             unreachable!()
         };
-        assert!(last_error.contains("Delete this host"), "{last_error}");
-        let published = status_receiver(&fixture.manager, host);
-        let status = published.borrow();
-        assert!(matches!(
-            status.environment_status,
-            Some(EnvironmentStatus::NotFound(_))
-        ));
-        let detail = &status.connection_failure.as_ref().unwrap().detail;
-        assert!(detail.contains("Checking host status"));
-        assert!(detail.contains("Delete this host"));
-        assert!(!detail.contains("SSH started"));
+        // The diagnostic survives the next probe. It must never give
+        // unconditional deletion advice beside a newer answer.
+        assert!(
+            last_error.contains("Delete this host only if Hosts still says"),
+            "{last_error}"
+        );
+        {
+            let status = published.borrow();
+            assert!(matches!(
+                status.environment_status,
+                Some(EnvironmentStatus::NotFound(_))
+            ));
+            assert!(status.missing_resource.is_some());
+            let detail = &status.connection_failure.as_ref().unwrap().detail;
+            assert!(detail.contains("Checking host status"));
+            assert!(detail.contains("Delete this host"));
+            assert!(!detail.contains("SSH started"));
+        }
         assert!(fixture.transport.attempts(host).is_empty(), "never dialed");
         assert_eq!(
             sandboxes.checks().len(),
             7,
             "one check per attempt of the ladder"
         );
+
+        let revision = fixture.manager.events().revision();
+        sandboxes.answer(Ok(EnvironmentStatus::Unknown(last_error.clone())));
+        {
+            let probe = tokio::time::timeout(
+                REPROBE_INTERVAL * 2,
+                published.wait_for(|status| {
+                    matches!(
+                        status.environment_status,
+                        Some(EnvironmentStatus::Unknown(_))
+                    )
+                }),
+            )
+            .await
+            .expect("background probe should replace the answer")
+            .unwrap();
+            assert!(
+                matches!(&probe.state, HostState::Unreachable { last_error: reason, .. } if reason == &last_error)
+            );
+            assert!(probe.missing_resource.is_none());
+            assert!(fixture.manager.events().revision() > revision);
+        }
+        sandboxes.answer(Ok(EnvironmentStatus::Running));
+        tokio::time::timeout(
+            REPROBE_INTERVAL * 2,
+            fixture
+                .manager
+                .wait_for_state(host, HostState::is_connected),
+        )
+        .await
+        .expect("the next probe should connect")
+        .unwrap();
+        assert!(published.borrow().missing_resource.is_none());
     }
 
     /// A hold acquired while revival reads the registry must reach the

@@ -151,8 +151,12 @@ async fn delete(harness: &crate::rest_harness::Harness, path: &str) -> (StatusCo
     (status, offered, body)
 }
 
-/// Whether `GET /api/hosts` counts the host's sandbox as running.
-async fn running_state(harness: &crate::rest_harness::Harness, host: HostId) -> String {
+/// Read the client's evidence from the hosts response. The actor's failure
+/// message alone can't tell us which remedy the window will show.
+async fn environment_view(
+    harness: &crate::rest_harness::Harness,
+    host: HostId,
+) -> farhelm_proto::EnvironmentHostView {
     use tower::ServiceExt as _;
     let request = axum::http::Request::builder()
         .uri("/api/hosts")
@@ -166,10 +170,8 @@ async fn running_state(harness: &crate::rest_harness::Harness, host: HostId) -> 
     let hosts: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let hosts = hosts.as_array().or(hosts["hosts"].as_array()).unwrap();
     let host = hosts.iter().find(|view| view["id"] == host).unwrap();
-    host["environment"]["running_state"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no running state: {host}"))
-        .to_string()
+    serde_json::from_value(host["environment"].clone())
+        .unwrap_or_else(|error| panic!("invalid environment: {error}: {host}"))
 }
 
 /// What setup and a host's status say to do about a sandbox the saved key can't see (R-BPR6W).
@@ -606,14 +608,15 @@ async fn the_status_check_reads_not_found_by_the_key() {
 /// Spec: with a key that cannot see the sandbox, a host that is set up is
 /// still dialed. A host whose setup never finished is not. It shows that the key
 /// it was created with is needed and counts as possibly running, for a recorded
-/// sandbox and for a create alike. The matching key says to delete the host
-/// instead, and that nothing runs.
+/// sandbox and for a create alike. Only the matching key and a saved ID
+/// together establish absence, even before setup can admit a connection.
 ///
 /// Why: a status that cannot be read must neither hide a machine that works
 /// nor promise that nothing is billed. Running setup again under this key
 /// could only end at the same point.
 #[farhelm_testtrace::test]
 async fn a_sandbox_out_of_sight_stays_uncertain() {
+    use farhelm_proto::EnvironmentRunningState::{NotRunning, Uncertain};
     let two = Two::new();
     two.other.0.lock().unwrap().sandboxes.clear();
     let (harness, host) = two.helm(Some(OTHER), true).await;
@@ -623,10 +626,18 @@ async fn a_sandbox_out_of_sight_stays_uncertain() {
     assert!(harness.fleet.dials(host) > 0);
 
     let sent = Some(now_secs());
-    for (id, sent, key, expected, state) in [
-        (Some("sbx-1"), None, OTHER, SAVE_ITS_KEY, "uncertain"),
-        (None, sent, OTHER, SAVE_ITS_KEY, "uncertain"),
-        (Some("sbx-1"), None, KEY, "Delete this host", "not_running"),
+    for (id, sent, key, expected, state, missing) in [
+        (Some("sbx-1"), None, OTHER, SAVE_ITS_KEY, Uncertain, false),
+        (None, sent, OTHER, SAVE_ITS_KEY, Uncertain, false),
+        (None, sent, KEY, "Run setup again", Uncertain, false),
+        (
+            Some("sbx-1"),
+            None,
+            KEY,
+            "Delete this host",
+            NotRunning,
+            true,
+        ),
     ] {
         let two = Two::new();
         two.lose_own();
@@ -645,8 +656,43 @@ async fn a_sandbox_out_of_sight_stays_uncertain() {
             })
             .await;
         assert_eq!(harness.fleet.dials(host), 0, "{id:?} {key}");
-        assert_eq!(running_state(&harness, host).await, state, "{id:?} {key}");
+        let view = environment_view(&harness, host).await;
+        assert_eq!(view.running_state, state, "{id:?} {key}");
+        assert_eq!(view.confirmed_missing, missing, "{id:?} {key}");
+        assert!(view.setup_unfinished);
     }
+}
+
+/// A terminated sandbox with the recorded ID is gone, even on a session's
+/// own host. The hosts read can see a different binding before another
+/// check runs. That reading must never inherit the old deletion advice.
+#[farhelm_testtrace::test]
+async fn a_terminated_sandbox_reports_absence_only_for_the_checked_binding() {
+    let api = FakeApi::default().with_sandbox(
+        "sbx-1",
+        "farhelm-sess-k7q2-owned-abcd",
+        SandboxStatus::Terminated,
+    );
+    let builder = crate::rest_harness::FleetBuilder::new().await;
+    let checks = Tensorlake::detached(builder.store().clone()).with_api(Arc::new(api));
+    let harness = builder.sandboxes(Arc::new(checks)).start().await;
+    let host = register_owned_sandbox(&harness.store).await;
+    harness.manager.sync_registry().await.unwrap();
+    harness
+        .await_state(host, |state| matches!(state, HostState::Unreachable { .. }))
+        .await;
+    assert!(harness.manager.status(host).unwrap().is_session_owned);
+    assert!(environment_view(&harness, host).await.confirmed_missing);
+
+    // Leave the actor idle with its old answer while the hosts read sees
+    // the replacement. The next Retry then checks the same name under a
+    // different ID, which cannot confirm the new sandbox's absence either.
+    record(&harness.store, host, Some("sbx-2"), None, Some(KEY)).await;
+    assert!(!environment_view(&harness, host).await.confirmed_missing);
+    assert!(harness.manager.retry_now(host).await.unwrap());
+    harness.await_state(host, |state| matches!(state, HostState::Unreachable {last_error, ..} if last_error.contains("Run setup again"))).await;
+    assert!(!environment_view(&harness, host).await.confirmed_missing);
+    assert_eq!(harness.fleet.dials(host), 0);
 }
 
 /// Spec: Delete sandbox under a key that cannot see the sandbox answers 409

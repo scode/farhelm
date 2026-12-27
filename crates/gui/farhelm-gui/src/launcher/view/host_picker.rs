@@ -389,7 +389,7 @@ impl Launcher {
         if self.draft.holds(Field::Host) {
             // Use the same host name in the address, the tooltip and the launch action.
             let host = self.target(cx).host;
-            let words = HostSentence::new("launcher-host-name").host(&host);
+            let words = host.append_to(HostSentence::new("launcher-host-name"));
             let id = SharedString::from("launcher-host-held");
             let segment = div()
                 .id(id.clone())
@@ -407,8 +407,9 @@ impl Launcher {
                 // phase calls asleep (R-XRNS6). A sandbox's generated name alone can fill this narrow field.
                 .child(div().flex_1().min_w_0().child(words));
             // Escaped host text can need more lines than the short tooltip allows.
-            let help =
-                HoverHelp::paragraphs([HostSentence::new("launcher-host-held-help").host(&host)]);
+            let help = HoverHelp::paragraphs([
+                host.append_to(HostSentence::new("launcher-host-held-help"))
+            ]);
             return with_hover_help(segment, &id, &help, false, None, window, cx)
                 .into_any_element();
         }
@@ -478,9 +479,10 @@ impl Launcher {
                 .text(format!("{label}. {}", provider.launch_help()))])
         } else if let Some(host) = &chosen {
             HoverHelp::sentence(
-                HostSentence::new("launcher-host-help")
-                    .text("Choose where to run the session. Current host: ")
-                    .host(&super::host_name_with_phase(host)),
+                super::host_name_with_phase(host).append_to(
+                    HostSentence::new("launcher-host-help")
+                        .text("Choose where to run the session. Current host: "),
+                ),
             )
         } else {
             HoverHelp::tooltip("Choose where to run the session.")
@@ -518,7 +520,7 @@ pub(super) fn control_content_height() -> gpui::Pixels {
 /// name, and its phase in parentheses while it is not connected (old `HostOption::label`), so an unavailable host is
 /// seen as one before a press.
 fn host_words(id: impl Into<gpui::ElementId>, host: &HostView) -> HostSentence {
-    HostSentence::new(id).host(&super::host_name_with_phase(host))
+    super::host_name_with_phase(host).append_to(HostSentence::new(id))
 }
 
 /// Use the same environment mark the sidebar shows after a successful launch into this provider.

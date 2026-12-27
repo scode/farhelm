@@ -182,7 +182,7 @@ impl PlacePin {
 /// Provider-owned coordinates, decoded from the current host representation.
 /// A Podman handle keeps its place ID, so later access resolves the place's
 /// current endpoint rather than retaining the destination observed at create.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProviderHandle {
     Tensorlake(TensorlakeBinding),
     Podman(crate::store::PodmanBinding),
@@ -190,6 +190,28 @@ pub(crate) enum ProviderHandle {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl ProviderHandle {
+    /// Can an observation made with this handle still describe the current
+    /// machine? Checking a sandbox can itself record a new key that reached
+    /// it. That leaves the identity unchanged. A container's place and
+    /// account, including the absence of a recorded account on legacy rows,
+    /// are part of its identity.
+    pub(crate) fn same_creation(&self, current: &Self) -> bool {
+        match self {
+            Self::Tensorlake(checked) => {
+                let Self::Tensorlake(current) = current else {
+                    return false;
+                };
+                checked.same_creation(current)
+            }
+            Self::Podman(checked) => {
+                let Self::Podman(current) = current else {
+                    return false;
+                };
+                checked == current
+            }
+        }
+    }
+
     /// Credentials and connected relays share the current catalog selection.
     /// This name does not select a newer image for create recovery.
     pub(crate) fn recipe(&self) -> &str {

@@ -14,6 +14,7 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+use super::super::HostLabel;
 use super::super::recents::{RecentRefusal, RecentSurface};
 use super::{
     Drawn, Launcher, RETURN_KEY, Row, SetupSource, command_heading, command_pane_fits,
@@ -46,7 +47,7 @@ pub(super) const PANE_WIDTH: f32 = 250.;
     reason = "a few rows built per frame for the start column, never stored; boxing would only add allocations"
 )]
 enum StartRow {
-    Recent(LaunchHistoryEntry, HostText),
+    Recent(LaunchHistoryEntry, HostLabel),
     Template(rows::Row),
 }
 
@@ -331,10 +332,12 @@ impl Launcher {
                     let id = format!("launcher-recent-{}", super::recent_id(entry));
                     let collections = self.store.read(cx).collections();
                     let whole = selection_summary(
-                        HostSentence::new(format!("{id}-whole"))
-                            .host(&HostText::from_host(destination_label(entry)))
-                            .text(" · ")
-                            .host(placement)
+                        placement
+                            .append_to(
+                                HostSentence::new(format!("{id}-whole"))
+                                    .host(&HostText::from_host(destination_label(entry)))
+                                    .text(" · "),
+                            )
                             .text(" · "),
                         &entry.selection,
                         collections,
@@ -508,7 +511,7 @@ fn compact_match(full: &str, compact: &str, query: &str) -> HostText {
 )]
 fn recent_choice(
     entry: &LaunchHistoryEntry,
-    placement: &HostText,
+    placement: &HostLabel,
     host: Option<&HostView>,
     query: &str,
     active: bool,
@@ -527,19 +530,23 @@ fn recent_choice(
         harness::ink(mark, palette).unwrap_or(quiet)
     };
     let (permission, yolo) = permission_presentation(selection);
+    // Abbreviating a host also drops its phase. Keep the full label if shortening would hide the match.
+    let lower = query.to_ascii_lowercase();
     let short_host = host
         .filter(|_| entry.target.is_none())
-        .map_or_else(|| placement.clone(), crate::hosts::identity::short_name);
-    let placement = compact_match(placement.raw(), short_host.raw(), query);
+        .map(crate::hosts::identity::short_name)
+        .filter(|short| {
+            short.raw().to_ascii_lowercase().contains(&lower) || !placement.matches_query(&lower)
+        });
     let path = destination_label(entry);
     let folder = compact_match(&path, &crate::session_list::abbreviate_home(&path), query);
     // The row's name gives the whole setup, so none of the drawn lines is a label of its own.
-    let destination = HostSentence::new("launcher-recent-destination")
-        .named_by_parent()
-        .mono(&placement)
-        .text(":")
-        .mono(&folder)
-        .underline_matches(query);
+    let destination = HostSentence::new("launcher-recent-destination").named_by_parent();
+    let destination = match short_host {
+        Some(short) => destination.mono(&short),
+        None => placement.append_phase(destination.mono(&placement.name)),
+    };
+    let destination = destination.text(":").mono(&folder).underline_matches(query);
     // The wrapper first, then the explicit choices and a permission the row does not otherwise show. Each value the
     // user or host supplied is a host part of its own, isolated from the app's labels (R-V21EK, R-N9C6S).
     let mut choices: Vec<Choice> = wrapper_summary(selection).into_iter().collect();
@@ -655,7 +662,7 @@ pub(super) fn typed_choice(
                     host.id == *id && matches!(host.state, HostStateView::Connected { .. })
                 });
             (
-                HostSentence::new("launcher-result-host").host(label),
+                label.append_to(HostSentence::new("launcher-result-host")),
                 Some(if connected {
                     "Connected · Switch host"
                 } else {

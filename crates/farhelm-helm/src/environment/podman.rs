@@ -1787,8 +1787,11 @@ impl EnvironmentProvider for Podman {
                 .as_deref()
                 .context("the container create has no confirmed identity")?;
             let Some(info) = self.inspect(binding.into(), id).await? else {
+                // A later status check can supersede this diagnostic
+                // before the next dial finishes (R-08DR0).
                 return Ok(EnvironmentStatus::Missing(
-                    "the container was deleted outside Farhelm; Delete its entry to remove it"
+                    "Podman reported that this container no longer exists (deleted outside Farhelm). \
+                     Delete this host only if Hosts still says the container no longer exists."
                         .into(),
                 ));
             };

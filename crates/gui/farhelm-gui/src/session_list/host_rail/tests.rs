@@ -2430,6 +2430,7 @@ fn troubled_sandbox(id: i64, tunnels_failed: bool, credentials_failed: bool) -> 
             place: farhelm_proto::Place::TensorlakeAccount,
         },
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
         tunnels: Some(TunnelView {
@@ -2446,6 +2447,23 @@ fn troubled_sandbox(id: i64, tunnels_failed: bool, credentials_failed: bool) -> 
     });
     view.credential_warning = credentials_failed.then(|| "the vault refused".to_owned());
     view
+}
+
+/// A standalone sandbox keeps its avatar. Screen readers and hover help must
+/// still give its phase and independent warnings when a retry can't help.
+#[gpui::test]
+fn a_missing_sandbox_keeps_its_rail_phase_and_warning(cx: &mut TestAppContext) {
+    let mut host = troubled_sandbox(2, false, true);
+    host.state = unreachable();
+    let environment = host.environment.as_mut().unwrap();
+    environment.running_state = farhelm_proto::EnvironmentRunningState::NotRunning;
+    environment.confirmed_missing = true;
+    environment.tunnels = None;
+    let (_fake, cx) = status_rail(cx, &[host], &[]);
+    let name = label(&frame(cx), "host-rail-host-2");
+    assert!(name.contains("Unreachable; sandbox no longer exists; credentials not delivered"));
+    assert!(!name.contains("retrying"));
+    assert_eq!(hover_help(cx, "host-rail-host-2"), Some(name));
 }
 
 /// Why this matters: the old rail added a machine's failing credentials or forwards to the avatar's name, right after

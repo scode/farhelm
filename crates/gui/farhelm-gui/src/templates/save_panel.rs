@@ -73,7 +73,8 @@ pub(crate) struct SavePanel {
     candidate: Candidate,
     /// The launcher's label for its host or new environment when the panel opened, shown as the Host field's value: the
     /// template stores the install identity, or the recipe and place, but the label is what the user recognizes.
-    host_label: Option<HostText>,
+    /// Keep the whole sentence so the phase stays outside the host name's direction isolate.
+    host_label: Option<HostSentence>,
     /// The latest catalog the launcher has read, for checking the selected model and effort at Save.
     catalog: Option<Vec<LaunchCatalogModel>>,
     /// The template name field.
@@ -98,7 +99,7 @@ impl SavePanel {
     /// A panel offering `candidate`, as the launcher's draft was when Save as template was pressed.
     pub(crate) fn new(
         candidate: Candidate,
-        host_label: Option<HostText>,
+        host_label: Option<HostSentence>,
         catalog: Option<Vec<LaunchCatalogModel>>,
         on_cancel: OnCancel,
         on_saved: OnSaved,
@@ -332,7 +333,13 @@ impl SavePanel {
         });
         let shown = match field {
             Field::Host => self.host_label.clone(),
-            _ => choice_text(field, &self.candidate.fields).map(HostText::from_host),
+            _ => choice_text(field, &self.candidate.fields).map(|text| {
+                HostSentence::new(SharedString::from(format!(
+                    "save-template-value-{}",
+                    field.key()
+                )))
+                .host(&HostText::from_host(text))
+            }),
         };
         let monospace = matches!(field, Field::Wrapper | Field::Command | Field::Resume)
             || (field == Field::Destination
@@ -344,13 +351,7 @@ impl SavePanel {
             let value = div()
                 .min_w_0()
                 .text_color(theme::color(palette.fg_0))
-                .child(
-                    HostSentence::new(SharedString::from(format!(
-                        "save-template-value-{}",
-                        field.key()
-                    )))
-                    .host(&text),
-                );
+                .child(text);
             if monospace {
                 value.font_family(crate::assets::TERMINAL_FONT)
             } else {

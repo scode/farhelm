@@ -1915,10 +1915,6 @@ consequences.
   path contains a character SSH cannot take, Tailscale and sandbox connections fail with advice to move Farhelm's state
   directory with --state-dir; the desktop app has no such option and silently ignores it.
 
-- [`deleted-environment-reads-as-retrying.md`](deleted-environment-reads-as-retrying.md) — Farhelm learns at the first
-  check that a sandbox or container no longer exists, but its status says for a minute that it is connecting and then
-  retries forever; the advice to delete the entry is only in the details.
-
 - [`signed-out-tailscale-called-not-running.md`](signed-out-tailscale-called-not-running.md) — When Tailscale runs but
   is signed out, waits for approval or is still starting, Farhelm says "Tailscale is not running. Start Tailscale and
   retry.", which is false and sends the user to start something already started.

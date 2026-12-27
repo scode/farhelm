@@ -305,11 +305,11 @@ pub fn destination_label(entry: &LaunchHistoryEntry) -> String {
 /// to name.
 pub fn placement(
     entry: &LaunchHistoryEntry,
-    host: Option<&HostText>,
+    host: Option<&super::view::HostLabel>,
     hosts: &[HostView],
-) -> Option<HostText> {
+) -> Option<super::view::HostLabel> {
     match &entry.target {
-        Some(target) => Some(crate::environment_ui::launch_target_label(target, hosts)),
+        Some(target) => Some(crate::environment_ui::launch_target_label(target, hosts).into()),
         None => host.cloned(),
     }
 }

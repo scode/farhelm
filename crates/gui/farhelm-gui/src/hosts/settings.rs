@@ -2425,9 +2425,9 @@ fn heading(view: &HostView, palette: &Palette) -> Div {
                     div()
                         .id("host-settings-status")
                         .role(Role::Status)
-                        .aria_label(phase::words(&view.state))
+                        .aria_label(phase::host_words(view))
                         .child(phase_dot_and_words(
-                            &view.state,
+                            phase::host_words(view),
                             phase::tone(&view.state),
                             1.,
                             palette,
