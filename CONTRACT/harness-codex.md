@@ -269,8 +269,18 @@ messages in a turn, including those waiting to join it, refuse further steers an
 Offer the models Codex lists for this provider and the efforts available for the selected model. A change with `/model`
 or `/effort` waits for the next message that starts a turn. Neither steering nor taking back a queued message uses it. A
 rejected start or a successful `/clear` discards the unconfirmed selection. A later choice survives an earlier start's
-rejection. Warn if Codex doesn't confirm the requested settings. Only an accepted start and matching conversation
-settings establish a new pair for plain Restart. A model switch by Codex for one turn affects only that turn.
+rejection. A model switch by Codex for one turn affects only that turn.
+
+Only an accepted start and matching conversation settings establish a new pair for plain Restart. If Codex hasn't
+reported the settings by acceptance, check the conversation with a metadata-only `thread/read`. Retry once at turn
+completion only if a read issued before completion disagrees with the request and still shows the old verified pair. The
+check can hold a waiting new turn for at most two seconds after both the previous turn has ended and the message is
+waiting. It never delays a steer. On a mismatch warn once and show what Codex reports.
+
+If verification fails or another turn starts before the check settles, the whole pair is unconfirmed, even for an effort
+change alone. Keep the attempt only for display. Explain once that the switch may have worked and choosing again retries
+it. Never assume media support from that attempt. For an effort-only retry send the known unchanged model explicitly.
+Otherwise require a model pick first. Neither a mismatch nor missing confirmation replaces the last saved pair.
 
 Check that each attachment is a completed upload to this session before giving its path to Codex. Send images as native
 input only to a model known to support them. Other files can be named by path. Without confirmed audio support refuse a

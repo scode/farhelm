@@ -1067,9 +1067,9 @@ impl Core {
         self.exit.is_some() || (self.stdout_closed && self.error.is_some())
     }
 
-    /// Start the protocol if needed and settle any saved requests that
-    /// can't be offered. Only after catch-up, since the journal can hold
-    /// a withdrawal or exit. Retry on `false` once a whole step fits.
+    /// Start the protocol if needed and settle outstanding work from older
+    /// checkpoints. Wait for catch-up because a withdrawal, a settings
+    /// report or an exit can settle it first. Retry once a whole step fits.
     pub(crate) fn begin(&mut self, now_ms: u64) -> bool {
         let start = self.driver.phase() == DriverPhase::NotStarted;
         let settle = self.driver.has_unsettled_restored();
@@ -2180,8 +2180,8 @@ impl Core {
         // the agent's output is deferred it goes first, so a busy viewer
         // cannot keep the record from draining enough to resume it.
         // Resuming a deferred read releases the lock before the loop
-        // retries begin. Even with room, input must not act on a request
-        // missing from the viewer's snapshot (R-PS4ZX).
+        // retries begin. Even with room, input must wait for settlement
+        // of hidden requests and switches awaiting a replayed report (R-PS4ZX).
         if self.deferred || !self.step_room() || self.driver.has_unsettled_restored() {
             return Err(NOT_READING_INPUT.to_string());
         }

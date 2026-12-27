@@ -3043,7 +3043,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             owner,
             generation,
             "exit 127",
-            b"FHDA\x00\x0cfrom the future".to_vec(),
+            b"FHDA\x00\x0dfrom the future".to_vec(),
         )
         .await;
         let row = failed_direct_row(&socket);
@@ -3246,7 +3246,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let state = StateDir::new();
     let stored =
-        stored_direct_session(&state, b"FHDA\x00\x0cfrom the future".to_vec(), Some("s1")).await;
+        stored_direct_session(&state, b"FHDA\x00\x0dfrom the future".to_vec(), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the runtime to stop retrying", |status| {
         matches!(
@@ -3926,7 +3926,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         )
     };
     let newer = refusal(
-        "the checkpoint is in format 12, which this build cannot read",
+        "the checkpoint is in format 13, which this build cannot read",
         Stopped::NewerCheckpoint,
     );
     assert!(
@@ -11184,7 +11184,7 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
     use crate::service::status::entry_info;
     use farhelm_proto::DeleteGuard;
 
-    let newer = b"FHDA\x00\x0cfrom the future".to_vec();
+    let newer = b"FHDA\x00\x0dfrom the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
         (1, newer, Stopped::NewerCheckpoint, "newer Farhelm"),
         (2, launch(None), Stopped::LaterLaunch, "later launch"),
@@ -13793,7 +13793,7 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     let left = FailedRestart::leaving(
         &state,
         &last_words_agent("last words"),
-        b"FHDA\x00\x0cfrom the future".to_vec(),
+        b"FHDA\x00\x0dfrom the future".to_vec(),
         "s1",
     )
     .await;

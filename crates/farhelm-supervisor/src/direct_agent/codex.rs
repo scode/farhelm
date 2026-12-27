@@ -66,6 +66,7 @@ enum Call {
     Steer,
     Interrupt,
     ChildRead,
+    SwitchRead,
     Recovery(recovery::Read),
 }
 
@@ -83,7 +84,7 @@ impl Call {
             Self::TurnStart => "turn/start",
             Self::Steer => "turn/steer",
             Self::Interrupt => "turn/interrupt",
-            Self::ChildRead => "thread/read",
+            Self::ChildRead | Self::SwitchRead => "thread/read",
             Self::Recovery(read) => read.method(),
         }
     }
@@ -212,6 +213,43 @@ fn root_id(thread: &Value) -> Result<&str, String> {
     Ok(id)
 }
 
+/// Check the writer's vocabulary before serde defaults erase the difference
+/// between a missing field and an explicit null. Serde also accepts positional
+/// arrays for structs. Require objects wherever these field names matter.
+pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
+    use super::checkpoint::{FORMAT_V11, FORMAT_V12};
+
+    if format < FORMAT_V11 {
+        return Err("Codex requires format 11".into());
+    }
+    let settings = &saved["settings"];
+    let sent = &settings["sent"];
+    if !saved.is_object() || settings.is_array() || sent.is_array() {
+        return Err("invalid Codex settings checkpoint".into());
+    }
+    if format < FORMAT_V12 {
+        if settings.get("unverified").is_some()
+            || settings.get("retry_model").is_some()
+            || sent.get("before").is_some()
+            || sent.get("check").is_some()
+            || saved["pending"].as_array().is_some_and(|calls| {
+                calls.iter().any(|p| {
+                    !p.is_object()
+                        || p["call"] == "SwitchRead"
+                        || p["call"].get("SwitchRead").is_some()
+                })
+            })
+        {
+            return Err("a Codex switch check requires format 12".into());
+        }
+    } else if sent["accepted"] == true && sent["check"].is_null() {
+        // Even a second adoption *during* replay carries the explicit
+        // legacy state. A missing check here would lose reply ownership.
+        return Err("missing Codex switch check".into());
+    }
+    Ok(())
+}
+
 impl CodexDriver {
     /// The runtime supplies a fresh tag only for a new host. Reattachment
     /// instead recovers the existing namespace through restore().
@@ -320,6 +358,7 @@ impl CodexDriver {
                     | Call::Steer
                     | Call::Interrupt
                     | Call::ChildRead
+                    | Call::SwitchRead
                     | Call::Recovery(_)
                     | Call::ClearConfig
                     | Call::ClearStart
@@ -336,6 +375,7 @@ impl CodexDriver {
                                 | Call::Steer
                                 | Call::TurnStart
                                 | Call::ChildRead
+                                | Call::SwitchRead
                                 | Call::Recovery(_)
                                 | Call::ClearConfig
                                 | Call::ClearStart
@@ -364,6 +404,7 @@ impl CodexDriver {
         state.validate_opening()?;
         state.projection.validate()?;
         state.input.queue.restore()?;
+        state.validate_switch()?;
         if state.active_turn.is_some() && state.input.active().is_none() {
             // A checkpoint from before local turn numbering can still
             // name running work. Keep it stoppable with an unknown age.
@@ -533,6 +574,7 @@ impl CodexDriver {
             self.remember_start(start.id);
         }
         self.pending.clear();
+        self.settings.abandon_switch();
         let active = self
             .input
             .containment_turn(self.active_turn.as_deref())
@@ -580,6 +622,10 @@ impl CodexDriver {
         end_offset: u64,
     ) -> Result<(), String> {
         match call {
+            Call::SwitchRead => {
+                self.switch_reply(result.ok(), now_ms, out, end_offset);
+                return Ok(());
+            }
             Call::ChildRead => {
                 self.child_metadata(result.ok().map(|r| &r["thread"]));
                 return Ok(());
@@ -666,6 +712,7 @@ impl CodexDriver {
             | Call::TurnStart
             | Call::Steer
             | Call::ChildRead
+            | Call::SwitchRead
             | Call::ClearConfig
             | Call::ClearStart
             | Call::Unsubscribe => {
@@ -724,8 +771,15 @@ impl CodexDriver {
                 let settings = &params["threadSettings"];
                 self.yolo |= plan.guarded && policy::unrestricted(&settings["sandboxPolicy"]);
                 policy::updated(settings, plan, &self.provider)?;
+                let waiting = self.settings.awaiting_confirmation();
                 self.settings
                     .updated(settings, end_offset, self.input.active().is_some(), out);
+                if waiting && !self.settings.awaiting_confirmation() {
+                    // The notification also wins against an outstanding
+                    // read or a retry deferred until turn completion.
+                    self.pending.retain(|p| p.call != Call::SwitchRead);
+                    self.release(now_ms, out);
+                }
                 self.recovery_settings(now_ms, out)?;
             }
             "turn/started" => {
@@ -811,12 +865,13 @@ impl CodexDriver {
     }
 
     /// Read only metadata for an activity that needs a link. Reserve
-    /// room for a prompt and an interrupt even if no read answers.
+    /// room for a settings read, a prompt and an interrupt even if
+    /// no child read answers.
     fn read_child(&mut self, now_ms: u64, out: &mut Effects) {
         if self.failed.is_some()
             || self.root.is_none()
             || self.child_read.is_some()
-            || self.pending.len() >= MAX_PENDING - 2
+            || self.pending.len() >= MAX_PENDING - 3
         {
             return;
         }
@@ -872,6 +927,7 @@ impl DirectAgentDriver for CodexDriver {
             .iter()
             .map(|p| p.deadline_ms)
             .chain(self.input.retry_ms)
+            .chain(self.switch_deadline())
             .chain(
                 self.recovery
                     .as_ref()
@@ -881,6 +937,11 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn on_deadline(&mut self, now_ms: u64, out: &mut Effects) {
+        if self.switch_deadline().is_some_and(|at| at <= now_ms) {
+            self.lose_switch(out);
+            self.release(now_ms, out);
+            return;
+        }
         if self
             .recovery
             .as_ref()
@@ -892,6 +953,11 @@ impl DirectAgentDriver for CodexDriver {
         }
         if let Some(index) = self.pending.iter().position(|p| p.deadline_ms <= now_ms) {
             let p = self.pending.remove(index);
+            if p.call == Call::SwitchRead {
+                self.lose_switch(out);
+                self.release(now_ms, out);
+                return;
+            }
             if p.call == Call::ChildRead {
                 let before = self.roster.snapshot();
                 self.child_metadata(None);
@@ -1097,6 +1163,9 @@ impl DirectAgentDriver for CodexDriver {
         }
         out.event_time = None;
         self.input.lose_continuity(out);
+        // Even an exact prompt echo recovered from history can't tell
+        // us whether another turn changed the defaults in the gap.
+        self.lose_switch(out);
         self.requests.gap(out);
         // A prompt or grant in the write-ahead suffix could still go
         // out under changed permissions. Only a terminal failure can
@@ -1139,6 +1208,7 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn on_end(&mut self, why: SessionEnd, _now_ms: u64, out: &mut Effects) {
+        self.settings.abandon_switch();
         self.early_failures.clear();
         self.failed_start = None;
         if matches!(
@@ -1247,24 +1317,44 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     /// Reserve one full prompt, an answer (or the unsubscribe after
-    /// a clear), a metadata read and enough
+    /// a clear), a child lookup, a settings read and enough
     /// short denials to cancel every callback. A grant fits 256 KiB of
     /// scope, a form answer 64 KiB of viewer input plus local IDs. The
     /// extra 512 KiB covers either answer plus the short messages.
     fn step_bound(&self) -> StepBound {
         StepBound {
-            messages: 3
+            messages: 4
                 + super::acp::MAX_PENDING_PERMISSIONS
                 + farhelm_proto::direct_agent::DIRECT_AGENT_MAX_PENDING_QUESTIONS,
             bytes: agent_host::protocol::MAX_INPUT + 512 * 1024,
         }
     }
 
-    fn on_restored(&mut self, _format: u16, _unrecorded_loss: bool, _out: &mut Effects) {}
-    fn has_unsettled_restored(&self) -> bool {
-        false
+    fn on_restored(&mut self, format: u16, _unrecorded_loss: bool, out: &mut Effects) {
+        if format == super::checkpoint::FORMAT_V11 {
+            if self.failed.is_some() {
+                self.settings.abandon_switch();
+                return;
+            }
+            self.restore_legacy_switch();
+            // Replay can't identify the original turn's settings
+            // after a successor or a gap in the output.
+            if self.legacy_switch()
+                && (self.recovery.is_some() || self.input.successor_id().is_some())
+            {
+                self.lose_switch(out);
+            }
+        }
     }
-    fn settle_restored(&mut self, _now_ms: u64, _out: &mut Effects) {}
+    fn has_unsettled_restored(&self) -> bool {
+        self.legacy_switch()
+    }
+    fn settle_restored(&mut self, now_ms: u64, out: &mut Effects) {
+        if self.legacy_switch() {
+            self.lose_switch(out);
+            self.release(now_ms, out);
+        }
+    }
 
     fn phase(&self) -> DriverPhase {
         if let Some(reason) = &self.failed {

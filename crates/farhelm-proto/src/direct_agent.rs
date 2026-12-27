@@ -232,6 +232,9 @@ pub enum ClearObstacle {
     Question,
     /// The agent hasn't answered a change of its mode or settings.
     Setting,
+    /// Confirmation can finish after the turn ends. There is no
+    /// setting request the user can cancel during this wait.
+    ConfirmingSetting,
     /// An earlier `/clear` still waits for its new conversation, and a stop can give up on it.
     Clearing,
     /// An earlier `/clear` got as far as setting up a Guarded conversation, which no stop gives up on (R-BWGME).
@@ -258,6 +261,9 @@ impl ClearObstacle {
             }
             Self::Setting => {
                 "the agent has not confirmed a setting yet. Try again, or press Escape to stop waiting."
+            }
+            Self::ConfirmingSetting => {
+                "the agent is still confirming a model or effort change. Try again in a moment."
             }
             Self::Clearing => {
                 "a new conversation is already being started. Press Escape to stop waiting."

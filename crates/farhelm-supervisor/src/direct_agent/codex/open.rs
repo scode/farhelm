@@ -224,7 +224,7 @@ impl CodexDriver {
         } else if self.input.active().is_some() || !self.input.queue.is_empty() {
             Some(ClearObstacle::Working)
         } else if self.settings.awaiting_confirmation() {
-            Some(ClearObstacle::Setting)
+            Some(ClearObstacle::ConfirmingSetting)
         } else {
             None
         };

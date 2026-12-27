@@ -584,6 +584,11 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v11/"
 tag = "permanent"
 reason = "checkpoint format 11 goldens and their expected views (permanent surface, never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v12/"
+tag = "permanent"
+reason = "checkpoint format 12 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -640,7 +645,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   format keeps golden blobs adopted under test. Format 11 adds Codex alongside ACP and keeps format 10's prompt record,
   list and delivery evidence. Supply stable item IDs and revisions for unkeyed replies and thoughts (field checks, older
   prompts and derived IDs in detail). Keep Codex's pending decisions, exact proposals and linked workers across
-  adoption. Save recovery bounds and correlation without saving raw history.
+  adoption. Save recovery bounds and correlation without saving raw history. Format 12 keeps Codex switch checks and
+  their deadlines. Settle an accepted format 11 switch after replay (detail).
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -649,9 +655,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   plan updates are cut live and not kept, and optional context gives way first at size limits). The prompt record and
   undelivered list are bounded separately (including older runs' larger backlogs, detail). Unwritten agent messages are
   bounded too, refusing new input (except stops confined to the queue, R-HCKBW) and pausing journal reads until drained
-  (bounds and gaps in detail). Such input is refused too until restored permission requests with unusable choices are
-  settled (R-2G0T3). Split long text appends at the event bound. A replacement or withdrawal always fits one event.
-  Bound the Codex decision and worker records independently of the transcript.
+  (bounds and gaps in detail). Refuse such input too until restored permission requests with unusable choices (R-2G0T3)
+  and accepted format 11 switches awaiting confirmation (R-AE47K) settle. Reserve 20 messages per Codex step. Split long
+  text appends at the event bound. A replacement or withdrawal always fits one event. Bound the Codex decision and
+  worker records independently of the transcript.
 
 **What the user does reaches the agent once**
 
@@ -904,11 +911,11 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 11. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
-format 11 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute deadlines,
-provider ID, root and confirmation state, active turn ID, initial prompt ID, failure and warning state and YOLO latch
-across adoption. Refuse inconsistent setup phases and repeated outstanding request IDs. Continue from the saved step,
-even partway through an opening reply. Never initialize an established connection again.
+This build writes format 12. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
+formats 11 and 12 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute
+deadlines, provider ID, root and confirmation state, active turn ID, initial prompt ID, failure and warning state and
+YOLO latch across adoption. Refuse inconsistent setup phases and repeated outstanding request IDs. Continue from the
+saved step, even partway through an opening reply. Never initialize an established connection again.
 
 **Reply and thought identity (R-5B6V2).** Preserve the supervisor's item IDs and revisions in the transcript. Only when
 all three fields (`item_id`, `revision`, `replace`) are absent, read a reply or thought as an old append. Treat a
@@ -927,6 +934,17 @@ the viewer ID from the run, conversation and the key for the turn and item. Keep
 replies in that conversation. A later withdrawal must still reach the same row even when the driver has evicted the
 item. After a gap, skip a range of revisions for surviving plans and thoughts as well as answers. A viewer may have seen
 updates the supervisor missed.
+
+Format 12 keeps the Codex switch check (R-A6JEC), including its root, local start, verified prior pair if known, retry
+state, pending call, absolute read and queue deadlines and any unverified attempt. Refuse format 12 fields and call
+variants under earlier headers. Check raw JSON field presence even for null, false, zero or empty values (R-HADPJ).
+Require exactly one matching pending request ID for a read in flight. A check waiting for completion to retry must have
+its original turn still open and no read outstanding. Replay the journal before firing timers. Never renew a deadline,
+repeat the start or issue another check for a read in flight.
+
+Format 11 has no switch read. If the start was already accepted, let a settings report in replay settle the switch.
+Otherwise settle it as unverified at the first admitted step after replay and release eligible prompts (R-ACCKR). A
+start still awaiting acceptance follows the ordinary acceptance rules.
 
 Format 11 adds the optional Guarded reviewer to the launch plan (only automatic review on Guarded Codex), and a distinct
 `client_user_message_id` to every Codex prompt in the write-ahead record and nowhere else (R-650Q4). Reject either field
@@ -976,7 +994,7 @@ what viewers see; and in the record of unwritten messages, the user's response t
 question in the transcript or `set_aside` is an ordinary event. Check the three fields' presence in raw JSON and refuse
 each under formats 1–7, even when null, false, zero or empty, and refuse that message kind there too (R-HADPJ). Adopting
 formats 1–7 starts with no forms offered and no question waiting: such a connection was never told that it may ask, and
-an adoption never tells it. Under formats 8–11 the waiting questions are held to the stream's bounds and to the rest of
+an adoption never tells it. Under formats 8–12 the waiting questions are held to the stream's bounds and to the rest of
 the state. A question on a connection never offered forms, outside the ready session's open turn or after that turn's
 cancel, with an ID this run did not mint for it, or sharing the agent's request ID with another question or a permission
 request makes the checkpoint unreadable (R-HADPJ).
@@ -1001,7 +1019,7 @@ the call's whole action again (R-2G0T3).
 
 Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
 optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
-prompt (R-HADPJ), and derive the missing IDs as above. On a waiting prompt under formats 7–11, an ID that isn't a valid
+prompt (R-HADPJ), and derive the missing IDs as above. On a waiting prompt under formats 7–12, an ID that isn't a valid
 stream ID makes the checkpoint unreadable (R-HADPJ). In the transcript and `set_aside` it is an ordinary part of the
 event, so an event with such an ID counts as one that can't be read (R-HADPJ).
 
@@ -1010,13 +1028,13 @@ Format 6 is still read and adopted. Its only addition to format 5's frozen state
 refuse even an empty or null list on a waiting prompt (R-HADPJ), and restore waiting prompts without recordings. The
 transcript's `UserPrompt` events and those in `set_aside` carry the list as a tolerant part. Drop it there when reading
 formats 1–5, and in any format when it can't be read or doesn't fit its prompt, and keep the prompt. On a waiting prompt
-under formats 6–11, such a list makes the checkpoint unreadable (R-HADPJ).
+under formats 6–12, such a list makes the checkpoint unreadable (R-HADPJ).
 
 Format 5 is still read and adopted. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Formats 5–11 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
+reconnect. Formats 5–12 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
 stop saves again only for outstanding input or changes to the undelivered list (R-4TAK1), so observations since the last
 checkpoint can disappear on adoption. Never date them again from the replay.
 
@@ -1026,7 +1044,7 @@ IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the
 in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
-even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–11. Override IDs in either object must
+even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–12. Override IDs in either object must
 fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed the
 checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
@@ -1098,6 +1116,12 @@ test:codex/tests.rs::ctrl_c_stops_the_turn_before_the_steer_answer,
 test:codex/tests.rs::a_failed_interrupt_allows_one_explicit_retry,
 test:codex/tests.rs::a_late_interrupt_error_cannot_rearm_a_new_turn,
 test:checkpoint/tests.rs::format_eleven_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::format_twelve_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::switch_checks_require_format_twelve,
+test:runtime/tests.rs::format_twelve_acp_golden_checkpoints_are_adopted,
+test:runtime/tests/codex.rs::format_twelve_adopts_a_switch_read,
+test:runtime/tests/codex.rs::an_adopted_switch_waits_for_replay_before_expiring,
+test:runtime/tests/codex.rs::a_legacy_switch_waits_for_replay_and_room,
 test:checkpoint/tests.rs::older_headers_refuse_codex_state,
 test:checkpoint/tests.rs::adoption_refuses_an_unsupported_reviewer,
 test:checkpoint/tests.rs::queued_prompt_keeps_its_intent_and_target,
@@ -1210,20 +1234,23 @@ inside it could be mistaken for a line of the edit.
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
 output, an output gap, the last line when its output closes, the protocol's start, settling restored permission requests
-with unusable choices, a request timeout, a viewer's input) is taken only while room for the driver's worst case for one
-step remains under both bounds. For ACP that worst case is a message of the step's own, a cancel, an answer to each of
-the 8 permission requests and a cancellation of each of the 8 questions it may hold, and the 16 held prompts one step
-can let go (a permission answer, cancelling such requests, a form's answer or withdrawal, a stop, one that gives up a
-clear included, a turn's end, an output gap, the session opening or a finished conversation clear or one given up
-releases them), whose size the queue's 128 KiB bounds; the conversation ID they carry is held to 128 bytes (R-A6JEC). So
-no checkpoint records more than a later runtime can read (R-HADPJ). An ACP agent that takes a prompt mid-turn gets each
-prompt at once, outside R-D4659's queue, so this bound and R-ACCKR's on unread prompts limit a flood of them.
+with unusable choices or an adopted format 11 switch, a request timeout, a viewer's input) is taken only while room for
+the driver's worst case for one step remains under both bounds. For ACP that worst case is a message of the step's own,
+a cancel, an answer to each of the 8 permission requests and a cancellation of each of the 8 questions it may hold, and
+the 16 held prompts one step can let go (a permission answer, cancelling such requests, a form's answer or withdrawal, a
+stop, one that gives up a clear included, a turn's end, an output gap, the session opening or a finished conversation
+clear or one given up releases them), whose size the queue's 128 KiB bounds; the conversation ID they carry is held to
+128 bytes (R-A6JEC). So no checkpoint records more than a later runtime can read (R-HADPJ). An ACP agent that takes a
+prompt mid-turn gets each prompt at once, outside R-D4659's queue, so this bound and R-ACCKR's on unread prompts limit a
+flood of them.
 
-Reserve 19 messages and 1.5 MiB per Codex step. One step can settle eight permission requests and eight forms, send an
-answer or interrupt, release a prompt and look up one child's metadata. Allow 1 MiB for the prompt and 512 KiB for the
-rest, including a grant of at most 256 KiB or a form reply with up to 64 KiB of viewer input and the saved question IDs.
-A single request must fit one host input including JSON escaping and the newline (R-44FSA). Refuse an oversized opening
-before recording it. Keep at most 32 outstanding client calls.
+Reserve 20 messages and 1.5 MiB per Codex step. One step can settle eight permission requests and eight forms, send an
+answer or interrupt, release a prompt or steer, check a switch and look up one child's metadata. Allow 1 MiB for the
+prompt and 512 KiB for the rest, including a grant of at most 256 KiB or a form reply with up to 64 KiB of viewer input
+and the saved question IDs. A single request must fit one host input including JSON escaping and the newline (R-44FSA).
+Refuse an oversized opening before recording it. Keep at most 32 outstanding client calls. Child lookups leave three
+slots free for a switch read, a prompt or steer and an interrupt. Skip the switch read if it would take either of the
+last two slots (R-A6JEC).
 
 For Codex, limit the eight pending permissions to 256 KiB encoded and the eight forms to 64 KiB. Drop optional
 permission times before refusing on display size. The saved forms including answer keys get 128 KiB and all saved
@@ -1245,17 +1272,17 @@ of what the host sends (output, gaps, the agent's exit, its streams closing) whi
 reports written and keeps writing the waiting messages in order, so the record drains as the agent reads. Other viewer
 input is refused while the output waits, so it cannot keep the record from draining. It is refused too until restored
 permission requests with unusable choices are settled (R-2G0T3), so no input acts on a request viewers are not shown.
-Once the waiting messages are down to half of the room one step leaves under each bound, the runtime checkpoints at the
-deferred position (the line's start for a partial Codex reply) and reads the host's journal again from there (agent host
-R-00SKY, R-7ZG3F), on the same state, with its viewers still attached: every request is answered once, none twice, and
-output the journal trimmed meanwhile is an ordinary gap (R-2G0T3). A checkpoint taken while the output waits lets an
-adopting runtime continue on the same line unless the journal lost the prefix. An agent that stops reading for good
-leaves its output waiting; once its input closes (the agent ended, and nothing it started still holds its stdin), the
-host discards the waiting messages, each discarded message is reported lost (R-650Q4), and the rest of the output, the
-exit included, is read. Until then the agent's exit is not read either, so a session whose agent ended while something
-it started still holds its stdin keeps its last status (Running, say) until that input closes or Stop ends the process
-tree (accepted gap). After a flood that can be many warnings, and the transcript's bound may push older history out for
-them.
+Likewise refuse it until an adopted format 11 switch awaiting confirmation settles (R-AE47K). Once the waiting messages
+are down to half of the room one step leaves under each bound, the runtime checkpoints at the deferred position (the
+line's start for a partial Codex reply) and reads the host's journal again from there (agent host R-00SKY, R-7ZG3F), on
+the same state, with its viewers still attached: every request is answered once, none twice, and output the journal
+trimmed meanwhile is an ordinary gap (R-2G0T3). A checkpoint taken while the output waits lets an adopting runtime
+continue on the same line unless the journal lost the prefix. An agent that stops reading for good leaves its output
+waiting; once its input closes (the agent ended, and nothing it started still holds its stdin), the host discards the
+waiting messages, each discarded message is reported lost (R-650Q4), and the rest of the output, the exit included, is
+read. Until then the agent's exit is not read either, so a session whose agent ended while something it started still
+holds its stdin keeps its last status (Running, say) until that input closes or Stop ends the process tree (accepted
+gap). After a flood that can be many warnings, and the transcript's bound may push older history out for them.
 
 enforced_by: test:codex/requests/tests.rs::the_grant_has_its_own_byte_bound,
 test:codex/requests/tests.rs::overflow_preserves_every_earlier_wait,
@@ -1266,6 +1293,7 @@ test:codex/projection/tests.rs::withholding_overflow_stays_closed_until_clear,
 test:transcript.rs::a_patch_excerpt_keeps_whole_counts_and_status,
 test:codex/projection/tests.rs::command_output_keeps_the_tail_until_a_gap,
 test:codex/tests.rs::escaping_cannot_overflow_the_host_input_budget,
+test:codex/tests/switch.rs::one_echo_can_write_a_read_a_steer_and_a_child_lookup,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::saved_choices_wait_for_catch_up_and_room_before_releasing_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_live_loop_settles_a_saved_request_after_a_deferred_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::pinned_startup_notices_outlive_the_trim_until_unpinned,
@@ -1426,8 +1454,9 @@ proposals on protocol failure or loss of journal output. Warn about the loss. No
 
 **Lost Codex output.** A reconnect with intact journal replay needs no history read. A journal gap or a dropped
 oversized or malformed message can hide a permission change. Mark the open turn uncertain, retire pre-gap decisions and
-stop dispatching prompts. Fail the run during setup, a clear or another recovery, or with a prompt, permission answer,
-form response or clear still awaiting handoff (R-650Q4). Otherwise retire running tool observations, invalidate
+stop dispatching prompts. Invalidate any outstanding switch read or retry and settle the check as unverified, keeping
+the last saved pair (R-A6JEC). Fail the run during setup, a clear or another recovery, or with a prompt, permission
+answer, form response or clear still awaiting handoff (R-650Q4). Otherwise retire running tool observations, invalidate
 outstanding child lookups and mark worker coverage incomplete (R-N0Z5E). Refuse setting changes and clears until
 recovery finishes.
 
@@ -1607,7 +1636,7 @@ test:codex/requests/tests.rs::an_edit_is_bound_to_the_exact_patch,
 test:codex/requests/tests.rs::no_command_callback_can_expand_access,
 test:codex/requests/tests.rs::unsupported_restrictions_deny_the_entire_request,
 test:codex/requests/tests.rs::resolution_and_gap_retire_only_outstanding_requests,
-test:codex/tests.rs::a_gap_retires_every_decision,
+test:codex/tests.rs::a_gap_retires_every_decision, test:codex/tests/switch.rs::a_gap_invalidates_both_stages_of_a_check,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::unusable_permission_choices_cancel_the_whole_request,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::settling_a_saved_request_respects_the_other_wait,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unusable_saved_request_is_cancelled_before_the_first_snapshot,
@@ -1751,11 +1780,40 @@ rejected start drops the choice it carried, preserving any newer pick. Choosing 
 change when no switch is awaiting confirmation. Recheck a newer pick against the active pair when the switch settles.
 Codex need not report a change to the same settings.
 
-Save a switch for plain Restart only once the start was accepted (R-ACCKR) and a validated root settings update confirms
-the requested values, in either order. Use the whole reported pair and the update's position (R-ZRWZT). A mismatch or a
-turn ending without confirmation warns and leaves the last settled pair intact. An unsolicited settings report updates
-the display alone. A `model/rerouted` changes only this turn's model and media support. When opening with a settled
-pair, warn on a fallback and save the pair the opening actually confirmed.
+**Confirming a switch.** Keep the verified pair from before the switch, if known. At the first proof of acceptance of a
+local start carrying a switch (reply or echo, R-ACCKR), use a validated root `thread/settings/updated` if one already
+answered it. Otherwise issue `thread/read` with that root's `threadId` and `includeTurns: false`. Never check on a
+rejection, ordinary prompt, steer, child or autonomous turn. Never poll, load history or resume to check settings.
+
+Checkpoint the read before sending (R-650Q4). Match the numeric request ID, root and local turn number independently of
+child and recovery reads. Verify the returned thread's ID, provider and root identity as at opening. Read the wire IDs
+in `result.thread.model` and `reasoningEffort`. An explicit null effort completes the pair. A missing field doesn't.
+These are conversation defaults. A `model/rerouted` changes only this turn's model and media support.
+
+If the first read was issued before completion, disagrees with the request and exactly matches the verified prior pair,
+defer judgment. Read once more at completion, immediately if it already happened. The second answer is final, as is a
+first read issued after completion. Allow at most one outstanding read. A validated root settings update can settle the
+switch instead at any point, cancelling any read or retry. Ignore duplicate, late and post-clear replies. Always check
+permissions on actual settings updates (R-3CZP5).
+
+On acceptance and a match on every requested field, save the whole reported pair once for plain Restart, at the
+confirming update or reply's output offset (R-ZRWZT). On a valid mismatch show the reported pair, warn once and keep the
+last saved pair. Preserve a newer unsent pick unless it now equals the reported pair. An unsolicited report updates the
+display alone. When opening with a settled pair, warn on a fallback and save the pair the opening actually confirmed.
+
+End the turn, clock and reroute normally. Each read has a 60 s deadline. Once the turn has ended and a local start is
+waiting, in either order, arm a separate two-second deadline. Neither retraction nor retry extends it. A correlated
+answer processed before retirement wins. The first expiry retires the check as unverified (R-CR9TC). If a successor turn
+intervenes, even one already known at acceptance, settle an unresolved switch as unverified before handing over. Never
+attribute the successor's settings to this switch or undo an earlier confirmation.
+
+An unsupported read, missing evidence, ordinary RPC error, lack of a spare slot (R-PS4ZX) or lost output (R-2G0T3) also
+leaves the switch unverified. Keep malformed envelope handling (R-GB1W8). Never resubmit a prompt. For any unverified
+switch keep the saved pair, mark both current settings unknown and retain the attempt for display only. Warn once that
+the change may have applied and choosing again retries it. Even an effort-only attempt leaves no basis for inferring
+media support, dropping a retry as redundant or carrying the old effort into another pick. For an effort-only retry on a
+model known before the switch and unchanged by it, send that model explicitly with the effort. Otherwise require a model
+pick first.
 
 **ACP.**
 
@@ -1875,6 +1933,10 @@ test:codex/open.rs::bad_resume_interrupts_an_early_goal_without_starting_another
 test:codex/settings.rs::repeated_cursor_discards_partial_choices,
 test:codex/settings.rs::only_a_confirmed_switch_replaces_the_saved_pair,
 test:codex/settings.rs::either_order_needs_both_reports,
+test:runtime/tests/codex.rs::two_switches_without_settings_notifications,
+test:codex/tests/switch.rs::a_stale_read_gets_one_retry_at_completion,
+test:codex/tests/switch.rs::the_first_waiting_start_bounds_the_check,
+test:codex/tests/switch.rs::an_effort_retry_names_the_model,
 test:codex/settings.rs::restart_fallback_and_clear_use_confirmed_settings,
 test:codex/tests.rs::only_the_outstanding_gateway_reply_can_unlock_setup,
 test:codex/policy.rs::gateway_requires_a_consistent_answer_without_repeating_errors,
@@ -2132,7 +2194,8 @@ During resume check updates for the requested thread immediately. During a clear
 early failures for the candidate when the reply identifies it. An unsafe candidate latches YOLO if unrestricted and
 fails the clear before the switch (R-BWGME). Losing confirmation for the current root fails the run. After lost output,
 neither history nor thread metadata proves current permissions. Require a fresh verified root settings update during
-recovery (R-2G0T3).
+recovery (R-2G0T3). A switch check's `thread/read` supplies no permission evidence either. The stable API does not
+promise a notification for every change, so a gap can still end the run at the original recovery deadline.
 
 Keep an unresolved start's request ID across adoption, even after timeout or an ambiguous error. An observed root turn
 might belong to a goal. Interrupt newly identified work on the root's start notification or the matching reply, skipping
@@ -2213,6 +2276,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_working_chat_reconnected_on_refusal_keeps_a_local_yolo_latch,
 test:codex/open.rs::early_widening_interrupts_only_the_resuming_goal,
 test:codex/tests.rs::history_cannot_confirm_permissions,
+test:codex/tests/switch.rs::confirmation_cannot_mask_widened_permissions,
 test:codex/policy.rs::guarded_checks_profiles_before_opening_the_thread,
 test:codex/policy.rs::guarded_checks_the_entire_sandbox_at_open_and_on_updates,
 test:codex/policy.rs::effective_settings_must_still_match_the_launch,
@@ -2258,7 +2322,10 @@ The input is refused, naming what is in the way and how to get past it, while a 
 request or a blocking form (R-FW5K0) is pending, a mode or setting change is unanswered, another clear is under way, or
 the session is not ready. What waits for the user goes on waiting. Taking the waiting prompts back and then stopping
 gets past all of them on a ready run (R-HCKBW), except a Guarded clear whose new conversation is being set up, a turn of
-a run whose conversation ID is too long to send (R-A6JEC), and an agent that does not read or honor the stop.
+a run whose conversation ID is too long to send (R-A6JEC), an agent that does not read or honor the stop, and a Codex
+switch check after a turn (R-A6JEC). For that check ask the user to try again shortly without suggesting Escape.
+Refusing a clear does not start the two-second limit for a waiting prompt. With no prompt waiting, the refusal can last
+until the read's 60-second deadline.
 
 When no such condition holds, the runtime asks the agent for a new conversation (Antigravity (Farhelm): `session/new`)
 within the same process and protocol session, applying the launch's instruction policy (R-A6JEC). It never sends the
@@ -2267,9 +2334,10 @@ launch's initial prompt again (R-JE2Q9). The clear itself starts no turn (R-N0Z5
 **Codex (Farhelm).** Count a conversation as named only when its opening reply passes all checks. Until then the current
 root, transcript, settings and capture stand. Keep one pending ID from the new `config/read` through `thread/start` with
 `sessionStartSource: "clear"`. Apply R-A6JEC with the newly read instructions and current model and effort, falling back
-to the saved pair if the active model is unknown. Require a fresh persistent root distinct from the current or resumed
-ID and known workers. Verify its permissions before switching (R-3CZP5). Refuse incoming decisions during the clear. If
-the old root starts a turn, keep that conversation.
+to the saved pair if the active model is unknown or a switch went unverified, even one for effort alone. Omit overrides
+on that fallback if there is no saved pair. Require a fresh persistent root distinct from the current or resumed ID and
+known workers. Verify its permissions before switching (R-3CZP5). Refuse incoming decisions during the clear. If the old
+root starts a turn, keep that conversation.
 
 On refusal, timeout or a stop naming this clear, warn and keep the current root. Ignore late answers. A gap during the
 clear fails the run (R-2G0T3). On success increment the conversation count, drop unsubmitted picks and retire the old
@@ -2469,16 +2537,16 @@ each prompt's ID, and follows the live queue updates, each of which replaces the
 queue update is live only: it never enters the transcript, so no checkpoint, Restart carry or later snapshot holds one.
 A retraction reaches viewers as a queue update without itself detaching them.
 
-What the runtime waits for with no turn open is snapshot state in the same way: the user's unanswered mode and setting
-changes, or a conversation clear that is still opening or setting up its new conversation, and then whether a stop can
-still end it (R-HCKBW). It is shown under the highest ID among the requests it stands for. Those IDs only grow while the
-runtime keeps its state. One rebuilt from a checkpoint can use an ID again that the checkpoint did not hold yet, but
-input from an attachment made before the rebuild is refused (R-HCKBW), so a stop never reaches a later change than the
-one shown. A `PendingChanged` tells each change of it live, after the events of the step that made it. A change sent
-during a turn shows once the turn is over. A pending clear says whether the agent has named the new conversation. The
-opening itself reaches viewers only in a fresh snapshot (R-BWGME). If setup continues after that snapshot, each later
-setup step reports its own request ID with `named` still true, so a stop aimed at the previous step cannot give up the
-new one.
+The pending change with no turn open is snapshot state in the same way: the user's stoppable unanswered ACP mode and
+setting changes, or a conversation clear that is still opening or setting up its new conversation, and then whether a
+stop can still end it (R-HCKBW). It is shown under the highest ID among the requests it stands for. Those IDs only grow
+while the runtime keeps its state. One rebuilt from a checkpoint can use an ID again that the checkpoint did not hold
+yet, but input from an attachment made before the rebuild is refused (R-HCKBW), so a stop never reaches a later change
+than the one shown. A `PendingChanged` tells each change of it live, after the events of the step that made it. A change
+sent during a turn shows once the turn is over. A pending clear says whether the agent has named the new conversation.
+The opening itself reaches viewers only in a fresh snapshot (R-BWGME). If setup continues after that snapshot, each
+later setup step reports its own request ID with `named` still true, so a stop aimed at the previous step cannot give up
+the new one. A Codex switch check after a turn (R-A6JEC) has no stop target and never counts as a `PendingChange`.
 
 The questions waiting for the user are snapshot state in the same way. `QuestionRequested` and `QuestionResponseRefused`
 are live only and never enter the transcript. `QuestionResolved` does, and is what later snapshots show of a question.
@@ -2781,6 +2849,10 @@ size of the saved prompt (R-S4ME6). The queue holds up to 16 prompts and 128 KiB
 that failed. The queue is saved in every checkpoint, so it outlives viewers, the desktop app and the supervisor
 (R-AE47K).
 
+While a Codex switch check remains unresolved (R-A6JEC), hold new starts both at intake and on dequeue. Leave steers for
+an open turn alone. On settlement by reply, notification or expiry, explicitly release eligible prompts even on a silent
+stream. Process any deferred stop first, honor other holds and recheck attachments (R-HCKBW).
+
 The runtime records prompts by their own IDs (R-QEZRK). Refuse a send whose ID is still in the record or undelivered
 list, including a list kept until a clear is saved. The record has an ID of its own and counts all prompts accepted. In
 acceptance order it keeps every open prompt and the 64 settled ones accepted most recently, even when an older prompt
@@ -2860,6 +2932,7 @@ Restarts, including an unreachable replacement, until a new host takes over (R-K
 (R-VVYHG).
 
 enforced_by: test:codex/tests.rs::recovery_settles_a_steer_before_releasing_the_queue,
+test:codex/tests/switch.rs::settlement_releases_the_queue,
 test:codex/recovery.rs::a_delivery_receipt_is_the_client_id_of_a_user_message,
 test:codex/requests/tests.rs::a_child_does_not_hold_the_root,
 test:codex/input.rs::held_input_cost_includes_its_destination,

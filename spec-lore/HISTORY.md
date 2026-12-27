@@ -4594,3 +4594,7 @@ retired: R-QKS1Y
 - 2026-12-27 (R-X7A0R, R-Q52B9) The maintainer reversed the 2026-12-24 choice of a trailing `· exp` on the prompt strip.
   Beside the context meter it looked like another measurement. The Agent tab chip and first transcript notice remain.
   See “Remove the experimental mark from the prompt strip” in `efforts/direct-agent-experience.md`.
+- 2026-12-27 (R-H7VBZ, R-QHC43) Codex 0.180.0 applied two switches without sending a settings update on the stable API.
+  A metadata read showed each new pair. The maintainer chose to check on acceptance and retry once at completion for a
+  possibly stale answer. A waiting new turn gets a two-second limit. Escape can't cancel the check, so a refused clear
+  asks the user to wait. See “Codex model switches and startup notices” in `efforts/direct-agent-experience.md`.

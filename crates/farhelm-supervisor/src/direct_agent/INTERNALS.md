@@ -672,9 +672,10 @@ If the runtime reports none, the stored value stays put. The pair stays out of t
 Even a caught-up core can hold an older pair. The ticker can save a switch before the next checkpoint and the host can
 then trim the reply. Replay retires the request (R-2G0T3), and even the next checkpoint can still hold the earlier pair.
 Each pair keeps its acceptance position through checkpoint and adoption. That's the host output offset at the end of the
-report that confirmed the switch or finished a fallback. For Codex use the root settings update's position even when
-acceptance of the associated start came later (R-A6JEC). A carried pair starts at zero on a new host. Refuse a position
-beyond the checkpoint's offset (R-HADPJ). A write can replace a saved pair only at a strictly later position (R-ZRWZT).
+report that confirmed the switch or finished a fallback. For Codex use the confirming `thread/read` reply's position or
+the root settings update's position, even when acceptance of the associated start came after the update (R-A6JEC). A
+carried pair starts at zero on a new host. Refuse a position beyond the checkpoint's offset (R-HADPJ). A write can
+replace a saved pair only at a strictly later position (R-ZRWZT).
 
 Remember the last pair and position handled by this runtime, including a stale write the store ignored. Skip a report
 that matches both. Retry on store errors. A later acceptance of the same choices counts again since the store may have
