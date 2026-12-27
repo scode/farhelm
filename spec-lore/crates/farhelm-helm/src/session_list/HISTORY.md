@@ -96,3 +96,6 @@ nothing here is a current rule.
 - 2026-12-26 (R-PR742, R-DGZFS): a provisional unknown keeps the restart flag with the cached status. Keeping Running
   alone would make the app play the turn-finished sound when startup ends. Source is the restart age and read state TODO
   (pf-108), queue item `restart-startup-marks-session-unread.md` and plan `session-activity-and-status-follow-ups`.
+- 2026-12-27 (R-PR742, R-DGZFS) A later launch of a directly integrated agent awaiting its first state is a third cause
+  of authoritative unknown. A provisional reply would leave the backup's status on screen. This case clears as soon as
+  the agent reports, without restarting the supervisor.

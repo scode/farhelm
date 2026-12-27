@@ -515,11 +515,11 @@ fn open_tabs_keep_the_header_delete_asking_with_questions_skipped(cx: &mut TestA
     assert_eq!(sent, ["/api/sessions/a"]);
 }
 
-/// Why this matters: the header is where the Delete shortcut asks too, and a lost status is the one case where nothing
-/// on the screen says that an agent may still be running, so help that promised a Delete on the click would be wrong
-/// about exactly that Delete (R-CR7XB, R-A2A3P). Specified: with Skip session confirmations on, for a tabless session
-/// whose status is lost for good, the header Delete's help says it asks; the click and the shortcut each open the
-/// question and send nothing; Confirm sends one Delete that refuses if a tab has opened.
+/// Why this matters: the header is where the Delete shortcut asks too, and a lost status is the one case where
+/// nothing on the screen says that an agent may still be running, so help that promised a Delete on the click would
+/// be wrong about exactly that Delete (R-CR7XB, R-A2A3P). Specified: with Skip session confirmations on, for a
+/// tabless session whose last known status is unreliable, the header Delete's help says it asks; the click and the
+/// shortcut each open the question and send nothing; Confirm sends one Delete that refuses if a tab has opened.
 #[gpui::test]
 fn a_lost_status_keeps_the_header_delete_and_its_shortcut_asking_with_questions_skipped(
     cx: &mut TestAppContext,

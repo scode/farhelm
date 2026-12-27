@@ -79,7 +79,7 @@
 //!   session that can resume is never started over. Each request carries the consent of a click that asked nothing
 //!   (the drawn row's Delete guard for Replace) and asks the host to check that the batch still offers that action.
 //! - **Ask once before any replacement** (R-4B1FS, R-CR7XB). Restart alone never makes the press ask.
-//!   Even with Skip on, a replacement asks about open tabs, drafts or recovery copies, or permanently lost status.
+//!   Even with Skip on, a replacement asks about open tabs, drafts or recovery copies, or an unreliable last status.
 //!   The question lists every session the press acts on, which ones restart and which are replaced, the tabs that
 //!   close, the drafts lost and any agent stopped. A session leaves it once its row stands for another run or can't be
 //!   started from here ([`Target::refrozen`]). An open bulk Stop or Delete follows a newer failed run instead

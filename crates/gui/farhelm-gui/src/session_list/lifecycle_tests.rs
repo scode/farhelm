@@ -323,9 +323,9 @@ fn skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards(
     );
 }
 
-/// A blocked mark hides the raw unknown behind Waiting. With confirmations skipped the menu's
-/// Replace must still warn before discarding that session and guard against a newly opened tab.
-/// Restart of a session with the same lost status still runs without consent to stop a working agent.
+/// A blocked mark hides the raw unknown behind Waiting. With confirmations skipped the menu's Replace must still
+/// warn before discarding that session and guard against a newly opened tab. Restart of a session with the same
+/// unreliable last status still runs without consent to stop a working agent.
 #[gpui::test]
 fn a_lost_status_makes_replace_ask_but_not_restart(cx: &mut TestAppContext) {
     let rows = [

@@ -176,7 +176,7 @@
 //!   nothing. The backup's record describes an earlier launch, so none of it may
 //!   speak for the session: for this pass the row counts as launching, with no
 //!   address and no proof that a host is gone ([`stand_for_later_launch`]), and
-//!   its entry says so (`RunCells::later_launch_unread`), which makes the
+//!   its entry says so (`RunCells::recovery`), which makes the
 //!   session list as an authoritative unknown. An older later launch, or the
 //!   row's own, is not adopted in its place: a start that could read the newer
 //!   one would end it as superseded with whatever the user did in it since.
@@ -670,12 +670,9 @@ pub(super) struct HostDiscovery {
     /// is, since a second runtime would take the host over from the first.
     /// Agent hosts are never scanned here (`direct_agents`).
     pub(super) direct: HashMap<String, (i64, crate::direct_agent::DirectAgentHandle)>,
-    /// The sessions whose handle in `adopted` is not for their row's launch
-    /// but for a later one an earlier reload could not read (module docs,
-    /// "Launches later than the row's"). Their rows are loaded afresh and say
-    /// nothing of it, and the handle's socket is not scanned again, so without
-    /// this the second reload would take the handle for the row's own host.
-    pub(super) later_unread: HashSet<String>,
+    /// Only the first reload saw the backup row. Keep its recovery state
+    /// with any handle reused by the second reload.
+    pub(super) recovery: HashMap<String, super::LaunchRecovery>,
 }
 
 /// What [`attribute_host_rows`] found.
@@ -688,7 +685,7 @@ pub(super) struct AttributedHosts {
     /// The sessions whose row stands, in memory, for a later launch that
     /// could not be read ([`stand_for_later_launch`]); their [`RowHost`] is
     /// that launch's placeholder.
-    pub(super) later_unread: HashSet<String>,
+    pub(super) recovery: HashMap<String, super::LaunchRecovery>,
 }
 
 /// Which host, if any, is each host row's agent terminal, adopting every
@@ -733,14 +730,14 @@ pub(super) async fn attribute_host_rows(
         gone,
         tabs,
         direct: _,
-        later_unread: kept_unread,
+        recovery: previous,
     } = discovery;
     let mut found = HashMap::new();
-    let mut later_unread = HashSet::new();
-    let none_earlier = |rows, later_unread| AttributedHosts {
+    let mut recovery = HashMap::new();
+    let none_earlier = |rows, recovery| AttributedHosts {
         rows,
         earlier: EarlierAgentHosts(Vec::new()),
-        later_unread,
+        recovery,
     };
     let host_rows: Vec<&mut StoredSession> = rows
         .iter_mut()
@@ -752,7 +749,7 @@ pub(super) async fn attribute_host_rows(
         })
         .collect();
     if host_rows.is_empty() {
-        return none_earlier(found, later_unread);
+        return none_earlier(found, recovery);
     }
     let hosts_dir = absolute_hosts_dir(state_dir);
 
@@ -776,16 +773,19 @@ pub(super) async fn attribute_host_rows(
                     RowHost::Unavailable(host.clone())
                 };
                 found.insert(row.id.clone(), kept);
-                if kept_unread.contains(&row.id) {
+                if previous
+                    .get(&row.id)
+                    .is_some_and(|state| state.unreadable())
+                {
                     stand_for_later_launch(row);
-                    later_unread.insert(row.id.clone());
+                    recovery.insert(row.id.clone(), super::LaunchRecovery::Unreadable);
                 }
             }
             Some(_) | None => pending.push(row),
         }
     }
     if pending.is_empty() {
-        return none_earlier(found, later_unread);
+        return none_earlier(found, recovery);
     }
 
     if !owns_state_dir {
@@ -800,7 +800,7 @@ pub(super) async fn attribute_host_rows(
             );
             found.insert(row.id.clone(), host);
         }
-        return none_earlier(found, later_unread);
+        return none_earlier(found, recovery);
     }
     let scan = ScanOptions {
         deadlines: options.deadlines,
@@ -844,7 +844,7 @@ pub(super) async fn attribute_host_rows(
         .await;
         if let Some(host) = host {
             if matches!(host, RowHost::Unavailable(_)) {
-                later_unread.insert(row.id.clone());
+                recovery.insert(row.id.clone(), super::LaunchRecovery::Unreadable);
             }
             found.insert(row.id.clone(), host);
         }
@@ -864,7 +864,7 @@ pub(super) async fn attribute_host_rows(
                 );
                 found.insert(row.id.clone(), host);
             }
-            return none_earlier(found, later_unread);
+            return none_earlier(found, recovery);
         }
     };
 
@@ -973,7 +973,7 @@ pub(super) async fn attribute_host_rows(
     AttributedHosts {
         rows: found,
         earlier: EarlierAgentHosts(earlier),
-        later_unread,
+        recovery,
     }
 }
 

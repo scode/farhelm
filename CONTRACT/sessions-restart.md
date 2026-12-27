@@ -43,8 +43,8 @@ part.
   unconfirmed click and is still in progress, the supervisor refuses Restart. Check the goal separately (R-D5TWK).
 - R-9H18Q: Replace asks unless session confirmations are skipped. The marked bar's Restart/Replace asks once before any
   replacement under the same rule. Even with Skip on, always ask for a replacement that would close open terminal tabs,
-  replace a session with permanently lost status or strand an unsent draft or recovery text (R-WP6AH, R-CR7XB). Identify
-  the replacements and the losses in that question. Keep the exclusions in R-HEN3Y.
+  replace a session with an unreliable last status or strand an unsent draft or recovery text (R-WP6AH, R-CR7XB).
+  Identify the replacements and the losses in that question. Keep the exclusions in R-HEN3Y.
 
 **The terminal across Restart**
 

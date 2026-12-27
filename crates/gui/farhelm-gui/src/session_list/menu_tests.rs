@@ -1922,11 +1922,11 @@ fn skipped_confirmations_still_ask_before_deleting_a_session_with_open_tabs(
     assert!(!any_layer(cx));
 }
 
-/// Why this matters: a row whose status the supervisor lost for good shows no status, yet its agent may still be
-/// working, so a skipped question would end it with nothing on the screen having said so (R-A2A3P, R-CR7XB). Specified:
-/// with **Skip session confirmations** on, the row menu's Delete on such a session, and on one that is also blocked and
-/// so reads as waiting, asks, says that the agent may still be running, and sends nothing; Confirm then sends the
-/// Delete with the guard of the tabless row the question was drawn from.
+/// Why this matters: a row whose last known status is unreliable shows no status, yet its agent may still be
+/// working, so a skipped question would end it with nothing on the screen having said so (R-A2A3P, R-CR7XB).
+/// Specified: with **Skip session confirmations** on, the row menu's Delete on such a session, and on one that is
+/// also blocked and so reads as waiting, asks, says that the agent may still be running, and sends nothing; Confirm
+/// then sends the Delete with the guard of the tabless row the question was drawn from.
 #[gpui::test]
 fn skipped_confirmations_still_ask_before_deleting_a_session_whose_status_is_lost(
     cx: &mut TestAppContext,

@@ -14368,6 +14368,95 @@ fn confirmed_direct_row(id: &str, socket: &Path) -> crate::store::StoredSession 
     row
 }
 
+/// A later host can go quiet between verification and the first state. Its launch
+/// already invalidates the backup's Exited, even through the second reload. Only
+/// the runtime should have to reconnect (R-N0Z5E).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_later_direct_host_needs_only_one_probe_before_its_first_status() {
+    use crate::direct_agent::runtime::{Link, tests::agent_host_in};
+    use crate::service::status::entry_info;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 1, &socket);
+    let mut row = confirmed_direct_row(&id, Path::new("/hosts/ABCDEFGH"));
+    row.outcome = LastOutcome::Exited {
+        exit_code: Some(0),
+        annotation: None,
+    };
+    super::host_terminals::store_row(&state, row).await;
+
+    let agents = crate::hosts::agents_dir(state.path());
+    let real = state.path().join("agents-real");
+    let faults = FaultHooks {
+        agent_record_verified: Some(Arc::new({
+            let (agents, real) = (agents.clone(), real.clone());
+            move || {
+                // Leave the host alive but make the runtime refuse its directory
+                // until we have seen the listing from both reloads.
+
+                std::fs::rename(&agents, &real).unwrap();
+                std::os::unix::fs::symlink(&real, &agents).unwrap();
+            }
+        })),
+        ..FaultHooks::default()
+    };
+    let (sup, _) =
+        restarting_supervisor(&state, RestartPrograms::running(&state, SH_AGENT), faults).await;
+    // A second lookup would refuse the directory and publish no runtime.
+    let runtime = published_runtime(&sup, &id).await;
+    until(&runtime, "directory refusal", |s| {
+        matches!(s.link, Link::Unavailable { stopped: None, .. })
+    })
+    .await;
+    let shown = || async { entry_info(&sup.sessions.lock().await[&id]) };
+    let waiting = || async {
+        let info = shown().await;
+        assert_eq!(info.status, farhelm_proto::SessionStatus::Unknown);
+        assert!(info.unknown_authoritative);
+    };
+    waiting().await;
+    let served = serve_until_answering(&sup).await;
+    waiting().await;
+    // Exercise the failed Delete path on both sides of the first state.
+    // Closing a handle must neither discard a pending wait nor recreate it.
+    let reopen = || async {
+        let entry = sup.sessions.lock().await[&id].clone();
+        entry.direct.as_ref().unwrap().close();
+        sup.reopen_closed_direct_runtime(&entry).await;
+        let next = published_runtime(&sup, &id).await;
+        until(&next, "the reopened runtime to retry", |s| {
+            matches!(s.link, Link::Unavailable { stopped: None, .. })
+        })
+        .await;
+        next
+    };
+    let runtime = reopen().await;
+    waiting().await;
+
+    std::fs::remove_file(&agents).unwrap();
+    std::fs::rename(&real, &agents).unwrap();
+    until_caught_up(&runtime, "the later launch's first status").await;
+    let info = shown().await;
+    assert!(!info.unknown_authoritative);
+    assert_eq!(info.status, SessionStatus::Idle);
+    std::fs::rename(&agents, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &agents).unwrap();
+    let runtime = reopen().await;
+    let info = shown().await;
+    assert_eq!(info.status, SessionStatus::Unknown);
+    assert!(!info.unknown_authoritative);
+    std::fs::remove_file(&agents).unwrap();
+    std::fs::rename(&real, &agents).unwrap();
+    served.abort();
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
 /// A chat agent restarted after its database's backup was taken is found and
 /// adopted by the next start, whatever the backup says of the session, and
 /// nothing is sent to it again.
@@ -14711,7 +14800,7 @@ async fn a_restart_carries_a_later_launch_that_was_unread_at_the_start() {
 
     let programs = RestartPrograms::running(&state, &resuming_agent());
     let (sup, _) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
-    let unread = || async { sup.sessions.lock().await[&id].run.later_launch_unread };
+    let unread = || async { sup.sessions.lock().await[&id].run.recovery.unreadable() };
     assert!(unread().await, "premise: the start could not read launch 1");
 
     let record = write_agent_launch_record(&state, &id, 1, &socket);
@@ -14838,7 +14927,7 @@ async fn a_chat_restart_after_undo_recovers_the_later_transcript_on_reload() {
     let broken = state.path().join("broken");
     let programs = || breakable_programs(&state, &broken);
     let (sup, _) = restarting_supervisor(&state, programs(), FaultHooks::default()).await;
-    assert!(sup.sessions.lock().await[&id].run.later_launch_unread);
+    assert!(sup.sessions.lock().await[&id].run.recovery.unreadable());
     let record = write_agent_launch_record(&state, &id, 1, &socket);
     std::fs::write(&broken, "").unwrap();
     sup.restart_session(&id, true, None, None)
@@ -14848,7 +14937,7 @@ async fn a_chat_restart_after_undo_recovers_the_later_transcript_on_reload() {
     assert_eq!(undone.generation, 2);
     assert_eq!(undone.outcome, LastOutcome::Launching);
     assert!(undone.terminal_address.is_empty() && record.exists());
-    assert!(sup.sessions.lock().await[&id].run.later_launch_unread);
+    assert!(sup.sessions.lock().await[&id].run.recovery.unreadable());
     drop(sup);
     std::fs::remove_file(&broken).unwrap();
     let (sup, _) = restarting_supervisor(&state, programs(), FaultHooks::default()).await;
@@ -14909,7 +14998,7 @@ async fn a_failed_restart_keeps_the_history_of_a_session_the_start_could_not_jud
     std::fs::write(&broken, "").unwrap();
     let programs = breakable_programs(&state, &broken);
     let (sup, _) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
-    let unread = || async { sup.sessions.lock().await[&id].run.later_launch_unread };
+    let unread = || async { sup.sessions.lock().await[&id].run.recovery.unreadable() };
     assert!(unread().await, "premise: the start could not judge it");
 
     std::fs::remove_file(&later).unwrap();

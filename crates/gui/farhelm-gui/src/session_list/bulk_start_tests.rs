@@ -876,7 +876,7 @@ fn a_draft_on_a_replace_makes_the_whole_press_ask(cx: &mut TestAppContext) {
 }
 
 /// The only copy of a message makes the whole batch ask even with Skip on. A Restart
-/// keeps its copy. A separate Replace with permanently lost status needs its own
+/// keeps its copy. A separate Replace with an unreliable last status needs its own
 /// warning, and neither warning belongs on the other row.
 #[gpui::test]
 fn recovery_and_lost_status_warn_on_their_own_replacements(cx: &mut TestAppContext) {
@@ -928,7 +928,7 @@ fn recovery_and_lost_status_warn_on_their_own_replacements(cx: &mut TestAppConte
 }
 
 /// A local draft can appear without a new listing. Reword the open question and keep
-/// the independent warning about the agent whose status was permanently lost.
+/// the independent warning about the agent whose last known status is unreliable.
 #[gpui::test]
 fn a_draft_rewords_a_lost_status_question(cx: &mut TestAppContext) {
     let source = unresumable_running("a").status_lost();

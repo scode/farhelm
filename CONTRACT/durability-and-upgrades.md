@@ -42,7 +42,8 @@ container and sandbox specifics are in the environments parts.
   local supervisor returns when the app or binary next starts.
 - R-6BT3F: After an older supervisor database is restored, a session whose agent still runs from a later Restart shows
   that agent and its real status, so Restart asks as usual. If something from a later Restart may still run but cannot
-  be read, the session shows as unknown, not as ended.
+  be read, the session shows as unknown, not as ended. A directly integrated agent found this way shows as unknown until
+  it reports its status.
 
 **After a reboot**
 
@@ -254,6 +255,9 @@ enforced_by: review
 
 ### R-6BT3F: An agent restarted after the restored backup
 
+Farhelm drops the backup's status as soon as it finds a later launch of a directly integrated agent and keeps trying to
+reach it without a supervisor restart (R-N0Z5E).
+
 The session keeps the backup's launch settings, so the settings and permission mark shown may not be those of the
 running agent (R-B7Q33). It keeps the backup's conversation until the running agent reports a newer one, so a Restart
 before that may resume the older conversation. An OMP agent's reports are refused until its next Restart, with a
@@ -266,6 +270,7 @@ stays so (R-CZ0W6), and one recorded as running shows as exited or, after a rebo
 the backup does not list stay unlisted (R-QGMNC).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_finds_a_direct_agent_restarted_after_the_backup,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says,

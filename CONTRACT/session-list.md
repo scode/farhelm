@@ -95,14 +95,14 @@ sessions-lifecycle, and the main pane in session-view.
   replacement in the batch question (R-4B1FS). Each press uses the current Resume offer, even after a refusal. Skip a
   Codex (Farhelm) resume with an active or unknown goal and point to Restart on that session alone.
 - R-4B1FS: Before any work, Restart/Replace asks once if it would replace any session. Skip session confirmations waives
-  the question unless a replacement would close an open terminal tab, its status is permanently lost or an unsent draft
-  or recovery text (R-WP6AH) would be lost. Identify each replacement and what would be lost. Keep the exclusions in
-  R-HEN3Y. Each request carries the same consent as an unasked click (Restart) or the displayed row's Delete guard
-  (Replace). The same question and Skip rules apply on a retry.
+  the question unless a replacement would close an open terminal tab, its last known status is no longer reliable or an
+  unsent draft or recovery text (R-WP6AH) would be lost. Identify each replacement and what would be lost. Keep the
+  exclusions in R-HEN3Y. Each request carries the same consent as an unasked click (Restart) or the displayed row's
+  Delete guard (Replace). The same question and Skip rules apply on a retry.
 - R-HEN3Y: Restart/Replace leaves out a row whose Replace would end an agent that may still be running, with a line
-  pointing to its own Replace, unless session confirmations are skipped (and even then a row whose status is permanently
-  lost or whose unsent draft or recovery text would be lost asks first, R-4B1FS); an open terminal tab does not leave a
-  row out, but makes the press ask (R-4B1FS).
+  pointing to its own Replace, unless session confirmations are skipped (and even then a row whose last known status is
+  no longer reliable or whose unsent draft or recovery text would be lost asks first, R-4B1FS); an open terminal tab
+  does not leave a row out, but makes the press ask (R-4B1FS).
 - R-QJK5S: Restart/Replace silently leaves out retired containerized sessions (marks kept) and sessions already
   restarting or being replaced, and leaves out with a line saying so a session whose environment is busy.
 - R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
@@ -653,7 +653,7 @@ that condition. Skip session confirmations changes neither check.
 
 A batch of restarts alone runs on click. Before starting any work in a batch that includes replacements, ask once,
 naming the replacements and explaining that each starts fresh and loses the prior session and output. Skip session
-confirmations waives this question only if no replacement shows open terminal tabs or permanently lost status and no
+confirmations waives this question only if no replacement shows open terminal tabs or an unreliable last status and no
 replacement would strand a retained draft or recovery text (R-WP6AH, R-CR7XB). Identify the sessions at risk of losing
 either in that same question. Apply the exclusions in R-HEN3Y first.
 
@@ -691,7 +691,7 @@ review
 
 A row whose Replace would end an agent that may still be running is left out with a not-started line pointing to its own
 Replace. With Skip session confirmations on, such a row is included, and the press asks first if the row shows an open
-terminal tab, its status is permanently lost or it would lose an unsent draft or recovery text (R-4B1FS).
+terminal tab, its last known status is no longer reliable or it would lose an unsent draft or recovery text (R-4B1FS).
 
 Why: the helm creates a replacement before it removes the source, so a refused removal would leave both sessions.
 

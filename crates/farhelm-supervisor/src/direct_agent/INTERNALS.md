@@ -225,22 +225,23 @@ The row's `terminal_kind` (`agent_host`, R-GYJQN) is what tells the reload to lo
 terminal host, and the confirmed socket identifies the run. If the address is empty, reload and a keyed retry use the
 session's recorded launch evidence under R-HQJ57: the record of the row's own launch generation, while that launch is
 still awaiting confirmation. Before that, reload brings a row that an older database left behind up to its newest
-verified later launch (R-HQJ57). The socket the record names passes the socket folder check (R-9K9QQ), and its host's
-tag must name the session and that launch generation before the socket is confirmed in the row and a runtime adopts the
-host; the adopted runtime resumes from the host's checkpoint (R-650Q4), so it retries only input the host never
-accepted. Never choose a stale run on uncertain evidence, scan agent hosts for a session or repeat its prompt. A
-supervisor that does not own the state directory (a handoff candidate) starts no runtime and contacts no host, since a
-connection would take the host over from the owner's. The evidence maps the runtime's view onto the ordinary liveness
-answers: an exit the agent reported while the runtime is not closed and has not refused its host for good is the agent
-dead with its host owned, a host nothing serves is absence, a connected runtime with state is the agent live, and
-anything else (connecting, unreadable, permanently refused, closed) is unattributed, which concludes nothing. A directly
-integrated agent with no runtime is unattributed too, unless there is proof that no host is left (R-CF6Z6), so observing
-a launch that recovery has not resolved never records its launch failure as an Error with no address, whose host no
-reload would adopt. Accepted gap: a launch still awaiting confirmation stays unattributed even when the reload finds no
-launch record or finds the host gone, so it lists as Unknown, without its launch failure, until something else settles
-it (a reboot, a keyed retry, Restart or Delete). A reload also follows the launch record of an Error with no address and
-no such proof, only to learn whether a host is left: it adopts nothing, signals nothing and changes no row. A retried
-create reads the same evidence through the launch record (R-M9NRD).
+verified later launch and adopts that launch's host from the check that verified it (R-HQJ57). The socket the record
+names passes the socket folder check (R-9K9QQ), and its host's tag must name the session and that launch generation
+before the socket is confirmed in the row and a runtime adopts the host; the adopted runtime resumes from the host's
+checkpoint (R-650Q4), so it retries only input the host never accepted. Never choose a stale run on uncertain evidence,
+scan agent hosts for a session or repeat its prompt. A supervisor that does not own the state directory (a handoff
+candidate) starts no runtime and contacts no host, since a connection would take the host over from the owner's. The
+evidence maps the runtime's view onto the ordinary liveness answers: an exit the agent reported while the runtime is not
+closed and has not refused its host for good is the agent dead with its host owned, a host nothing serves is absence, a
+connected runtime with state is the agent live, and anything else (connecting, unreadable, permanently refused, closed)
+is unattributed, which concludes nothing. A directly integrated agent with no runtime is unattributed too, unless there
+is proof that no host is left (R-CF6Z6), so observing a launch that recovery has not resolved never records its launch
+failure as an Error with no address, whose host no reload would adopt. Accepted gap: a launch still awaiting
+confirmation stays unattributed even when the reload finds no launch record or finds the host gone, so it lists as
+Unknown, without its launch failure, until something else settles it (a reboot, a keyed retry, Restart or Delete). A
+reload also follows the launch record of an Error with no address and no such proof, only to learn whether a host is
+left: it adopts nothing, signals nothing and changes no row. A retried create reads the same evidence through the launch
+record (R-M9NRD).
 
 The observer keeps a witnessed exit and its code across a reconnect. That exit still settles the launch's hold wait
 (R-PZH2F) even after permanent refusal. After a permanent refusal, however, the exit says nothing about the host now
@@ -249,6 +250,7 @@ answering: `direct_evidence` returns `Unattributed`, the session lists authorita
 than letting the exit satisfy its ended-agent guard (R-JGQCF).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_host_s_guarded_delete_names_the_delete_that_works,
@@ -446,22 +448,22 @@ launching. A new host already gone at the first look counts as no host left. Onl
 and the sweep confirmed (`crates/farhelm-supervisor/src/service/core/CONTRACT.md`, R-C0AHZ), restores the previous run,
 whose host goes back with a fresh runtime under the claimed generation, which the store keeps, so its transcript stays
 viewable and its writes land; that runtime, and a later supervisor's, adopts the host although its tag names the earlier
-generation (R-KMFRF). When Restart carried the host of a launch later than the row's, undo leaves the row launching
-with no address so a later supervisor's Restart still reads that host
-(`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX).
-After an inconclusive failure the session stays on the new generation as launching, read through the new host when
-that host could not be ended, fenced or read (it is left running), and with no runtime when only the sweep could not be
-confirmed; the Restart's error names what could not be confirmed. If the failure is definitive but the store refuses to
-restore the previous run, the session stays on the claimed generation as launching, with the fresh runtime on the
-previous host all the same if the session had one, and the Restart's error says the undo was not saved. After a Restart
-with, the row keeps the replacement launch, so what the previous run says of its own does not count for it, in that
-runtime or any later one reopened on that host: its model and effort choices are not saved
-(`crates/farhelm-supervisor/src/store/CONTRACT.md`, R-ZRWZT), and its agent being unable to continue a conversation does
-not withdraw Restart (R-A6JEC). A supervisor that starts later has no address to follow and starts no runtime
-(`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`, R-HQJ57): the session then cannot be opened or
-stopped (it lists as unknown, or as exited if it was stopped before), and the next Restart settles and reads the
-previous host as above. A failed Restart records no pending cleanup while the session exists; its launch record stays
-for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume and load are R-TK73X's.
+generation (R-KMFRF). When Restart carried the host of a launch later than the row's, undo leaves the row launching with
+no address so a later supervisor's Restart still reads that host
+(`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX). After an inconclusive failure the
+session stays on the new generation as launching, read through the new host when that host could not be ended, fenced or
+read (it is left running), and with no runtime when only the sweep could not be confirmed; the Restart's error names
+what could not be confirmed. If the failure is definitive but the store refuses to restore the previous run, the session
+stays on the claimed generation as launching, with the fresh runtime on the previous host all the same if the session
+had one, and the Restart's error says the undo was not saved. After a Restart with, the row keeps the replacement
+launch, so what the previous run says of its own does not count for it, in that runtime or any later one reopened on
+that host: its model and effort choices are not saved (`crates/farhelm-supervisor/src/store/CONTRACT.md`, R-ZRWZT), and
+its agent being unable to continue a conversation does not withdraw Restart (R-A6JEC). A supervisor that starts later
+has no address to follow and starts no runtime (`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`,
+R-HQJ57): the session then cannot be opened or stopped (it lists as unknown, or as exited if it was stopped before), and
+the next Restart settles and reads the previous host as above. A failed Restart records no pending cleanup while the
+session exists; its launch record stays for the next Restart or Delete (R-SQ6T4). The separator and the choice between
+resume and load are R-TK73X's.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_rechecks_background_work_at_close,

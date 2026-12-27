@@ -61,8 +61,7 @@ pub(crate) struct Fixture {
     /// mark from before the helm kept one.
     marked: Option<i64>,
     stale: bool,
-    /// Whether the supervisor said that it cannot read this session's status for good (`unknown_authoritative`), which
-    /// means something only beside an unknown status.
+    /// Whether the supervisor said that this session's last known status is no longer reliable (R-CR7XB).
     status_lost: bool,
     cwd: String,
     annotation: Option<String>,
@@ -181,7 +180,7 @@ impl Fixture {
         self
     }
 
-    /// The supervisor cannot tell what this session's agent is doing and will not find out by looking again
+    /// The supervisor said that this session's last known status is no longer reliable (R-CR7XB)
     /// (`SessionInfo::unknown_authoritative`). An unknown status without that mark, `status` alone, is a session still
     /// waiting for its first status.
     pub(crate) fn status_lost(mut self) -> Self {
