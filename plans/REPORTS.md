@@ -4,7 +4,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`stop-first-then-clear`](reports/stop-first-then-clear.report.md) landed 2026-12-26 in #6721, #6722, #6723: Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages.
 - [`keep-typed-messages`](reports/keep-typed-messages.report.md) landed 2026-12-26 in #6763, #6766, #6769, #6770, #6771, #6773: Give every message in the Farhelm interface one recorded fate on its host, and bring back under Up each one the agent never got.
-- [`container-host-and-lifecycle-follow-ups`](reports/container-host-and-lifecycle-follow-ups.report.md) landed 2026-12-26 in #6788, #6795, #6798, #6808: Container host identity, template disabling, deletion guards, and build status follow-ups.
 - [`config-transfer-follow-ups`](reports/config-transfer-follow-ups.report.md) landed 2026-12-26 in #6780, #6793, #6804: Config export/import quit cleanup, identity-conflict refusal persistence, and Settings card outcomes.
 - [`file-transfer-errors-and-banners`](reports/file-transfer-errors-and-banners.report.md) landed 2026-12-26 in #6785, #6794, #6803, #6806: File download/upload errors, neutral completion banner, upload strip controls, and remote copy notices.
 - [`template-validation-and-stacking`](reports/template-validation-and-stacking.report.md) landed 2026-12-26 in #6801, #6807, #6810: Unified template save-time validation, resume-only YOLO answers, and stacking safety.
