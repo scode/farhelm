@@ -828,3 +828,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   write-in on a choice replaces that choice. Independent text fields keep their own answers.
 
 retired: R-89Q4W
+
+- 2026-12-27 (R-MVNCQ, R-F20D9) The maintainer removed the strip's `· exp` from the 2026-12-24 design because it looked
+  like a metric. Only queued prompts now reserve room to the right of context. The Agent tab chip and first transcript
+  notice remain. See “Remove the experimental mark from the prompt strip” in `efforts/direct-agent-experience.md`.
