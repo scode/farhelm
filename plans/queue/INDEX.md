@@ -10,7 +10,7 @@ Priority: direct-agent-codex expedited 2594497fc7ffd397
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
 - [pending] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
 - [in-flight 35fd73] `recover-waiting.md` — Recover waiting messages after a host reboot.
-- [pending] `ended-drafts.md` — Keep drafts accessible after an agent exits. (after `confirm-batch-replace.md`, `replace-history.md`)
+- [in-flight 055c4b] `ended-drafts.md` — Keep drafts accessible after an agent exits. (after `confirm-batch-replace.md`, `replace-history.md`)
 - [pending] `failed-first-message.md` — Recover the first message after a failed start. (after `recover-waiting.md`)
 - [pending] `tab-to-answer.md` — Use Tab to move from chat to answers. (after `recover-waiting.md`)
 - [pending] `enter-in-chat.md` — Keep Enter in chat from granting permission. (after `tab-to-answer.md`)
