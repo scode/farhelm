@@ -641,7 +641,11 @@ fn the_whole_draft_is_readable_beside_a_request() {
         );
         assert!(!spelling_shows(&mut h, "x<U+202E>y"));
         assert!(h.editor_focused());
-        keys(h.cx, "tab");
+        // Even when ordinary buttons are skipped, Tab visits the three permission answers
+        // before the escaped draft. The final step must leave the bar without answering.
+        let reach = Rc::new(Cell::new(focus::TabReach::TextFieldsAndPopups));
+        test_support::follow(h.cx, &reach);
+        keys(h.cx, "tab tab tab tab");
         assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(SPELLING_ID));
         keys(h.cx, "end");
         assert!(spelling_shows(&mut h, "x<U+202E>y"));

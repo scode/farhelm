@@ -102,9 +102,9 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_press_on_the_p
 
 ### R-MC09V: Tab reach per platform
 
-On macOS the coordinator asks the desktop for Keyboard navigation on each Tab or Shift+Tab. Off by default, it limits
-both keys to text fields, pop-ups and enabled answers to destructive questions (R-HHRNV). With it on, with Option held
-or on Linux, both reach every control.
+On macOS check Keyboard navigation on each Tab or Shift+Tab. Off by default, it limits both to text fields, pop-ups and
+enabled answers to destructive questions (R-HHRNV). With it on, with Option held or on Linux, both reach every control.
+Chat handles Tab to permission answers first (R-7Q1B1).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::the_tab_setting_is_read_on_every_press,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::tab_can_leave_delete_even_when_buttons_are_skipped,

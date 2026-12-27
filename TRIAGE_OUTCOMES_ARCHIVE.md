@@ -84669,3 +84669,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Row, header and marked Delete share the interruption check and explain the loss of Resume. Change
   `mltsvwzqnxyusqrnpnmkkrmnnntqropu`, bookmark `plan/confirm-interrupted/01-outcome`,
   [#6969](https://github.com/scode/farhelm/pull/6969/changes).
+
+## first-letter-answers-permission-request.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. With an empty editor and a fresh key after 400 ms, a visible matching answer
+  wins over typing. A lasting grant depends on the offered choices. No live reproduction.
+- Decision: On 2026-12-26, “Should typing in chat ever count as approving an agent’s request?” settled three items. The
+  maintainer chose “Tab to answer — Keep typing in chat. Tab moves to the answers and enables their shortcuts. Keep
+  Option or Alt plus a number from chat. Medium change.” Separate typing from answering in Antigravity (Farhelm) chat.
+  Update R-YC4WY, R-N40W8, R-K1HWE.
+- Completion criteria: A request must leave focus in the editor. Plain letters and numbers type there. Tab visibly moves
+  focus to the answers, where a, y, n and numbered shortcuts work for offered choices. Keep the 400 ms guard and Option
+  or Alt plus a number from chat. Escape returns to the draft without answering.
+- Execution: change `ppurstnytommzlpszwymnnwrlqsmkusl`, bookmark `plan/tab-to-answer/01-outcome`,
+  [#6974](https://github.com/scode/farhelm/pull/6974/changes).

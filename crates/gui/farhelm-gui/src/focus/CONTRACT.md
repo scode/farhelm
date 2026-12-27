@@ -401,10 +401,10 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::the_keymap_takes_no_key_from_a
 
 ### R-AMSNJ: No bare printable keys in text fields
 
-Why: bound keys never reach the input method. A directly integrated agent's permission request answers to `y`, `a`, `n`
-and digits typed into its empty prompt editor (R-N40W8); those keys are the surface's own key listener's, which asks the
-editor whether an input method is composing first, never keymap bindings. The same listener reads Space and the digits
-for the options of a direct agent's form (R-YC4WY), and never while its text field has focus.
+Bound keys never reach the input method. In a directly integrated agent's prompt editor plain letters and digits type
+even when the editor is empty. Only with focus on the permission answers do plain `y`, `a`, `n` and digits answer a
+request (R-N40W8). The surface's own key listener checks for composition first. The same listener reads Space and the
+digits for the options of a direct agent's form (R-YC4WY), and never while its text field has focus.
 
 enforced_by: review
 

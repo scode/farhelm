@@ -74,13 +74,14 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   request and option on the current connection after a 400 ms guard measured from an uncovered, visible presentation in
   an active window, except that Escape's stop, which can only refuse, acts on the request shown without it (R-ATSYP),
   though between turns not while an approval card waits, and they require fresh keypresses and ignore the second and
-  later clicks of a double-click (`Alt+1/2/3` with a draft; guard reset, visibility and empty-editor rules in detail).
-  The bar is dimmed and its line of answer keys is blank while it takes no answer, except that the line says why while
-  an approval card holds it back (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor selects an
-  option. A permission request comes before any form that waits, and submitting, declining or cancelling a form waits
-  for the same guard and ignores later clicks of a double-click (R-YC4WY). While these actions cannot run, their buttons
-  dim and the footer key hint goes blank without moving the buttons. On a live form with no answer on its way, a waiting
-  approval card is explained there, in hover help and in spoken names, leaving validation errors in place.
+  later clicks of a double-click. Plain letters and digits type in chat. Tab moves focus to the answers, where their
+  shortcuts work. Escape returns to the draft. Alt or Option plus a digit still answers from the editor. The bar is
+  dimmed and its line of answer keys is blank while it takes no answer, except that the line says why while an approval
+  card holds it back (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor selects an option. A
+  permission request comes before any form that waits, and submitting, declining or cancelling a form waits for the same
+  guard and ignores later clicks of a double-click (R-YC4WY). While these actions cannot run, their buttons dim and the
+  footer key hint goes blank without moving the buttons. On a live form with no answer on its way, a waiting approval
+  card is explained there, in hover help and in spoken names, leaving validation errors in place.
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and gets the user's answer, a decline or a cancel. It opens
   by itself only the first time it is in view, uncovered, while focus is in an empty editor that has been left alone for
@@ -94,20 +95,21 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   the app holds them for that conversation or gives them back (closing the app loses them). The host's queue survives
   session switches, app restarts, disconnects and supervisor restarts. The host sends them in order once the agent is
   ready or the turn ends, except that an agent that takes a prompt mid-turn (its harness part says which) gets each one
-  typed while ready and working at once, in order, ending its open turn there (exception in detail). Escape takes back
-  the newest queued prompt shown (into the editor, or, if the editor holds anything, its text, if any, into the prompt
-  history). A newer prompt of the user's own still on its way comes first. Escape takes it back if waiting and stops its
-  turn if running. Skip prompts already asked for on this attachment. With none, Escape stops the agent, whatever the
-  editor holds and also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). A stop or
-  take-back interrupted by a reconnect leaves a note if the refreshed session doesn't show that it worked. The note
-  stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The built-in
-  `/clear` never touches waiting prompts (R-QHC43). These key actions apply only to presses and repeats that dictation
-  has not consumed under R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says why, Escape puts an open
-  form away before it does anything else, and Ctrl+C doesn't stop the turn. Restart starts with an empty queue. The host
-  warns about each prompt the agent did not get or may not have got and keeps its text for Up, even across Restart,
-  until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions
-  in detail). After a host reboot the app keeps the last queue it saw in memory for copying, with delivery marked
-  unknown when the host cannot settle it.
+  typed while ready and working at once, in order, ending its open turn there (exception in detail). From a focused
+  permission answer Escape only returns to the draft (R-N40W8). Otherwise Escape takes back the newest queued prompt
+  shown (into the editor, or, if the editor holds anything, its text, if any, into the prompt history). A newer prompt
+  of the user's own still on its way comes first. Escape takes it back if waiting and stops its turn if running. Skip
+  prompts already asked for on this attachment. With none, Escape stops the agent, whatever the editor holds and also
+  while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back interrupted by
+  a reconnect leaves a note if the refreshed session doesn't show that it worked. The note stays until the user acts or
+  the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The built-in `/clear` never touches waiting
+  prompts (R-QHC43). These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
+  While a form waits (R-YC4WY), Enter keeps the draft and says why, Escape puts an open form away before it does
+  anything else, and Ctrl+C doesn't stop the turn. Restart starts with an empty queue. The host warns about each prompt
+  the agent did not get or may not have got and keeps its text for Up, even across Restart, until a new conversation
+  opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail). After a host
+  reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown when the host cannot
+  settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -495,9 +497,15 @@ one whose ID another option shares, keeps its ordinary look while the request ta
 card waits, the line says to answer the approval above first instead of being blank. Each button's hover text says the
 same, and so does its spoken name, after the option's own name. The keys go to the editor meanwhile.
 
-For permission shortcuts and option navigation, an empty editor has neither text nor completed attachments. Alt plus a
-digit can still answer with either in the draft. An answer key consumed by dictation (R-6VHWT) neither answers nor
-selects an option.
+A request doesn't take focus. Plain letters and digits type in the prompt editor even when empty. With the ask bar
+uncovered, the slash-command menu closed and no composition in progress, Tab from the editor visibly focuses the first
+answer, including on macOS. While an answer has focus, a fresh `y`, `a`, `n` or digit from 1 to 9 chooses the
+corresponding offered option even with a draft. Escape returns to the editor without answering, taking back a prompt or
+stopping a turn. Moving focus is possible during the 400 ms guard and never shortens it.
+
+Alt or Option plus a digit still answers from the editor with or without a draft. For Up, Down and Enter an empty editor
+has neither text nor completed attachments. An answer key consumed by dictation (R-6VHWT) neither answers nor selects an
+option.
 
 Answering by keyboard requires a fresh keypress, including for Alt plus a digit. Holding a key never selects an answer.
 The second and later clicks of a double-click never answer a permission request (even past the 400 ms guard, since
@@ -558,7 +566,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::nothing_moves_when_the_as
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_late_answer_notice_alone_leaves_the_guard_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surfaces_waiting_request_gets_a_new_guard_on_return,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_permission_answers,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::tab_to_answers_enables_shortcuts_and_escape_returns_to_chat,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::permission_shortcuts_type_in_an_empty_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_before_its_calls_start_names_the_call_the_start_joins,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_after_its_call_ended_names_a_call_of_its_own,
@@ -704,6 +713,9 @@ Which agents take a prompt mid-turn, and when such a prompt still waits, is thei
 (Farhelm), R-7SXR6). A prompt waits while the agent starts and while a question is waiting, whatever its harness part
 says.
 
+With focus on a permission answer, Escape returns to the draft and does nothing else (R-N40W8). The following rules
+describe Escape in the editor.
+
 Escape skips prompts already asked for on this attachment. It retracts the newest queued prompt shown that remains, if
 it is still the newest such prompt shown when pressed and still queued when the host gets the request. Its text and
 attachments come back in the editor, and a `/command` stays a prompt without opening a menu. It comes back into the
@@ -730,7 +742,7 @@ the clear leaves.
 While a form waits (R-YC4WY), open or put away, Enter keeps the draft and says to answer the question first. `/clear` is
 refused the same way (R-QHC43). Prompts the host already holds stay held. Escape puts an open form away, then takes back
 what is queued, then stops the turn, which withdraws the question. Ctrl+C clears the draft's text and otherwise does
-nothing. A permission request that waits alone changes none of this.
+nothing. A permission request that waits alone leaves the editor's Escape and Ctrl+C behavior unchanged.
 
 After a stop the activity line says that the agent is stopping, and once the same turn has run ten seconds more, that it
 has not stopped and that Restart ends it, or Stop where Restart isn't offered (R-3XDE5).
@@ -743,6 +755,7 @@ stays until the user acts in the chat again or the session shows otherwise (R-A7
 cut off by a reconnect never turns into a stop.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::tab_to_answers_enables_shortcuts_and_escape_returns_to_chat,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
 test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::stops_follow_the_target_across_both_kinds_of_break,

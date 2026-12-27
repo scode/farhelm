@@ -17,6 +17,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   failed start. Acceptance can close the launcher before the agent ever sees the text. Keep it in desktop memory and
   warn when delivery is uncertain. See the triage decision for `undelivered-initial-prompt-lost.md` in #6855.
 
+- 2026-12-26 (R-N40W8, R-ATSYP) A user starting a message with `a` could grant permission instead. The maintainer chose
+  Tab to move from typing to answering and Escape to return without acting on the request or stopping the agent. Option
+  or Alt plus a digit still answers from chat. See `first-letter-answers-permission-request.md` in #6855.
+
 - 2026-12-26 (R-MSEN9, R-FHFW5, R-A24HN) The maintainer confirmed that Delete and Replace may remove the session's
   temporary prompt copies without a separate warning or recovery offer. Keeping checkout files does not preserve those
   copies. Source: triage outcome `delete-question-omits-attached-files.md`.
