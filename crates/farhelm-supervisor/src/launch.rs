@@ -2464,7 +2464,7 @@ pub(crate) fn requires_grok_build(selection: Option<&farhelm_proto::LaunchSelect
 }
 
 /// The refusal when the version could not be established, at Restart and in
-/// the launch shim. A check that ran out of time says so instead
+/// the launch shim. Setup failures and timeouts say so separately
 /// ([`GrokCheckFailure`]): upgrading Grok would not help there. Keep arbitrary
 /// shell output and arguments out of the Restart reply and the launch failure
 /// sentinel.
@@ -2525,9 +2525,14 @@ pub(crate) const GROK_RESTART_LIMITS: MarkedLimits = MarkedLimits {
 
 /// Why Restart could not establish the Grok version, in the words of its
 /// refusal. Each names what the user can look at: their shell's startup files,
-/// a `grok` that hangs, or the installed version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+/// the temporary directory, a `grok` that hangs, or the installed version.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum GrokCheckFailure {
+    /// No version was tested. Changing Grok cannot repair this directory.
+    #[error(
+        "Farhelm couldn't set up the Grok version check in this host's temporary folder at {path}. {reason}"
+    )]
+    Setup { path: String, reason: String },
     /// Shell startup took longer than the time given here.
     #[error(
         "Farhelm couldn't check the Grok version because the login shell on this host took more \
@@ -2547,12 +2552,58 @@ pub(crate) enum GrokCheckFailure {
     Unverified,
 }
 
+/// A private pipe keeps startup output out of the version parser. An inherited
+/// descriptor would also reach background jobs started by the login shell.
+/// Keep a writer open until the leader exits so the reader cannot see EOF
+/// before the shell fragment connects.
+struct VersionPipe {
+    _directory: tempfile::TempDir,
+    path: String,
+    reader: tokio::net::unix::pipe::Receiver,
+    _writer: tokio::net::unix::pipe::Sender,
+}
+
+impl VersionPipe {
+    /// Name the parent the user can check. The private directory is gone
+    /// by the time the user sees a refusal.
+    fn open(parent: &Path) -> Result<Self, GrokCheckFailure> {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::net::unix::pipe::OpenOptions;
+        let failed = |error: std::io::Error| GrokCheckFailure::Setup {
+            path: parent.to_string_lossy().into_owned(),
+            reason: error.to_string(),
+        };
+        let directory = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(parent)
+            .map_err(failed)?;
+        let fifo = directory.path().join("version");
+        let path = fifo
+            .to_str()
+            .ok_or_else(|| failed(std::io::Error::other("The path isn't valid UTF-8.")))?;
+        let name = std::ffi::CString::new(path).map_err(|e| failed(e.into()))?;
+        // SAFETY: name owns the terminated path throughout the call. The
+        // directory is private and mkfifo refuses an existing entry.
+        if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } != 0 {
+            return Err(failed(std::io::Error::last_os_error()));
+        }
+        let reader = OpenOptions::new().open_receiver(path).map_err(failed)?;
+        let writer = OpenOptions::new().open_sender(path).map_err(failed)?;
+        Ok(Self {
+            _directory: directory,
+            path: path.to_owned(),
+            reader,
+            _writer: writer,
+        })
+    }
+}
+
 /// Restart checks before stopping the previous run. Start with the host
 /// child's environment and use the same interactive login shell as the
 /// terminal. A fixed sh fragment restores cwd and prepends Farhelm's bin
-/// directory as the shim will. Pass the paths as literal arguments. An rc
-/// file can print anything, so require the NUL after startup before trusting
-/// any version, even if that shell exited successfully. As at launch, the
+/// directory as the shim will. Pass the paths as literal arguments. The NUL
+/// starts the program's separate timer and distinguishes reaching the command
+/// from a successful exit during shell startup. As at launch, the
 /// user's shell and startup files are trusted.
 ///
 /// `limits` is [`GROK_RESTART_LIMITS`] except in tests, which need not wait
@@ -2564,26 +2615,23 @@ pub(crate) async fn check_grok_restart_version(
     program: &str,
     limits: MarkedLimits,
 ) -> Result<(), GrokCheckFailure> {
-    use crate::bounded_command::{GroupChild, MarkedEnd, OutputCaps};
+    use crate::bounded_command::{GroupChild, MarkedEnd};
     use farhelm_proto::text::shell_quote;
-    let check =
-        r#"cd "$1" && export PATH="$2${PATH:+:$PATH}" && printf '\000' && exec "$3" --version"#;
+    let pipe = VersionPipe::open(&std::env::temp_dir())?;
+    let check = r#"cd "$1" && export PATH="$2${PATH:+:$PATH}" && exec >"$4" && printf '\000' && exec "$3" --version"#;
     let script = format!(
-        "exec /bin/sh -c {} sh {} {} {}",
+        "exec /bin/sh -c {} sh {} {} {} {}",
         shell_quote(check),
         shell_quote(cwd),
         shell_quote(&bin_dir.to_string_lossy()),
         shell_quote(program),
+        shell_quote(&pipe.path),
     );
     scrub_session_identity(&mut shell);
     shell.args(["-l", "-i", "-c", &script]);
-    let caps = OutputCaps {
-        stdout: limits.stdout,
-        stderr: None,
-    };
     let mut shell = tokio::process::Command::from(shell);
-    let end = match GroupChild::spawn(&mut shell, caps) {
-        Ok(mut child) => child.finish_after_marker(limits).await,
+    let end = match GroupChild::spawn_silent(&mut shell) {
+        Ok(mut child) => child.finish_after_marker(pipe.reader, limits).await,
         Err(error) => Err(error),
     };
     match end {
@@ -6327,7 +6375,9 @@ printf 'AGENT-RAN\n'
     /// directory and replaces PATH; a shell that prints a plausible version
     /// and exits successfully without running it fails. Startup may print more
     /// than the version check accepts and may leave a program running that
-    /// holds the output; that program survives. A shell that never gets ready
+    /// keeps printing. Have the version command wait for a background write
+    /// after it starts so the test cannot pass by winning a race. A separate
+    /// sleeper checks that background jobs survive. A shell that never gets ready
     /// and a version command that hangs are reported as such, the second also
     /// after a startup longer than the version command's own time. A version
     /// command that prints too much proves nothing, also when all of the excess
@@ -6347,6 +6397,14 @@ printf 'AGENT-RAN\n'
 [ "$1 $2 $3" = "-l -i -c" ] || exit 1
 echo 'grok 2.0.15'
 case "$STARTUP" in
+noise)
+    printf '\000startup'
+    (
+        while [ ! -f "$BACKGROUND_PID.ready" ] && kill -0 "$$" 2>/dev/null; do printf noise; done
+        printf interference
+        : > "$BACKGROUND_PID.printed"
+    ) &
+    ;;
 stop) exit 0 ;;
 hang) exec /bin/sleep 300 ;;
 slow) /bin/sleep 0.5 ;;
@@ -6363,8 +6421,13 @@ exec /bin/sh -c "$4"
             r#"#!/bin/sh
 [ -f ./here ] && [ "$1" = --version ] || exit 3
 [ "$VERSION" = hang ] && exec /bin/sleep 300
+if [ "$STARTUP" = noise ]; then
+    : > "$BACKGROUND_PID.ready"
+    while [ ! -f "$BACKGROUND_PID.printed" ]; do :; done
+fi
 echo 'grok 2.0.15'
-[ "$VERSION" = flood ] && printf '%5000s' ''
+[ "$VERSION" = fail ] && exit 3
+[ "$VERSION" = flood ] && { printf '%5000s' ''; exec /bin/sleep 300; }
 exit 0
 "#,
         );
@@ -6374,6 +6437,8 @@ exit 0
         for (startup, version, limits, expected) in [
             ("", "", (long, long), Ok(())),
             ("banner", "", (long, long), Ok(())),
+            ("noise", "", (long, long), Ok(())),
+            ("", "fail", (long, long), Err(GrokCheckFailure::Unverified)),
             ("background", "", (long, long), Ok(())),
             ("stop", "", (long, long), Err(GrokCheckFailure::Unverified)),
             ("", "flood", (long, long), Err(GrokCheckFailure::Unverified)),
@@ -6431,6 +6496,36 @@ exit 0
             alive && killed == 0,
             "the check ended the user's background program"
         );
+    }
+
+    /// An unusable temporary directory must point the user at that path.
+    /// There is no evidence about the installed Grok version in this case.
+    #[farhelm_testtrace::test]
+    fn grok_version_setup_failure_names_the_directory() {
+        let check = |parent: &Path| {
+            let Err(error) = VersionPipe::open(parent) else {
+                panic!("created a pipe in an unusable directory");
+            };
+            let GrokCheckFailure::Setup { path, .. } = &error else {
+                panic!("{error}")
+            };
+            assert_eq!(path.as_str(), parent.to_string_lossy());
+            let message = error.to_string();
+            assert!(message.contains(path), "{message}");
+            assert!(!message.contains("2.x"), "{message}");
+        };
+        check(tempfile::NamedTempFile::new().unwrap().path());
+        // A directory name can be legal on Linux but impossible to pass
+        // through the UTF-8 shell script. APFS can reject the name itself.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let root = tempfile::tempdir().unwrap();
+            let parent = root.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+            std::fs::create_dir(&parent).unwrap();
+            check(&parent);
+            assert!(std::fs::read_dir(parent).unwrap().next().is_none());
+        }
     }
 
     /// A refusal has to send the user to the right place: slow startup files

@@ -19,7 +19,7 @@
 //! pipes so it can wait for one reply before sending the next request.
 
 use std::io::{self, Read as _};
-use std::os::fd::{AsFd as _, AsRawFd as _};
+use std::os::fd::{AsFd, AsRawFd as _};
 use std::process::{ExitStatus, Output, Stdio};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
@@ -59,14 +59,14 @@ pub struct MarkedLimits {
     pub startup: Duration,
     /// How long the program may take, counted from the marker.
     pub program: Duration,
-    /// The most stdout bytes accepted after the marker.
+    /// The most bytes accepted from the channel after the marker.
     pub stdout: usize,
 }
 
 /// How a [`GroupChild::finish_after_marker`] run ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum MarkedEnd {
-    /// The leader exited within its limits. `output` is what stdout held after
+    /// The leader exited within its limits. `output` is what the channel held after
     /// the marker, or `None` when no marker came.
     Exited {
         status: ExitStatus,
@@ -144,14 +144,31 @@ impl GroupChild {
     /// Both probe paths need a pipe that stays open until the answer.
     /// Other commands start with null stdin.
     fn spawn_with_stdin(command: &mut Command, caps: OutputCaps, stdin: Stdio) -> io::Result<Self> {
+        let stderr = if caps.stderr.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
+        Self::spawn_group(command, stdin, Stdio::piped(), stderr)
+    }
+
+    /// Discard shell output from the start. Only the program run after startup
+    /// gets the channel passed to [`Self::finish_after_marker`].
+    pub fn spawn_silent(command: &mut Command) -> io::Result<Self> {
+        Self::spawn_group(command, Stdio::null(), Stdio::null(), Stdio::null())
+    }
+
+    /// Keep process ownership and cancellation the same whichever streams the caller needs.
+    fn spawn_group(
+        command: &mut Command,
+        stdin: Stdio,
+        stdout: Stdio,
+        stderr: Stdio,
+    ) -> io::Result<Self> {
         command
             .stdin(stdin)
-            .stdout(Stdio::piped())
-            .stderr(if caps.stderr.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
+            .stdout(stdout)
+            .stderr(stderr)
             .process_group(0)
             .kill_on_drop(true);
         let child = command.spawn()?;
@@ -263,9 +280,10 @@ impl GroupChild {
     /// a NUL byte when that is done, with separate limits before and after the
     /// NUL. For a child spawned without stderr.
     ///
-    /// The run ends when the leader exits, not when stdout does, unlike
-    /// [`Self::finish`]: startup files may leave a program running that holds
-    /// the pipe, and it is the user's, so it is neither waited for nor killed.
+    /// The leader's exit ends the run even if the caller holds the pipe
+    /// open to bridge startup. A successful run leaves background jobs alone.
+    /// Supply a nonblocking pipe with no userspace buffering so the final
+    /// drain sees all unread bytes, even before the next readiness event.
     /// What the leader printed is in the pipe by then and is read before this
     /// returns. While the leader is still running, a timeout, too much output
     /// and a read error do end the whole group.
@@ -273,10 +291,13 @@ impl GroupChild {
     /// Callable once, instead of [`Self::finish`]. An `Err` means the same as
     /// there, except when reading what an exited leader left in the pipe
     /// fails: the leader is reaped then and nothing was signalled.
-    pub async fn finish_after_marker(&mut self, limits: MarkedLimits) -> io::Result<MarkedEnd> {
+    pub async fn finish_after_marker(
+        &mut self,
+        mut stdout: impl AsFd + AsyncRead + Unpin,
+        limits: MarkedLimits,
+    ) -> io::Result<MarkedEnd> {
         assert!(self.stdout_open, "a GroupChild was finished twice");
         self.stdout_open = false;
-        let mut stdout = self.child.stdout.take().expect("stdout is piped at spawn");
         let mut deadline = Instant::now() + limits.startup;
         let mut output: Option<Vec<u8>> = None;
         let mut at_end = false;
@@ -692,7 +713,8 @@ fn keep_after_marker(output: &mut Option<Vec<u8>>, bytes: &[u8]) -> bool {
 /// printing could make "until the pipe is empty" endless. A Tokio read would
 /// not do: it can report "nothing yet" for bytes its reactor has not been told
 /// about.
-fn read_waiting(stdout: &ChildStdout) -> io::Result<Vec<u8>> {
+fn read_waiting(stdout: &impl AsFd) -> io::Result<Vec<u8>> {
+    let stdout = stdout.as_fd();
     let mut waiting: libc::c_int = 0;
     // SAFETY: FIONREAD writes one `int` through the pointer, which outlives
     // the call, and `stdout` keeps the descriptor open.
@@ -700,7 +722,7 @@ fn read_waiting(stdout: &ChildStdout) -> io::Result<Vec<u8>> {
         return Err(io::Error::last_os_error());
     }
     let mut bytes = Vec::new();
-    std::fs::File::from(stdout.as_fd().try_clone_to_owned()?)
+    std::fs::File::from(stdout.try_clone_to_owned()?)
         .take(u64::try_from(waiting).unwrap_or(0))
         .read_to_end(&mut bytes)?;
     Ok(bytes)
@@ -959,7 +981,8 @@ mod tests {
                 },
             )
             .unwrap();
-            let ended = child.finish_after_marker(limits).await.unwrap();
+            let stdout = child.child.stdout.take().unwrap();
+            let ended = child.finish_after_marker(stdout, limits).await.unwrap();
             // The sleeper outlives a run that ended by an exit; end it here.
             child.kill_group();
             match (ended, expected) {

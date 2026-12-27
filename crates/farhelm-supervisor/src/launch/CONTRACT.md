@@ -62,8 +62,9 @@ the environment a launch hands the agent, and checkout preparation in the sessio
 - R-TP897: The shim runs that Bash vector in the session's environment, container sessions use the same path, and
   unwrapped agent launches and legacy snapshots keep direct exec.
 - R-XQKAZ: For an unwrapped Grok Build agent launch, require a bounded version check on the target host before exec and,
-  on Restart, also before stopping anything. Refuse unless the version starts with `2.`. Never probe an authored command
-  or wrapper. The two checks can see different environments (detail).
+  on Restart, also before stopping anything, isolating Restart's version output from login-shell startup and background
+  output. Refuse unless the version starts with `2.`. Never probe an authored command or wrapper. The two checks can see
+  different environments (detail).
 
 **Working directory and terminal tabs**
 
@@ -246,14 +247,17 @@ enforced_by: review
 The check applies to the selected agent type (R-1HHAJ). A wrapper or a command declaring that type is the user's
 responsibility. Running either just to find the version could start the user's program.
 
-Restart runs login startup twice. It checks through a login shell with pipes before stopping the old agent. There, shell
-startup has its own time limit and its output does not count; the version check's limits start once startup is over.
-Startup files can set a different `PATH` in a terminal, and the installed executable can change between checks. So the
-launch shim checks the program it would exec with the actual launch `PATH` in the session's terminal. A failure there is
-a launch error (R-HWJTJ), even if the earlier check passed and Restart already stopped the old agent.
+Restart runs login startup twice. It checks through a login shell before stopping the old agent, capturing the version
+check's output on its own isolated channel once startup finishes so neither shell startup nor background jobs it starts
+can mix output into it. There, shell startup has its own time limit and its output does not count; the version check's
+limits start once startup is over. Startup files can set a different `PATH` in a terminal, and the installed executable
+can change between checks. So the launch shim checks the program it would exec with the actual launch `PATH` in the
+session's terminal. A failure there is a launch error (R-HWJTJ), even if the earlier check passed and Restart already
+stopped the old agent.
 
 enforced_by: test:crates/farhelm-supervisor/src/launch.rs::grok_version_checks_only_unwrapped_structured_launches,
 test:crates/farhelm-supervisor/src/launch.rs::grok_version_preflight_separates_shell_startup_from_the_program,
+test:crates/farhelm-supervisor/src/launch.rs::grok_version_setup_failure_names_the_directory,
 test:crates/farhelm-supervisor/src/launch.rs::grok_restart_refusals_name_what_was_slow,
 test:crates/farhelm-supervisor/src/bounded_command.rs::a_marked_run_keeps_what_follows_the_marker,
 test:crates/farhelm-supervisor/src/launch.rs::grok_version_gates_exec_in_the_launch_directory,
