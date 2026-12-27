@@ -8,9 +8,15 @@
 //! They are few and spread out on purpose: about a minute in all, so a real outage still fails the command, and a
 //! struggling server is not hammered. Only failures that look temporary are retried ([`is_transient`]); a bad token or
 //! a missing repo fails at once, because waiting cannot fix it.
+//!
+//! An overload can last longer than that minute: on 2026-12-27 three executors stopped on one that was over a few
+//! minutes later. So the commands agents run get one more try after a longer wait ([`with_second_try`]). The wait is
+//! random over a wide range, because agents that failed together would otherwise come back together and cause the next
+//! overload.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::Failure;
 use super::remote::Attempt;
 
 /// The waits before the second and later attempts, before jitter. Their number is the number of retries.
@@ -91,6 +97,53 @@ pub fn with_jitter(base: Duration) -> Duration {
     Duration::from_millis(base.saturating_add(nanos % (base / 2 + 1)))
 }
 
+/// The shortest and longest wait before a command's second try.
+const SECOND_TRY_WAIT: (Duration, Duration) = (Duration::from_secs(300), Duration::from_secs(900));
+
+/// Runs `command`, and once more after `SECOND_TRY_WAIT` if it failed in a way that may pass. `pause` does the waiting.
+///
+/// `command` must hold no lock when it returns, or the wait would block everyone else, and must be safe to repeat. The
+/// first failure and the wait are announced on stderr, so an agent watching the command knows to leave it running.
+pub fn with_second_try(
+    command: impl Fn() -> Result<(), Failure>,
+    pause: impl FnOnce(Duration),
+) -> Result<(), Failure> {
+    let first = match command() {
+        Err(failure) if failure.temporary => failure,
+        other => return other,
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let wait = second_try_wait(nanos);
+    // Without its advice, which is for the end: running the command again is what happens next anyway.
+    let story: Vec<&str> = first
+        .message
+        .lines()
+        .filter(|line| !line.starts_with("  what to do: "))
+        .collect();
+    eprintln!(
+        "records: {}\nrecords: the tool waits {} s and tries once more; leave it running",
+        story.join("\n"),
+        wait.as_secs()
+    );
+    pause(wait);
+    command().map_err(|mut failure| {
+        failure.message.push_str(&format!(
+            "\n  note: this was the second try, {} s after the first one failed",
+            wait.as_secs()
+        ));
+        failure
+    })
+}
+
+/// A wait within `SECOND_TRY_WAIT`, spread evenly by the clock's sub-second part.
+fn second_try_wait(nanos: u32) -> Duration {
+    let (shortest, longest) = SECOND_TRY_WAIT;
+    let range = (longest - shortest).as_secs() + 1;
+    shortest + Duration::from_secs(u64::from(nanos) % range)
+}
+
 /// Whether an HTTP status says "try again later" rather than "this request is wrong": every 5xx, and 429.
 pub fn is_transient_status(status: u16) -> bool {
     status == 429 || (500..600).contains(&status)
@@ -123,6 +176,14 @@ pub fn is_transient(stderr: &str) -> bool {
         "Send failure",
         "Empty reply from server",
         "was not closed cleanly",
+        "Operation timed out",
+        "Resolving timed out",
+        "bytes remaining to read",
+        "gnutls_handshake() failed",
+        "GnuTLS recv error",
+        "SSL_connect",
+        "SSL_read",
+        "SSL connection timeout",
         "unexpected disconnect while reading sideband packet",
         "early EOF",
         "the remote end hung up unexpectedly",
@@ -142,6 +203,62 @@ pub fn http_status(stderr: &str) -> Option<u16> {
 mod tests {
     use super::*;
 
+    /// A temporary failure gets exactly one more try after a wait. A lasting one is reported at once, since waiting
+    /// would only delay the maintainer hearing of it, and success never waits.
+    #[test]
+    fn only_a_temporary_failure_gets_a_second_try() {
+        let run = |outcomes: &[Option<bool>]| {
+            let (tries, waits) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let result = with_second_try(
+                || {
+                    let outcome = outcomes[tries.get()];
+                    tries.set(tries.get() + 1);
+                    match outcome {
+                        None => Ok(()),
+                        Some(temporary) => Err(Failure::failed("busy").temporary(temporary)),
+                    }
+                },
+                |wait| {
+                    assert!((300..=900).contains(&wait.as_secs()), "{wait:?}");
+                    waits.set(waits.get() + 1);
+                },
+            );
+            (result.map_err(|f| f.message), tries.get(), waits.get())
+        };
+        assert_eq!(run(&[None]), (Ok(()), 1, 0));
+        assert_eq!(run(&[Some(true), None]), (Ok(()), 2, 1));
+        assert_eq!(run(&[Some(false)]), (Err("busy".to_string()), 1, 0));
+        let (result, tries, waits) = run(&[Some(true), Some(true)]);
+        assert_eq!((tries, waits), (2, 1));
+        assert!(result.unwrap_err().contains("this was the second try"));
+    }
+
+    /// The wait really comes from the clock: over a few tries it is not always the same.
+    #[test]
+    fn each_command_draws_its_own_wait() {
+        let waits = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        for _ in 0..50 {
+            let _ = with_second_try(
+                || Err(Failure::failed("busy").temporary(true)),
+                |wait| {
+                    waits.borrow_mut().insert(wait);
+                },
+            );
+        }
+        assert!(waits.borrow().len() > 5, "{waits:?}");
+    }
+
+    /// The waits cover the whole range and spread out: agents that failed together must not return together.
+    #[test]
+    fn second_tries_are_spread_over_the_range() {
+        let waits: std::collections::BTreeSet<u64> = (0..5000u32)
+            .map(|i| second_try_wait(i * 199_999).as_secs())
+            .collect();
+        assert_eq!(waits.first(), Some(&300));
+        assert_eq!(waits.last(), Some(&900));
+        assert!(waits.len() > 500, "{}", waits.len());
+    }
+
     /// The failures seen from Artifacts, and git's other ways of saying the connection broke, are retried. The first
     /// text is the one that stopped a landing round on 2026-12-22.
     #[test]
@@ -153,6 +270,8 @@ mod tests {
             "fatal: unable to access 'https://h/r.git/': Could not resolve host: h",
             "fatal: unable to access 'https://h/r.git/': Failed to connect to h port 443 after 9 ms: Couldn't connect to server",
             "error: RPC failed; curl 56 Recv failure: Connection reset by peer\nfatal: expected flush after ref listing",
+            "fatal: unable to access 'https://h/r.git/': gnutls_handshake() failed: The TLS connection was non-properly terminated.",
+            "error: RPC failed; curl 18 transfer closed with 4966 bytes remaining to read",
             "fatal: the remote end hung up unexpectedly",
         ] {
             assert!(is_transient(stderr), "{stderr}");

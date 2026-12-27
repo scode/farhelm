@@ -477,7 +477,9 @@ impl<'g> SlotClone<'g> {
             if attempt > 0 {
                 std::thread::sleep(backoff(attempt));
             }
-            let base = self.fetch_forward()?;
+            let base = self
+                .fetch_forward()
+                .map_err(|failure| after_lost_answer(failure, &unconfirmed))?;
             let current = match &base {
                 Some(base) => {
                     if self.landed(&unconfirmed, base)?.is_some() {
@@ -508,7 +510,9 @@ impl<'g> SlotClone<'g> {
         }
         // The last try may be the one whose answer was lost.
         if !unconfirmed.is_empty()
-            && let Some(base) = self.fetch_forward()?
+            && let Some(base) = self
+                .fetch_forward()
+                .map_err(|failure| after_lost_answer(failure, &unconfirmed))?
             && self.landed(&unconfirmed, &base)?.is_some()
         {
             return Ok(true);
@@ -741,16 +745,8 @@ impl<'g> SlotClone<'g> {
             if !std::mem::take(&mut waited) {
                 std::thread::sleep(backoff(attempt));
             }
-            self.sync(directories).map_err(|failure| {
-                if unconfirmed.is_empty() {
-                    failure
-                } else {
-                    failure.context(
-                        "the push was sent but its answer was lost, so it may have arrived (pushing again finds out), \
-                         and then",
-                    )
-                }
-            })?;
+            self.sync(directories)
+                .map_err(|failure| after_lost_answer(failure, &unconfirmed))?;
             // After every sync, since a sync is what can bring a remote link (as a plain file) into the tree.
             for directory in directories {
                 self.check_record_dir(directory)?;
@@ -824,7 +820,8 @@ impl<'g> SlotClone<'g> {
         }
         // The last try may be the one whose answer was lost.
         if !unconfirmed.is_empty() {
-            self.sync(directories)?;
+            self.sync(directories)
+                .map_err(|failure| after_lost_answer(failure, &unconfirmed))?;
             if let Some(base) = self.resolve(MAIN)?
                 && let Some(sent) = self.landed(&unconfirmed, &base)?
             {
@@ -935,7 +932,7 @@ impl<'g> SlotClone<'g> {
             self.git.token_expires(),
         );
         // A clear refusal at the end does not settle what became of an earlier attempt.
-        if retries.attempts().iter().any(Attempt::is_transient) {
+        if retries.attempts().iter().any(Attempt::may_pass) {
             failure.message.push_str(LOST_ANSWER);
         }
         failure
@@ -1246,6 +1243,17 @@ enum Sent {
 const LOST_ANSWER: &str =
     "\n  note: a push without an answer may still have arrived; pushing again finds out first";
 
+/// `failure`, saying first that a push may have arrived when one in `unconfirmed` was sent before it. Without that, a
+/// change that landed would read as a plain failure to fetch.
+fn after_lost_answer(failure: Failure, unconfirmed: &[String]) -> Failure {
+    if unconfirmed.is_empty() {
+        return failure;
+    }
+    failure.context(
+        "the push was sent but its answer was lost, so it may have arrived (the same command again finds out), and then",
+    )
+}
+
 /// The failure after `MAX_PUSH_ATTEMPTS` tries, with the attempts that failed outright among them.
 fn gave_up(doing: &str, last_rejection: &str, retries: &Retries) -> Failure {
     let mut message = format!(
@@ -1256,7 +1264,7 @@ fn gave_up(doing: &str, last_rejection: &str, retries: &Retries) -> Failure {
         message.push_str(&remote::history(retries.attempts()));
         message.push_str(LOST_ANSWER);
     }
-    Failure::failed(message)
+    Failure::failed(message).temporary(true)
 }
 
 /// Creates an empty clone for `slot` atomically: it is set up under a temporary name and renamed into place, so a
@@ -1522,6 +1530,18 @@ fn backoff(attempt: usize) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Losing every race means a busy remote, so the command gets its second try later.
+    #[test]
+    fn losing_every_race_is_temporary() {
+        let failure = gave_up("the push", "stale", &Retries::new());
+        assert!(failure.temporary);
+        assert!(
+            !failure.message.contains("may still have arrived"),
+            "every push was clearly rejected: {}",
+            failure.message
+        );
+    }
 
     /// Waiting for another slot's fetch is bounded: a holder that never lets go costs the patience once, and later
     /// waits of the same fetch end at once instead of paying again.

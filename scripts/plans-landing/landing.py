@@ -59,6 +59,7 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 import time
 
 SCRIPT_CHECKOUT = pathlib.Path(__file__).resolve().parents[2]
@@ -290,9 +291,24 @@ class Ctx:
     def _records(self, *args: str) -> subprocess.CompletedProcess:
         cmd = [*self.records, *args]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, cwd=self.checkout)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.checkout)
         except FileNotFoundError as err:
             raise Refusal(f"records {args[0]} failed: {cmd[0]} not found") from err
+        # Stderr is passed on as it comes as well as kept: the tool announces a wait of up to 15 minutes there, and names
+        # local edits it set aside, which the monitor has to see even when the command then succeeds.
+        said: list[str] = []
+
+        def pass_on() -> None:
+            for line in proc.stderr:
+                said.append(line)
+                print(line, end="", file=sys.stderr, flush=True)
+
+        reader = threading.Thread(target=pass_on)
+        reader.start()
+        with proc:
+            out = proc.stdout.read()
+            reader.join()
+        r = subprocess.CompletedProcess(cmd, proc.returncode, out, "".join(said))
         if r.returncode != 0:
             # The whole of stderr: a records error starts with what failed and lists every attempt with the request ids
             # Cloudflare needs, and the tool already bounds what it quotes.

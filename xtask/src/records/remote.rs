@@ -188,6 +188,18 @@ impl Attempt {
         }
     }
 
+    /// Whether the same exchange may work some minutes later: a transient failure, or a transfer that git gave up on
+    /// after it stood still for five minutes. The latter is not retried at once (`retry::is_transient`).
+    ///
+    /// Also what makes a failed push unclear: in all of these the server may have taken it.
+    pub fn may_pass(&self) -> bool {
+        self.is_transient() || self.stalled()
+    }
+
+    fn stalled(&self) -> bool {
+        self.stderr.contains("Operation too slow")
+    }
+
     /// The failure in a few words: the server's answer, or the first line of git's. For a refused push that is the line
     /// about the ref (`! ...`), which has the reason.
     fn summary(&self) -> String {
@@ -246,7 +258,7 @@ pub fn failure(doing: &str, attempts: &[Attempt], token_expires: Option<u64>) ->
         "\n  git said: {}",
         last.stderr.trim().replace('\n', "\n    ")
     );
-    Failure::failed(text)
+    Failure::failed(text).temporary(last.may_pass())
 }
 
 /// One line per attempt, under a heading, each starting on a new line.
@@ -336,7 +348,7 @@ fn advice(attempts: &[Attempt], last: &Attempt, token_expires: Option<u64>) -> S
             .to_string(),
             format!("run the same command again in about 10 minutes; if it still fails, tell the maintainer{ids}"),
         ),
-        None if last.stderr.contains("Operation too slow") => (
+        None if last.stalled() => (
             "the transfer stalled for five minutes".to_string(),
             "run the same command again".to_string(),
         ),
@@ -531,6 +543,8 @@ mod tests {
         assert!(text.contains("even listing the branches failed"), "{text}");
         assert!(!text.contains("what works"), "{text}");
         let refused = [attempt(Step::List, 401, 0)];
+        assert!(!failure("x", &refused, None).temporary);
+        assert!(failure("x", &quick, None).temporary);
         assert!(say(&refused, None).contains("refused the repo token"));
         assert!(say(&refused, Some(1)).contains("the repo token expired"));
         let offline = [Attempt {

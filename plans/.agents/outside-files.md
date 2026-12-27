@@ -30,7 +30,15 @@ write. A checkout that is not a slot cannot run an executor or the monitor: stop
   edit, or permission), or `cargo` fails to build `xtask`, do not take the step it came before. Notify
   (`plans/AGENTS.md`, "Notifications": one line naming the slug, or the monitor), keep any claim where it is, and stop
   the flow. This holds even when the error's `what to do` line says to run the command again later: the tool has already
-  retried, and that line is for the maintainer and for resuming. A failed push leaves the clone as it was, so once the cause is fixed the flow carries on from the same step.
+  done that, and the line is for the maintainer and for resuming. A failed push leaves the clone as it was, so once the
+  cause is fixed the flow carries on from the same step.
+- `path`, `push` and plain `settings` normally take seconds, but can take over half an hour while the records repository
+  is failing: after a temporary failure the tool waits 5 to 15 minutes by itself and tries once more, and says so on
+  stderr. That is not a failure yet: do not notify, and do not start a second one. Start these commands the normal way.
+  When one announces the wait, keep that same process and check on it at the longest interval the harness allows. If a
+  command timeout or anything else kills it, run it again once; if that one is killed too, treat it as exit 1.
+- After a call that waited, repeat any check you made before it, above all that the claim is still yours
+  (`queue status`, your claim id), before the step the check was for. Someone may have released the claim meanwhile.
 - When `path` or `push` prints `records: set aside local edits to <path> ...`, another slot changed a file this slot had
   unpushed edits to (normally leftovers from a claim this slot no longer holds). Record the line in the executor log;
   the saved copy is where the line says, for the maintainer.

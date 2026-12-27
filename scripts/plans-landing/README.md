@@ -40,6 +40,10 @@ before each GitHub-changing step they take, and a push that fails stops the comm
 only write locally. A GitHub change the monitor makes by hand (`queue block`, `queue answer`, `queue stop-landing`) and
 a notification it sends need their own push first (`plans/.agents/landing.md`).
 
+While the records repository is failing, any of these commands can take over half an hour: the records tool waits and
+tries once more by itself (`.agents/agent-records.md`, "The records tool (unattended flows only)"). What it says on
+stderr is passed on as it comes. Leave the command running.
+
 A failed records push, inside `land` or any other command, leaves any landing claim held and is handled per
 `plans/.agents/landing.md`, "Pushing the monitor's records": notify, leave the claim where it is, and stop. It is not a
 reason to block the plan or run `queue stop-landing`; both are GitHub changes, which a failed push rules out.

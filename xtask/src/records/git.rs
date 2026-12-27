@@ -329,7 +329,7 @@ impl GitCall {
     /// caller to retry or report. An error means that git could not be run at all.
     pub fn attempt(&mut self, step: Step) -> Result<(GitOutput, Option<Attempt>), Failure> {
         let (started, clock) = (SystemTime::now(), Instant::now());
-        let output = self.spawn_and_wait()?;
+        let mut output = self.spawn_and_wait()?;
         let took = clock.elapsed();
         let hide = |text: &str| redact(text, &self.remote, self.token.as_deref());
         let failed = (!output.status.success()).then(|| Attempt {
@@ -339,6 +339,10 @@ impl GitCall {
             http: output.http.clone().map(|http| http.redacted(hide)),
             stderr: hide(&String::from_utf8_lossy(&output.stderr)),
         });
+        // A push's report on stdout quotes the server too, and callers put it in messages.
+        if failed.is_some() {
+            output.stdout = hide(&String::from_utf8_lossy(&output.stdout)).into_bytes();
+        }
         Ok((output, failed))
     }
 
