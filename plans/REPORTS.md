@@ -138,3 +138,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`preserve-final-screen`](reports/preserve-final-screen.report.md) landed 2026-12-27 in #6953: Keep the last screen after an agent crashes.
 - [`chat-reconnect-and-reload-warnings`](reports/chat-reconnect-and-reload-warnings.report.md) landed 2026-12-27 in #6958, #6959, #6960: Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state.
 - [`shell-tab-numbers-guard-and-wording`](reports/shell-tab-numbers-guard-and-wording.report.md) landed 2026-12-27 in #6952, #6957, #6962: Stable shell tab numbers, post-exit close prompt, and tab-close/recovery-card/tooltip wording.
+- [`confirm-retry-replace`](reports/confirm-retry-replace.report.md) landed 2026-12-27 in #6964: Ask again when retrying would replace a session.

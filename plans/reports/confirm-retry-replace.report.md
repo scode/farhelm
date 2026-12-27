@@ -40,3 +40,16 @@ runtime code or drawing changed.
 
 Opus High found no required fixes. Added the suggested link from the Restart rule to the file-restoration test. No
 in-app wording changed, so the wording review did not apply. Spec review deferred to landing (#6855).
+
+### Landing
+
+This was the only plan in the round. Main gained changes to the instructions for reviewing previously merged work and
+updates to the plan queue. Neither affects Restart or Replace. The independent cross-plan review and both parts of the
+deferred spec review found no required fixes. The Session list and Stop, Restart and Resume guides still describe older
+behavior. An open shell tab alone requires confirmation instead of excluding the session. The guides predate this change
+and are maintained separately, so this is for the next docs refresh.
+
+`python3 -B scripts/spec-for check` passed with 384 warnings and no errors. `python3 scripts/check-agents-md.py` and
+`git diff --check` passed. I reused the 61 tests from run `2947f94b-3a3f-4fe3-ba30-cfc4032a4191` at `2e064e75`. The
+executor verified the Rust files through delivery and the rebase left the patch unchanged. No runtime code changed, so I
+skipped further runtime tests.
