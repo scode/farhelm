@@ -3786,6 +3786,14 @@ fn relaunched_entry_with(
     let previous = entry.direct.as_ref().map(|runtime| runtime.reading());
     let previous_gone_conversation =
         super::status::gone_conversation(entry, previous.as_ref()).map(str::to_owned);
+    // An inconclusive sweep can leave no runtime to own the only
+    // remaining copy. A further failed attempt can republish that
+    // same runtime-less session, even when its own undo succeeds.
+    let previous_prompts = if direct.is_none() {
+        entry.previous_prompts()
+    } else {
+        None
+    };
     Arc::new(SessionEntry {
         info,
         terminal,
@@ -3794,6 +3802,7 @@ fn relaunched_entry_with(
             failed_before_host,
             leftover_child: None,
             previous_gone_conversation,
+            previous_prompts,
             later_launch_unread: false,
             launch_boot_ended,
             launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -4797,6 +4806,15 @@ pub(crate) struct SessionEntry {
 }
 
 impl SessionEntry {
+    /// Restart may still find the host alive. Keep the prompts it
+    /// might have missed as well as the copy for a dead host.
+    fn previous_prompts(&self) -> Option<Arc<crate::direct_agent::runtime::Recovery>> {
+        let Some(old) = &self.direct else {
+            return self.run.previous_prompts.clone();
+        };
+        old.known_run().recovery.prompts_only().map(Arc::new)
+    }
+
     /// The exit code the session's agent left, as its host's processed exit
     /// record holds it: the terminal host's, or for a directly integrated
     /// agent the exit its runtime recorded (R-JDZK3, R-N0Z5E). `None` while
@@ -4903,6 +4921,9 @@ pub(crate) struct RunCells {
     /// until the current run has its own. It can explain or refuse a
     /// Restart, never supply a resume target or a capture. Reload loses it.
     pub(crate) previous_gone_conversation: Option<String>,
+    /// Prompt-only Restart fallback (R-KTME5) while no runtime owns
+    /// the session. Never use this as a source of transcript or input.
+    pub(crate) previous_prompts: Option<Arc<crate::direct_agent::runtime::Recovery>>,
     /// The entry stands for a launch later than its row's, whose host may run
     /// and could not be read (`host_handover`'s "Launches later than the
     /// row's"). What the row records is about the earlier launch, so the
@@ -8170,6 +8191,7 @@ impl Supervisor {
                     run: RunCells {
                         leftover_child: None,
                         previous_gone_conversation: None,
+                        previous_prompts: None,
                         later_launch_unread,
                         failed_before_host,
                         launch_boot_ended,
@@ -11723,6 +11745,7 @@ impl Supervisor {
                     failed_before_host: false,
                     leftover_child,
                     previous_gone_conversation: None,
+                    previous_prompts: None,
                     later_launch_unread: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -13208,6 +13231,7 @@ impl Supervisor {
                     failed_before_host: false,
                     leftover_child: None,
                     previous_gone_conversation: None,
+                    previous_prompts: None,
                     later_launch_unread: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -17349,6 +17373,7 @@ impl Supervisor {
                     failed_before_host: row.failed_before_host,
                     leftover_child,
                     previous_gone_conversation: None,
+                    previous_prompts: None,
                     later_launch_unread: false,
                     launch_boot_ended: row.launch_boot_ended,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -22383,6 +22408,7 @@ pub(crate) mod tests {
                 failed_before_host: false,
                 leftover_child: None,
                 previous_gone_conversation: None,
+                previous_prompts: None,
                 later_launch_unread: false,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),

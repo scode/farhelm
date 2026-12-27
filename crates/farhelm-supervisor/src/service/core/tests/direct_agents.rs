@@ -2281,6 +2281,26 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
 
     assert_eq!(carry(None, false).expect("no runtime"), Vec::new());
 
+    // Splitting off the warnings of a failed start can expose the
+    // previous divider. There's nothing to divide a second time.
+    let mut failed = run(None);
+    failed.transcript = separated.clone();
+    failed.warnings.push(DirectAgentOutput::Notice {
+        kind: NoticeKind::Warning,
+        text: "before the failure".into(),
+    });
+    assert_eq!(
+        restart_carry(
+            Some(failed.clone()),
+            false,
+            "c-1",
+            recordable,
+            RunSource::Live
+        )
+        .unwrap(),
+        failed
+    );
+
     let moved = carry(Some(run(Some("s2"))), false).expect_err("moved");
     assert_eq!(moved.kind, ErrorKind::Conflict);
     assert!(
@@ -11975,6 +11995,269 @@ fn undelivered(transcript: &[DirectAgentOutput]) -> Vec<&str> {
             _ => None,
         })
         .collect()
+}
+
+/// Leave only the supervisor's copy of a waiting prompt. The old host
+/// can't supply the queue from a checkpoint after a failed Restart.
+#[cfg(target_os = "linux")]
+async fn lost_waiting_prompt(
+    state: &StateDir,
+    programs: RestartPrograms,
+    faults: FaultHooks,
+) -> StoredDirect {
+    use crate::direct_agent::runtime::Link;
+
+    let stored = stored_direct_session_shaped(
+        state,
+        SH_AGENT,
+        launch(Some("ask me")),
+        Some("s1"),
+        faults,
+        true,
+        Some(programs),
+        || {},
+    )
+    .await;
+    let StoredDirect { sup, id, .. } = &stored;
+    write_agent_launch_record(state, id, 1, &stored.socket);
+    let runtime = published_runtime(sup, id).await;
+    until(&runtime, "the agent's question", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Waiting
+    })
+    .await;
+    runtime
+        .input(DirectAgentInput::SendPrompt {
+            text: "still waiting".into(),
+            attachments: vec![],
+            recordings: vec![],
+            prompt_id: "held".into(),
+        })
+        .expect("a prompt held by the permission request");
+    assert_eq!(queued_texts(&runtime), ["still waiting"]);
+
+    let pid = |pid: u32| libc::pid_t::try_from(pid).expect("a pid");
+    kill_until_gone(
+        pid(runtime.adopted_process().expect("an adopted host").pid),
+        pid(runtime
+            .known_run()
+            .pinned_child
+            .expect("a pinned agent")
+            .pid),
+    )
+    .await;
+    until(&runtime, "the host to read as gone", |status| {
+        status.link == Link::Gone
+    })
+    .await;
+    let (_, lost) = runtime.carried_run().prompts.unwrap();
+    assert!(
+        lost.0.iter().any(|prompt| {
+            prompt.prompt_id == "held" && prompt.text.as_deref() == Some("still waiting")
+        }),
+        "{lost:?}"
+    );
+    stored
+}
+
+/// The new viewer needs both the warning and the prompt under Up.
+/// The host's disappearance still rules out carrying its transcript.
+#[cfg(target_os = "linux")]
+async fn assert_waiting_prompt_restored(stored: &StoredDirect) {
+    let StoredDirect { sup, id, .. } = stored;
+    sup.restart_session(id, true, None, None).await.unwrap();
+    let restarted = published_runtime(sup, id).await;
+    let transcript = shown_after_restart(sup, id).await;
+    assert!(!transcript.contains(&separator()), "{transcript:?}");
+    let named = undelivered(&transcript);
+    assert_eq!(named.len(), 1, "{transcript:?}");
+    assert!(named[0].contains("still waiting"), "{named:?}");
+    let (_, list) = restarted.carried_run().prompts.unwrap();
+    let held: Vec<_> = list
+        .0
+        .iter()
+        .filter(|entry| entry.prompt_id == "held")
+        .collect();
+    assert_eq!(held.len(), 1, "{list:?}");
+    assert_eq!(held[0].text.as_deref(), Some("still waiting"));
+}
+
+/// Two failed starts whose sweeps can't be confirmed leave neither
+/// the original host nor a runtime to read. The next Restart must
+/// still name the waiting prompt once.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn failed_restarts_keep_waiting_prompts_after_the_host_is_gone() {
+    let state = StateDir::new();
+    let broken = state.path().join("hosts-broken");
+    let stored = lost_waiting_prompt(
+        &state,
+        breakable_programs(&state, &broken),
+        FaultHooks {
+            failed_direct_restart_sweep_fault: Some(Arc::new(|| {
+                Err("injected sweep failure".to_owned())
+            })),
+            ..FaultHooks::default()
+        },
+    )
+    .await;
+    let StoredDirect { sup, id, .. } = &stored;
+
+    std::fs::write(&broken, "").unwrap();
+    for generation in [2, 3] {
+        let error = sup.restart_session(id, true, None, None).await.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("injected sweep failure"),
+            "{error:#}"
+        );
+        assert_eq!(
+            sup.store.session(id).await.unwrap().unwrap().generation,
+            generation
+        );
+        assert_unadopted(sup, id).await;
+    }
+
+    std::fs::remove_file(&broken).unwrap();
+    assert_waiting_prompt_restored(&stored).await;
+}
+
+/// The surviving host supplies the transcript, but its checkpoint can
+/// predate the last send. Two failed Restarts leave no runtime to ask
+/// for that prompt. The next Restart must add it to the host's record
+/// and name it once below the separator (R-BQ832).
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_restarts_keep_waiting_prompts_the_surviving_host_never_saved() {
+    use crate::direct_agent::runtime::tests::agent_host_info;
+
+    let state = StateDir::new();
+    let broken = state.path().join("hosts-broken");
+    // Park the original agent's task between accepting the prompt and
+    // writing its checkpoint. A current-thread executor runs no tasks
+    // outside block_on. The host itself is a separate process and can
+    // still answer every Restart.
+    let original = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (stored, runtime) = original.block_on(async {
+        let stored = stored_direct_session_shaped(
+            &state,
+            SH_AGENT,
+            launch(Some("ask me")),
+            Some("s1"),
+            FaultHooks {
+                failed_direct_restart_sweep_fault: Some(Arc::new(|| {
+                    Err("injected sweep failure".to_owned())
+                })),
+                ..FaultHooks::default()
+            },
+            true,
+            Some(breakable_programs(&state, &broken)),
+            || {},
+        )
+        .await;
+        write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+        let runtime = published_runtime(&stored.sup, &stored.id).await;
+        until(&runtime, "the agent's question", |status| {
+            status.session_status() == SessionStatus::Waiting
+        })
+        .await;
+        (stored, runtime)
+    });
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let StoredDirect { sup, id, .. } = &stored;
+        runtime
+            .input(DirectAgentInput::SendPrompt {
+                text: "only in memory".into(),
+                attachments: vec![],
+                recordings: vec![],
+                prompt_id: "unsaved".into(),
+            })
+            .unwrap();
+        assert_eq!(queued_texts(&runtime), ["only in memory"]);
+        let (_, _, _, prompts) = runtime.attach().unwrap();
+        assert!(
+            matches!(&prompts[..], [DirectAgentOutput::Prompts { record, .. }]
+            if record.iter().any(|p| p.prompt_id == "unsaved" && !p.saved))
+        );
+
+        std::fs::write(&broken, "").unwrap();
+        for _ in 0..2 {
+            let error = sup.restart_session(id, true, None, None).await.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("injected sweep failure"),
+                "{error:#}"
+            );
+            assert!(runtime.is_closed());
+            assert_unadopted(sup, id).await;
+            agent_host_info(&stored.socket).await;
+        }
+        std::fs::remove_file(&broken).unwrap();
+        sup.restart_session(id, true, None, None).await.unwrap();
+        let restarted = published_runtime(sup, id).await;
+        let transcript = shown_after_restart(sup, id).await;
+        let above = above_the_separator(&transcript);
+        assert_eq!(prompts_in(above), 1, "{transcript:?}");
+        let named = undelivered(&transcript[above.len()..]);
+        assert_eq!(named.len(), 1, "{transcript:?}");
+        assert!(named[0].contains("only in memory"), "{named:?}");
+        let (_, list) = restarted.carried_run().prompts.unwrap();
+        assert!(
+            list.0
+                .iter()
+                .any(|p| p.prompt_id == "unsaved" && p.text.as_deref() == Some("only in memory")),
+            "{list:?}"
+        );
+    });
+}
+
+/// A replacement host can stop answering before any runtime reads it.
+/// A second Restart refuses while that process is unreachable. When it
+/// dies, the next Restart still owes the user the original waiting prompt.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn failed_restarts_keep_waiting_prompts_when_the_replacement_stops_answering() {
+    use super::failed_creates::{HelperMode, helper_ready, host_program, lost_helper};
+    use crate::direct_agent::runtime::Link;
+
+    let state = StateDir::new();
+    let mut programs = RestartPrograms::running(&state, &resuming_agent());
+    programs.host = host_program(&state);
+    let stored = lost_waiting_prompt(&state, programs, FaultHooks::default()).await;
+    let StoredDirect { sup, id, .. } = &stored;
+    let broken = state.path().join("lose-host-starts");
+    std::fs::write(&broken, "").unwrap();
+    let (failed, mut helper) = tokio::join!(
+        sup.restart_session(id, true, None, None),
+        lost_helper(&state, sup, HelperMode::Check(ChildCheck::Freeze))
+    );
+    helper_ready(&mut helper, b"pin\n").await;
+    let error = format!("{:#}", failed.expect_err("the first stage died"));
+    assert!(
+        error.contains("may still be starting or running"),
+        "{error}"
+    );
+    let replacement = published_runtime(sup, id).await;
+    assert_ne!(replacement.socket(), stored.socket);
+    assert!(helper.try_wait().unwrap().is_none());
+    let refused = sup.restart_session(id, true, None, None).await.unwrap_err();
+    let reason = refused.downcast_ref::<RequestError>().unwrap();
+    assert_eq!(reason.kind, ErrorKind::Conflict);
+    assert!(
+        reason.message.contains("agent process cannot be checked"),
+        "{refused:#}"
+    );
+    assert_eq!(published_runtime(sup, id).await, replacement);
+    helper.kill().await.unwrap();
+    until(&replacement, "the replacement to read as gone", |status| {
+        status.link == Link::Gone
+    })
+    .await;
+    assert!(!replacement.followed_a_run());
+
+    std::fs::remove_file(&broken).unwrap();
+    assert_waiting_prompt_restored(&stored).await;
 }
 
 /// Why: a Restart that failed, and whose cleanup could not be confirmed, left

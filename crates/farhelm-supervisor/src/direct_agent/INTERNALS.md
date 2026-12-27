@@ -280,11 +280,11 @@ name it and what is wrong with it instead; one that cannot be checked at all is 
 Restart that names no conversation is refused when the runtime's conversation is not the one it would resume, since the
 transcript it carries is the runtime's: one conversation would be resumed under another's transcript, and after a clear
 (R-BWGME) the one resumed would be the one the user left. The refusal is decided when Restart reads the conversation and
-the transcript together to choose what to carry (`DirectAgentHandle::carried_run`). A clear the agent completes after
-that, while the earlier launches are settled with the runtime still open or as the old run closes and stops, does not
-reopen that choice: the run is read again once closed, and its later transcript is carried only while it is still the
-chosen conversation's, so Restart resumes the conversation it chose with that conversation's own transcript, from the
-decision if not from the close (R-BPTZ2). The exception is a clear whose unsaved conversation went with its host, as
+the transcript together to choose what to carry (`DirectAgentHandle::restart_decision`). A clear the agent completes
+after that, while the earlier launches are settled with the runtime still open or as the old run closes and stops, does
+not reopen that choice: the run is read again once closed, and its later transcript is carried only while it is still
+the chosen conversation's, so Restart resumes the conversation it chose with that conversation's own transcript, from
+the decision if not from the close (R-BPTZ2). The exception is a clear whose unsaved conversation went with its host, as
 above: the close reads no conversation, and only the prompt record and list go on, with a warning for each prompt
 settled at the close (`CONTRACT.md`, R-ACCKR). Such a clear can still end the Restart through the later checks: a prompt
 it held that sets the agent working before the close is refused without consent (below), and a capture of its
@@ -306,8 +306,9 @@ identity (R-9BG71, R-399SH). Stop refuses it the same way.
 
 Restart settles a copy of the record and list as at the end of a run (`CONTRACT.md`, R-ACCKR). Any prompt a clear still
 holds counts as undelivered. The new run starts with an empty queue and continues the record's ID and acceptance count.
-If Restart fails, the old run still has its original queue and record. Replace and Delete discard both the record and
-the list with the session.
+If Restart fails, the old run still has its original queue and record. When a failed start leaves no runtime or one that
+never adopted the replacement, keep the previous prompt record and list as a fallback if no host supplies them. Never
+send those prompts to the replacement. Replace and Delete discard both the record and the list with the session.
 
 Before the old agent is stopped, every other agent host the session's launch records name (a failed earlier Restart's,
 R-SQ6T4, or after an ambiguous one the previous run's) is settled as Delete settles it: its start fenced and, if it
@@ -368,9 +369,11 @@ nothing sent after the close is taken and then lost. Each viewer is taken off th
 hold, so the closing stream's own reason cannot overtake the "session restarted" it is then told. Matching the carried
 transcript to the conversation stays a decision-time check: the transcript carried is the run's as the close left it
 (during a `session/load` replay, the one the replay set aside, `CONTRACT.md`, R-A6JEC) while that run is still in the
-conversation decided on, and the one read at the decision otherwise. Only the transcript can come from the decision.
-Whichever conversation Restart resumes, take the prompt record and list at the close, or from the older host with the
-closed runtime's additions as above. A prompt accepted or taken back during the settle must count either way.
+conversation decided on, and the one read at the decision otherwise. A run that was continuing a conversation and never
+became ready hands its warnings on separately for display below the next separator, unless a clear opened another
+conversation (R-TK73X). Only the transcript can come from the decision. Whichever conversation Restart resumes, take the
+prompt record and list at the close, or from the older host with the closed runtime's additions as above. A prompt
+accepted or taken back during the settle must count either way.
 
 The settled launches' scopes are then swept with the old agent's, while their hosts still run. That sweep roots at the
 agent's child as the replaced runtime pinned it, read once the earlier hosts are settled and the runtime is closed, and
@@ -412,6 +415,13 @@ previous host as above. A failed Restart records no pending cleanup while the se
 for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume and load are R-TK73X's.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_the_surviving_host_never_saved,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_does_not_recover_the_previous_hosts_input,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_when_the_replacement_stops_answering,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::failed_continuations_keep_warnings_until_ready,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_resume_keeps_its_warning_without_a_load,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_the_initial_setup_carries_warnings_after_failure,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_named_restarts_keep_the_last_observed_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_new_hosts_report_supersedes_the_previous_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_leaves_both_conversations_for_restart_with,

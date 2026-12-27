@@ -715,3 +715,9 @@ cited rule; nothing here is a current rule.
   for. This is one more exception to the 2026-12-21 decision to ignore behavior no agent has shown. Source: the TODO to
   refuse chat Restart or Restart with… on an explicit unreadable conversation ID, plan
   `chat-restart-and-helper-cleanup`.
+
+- 2026-12-26 (R-A6JEC, R-ACCKR, R-BQ832): A failed continuation can leave the transcript intact but still lose its
+  warnings when a later replay replaces it. The maintainer chose to keep the warnings separate until the agent is ready,
+  including after a failed setup. When the host is gone, the supervisor can still be the only place that knows which
+  prompts were waiting. An unconfirmed replacement must not cost the user that copy. Source: plan
+  `chat-reconnect-and-reload-warnings`.

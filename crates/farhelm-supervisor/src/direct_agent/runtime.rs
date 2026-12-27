@@ -3071,6 +3071,27 @@ impl Core {
         current_run_warnings(&self.transcript)
     }
 
+    /// Only a clear racing Restart can make this copy the final transcript
+    /// (R-BQ832). Keep its warnings in the history then, including those
+    /// from an unfinished replay. Only the close can settle the prompts.
+    fn restart_decision(&self) -> CarriedRun {
+        let mut transcript = self
+            .set_aside
+            .as_ref()
+            .unwrap_or(&self.transcript)
+            .events()
+            .cloned()
+            .collect::<Vec<_>>();
+        if self.set_aside.is_some() {
+            transcript.extend(self.replay_warnings());
+        }
+        CarriedRun {
+            transcript,
+            conversation: self.driver.view().conversation,
+            ..Default::default()
+        }
+    }
+
     /// A Restart settles a copy. If starting the new run fails, the
     /// old one may still have to send every prompt it holds.
     ///
@@ -3084,7 +3105,9 @@ impl Core {
     ///
     /// While a `session/load` replays, the transcript is the one set aside:
     /// the Restart ends the replay, and what it had repeated so far is only
-    /// part of a conversation its agent still holds (R-A6JEC).
+    /// part of a conversation its agent still holds (R-A6JEC). Keep
+    /// warnings separate even after a failed load. The next successful
+    /// replay would otherwise erase them along with that history (R-TK73X).
     pub(crate) fn carried_run(&self) -> CarriedRun {
         let (transcript, mut warnings) = self.restart_transcript();
         let (record, list, settled) = self.settled_copy();
@@ -3146,11 +3169,26 @@ impl Core {
             let mut warnings = current_run_warnings(kept);
             warnings.extend(self.replay_warnings());
             warnings
-        } else if !self.undelivered.0.is_empty() {
+        } else if !self.undelivered.0.is_empty() || self.unfinished_continuation() {
             current_run_warnings(&self.transcript)
         } else {
             Vec::new()
         }
+    }
+
+    /// A failed setup can also belong to a later clear. Only the opening
+    /// of a clear can have changed the driver's conversation. Comparing
+    /// the IDs works even on checkpoints predating the conversation counter.
+    fn unfinished_continuation(&self) -> bool {
+        self.plan.conversation.as_ref().is_some_and(|requested| {
+            self.driver.phase() != DriverPhase::Ready
+                && self
+                    .driver
+                    .view()
+                    .conversation
+                    .as_ref()
+                    .is_none_or(|id| id == requested)
+        })
     }
 
     /// Whether a checkpoint would carry something new.
@@ -3376,6 +3414,18 @@ pub(crate) struct Recovery {
     unsaved: UnsavedInput,
 }
 
+impl Recovery {
+    /// A failed replacement can leave the previous host alive. Keep the
+    /// unsaved prompts to check against that host, and the settled copy
+    /// in case it dies. Other input belongs only to a same-host reopen.
+    pub(crate) fn prompts_only(mut self) -> Option<Self> {
+        self.run.prompts.as_ref()?;
+        self.unsaved.messages.clear();
+        self.unsaved.settings = 0;
+        Some(self)
+    }
+}
+
 impl Core {
     fn recovery(&self) -> Recovery {
         // Without a transcript only the prompts and their warnings carry (R-TK73X).
@@ -3402,7 +3452,7 @@ impl Core {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct CarriedRun {
     pub(crate) transcript: Vec<DirectAgentOutput>,
-    /// Warnings kept with the list or from an interrupted load,
+    /// Warnings kept with the list or from an unfinished continuation,
     /// followed by those for prompts settled by Restart itself.
     /// They follow the separator so a load in the new run repeats them.
     pub(crate) warnings: Vec<DirectAgentOutput>,
@@ -3428,11 +3478,11 @@ impl CarriedRun {
     /// A host read after a failed Restart is authoritative for what
     /// it saved. A closed runtime can still hold later prompts. Only
     /// those absent by ID are new acceptances for the host's ledger.
-    pub(crate) fn include_missing(&mut self, old: KnownRun) {
+    pub(crate) fn include_missing(&mut self, old: &Recovery) {
         if let Some((record, list)) = &mut self.prompts {
             // The host might have cleared an older list, or trimmed
             // settled entries. Adding those back would undo the clear.
-            let missing = old.recovery.unsaved.missing_since(self.saved_conversation);
+            let missing = old.unsaved.missing_since(self.saved_conversation);
             self.warnings.extend(record.recover(list, missing, 0));
         }
     }
@@ -3886,8 +3936,8 @@ pub(crate) struct RuntimeConfig {
     /// two seconds on a loaded machine.
     pub(crate) checkpoint_interval: Duration,
     /// What is already known of the host and its run, which this runtime
-    /// answers with until it adopts the host. Empty for every fresh runtime;
-    /// see [`KnownRun`] for the two that are not.
+    /// answers with until it adopts the host. See [`KnownRun`] for what
+    /// a reopened runtime or a failed launch can hand on.
     pub(crate) known: KnownRun,
 }
 
@@ -3900,9 +3950,11 @@ pub(crate) struct RuntimeConfig {
 /// what is not handed on is lost: the processes to clean up, and what the
 /// user last did. The runtime
 /// started on a failed Restart's new host, which could not be confirmed
-/// ended, starts with the child that Restart pinned and nothing else.
+/// ended, starts with the child that Restart pinned and a prompt-only
+/// fallback for the next Restart if this host never answers (R-KTME5).
+/// A retried create that finds this host can start with that fallback too.
 ///
-/// It must describe the run on the very host the runtime is started for. A
+/// Apart from that fallback it describes only the run on this host. A
 /// new launch gets none: an old run's model choice saved for it would undo
 /// the clearing a Restart with another launch makes (R-RXD4A). When undoing
 /// such a Restart could not be saved, the runtime does read the old run's
@@ -3935,6 +3987,8 @@ pub(crate) struct KnownRun {
     pub(crate) config_overrides: Option<DirectConfigOverrides>,
     /// The previous runtime's evidence in case the host never answers,
     /// and its unsaved input to check against the host if it does.
+    /// Until a runtime has followed this host, the prompts belong to
+    /// an earlier host. Only Restart can use them (R-BQ832).
     pub(crate) recovery: Recovery,
     /// Whether the closed runtime ever followed a run. Without it a Restart
     /// after a second failure could take the reopened runtime for one that
@@ -4659,6 +4713,17 @@ impl DirectAgentHandle {
         }
     }
 
+    /// Read only the history that could survive a racing clear. With
+    /// no core there is no live conversation to check (R-BQ832).
+    pub(crate) fn restart_decision(&self) -> CarriedRun {
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        state
+            .core
+            .as_ref()
+            .map(Core::restart_decision)
+            .unwrap_or_default()
+    }
+
     /// What a Restart carries from this run, read together under the
     /// state lock so the transcript is the conversation's it names: the
     /// transcript (empty with no core), the conversation the core is in
@@ -4836,6 +4901,10 @@ fn closed_without_recovery(shared: &Shared) -> bool {
     }
     if let Some(core) = &state.core {
         return !core.needs_stop_checkpoint();
+    }
+    // An earlier host's prompts can't be checkpointed on this host.
+    if !state.followed {
+        return true;
     }
     let lost = &state.recovery.unsaved;
     lost.prompts.is_empty() && lost.before_clear.is_empty()
@@ -5443,6 +5512,8 @@ pub(crate) enum HostRunUnread {
 /// An exit or lost input during the read can settle a prompt before
 /// we reach the end of the journal. Its warning belongs below the new
 /// separator too, where a subsequent load can repeat it (R-ACCKR).
+/// Read the warning split from the restored run even when the load
+/// had already failed at the checkpoint (R-BQ832).
 ///
 /// `connection` must have read nothing yet, and `info` must be the newest
 /// answer on it, so that an exit it reports is waited for. It is taken by
@@ -5637,7 +5708,9 @@ async fn serve(
         let state = shared.state.lock().expect("direct agent state lock");
         if let Some(old) = state.core.as_ref() {
             core.warn_about_lost_input(old);
-        } else {
+        } else if state.followed {
+            // Only a reopen can have lost input on this host. A failed
+            // replacement's fallback belongs to the earlier launch.
             core.recover_input(state.recovery.unsaved.clone());
         }
     }
