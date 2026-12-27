@@ -1,6 +1,6 @@
 +++
 summary = "The prompt: the one way to ask a question; answers act on the frozen value the question showed; centered, anchored and inline presentations; fallible answers."
-depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers"]
+depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/store"]
 implements = ["destructive-consent","keyboard-focus","desktop-chrome-and-ui","helm-connection"]
 implements_rules = ["R-2PHC8","R-2743Q","R-M0DN7","R-HGHZ2","R-W3WBW","R-G2CDR"]
 
@@ -93,8 +93,8 @@ never on what is current when the answer arrives.
 **Rewording in place**
 
 - R-BW9DK: The centered bulk Stop, Delete, Restart/Replace, Suspend and Stop and suspend questions can be reworded in
-  place.
-- R-DAVT7: A reword replaces the words and the frozen value together; layer, answers and focus stay.
+  place. So can a single session's Delete when its environment reconnects (R-P529B).
+- R-DAVT7: A reword replaces the words, live checks and frozen value together. Layer, answers and focus stay.
 - R-MND9D: A reword does nothing once the question closed or while an attempt is in flight.
 - R-0Q647: Dismissing a bulk question returns focus where it was before it opened (R-DK175), whether asked from the
   marked bar or from the marked menu (confirming still moves focus to the marked count per R-WDCMN).
@@ -322,10 +322,10 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_top_band_stays_above_the_ro
 
 ### R-DQ0GN: Ignored options fail loudly
 
-The six centered-only options (body, top band, header tile, footer note, width, scroll stop), the loud look (inline
-only) and the empty-click, Escape-home and named-control return (`Question::returns_to`) rules (the layers only) fail a
-debug build when set on a question asked a way that ignores them. The check catches a move that would silently drop an
-option.
+Asking a question with an option its presentation ignores fails a debug build. Only centered questions take a body, top
+band, header tile, footer note, width or scroll stop. Only inline questions take the loud look. Only centered and
+anchored questions take `Question::refresh_on_change`, the empty-click rule, Escape-home or a named return control
+(`Question::returns_to`). The check catches a move that would silently drop an option.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_centered_question_with_an_option_it_ignores_fails_a_debug_build,
@@ -432,7 +432,9 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_survives
 ### R-BW9DK: Rewording in place
 
 The session list rewords an open bulk question in place when a target or its consequences change (R-G7ACS). This
-includes a change affecting a whole environment, such as a host becoming unavailable for Suspend.
+includes a change affecting a whole environment, such as a host becoming unavailable for Suspend. An anchored or
+centered session Delete also rewords in place when a reconnect withdraws the offer to delete the whole environment
+(R-P529B).
 
 Why: closing it and asking the replacement moved focus back to the starting answer on every listing change and could
 take focus out of an approval card beside the dialog.
@@ -443,8 +445,8 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_reword_changes_the_words_in_p
 ### R-DAVT7: What a reword replaces
 
 A reword replaces the title, the summary and lines, the top band, the body and the confirming answer's label and help
-together with the frozen value, so what is drawn and what the answers act on still match. The layer, the answers and
-their focus handles stay, so focus does not move.
+together with the frozen value and its live checks, so what is drawn and what the answers act on still match. The layer,
+the answers and their focus handles stay, so focus does not move.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_reword_changes_the_words_in_place_and_keeps_focus_where_it_is,

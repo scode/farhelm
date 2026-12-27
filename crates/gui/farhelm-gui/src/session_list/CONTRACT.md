@@ -177,7 +177,8 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   setting (accepted gap for a source that is no longer listed in detail).
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-P529B: Desktop environment-session Delete sends `?delete_environment_session=true` (plus `failed_run` for non-ended
-  direct Errors), while whole-environment consent covers all sessions. On a 504 carry-on, a session Delete keeps the
+  direct Errors), while whole-environment consent covers all sessions. A reconnect replaces an open whole-environment
+  offer with a fresh session question that explains last-session removal. On a 504 carry-on, a session Delete keeps the
   helm's words as a neutral notice (R-1CJK0), and a whole-environment Delete drops the pending op and follows pushes
   (detail).
 
@@ -634,11 +635,13 @@ enforced_by: review
 
 Beyond R-6T8VQ, the request is `DELETE /api/sessions/{id}?delete_environment_session=true` (`environment_delete.rs`),
 with `failed_run` when R-5939G requires it, so never for a row that shows its agent ended. The separate
-whole-environment confirmation covers all sessions and runs. A timely success can show the remaining-session count and
-any cleanup notice. After a 504 that says the Delete carries on, R-1CJK0 covers the notice a session Delete keeps and
-the missing count and R-6T8VQ the whole-environment Delete that is not offered at once. R-19PR4 covers both for
-containers.
+whole-environment confirmation covers all sessions and runs. When the sandbox or container reconnects while the user
+decides about session deletion, withdraw that offer and require fresh per-session consent, including the last-session
+consequence. A timely success can show the remaining-session count and any cleanup notice. After a 504 that says the
+Delete carries on, R-1CJK0 covers the notice a session Delete keeps and the missing count and R-6T8VQ the
+whole-environment Delete that is not offered at once. R-19PR4 covers both for containers.
 
 enforced_by: test:environment_delete_tests.rs::each_lane_sends_its_own_flag_as_environment_delete_work,
+test:environment_delete_tests.rs::reconnect_before_a_rows_answer_replaces_the_whole_container_offer,
 test:environment_delete_tests.rs::a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows,
 test:bulk_tests.rs::a_504_identifies_the_slow_delete_and_stops_its_environments_queue, review

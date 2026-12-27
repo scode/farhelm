@@ -166,7 +166,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-ADJTZ: When the helm cannot confirm an outcome and answers within 20 s with the whole-sandbox option, the window
   offers it if the user has not moved on.
 - R-HE8FA: The whole-sandbox confirmation warns everything in the sandbox (incl. unlisted sessions), except any snapshot
-  a recipe on this helm uses as its base, will be removed and that resuming/updating avoids it.
+  a recipe on this helm uses as its base, will be removed and that resuming/updating avoids it. A reconnect during
+  session deletion replaces this offer with a fresh question about the session and what happens if it is last.
 - R-9953G: Delete sandbox in Hosts always acts on the whole sandbox after its own confirmation, whether or not its
   Farhelm answers; it destroys the sandbox or, when no saved key can confirm that, may forget it after a second question
   (R-ZSN74).
@@ -195,8 +196,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 - R-YKQTS: Bulk Delete sends one per-session Delete per marked session of a connected sandbox; its Farhelm takes them
   one at a time and the last one seals if nothing else remains.
-- R-F6ZZ7: Marked sessions of a sandbox the helm could not ask when the bulk modal opened get the whole-sandbox Delete
-  once per sandbox, and the modal says which rows are which.
+- R-F6ZZ7: Offer whole-sandbox Delete once per sandbox while the helm cannot ask it. If the sandbox reconnects while the
+  question is open, withdraw that offer and ask afresh about deleting only the selected sessions, including the
+  last-session consequence. Identify each row's outcome.
 - R-V1F7P: Partway through a bulk Delete, a refusal leaves that row with its reason, while a 20-second bound reply to a
   session Delete leaves that row with the neutral notice of R-1CJK0 and holds back later rows for that environment with
   a carries-on notice. Neither ever becomes a whole-sandbox Delete without the warned confirmation.
@@ -830,9 +832,12 @@ The confirmation warns that every session, process, file, checkout, unpushed cha
 any snapshot that a recipe on this helm uses as its base, will be removed, including sessions Farhelm does not list
 because they were started while it was not connected, and that resuming or updating the sandbox first lets Farhelm
 delete just this session. **Delete session and sandbox** proceeds. It works while the sandbox is suspended or
-disconnected, through the ordinary Tensorlake deletion path.
+disconnected, through the ordinary Tensorlake deletion path. If the sandbox reconnects while the user decides on a
+session's Delete, withdraw the whole-sandbox offer and ask afresh about session deletion, including what happens if it
+is last.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_new_connection_replaces_the_headers_unasked_offer,
 test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::session_delete_destroys_the_whole_suspended_sandbox_with_explicit_consent,
 review
@@ -924,6 +929,7 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_connected_environm
 ### R-F6ZZ7: Bulk Delete in a sandbox the helm cannot ask
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::reconnect_before_a_bulk_answer_replaces_the_shared_delete,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_environments_marked_sessions_share_one_whole_delete
 
 ### R-V1F7P: A bulk Delete never escalates by itself

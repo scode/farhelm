@@ -3335,13 +3335,14 @@ fn a_question_that_can_fail_opens_as_a_layer_only_centered_with_the_empty_click_
 
 // ---- Options a presentation ignores ----------------------------------------------------------------------------------
 
-/// `question` with every option that only some presentations take: the empty-click rule, the loud look, a body, a top
-/// band, a tile, a note, a width, a scroll stop and Escape sending focus home. ([`Question::returns_to`] excludes the
-/// last, so its own test covers it.) Each test below asks it one way, and the assertion's message names
+/// `question` with refresh on change, the empty-click rule, the loud look, a body, a top band, a tile, a note,
+/// a width, a scroll stop and Escape sending focus home. ([`Question::returns_to`] excludes the last, so its own
+/// test covers it.) Each test below asks it one way, and the assertion's message names
 /// exactly the options that way ignores, in the builders' order, so a test pins both what is refused and what is not.
 #[cfg(debug_assertions)]
 fn with_every_presentation_option(question: Question<String>) -> Question<String> {
     question
+        .refresh_on_change(|_, _| None)
         .keeps_focus_on_empty_click()
         .loud()
         .body(|_: &String, _, cx| {
@@ -3385,8 +3386,8 @@ fn a_centered_question_with_an_option_it_ignores_fails_a_debug_build(cx: &mut Te
 /// tile added there for the centered case would vanish whenever the anchored one shows.
 ///
 /// Specified: an anchored question carrying every presentation-specific option fails a debug build as it is asked,
-/// naming `prompt::ask_anchored` with the loud look, body, top band, tile, note, width and scroll stop, and
-/// not the empty-click and Escape-home rules, which an anchored question keeps.
+/// naming `prompt::ask_anchored` with the loud look, body, top band, tile, note, width and scroll stop.
+/// An anchored question keeps refresh on change and the empty-click and Escape-home rules.
 #[cfg(debug_assertions)]
 #[gpui::test]
 #[should_panic(
@@ -3406,18 +3407,17 @@ fn an_anchored_question_with_an_option_it_ignores_fails_a_debug_build(cx: &mut T
     });
 }
 
-/// Why this matters: an inline question leaves its empty space and its Escape to the owner's dialog, so a question
-/// built for a layer and asked inline would quietly lose the rule that keeps a stray click from arming Enter, or the
-/// return to the terminal R-M8STH asks of the header's questions.
+/// Moving a question inline can silently stop it rechecking the offer on store changes. It can also lose the
+/// rule that keeps a stray click from arming Enter or the return to the terminal R-M8STH asks of header questions.
 ///
-/// Specified: an inline question carrying every presentation-specific option fails a debug build as it is asked,
-/// naming the inline constructors with the empty-click rule, body, top band, tile, note, width, scroll stop and
-/// the Escape-home rule, and not the loud look, which is the inline question's own.
+/// In a debug build asking the question inline must name both inline constructors and every ignored option,
+/// including `refresh_on_change` even when its callback would leave the offer alone. The loud look belongs
+/// inline and must stay out of the list.
 #[cfg(debug_assertions)]
 #[gpui::test]
 #[should_panic(
     expected = "a question was asked through prompt::ask_inline or prompt::ask_inline_fallible with \
-                Question::keeps_focus_on_empty_click, \
+                Question::refresh_on_change, Question::keeps_focus_on_empty_click, \
                 Question::body, Question::top_band, Question::tile, Question::note, Question::width, \
                 Question::scroll_stop, Question::returns_home_on_escape, which it ignores"
 )]

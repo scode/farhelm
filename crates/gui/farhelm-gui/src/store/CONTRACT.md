@@ -255,6 +255,8 @@ Within one UI session the following messages can outlast a command's reply.
   kept open by it matches the reply's command ID against the result on the Sessions collection (R-W9HNJ, R-XRY0V).
 - Pushed state also settles the separate notices of Stop and suspend and an environment session's Delete past that bound
   (R-VFSWX, R-P529B).
+- If a sent environment session Delete loses its answer before that bound, the helm's unconfirmed result stays on the
+  session like any other refusal (R-FYHV7), even when the window offers whole-environment deletion.
 - The launcher's messages that a session may still start or the outcome is unknown stay with the waiting draft
   (R-Q8HQG).
 - A lost or unusable Restart answer before the helm's bound leaves the helm's unconfirmed result on the source row and

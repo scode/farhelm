@@ -23,8 +23,8 @@
 //!   ordinary Delete, which the helm refuses for such a session; the old app also knew one only by its listed host
 //!   (its `owned_host`).
 //! - **The answer sends the lane it was asked in.** The lane is frozen into the question with everything else it
-//!   shows ([`Asked`], inside `super::delete::Frozen`), so an answer given after the host reconnected or dropped still
-//!   sends what the question said. A question asked in the session lane and answered after the host disconnected meets
+//!   shows ([`Asked`], inside `super::delete::Frozen`). A reconnect replaces an open whole-environment offer with
+//!   a session question requiring a fresh answer. A session Delete answered after the host disconnected meets
 //!   "unasked" (next rule); the reverse, a whole-lane answer becoming a session Delete, cannot happen, and neither can
 //!   the whole lane without its own answer.
 //! - **Always asked.** Neither question is ever skipped, whatever Skip session confirmations says and even for a
@@ -46,8 +46,8 @@
 //!   until another Delete of it gets an answer (`super::delete::timed_out`). A session-lane answer carrying the helm's
 //!   "unasked" marker (the helm could not confirm the outcome) asks the whole-lane question where the first one was
 //!   asked, the row's menu button or the header's Delete, when the user has not moved on since answering (the operation
-//!   store's [`Settled::user_moved_on`]), and only the helm's own marker does that, never its words. Any other refusal
-//!   stays on the session's key, which the row and the header show as any Delete refusal.
+//!   store's [`Settled::user_moved_on`]), and only the helm's own marker does that, never its words. The refusal
+//!   stays on the session like other Delete failures, even when the question opens.
 //! - **No trash cue.** An environment Delete never archives a checkout, so it never plays the archive cue, and the
 //!   whole lane's reply carries no notice to show (R-0KDNY: whole-sandbox deletion "shows no archive cue or
 //!   not-archived notice").
@@ -70,7 +70,7 @@ use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
 use farhelm_proto::FailedRun;
-use farhelm_proto::ui_channel::{HostStateView, SessionRow};
+use farhelm_proto::ui_channel::{HostStateView, HostView, SessionRow};
 use gpui::App;
 
 use super::bulk::BulkStatement;
@@ -108,6 +108,9 @@ pub(crate) struct Asked {
     pub(crate) host: i64,
     pub(crate) ui: ProviderUi,
     pub(crate) lane: Lane,
+    /// An explicit refusal from the helm can outrun the registry. Only that connection
+    /// may still look connected while the whole-environment offer is valid.
+    pub(super) unasked_on: Option<u64>,
     /// The environment's name, raw host text; empty when the helm has none, and then the question names no resource.
     pub(crate) name: String,
 }
@@ -149,6 +152,7 @@ pub(super) fn asked_in(row: &SessionRow, collections: &Collections) -> Option<As
         host: environment.host.id,
         ui: environment.ui,
         lane: lane(collections, environment.host.id),
+        unasked_on: None,
         name: environment.name().to_owned(),
     })
 }
@@ -163,6 +167,25 @@ pub(crate) fn help(environment: Environment, collections: &Collections) -> &'sta
 }
 
 impl Asked {
+    /// A failed hosts read is no evidence of recovery. Compare connection tokens
+    /// because a reconnect can arrive without an intervening disconnected frame.
+    fn connected(&self, collections: &Collections) -> Option<u64> {
+        match HostLookup::of(collections, self.host) {
+            HostLookup::Known(host) if matches!(host.state, HostStateView::Connected { .. }) => {
+                Some(host.incarnation)
+            }
+            _ => None,
+        }
+    }
+
+    /// Consent can narrow only by asking again. A later disconnect never widens it.
+    pub(super) fn reconnected(&self, collections: &Collections) -> bool {
+        self.lane == Lane::Whole
+            && self
+                .connected(collections)
+                .is_some_and(|id| Some(id) != self.unasked_on)
+    }
+
     /// The question's answer: the lane's label and help, in the danger tier.
     pub(super) fn answer(&self) -> Answer {
         let (label, help) = match self.lane {
@@ -256,10 +279,23 @@ pub(super) fn start(
     then: impl FnOnce(bool, &mut App) + 'static,
     cx: &mut App,
 ) -> Result<(), NotStarted> {
-    let Some(asked) = frozen.environment.clone() else {
+    let Some(mut asked) = frozen.environment.clone() else {
         tracing::warn!("an environment Delete without its environment was not sent");
         return Err(NotStarted::Retired);
     };
+    // Bind a possible follow-up offer to the connection at dispatch. A newer
+    // connection may already have arrived by the time the reply comes back.
+    if again.is_some() && asked.lane == Lane::Session {
+        // Keep the last known token across a failed read. Recovering the
+        // registry alone does not mean the host has reconnected.
+        asked.unasked_on = session::current_store(cx).and_then(|store| {
+            store
+                .read(cx)
+                .collections()
+                .get::<HostView>(&HostView::key(asked.host))
+                .map(|host| host.incarnation)
+        });
+    }
     super::start_request(
         &OpKey::session(&frozen.key),
         command(&frozen.key, asked.lane, frozen.guard.failed_run()),
@@ -335,28 +371,29 @@ fn settle(
         }
         return true;
     }
-    let shown_elsewhere = if refusal.status == GONE {
+    if refusal.status == GONE {
         delete::record_removal(&frozen.key, cx);
         delete_notice::publish_environment(asked.host, None, None, None, cx);
-        true
-    } else if asked.lane == Lane::Session && refusal.has(HelmMarker::EnvironmentUnasked) {
+        if let Some(operations) = session::current_operations(cx) {
+            operations.update(cx, |operations, cx| {
+                operations.forget(&OpKey::session(&frozen.key), cx)
+            });
+        }
+    } else if asked.lane == Lane::Session
+        && refusal.has(HelmMarker::EnvironmentUnasked)
+        && !settled.user_moved_on
+        && let Some(again) = again
+    {
+        // Opening the question doesn't mean the user saw the warning. A reconnect can
+        // replace it before the first frame, so keep the refusal on the session.
         let whole = Frozen {
             environment: Some(Asked {
                 lane: Lane::Whole,
                 ..asked
             }),
-            ..frozen.clone()
+            ..frozen
         };
-        // The operation store says whether the user moved on since answering; a question opens only if they have not,
-        // and the prompt takes its mark now, in the same completion, so nothing can come between.
-        !settled.user_moved_on && again.is_some_and(|again| again(whole, Mark::take(cx), cx))
-    } else {
-        false
-    };
-    if shown_elsewhere && let Some(operations) = session::current_operations(cx) {
-        operations.update(cx, |operations, cx| {
-            operations.forget(&OpKey::session(&frozen.key), cx)
-        });
+        again(whole, Mark::take(cx), cx);
     }
     false
 }

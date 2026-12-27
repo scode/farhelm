@@ -4423,3 +4423,7 @@ retired: R-QKS1Y
 - 2026-12-26 (R-TK73X): The maintainer chose readiness as the point at which a Restart has succeeded. A completed replay
   can still leave an unusable session if setup fails. Its warnings have to survive the next replay too. Source: plan
   `chat-reconnect-and-reload-warnings`.
+
+- 2026-12-26 (R-F6ZZ7, R-FMMJV, R-HE8FA, R-HKQQ0, R-P529B) The maintainer chose to ask again when a sandbox or container
+  reconnects during a session Delete. The original offer would destroy other sessions even though Farhelm can now ask to
+  delete just those selected. Source: triage outcome `bulk-delete-keeps-stale-sandbox-delete.md`.
