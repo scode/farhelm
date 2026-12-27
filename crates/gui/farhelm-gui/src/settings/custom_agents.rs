@@ -90,7 +90,7 @@ impl Section {
 }
 
 /// A deleted registration's retained draft still has its stable ID to label it.
-fn registration_name(id: &str, cx: &App) -> HostText {
+pub(super) fn registration_name(id: &str, cx: &App) -> HostText {
     let store = session::current_store(cx);
     let name = store
         .as_ref()
@@ -544,6 +544,7 @@ impl Editor {
                         let _ = view.update(cx, |editor, cx| {
                             editor.saving = false;
                             editor.set_read_only(cx);
+                            let closing = editor.save_receipt.close_press();
                             editor.save_receipt.settle(&settled.outcome, cx);
                             match &settled.outcome {
                                 Outcome::Done(_) if !add => {
@@ -553,11 +554,17 @@ impl Editor {
                                 }
                                 Outcome::Done(_) => {
                                     // The channel applies the new registration before the result.
-                                    // Discard Add's draft and go to the stable page when Add is still shown.
+                                    // Always clear the saved draft. The user may have returned to Add or
+                                    // started a search over it while a closing Save was still running.
                                     editor.initial_id.clear();
                                     editor.restore(window, cx);
                                     let _ = editor.parent.update(cx, |dialog, cx| {
-                                        if dialog.shown == Section::AddCustomAgent {
+                                        let may_switch = closing.is_none_or(|close| {
+                                            close.mark().is_some_and(|press| {
+                                                dialog.may_reveal(press, window, cx)
+                                            })
+                                        });
+                                        if may_switch && dialog.shown == Section::AddCustomAgent {
                                             dialog.show(Section::CustomAgent(draft.id), window, cx);
                                         }
                                     });

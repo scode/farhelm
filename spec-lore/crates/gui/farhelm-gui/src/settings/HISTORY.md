@@ -53,3 +53,7 @@ retired: R-EDHH3
   hint. The maintainer accepted that with the switch off, the app server itself can save trust for a project without a
   recorded choice before the first message. Source: `direct-agent-codex`, Decision 1 and the 2026-12-27 decision on
   automatic folder trust.
+- 2026-12-27 (R-4ZHP5, R-FCTN5, R-6EQWQ): one press can start several saves. Treating the start of each save as a fresh
+  press would let a later reply interrupt typing that began while an earlier save was out. Only asking to close again
+  renews the request to see the page. The same unseen refusal mark covers both ways of saving a form that drops its
+  refused draft. Source is plan `stay-put-on-close-save`.

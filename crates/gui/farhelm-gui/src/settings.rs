@@ -878,11 +878,22 @@ pub(crate) struct SettingsDialog {
     close_focus: FocusHandle,
     /// The explicit saves still owned by the last footer Save or close Save, sent one at a time.
     save_loop: Option<editing::SaveLoop>,
-    /// A page Save's refusal that nobody has seen: it came after the user moved on, its form kept no unsaved edit, and
+    /// One slot suffices (R-RY5HT). Only a
+    /// write started here has a page we can name when it holds a close.
+    pending_choice: Option<Section>,
+    /// A closing Save can stop on a page hidden by search or another editor.
+    /// Keep its explanation in the frame, independent of either page's notices.
+    close_outcome: Option<editing::CloseOutcome>,
+    /// The notices region remembers its scroll position. Reveal a new explanation
+    /// once, then let the user scroll down to the editor's own messages.
+    /// Remember whether the form was showing too. Coming back to a page
+    /// acknowledges its report, but repainting the same page does not.
+    drawn_close_outcome: Option<(gpui::SharedString, bool)>,
+    /// A Save's refusal that nobody has seen: it came after the user moved on, its form kept no unsaved edit, and
     /// its page has not been drawn since. The page's row in the section list is marked meanwhile, and a close shows the
     /// page first (R-6EQWQ, [`SettingsDialog::reveal_loop_failure`]).
     unseen_refusal: Option<editing::CloseRefusal>,
-    /// Independent of a refused page Save. The export line survives an import, and drawing its page alone does
+    /// Independent of a refused Save. The export line survives an import, and drawing its page alone does
     /// not mean the line was in view (R-6EQWQ).
     unseen_export_failure: bool,
     /// What the page footer's Save and Discard were last drawn offering, with whether the window has shown it, and
@@ -1031,6 +1042,9 @@ impl SettingsDialog {
             close_scroll: None,
             close_focus: cx.focus_handle().tab_stop(true),
             save_loop: None,
+            pending_choice: None,
+            close_outcome: None,
+            drawn_close_outcome: None,
             unseen_refusal: None,
             unseen_export_failure: false,
             page_frame: crate::prompt::ActionFrame::default(),
@@ -1475,6 +1489,7 @@ impl SettingsDialog {
             return;
         }
         if state(self).draft.edit(on) {
+            let page = section.clone();
             let started = drafts::save(
                 self,
                 move |dialog: &mut SettingsDialog| &mut state(dialog).draft,
@@ -1488,6 +1503,9 @@ impl SettingsDialog {
                     dialog.switch_settled(section, Some(target.into()), &settled.outcome, cx);
                 },
             );
+            if started.is_ok() {
+                self.pending_choice = Some(page);
+            }
             self.refused.record(control, &started);
             if let Err(not_started) = started {
                 tracing::debug!(control, ?not_started, "configuration switch not saved");
@@ -1509,6 +1527,7 @@ impl SettingsDialog {
         outcome: &Outcome,
         cx: &mut Context<Self>,
     ) {
+        self.pending_choice = None;
         let refused = matches!(outcome, Outcome::Refused(_));
         self.close_settled_later(
             refused.then(|| editing::CloseRefusal::switch(section, target)),
@@ -1555,6 +1574,7 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) {
         if field(self).edit(value) {
+            let page = section.clone();
             let started = drafts::save(
                 self,
                 field,
@@ -1579,6 +1599,9 @@ impl SettingsDialog {
                     dialog.switch_settled(section, target, &settled.outcome, cx)
                 },
             );
+            if started.is_ok() {
+                self.pending_choice = Some(page);
+            }
             self.refused.record(control, &started);
             if let Err(not_started) = started {
                 // Values can include a microphone's hardware UID. The control
@@ -1698,7 +1721,10 @@ impl SettingsDialog {
         );
         self.refused.record(terminal::TUNNEL_ID, &started);
         match started {
-            Ok(()) => self.tunnels.failure = None,
+            Ok(()) => {
+                self.pending_choice = Some(Section::Terminal);
+                self.tunnels.failure = None;
+            }
             Err(not_started) => tracing::debug!(?not_started, "tunnel consent not withdrawn"),
         }
         cx.notify();
@@ -2185,8 +2211,10 @@ impl SettingsDialog {
         self.idle_auto_suspend = Draft::load(farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES);
         self.appearance = Draft::load(Preference::System);
         self.link_click = Draft::load(LinkClick::Intercept);
+        self.pending_choice = None;
         self.refused = Refused::default();
         self.key_conflict = false;
+        self.close_outcome = None;
         self.unseen_refusal = None;
         self.focus_on = None;
         cx.notify();
@@ -2328,11 +2356,42 @@ impl Render for SettingsDialog {
         } else {
             frame
         };
-        let frame = match editor_footer {
-            Some((actions, Some(notices), _)) => frame.footer_actions(actions).notices(notices),
-            Some((actions, None, _)) => frame.footer_actions(actions),
-            None => frame,
+        let (mut frame, notices) = match editor_footer {
+            Some((actions, notices, _)) => (frame.footer_actions(actions), notices),
+            None => (frame, None),
         };
+        // Search can hide both the affected page and its navigation row. The
+        // frame stays visible, including when an editor owns the action row.
+        if let Some(outcome) = self.close_outcome(cx) {
+            let label = outcome.accessible_name();
+            let at_target = self.showing_close_result(cx);
+            if self.drawn_close_outcome.as_ref().map(|(text, _)| text) != Some(&label) {
+                frame = frame.notices_from_start();
+            }
+            self.drawn_close_outcome = Some((label.clone(), at_target));
+            let line = choices::outcome_line(
+                "settings-close-outcome",
+                Role::Alert,
+                theme::color(palette.warn_bright),
+            )
+            .aria_label(label)
+            .child(outcome.named_by_parent());
+            // A registration name can wrap past the height limit even during search,
+            // when there are no editor controls to take keyboard focus.
+            frame = frame.notices_stop("Settings save result").notices(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(line)
+                    .children(notices),
+            );
+        } else {
+            self.drawn_close_outcome = None;
+            if let Some(notices) = notices {
+                frame = frame.notices(notices);
+            }
+        }
         let frame = if divided {
             frame.separate_close()
         } else {

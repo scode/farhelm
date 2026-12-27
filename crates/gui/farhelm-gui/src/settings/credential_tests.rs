@@ -226,6 +226,181 @@ fn missed_example_host() -> Value {
         { "host": "Example host", "reason": "could not install the agent settings" }] })
 }
 
+/// A replacement closes its own editor. With Search focused before the replacement even starts,
+/// Add must leave focus there, including while the last save still has no answer.
+#[gpui::test]
+fn a_later_credential_save_leaves_focus_in_search(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let saved = entry("ci-token", "github_token", 1, &[]);
+    show_credentials(&mut helm, cx, json!([saved.clone()]));
+    click_section(cx, Section::AddCustomAgent);
+    fill(cx, "custom-agent-name", "Fixture Agent");
+    fill(cx, "custom-agent-command", "fixture-agent");
+    click_section(cx, Section::Credentials);
+    let (read, _) = crate::test_support::one_command(&mut helm, Method::Get, "/api/credentials");
+    helm.reply(read, 200, Some(json!([saved])));
+    settle(cx);
+    fill(cx, "tensorlake-key", "fictional-key");
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-replacement");
+    super::tests::ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
+    let (first, _) = super::tensorlake_tests::one_account_save(&mut helm);
+    click(cx, "settings-search-field");
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    helm.reply(first, 200, Some(account(true)));
+    settle(cx);
+    let (save, body) =
+        crate::test_support::one_command(&mut helm, Method::Put, "/api/credentials/ci-token");
+    assert_eq!(body, json!({"secret": "fictional-replacement"}));
+    let replaced = entry("ci-token", "github_token", 2, &[]);
+    helm.reply(
+        save,
+        200,
+        Some(json!({"credential": replaced, "delivery_failures": []})),
+    );
+    settle(cx);
+    assert!(!drawn(cx, "credential-editor"));
+    assert!(drawn(cx, "credential-edit-ci-token"));
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    let sent_now = sent(&mut helm);
+    let [read, add] = sent_now.as_slice() else {
+        panic!("expected the catalog refresh and Add, got {sent_now:?}")
+    };
+    assert_eq!(
+        (read.method, read.path.as_str()),
+        (Method::Get, "/api/credentials")
+    );
+    assert_eq!(
+        (add.method, add.path.as_str()),
+        (Method::Post, "/api/custom-agents")
+    );
+    helm.reply(read.id, 200, Some(json!([replaced])));
+    helm.reply(add.id, 409, Some(json!("registration changed")));
+    settle(cx);
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    assert!(super::tests::close_outcome(cx).contains("Add custom agent"));
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// A later editor can retire the delivery report while the last approved write is still out.
+/// The missed delivery still prevents closing, but pointing to an empty list would be misleading.
+#[gpui::test]
+fn cancelling_another_edit_retires_the_delivery_report_during_a_closing_save(
+    cx: &mut TestAppContext,
+) {
+    use crate::test_support::{meta, one_command};
+    use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, KeyedEntry};
+    let (mut helm, cx, _) = super::tests::open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![CollectionState {
+            collection: Collection::CustomAgents,
+            meta: meta(&[]),
+            entries: vec![],
+        }],
+    );
+    let saved = json!([entry("ci-token", "github_token", 1, &[])]);
+    show_credentials(&mut helm, cx, saved.clone());
+    click_section(cx, Section::AddCustomAgent);
+    fill(cx, "custom-agent-name", "Fixture Agent");
+    fill(cx, "custom-agent-command", "fixture-agent");
+    click_section(cx, Section::Credentials);
+    let (read, _) = one_command(&mut helm, Method::Get, "/api/credentials");
+    helm.reply(read, 200, Some(saved));
+    settle(cx);
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-replacement");
+    super::tests::ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    let (save, _) = one_command(&mut helm, Method::Put, "/api/credentials/ci-token");
+    helm.reply(save, 200, Some(missed_example_host()));
+    settle(cx);
+    let writes = sent(&mut helm);
+    let [read, add] = writes.as_slice() else {
+        panic!("expected catalog and Add, got {writes:?}")
+    };
+    assert_eq!(read.path, "/api/credentials");
+    assert_eq!(add.path, "/api/custom-agents");
+    let catalog = json!([entry("ci-token", "github_token", 2, &[])]);
+    helm.reply(read.id, 200, Some(catalog.clone()));
+    settle(cx);
+    assert!(drawn(cx, "credentials-undelivered-0"));
+    press(cx, "credentials-add-endpoint");
+    press(cx, "credential-cancel");
+    let (refresh, _) = one_command(&mut helm, Method::Get, "/api/credentials");
+    // Cancel clears the list immediately. Its catalog refresh queues behind Add.
+    assert!(!drawn(cx, "credentials-undelivered-0"));
+    let body = add.body.clone().expect("registration");
+    let id = body["id"].as_str().expect("agent id");
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta(&[id]),
+        upsert: vec![KeyedEntry {
+            key: id.into(),
+            value: body.clone(),
+        }],
+        remove: vec![],
+    });
+    helm.reply(add.id, 201, Some(body));
+    settle(cx);
+    assert!(any_open(cx));
+    assert!(!drawn(cx, "settings-close-outcome"));
+    helm.reply(refresh, 200, Some(catalog));
+    settle(cx);
+    assert!(!drawn(cx, "settings-close-outcome"));
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// A saved token that missed hosts needs a delivery report even when search excludes Credentials.
+/// Keep the query and focus, and show the hosts on the overview once the user clears the search.
+#[gpui::test]
+fn missed_hosts_do_not_interrupt_search(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("ci-token", "github_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-replacement");
+    super::tests::ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    let (save, _) =
+        crate::test_support::one_command(&mut helm, Method::Put, "/api/credentials/ci-token");
+    click(cx, "settings-search-field");
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    cx.simulate_input("checkout folder");
+    settle(cx);
+    assert!(!drawn(cx, section_button(Section::Credentials)));
+    helm.reply(save, 200, Some(missed_example_host()));
+    settle(cx);
+    let (read, _) = crate::test_support::one_command(&mut helm, Method::Get, "/api/credentials");
+    helm.reply(
+        read,
+        200,
+        Some(json!([entry("ci-token", "github_token", 2, &[])])),
+    );
+    settle(cx);
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    assert!(drawn(cx, "settings-search-heading"));
+    assert!(!drawn(cx, section_button(Section::Credentials)));
+    let outcome = super::tests::close_outcome(cx);
+    assert!(
+        outcome.contains("saved") && outcome.contains("Credentials") && outcome.contains("hosts"),
+        "{outcome}"
+    );
+    keys(cx, "escape");
+    assert!(!drawn(cx, "settings-close-outcome"));
+    assert!(!drawn(cx, "credential-editor"));
+    assert_eq!(
+        label_of(cx, "credentials-undelivered-0").as_deref(),
+        Some("Saved, but couldn't deliver to Example host: could not install the agent settings")
+    );
+    assert_eq!(sent(&mut helm), []);
+}
+
 /// R-NR1D5: a close waits for the helm's answer, and a credential Delete has no draft for the close
 /// question to name, so a close that went on over it would drop a refusal unseen. Specified: with the Delete of `free`
 /// out, Escape keeps Settings open and asks nothing; the done answer closes the editor and Settings.

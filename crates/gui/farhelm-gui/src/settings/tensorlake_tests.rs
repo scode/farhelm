@@ -501,6 +501,12 @@ pub(super) fn show_a_saved_key(helm: &mut FakeHelm, cx: &mut VisualTestContext) 
     let read = show_tensorlake(helm, cx);
     helm.reply(read.id, 200, Some(account(true, false)));
     settle(cx);
+    answer_leftover_read(helm, cx);
+}
+
+/// Showing Tensorlake with a saved key starts discovery, even when Recipes already loaded the account.
+/// Finish that read before counting the writes a close sends.
+fn answer_leftover_read(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     let reads = sent(helm);
     assert_eq!(reads.len(), 1, "the premise: the leftover read: {reads:?}");
     assert_eq!(reads[0].path, "/api/tensorlake/orphans");
@@ -599,6 +605,61 @@ fn a_closing_save_preserves_a_clear_question_over_an_empty_field(cx: &mut TestAp
     press(cx, "prompt-cancel");
     assert!(any_open(cx));
     assert_eq!(sent(&mut helm), []);
+}
+
+/// The user can confirm Clear before a closing Save reaches the typed key. Leave their search alone, say
+/// why the replacement couldn't be saved, and never send it when Clear finishes.
+#[gpui::test]
+fn a_key_clear_blocks_the_closing_save_without_interrupting_search(cx: &mut TestAppContext) {
+    use super::{recipe_editor_tests, recipe_tests};
+    use crate::test_support::focus_in;
+
+    // The recipe write has its own operation key. An earlier checkout write would hold the preference
+    // key Clear needs, and the removal couldn't start.
+    let mut recipe = recipe_tests::entry("rust-dev", recipe_tests::idle(), Value::Null);
+    let (mut helm, cx) = recipe_editor_tests::show(cx, vec![recipe.clone()]);
+    recipe_editor_tests::open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
+    fill(cx, "recipe-disk", "30");
+    click_section(cx, Section::Tensorlake);
+    answer_leftover_read(&mut helm, cx);
+    fill(cx, "tensorlake-key", "fictional-replacement");
+    super::tests::ask_to_close_over_a_draft(cx);
+    assert!(painted(cx).contains("Recipe, Tensorlake API key"));
+    click(cx, "prompt-confirm");
+    let (save, _) = crate::test_support::one_command(
+        &mut helm,
+        Method::Put,
+        "/api/tensorlake/recipes/rust-dev",
+    );
+    press(cx, "tensorlake-key-clear");
+    confirm_clear(cx);
+    let (clear, body) = one_account_save(&mut helm);
+    assert_eq!(body, json!({"clear_api_key": true}));
+    click(cx, "settings-search-field");
+    assert!(focus_in(cx, "settings-search-field"));
+    cx.simulate_input("migrate");
+    settle(cx);
+    assert!(!drawn(cx, section_button(Section::Tensorlake)));
+
+    recipe["size"]["disk_gb"] = json!(30);
+    recipe_tests::push(&mut helm, vec![recipe.clone()]);
+    helm.reply(save, 200, Some(recipe));
+    settle(cx);
+    assert!(focus_in(cx, "settings-search-field"));
+    assert!(drawn(cx, "settings-search-heading"));
+    let explanation = super::tests::close_outcome(cx);
+    assert!(
+        explanation.contains("Tensorlake") && explanation.contains("running"),
+        "{explanation}"
+    );
+    assert!(!explanation.contains("fictional-replacement"));
+    assert_eq!(sent(&mut helm), [], "no replacement check while clearing");
+    helm.reply(clear, 200, Some(super::recipe_tests::account(false)));
+    settle(cx);
+    assert!(focus_in(cx, "settings-search-field"));
+    assert_eq!(typed_here(cx), "");
+    assert!(!drawn(cx, "settings-close-outcome"));
+    assert_eq!(sent(&mut helm), [], "Clear retired the replacement draft");
 }
 
 /// Clear beside Test could silently delete the only saved copy. A replacement in the field

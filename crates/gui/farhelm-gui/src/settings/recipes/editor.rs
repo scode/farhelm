@@ -621,8 +621,9 @@ impl Editor {
                             // name is never editable.
                             editor.saved = Some(created);
                             editor.set_saving(false, cx);
-                            editor.save_receipt.finish(true, cx);
+                            // Departure still needs the press that finish consumes.
                             editor.saved(&mark, cx);
+                            editor.save_receipt.finish(true, cx);
                         });
                         return;
                     }

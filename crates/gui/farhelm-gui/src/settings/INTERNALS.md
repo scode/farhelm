@@ -10,15 +10,16 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 **Closing Settings**
 
 - R-4ZHP5: Closing Settings checks every loaded draft and runs each form's Save in sequence, waiting for each; a refusal
-  keeps Settings open on the failed form.
+  stops the sequence and keeps Settings open. Reveal the affected form only if the user waited, otherwise report the
+  problem in place even during search (R-MBG7X).
 - R-4EZSC: A close asked while a form's save, Test, Clear or editor Delete (except a recipe's Delete and clearing a
   host's cached repositories, R-NR1D5), a switch's save, the close's own save sequence, or a configuration export or
   import inspection is out waits instead of asking, and resumes only after the form's follow-up updates.
 - R-5QYXT: Settings switches record a refusal when it arrives; only the operation store's notification resumes a waiting
   close for a preference save no Settings form owns.
 - R-FCTN5: A refusal met while waiting to close, a Tensorlake key question, or a credential replacement that missed
-  hosts, keeps Settings open on that page, scrolled to that refusal, that question or the missed-host lines; a closing
-  credential save that missed hosts moves no focus into the page.
+  hosts, keeps Settings open. Show that page scrolled to that refusal, question or missed-host lines only if the user
+  waited (R-NR1D5, R-MBG7X). A closing credential save that missed hosts moves no focus into the page.
 - R-1VRAE: Closing Settings waits for the spare row's save; the shared synchronous configuration-save fence makes a save
   that outlives the dialog finish before a reopened read can seed another edit.
 - R-82HQS: Closing Settings waits for an outstanding ntfy save or test; one that outlives the dialog is not retracted,
@@ -75,9 +76,19 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 ### R-4ZHP5: Closing saves every loaded draft in sequence
 
 Settings checks every loaded draft when asked to close and runs each form's own Save in sequence, waiting for its
-completion before sending the next. A refusal keeps Settings open and returns to the failed form.
+completion before sending the next. A refusal stops the sequence and keeps Settings open. Apply R-MBG7X to every stop
+and skipped changed draft, including a form held by Test or Clear. Use the latest close press across the whole sequence.
 
 enforced_by: test:tests.rs::close_save_stops_at_the_first_failure_and_shows_that_page,
+test:tests.rs::a_refused_closing_save_leaves_typing_in_checkouts,
+test:tests.rs::a_closing_ntfy_refusal_is_visible_during_search,
+test:tests.rs::close_save_leaves_unlisted_forms_and_later_versions_unsaved,
+test:tests.rs::a_closing_save_leaves_a_test_running_in_notifications,
+test:tensorlake_tests.rs::a_key_clear_blocks_the_closing_save_without_interrupting_search,
+test:transfer_tests.rs::a_file_choice_keeps_a_later_refused_save_on_its_own_page,
+test:tests.rs::saving_add_does_not_switch_pages_behind_search,
+test:credential_tests.rs::a_later_credential_save_leaves_focus_in_search,
+test:recipe_leave_tests.rs::a_later_recipe_save_leaves_focus_in_search,
 test:tests.rs::one_checkout_save_writes_both_changed_fields_in_order
 
 ### R-4EZSC: A close waits for work in flight
@@ -139,20 +150,24 @@ test:tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page
 
 ### R-FCTN5: A refusal met while closing keeps Settings open
 
-Scroll to the refusal that stopped the close, even if the page already shows another error. Reveal a refused switch, the
-Terminal link choice, the Voice shortcut or microphone choice, or the Hosts idle auto-suspend picker with its failure
-line under it. A form whose words sit in the page (the file types list, the Voice preamble, a checkout field, a
-Tensorlake key) has its field revealed. ntfy's refusal and a failed Send test take the page's bottom, and on Export &
-import a failed export reveals the Export button from there and a failed inspection the Import button, each with its
-card's outcome line under it. On either card, if the progress or result and the button don't fit together, show the line
-in full, or its top if even the line doesn't fit (R-5YFKT). The recipe, credential and custom agent editors pin their
-refusals by the footer and scroll nothing. A credential save that a close sent or waits on and that missed hosts moves
-no focus into the page, where revealing a control could scroll the missed-host lines at the overview's top away. Focus
-stays where it was, or goes to the footer's Close when it was in the closing editor, unless the user moved on since the
-close's latest press (R-8E0C9). That can be the Close or Escape that asked, the question's Save, or a Close or Escape
-pressed again while it waits.
+Only when the user waited, apply the following page and scroll choices. Scroll to the refusal that stopped the close,
+even if the page already shows another error. Reveal a refused switch, the Terminal link choice, the Voice shortcut or
+microphone choice, or the Hosts idle auto-suspend picker with its failure line under it. A form whose words sit in the
+page (the file types list, the Voice preamble, a checkout field, a Tensorlake key) has its field revealed. ntfy's
+refusal and a failed Send test take the page's bottom, and on Export & import a failed export reveals the Export button
+from there and a failed inspection the Import button, each with its card's outcome line under it. On either card, if the
+progress or result and the button don't fit together, show the line in full, or its top if even the line doesn't fit
+(R-5YFKT). The recipe, credential and custom agent editors pin their refusals by the footer and scroll nothing. A
+credential save that a close sent or waits on and that missed hosts moves no focus into the page, where revealing a
+control could scroll the missed-host lines at the overview's top away. Focus stays where it was, or goes to the footer's
+Close when it was in the closing editor, unless the user moved on since the close's latest press (R-8E0C9). That can be
+the Close or Escape that asked, the question's Save, or a Close or Escape pressed again while it waits.
 
 enforced_by: test:credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
+test:credential_tests.rs::missed_hosts_do_not_interrupt_search,
+test:tensorlake_key_tests.rs::a_later_key_question_leaves_focus_in_search,
+test:tests.rs::a_second_close_renews_the_request_to_see_a_refusal,
+test:tests.rs::a_click_without_a_focus_change_still_counts_during_a_closing_save,
 test:credential_tests.rs::missed_hosts_from_a_close_stay_in_view_in_a_short_window,
 test:credential_tests.rs::missed_hosts_from_escape_in_the_secret_field_stay_in_view,
 test:credential_tests.rs::missed_hosts_from_a_close_waiting_on_the_editors_save_stay_in_view,
@@ -219,8 +234,8 @@ leaves none, so Settings could close with the failure unseen (R-0GZCQ). When the
 is not on screen, the page's row in the section list is therefore marked until the page is drawn, and a close asked
 before then shows the page instead of closing. The mark alone is not enough: a search lists only matching sections
 (R-JTDBW) and can hide it. The stopped close scrolls to the refusal like R-FCTN5, and comes before the question about
-unsaved edits. A page covered by search results is not on screen. Drawing the page takes a refused page Save's mark
-away, and so does an import.
+unsaved edits. A page covered by search results is not on screen. For a Save from either the page or the close question,
+drawing the page or importing a configuration takes the refusal mark away.
 
 A failed export is remembered apart from a refused page Save, so neither hides the other. Drawing its page is not enough
 to clear it. The failure line has to be painted wholly inside the page's visible area (its top, when it is taller), with
@@ -236,6 +251,8 @@ test:tests.rs::a_page_save_refused_with_no_input_since_shows_its_page,
 test:tests.rs::a_close_waiting_on_a_refused_page_save_still_shows_it,
 test:tests.rs::a_page_with_an_unsaved_edit_and_an_unseen_refusal_says_both,
 test:tests.rs::a_close_shows_an_unseen_refusal_before_it_closes_or_asks,
+test:tests.rs::a_refused_closing_save_leaves_search_hiding_its_page,
+test:transfer_tests.rs::close_reveals_a_hidden_closing_save_refusal_before_the_export_failure,
 test:transfer_tests.rs::a_successful_import_takes_an_unseen_refusals_mark_away,
 test:transfer_tests.rs::an_export_failure_away_from_the_page_waits_for_close,
 test:transfer_tests.rs::keep_editing_leaves_a_clipped_export_failure_unseen,

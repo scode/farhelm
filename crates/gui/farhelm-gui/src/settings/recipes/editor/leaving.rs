@@ -181,8 +181,11 @@ impl Editor {
         let id = cx.entity_id();
         match &self.host {
             super::Host::Recipes(parent) => {
+                // A closing Save can reach Recipes after the user has moved on. A withdrawn close
+                // still finishes the editor's save but has no press left to move focus for.
+                let press = self.save_receipt.editor_press(*mark);
                 let _ = parent.update(cx, |parent, cx| {
-                    parent.depart(id, departure, mark, window, cx)
+                    parent.depart(id, departure, press.as_ref(), window, cx)
                 });
             }
             super::Host::AddHost(departed) => {

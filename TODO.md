@@ -61,11 +61,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Leave Settings where the user moved during a closing Save.** For every reason closing can stop, preserve the new
-  page, search, focus and text. Show a failure even during search. Reveal the affected page directly if the user waited.
-  Reconcile R-MBG7X and R-4ZHP5 with R-V4P1S and R-8E0C9. Cover refused-close-save-pulls-user-back.md. From plan
-  `settings-pages-keep-edits`. Plan: `plans/queue/stay-put-on-close-save.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

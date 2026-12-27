@@ -1050,18 +1050,24 @@ fn confirm_the_leftover_delete(helm: &mut FakeHelm, cx: &mut VisualTestContext) 
     deletes.into_iter().next().unwrap()
 }
 
-/// R-56SP9: a leftover's Delete question holds a closing Save's close even when it was opened before the close, on a
-/// page the person has since left. The question is kept while another page is shown, so closing would dismiss it
-/// unanswered just the same. Settings stays on the page already shown rather than switching to the list's: a switch
-/// would move focus and clear a search after the person may have moved on (R-V4P1S).
-///
-/// Specified: with a leftover's Delete question opened on Containers, a post-clone command then typed on Checkouts, and
-/// Close and Save from there, the Save's done answer leaves Settings open on Checkouts; showing Containers again finds
-/// the question still waiting for its answer.
+/// A successful save still cannot dismiss an unanswered Delete (R-56SP9). If the user waited,
+/// show the question directly, even when they left it behind before closing Settings.
 #[gpui::test]
 fn a_closing_save_keeps_settings_open_under_a_question_left_on_another_page(
     cx: &mut TestAppContext,
 ) {
+    close_with_delete_question(cx, false);
+}
+
+/// A click into Search leaves Checkouts visible. Keep the keyboard there and identify the question
+/// instead of switching pages. Returning to Containers must still show the unanswered question.
+#[gpui::test]
+fn a_closing_save_reports_a_delete_question_after_a_click(cx: &mut TestAppContext) {
+    close_with_delete_question(cx, true);
+}
+
+/// Only the click during the write differs. Neither path may send a Delete or reload the list.
+fn close_with_delete_question(cx: &mut TestAppContext, moved: bool) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     show_containers_with(
         &mut helm,
@@ -1080,14 +1086,22 @@ fn a_closing_save_keeps_settings_open_under_a_question_left_on_another_page(
         Some("Checkouts"),
         "the premise: the close's Save runs from Checkouts"
     );
+    if moved {
+        click(cx, "settings-search-field");
+    }
     finish_a_closing_checkout_save(&mut helm, cx, save);
     assert!(any_open(cx), "Settings stays open");
-    assert_eq!(
-        heading(cx).as_deref(),
-        Some("Checkouts"),
-        "on the page already shown"
-    );
-    click(cx, section_button(Section::Containers));
+    if moved {
+        assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+        assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+        let line = super::tests::close_outcome(cx);
+        assert!(
+            line.contains("deletion") && line.contains("Containers"),
+            "{line}"
+        );
+        click(cx, section_button(Section::Containers));
+    }
+    assert_eq!(heading(cx).as_deref(), Some("Containers"));
     assert_eq!(
         sent(&mut helm),
         [],
