@@ -978,8 +978,9 @@ impl Core {
         core.told_phase = core.direct_agent_phase();
         core.told_pending = core.driver.pending_change(&core.plan);
         let mut out = Effects::default();
+        let ended = core.ended();
         core.driver
-            .on_restored(restored.format, restored.unrecorded_loss, &mut out);
+            .on_restored(restored.format, restored.unrecorded_loss, ended, &mut out);
         if !out.is_empty() {
             debug_assert!(out.outbound.is_empty(), "a restore sends nothing");
             core.apply(out, 0);

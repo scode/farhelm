@@ -464,6 +464,34 @@ fn commands_are_checked_against_the_new_session(cx: &mut TestAppContext) {
     }
 }
 
+/// A reconnect can show the attempted model in the strip without confirming that the command took effect.
+/// Keep the note until the host reports a pending or current value, even when both displays look alike.
+#[gpui::test]
+fn an_unverified_pick_does_not_settle_a_setting(cx: &mut TestAppContext) {
+    let mut h = opened(cx, idle());
+    h.submit("/model carbon");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    cut(&mut h, false);
+    let mut meta = settings();
+    for option in &mut meta.config_options {
+        option.current = "Unknown".into();
+    }
+    meta.unverified = Some(farhelm_proto::direct_agent::UnverifiedSelection {
+        model: "carbon".into(),
+        effort: Some("high".into()),
+    });
+    h.attach(advertising(snapshot(vec![], None, vec![]), meta.clone()));
+    assert_eq!(
+        h.settings_shown()[0],
+        strip::pair("Model", "Gemini 4 Carbon")
+    );
+    note(&mut h, Some(MODEL));
+    meta.config_options[0].pending = Some("carbon".into());
+    meta.selection_phase = Some(farhelm_proto::direct_agent::SelectionPhase::NextStart);
+    h.send(Event::SessionMetaUpdated(meta));
+    note(&mut h, None);
+}
+
 /// A missing wait during a turn leaves the setting unresolved (R-ZE9PQ). Even a queue
 /// update during the turn doesn't answer a setting. An actual value or an
 /// observed pending change does, including one ending at a different value.

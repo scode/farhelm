@@ -42,7 +42,8 @@ than a grid is R-HJEGZ.
   Tokens used and capacity are unsigned 64-bit counts with positive capacity and usage at most that capacity. Absence
   clears the reading. Omit it before displacing other data. Metadata distinguishes waiting, splitting and steering,
   advertises audio support and keeps pending next-turn choices separate from current settings. A prompt can explicitly
-  queue or target a turn.
+  queue or target a turn. Selection phase and an unverified model and effort are optional and for display only. An
+  unverified pair leaves current model and effort unknown.
 - R-5B6V2: Replies and thoughts have supervisor-minted item IDs and increasing revisions for appends, atomic
   replacements and withdrawals. Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost
   output (pre-format-3 checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps
@@ -84,7 +85,8 @@ than a grid is R-HJEGZ.
   at least one field, a permission request has no shortened diff or settled patch, and an event without a body has no
   counts for one); identifiers refuse control characters; a question's handles, answers and defaults are checked against
   its form (detail). Refuse a prompt that both queues and steers. A consequential form requires explicit answers. A
-  choice can offer custom text in place of a selection. Pinned children have distinct positive keys.
+  choice can offer custom text in place of a selection. Pinned children have distinct positive keys. An unverified
+  selection requires a model ID and can include an effort ID.
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
   strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both, and so is an encoded question
   response. The prompt queue (including intent and steer target), record, undelivered list and all pending questions
@@ -111,9 +113,15 @@ event.
 The supervisor advertises `mid_turn_behavior`. With `wait` (the default) a prompt waits until the turn ends. With
 `split` it supersedes the turn. With `steer` the viewer can direct the prompt to the open turn (R-6A50T). A viewer
 choosing Queue sends `intent: "queue"` to wait for a new turn. Omission means `default`. For each configuration option
-`current` is the confirmed value and optional `pending` is the choice requested for the next turn. A steer does not
-apply that choice. Only `audio_supported: true` advertises support for audio on an immediate send. A prompt that waits
-can reach another model, so the supervisor checks support at delivery.
+`current` gives the confirmed value when known. While an unverified attempt is shown, the model and effort in `current`
+are unknown placeholders. Optional `pending` gives the choice for a new turn, including one sent and still awaiting
+confirmation. A steer does not apply that choice. Only `audio_supported: true` advertises support for audio on an
+immediate send. A prompt that waits can reach another model, so the supervisor checks support at delivery.
+
+On snapshots and live updates `SessionMeta` can qualify the pending selection with `selection_phase` (`next_start` while
+unsent or `checking` once sent). It can also show an unverified attempt separately from both `current` and `pending`.
+Both fields default to absent. Older viewers can ignore them. Use them only for display, never for permissions,
+dispatch, media eligibility or persistence.
 
 Each live metadata update replaces the optional context reading. It holds the agent's reported tokens used and capacity
 as unsigned 64-bit counts. Reject a zero capacity or usage above capacity on decode. Absence clears the reading. Omit
@@ -200,6 +208,7 @@ no `if_waiting`, a waiting prompt and the older turn are both left alone. When `
 unanswered steer, stop that turn regardless of whether the steer is accepted.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::selection_labels_are_optional_on_snapshots_and_live_updates,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::ask_content_excludes_only_the_observation,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::command_completion_preserves_unknown_exit,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_stop_reason_has_a_pinned_wire_tag,
@@ -545,8 +554,9 @@ Reply and thought item IDs obey the same bounds as tool IDs. Their revisions are
 a patch's path and its optional move destination obey the diff path bounds. Only whole proposed patches may appear in
 permission requests, including in a snapshot.
 
-Reject a `steer_turn` alongside `intent: "queue"`. Whether a target is still steerable is the supervisor's decision.
-Pending configuration values are identifiers with the same bounds as current values.
+Reject a `steer_turn` alongside `intent: "queue"`. Whether a target is still steerable is the supervisor's decision. An
+unverified selection needs a nonempty model ID and may include an effort ID. Both IDs and pending configuration values
+have the same bounds as current values.
 
 On attach and live, each pinned child's key is a positive unsigned 64-bit number unique within the roster. Both its
 label and any assignment obey the label bound (4096 bytes).
@@ -579,6 +589,7 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::text_changes_require_a_key_
 test:crates/farhelm-proto/src/direct_agent/tests.rs::approval_requires_a_complete_proposed_patch,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::queue_and_steer_are_mutually_exclusive,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::pending_choices_have_the_same_bounds_as_current_choices,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::unverified_ids_have_the_same_bounds_as_choices,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_requests_reject_shortened_diffs,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::bodyless_events_reject_diff_totals_and_omitted_parts,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_updates_obey_the_same_bounds_as_catch_up,

@@ -4598,3 +4598,6 @@ retired: R-QKS1Y
   A metadata read showed each new pair. The maintainer chose to check on acceptance and retry once at completion for a
   possibly stale answer. A waiting new turn gets a two-second limit. Escape can't cancel the check, so a refused clear
   asks the user to wait. See “Codex model switches and startup notices” in `efforts/direct-agent-experience.md`.
+- 2026-12-27 (R-QHC43, R-Q52B9, R-H7VBZ) The separate next-turn line left the previous model where the user looked for
+  the new one. Show the pick there immediately, with a quiet qualifier where needed. The menu distinguishes it from the
+  settings Codex has confirmed. See “Codex model switches and startup notices” in `efforts/direct-agent-experience.md`.

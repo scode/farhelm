@@ -655,7 +655,12 @@ pub(crate) trait DirectAgentDriver: Send {
     /// `unrecorded_loss` says that the run may have lost output that the
     /// saved state does not account for, since its format could not
     /// (`Restored::unrecorded_loss`).
-    fn on_restored(&mut self, format: u16, unrecorded_loss: bool, out: &mut Effects);
+    ///
+    /// `ended` says that the agent had already exited or closed its output
+    /// when the state was saved. After an exit the older build has already
+    /// run [`Self::on_end`] and nothing runs it again, so this is the last
+    /// chance to drop what that build left behind.
+    fn on_restored(&mut self, format: u16, unrecorded_loss: bool, ended: bool, out: &mut Effects);
     /// Whether replay still has a chance to withdraw a hidden request or
     /// confirm an older switch. Until settlement only stops confined to
     /// the queue are safe (R-PS4ZX).

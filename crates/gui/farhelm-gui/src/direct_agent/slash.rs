@@ -6,8 +6,9 @@
 //! the conversation. Picking a row records it even when the draft is still a fragment.
 //!
 //! An [`Opening`] keeps the commands and choices the agent offered when the menu
-//! opened. Typing filters those rows. A withdrawal can refuse a command at the
-//! point of use ([`Slash::target`]), but can't change which row Enter would run.
+//! opened, including the marks for the reported and selected values. Typing filters those rows.
+//! A withdrawal can refuse a command at the point of use ([`Slash::target`]), but can't change
+//! which row Enter would run.
 //!
 //! A click is held to what was shown more strictly, since it goes by place: it runs a row only if the rows have not
 //! moved, nor the menu been hidden, in any frame drawn since the one on screen ([`Slash::press`],
@@ -63,7 +64,7 @@
 
 use farhelm_proto::SessionLaunch;
 use farhelm_proto::direct_agent::{
-    CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, SessionMeta,
+    CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, SelectionPhase, SessionMeta,
 };
 use farhelm_proto::text::{escaped, needs_spelling_out};
 use std::cell::{Cell, RefCell};
@@ -143,7 +144,7 @@ const PART_GAP: f32 = 7.;
 pub(crate) const ORIGIN_WIDTH: f32 = 128.;
 
 /// The origin pill's type size and weight, and its padding and border on each side: what, with the name's shaped
-/// width, decides whether a pill fits its slot ([`ORIGIN_WIDTH`], [`CURRENT_WIDTH`]).
+/// width, decides whether a pill fits its slot ([`ORIGIN_WIDTH`], [`CURRENT_WIDTH`], [`SELECTION_WIDTH`]).
 pub(crate) const PILL_TEXT_SIZE: f32 = 11.;
 pub(crate) const PILL_WEIGHT: FontWeight = FontWeight::MEDIUM;
 pub(crate) const PILL_PAD_X: f32 = 6.;
@@ -161,9 +162,11 @@ pub(crate) const CURRENT_TEXT: &str = "current";
 /// whole name and ID. The slot clips what does not fit; a test measures the word against it.
 pub(crate) const CURRENT_WIDTH: f32 = 64.;
 
-/// The width the current choice's name is cut to: [`TEXT_WIDTH`] less its pill's slot and the gap before it. The other
-/// choices keep the whole [`TEXT_WIDTH`], having no pill to make room for.
-const CURRENT_CHOICE_TEXT_WIDTH: f32 = TEXT_WIDTH - CURRENT_WIDTH - PART_GAP;
+/// Enough for "unconfirmed", the longest selection mark. A row can carry both marks when only the effort changes.
+pub(crate) const SELECTION_WIDTH: f32 = 92.;
+
+/// The strip has no visible qualifier between turns for a new pick. Explain its lifetime where it was chosen.
+pub(super) const PICK_NOTE: &str = "Your choice applies to the next new turn. Until then, Restart or a successful /clear discards it.";
 
 /// The name the menu gives Farhelm's own commands: their section header, their pill and the start of their accessible
 /// names.
@@ -303,15 +306,62 @@ pub(crate) enum Entry {
         name: HostText,
         /// The agent's current value.
         active: bool,
+        /// What the host has accepted for a new turn, frozen with the current mark for this opening.
+        selection: Option<&'static str>,
     },
 }
 
 /// The first advertised option a value command sets, if the agent offers one.
-fn option_for(command: Builtin, meta: &SessionMeta) -> Option<&ConfigOption> {
+pub(super) fn option_for(command: Builtin, meta: &SessionMeta) -> Option<&ConfigOption> {
     let category = command.category()?;
     meta.config_options
         .iter()
         .find(|option| option.category == category)
+}
+
+/// The host's pick for display only. Resolve both fields together so a newer pick supersedes the entire
+/// unverified attempt and a model without an explicit effort never inherits the previous model's effort.
+#[derive(Clone, Copy)]
+pub(super) struct Selection<'a> {
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    /// Between turns the strip shows a new pick without a mark. The menu still distinguishes it from current.
+    pub qualifier: Option<&'static str>,
+    /// Explain how long an unsent pick lasts, in both the menu and the strip's accessible description.
+    pub explain: bool,
+    pill: &'static str,
+}
+
+impl<'a> Selection<'a> {
+    /// No pick means the strip and menu can both use the reported settings as they stand. Older supervisors
+    /// don't distinguish a switch already sent from one waiting for its turn.
+    pub fn from_meta(meta: &'a SessionMeta, idle: bool) -> Option<Self> {
+        let pending = |command| option_for(command, meta)?.pending.as_deref();
+        let model = pending(Builtin::Model);
+        let effort = pending(Builtin::Effort);
+        if model.is_none() && effort.is_none() {
+            let attempt = meta.unverified.as_ref()?;
+            return Some(Self {
+                model: Some(&attempt.model),
+                effort: attempt.effort.as_deref(),
+                qualifier: Some("Unconfirmed"),
+                explain: false,
+                pill: "unconfirmed",
+            });
+        }
+        let (qualifier, pill, explain) = match meta.selection_phase {
+            Some(SelectionPhase::NextStart) => ((!idle).then_some("Next turn"), "next turn", true),
+            Some(SelectionPhase::Checking) => (Some("Checking"), "checking", false),
+            None => (Some("Pending"), "pending", idle),
+        };
+        Some(Self {
+            model,
+            effort,
+            qualifier,
+            pill,
+            explain,
+        })
+    }
 }
 
 /// Tab must be able to put the whole name into the draft as one visible word (R-QHC43).
@@ -324,21 +374,48 @@ fn listed_commands(meta: &SessionMeta) -> impl Iterator<Item = &CommandInfo> {
     })
 }
 
-/// Keep all three lists from one instant, including the active choice. Typing a
+/// The next model's effort list can omit the running effort entirely.
+/// Name both reported values independently of the rows a filter leaves.
+pub(super) fn with_current(mut words: HostSentence, meta: &SessionMeta) -> HostSentence {
+    let mut separator = "";
+    for (command, label) in [
+        (Builtin::Model, "Current model: "),
+        (Builtin::Effort, "Current effort: "),
+    ] {
+        if let Some(option) = option_for(command, meta) {
+            let value = super::view::prompt_strip::choice_label(Some(option), &option.current);
+            words = words.text(separator).text(label).host(&value).text(".");
+            separator = " ";
+        }
+    }
+    words
+}
+
+/// Keep all three lists from one instant, including the reported and selected choices. Typing a
 /// space after `/model` changes the filter in the same opening (R-51AQN).
 struct Catalog {
     commands: Vec<Entry>,
     choices: Vec<Entry>,
+    note: Option<HostSentence>,
 }
 
 impl Catalog {
     /// Keep the agent's order, each ID once. Row identity depends on it (R-SAMRN).
-    fn new(meta: &SessionMeta) -> Self {
+    fn new(meta: &SessionMeta, idle: bool) -> Self {
+        let selection = Selection::from_meta(meta, idle);
         let mut choices = Vec::new();
         for command in [Builtin::Model, Builtin::Effort] {
             let Some(option) = option_for(command, meta) else {
                 continue;
             };
+            let marked = selection.and_then(|pick| {
+                let id = match command {
+                    Builtin::Model => pick.model,
+                    Builtin::Effort => pick.effort,
+                    Builtin::Clear => None,
+                }?;
+                Some((id, pick.pill))
+            });
             let mut seen: Vec<&str> = Vec::new();
             for choice in &option.choices {
                 if seen.contains(&choice.id.as_str()) {
@@ -350,13 +427,32 @@ impl Catalog {
                     option_id: option.id.clone(),
                     id: HostText::from_host(choice.id.as_str()),
                     name: HostText::from_host(choice.name.as_str()),
-                    active: choice.id == option.current,
+                    // Even "Unknown" can be an offered ID. When the pair is unverified, the placeholder
+                    // in current cannot establish a match.
+                    active: meta.unverified.is_none() && choice.id == option.current,
+                    selection: marked
+                        .filter(|(id, _)| choice.id == *id)
+                        .map(|(_, mark)| mark),
                 });
             }
         }
         let mut catalog = Self {
             commands: Builtin::ALL.into_iter().map(Entry::Builtin).collect(),
             choices,
+            note: selection.and_then(|pick| {
+                let mut note = HostSentence::new("direct-agent-pick-words");
+                if pick.explain {
+                    note = note.text(PICK_NOTE);
+                }
+                if !idle && meta.unverified.is_none() {
+                    if pick.explain {
+                        note = note.text(" ");
+                    }
+                    Some(with_current(note, meta))
+                } else {
+                    pick.explain.then_some(note)
+                }
+            }),
         };
         catalog.add_commands(meta);
         catalog
@@ -427,7 +523,7 @@ impl Catalog {
 
 /// What a fresh menu would list. A dismissed fragment can reopen it if rows still match.
 pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
-    Catalog::new(meta).matching(query)
+    Catalog::new(meta, false).matching(query)
 }
 
 /// An exact name beats a longer command listed earlier. On ties the order
@@ -827,7 +923,7 @@ pub(crate) fn message(text: &str) -> Kept {
 }
 
 impl Entry {
-    /// Descriptions, labels and the current marker can change independently of the action.
+    /// Descriptions, labels and choice marks can change independently of the action.
     /// A choice's ID is local to its setting, so matching just the ID could change another option.
     pub(crate) fn same_action(&self, other: &Self) -> bool {
         match (self, other) {
@@ -1024,6 +1120,7 @@ pub(crate) struct Shown {
     pub(crate) entries: Vec<Entry>,
     pub(super) highlighted: Option<Highlight>,
     children: Vec<usize>,
+    note: Option<HostSentence>,
 }
 
 /// Only an arrow can authorize a highlight that's scrolled out of view
@@ -1058,6 +1155,10 @@ impl Shown {
         Some(Self {
             draft: draft.text.clone(),
             children: child_indexes(&entries),
+            note: catalog
+                .note
+                .clone()
+                .filter(|_| matches!(query, Query::Choices { .. })),
             entries,
             highlighted: highlighted.map(Highlight::Ordinary),
         })
@@ -1070,7 +1171,14 @@ impl Shown {
     /// Scroll by child, since section headers take space but never a highlight.
     fn reveal(&self, scroll: &ScrollHandle) {
         if let Some(index) = self.highlighted.map(Highlight::index) {
-            scroll.scroll_to_item(self.children[index]);
+            // At the last option reveal as much of the footer as fits.
+            // GPUI clamps to the end of the list. Targeting the footer
+            // itself could scroll the selected option off a short pane.
+            if self.note.is_some() && index + 1 == self.entries.len() {
+                scroll.scroll_to_top_of_item(self.children[index]);
+            } else {
+                scroll.scroll_to_item(self.children[index]);
+            }
         }
     }
 }
@@ -1117,12 +1225,33 @@ impl Slash {
             .is_some_and(|anchor| anchor.lacks_room_above(window))
     }
 
+    /// The note can be taller than the room below the last row. Page
+    /// like a wheel gesture, keeping the arrow pick and its Enter rights
+    /// intact even if the row has scrolled away (R-P2EH0).
+    pub(super) fn page_note(&self, up: bool) -> bool {
+        let Some(menu) = &self.opening else {
+            return false;
+        };
+        let scroll = &menu.frames.scroll;
+        let max = scroll.max_offset().y;
+        if menu.shown.note.is_none() || max <= px(0.) {
+            return false;
+        }
+        // Overlap pages so a line crossing the edge stays readable.
+        let page = scroll.bounds().size.height * 0.875;
+        let mut offset = scroll.offset();
+        offset.y = (offset.y + if up { page } else { -page }).clamp(-max, px(0.));
+        scroll.set_offset(offset);
+        true
+    }
+
     /// Follow an edit or a completion. Only the user's gesture can start a new
     /// opening. Keep the original lists as long as anything matches.
     pub(crate) fn change(
         &mut self,
         may_open: bool,
         meta: &SessionMeta,
+        idle: bool,
         window: &mut Window,
         cx: &mut Context<DirectAgentView>,
     ) {
@@ -1142,7 +1271,7 @@ impl Slash {
         // This opening is over. The same edit can start another one,
         // e.g. the space after /model when the choices arrived mid-word.
         let next = if may_open {
-            let catalog = Catalog::new(meta);
+            let catalog = Catalog::new(meta, idle);
             Shown::filtered(&catalog, &self.draft, query).map(|shown| (catalog, shown))
         } else {
             None
@@ -1675,6 +1804,23 @@ impl Render for SlashMenu {
             children
                 .push(row(entry.clone(), selected, agent, palette, &self.view).into_any_element());
         }
+        // Keep the note inside the scrollable list so even the shortest popover still has room for a row.
+        // It follows all the options, leaving their child indexes and the keyboard walk unchanged.
+        if let Some(note) = &shown.note {
+            children.push(
+                div()
+                    .id("direct-agent-pick-note")
+                    .role(Role::Label)
+                    .aria_label(note.accessible_name())
+                    .flex_none()
+                    .w(px(TEXT_WIDTH))
+                    .mx(px(8.))
+                    .text_size(metrics::TEXT_SM)
+                    .text_color(theme::color(palette.fg_dim))
+                    .child(note.clone().named_by_parent())
+                    .into_any_element(),
+            );
+        }
         list.children(children).into_any_element()
     }
 }
@@ -1732,8 +1878,8 @@ fn heading(origin: Origin, agent: AgentOrigin, palette: &Palette) -> AnyElement 
     option_heading(heading_id(origin), agent.name(origin), palette)
 }
 
-/// A row's pill: a command row's origin (Farhelm's name or the harness's product name) or the current choice's
-/// [`CURRENT_TEXT`]. One neutral treatment for every pill, never a warning's colors: an agent's command is no danger in
+/// A row's pill gives its origin, current mark or selection status.
+/// One neutral treatment for every pill, never a warning's colors: an agent's command is no danger in
 /// itself, and only telling rows apart matters. It is the quick switcher's "opens New" tag's shape and inks, quiet at
 /// rest and inverse on the highlighted row, where the rest cannot be read on the accent fill. It draws app words only,
 /// never anything the agent wrote, and is named by its row's label, which carries the same words.
@@ -1770,8 +1916,8 @@ fn row_pill(
 
 /// One row: the command or choice as a host sentence (the agent's parts escaped, R-67S0N) cut at the menu's computed
 /// width, named by that sentence, with hover help saying what a click does (a choice's help also names the choice
-/// whole, which the cut may hide). The current choice keeps its marker in a [`CURRENT_TEXT`] pill of its own after the
-/// words, which the cut never reaches, and its label ends " · current". A command row also shows whose it is
+/// whole, which the cut may hide). Choice marks follow the words in their own pills, out of reach of the cut.
+/// A command row also shows whose it is
 /// ([`Origin`]): its mark before the words, its pill in a slot of its own after them, and its accessible name opening
 /// with the same name ("Farhelm command: /clear — …"), the app's words put before the sentence and never into it
 /// (R-N9C6S). A click runs it if the menu and draft it was pressed in, and the connection it was drawn over, still
@@ -1820,20 +1966,29 @@ fn row(
         }
     };
     let origin = entry.origin();
-    let current = matches!(entry, Entry::Choice { active: true, .. });
-    // The current choice's marker is a pill outside the words, so the cut never reaches it, but its label still says
-    // so in words, as the row did before the pill: a screen reader hears it where it always did.
-    let label = match origin {
-        Some(origin) => words
-            .clone()
-            .prepend_text(origin_prefix(agent.name(origin)))
-            .accessible_name(),
-        None if current => words
-            .clone()
-            .text(format!(" · {CURRENT_TEXT}"))
-            .accessible_name(),
-        None => words.accessible_name(),
-    };
+    // Both marks can belong to one row. Reserve each slot before cutting the name and read the same
+    // marks aloud. Neither mark changes which row the arrows, a click or Enter will act on.
+    let mut label = words.clone();
+    let mut width = TEXT_WIDTH;
+    let mut pills = Vec::new();
+    if let Entry::Choice {
+        active, selection, ..
+    } = &entry
+    {
+        let marks = [
+            active.then(|| (current_pill_id(&id), CURRENT_TEXT, CURRENT_WIDTH)),
+            selection.map(|mark| (format!("{id}-selection").into(), mark, SELECTION_WIDTH)),
+        ];
+        for (id, mark, slot) in marks.into_iter().flatten() {
+            label = label.text(" · ").text(mark);
+            width -= slot + PART_GAP;
+            pills.push(pill_slot(slot, row_pill(id, mark, selected, palette)));
+        }
+    }
+    if let Some(origin) = origin {
+        label = label.prepend_text(origin_prefix(agent.name(origin)));
+    }
+    let label = label.accessible_name();
     let content = match origin {
         Some(origin) => {
             let (icon, ink) = agent.mark(origin, selected, palette);
@@ -1854,26 +2009,18 @@ fn row(
                     row_pill(origin_pill_id(&id), agent.name(origin), selected, palette),
                 ))
         }
-        None if current => div()
+        None => div()
             .flex()
             .items_center()
             .gap(px(PART_GAP))
             .child(
                 div()
                     .flex_none()
-                    .w(px(CURRENT_CHOICE_TEXT_WIDTH))
+                    .w(px(width))
                     .truncate()
                     .child(words.named_by_parent()),
             )
-            .child(pill_slot(
-                CURRENT_WIDTH,
-                row_pill(current_pill_id(&id), CURRENT_TEXT, selected, palette),
-            )),
-        None => div()
-            .flex_none()
-            .w(px(TEXT_WIDTH))
-            .truncate()
-            .child(words.named_by_parent()),
+            .children(pills),
     };
     let view = view.clone();
     OptionRow::new(id, label, help, Role::ListBoxOption)

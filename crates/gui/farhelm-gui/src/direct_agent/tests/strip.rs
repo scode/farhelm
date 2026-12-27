@@ -5,7 +5,9 @@
 //! back as [`Drawn`], the parts that keep their place as readings change. The context tests check what was
 //! painted in the space between them. The choice of key hint and the pane above the strip are tested in `tests.rs`.
 
-use farhelm_proto::direct_agent::{ContextUsage, QuestionRequest};
+use farhelm_proto::direct_agent::{
+    ContextUsage, QuestionRequest, SelectionPhase, UnverifiedSelection,
+};
 use gpui::{Bounds, Pixels, ScaledPixels};
 
 use super::super::view::prompt_strip::{
@@ -181,6 +183,16 @@ impl Drawn {
 }
 
 impl Harness<'_> {
+    /// The driver record omits descriptions, so look at the actual accessibility tree. In a narrow pane
+    /// this can be the only place a user can still read the qualifier.
+    fn strip_description(&mut self) -> Option<String> {
+        test_support::redraw(self.cx);
+        test_support::accessibility_tree(self.cx)
+            .into_iter()
+            .find(|node| node["element_id"] == STATUS_ID)
+            .and_then(|node| node["aria"]["description"].as_str().map(str::to_owned))
+    }
+
     /// The settings a fresh frame shows, from left to right.
     pub(super) fn settings_shown(&mut self) -> Vec<Pair> {
         let nodes = test_support::frame(self.cx);
@@ -195,7 +207,7 @@ impl Harness<'_> {
                 let [label, value] = &texts[..] else {
                     panic!("{id} draws its label and its value: {texts:?}");
                 };
-                let name = node.label.as_deref().unwrap_or_default().to_owned();
+                let name = test_support::spoken(node).unwrap_or_default().to_owned();
                 Some((
                     node.bounds.left(),
                     (label.text.to_string(), plain(&value.text), name),
@@ -422,9 +434,110 @@ fn the_strip_shows_only_what_the_agent_reports(cx: &mut TestAppContext) {
     }
 }
 
+/// The strip follows live metadata through a switch, including refusal and a different reported pair.
+/// A missing effort belongs to the selected model. Borrowing the old effort would promise a setting
+/// the host never accepted. Keep the draft in place and the reported pair available during work.
+#[test]
+fn the_strip_follows_the_hosts_selection() {
+    with_real_text_system(|cx| {
+        let mut h =
+            harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
+        h.cx.simulate_accessibility_activation();
+        let mut meta = models_with("a", &[("a", "A"), ("b", "B"), ("c", "C")]);
+        meta.mid_turn_behavior = MidTurnBehavior::Steer;
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta.clone()));
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("First line\nSecond line");
+        let draft = h.element_bounds(COMPOSER_ID);
+        let check =
+            |h: &mut Harness<'_>, model: &str, effort: Option<&str>, status: Option<&str>| {
+                let mut expected = vec![pair("Model", model)];
+                expected.extend(effort.map(|value| pair("Effort", value)));
+                expected.push(pair("Permissions", "Guarded"));
+                assert_eq!(h.settings_shown(), expected);
+                assert_eq!(h.has_element("direct-agent-selection"), status.is_some());
+                if let Some(status) = status {
+                    let mark = h.only_line("direct-agent-selection");
+                    assert_eq!(mark.text.as_ref(), status);
+                    let strip = h.strip();
+                    assert!(
+                        strip.settings[strip.settings.len() - 2].pair.right() <= mark.bounds.left()
+                    );
+                    assert!(mark.bounds.right() <= strip.settings.last().unwrap().pair.left());
+                    assert!(h.strip_description().unwrap().contains(status));
+                }
+                assert!(!h.has_element("direct-agent-next-settings"));
+            };
+        check(&mut h, "A", Some("Low"), None);
+        let initial = meta.clone();
+        meta.config_options[0].pending = Some("b".into());
+        meta.selection_phase = Some(SelectionPhase::NextStart);
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+        check(&mut h, "B", None, None);
+        assert_eq!(
+            h.strip_description().as_deref(),
+            Some(super::super::slash::PICK_NOTE)
+        );
+        assert_eq!(h.element_bounds(COMPOSER_ID), draft);
+        meta.config_options[1].pending = Some("high".into());
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+        check(&mut h, "B", Some("High"), None);
+        h.send(turn_one_started());
+        check(&mut h, "B", Some("High"), Some("Next turn"));
+        assert_eq!(
+            h.strip_description().unwrap(),
+            format!(
+                "Next turn. {} Current model: A. Current effort: Low.",
+                super::super::slash::PICK_NOTE
+            )
+        );
+        let busy = h.element_bounds(COMPOSER_ID);
+        meta.selection_phase = Some(SelectionPhase::Checking);
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+        check(&mut h, "B", Some("High"), Some("Checking"));
+        assert_eq!(h.element_bounds(COMPOSER_ID), busy);
+        h.send(DirectAgentOutput::SessionMetaUpdated(initial.clone()));
+        check(&mut h, "A", Some("Low"), None);
+        assert_eq!(h.element_bounds(COMPOSER_ID), busy);
+
+        for (id, label, effort, level) in [("b", "B", "high", "High"), ("c", "C", "low", "Low")] {
+            h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+            let mut report = initial.clone();
+            report.config_options[0].current = id.into();
+            report.config_options[1].current = effort.into();
+            h.send(DirectAgentOutput::SessionMetaUpdated(report));
+            check(&mut h, label, Some(level), None);
+            assert_eq!(h.strip_description(), None);
+        }
+
+        // An effort-only change keeps the model, even from an older host with no phase.
+        meta.config_options[0].pending = None;
+        meta.selection_phase = None;
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+        check(&mut h, "A", Some("High"), Some("Pending"));
+        for option in &mut meta.config_options {
+            option.current = "Unknown".into();
+            option.pending = None;
+            option.choices.clear();
+        }
+        meta.unverified = Some(UnverifiedSelection {
+            model: "b\u{202e}".into(),
+            effort: Some("high".into()),
+        });
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+        check(&mut h, "b<U+202E>", Some("high"), Some("Unconfirmed"));
+        meta.config_options[0].pending = Some("c".into());
+        meta.selection_phase = Some(SelectionPhase::NextStart);
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        check(&mut h, "c", None, Some("Next turn"));
+    });
+}
+
 /// Two identical drafts can run different commands. Once the menu closes the strip must tell them apart, even when
 /// the agent stops listing its command. At 320 px with large text the queue count shrinks first, leaving room
-/// for the whole pill until the settings arrive. The strip always says the whole pick to a screen reader.
+/// for the whole pill until the settings arrive. Even if a selection qualifier has to give way too,
+/// the strip still says both the whole pick and that qualifier to a screen reader.
 #[test]
 fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
     with_real_text_system(|cx| {
@@ -501,7 +614,25 @@ fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
             line.visible_bounds.size.width > px(0.) && line.text.ends_with('…'),
             "{line:?}"
         );
+        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(expected.clone()));
+        h.cx.simulate_accessibility_activation();
+        let mut meta = reported(["Unknown", "Unknown", "Guarded"].map(Some));
+        meta.unverified = Some(UnverifiedSelection {
+            model: "a-long-model-id".into(),
+            effort: Some("high".into()),
+        });
+        let draft = h.element_bounds(COMPOSER_ID);
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        let compact = h.strip();
+        assert!(compact.stacked());
+        assert_eq!(compact.strip, drawn.strip);
+        assert_eq!(compact.settings.len(), 3);
+        compact.check("unconfirmed pick");
+        h.assert_small_queue();
+        assert_eq!(h.element_bounds(COMPOSER_ID), draft);
+        assert!(!h.has_element("direct-agent-selection"));
         assert_eq!(test_support::label(h.cx, STATUS_ID), Some(expected));
+        assert_eq!(h.strip_description().unwrap(), "Unconfirmed.");
     });
 }
 

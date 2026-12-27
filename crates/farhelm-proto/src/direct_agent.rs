@@ -1195,6 +1195,25 @@ impl ContextUsage {
     }
 }
 
+/// How to label the pending model and effort together. An older supervisor may send the choices without a phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionPhase {
+    /// The supervisor has accepted a pick for the next new turn.
+    NextStart,
+    /// The supervisor sent the pick and is waiting to learn what the agent applied.
+    Checking,
+}
+
+/// A pick the agent might have applied. Only the viewer uses these IDs, never Restart or prompt delivery.
+/// No effort means there is no effort to show, even if the previous model had one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnverifiedSelection {
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 /// The session's current choices, commands, prompt policy and optional context reading.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {
@@ -1217,6 +1236,12 @@ pub struct SessionMeta {
     /// Display only. Older peers ignore this field, and the supervisor can omit it to fit the message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextUsage>,
+    /// Display only. A newer unsent pick takes precedence over a switch still being checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_phase: Option<SelectionPhase>,
+    /// Separate from current and pending so a reconnect cannot mistake an attempt for an acknowledgement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverified: Option<UnverifiedSelection>,
 }
 
 /// The viewer needs this distinction before sending. Only a steer targets an existing turn.
@@ -1662,6 +1687,12 @@ impl SessionMeta {
         }
         if let Some(current) = &self.current_mode {
             check_id("current mode id", current)?;
+        }
+        if let Some(attempt) = &self.unverified {
+            check_id("unverified model id", &attempt.model)?;
+            if let Some(effort) = &attempt.effort {
+                check_id("unverified effort id", effort)?;
+            }
         }
         check_list("configuration options", self.config_options.len())?;
         for option in &self.config_options {

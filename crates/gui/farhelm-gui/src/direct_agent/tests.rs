@@ -177,7 +177,7 @@ pub(crate) fn direct_sessions() -> CollectionState {
 
 /// The view gets the launch harness from the helm's row for `s1`, independently of the agent stream.
 /// Keep the row's agent kind consistent with that launch.
-fn direct_sessions_for(harness: LaunchHarness) -> CollectionState {
+pub(crate) fn direct_sessions_for(harness: LaunchHarness) -> CollectionState {
     let mut sessions = test_support::sessions(&["s1"]);
     let row = &mut sessions.entries[0].value;
     row["agent_kind"] = serde_json::json!(harness.agent_kind());
@@ -1151,12 +1151,14 @@ fn steering_turn() -> DirectAgentOutput {
         &[("m1", "First"), ("m2", "Second")],
     );
     model.pending = Some("m2".into());
+    snapshot.meta.selection_phase = Some(farhelm_proto::direct_agent::SelectionPhase::NextStart);
     snapshot.meta.config_options = vec![model];
     DirectAgentOutput::Snapshot(snapshot)
 }
 
 /// A write can be saved before the agent refuses it. Losing the outbox copy
-/// then would leave no way to recall the message beside a newer draft.
+/// then would leave no way to recall the message beside a newer draft. A next-turn
+/// model on the strip must still leave Enter steering the running turn.
 #[gpui::test]
 fn a_saved_steer_can_come_back_beside_a_newer_draft(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1168,10 +1170,12 @@ fn a_saved_steer_can_come_back_beside_a_newer_draft(cx: &mut TestAppContext) {
         test_support::label(h.cx, "direct-agent-steer-keys").as_deref(),
         Some("Enter steers · Ctrl+Enter queues")
     );
+    assert_eq!(h.settings_shown(), [strip::pair("Model", "Second")]);
     assert_eq!(
-        test_support::label(h.cx, "direct-agent-next-settings").as_deref(),
-        Some("Next turn · Model Second")
+        h.only_line("direct-agent-selection").text.as_ref(),
+        "Next turn"
     );
+    assert!(!h.has_element("direct-agent-next-settings"));
     h.submit("guide");
     let id = h.id_of("guide");
     assert!(matches!(

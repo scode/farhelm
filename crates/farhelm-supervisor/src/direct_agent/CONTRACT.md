@@ -944,7 +944,8 @@ repeat the start or issue another check for a read in flight.
 
 Format 11 has no switch read. If the start was already accepted, let a settings report in replay settle the switch.
 Otherwise settle it as unverified at the first admitted step after replay and release eligible prompts (R-ACCKR). A
-start still awaiting acceptance follows the ordinary acceptance rules.
+start still awaiting acceptance follows the ordinary acceptance rules. If the session had already ended or failed,
+withdraw its picks on restore instead (R-A6JEC).
 
 Format 11 adds the optional Guarded reviewer to the launch plan (only automatic review on Guarded Codex), and a distinct
 `client_user_message_id` to every Codex prompt in the write-ahead record and nowhere else (R-650Q4). Reject either field
@@ -1774,11 +1775,19 @@ Limit discovery to 16 pages and 128 KiB of retained choices. Warn and discard a 
 this session's choices and media capabilities only. Never replace the helm's launch catalog with it.
 
 Offer `/model` and `/effort` for the next `turn/start`. Validate effort against the next model. Keep the previous effort
-if still offered when changing model, else take the new model's advertised default. Show pending choices separately from
-the thread settings. A retraction, a steer or an unsolicited turn leaves them pending. A successful clear drops them. A
-rejected start drops the choice it carried, preserving any newer pick. Choosing the active pair again cancels an unsent
-change when no switch is awaiting confirmation. Recheck a newer pick against the active pair when the switch settles.
-Codex need not report a change to the same settings.
+if still offered when changing model, else take the new model's advertised default. A retraction, a steer or an
+unsolicited turn leaves choices pending. A successful clear drops them. A rejected start drops the choice it carried,
+preserving any newer pick. Choosing the active pair again cancels an unsent change when no switch is awaiting
+confirmation. Recheck a newer pick against the active pair when the switch settles. Codex need not report a change to
+the same settings.
+
+On attach and live, publish the pending choice on `SessionMeta` with `selection_phase` set to `next_start` for an unsent
+pick or `checking` for a sent switch awaiting confirmation. A newer unsent pick wins for both values and phase. Publish
+an unverified attempt as a separate display pair. Keep `ConfigOption.current` at `Unknown` even if Codex rerouted this
+turn. For any unknown setting, including after an unusable opening report or reroute, if that spelling matches an
+advertised or attempted ID, append a numbered suffix until it is distinct so older viewers cannot mistake it for
+confirmation. Keep `pending` absent unless a newer pick supplies it. A fresh verified report clears the unverified pair.
+When the session ends or fails, withdraw both sent and unsent picks on the live stream and in snapshots.
 
 **Confirming a switch.** Keep the verified pair from before the switch, if known. At the first proof of acceptance of a
 local start carrying a switch (reply or echo, R-ACCKR), use a validated root `thread/settings/updated` if one already
@@ -1934,6 +1943,7 @@ test:codex/settings.rs::repeated_cursor_discards_partial_choices,
 test:codex/settings.rs::only_a_confirmed_switch_replaces_the_saved_pair,
 test:codex/settings.rs::either_order_needs_both_reports,
 test:runtime/tests/codex.rs::two_switches_without_settings_notifications,
+test:runtime/tests/codex.rs::an_ended_legacy_session_withdraws_its_pick,
 test:codex/tests/switch.rs::a_stale_read_gets_one_retry_at_completion,
 test:codex/tests/switch.rs::the_first_waiting_start_bounds_the_check,
 test:codex/tests/switch.rs::an_effort_retry_names_the_model,
@@ -2593,7 +2603,12 @@ record and list travel beside the snapshot (R-ACCKR). What the host waits for be
 snapshot. A mode the agent lists more than once is kept once at opening, in configuration updates and replies, and when
 restoring a run saved by an earlier build, so the current mode is a single entry.
 
+When `fit_meta` drops non-current choices, keep the exact IDs for pending and unverified selections so the viewer can
+still name them. If cutting the tail of `config_options` drops a selection, clear both `selection_phase` and the
+unverified display pair with it.
+
 enforced_by: test:transcript.rs::subagents_give_way_before_pending_decisions,
+test:transcript.rs::fitting_keeps_selection_ids_until_their_options_are_cut,
 test:codex/children.rs::early_activity_requires_ancestry_and_keeps_the_first_clock,
 test:codex/children.rs::only_linked_children_compete_for_pins,
 test:codex/tests.rs::a_metadata_read_never_fetches_child_history,

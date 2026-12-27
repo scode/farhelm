@@ -5299,6 +5299,21 @@ impl DirectAgentView {
         }
     }
 
+    /// Kit binds plain page keys on the composer before any key listener.
+    /// Borrow them only while the editor owns an overflowing menu note.
+    /// The transcript keeps its separate Shift chords.
+    fn page_menu(&self, up: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor_has_focus(window, cx)
+            && self.slash_shown_open(window, cx).is_some()
+            && let Some(composer) = &self.composer
+            && !composer.state.holds_marked_text(window, cx)
+            && self.slash.page_note(up)
+        {
+            cx.stop_propagation();
+            window.refresh();
+        }
+    }
+
     /// Page the transcript up or down by its visible height, as Shift+PageUp and Shift+PageDown page a terminal's
     /// scrollback. A table's pinned heading and scrollbar are in place of rows, which must not be skipped.
     fn page(&mut self, up: bool, cx: &mut Context<Self>) {
@@ -5639,8 +5654,13 @@ impl DirectAgentView {
     /// An edit, a picked setting or Enter over a fragment can open a menu.
     /// Remember whether it matched, so Enter knows what a later close meant.
     fn follow_slash(&mut self, may_open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.slash
-            .change(may_open, self.transcript.meta(), window, cx);
+        self.slash.change(
+            may_open,
+            self.transcript.meta(),
+            self.transcript.turn().is_none(),
+            window,
+            cx,
+        );
         self.slash.draft.reopen = self.slash.is_open(window, cx);
         cx.notify();
     }
@@ -10012,7 +10032,7 @@ impl DirectAgentView {
         .into_any_element()
     }
 
-    /// Fit a long draft to the pane less pinned children, voice, settings, steering and the escaped copy. Basing the cap on
+    /// Fit a long draft to the pane less pinned children, voice, steering and the escaped copy. Basing the cap on
     /// transcript height would make it depend on the editor's own height. Changing it on a warning could grow
     /// the transcript and clamp a scrolled-up reader to the bottom (R-Q76YA).
     ///
@@ -10184,57 +10204,6 @@ impl DirectAgentView {
             .iter()
             .find(|mode| mode.id == current)
             .map(|mode| HostText::from_host(shown_name(&mode.name, current)))
-    }
-
-    /// The current value's name of the first option the agent advertises in `category` (its model, its effort), or
-    /// the value's ID when no advertised choice carries it or its name would show as nothing.
-    fn current_setting(&self, category: ConfigCategory) -> Option<HostText> {
-        let option = self
-            .transcript
-            .meta()
-            .config_options
-            .iter()
-            .find(|option| option.category == category)?;
-        let name = option
-            .choices
-            .iter()
-            .find(|choice| choice.id == option.current)
-            .map_or(option.current.as_str(), |choice| {
-                shown_name(&choice.name, &option.current)
-            });
-        Some(HostText::from_host(name))
-    }
-
-    /// The active model and effort stay in the strip. Show the pending
-    /// choices separately, even between turns, until the host settles them.
-    fn next_turn_settings(&self) -> Option<HostSentence> {
-        let mut line = HostSentence::new("direct-agent-next-settings").text("Next turn");
-        let mut any = false;
-        for (category, label) in [
-            (ConfigCategory::Model, " · Model "),
-            (ConfigCategory::Effort, " · Effort "),
-        ] {
-            let Some(option) = self
-                .transcript
-                .meta()
-                .config_options
-                .iter()
-                .find(|option| option.category == category)
-            else {
-                continue;
-            };
-            let Some(id) = option.pending.as_deref() else {
-                continue;
-            };
-            let name = option
-                .choices
-                .iter()
-                .find(|choice| choice.id == id)
-                .map_or(id, |choice| shown_name(&choice.name, id));
-            line = line.text(label).host(&HostText::from_host(name));
-            any = true;
-        }
-        any.then_some(line)
     }
 
     /// Keep the two destinations visible even when the settings and queue
@@ -11576,11 +11545,8 @@ impl Render for DirectAgentView {
             .children(warnings)
             .children(self.clear_notes());
         let steering = self.steering_controls(window, cx);
-        let pending = self.next_turn_settings();
-        // Budget the compact button's line, padding and border separately
-        // from the one-line pending settings and the variable-height strip.
-        let settings_room =
-            if steering.is_some() { 23. } else { 0. } + if pending.is_some() { 17. } else { 0. };
+        // The compact Queue button's line, padding and border sit below the editor.
+        let steering_room = if steering.is_some() { 23. } else { 0. };
         let prompt_area = if let Some(composer) = composer {
             prompt_area
                 .debug_selector(|| slash::ANCHOR_ID.into())
@@ -11588,16 +11554,6 @@ impl Render for DirectAgentView {
                 .child(self.slash.track_anchor(window, cx))
                 .child(self.attach_strip(composer, attached, window, cx))
                 .children(steering)
-                .children(pending.map(|line| {
-                    div()
-                        .flex_none()
-                        .truncate()
-                        .px(px(PANE_PADDING))
-                        .line_height(px(17.))
-                        .text_size(theme::metrics::TEXT_SM)
-                        .text_color(tone_color(Tone::Plain))
-                        .child(line)
-                }))
                 .children(spelling)
                 .into_any_element()
         } else {
@@ -11636,7 +11592,7 @@ impl Render for DirectAgentView {
                         };
                         if view.still_shown(&measured) {
                             let height = bounds.size.height
-                                - px(voice_room + spelling_room + settings_room)
+                                - px(voice_room + spelling_room + steering_room)
                                 - pin_room;
                             view.fit_composer(bounds.size.width, height, window, cx);
                             cx.emit(measured);
@@ -11658,6 +11614,16 @@ impl Render for DirectAgentView {
             .when(!self.inert, |root| {
                 root.key_context(actions::DIRECT_AGENT_CONTEXT)
                     .capture_key_down(cx.listener(Self::key_down))
+                    .capture_action(cx.listener(
+                        |view, _: &gpui_component::input::MovePageUp, window, cx| {
+                            view.page_menu(true, window, cx);
+                        },
+                    ))
+                    .capture_action(cx.listener(
+                        |view, _: &gpui_component::input::MovePageDown, window, cx| {
+                            view.page_menu(false, window, cx);
+                        },
+                    ))
                     .when(THIS_PLATFORM == Platform::Linux && self.steers(), |root| {
                         root.capture_action(cx.listener(
                             |view, enter: &gpui_component::input::Enter, window, cx| {

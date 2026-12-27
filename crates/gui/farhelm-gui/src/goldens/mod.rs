@@ -1124,6 +1124,20 @@ static SCENES: &[Scene] = &[
         setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptWorking, cx),
     },
     Scene {
+        name: "direct-agent-prompt-switch",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptSwitch, cx),
+    },
+    Scene {
+        name: "direct-agent-prompt-unconfirmed-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            direct_agent::setup(state, direct_agent::Frame::PromptUnconfirmed, cx)
+        },
+    },
+    Scene {
         name: "direct-agent-prompt-finished",
         size: direct_agent::NORMAL,
         draw: direct_agent::draw,

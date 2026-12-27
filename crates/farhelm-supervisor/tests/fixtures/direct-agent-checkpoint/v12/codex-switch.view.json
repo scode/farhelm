@@ -27,7 +27,8 @@
           "id": "Guarded",
           "name": "Guarded"
         }
-      ]
+      ],
+      "selection_phase": "checking"
     },
     "phase": "ready",
     "queued_prompts": [

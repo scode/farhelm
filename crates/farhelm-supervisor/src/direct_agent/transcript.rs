@@ -491,8 +491,7 @@ fn shed_commands(meta: &mut SessionMeta) {
     meta.commands.clear();
 }
 
-/// Keep only each configuration option's current choice, which the session
-/// shows; the others are only what a picker would offer.
+/// Keep each current choice's label. Pending and unverified choices can still be shown by their exact IDs.
 fn shed_other_choices(meta: &mut SessionMeta) {
     for option in &mut meta.config_options {
         let current = option.current.clone();
@@ -520,6 +519,28 @@ pub(super) fn context_fits(meta: &SessionMeta) -> bool {
     encoded_len(&DirectAgentOutput::SessionMetaUpdated(largest)) <= MAX_EVENT_BYTES
 }
 
+/// Live updates and snapshots must agree when a selection straddles the cut. A partial pair would look like
+/// a different request, and retaining only its phase would qualify an unrelated choice.
+fn halve_options(meta: &mut SessionMeta) {
+    use farhelm_proto::direct_agent::ConfigCategory;
+    let keep = meta.config_options.len() / 2;
+    let loses_selection = meta.config_options[keep..].iter().any(|option| {
+        option.pending.is_some()
+            || matches!(
+                option.category,
+                ConfigCategory::Model | ConfigCategory::Effort
+            )
+    });
+    meta.config_options.truncate(keep);
+    if loses_selection || keep == 0 {
+        meta.selection_phase = None;
+        meta.unverified = None;
+        for option in &mut meta.config_options {
+            option.pending = None;
+        }
+    }
+}
+
 /// Cut `meta` after omitting context: commands first, then configuration
 /// choices other than the current ones, modes other than the current one,
 /// and last the configuration options' tail, halving it. The current mode
@@ -538,8 +559,7 @@ fn fit_meta(meta: &mut SessionMeta, fits: impl Fn(&SessionMeta) -> bool) {
     }
     shed_other_modes(meta);
     while !fits(meta) && !meta.config_options.is_empty() {
-        let keep = meta.config_options.len() / 2;
-        meta.config_options.truncate(keep);
+        halve_options(meta);
     }
 }
 
@@ -1755,8 +1775,7 @@ pub(crate) fn snapshot(
         shed_other_modes(&mut state.meta);
     }
     while base_len(&state) > limit / 2 && !state.meta.config_options.is_empty() {
-        let keep = state.meta.config_options.len() / 2;
-        state.meta.config_options.truncate(keep);
+        halve_options(&mut state.meta);
     }
     // Decisions and held prompts must survive even the largest roster.
     // The count and coverage are also used outside the pinned list.
@@ -1969,7 +1988,44 @@ mod tests {
             mid_turn_behavior: farhelm_proto::direct_agent::MidTurnBehavior::Split,
             audio_supported: true,
             context: None,
+            ..SessionMeta::default()
         }
+    }
+
+    /// Losing a label is harmless because the viewer has IDs. Losing an option must also remove the display
+    /// hints and any surviving half of a pick, or an effort change could look like a model-only change.
+    #[test]
+    fn fitting_keeps_selection_ids_until_their_options_are_cut() {
+        use farhelm_proto::direct_agent::{SelectionPhase, UnverifiedSelection};
+        let mut meta = enormous_meta();
+        meta.config_options.truncate(2);
+        meta.config_options[0].category = ConfigCategory::Model;
+        meta.config_options[1].category = ConfigCategory::Effort;
+        for option in &mut meta.config_options {
+            option.pending = Some(option.choices[0].id.clone());
+        }
+        meta.selection_phase = Some(SelectionPhase::NextStart);
+        meta.unverified = Some(UnverifiedSelection {
+            model: "earlier".into(),
+            effort: None,
+        });
+        fit_meta(&mut meta, |m| {
+            m.config_options.iter().all(|o| o.choices.len() == 1)
+        });
+        assert_eq!(
+            meta.config_options[0].pending.as_deref(),
+            Some("choice-0-0")
+        );
+        assert_eq!(
+            meta.config_options[1].pending.as_deref(),
+            Some("choice-1-0")
+        );
+        assert_eq!(meta.selection_phase, Some(SelectionPhase::NextStart));
+        assert_eq!(meta.unverified.as_ref().unwrap().model, "earlier");
+        fit_meta(&mut meta, |m| m.config_options.len() == 1);
+        assert!(meta.config_options[0].pending.is_none());
+        assert!(meta.selection_phase.is_none());
+        assert!(meta.unverified.is_none());
     }
 
     /// Why: every live event is encoded for each viewer's stream, which
@@ -3750,6 +3806,12 @@ mod tests {
                     mid_turn_behavior: farhelm_proto::direct_agent::MidTurnBehavior::Split,
                     audio_supported: true,
                     context: ContextUsage::new(u64::MAX, u64::MAX),
+                    // A new pick can coexist with an older unverified attempt. Include both in the size bound.
+                    selection_phase: Some(farhelm_proto::direct_agent::SelectionPhase::NextStart),
+                    unverified: Some(farhelm_proto::direct_agent::UnverifiedSelection {
+                        model: id("model".into()),
+                        effort: Some(id("effort".into())),
+                    }),
                 },
                 plan: plan.clone(),
                 turn: Some(ActiveTurn {

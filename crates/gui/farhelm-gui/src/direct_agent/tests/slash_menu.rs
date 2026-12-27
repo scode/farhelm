@@ -80,6 +80,253 @@ fn the_open_menu_keeps_its_choices_and_current_mark(cx: &mut TestAppContext) {
     );
 }
 
+/// A pick can be waiting, in flight or unverified. Only the host's current value gets the current
+/// mark, and neither mark can move under the pointer. Measure the pills with the real font since
+/// a clipped mark can silently hide the very distinction the menu is supposed to make.
+#[test]
+fn the_menu_distinguishes_the_pick_from_the_current_choice() {
+    use farhelm_proto::direct_agent::{SelectionPhase, UnverifiedSelection};
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h =
+            harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
+        let initial = models_with("A", &[("A", "A"), ("B", "B")]);
+        h.attach(advertising(snapshot(vec![], None, vec![]), initial.clone()));
+        h.choose();
+        for (phase, mark, explain) in [
+            (Some(SelectionPhase::NextStart), "next turn", true),
+            (Some(SelectionPhase::Checking), "checking", false),
+            (None, "pending", true),
+            (None, "unconfirmed", false),
+        ] {
+            let mut meta = initial.clone();
+            let current = if mark == "unconfirmed" {
+                for option in &mut meta.config_options {
+                    option.current = "Unknown".into();
+                }
+                meta.unverified = Some(UnverifiedSelection {
+                    model: "B".into(),
+                    effort: None,
+                });
+                "A"
+            } else {
+                meta.config_options[0].pending = Some("B".into());
+                meta.selection_phase = phase;
+                "A · current"
+            };
+            h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+            assert!(h.editor_focused());
+            h.type_in("/model ");
+            h.present();
+            let rows = [current.to_owned(), format!("B · {mark}")];
+            assert_eq!(h.menu_rows(), rows);
+            let note = test_support::label(h.cx, "direct-agent-pick-note");
+            assert_eq!(note.as_deref(), explain.then_some(slash::PICK_NOTE));
+            let pill = h.only_line(&format!("{}-selection", choice_row("B")));
+            assert_eq!(pill.text.as_ref(), mark);
+            assert!(pill_width(&mut h, mark) <= slash::SELECTION_WIDTH);
+            assert!(pill.visible_bounds.size.width + px(0.5) >= pill.bounds.size.width);
+            h.send(DirectAgentOutput::SessionMetaUpdated(initial.clone()));
+            h.present();
+            assert_eq!(h.menu_rows(), rows);
+            keys(h.cx, "ctrl-c");
+            assert!(!h.menu_open());
+        }
+    });
+}
+
+/// A choice for the next turn can replace the entire effort list.
+/// The running effort must still be readable without making it selectable.
+#[gpui::test]
+fn the_menu_remembers_the_reported_pair_outside_the_choices(cx: &mut TestAppContext) {
+    let mut h = harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
+    let mut meta = models_with("a", &[("a", "Alpha"), ("b", "Bravo")]);
+    meta.mid_turn_behavior = MidTurnBehavior::Steer;
+    meta.config_options[0].pending = Some("b".into());
+    meta.config_options[1] = option("effort", ConfigCategory::Effort, "high", &[("low", "Low")]);
+    meta.config_options[1].pending = Some("low".into());
+    meta.selection_phase = Some(farhelm_proto::direct_agent::SelectionPhase::NextStart);
+    h.attach(advertising(snapshot(vec![], None, vec![]), meta.clone()));
+    h.choose();
+    h.send(turn_one_started());
+    assert!(h.editor_focused());
+    h.type_in("/effort ");
+    h.present();
+    assert_eq!(h.menu_rows(), ["Low (low) · next turn"]);
+    let note = test_support::label(h.cx, "direct-agent-pick-note").unwrap();
+    assert!(
+        note.contains("Current model: Alpha. Current effort: high."),
+        "{note}"
+    );
+    meta.config_options[1].current = "low".into();
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, "direct-agent-pick-note").unwrap(),
+        note
+    );
+}
+
+/// The arrows wrap at the last choice. That step must reveal the
+/// explanation too, without moving the option out of Enter's reach.
+#[test]
+fn the_last_choice_reveals_the_footer_by_keyboard() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h =
+            harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
+        let ids: Vec<_> = (0..30).map(|i| format!("m{i}")).collect();
+        let choices: Vec<_> = ids.iter().map(|id| (id.as_str(), id.as_str())).collect();
+        let mut meta = models_with("m0", &choices);
+        meta.config_options[0].pending = Some("m1".into());
+        meta.selection_phase = Some(farhelm_proto::direct_agent::SelectionPhase::NextStart);
+        h.open_menu(meta, "/model ");
+        let last = choice_row("m29");
+        assert!(
+            !h.read(|v, _| v.presented_in_view("/model "))
+                .unwrap()
+                .contains(&last)
+        );
+        keys(h.cx, "up");
+        h.present();
+        assert!(
+            h.read(|v, _| v.presented_in_view("/model "))
+                .unwrap()
+                .contains(&last)
+        );
+        let menu = h.element_bounds(slash::MENU_ID);
+        let note = h.element_bounds("direct-agent-pick-note");
+        assert!(note.top() >= menu.top() && note.bottom() <= menu.bottom() + px(0.5));
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [set_config("model", "m29")]);
+    });
+}
+
+/// Even a single choice can leave too little room for the explanation
+/// and the running effort. Plain page keys must reach both ends without
+/// changing the pick, taking editor focus or adding another menu row.
+#[test]
+fn a_short_menu_pages_the_note_from_the_editor() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h =
+            harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
+        let mut meta = models_with("a", &[("a", "Alpha"), ("b", "Bravo")]);
+        meta.config_options[0].pending = Some("b".into());
+        meta.config_options[1] =
+            option("effort", ConfigCategory::Effort, "high", &[("low", "Low")]);
+        meta.config_options[1].pending = Some("low".into());
+        meta.selection_phase = Some(farhelm_proto::direct_agent::SelectionPhase::NextStart);
+        meta.mid_turn_behavior = MidTurnBehavior::Steer;
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta));
+        h.choose();
+        h.send(turn_one_started());
+        h.type_in("/effort ");
+        h.present();
+        let below = PANE.1 - f32::from(test_support::bounds(h.cx, slash::ANCHOR_ID).top());
+        h.resize(below + 90.);
+        h.present();
+        let compact = below + 90. - f32::from(test_support::bounds(h.cx, slash::ANCHOR_ID).top());
+        h.resize(compact + 50.);
+        h.present();
+        let menu = h.element_bounds(slash::MENU_ID);
+        let note = "direct-agent-pick-note";
+        assert!(h.element_bounds(note).bottom() > menu.bottom());
+        assert!(
+            test_support::label(h.cx, note)
+                .unwrap()
+                .contains("Current effort: high.")
+        );
+        assert!(h.editor_focused());
+        keys(h.cx, "down");
+        h.present();
+        let pick = h.read(|v, _| v.presented_highlight("/effort ")).unwrap();
+        for _ in 0..8 {
+            keys(h.cx, "pagedown");
+            if h.element_bounds(note).bottom() <= menu.bottom() {
+                break;
+            }
+        }
+        assert!(h.element_bounds(note).bottom() <= menu.bottom() + px(0.5));
+        assert_eq!(
+            h.read(|v, _| v.presented_highlight("/effort ")),
+            Some(pick.clone())
+        );
+        assert!(h.editor_focused());
+        keys(h.cx, "pageup pageup pageup pageup");
+        // keys presents before the gesture. The scroll offset changes
+        // during it, but Enter checks the last presented frame too.
+        h.present();
+        let row = h.element_bounds(&pick);
+        assert!(
+            row.top() >= menu.top() && row.bottom() <= menu.bottom() + px(0.5),
+            "{menu:?} {row:?}"
+        );
+        assert!(
+            h.read(|v, _| v.presented_in_view("/effort "))
+                .unwrap()
+                .contains(&pick)
+        );
+        assert_eq!(h.menu_rows(), ["Low (low) · next turn"]);
+    });
+}
+
+/// Until the host accepts the command, even a deliberate pick may still be refused. Check both
+/// activation paths. Only the new metadata changes the strip and adds the explanation to the menu.
+#[gpui::test]
+fn a_pick_reaches_the_strip_only_after_host_acceptance(cx: &mut TestAppContext) {
+    for pointer in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness_with_sessions(
+            &mut app,
+            direct_sessions_for(LaunchHarness::CodexDirect),
+            vec![],
+        );
+        let mut meta = models_with("A", &[("A", "A"), ("B", "B")]);
+        h.open_menu(meta.clone(), "/model ");
+        assert_eq!(h.menu_rows(), ["A · current", "B"]);
+        assert!(!h.has_element("direct-agent-pick-note"));
+        if pointer {
+            h.click_row(&choice_row("B"));
+        } else {
+            keys(h.cx, "down enter");
+        }
+        assert_eq!(h.sent(), [set_config("model", "B")]);
+        assert_eq!(h.settings_shown()[0], strip::pair("Model", "A"));
+        meta.config_options[0].pending = Some("B".into());
+        meta.config_options[1].pending = Some("high".into());
+        meta.selection_phase = Some(farhelm_proto::direct_agent::SelectionPhase::NextStart);
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        assert_eq!(h.settings_shown()[0], strip::pair("Model", "B"));
+        assert!(h.editor_focused());
+        h.type_in("/effort ");
+        h.present();
+        assert_eq!(
+            h.menu_rows(),
+            ["Low (low) · current", "High (high) · next turn"]
+        );
+        assert_eq!(
+            test_support::label(h.cx, "direct-agent-pick-note").as_deref(),
+            Some(slash::PICK_NOTE)
+        );
+        // The footer is below the last option but the arrows must step straight past it.
+        keys(h.cx, "down down enter");
+        assert_eq!(h.sent(), [set_config("effort", "low")]);
+        app.quit();
+    }
+}
+
+/// Antigravity advertises both kinds of choices. Without a staged pick, neither menu should say
+/// anything about losing the setting on Restart.
+#[gpui::test]
+fn antigravity_has_no_next_turn_explanation(cx: &mut TestAppContext) {
+    for draft in ["/model ", "/effort "] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.open_menu(settings(), draft);
+        assert_eq!(h.menu_rows().len(), 2);
+        assert!(!h.has_element("direct-agent-pick-note"));
+        app.quit();
+    }
+}
+
 /// The list can arrive after typing starts. Even a newly arrived exact match mustn't move
 /// the highlight. Once filled, the section stays put until the next opening.
 #[gpui::test]
