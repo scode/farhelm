@@ -156,6 +156,16 @@ jobs:
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo nextest run -p farhelm-supervisor -p farhelm-teststate -p farhelm --lib --test terminal_host_spawn --test terminal_host_client --test terminal_host_stop --test terminal_host_registry --test terminal_host_runtime -E 'test(/^hosts::/) | binary(terminal_host_spawn) | binary(terminal_host_client) | binary(terminal_host_stop) | binary(terminal_host_registry) | binary(terminal_host_runtime)' || status=1
           exit "${status:-0}"
+      # The app decides whether to start the updater from the running bundle
+      # and the installation at the usual path. Exercise both on a native
+      # filesystem, including symlink aliases and a dangling destination.
+      - name: Check the Mac app's update location
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/record-test-run.py \
+            --runner nextest --kind development --selection 'macOS updater location' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run --locked -p farhelm-desktop --lib -E 'test(/the_updater_runs_only_for_the_installed_release_bundle|a_symlinked_path_to_the_installed_bundle_counts|a_moved_release_hands_the_window_only_location_advice/)'
       - name: Retain failure evidence
         if: failure()
         uses: actions/upload-artifact@v7

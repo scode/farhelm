@@ -34,7 +34,9 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
 
 - R-NW21E: The installer runs as the current user without root.
 - R-5M9VZ: On the Mac, `~/Applications/Farhelm.app` is the whole installation and for now the only user-facing launch
-  path; `~/.local/bin/farhelm` is only a link into it; no custom install directory.
+  path; `~/.local/bin/farhelm` is only a link into it; no custom install directory. On success the Mac installer tells
+  the user to keep Farhelm in Applications in their home folder for updates, including after a successful handoff to an
+  older installer, without promising that older releases can update themselves.
 - R-8C7DA: Releases that cannot be updated while running, or that lack the app resources, are refused before anything
   installed changes.
 - R-VERDV: Installation does not create or start services; the desktop app manages its own helm and local supervisor.
@@ -280,8 +282,13 @@ enforced_by: review
 
 `~/.local/bin/farhelm` exists for using `farhelm` from a terminal. There is no custom install directory.
 
+On a fresh install or an update, tell the user to keep Farhelm in Applications in their home folder for updates. After
+an older installer succeeds (R-MC7MN), explain that versions that can update themselves need this location.
+
 enforced_by: test:scripts/test-install-sh.sh::fresh install: ~/.local/bin/farhelm is a symlink to the forwarder,
-test:scripts/test-install-sh.sh::fresh install: no farhelm-desktop in the bin directory
+test:scripts/test-install-sh.sh::fresh install: no farhelm-desktop in the bin directory,
+test:scripts/test-install-sh.sh::assert_closing_message_contract, test:scripts/test-install-sh.sh::hand-off (pinned):
+qualifies the location advice, test:scripts/test-install-sh.sh::hand-off failure: no success report
 
 ### R-8C7DA: Releases refused before anything changes
 

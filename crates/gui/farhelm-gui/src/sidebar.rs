@@ -4,8 +4,8 @@
 //! `desktop/INTERNALS.md` has the app bar's contents, R-Z7WHP to R-S1EJY). Ported from the old app's
 //! `.app-sidebar` column, its `app_bar.rs` and the `sidebar-width.js` script with its `.sidebar-resize-handle`, at the
 //! reference commit. The column is, top to bottom, the app header ([`header`]: the wordmark and the version readout,
-//! across the whole sidebar, the host rail's column included) and the session list, whose own row holds the host rail
-//! and the list beside it.
+//! across the whole sidebar, the host rail's column included), a warning if this copy cannot update here (R-T6ZEB),
+//! and the session list, whose own row holds the host rail and the list beside it.
 //!
 //! - **The width is a helm preference.** It is [`Preferences::sidebar_width`], the whole sidebar with the 56-pixel
 //!   collapsed rail included, shared by every client of the helm (the maintainer's decision of 2026-11-13; the old app
@@ -67,12 +67,12 @@ use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences, SIDEBAR_WIDTH_RANGE};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement, Pixels, Render, Styled, Window, div, prelude::FluentBuilder as _,
-    px,
+    IntoElement, ParentElement, Pixels, Render, StatefulInteractiveElement as _, Styled, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 
 use crate::components::{Divider, DividerDrag, DividerStep, HoverHelp, Role};
-use crate::desktop::{linux_title_bar, title_band, updates};
+use crate::desktop::{MovedApp, linux_title_bar, title_band, updates};
 use crate::session::{self, PerSession};
 use crate::session_list::SessionList;
 use crate::session_list::host_rail::expansion;
@@ -386,6 +386,38 @@ fn header_floats(width: u32, window: &Window) -> bool {
             <= px(width as f32) + MAIN_PANE_MIN_WIDTH + px(1.)
 }
 
+/// The desktop checked the destination once at launch. Even if it was empty then, telling the user
+/// unconditionally to move this copy there could have them overwrite a newer installation (R-T6ZEB).
+fn location_warning(moved: MovedApp, palette: &theme::Palette) -> impl IntoElement {
+    let words = match moved {
+        MovedApp::Vacant => {
+            "This copy can’t update here. Quit Farhelm. If there’s no Farhelm.app in Applications in \
+             your home folder, move this copy there as Farhelm.app and reopen it. Don’t replace anything."
+        }
+        MovedApp::Installed => {
+            "You opened another copy of Farhelm. This copy can’t update here. Quit and open Farhelm.app in \
+             Applications in your home folder if it’s still there."
+        }
+        MovedApp::Uncertain => {
+            "This copy can’t update here. Quit Farhelm and check Applications in your home folder first. \
+             If Farhelm.app isn’t there, move this copy into that folder as Farhelm.app and reopen it. Don’t replace anything."
+        }
+    };
+    div()
+        .id("app-location-warning")
+        .role(Role::Label)
+        .aria_label(words)
+        .flex_none()
+        .w_full()
+        .px(px(10.))
+        .py(px(4.))
+        .bg(theme::color(palette.warn_bg))
+        .text_color(theme::color(palette.warn_bright))
+        .text_size(metrics::TEXT_SM)
+        .line_height(px(16.))
+        .child(words)
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_count::record("sidebar", cx);
@@ -405,6 +437,10 @@ impl Render for Sidebar {
             .border_color(theme::color(palette.border_sidebar_edge))
             .when(!header_floats(shown, window), |column| {
                 column.child(header::header(self.readout.clone(), window, cx))
+            })
+            // Keep the warning out of the draggable title band, even when the app bar floats above both panes.
+            .when_some(cx.try_global::<MovedApp>(), |column, moved| {
+                column.child(location_warning(*moved, palette))
             })
             .child(div().flex_1().min_h_0().child(self.session_list.clone()));
         // The column inside a box of exactly its size with no border of its own, which records the column's outer edge

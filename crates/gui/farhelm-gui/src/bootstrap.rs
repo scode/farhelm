@@ -16,8 +16,8 @@
 //! controls Tab reaches, and in an agent build the ticker counts every window as active so a run under headless Mutter
 //! still animates. Kit owns the motion preference, which the ticker follows live. The app's
 //! clock times follow the host's time zone if it hands one in (so the window's first frame already writes local times),
-//! the desktop integration keeps the host's source of the license notices and the host's updater (so the window's first
-//! frame already knows whether an updater runs), the host's status-sound player is installed if it has one (before any
+//! the desktop integration keeps the host's source of the license notices and its updater or location warning for
+//! the first frame, the host's status-sound player is installed if it has one (before any
 //! window exists to decide a sound), and the microphone backend is installed without opening any input. Dictated
 //! recordings an earlier run left are read in the background and offered at their sessions. The UI channel
 //! to the helm opens so the first frame already reflects where the connection stands. Only then does a window open
@@ -298,9 +298,9 @@ pub struct Host {
     /// How the main window's frame is restored at launch and remembered while it changes. `None` opens the window at
     /// the default frame centered on the display every time (tests, and any host with nowhere to save a frame).
     pub window_frame: Option<desktop::FrameHost>,
-    /// The updater, for the app's update surfaces. `None` means no updater runs (tests, and a host that started none).
-    /// Handed to the desktop integration before the window opens.
-    pub updater: Option<desktop::UpdaterHost>,
+    /// The host supplies either an updater or a passive location warning before the window opens.
+    /// A host with neither (including a development build) supplies `None`.
+    pub updater: Option<desktop::UpdateSource>,
     /// How the host reports that the app was launched again while it runs. `None` means no second launch is reported
     /// (tests, and a host that listens for none). Handed to the desktop integration with the main window once it is
     /// open.
@@ -329,7 +329,7 @@ struct Startup {
     announcements_from_bell: bool,
     licenses: fn() -> String,
     window_frame: Option<desktop::FrameHost>,
-    updater: Option<desktop::UpdaterHost>,
+    updater: Option<desktop::UpdateSource>,
     activations: Option<desktop::Activations>,
     player: Option<Rc<dyn sounds::Player>>,
     recorder: Option<Rc<dyn voice::VoiceRecorder>>,
@@ -754,6 +754,7 @@ mod tests {
                 .map(|window| window.window_id())
                 .collect();
             assert_eq!(open, vec![main.window_id()], "only the main window opens");
+            assert!(cx.try_global::<desktop::MovedApp>().is_none());
             assert!(
                 sounds::installed_player(cx).is_none(),
                 "no player is installed"
@@ -763,6 +764,46 @@ mod tests {
                 "1970-01-01 00:00:00",
                 "UTC without the host's zone"
             );
+        });
+    }
+
+    /// A moved copy must explain the missing updater without gaining access to its feed, settings or highlights.
+    /// Check the handoff before GPUI even gets a chance to open the window (R-4GQ1R).
+    #[gpui::test]
+    fn the_moved_app_warning_reaches_the_window_without_an_updater(cx: &mut TestAppContext) {
+        let mut startup = startup_without_host_values();
+        let moved = desktop::MovedApp::Installed;
+        startup.updater = Some(desktop::UpdateSource::Moved(moved));
+        let opening = cx.update(|cx| {
+            let opening = start(startup, cx).unwrap();
+            assert!(cx.windows().is_empty());
+            assert_eq!(cx.try_global::<desktop::MovedApp>(), Some(&moved));
+            assert!(!desktop::updates::runs(cx));
+            assert!(desktop::updates::readout(cx).is_none());
+            assert!(desktop::updates::automatic_updates(cx).is_none());
+            assert!(desktop::updates::upgrade_notes(cx).is_none());
+            opening
+        });
+        cx.foreground_executor().block_test(opening).unwrap();
+    }
+
+    /// A normally installed copy still gets the updater from startup. Its first readout and on-demand check
+    /// must reach the window without a location warning.
+    #[gpui::test]
+    fn startup_keeps_the_installed_apps_readout_and_check(cx: &mut TestAppContext) {
+        use desktop::updates::fake::{Feed, Seen, fake_host};
+        let mut startup = startup_without_host_values();
+        let seen = Rc::new(Seen::default());
+        let host = fake_host(&Rc::new(Feed::default()), &seen, false);
+        let first = host.first_readout.clone();
+        startup.updater = Some(desktop::UpdateSource::Active(host));
+        opened(startup, cx);
+        cx.update(|cx| {
+            assert!(cx.try_global::<desktop::MovedApp>().is_none());
+            assert_eq!(desktop::updates::readout(cx), Some(first));
+            assert_eq!(seen.checks.get(), 0);
+            desktop::updates::check_now(cx);
+            assert_eq!(seen.checks.get(), 1);
         });
     }
 

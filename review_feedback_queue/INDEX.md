@@ -447,10 +447,6 @@ consequences.
   newer one ends with 'ready, quit and reopen to finish updating'. Nothing warns that the older app usually can't open
   data the newer one has already converted, so the user finds out when Farhelm no longer starts.
 
-- [`moved-app-stops-updating-silently.md`](moved-app-stops-updating-silently.md) — Dragging Farhelm from the home
-  Applications folder to the Mac's main one ends updates for good. The version readout, Settings and ? menu just lose
-  their update controls, and running the installer again adds a second Farhelm.
-
 - [`one-failed-update-stops-all-updates.md`](one-failed-update-stops-all-updates.md) — If an automatic update fails
   after it starts, say on a nearly full disk, Farhelm stops updating for good. Later checks and Check for updates refuse
   until the user runs the installer in a terminal, although trying again would repair it.

@@ -61,6 +61,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   `startup-duplicate-and-version-recovery` plan chose item 3's fallback of keeping that advice in the startup refusal.
   Opening the window on incompatible protocols was tentative.
 
+- 2026-12-26 (R-T6ZEB, R-5M9VZ) A moved Mac release can silently miss every update. Warn on opening it and explain where
+  to keep the app at installation. The maintainer adopted recommendation 4 in
+  `product-council/decisions/2026-12-26-app-updates-keep-choices-review.md`.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.

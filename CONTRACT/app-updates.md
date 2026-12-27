@@ -15,7 +15,9 @@ the installer itself promises is in the updater-installer shared contract and th
 **Checking and installing**
 
 - R-T6ZEB: The installed Mac app (in the standard layout, not a build from main) checks for the latest stable release
-  shortly after start and again once a wall-clock day has passed since its last check.
+  shortly after start and again once a wall-clock day has passed since its last check. Opening a versioned Mac release
+  elsewhere explains why this copy cannot update. Open a confirmed installation in Applications in your home folder,
+  move the app back only if its place is empty, and check first in all other cases. Never replace anything.
 - R-YPVHK: For a newer release, the app verifies signed checksums and the installer against compiled-in keys, then runs
   that installer pinned to the release in the background with no visible change.
 - R-03PZA: While an installed update waits for restart, automatic checks refresh release information but install
@@ -97,8 +99,9 @@ the installer itself promises is in the updater-installer shared contract and th
 
 **Checking on demand**
 
-- R-A2W40: On-demand update checks run from the version readout, the local host row's Update, or Check for updates in
-  Settings → App or the ? menu, and install a newer unwithdrawn release.
+- R-A2W40: With an active updater, check on demand from the local host row's Update, Check for updates in Settings → App
+  or the ? menu, or the version when it is a check button. Install a newer unwithdrawn release unless a withdrawn update
+  waits (R-DCHSH).
 - R-38TP3: A user-started or user-joined check spins the refresh glyph with Checking…, then Installing…; with no glyph
   while an update waits, a separate spinner shows progress.
 - R-2NWB4: The Settings Check for updates button shows Checking… or Installing… while progress is reported and cannot be
@@ -148,7 +151,15 @@ The installed Mac app keeps itself up to date, the way Chrome does. It applies t
 ~/Applications/Farhelm.app in the standard install layout, not to a build from main. Because the interval is a day of
 wall-clock time, a Mac that sleeps overnight still checks about daily.
 
+Opening a versioned Mac release outside its installed location visibly explains that this copy cannot update there. Tell
+the user to quit and reopen Farhelm from Applications in their home folder. If a complete, readable installation with an
+Installed version is already there, explain that this is another copy. Otherwise tell them to move Farhelm.app back only
+if its place is empty, to check first if that is uncertain or something else is there, and never to replace anything.
+
 enforced_by: test:crates/farhelm-desktop/src/updater.rs::automatic_checks_follow_the_wall_clock_daily,
+test:crates/farhelm-desktop/src/updater.rs::a_moved_release_hands_the_window_only_location_advice,
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::a_moved_apps_warning_leaves_the_last_session_and_rail_foot_reachable,
+test:crates/gui/farhelm-gui/src/bootstrap.rs::the_moved_app_warning_reaches_the_window_without_an_updater,
 test:crates/farhelm-desktop/src/updater.rs::the_updater_runs_only_for_the_installed_release_bundle
 
 ### R-YPVHK: Verify, then install in the background
@@ -440,10 +451,10 @@ test:crates/gui/farhelm-gui/src/sidebar/tests.rs::the_header_shows_the_wordmark_
 
 ### R-A2W40: Checking on demand
 
-The routes are selecting the version, the local machine's host row's Update (the session-list part), and **Check for
-updates** in Settings → App or in the `?` menu. The result appears beside the version in the sidebar. Each route checks
-now and installs a newer unwithdrawn release if there is one, even while an earlier unwithdrawn update already waits for
-a restart; a withdrawn waiting update never takes this path (R-DCHSH).
+The local host row's Update (R-TSR6T in the hosts-ui part) and both Check for updates commands still check while an
+unwithdrawn update waits. Selecting the version checks when it is a check button (R-VA304). The update pill opens its
+menu (R-R5MY8). The result appears beside the version in the sidebar. A check installs a newer unwithdrawn release if
+there is one, unless a withdrawn update waits (R-DCHSH).
 
 Accepted: a third version can then replace a folder, because the user asked; with the default state directory the
 running version's record still protects the version that is running.

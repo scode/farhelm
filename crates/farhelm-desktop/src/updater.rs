@@ -8,8 +8,8 @@
 //! and its reasons. In short:
 //!
 //! - It runs only in an app that `install.sh` installed and can update
-//!   ([`active_bundle`]). Anywhere else nothing starts, which is also what
-//!   keeps Linux CI off the network.
+//!   ([`activation`]). A moved release gets a location warning instead.
+//!   Neither it nor a development or Linux build starts a worker (R-K1TMQ).
 //! - It has no part in the helm. The requests are this process's own reqwest
 //!   calls, and the state reaches the window through [`UpdaterHandle`].
 //! - One worker thread ([`Engine`]) owns every check and install, so they are
@@ -105,6 +105,7 @@ const EXPECT_ENV: &str = "FARHELM_INSTALL_EXPECT";
 
 // ===== What the updater publishes ==========================================
 
+use farhelm_gui::desktop::{MovedApp, UpdateSource};
 use farhelm_gui::update_readout::{Activity, REINSTALL_COMMAND, upgrade_floor_reinstall_tooltip};
 
 /// The updater's whole published state.
@@ -190,10 +191,19 @@ fn newer_installed(installed: Option<&str>, running: &str) -> bool {
 
 // ===== Activation ===========================================================
 
-/// The bundle's `Contents` directory when this app should run an updater,
-/// `None` when it should not.
+/// Only an installed release can supply the worker's Contents path. A
+/// moved copy can supply advice even when the original no longer exists.
+#[derive(Debug, PartialEq, Eq)]
+enum Activation {
+    Installed(PathBuf),
+    Moved(MovedApp),
+}
+
+/// Decide once before the first frame. Builds without a supported Mac
+/// bundle have neither a worker nor a location warning (R-T6ZEB).
 ///
-/// All three conditions come from R-PVVC8: the running program is the
+/// A release in the versioned layout at another location is `Moved`.
+/// `Installed` needs all three conditions of R-PVVC8: the running program is the
 /// main program of `<home>/Applications/Farhelm.app` (both sides
 /// canonicalized, so a symlinked path to the same bundle still counts and a
 /// copy elsewhere does not), that bundle has `Contents/Versions/` (the
@@ -202,14 +212,44 @@ fn newer_installed(installed: Option<&str>, running: &str) -> bool {
 /// from anywhere else would install every day and never see its own
 /// Installed record change; and a development build has no place in the
 /// release order to compare from.
-pub(crate) fn active_bundle(current_exe: &Path, home: &Path, version: &str) -> Option<PathBuf> {
-    if is_development_build(version) || semver::Version::parse(version).is_err() {
+fn activation(current_exe: &Path, home: &Path, version: &str, macos: bool) -> Option<Activation> {
+    if !macos || is_development_build(version) || semver::Version::parse(version).is_err() {
         return None;
     }
     let exe = std::fs::canonicalize(current_exe).ok()?;
     let contents = farhelm_supervisor::app_bundle::bundle_contents_of_main_program(&exe)?;
-    let expected = std::fs::canonicalize(home.join("Applications/Farhelm.app/Contents")).ok()?;
-    (contents == expected && contents.join("Versions").is_dir()).then_some(contents)
+    if !contents.join("Versions").is_dir() {
+        return None;
+    }
+    let expected = home.join("Applications/Farhelm.app");
+    if expected.join("Contents").canonicalize().as_ref().ok() == Some(&contents) {
+        return Some(Activation::Installed(contents));
+    }
+    Some(Activation::Moved(destination(&expected)))
+}
+
+/// A failed canonicalization says nothing about whether it's safe to move
+/// the app back. Count even a dangling link as occupied. A complete record
+/// and Installed version together identify a second installation. This
+/// lock-free observation is only for advice, never permission to replace it.
+fn destination(expected: &Path) -> MovedApp {
+    match expected.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return MovedApp::Vacant,
+        Ok(metadata) if metadata.is_dir() => {}
+        _ => return MovedApp::Uncertain,
+    }
+    if let Some(snapshot) = crate::bundle::read_installation_at(expected)
+        && snapshot
+            .record
+            .is_some_and(|record| record.state == InstallState::Complete)
+        && snapshot
+            .installed
+            .is_some_and(|v| semver::Version::parse(&v).is_ok())
+    {
+        MovedApp::Installed
+    } else {
+        MovedApp::Uncertain
+    }
 }
 
 /// The window's handle on a running updater: what it publishes, the way to
@@ -368,20 +408,47 @@ fn relaunch_command(
     command
 }
 
-/// Start the updater for this app, or return `None` when [`active_bundle`]
-/// says it should not run.
+/// Give the window either an active updater or a passive warning (R-K1TMQ).
+/// Nothing that can start update traffic is built on the warning path.
+pub fn start(state_path: PathBuf) -> Option<UpdateSource> {
+    let current_exe = std::env::current_exe().ok()?;
+    let home = std::env::var_os("HOME")?;
+    start_for(
+        state_path,
+        &current_exe,
+        Path::new(&home),
+        env!("CARGO_PKG_VERSION"),
+        cfg!(target_os = "macos"),
+    )
+}
+
+/// Keep the launch facts explicit so tests can check what reaches the
+/// window without changing the running process's home or executable.
+fn start_for(
+    state_path: PathBuf,
+    exe: &Path,
+    home: &Path,
+    version: &str,
+    macos: bool,
+) -> Option<UpdateSource> {
+    match activation(exe, home, version, macos)? {
+        Activation::Moved(reason) => Some(UpdateSource::Moved(reason)),
+        Activation::Installed(contents) => start_worker(state_path, contents)
+            .map(super::updater_host)
+            .map(UpdateSource::Active),
+    }
+}
+
+/// Start the worker only for the canonical installed bundle.
 ///
-/// `state_path` is the desktop state file, read on every wake for the
-/// automatic-updates setting. The worker thread lives as long as the
+/// `state_path` is the desktop state file, consulted for the automatic-updates
+/// setting when a scheduled check is due (R-SHDSH, R-NBFN5). The worker thread lives as long as the
 /// process; quitting simply ends it, and an installer it started keeps
 /// running to completion on its own, which the installer is built to
 /// survive (R-6F174; R-DGQCS: an update stopped at any point leaves a
 /// launchable app).
-pub fn start(state_path: PathBuf) -> Option<UpdaterHandle> {
+fn start_worker(state_path: PathBuf, contents: PathBuf) -> Option<UpdaterHandle> {
     let running = env!("CARGO_PKG_VERSION");
-    let current_exe = std::env::current_exe().ok()?;
-    let home = std::env::var_os("HOME")?;
-    let contents = active_bundle(&current_exe, Path::new(&home), running)?;
     let installed_record = contents.join("Versions").join("installed");
     let handle_state_path = state_path.clone();
     // Capture once: automatic and on-demand checks must test the same
@@ -1817,29 +1884,33 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         let exe = fake_bundle(&home, true);
+        assert_eq!(activation(&exe, &home, "1.2.3", false), None, "Linux");
         let contents =
             std::fs::canonicalize(home.join("Applications/Farhelm.app/Contents")).unwrap();
-        assert_eq!(active_bundle(&exe, &home, "1.2.3"), Some(contents));
+        assert_eq!(
+            activation(&exe, &home, "1.2.3", true),
+            Some(Activation::Installed(contents))
+        );
 
         assert_eq!(
-            active_bundle(&exe, &home, "0.0.0-unreleased"),
+            activation(&exe, &home, "0.0.0-unreleased", true),
             None,
             "a build from main"
         );
-        assert_eq!(active_bundle(&exe, &home, "not a version"), None);
+        assert_eq!(activation(&exe, &home, "not a version", true), None);
 
         let other_home = root.path().join("someone-else");
         std::fs::create_dir_all(&other_home).unwrap();
         assert_eq!(
-            active_bundle(&exe, &other_home, "1.2.3"),
-            None,
+            activation(&exe, &other_home, "1.2.3", true),
+            Some(Activation::Moved(MovedApp::Vacant)),
             "not this user's bundle"
         );
 
         let old_layout_home = root.path().join("old");
         let old_exe = fake_bundle(&old_layout_home, false);
         assert_eq!(
-            active_bundle(&old_exe, &old_layout_home, "1.2.3"),
+            activation(&old_exe, &old_layout_home, "1.2.3", true),
             None,
             "no Versions folder"
         );
@@ -1847,7 +1918,7 @@ mod tests {
         let loose = root.path().join("farhelm-desktop");
         std::fs::write(&loose, b"").unwrap();
         assert_eq!(
-            active_bundle(&loose, &home, "1.2.3"),
+            activation(&loose, &home, "1.2.3", true),
             None,
             "not inside a bundle"
         );
@@ -1866,13 +1937,79 @@ mod tests {
         fake_bundle(&home, true);
         let link = root.path().join("link.app");
         std::os::unix::fs::symlink(home.join("Applications/Farhelm.app"), &link).unwrap();
-        assert!(
-            active_bundle(&link.join("Contents/MacOS/farhelm-desktop"), &home, "1.2.3").is_some()
-        );
+        assert!(matches!(
+            activation(
+                &link.join("Contents/MacOS/farhelm-desktop"),
+                &home,
+                "1.2.3",
+                true
+            ),
+            Some(Activation::Installed(_))
+        ));
 
         let copy_home = root.path().join("copy");
         let copy = fake_bundle(&copy_home, true);
-        assert_eq!(active_bundle(&copy, &home, "1.2.3"), None);
+        assert_eq!(
+            activation(&copy, &home, "1.2.3", true),
+            Some(Activation::Moved(MovedApp::Uncertain))
+        );
+    }
+
+    /// A second copy must never start checks for a different installation.
+    /// Its advice can name the other copy only when both records agree
+    /// that there's a completed installation there (R-T6ZEB).
+    #[farhelm_testtrace::test]
+    fn a_moved_release_hands_the_window_only_location_advice() {
+        use farhelm_supervisor::installation::{OwnershipRecord, RECORD_FILE, RECORD_MAGIC};
+
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let exe = fake_bundle(&root.path().join("elsewhere"), true);
+        let check = |expected| {
+            let source = start_for(root.path().join("state"), &exe, &home, "1.2.3", true);
+            let Some(UpdateSource::Moved(advice)) = source else {
+                panic!("a moved copy must supply only a passive warning");
+            };
+            assert_eq!(advice, expected);
+        };
+        // A lookup through a regular file fails even as root. Treating
+        // every lookup error as absence could encourage an unsafe move.
+        std::fs::create_dir(&home).unwrap();
+        let applications = home.join("Applications");
+        std::fs::write(&applications, b"occupied").unwrap();
+        check(MovedApp::Uncertain);
+        std::fs::remove_file(&applications).unwrap();
+        std::fs::create_dir(&applications).unwrap();
+        check(MovedApp::Vacant);
+        let app = home.join("Applications/Farhelm.app");
+        std::os::unix::fs::symlink(root.path().join("missing"), &app).unwrap();
+        check(MovedApp::Uncertain);
+        std::fs::remove_file(&app).unwrap();
+        std::fs::write(&app, b"occupied").unwrap();
+        check(MovedApp::Uncertain);
+        std::fs::remove_file(&app).unwrap();
+        fake_bundle(&home, true);
+        let record = app.join("Contents").join(RECORD_FILE);
+        let installed = app.join("Contents/Versions/installed");
+        let installing = OwnershipRecord::fresh(&home.join("bin/farhelm"));
+        let complete = installing.advanced(InstallState::Complete);
+        std::fs::write(&record, complete.render()).unwrap();
+        check(MovedApp::Uncertain);
+        std::fs::write(&installed, b"garbage\n").unwrap();
+        check(MovedApp::Uncertain);
+        std::fs::write(&installed, b"1.2.4\n").unwrap();
+        check(MovedApp::Installed);
+        for bytes in [
+            installing.render(),
+            complete.advanced(InstallState::Removing).render(),
+            b"broken".to_vec(),
+        ] {
+            std::fs::write(&record, bytes).unwrap();
+            check(MovedApp::Uncertain);
+        }
+        // Older installers used a two-field record, also a complete install.
+        std::fs::write(&record, format!("{RECORD_MAGIC}\0/bin/farhelm\0")).unwrap();
+        check(MovedApp::Installed);
     }
 
     /// Spec: the Installed record's version is its first line, trimmed, and
