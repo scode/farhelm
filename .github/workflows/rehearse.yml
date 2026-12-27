@@ -1,0 +1,11 @@
+name: Rehearse release
+on:
+  push:
+    branches: ['rehearsal/candidate/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    uses: ./.github/workflows/release-candidate.yml
